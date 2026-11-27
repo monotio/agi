@@ -1235,7 +1235,7 @@ export function createGeminiConversation(
           ? {
               toolConfig: {
                 functionCallingConfig: allowedNames.length
-                  ? { mode: "AUTO", allowedFunctionNames: [...allowedNames] }
+                  ? { mode: "VALIDATED", allowedFunctionNames: [...allowedNames] }
                   : { mode: "NONE" },
               },
             }

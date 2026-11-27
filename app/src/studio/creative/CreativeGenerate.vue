@@ -24,6 +24,7 @@ import type {
 import { formatSpent, type ReportedSpend } from "../../agent/reportedSpend.ts";
 import { providerUsageUrl } from "../../../../src/agent/modelEffort.ts";
 import { useOptionalAiSettings } from "../../settings/useAiSettings.ts";
+import { GEMINI_IMAGE_LIMITS } from "./geminiImageProvider.ts";
 import { OPENAI_IMAGE_LIMITS } from "./openaiImageProvider.ts";
 import { imageStylePrompt, SIERRA_IMAGE_STYLE } from "../../../../src/creative/imageStyle.ts";
 import UiSwitch from "../../ui/UiSwitch.vue";
@@ -107,6 +108,9 @@ const selection = ref({ x: 0, y: 0, width: 1, height: 1 });
 const aiSettingsApi = useOptionalAiSettings();
 const capability = computed(() => models[model.value]);
 const modelProvider = computed(() => capability.value?.provider ?? "openai");
+const activeLimits = computed(() =>
+  modelProvider.value === "gemini" ? GEMINI_IMAGE_LIMITS : OPENAI_IMAGE_LIMITS,
+);
 const credentialReady = computed(() => {
   void state.value.version;
   void aiSettingsApi?.aiSettings.value;
@@ -424,10 +428,10 @@ const noKey = computed(() => !credentialReady.value);
           }}
         </p>
         <ul class="generate__limits">
-          <li>{{ OPENAI_IMAGE_LIMITS.maxInputImages }} input images</li>
-          <li>{{ bytes(OPENAI_IMAGE_LIMITS.maxInputBytesTotal) }} total input</li>
-          <li>{{ bytes(OPENAI_IMAGE_LIMITS.maxEncodedBytes) }} per image</li>
-          <li>{{ OPENAI_IMAGE_LIMITS.maxPromptLength }} prompt characters</li>
+          <li>{{ activeLimits.maxInputImages }} input images</li>
+          <li>{{ bytes(activeLimits.maxInputBytesTotal) }} total input</li>
+          <li>{{ bytes(activeLimits.maxEncodedBytes) }} per image</li>
+          <li>{{ activeLimits.maxPromptLength }} prompt characters</li>
         </ul>
         <a :href="providerUsageUrl(modelProvider)" target="_blank" rel="noopener">See your usage</a>
         <UiSegmented v-model="kind" label="Request kind" :options="KIND_OPTIONS" block size="sm" />

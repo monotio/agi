@@ -55,8 +55,17 @@ function isMinted(error: unknown): error is OpenAiImageError {
 }
 
 const GEMINI_SIZES: readonly string[] = ["1024x1024", "1536x1024", "1024x1536"];
-const GEMINI_QUALITIES: readonly OpenAiImageQuality[] = ["low", "medium", "high"];
+const GEMINI_FLASH_QUALITIES: readonly OpenAiImageQuality[] = ["low", "medium", "high"];
+/** Pro omits 4K ("high") because 3:2/2:3 4K (5056×3392) exceeds the 16 MiP intake cap. */
+const GEMINI_PRO_QUALITIES: readonly OpenAiImageQuality[] = ["low", "medium"];
 const GEMINI_BACKGROUNDS: readonly OpenAiImageBackground[] = ["opaque"];
+
+/** Inline JSON base64 expands ~4/3; 14 MiB raw keeps total requests under Gemini's 20 MB cap. */
+export const GEMINI_IMAGE_LIMITS: typeof OPENAI_IMAGE_LIMITS = Object.freeze({
+  ...OPENAI_IMAGE_LIMITS,
+  maxInputBytesTotal: 14 * 1024 * 1024,
+});
+const GEMINI_MAX_REQUEST_BYTES = 20_000_000;
 
 const ASPECT_RATIO_BY_SIZE: Record<string, string> = {
   "1024x1024": "1:1",
@@ -65,8 +74,8 @@ const ASPECT_RATIO_BY_SIZE: Record<string, string> = {
 };
 
 const IMAGE_SIZE_BY_MODEL: Record<string, Record<string, string>> = {
-  "gemini-3.1-flash-image": { low: "512px", medium: "1K", high: "2K" },
-  "gemini-3-pro-image": { low: "1K", medium: "2K", high: "4K" },
+  "gemini-3.1-flash-image": { low: "512", medium: "1K", high: "2K" },
+  "gemini-3-pro-image": { low: "1K", medium: "2K" },
 };
 
 /**
@@ -83,7 +92,7 @@ export const GEMINI_IMAGE_MODELS: Readonly<Record<string, OpenAiImageModel>> = O
     streaming: false,
     mask: false,
     inputFidelity: false,
-    qualities: GEMINI_QUALITIES,
+    qualities: GEMINI_FLASH_QUALITIES,
     sizes: GEMINI_SIZES,
     backgrounds: GEMINI_BACKGROUNDS,
   }),
@@ -95,7 +104,7 @@ export const GEMINI_IMAGE_MODELS: Readonly<Record<string, OpenAiImageModel>> = O
     streaming: false,
     mask: false,
     inputFidelity: false,
-    qualities: GEMINI_QUALITIES,
+    qualities: GEMINI_PRO_QUALITIES,
     sizes: GEMINI_SIZES,
     backgrounds: GEMINI_BACKGROUNDS,
   }),
@@ -297,9 +306,9 @@ function capture(
       );
     totalInputBytes += bytes.length;
   }
-  if (totalInputBytes > OPENAI_IMAGE_LIMITS.maxInputBytesTotal)
+  if (totalInputBytes > GEMINI_IMAGE_LIMITS.maxInputBytesTotal)
     throw invalidRequest(
-      `Those inputs total ${Math.ceil(totalInputBytes / 1024 / 1024)} MB; requests accept up to ${OPENAI_IMAGE_LIMITS.maxInputBytesTotal / 1024 / 1024} MB.`,
+      `Those inputs total ${Math.ceil(totalInputBytes / 1024 / 1024)} MB; Google Gemini requests accept up to ${GEMINI_IMAGE_LIMITS.maxInputBytesTotal / 1024 / 1024} MB of reference images.`,
       "oversize",
     );
 
@@ -325,7 +334,7 @@ function capture(
     outputFormat: "image",
     images: Object.freeze(images.map((image) => image.summary)),
     totalInputBytes,
-    limits: OPENAI_IMAGE_LIMITS,
+    limits: GEMINI_IMAGE_LIMITS,
   };
   return {
     summary,
@@ -675,22 +684,28 @@ export function createGeminiImageProvider(
         });
       }
       parts.push({ text: captured.prompt });
+      const requestBody = JSON.stringify({
+        contents: [{ role: "user", parts }],
+        generationConfig: {
+          responseModalities: ["IMAGE"],
+          imageConfig: {
+            aspectRatio: captured.aspectRatio,
+            imageSize: captured.imageSize,
+          },
+        },
+      });
+      if (new TextEncoder().encode(requestBody).byteLength > GEMINI_MAX_REQUEST_BYTES)
+        throw invalidRequest(
+          "This request exceeds Google Gemini's 20 MB inline limit. Remove or shrink a reference image.",
+          "oversize",
+        );
       const init: RequestInit = {
         method: "POST",
         headers: {
           "content-type": "application/json",
           "x-goog-api-key": trimmedKey,
         },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts }],
-          generationConfig: {
-            responseModalities: ["IMAGE"],
-            imageConfig: {
-              aspectRatio: captured.aspectRatio,
-              imageSize: captured.imageSize,
-            },
-          },
-        }),
+        body: requestBody,
         signal: controller.signal,
       };
       const response = await Promise.race([

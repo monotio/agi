@@ -190,6 +190,27 @@ function transcriptRecords(transcript: readonly unknown[]): unknown[] {
         if (block?.["type"] === "tool_use") call(block, block["id"], block["input"]);
         else if (block?.["type"] === "tool_result") output(block["tool_use_id"], block["content"]);
       }
+    } else if (Array.isArray(item["parts"])) {
+      for (const rawPart of item["parts"]) {
+        const part = record(rawPart);
+        if (!part) continue;
+        if (item["role"] === "user" && typeof part["text"] === "string") {
+          const partAction = userAction(part["text"]);
+          if (partAction) outcomes.push(partAction);
+        }
+        const fc = record(part["functionCall"]);
+        if (fc) call(fc, fc["id"] ?? fc["name"], fc["args"]);
+        const fr = record(part["functionResponse"]);
+        if (fr) {
+          const summary = outcome(fr["response"]);
+          const key = fr["id"] ?? fr["name"];
+          if (summary !== undefined)
+            outcomes.push({
+              ...(typeof key === "string" ? calls.get(key) : {}),
+              outcomes: [summary],
+            });
+        }
+      }
     } else if (typeof item["text"] === "string") {
       const wrapped = record(parse(item["text"]));
       if (wrapped?.["result"] !== undefined) output(wrapped["toolCallId"], item["text"]);

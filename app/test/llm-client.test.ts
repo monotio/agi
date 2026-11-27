@@ -537,7 +537,7 @@ test("Gemini sends x-goog-api-key header, echoes thoughtSignature verbatim, and 
   assert.deepEqual(seenKeys, ["gm-secret-key", "gm-secret-key"]);
   assert.deepEqual(requests[0]?.["tools"], requests[1]?.["tools"], "tool catalog stays constant");
   assert.deepEqual(requests[0]?.["toolConfig"], {
-    functionCallingConfig: { mode: "AUTO", allowedFunctionNames: ["read_room"] },
+    functionCallingConfig: { mode: "VALIDATED", allowedFunctionNames: ["read_room"] },
   });
   assert.deepEqual(requests[1]?.["toolConfig"], {
     functionCallingConfig: { mode: "NONE" },

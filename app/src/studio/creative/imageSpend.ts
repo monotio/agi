@@ -8,14 +8,21 @@ function imageTokenRates(model: string) {
     model.startsWith("gpt-image-2.5-") ||
     model.startsWith("gpt-image-2.6-")
   )
-    return { text: 5, image: 8, cached: 2, outputImage: 30, outputText: 30 };
+    return { text: 5, image: 8, cached: 2, outputImage: 30, outputText: 30, splitOutput: false };
   // Gemini image generation list prices per 1M tokens:
   // Nano Banana 2: $0.50 input, $3 text/thinking output, $60 image output.
   if (model === "gemini-3.1-flash-image")
-    return { text: 0.5, image: 0.5, cached: 0.5, outputImage: 60, outputText: 3 };
+    return {
+      text: 0.5,
+      image: 0.5,
+      cached: 0.5,
+      outputImage: 60,
+      outputText: 3,
+      splitOutput: true,
+    };
   // Nano Banana Pro: $2 input, $12 text/thinking output, $120 image output.
   if (model === "gemini-3-pro-image")
-    return { text: 2, image: 2, cached: 2, outputImage: 120, outputText: 12 };
+    return { text: 2, image: 2, cached: 2, outputImage: 120, outputText: 12, splitOutput: true };
   return null;
 }
 
@@ -23,10 +30,11 @@ export function imageReportedSpend(model: string, usage?: OpenAiImageUsage): Rep
   const rate = imageTokenRates(model);
   if (!rate) return { amount: 0, priceKnown: false, incomplete: true };
   const cached = usage?.inputCachedTokens ?? 0;
-  const outputImage =
-    usage?.outputImageTokens ??
-    (usage?.outputTextTokens === undefined ? usage?.outputTokens : undefined);
-  const outputText = usage?.outputTextTokens ?? 0;
+  const outputImage = rate.splitOutput
+    ? (usage?.outputImageTokens ??
+      (usage?.outputTextTokens === undefined ? usage?.outputTokens : undefined))
+    : (usage?.outputTokens ?? usage?.outputImageTokens);
+  const outputText = rate.splitOutput ? (usage?.outputTextTokens ?? 0) : 0;
   const inputText = usage?.inputTextTokens;
   const inputImage = usage?.inputImageTokens;
   return {

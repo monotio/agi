@@ -32,6 +32,16 @@ test("image spend prices only reported text, image input and output tokens", () 
     }).amount,
     0.07,
   );
+  // OpenAI bills total outputTokens at $30/M even when outputImageTokens is smaller.
+  assert.equal(
+    imageReportedSpend("gpt-image-2", {
+      inputTextTokens: 2000,
+      inputImageTokens: 3000,
+      outputTokens: 1500,
+      outputImageTokens: 1200,
+    }).amount,
+    0.079,
+  );
 });
 
 test("unknown image prices and missing image usage never invent spend", () => {

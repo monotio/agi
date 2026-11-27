@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { encodePngRgba } from "../../src/creative/composite.ts";
 import {
+  GEMINI_IMAGE_LIMITS,
   GEMINI_IMAGE_MODELS,
   createGeminiImageProvider,
   createMultiImageProvider,
@@ -123,7 +124,23 @@ test("Gemini image provider sends x-goog-api-key, maps aspectRatio/imageSize, an
     (err: unknown) => err instanceof OpenAiImageError && err.reason === "stale",
   );
 
-  // Nano Banana Pro high quality maps to 4K and accepts JPEG output without OpenAI size lock.
+  // Nano Banana 2 low quality sends the documented "512" token (never "512px").
+  const lowPrepared = provider.prepare({
+    kind: "generate",
+    role: "room",
+    model: "gemini-3.1-flash-image",
+    prompt: "A tiny lantern",
+    size: "1024x1024",
+    quality: "low",
+    background: "opaque",
+  });
+  await provider.submit(lowPrepared);
+  assert.deepEqual(calls[1]?.body["generationConfig"], {
+    responseModalities: ["IMAGE"],
+    imageConfig: { aspectRatio: "1:1", imageSize: "512" },
+  });
+
+  // Nano Banana Pro medium quality maps to 2K (safe under the 16 MiP intake cap) and accepts JPEG.
   replyFormat = "jpeg";
   const proPrepared = provider.prepare({
     kind: "variation",
@@ -131,7 +148,7 @@ test("Gemini image provider sends x-goog-api-key, maps aspectRatio/imageSize, an
     model: "gemini-3-pro-image",
     prompt: "Give her a red cloak",
     size: "1024x1536",
-    quality: "high",
+    quality: "medium",
     background: "opaque",
     asset: {
       identity: { id: "a1", incarnation: "run", revision: 1 },
@@ -144,13 +161,29 @@ test("Gemini image provider sends x-goog-api-key, maps aspectRatio/imageSize, an
   assert.equal(proOffer.encoded.mime, "image/jpeg");
   assert.equal(proOffer.width, 32);
   assert.equal(proOffer.height, 16);
-  assert.deepEqual(calls[1]?.body["generationConfig"], {
+  assert.deepEqual(calls[2]?.body["generationConfig"], {
     responseModalities: ["IMAGE"],
-    imageConfig: { aspectRatio: "2:3", imageSize: "4K" },
+    imageConfig: { aspectRatio: "2:3", imageSize: "2K" },
   });
-  const sentParts = (calls[1]?.body["contents"] as { parts: unknown[] }[])[0]!.parts;
+  const sentParts = (calls[2]?.body["contents"] as { parts: unknown[] }[])[0]!.parts;
   assert.equal(sentParts.length, 2);
   assert.ok("inlineData" in (sentParts[0] as Record<string, unknown>));
+
+  // Nano Banana Pro rejects "high" (4K) locally so 5056×3392 cannot exceed the 16 MiP intake cap.
+  assert.throws(
+    () =>
+      provider.prepare({
+        kind: "generate",
+        role: "room",
+        model: "gemini-3-pro-image",
+        prompt: "A towering castle",
+        size: "1536x1024",
+        quality: "high",
+        background: "opaque",
+      }),
+    (err: unknown) =>
+      err instanceof OpenAiImageError && err.reason === "unsupported" && err.code === "quality",
+  );
 });
 
 test("Gemini image provider refuses mask edits locally, classifies HTTP/safety errors, and scrubs keys", async () => {
@@ -355,4 +388,44 @@ test("multi-image provider exposes both catalogs and routes each model to its ow
   );
   release();
   await inflight;
+});
+
+test("Gemini image provider enforces its 14 MiB reference ceiling locally before fetch", () => {
+  let called = false;
+  const provider = createGeminiImageProvider({
+    credentials: () => "gm-key",
+    baseUrl: "https://example.test",
+    fetch: async () => {
+      called = true;
+      return new Response("{}");
+    },
+  });
+  assert.equal(GEMINI_IMAGE_LIMITS.maxInputBytesTotal, 14 * 1024 * 1024);
+  const large = new Uint8Array(5 * 1024 * 1024);
+  large.set(tinyPng(4, 4), 0);
+  const makeRef = (id: string) => ({
+    identity: { id, incarnation: "run", revision: 0 },
+    roles: ["style"],
+    bytes: large,
+  });
+  // Three 5 MiB references (15 MiB raw -> ~20 MiB base64) stay under OpenAI's 16 MiB cap
+  // but exceed Gemini's 14 MiB inline cap and are rejected before any request is sent.
+  assert.throws(
+    () =>
+      provider.prepare({
+        kind: "generate",
+        role: "room",
+        model: "gemini-3.1-flash-image",
+        prompt: "Moonlit bridge",
+        size: "1024x1024",
+        quality: "low",
+        background: "opaque",
+        references: [makeRef("r1"), makeRef("r2"), makeRef("r3")],
+      }),
+    (err: unknown) =>
+      err instanceof OpenAiImageError &&
+      err.reason === "invalid-request" &&
+      err.code === "oversize",
+  );
+  assert.equal(called, false);
 });

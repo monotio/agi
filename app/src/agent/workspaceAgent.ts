@@ -486,6 +486,11 @@ export function createWorkspaceAgent(options: Options) {
     await session.saveChats(store);
     notify();
   };
+  function syntheticUserEntry(provider: string, text: string) {
+    if (provider === "stub") return { role: "user", text };
+    if (provider === "gemini") return { role: "user", parts: [{ text }] };
+    return { role: "user", content: text };
+  }
   function action(chat: AgentChat, decision: string, details: Record<string, unknown> = {}) {
     const snapshot = session.model.capture();
     const text = JSON.stringify({
@@ -500,11 +505,7 @@ export function createWorkspaceAgent(options: Options) {
       ...details,
     });
     if (actionQueue !== null && busy && chat.id === actionChat) actionQueue.push(text);
-    else
-      chat.transcript.push({
-        role: "user",
-        ...(chat.provider === "stub" ? { text } : { content: text }),
-      });
+    else chat.transcript.push(syntheticUserEntry(chat.provider, text));
   }
   function newChat(title = "New chat", background = false): AgentChat {
     if ((busy || applying) && !background)
@@ -1082,7 +1083,7 @@ export function createWorkspaceAgent(options: Options) {
           store.chats.push(archived);
           knownChats.add(archived.id);
           chat.summary = handoff.text;
-          initial = [{ role: "user", content: `Task summary:\n${chat.summary}` }];
+          initial = [syntheticUserEntry(config.provider, `Task summary:\n${chat.summary}`)];
         }
         chat.sessionId ??= crypto.randomUUID();
         provider = make(config, initial, run, WORKSPACE_AGENT_TOOLS, chat.sessionId);
