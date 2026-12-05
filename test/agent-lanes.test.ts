@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, test } from "node:test";
+import { DEADLINES } from "./deadlines.ts";
 
 const scripts =
   process.env["AGI_TEST_LANE_SCRIPTS"] ??
@@ -417,7 +418,7 @@ test("simultaneous launches of one lane name admit exactly one agent", async () 
           cwd: repo,
           env: env(),
           stdio: "ignore",
-          timeout: 10_000,
+          timeout: DEADLINES.childProcess,
         },
       );
       child.on("error", reject);
