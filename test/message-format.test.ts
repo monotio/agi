@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { createContainer } from "../src/container/container.ts";
 import { assembleLogic } from "../src/logic/assembler.ts";
 import { Engine, type EngineHost } from "../src/runtime/engine.ts";
+import { runWatched } from "./watchdog.ts";
 
 const DICTIONARY = new Map([["save", 200]]);
 
@@ -81,7 +81,7 @@ test("acyclic message chains may exceed nineteen nested inserts", () => {
   assert.deepEqual(formatFromLogic([`${messages}\nprint(m1); return;`]), ["end"]);
 });
 
-test("prompt text cannot monopolize an opcode with productive or non-emitting recursion", () => {
+test("prompt text cannot monopolize an opcode with productive or non-emitting recursion", async () => {
   // A separate process makes a synchronous formatter regression fail promptly;
   // a node:test timeout alone cannot interrupt a monopolized event loop.
   const imports = [
@@ -92,14 +92,10 @@ test("prompt text cannot monopolize an opcode with productive or non-emitting re
     ([name, path]) =>
       `import { ${name} } from ${JSON.stringify(new URL(path!, import.meta.url).href)};`,
   );
-  const run = spawnSync(
-    process.execPath,
-    [
-      "--experimental-strip-types",
-      "--input-type=module",
-      "--eval",
-      `
+  const run = await runWatched(
+    `
     ${imports.join("\n")}
+    process.stdout.write("ready\\n");
     const outputs = [];
     for (const answer of ["x%s1%s1%s1", "%s1%s1%s1"]) {
       const container = createContainer();
@@ -115,11 +111,14 @@ test("prompt text cannot monopolize an opcode with productive or non-emitting re
     }
     process.stdout.write(JSON.stringify(outputs));
   `,
-    ],
-    { encoding: "utf8", timeout: 5_000 },
+    { cwd: new URL("..", import.meta.url), limitMs: 5_000 },
   );
-  assert.equal(run.error, undefined, "message expansion must finish within the subprocess limit");
-  assert.equal(run.status, 0, run.stderr);
+  assert.equal(
+    run.timedOut,
+    null,
+    `message expansion must finish within the subprocess limit (passed the ${run.timedOut} deadline)`,
+  );
+  assert.equal(run.code, 0, run.stderr);
   // Capacity and work guards are host policy; wrapLines owns window geometry.
   assert.deepEqual(JSON.parse(run.stdout), ["x".repeat(800), ""]);
 });
