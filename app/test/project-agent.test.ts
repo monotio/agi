@@ -896,6 +896,11 @@ describe("projectAgent: guard rails", () => {
     // The reported first response costs $0.101, crossing the actual-spend limit.
     beginProviderTask(0.1);
     // No injected factory: the request goes through the real OpenAI transport.
+    // Load the SDK first: the client imports it lazily, and a cold import can
+    // take longer than waitUntil's one-second deadline on a busy machine. The
+    // test then failed with the request still pending, and once its fetch mock
+    // was restored that request went to the real api.openai.com.
+    await import("openai");
     agent.connect({
       provider: "openai",
       apiKey: "placeholder",

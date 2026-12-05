@@ -104,7 +104,12 @@ server is already running, give the browser tests their own port:
 See the [CLI reference](docs/scripts.md) for standalone scripts and arguments.
 
 The full gate takes a few minutes. Playwright runs Vite in `test` mode with a
-deterministic stub provider, so browser tests run offline. Live
+deterministic stub provider, so browser tests run offline. Unit tests never
+touch the network either: every `node --test` script preloads
+`test/no-network.ts`, which fails any request to a non-loopback host with an
+error naming the destination, so a test that forgets to mock its provider
+fails instead of calling a real API. Pass `--import ./test/no-network.ts` when running one
+file by hand. Live
 model evaluations are described in [evals](evals/README.md). A paid run takes
 both `--live` and `--budget-usd` on the command line (`EVAL_LIVE=1` and a budget
 variable for the promptfoo comparisons).
