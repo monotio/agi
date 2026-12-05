@@ -43,63 +43,63 @@ server is already running, give the browser tests their own port:
 
 ### Commands
 
-| Command                                                      | Purpose                                                               |
-| ------------------------------------------------------------ | --------------------------------------------------------------------- |
-| `npm run dev`                                                | Start Vite on port 5199                                               |
-| `npm run build`                                              | Compile and build; report bundle budgets                              |
-| `npm run check:bundle`                                       | Verify activity load boundaries and bundle budgets after building     |
-| `npm run verify:deploy`                                      | Verify deployed build identity and asset digests; see docs/hosting.md |
-| `npm test`                                                   | Engine unit tests                                                     |
-| `npm run test:app`                                           | App adapter, storage, worker and provider tests                       |
-| `npm run test:e2e`                                           | Browser scenarios on a test server                                    |
-| `npm run prove:walkthrough`                                  | Run a fixture walkthrough; see docs/testing.md                        |
-| `npm run walkthrough:generate`                               | Regenerate bundled walkthrough tapes from local fixtures              |
-| `npm run media:capture`                                      | Capture original project media with deterministic providers           |
-| `npm run typecheck`                                          | Check root and eval TypeScript projects                               |
-| `npm run typecheck:app`                                      | Check app DOM and worker TypeScript projects                          |
-| `npm run check:dependencies`                                 | Check installed dependencies at both roots                            |
-| `npm run check`                                              | Dependency, type, lint, formatting, unit test and stored eval gate    |
-| `npm run eval:genesis`                                       | Authoring evaluation: genesis; see evals/README.md                    |
-| `npm run eval:image-style`                                   | Offline image-style evaluation                                        |
-| `npm run eval:picture`                                       | Authoring evaluation: picture; see evals/README.md                    |
-| `npm run eval:remix`                                         | Authoring evaluation: remix; see evals/README.md                      |
-| `npm run eval:references`                                    | Authoring evaluation: references; see evals/README.md                 |
-| `npm run eval:cache`                                         | Authoring evaluation: cache; see evals/README.md                      |
-| `npm run eval:matrix`                                        | Authoring evaluation: matrix; see evals/README.md                     |
-| `npm run eval:snapshot`                                      | Authoring evaluation: snapshot; see evals/README.md                   |
-| `npm run fixtures:audit`                                     | Audit supplied fixture identities                                     |
-| `npm run conformance`                                        | Capture and compare picture or runtime observations                   |
-| `npm run eval:replay`                                        | Authoring evaluation: replay; see evals/README.md                     |
-| `npm run eval`                                               | Run the promptfoo Genesis configuration; see evals/README.md          |
-| `npm run language-server`                                    | LOGIC stdio language server; see docs/editor-setup.md                 |
-| `npm run lint`                                               | ESLint with zero warnings                                             |
-| `npm run lint:dead`                                          | Find unused files, exports and dependencies with knip                 |
-| `npm run lint:deps`                                          | Check import boundaries, Home static imports and cycles               |
-| `npm run mutation`                                           | Stryker mutation report for picture and editor kernels                |
-| `npm run mutation:test`                                      | Run the picture and editor tests used by mutation testing             |
-| `npm run lint:fix`                                           | Apply ESLint fixes                                                    |
-| `npm run lint:tokens`                                        | Check design-token ratchet; -- --update records a reviewed baseline   |
-| `npm run lint:ast`                                           | Structural rules, suppression checks and rule tests                   |
-| `npm run format`                                             | Format with Prettier                                                  |
-| `npm run format:check`                                       | Check formatting                                                      |
-| `npm --prefix app run dev`                                   | Start Vite with app defaults                                          |
-| `npm --prefix app run build`                                 | Build the browser app                                                 |
-| `npm --prefix app run preview`                               | Serve app/dist for a local preview                                    |
-| `npm --prefix app run e2e`                                   | Chromium browser scenarios except @perf and @walkthrough-full         |
-| `npm --prefix app run e2e:perf`                              | Performance budgets, one worker                                       |
-| `npm --prefix app run e2e:walkthrough-full`                  | Every walkthrough tape replayed whole, with local game fixtures       |
-| `npm --prefix app run e2e:webkit`                            | Both WebKit projects in one run                                       |
-| `npm --prefix app run e2e:phone`                             | Scenarios tagged @phone in WebKit                                     |
-| `npm --prefix app run e2e:webkit-desktop`                    | Scenarios tagged @webkit-desktop in WebKit                            |
-| `npm --prefix app run typecheck`                             | Check app DOM and worker projects                                     |
-| `npm --prefix app run e2e:production`                        | Browser checks against production output or AGI_DEPLOY_URL            |
-| `npm --prefix app run e2e:ui`                                | Interactive Playwright runner                                         |
-| `npm --prefix evals run eval`                                | Promptfoo Genesis comparison                                          |
-| `npm --prefix evals run eval:effort`                         | Promptfoo effort comparison                                           |
-| `npm --prefix evals run eval:replay`                         | Offline stored cases                                                  |
-| `npm --prefix evals run test`                                | Alias for offline stored cases                                        |
-| `node --test --experimental-strip-types test/<file>.test.ts` | One engine test file                                                  |
-| `npm --prefix app run e2e -- e2e/<file>.spec.ts`             | One browser spec                                                      |
+| Command                                                                                    | Purpose                                                               |
+| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| `npm run dev`                                                                              | Start Vite on port 5199                                               |
+| `npm run build`                                                                            | Compile and build; report bundle budgets                              |
+| `npm run check:bundle`                                                                     | Verify activity load boundaries and bundle budgets after building     |
+| `npm run verify:deploy`                                                                    | Verify deployed build identity and asset digests; see docs/hosting.md |
+| `npm test`                                                                                 | Engine unit tests                                                     |
+| `npm run test:app`                                                                         | App adapter, storage, worker and provider tests                       |
+| `npm run test:e2e`                                                                         | Browser scenarios on a test server                                    |
+| `npm run prove:walkthrough`                                                                | Run a fixture walkthrough; see docs/testing.md                        |
+| `npm run walkthrough:generate`                                                             | Regenerate bundled walkthrough tapes from local fixtures              |
+| `npm run media:capture`                                                                    | Capture original project media with deterministic providers           |
+| `npm run typecheck`                                                                        | Check root and eval TypeScript projects                               |
+| `npm run typecheck:app`                                                                    | Check app DOM and worker TypeScript projects                          |
+| `npm run check:dependencies`                                                               | Check installed dependencies at both roots                            |
+| `npm run check`                                                                            | Dependency, type, lint, formatting, unit test and stored eval gate    |
+| `npm run eval:genesis`                                                                     | Authoring evaluation: genesis; see evals/README.md                    |
+| `npm run eval:image-style`                                                                 | Offline image-style evaluation                                        |
+| `npm run eval:picture`                                                                     | Authoring evaluation: picture; see evals/README.md                    |
+| `npm run eval:remix`                                                                       | Authoring evaluation: remix; see evals/README.md                      |
+| `npm run eval:references`                                                                  | Authoring evaluation: references; see evals/README.md                 |
+| `npm run eval:cache`                                                                       | Authoring evaluation: cache; see evals/README.md                      |
+| `npm run eval:matrix`                                                                      | Authoring evaluation: matrix; see evals/README.md                     |
+| `npm run eval:snapshot`                                                                    | Authoring evaluation: snapshot; see evals/README.md                   |
+| `npm run fixtures:audit`                                                                   | Audit supplied fixture identities                                     |
+| `npm run conformance`                                                                      | Capture and compare picture or runtime observations                   |
+| `npm run eval:replay`                                                                      | Authoring evaluation: replay; see evals/README.md                     |
+| `npm run eval`                                                                             | Run the promptfoo Genesis configuration; see evals/README.md          |
+| `npm run language-server`                                                                  | LOGIC stdio language server; see docs/editor-setup.md                 |
+| `npm run lint`                                                                             | ESLint with zero warnings                                             |
+| `npm run lint:dead`                                                                        | Find unused files, exports and dependencies with knip                 |
+| `npm run lint:deps`                                                                        | Check import boundaries, Home static imports and cycles               |
+| `npm run mutation`                                                                         | Stryker mutation report for picture and editor kernels                |
+| `npm run mutation:test`                                                                    | Run the picture and editor tests used by mutation testing             |
+| `npm run lint:fix`                                                                         | Apply ESLint fixes                                                    |
+| `npm run lint:tokens`                                                                      | Check design-token ratchet; -- --update records a reviewed baseline   |
+| `npm run lint:ast`                                                                         | Structural rules, suppression checks and rule tests                   |
+| `npm run format`                                                                           | Format with Prettier                                                  |
+| `npm run format:check`                                                                     | Check formatting                                                      |
+| `npm --prefix app run dev`                                                                 | Start Vite with app defaults                                          |
+| `npm --prefix app run build`                                                               | Build the browser app                                                 |
+| `npm --prefix app run preview`                                                             | Serve app/dist for a local preview                                    |
+| `npm --prefix app run e2e`                                                                 | Chromium browser scenarios except @perf and @walkthrough-full         |
+| `npm --prefix app run e2e:perf`                                                            | Performance budgets, one worker                                       |
+| `npm --prefix app run e2e:walkthrough-full`                                                | Every walkthrough tape replayed whole, with local game fixtures       |
+| `npm --prefix app run e2e:webkit`                                                          | Both WebKit projects in one run                                       |
+| `npm --prefix app run e2e:phone`                                                           | Scenarios tagged @phone in WebKit                                     |
+| `npm --prefix app run e2e:webkit-desktop`                                                  | Scenarios tagged @webkit-desktop in WebKit                            |
+| `npm --prefix app run typecheck`                                                           | Check app DOM and worker projects                                     |
+| `npm --prefix app run e2e:production`                                                      | Browser checks against production output or AGI_DEPLOY_URL            |
+| `npm --prefix app run e2e:ui`                                                              | Interactive Playwright runner                                         |
+| `npm --prefix evals run eval`                                                              | Promptfoo Genesis comparison                                          |
+| `npm --prefix evals run eval:effort`                                                       | Promptfoo effort comparison                                           |
+| `npm --prefix evals run eval:replay`                                                       | Offline stored cases                                                  |
+| `npm --prefix evals run test`                                                              | Alias for offline stored cases                                        |
+| `node --import ./test/no-network.ts --test --experimental-strip-types test/<file>.test.ts` | One engine test file                                                  |
+| `npm --prefix app run e2e -- e2e/<file>.spec.ts`                                           | One browser spec                                                      |
 
 See the [CLI reference](docs/scripts.md) for standalone scripts and arguments.
 

@@ -43,7 +43,7 @@ function blocked(destination: string): Error {
 const LOCAL_PROTOCOLS = new Set(["data:", "blob:", "file:"]);
 
 const realFetch = globalThis.fetch;
-globalThis.fetch = async function guardedFetch(
+const guardedFetch = async function guardedFetch(
   input: string | URL | Request,
   init?: RequestInit,
 ): Promise<Response> {
@@ -53,6 +53,7 @@ globalThis.fetch = async function guardedFetch(
   }
   return realFetch(input, init);
 };
+globalThis.fetch = guardedFetch;
 
 /**
  * The remote host a `Socket#connect` call would dial, or undefined when it
@@ -76,11 +77,18 @@ function remoteDestination(args: readonly unknown[]): string | undefined {
 }
 
 const realConnect = net.Socket.prototype.connect;
-net.Socket.prototype.connect = function guardedConnect(
-  this: net.Socket,
-  ...args: unknown[]
-): net.Socket {
+const guardedConnect = function guardedConnect(this: net.Socket, ...args: unknown[]): net.Socket {
   const destination = remoteDestination(args);
   if (destination !== undefined) throw blocked(destination);
   return Reflect.apply(realConnect, this, args) as net.Socket;
 } as typeof realConnect;
+net.Socket.prototype.connect = guardedConnect;
+
+/**
+ * Whether this guard currently owns `fetch` and `Socket#connect`. A test that
+ * makes real-looking requests checks this first, so it fails before any
+ * request when the guard is missing or has been replaced.
+ */
+export function isNetworkGuarded(): boolean {
+  return globalThis.fetch === guardedFetch && net.Socket.prototype.connect === guardedConnect;
+}
