@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertLiveEnv, assertLiveRun, LiveRunRefused } from "../lib/live-guard.ts";
 import { providerMatrix } from "../configs/providers.ts";
+import { DEADLINES } from "../../test/deadlines.ts";
 import { runGenesisSession, type GenesisOptions } from "../providers/genesis-session.ts";
 
 const KEYS = {
@@ -133,7 +134,7 @@ test("every command-line harness refuses without --live and sends nothing", asyn
       child.stderr.on("data", (chunk) => {
         output += chunk;
       });
-      const timer = setTimeout(() => child.kill(), 60000);
+      const timer = setTimeout(() => child.kill(), DEADLINES.childProcess);
       const code = await new Promise((resolve) => child.on("close", resolve));
       clearTimeout(timer);
       assert.notEqual(code, 0, `${harness.file} exited 0:\n${output}`);
