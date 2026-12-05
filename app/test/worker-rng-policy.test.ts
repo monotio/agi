@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { test } from "node:test";
 import { randomSource } from "../../src/agent/gameTestSteps.ts";
 import { parseGameTests, serializeGameTests } from "../../src/agent/gameTestFormat.ts";
@@ -100,17 +101,47 @@ test("deterministic game-test entropy advances while released v1 retains its seq
   );
 });
 
-test("Launch and v2 walkthrough wander progress at seed 58235 under a subprocess watchdog", () => {
+// Runs `script` in a child node and fails if the work after its imports runs
+// past `limitMs`. The clock starts when the child prints "ready" (after its
+// imports), so node startup and type-stripping the module graph, which take
+// several seconds on a loaded machine, don't count against the limit; only
+// the code under test does. A hang there (stdout to a pipe is synchronous on
+// Linux, so "ready" is out before any loop) gets SIGKILL.
+async function runWatched(
+  script: string,
+  limitMs: number,
+): Promise<{ code: number | null; timedOut: boolean; stderr: string }> {
+  const child = spawn(
+    process.execPath,
+    ["--experimental-strip-types", "--input-type=module", "-e", script],
+    { cwd: new URL("../..", import.meta.url), stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let stdout = "";
+  let stderr = "";
+  let timer: NodeJS.Timeout | undefined;
+  let timedOut = false;
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    stdout += chunk;
+    if (timer === undefined && stdout.includes("ready\n")) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        child.kill("SIGKILL");
+      }, limitMs);
+    }
+  });
+  const [code] = (await once(child, "close")) as [number | null];
+  clearTimeout(timer);
+  return { code, timedOut, stderr };
+}
+
+test("Launch and v2 walkthrough wander progress at seed 58235 under a subprocess watchdog", async () => {
   for (const entry of ["launch", "replay"] as const) {
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--experimental-strip-types",
-        "--input-type=module",
-        "-e",
-        `
+    const result = await runWatched(
+      `
       import { workerHarness, gameContainer } from './app/test/worker-ctx.ts';
       import { buildView } from './src/view/view.ts';
+      process.stdout.write('ready\\n');
       const game = gameContainer(['if(equaln(v0,0)){new.room(1);}call.v(v0);return;', 'if(isset(f5)){load.view(0);animate.obj(o0);set.view(o0,0);position(o0,80,120);draw(o0);wander(o0);}return;'], c => c.putResource('view',0,buildView({loops:[{cels:[{width:1,height:1,pixels:[1]}]}]})));
       const {ctx}=workerHarness(game);
       ctx.boot.currentBootFiles=game.files; ctx.boot.currentDictionary=new Map();
@@ -121,11 +152,10 @@ test("Launch and v2 walkthrough wander progress at seed 58235 under a subprocess
       ctx.run.rng.word=58235;
       ctx.fns.tickEngine(); ctx.fns.stopTimers();
     `,
-      ],
-      { cwd: new URL("../..", import.meta.url), timeout: 3000, encoding: "utf8" },
+      3000,
     );
-    assert.equal(result.error, undefined, `${entry}: ${result.error?.message}`);
-    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.timedOut, false, `${entry}: wander did not finish within 3000 ms`);
+    assert.equal(result.code, 0, result.stderr);
   }
 });
 
