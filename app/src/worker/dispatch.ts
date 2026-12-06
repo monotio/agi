@@ -259,6 +259,7 @@ export function onWorkerMessage(ctx: WorkerContext, msg: WorkerInbound): void {
       ctx.view.recording !== null &&
       (msg.type === "key" ||
         msg.type === "click" ||
+        msg.type === "tapWalk" ||
         msg.type === "direction" ||
         msg.type === "input" ||
         msg.type === "edit" ||
@@ -727,6 +728,10 @@ export function onWorkerMessage(ctx: WorkerContext, msg: WorkerInbound): void {
     }
     if (msg.type === "click") {
       ctx.fns.onClick(msg);
+      return;
+    }
+    if (msg.type === "tapWalk") {
+      ctx.fns.onTapWalk(msg);
       return;
     }
     if (msg.type === "menu") {

@@ -294,6 +294,11 @@ export type WorkerInbound =
   | { type: "key"; code: number; sessionId?: number; pointer?: boolean }
   | { type: "click"; x: number; y: number; sessionId?: number }
   /**
+   * A touch tap on the picture of a game without click-to-walk, at a frame
+   * pixel: the worker presses the arrow pointing from ego toward it.
+   */
+  | { type: "tapWalk"; x: number; y: number; sessionId?: number }
+  /**
    * The Amiga menu strip: the right button went down / the pointer moved /
    * the button came up at a screen pixel, a tap on a host-held (sticky)
    * strip, or a host cancel. Opening with `sticky` keeps the strip open

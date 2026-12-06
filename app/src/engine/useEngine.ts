@@ -340,7 +340,16 @@ export function useEngine(
     logAgent,
     getActiveWalkthroughSession: () => activeWalkthroughSession,
   });
-  const { sendInput, sendEdit, sendDirection, sendKey, sendClick, sendMenu, sendJoystick } = input;
+  const {
+    sendInput,
+    sendEdit,
+    sendDirection,
+    sendKey,
+    sendClick,
+    sendTapWalk,
+    sendMenu,
+    sendJoystick,
+  } = input;
   const startOverNote = useStartOverNote(state);
 
   let executionDebug: ReturnType<typeof createExecutionDebugLink> | undefined;
@@ -1677,6 +1686,10 @@ export function useEngine(
     sendClick: (x: number, y: number, sessionId?: number) => {
       startOverNote.noteInput();
       sendClick(x, y, sessionId);
+    },
+    sendTapWalk: (x: number, y: number) => {
+      startOverNote.noteInput();
+      sendTapWalk(x, y);
     },
     sendMenu: (op: MenuOp, x: number, y: number, sticky?: boolean) => {
       startOverNote.noteInput();
