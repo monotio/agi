@@ -118,6 +118,22 @@ test("touch function keys cannot insert characters into a string prompt @phone",
   await expect.poll(async () => (await textHook(page)).rows.join("\n")).toContain("Name: Ada");
 });
 
+test("touch keys are captioned with the game's menu name for them, and only then @phone", async ({
+  page,
+}) => {
+  await boot(page);
+  const pad = page.getByTestId("touch-controls");
+  await pad.getByText("Keys", { exact: true }).tap();
+  // F1 runs controller 1, which the game's menu names "Answer"; F3 runs
+  // controller 3, which no menu item names, so it stays uncaptioned.
+  const f1 = pad.getByRole("button", { name: "F1", exact: true });
+  await expect(f1).toHaveAccessibleDescription("Answer");
+  await expect(f1.locator(".key-caption")).toHaveText("Answer");
+  await expect(
+    pad.getByRole("button", { name: "F3", exact: true }).locator(".key-caption"),
+  ).toHaveCount(0);
+});
+
 test("desktop navigation includes diagonals", async ({ page }) => {
   await boot(page);
   await page.getByTestId("input-line").focus();

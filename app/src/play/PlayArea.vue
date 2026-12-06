@@ -34,7 +34,7 @@ import { FRAME_HEIGHT, FRAME_WIDTH } from "../render/composite.ts";
 import { amigaPointerCursor } from "./amigaPointer.ts";
 import type { ModalKind } from "../engine/useEngine.ts";
 import { modalWaitsOnClock } from "../engine/useEngineTypes.ts";
-import { movementDirection } from "./gameControls.ts";
+import { movementDirection, touchKeyLabels } from "./gameControls.ts";
 import { CHORD_WINDOW_MS, createMovementDriver } from "./movementChordMachine.ts";
 import { useArrowDiagonals } from "../settings/arrowDiagonals.ts";
 import {
@@ -381,6 +381,10 @@ const escOpensMenu = computed(
   () =>
     state.controls.some((control) => control.key === AGI_KEY.ESCAPE) &&
     state.controls.some((control) => control.menuItems.length > 0),
+);
+/** Captions for the touch key panel: what this game does with each key. */
+const touchKeyCaptions = computed(() =>
+  touchKeyLabels(state.controls, { escOpensMenu: escOpensMenu.value }),
 );
 const hasKeyPrompt = computed(() =>
   state.rows.some((r) => r.toLowerCase().includes("press any key")),
@@ -1396,6 +1400,7 @@ defineExpose({
       :hold="state.holdToMove"
       :profile="state.profile"
       :menu="amigaMenuReady"
+      :key-labels="touchKeyCaptions"
       @direction="onTouchDirection"
       @key="onVirtualKey"
       @menu="onTouchMenu"

@@ -5,13 +5,22 @@ import { FUNCTION_KEYS } from "./gameControls.ts";
 import UiIcon from "../ui/UiIcon.vue";
 import UiSelect from "../ui/UiSelect.vue";
 
-const { disabled, navigating, hold, profile, menu } = defineProps<{
+const {
+  disabled,
+  navigating,
+  hold,
+  profile,
+  menu,
+  keyLabels = {},
+} = defineProps<{
   disabled: boolean;
   navigating: boolean;
   hold: boolean;
   profile: string | null;
   /** The game's Amiga menu strip can open now: offer it, since touch has no right button. */
   menu: boolean;
+  /** What this game does with a key, by AGI key word (gameControls.ts touchKeyLabels). */
+  keyLabels?: Record<number, string>;
 }>();
 const emit = defineEmits<{
   direction: [direction: number];
@@ -172,7 +181,17 @@ onBeforeUnmount(() => {
       </div>
       <div class="action-keys">
         <button type="button" :disabled @click="emit('key', AGI_KEY.ENTER)">Enter</button>
-        <button type="button" :disabled @click="emit('key', AGI_KEY.ESCAPE)">Esc</button>
+        <button
+          type="button"
+          :disabled
+          :aria-label="keyLabels[AGI_KEY.ESCAPE] ? 'Esc' : undefined"
+          :aria-describedby="keyLabels[AGI_KEY.ESCAPE] ? 'key-caption-esc' : undefined"
+          @click="emit('key', AGI_KEY.ESCAPE)"
+        >
+          Esc<small v-if="keyLabels[AGI_KEY.ESCAPE]" id="key-caption-esc" class="key-caption">{{
+            keyLabels[AGI_KEY.ESCAPE]
+          }}</small>
+        </button>
         <button type="button" :disabled @click="emit('key', AGI_KEY.SPACE)">Space</button>
         <button v-if="menu" type="button" :disabled data-testid="touch-menu" @click="emit('menu')">
           Menu
@@ -198,9 +217,14 @@ onBeforeUnmount(() => {
           :key="label"
           type="button"
           :disabled
+          :aria-label="keyLabels[code] ? label : undefined"
+          :aria-describedby="keyLabels[code] ? `key-caption-${code}` : undefined"
           @click="emit('key', code)"
         >
-          {{ label }}
+          {{ label
+          }}<small v-if="keyLabels[code]" :id="`key-caption-${code}`" class="key-caption">{{
+            keyLabels[code]
+          }}</small>
         </button>
       </div>
       <label class="modifier"
@@ -338,6 +362,14 @@ summary::-webkit-details-marker {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 5px;
   margin: 8px 0;
+}
+/* The game's own name for a key, under the key's name. */
+.key-caption {
+  display: block;
+  font-size: var(--text-2xs);
+  line-height: 1.15;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
 }
 .modifier {
   display: flex;

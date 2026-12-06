@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { gameShortcuts, movementDirection } from "../src/play/gameControls.ts";
+import { gameShortcuts, movementDirection, touchKeyLabels } from "../src/play/gameControls.ts";
 import { createGamepadPoll, nativeGameKey } from "../src/play/useGameKeys.ts";
 import { translatePlatformKey, type JoystickSample } from "../../src/runtime/keys.ts";
 
@@ -245,3 +245,49 @@ for (const presentation of ["iigs", "pc", "amiga"]) {
     assert.deepEqual(rig.keys, [0x0101]);
   });
 }
+
+// The touch key panel captions each key with what this game does with it,
+// read from the game's own menu text; a key the menu never names stays bare.
+test("touch key captions come from the game's menu items, never a guess", () => {
+  const item = (text: string) => [{ heading: "File", text, enabled: true }];
+  const labels = touchKeyLabels(
+    [
+      { key: 0x3f00, controller: 3, menuItems: item("Save     <F5>") },
+      { key: 0x3c00, controller: 4, menuItems: item("Sound On/Off      <F2>") },
+      { key: 0x0012, controller: 5, menuItems: item("Color/BW      <Ctrl R>") },
+      { key: 0x0009, controller: 6, menuItems: item("Inventory  <Tab>") },
+      { key: 0x4300, controller: 7, menuItems: item("Restart") },
+      // F3 → echo.line: no menu item, so no caption.
+      { key: 0x3d00, controller: 27, menuItems: [] },
+      // A joystick button's binding is not a key on this panel.
+      { key: 0x0401, controller: 6, menuItems: item("Help   <F1>") },
+      { key: 0x4600, controller: null, menuItems: [], label: "Show trace" },
+    ],
+    { escOpensMenu: false },
+  );
+  assert.deepEqual(labels, {
+    [0x3f00]: "Save",
+    [0x3c00]: "Sound On/Off",
+    [0x0012]: "Color/BW",
+    [0x0009]: "Inventory",
+    [0x4300]: "Restart",
+    [0x4600]: "Show trace",
+  });
+});
+
+test("Esc is captioned Menu only when it opens the game's menu", () => {
+  const esc = { key: 0x001b, controller: 1, menuItems: [] };
+  assert.deepEqual(touchKeyLabels([esc], { escOpensMenu: true }), { [0x001b]: "Menu" });
+  assert.deepEqual(touchKeyLabels([esc], { escOpensMenu: false }), {});
+});
+
+test("the shortcut list drops a bracketed key suffix the game wrote itself", () => {
+  const [save] = gameShortcuts([
+    {
+      key: 0x3f00,
+      controller: 3,
+      menuItems: [{ heading: "File", text: "Save  <F5>", enabled: true }],
+    },
+  ]);
+  assert.equal(save!.label, "Save");
+});
