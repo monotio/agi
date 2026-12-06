@@ -731,6 +731,11 @@ Documentation-only changes need consistency and formatting checks.
 - Compatibility suites also run against game files you supply in
   `games/<folder>/`. Those folders are ignored by git and excluded from
   production builds, and missing inputs produce explicit test skips.
+- Waits for a condition and child processes use the hang deadlines in
+  `test/deadlines.ts`, named by kind of work. They leave room for a loaded
+  machine running the full gate, so only a hang fails. A watchdog that bounds
+  the code under test runs it with `runWatched` from `test/watchdog.ts`, which
+  starts its own limit once the child's imports have loaded.
 
 [Testing](docs/testing.md) covers game fixtures, walkthrough proofs, browser
 replay, reference comparisons and recorded game tests.
