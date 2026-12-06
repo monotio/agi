@@ -157,6 +157,61 @@ test("CRT Off renders exactly the flat material's pixels and reuses the shader @
   expect(Buffer.from(off.rgba).equals(Buffer.from(flat.rgba))).toBe(true);
 });
 
+test("CRT Off shows the game's exact pixels whatever has the keyboard @phone", async ({ page }) => {
+  // Off means the plain frame: no keyboard light on the glass edge and no
+  // standby dimming drawn into the picture (the page outlines it instead).
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  const source = await page.evaluate(async () => {
+    const { AgiStage } = await import("/src/three/AgiStage.ts");
+    const canvas = document.createElement("canvas");
+    canvas.dataset["testid"] = "crt-exact";
+    canvas.style.cssText = "position:fixed;inset:0;width:1280px;height:800px;z-index:9999";
+    document.body.append(canvas);
+    const stage = await AgiStage.create(canvas);
+    if (!stage) throw new Error("GPU stage unavailable");
+    const frame = new Uint8Array(320 * 200 * 4);
+    for (let y = 0; y < 200; y++)
+      for (let x = 0; x < 320; x++)
+        frame.set([(x % 16) * 17, (y % 16) * 17, ((x + y) % 16) * 17, 255], (y * 320 + x) * 4);
+    stage.crtAmount = 0;
+    stage.render(frame, true);
+    (window as unknown as { crtStage: unknown }).crtStage = stage;
+    return [...frame];
+  });
+  const canvas = page.getByTestId("crt-exact");
+  await expect(canvas).toBeVisible();
+  const mismatches = async (focused: boolean, standby: boolean) => {
+    await page.evaluate(
+      ([f, s]) => {
+        const stage = (
+          window as unknown as {
+            crtStage: { setAttention(f: boolean, s: boolean): void; flush(): void };
+          }
+        ).crtStage;
+        stage.setAttention(f!, s!);
+        stage.flush();
+      },
+      [focused, standby],
+    );
+    const image = decodePng(await canvas.screenshot());
+    const scale = image.width / 320;
+    let wrong = 0;
+    for (let y = 0; y < image.height; y++)
+      for (let x = 0; x < image.width; x++) {
+        const at = (y * image.width + x) * 4;
+        const from = (Math.floor(y / scale) * 320 + Math.floor(x / scale)) * 4;
+        for (let c = 0; c < 3; c++) if (image.rgba[at + c] !== source[from + c]) wrong++;
+      }
+    return wrong;
+  };
+  // WebKit's compositor may still show the page under a new WebGL canvas.
+  await expect.poll(() => mismatches(false, false)).toBe(0);
+  expect(await mismatches(true, false), "the game has the keyboard").toBe(0);
+  expect(await mismatches(false, true), "the keyboard is elsewhere").toBe(0);
+});
+
 test("CRT screenshots show every step and Settings fits each screen @phone", async ({
   page,
   browserName,

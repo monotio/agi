@@ -1098,6 +1098,7 @@ defineExpose({
           active: state.phase === 'running',
           'gpu-stage': !!gpuBackend,
           tube: !!gpuBackend && crtAmount > 0,
+          'flat-keys': !!gpuBackend && crtAmount <= 0 && gameFocused,
           shaking: shakeSurfaceStyle !== undefined,
           remixing: state.powerUp.open && state.powerUp.mode !== 'ask',
         }"
@@ -1545,9 +1546,11 @@ defineExpose({
 .input-row input {
   font-size: var(--text-lg);
 }
-/* The GPU stage lights its own glass while the game has the keyboard
-   (AgiStage setAttention); the 2D fallback keeps an outline. */
-.screen:not(.gpu-stage):has(.input-row input:focus) {
+/* The CRT lights its own glass while the game has the keyboard (AgiStage
+   setAttention). CRT Off keeps the picture exact, so the page draws the same
+   outline as the 2D fallback outside it. */
+.screen:not(.gpu-stage):has(.input-row input:focus),
+.screen.flat-keys {
   outline: 2px solid var(--action-line);
   outline-offset: 3px;
 }
