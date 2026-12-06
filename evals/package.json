@@ -11,7 +11,7 @@
   "scripts": {
     "eval": "promptfoo eval -c configs/genesis.ts",
     "eval:effort": "promptfoo eval -c configs/effort.ts",
-    "eval:replay": "cd .. && node --test --experimental-strip-types \"evals/tests/**/*.test.ts\"",
+    "eval:replay": "cd .. && node --import ./test/no-network.ts --test --experimental-strip-types \"evals/tests/**/*.test.ts\"",
     "test": "npm run eval:replay"
   },
   "devDependencies": {
