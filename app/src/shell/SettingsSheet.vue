@@ -14,6 +14,7 @@ import GameDownloadDialog from "../home/GameDownloadDialog.vue";
 import { useLogicFormatSettings } from "../settings/logicFormat.ts";
 import { useAmigaRegion } from "../settings/amigaRegion.ts";
 import { usePcDisplay } from "../settings/pcDisplay.ts";
+import { useArrowDiagonals } from "../settings/arrowDiagonals.ts";
 import { pcDisplaysFor } from "../../../src/runtime/display.ts";
 import { PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
 import { CRT_STEPS } from "../settings/crtPreference.ts";
@@ -57,6 +58,7 @@ const crtId = useId();
 const amigaRegionId = useId();
 const { region: amigaRegion, setRegion: setAmigaRegion } = useAmigaRegion();
 const pcDisplayId = useId();
+const { enabled: arrowDiagonals, setEnabled: setArrowDiagonals } = useArrowDiagonals();
 const { display: pcDisplay, setDisplay: setPcDisplay } = usePcDisplay();
 /** The displays the running game's build verifies; the choice shows when there are two. */
 const pcDisplays = computed(() =>
@@ -318,7 +320,7 @@ defineExpose({ toggle, close, open });
           :aria-expanded="advanced"
           @click="advanced = !advanced"
         >
-          <span>Advanced…<small>Sound chip, screen and diagnostics</small></span>
+          <span>Advanced…<small>Sound chip, screen, controls and diagnostics</small></span>
           <UiIcon
             class="settings-row__chevron"
             :name="advanced ? 'chevron-up' : 'chevron-down'"
@@ -374,6 +376,14 @@ defineExpose({ toggle, close, open });
               </UiSelect>
             </span>
           </div>
+          <UiSwitch
+            class="settings-row"
+            data-testid="toggle-arrow-diagonals"
+            :model-value="arrowDiagonals"
+            @update:model-value="setArrowDiagonals"
+          >
+            Arrow diagonals<small>Two arrows pressed together walk the diagonal</small>
+          </UiSwitch>
           <UiSwitch
             v-if="state.phase === 'running'"
             class="settings-row"

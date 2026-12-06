@@ -43,6 +43,8 @@ import {
   type JoystickSample,
 } from "../../../src/runtime/keys.ts";
 import { GLYPH_CURSOR, TEXT_COLS } from "../../../src/runtime/textSurface.ts";
+import { createArrowChords } from "./arrowChords.ts";
+import { useArrowDiagonals } from "../settings/arrowDiagonals.ts";
 
 const props = defineProps<{
   touchControls: boolean;
@@ -751,6 +753,7 @@ function claimGameFocus(): void {
 function triggerKey(code: number): void {
   resumeAudio();
   bridge.closeNavMenus();
+  movementKeys.flush();
   sendKey(code);
   if (!props.touchControls) inputEl.value?.focus({ preventScroll: true });
 }
@@ -953,17 +956,25 @@ function onVirtualKey(code: number): void {
   } else sendKey(code);
 }
 
-const heldMovementKeys = new Set<string>();
+const arrowDiagonals = useArrowDiagonals();
+const movementKeys = createArrowChords({
+  send: (dir) => sendDirection(dir),
+  schedule: (run, ms) => setTimeout(run, ms),
+  cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+});
+onBeforeUnmount(movementKeys.clear);
 
 /** Movement-key half of the global keydown arbitration (App.vue calls in). */
 function movementKeyDown(ev: KeyboardEvent): boolean {
   const dir = movementDirection(ev);
-  if (dir === undefined) return false;
-  const physicalKey = ev.code && ev.code !== "Unidentified" ? ev.code : ev.key;
-  if (!ev.repeat && !heldMovementKeys.has(physicalKey)) {
-    heldMovementKeys.add(physicalKey);
-    sendDirection(dir);
+  if (dir === undefined) {
+    movementKeys.flush();
+    return false;
   }
+  const physicalKey = ev.code && ev.code !== "Unidentified" ? ev.code : ev.key;
+  // Arrows steer an open menu or inventory one step at a time.
+  if (!ev.repeat)
+    movementKeys.press(physicalKey, dir, arrowDiagonals.enabled.value && state.modal === null);
   ev.preventDefault();
   return true;
 }
@@ -971,7 +982,7 @@ function movementKeyDown(ev: KeyboardEvent): boolean {
 /** The global keyup half: release the direction the key was holding. */
 function movementKeyUp(ev: KeyboardEvent): void {
   const physicalKey = ev.code && ev.code !== "Unidentified" ? ev.code : ev.key;
-  if (!heldMovementKeys.delete(physicalKey)) return;
+  if (!movementKeys.release(physicalKey)) return;
   if (state.phase === "running" && !state.walkthrough.active) {
     sendDirection(0);
     ev.preventDefault();
@@ -979,8 +990,7 @@ function movementKeyUp(ev: KeyboardEvent): void {
 }
 
 function releaseMovement(): void {
-  if (!state.walkthrough.active && heldMovementKeys.size) sendDirection(0);
-  heldMovementKeys.clear();
+  if (movementKeys.clear() && !state.walkthrough.active) sendDirection(0);
 }
 
 /**
