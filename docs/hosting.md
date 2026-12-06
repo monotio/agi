@@ -49,6 +49,7 @@ deployed `index.html`.
       "author": "Your studio",
       "license": "MIT",
       "path": "games/garden/",
+      "preview": "cover.png",
       "files": [
         "LOGDIR",
         "PICDIR",
@@ -72,10 +73,13 @@ deployed `index.html`.
   authoring conversations.
 - Paths are relative to the manifest on the same origin, including when the app
   is hosted under a subpath.
+- `preview` is optional: the file name of a PNG cover in the game's directory,
+  outside `files`. The card shows it before play.
 
-Each entry appears in **Your games** with a checked opening screenshot and
-**Play**. The opening check runs when its card comes into view and reports
-missing or broken resources before play. Playing stores that release in the
+Each entry appears in **Your games** with **Play**, and with its cover when it
+has one. Nothing else loads before play: **Play** fetches the declared files and
+checks the opening, reporting missing or broken resources before the game
+starts. Playing stores that release in the
 browser; later visits use the saved copy and checkpoint. Change the entry's
 version when you publish changed resources, so an existing player's saved
 release stays intact.
