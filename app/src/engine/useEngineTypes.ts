@@ -216,6 +216,8 @@ export interface EngineState {
   /** Active sound playback state */
   soundPlaying: boolean;
   soundMuted: boolean;
+  /** Sound stays off until the player taps or presses a key (phone browsers). */
+  soundLocked: boolean;
   soundMode: AudioMode;
   /** The interpreter is parked between cycles (remix mode). */
   paused: boolean;

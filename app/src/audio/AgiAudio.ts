@@ -55,6 +55,26 @@ const EMPTY_IIGS_BANK: IigsSources["bank"] = {
   },
 };
 
+/**
+ * Context states that a resume() brings back to running. "interrupted" is
+ * WebKit's state for a context the OS took away (another app, a call); it is
+ * outside the standard AudioContextState union, so it is matched as a string.
+ */
+function resumableState(state: string): boolean {
+  return state === "suspended" || state === "interrupted";
+}
+
+/** The W3C Audio Session API surface used here; not yet in lib.dom. */
+interface PageAudioSession {
+  type: string;
+}
+
+/** navigator.audioSession where the browser has it (Safari 16.4+). */
+function pageAudioSession(): PageAudioSession | null {
+  const nav = (globalThis as { navigator?: { audioSession?: PageAudioSession } }).navigator;
+  return nav?.audioSession ?? null;
+}
+
 export class AgiAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -97,6 +117,9 @@ export class AgiAudio {
     { osc: OscillatorNode; gain: GainNode; channel: number }
   >();
   private readonly contextFactory: (() => AudioContext) | undefined;
+  private readonly audioSession: PageAudioSession | null;
+  private readonly onSoundLockChange: ((locked: boolean) => void) | undefined;
+  private reportedLock: boolean | null = null;
   private activeNodes: { stop?: (when?: number) => void; disconnect: () => void }[] = [];
   /**
    * The most recent gain an event programmed per rendered lane; kept even
@@ -129,8 +152,15 @@ export class AgiAudio {
     volume?: number;
     muted?: boolean;
     contextFactory?: () => AudioContext;
+    /** Test seam: the page's audio session; null means the browser has none. */
+    audioSession?: PageAudioSession | null;
+    /** Called whenever soundLocked changes. */
+    onSoundLockChange?: (locked: boolean) => void;
   }) {
     this.contextFactory = options?.contextFactory;
+    this.audioSession =
+      options?.audioSession !== undefined ? options.audioSession : pageAudioSession();
+    this.onSoundLockChange = options?.onSoundLockChange;
     this.amigaRegion = options?.amigaRegion ?? "ntsc";
     if (options?.mode) this.mode = options.mode;
     if (options?.volume !== undefined) this.volume = Math.max(0, Math.min(1, options.volume));
@@ -229,17 +259,67 @@ export class AgiAudio {
   }
 
   /**
-   * Resumes AudioContext on user gesture to comply with browser autoplay policies.
-   * A pause owner outranks the unlock: the context stays frozen until released.
+   * Turns sound on from a user gesture (tap, click or key press), as browser
+   * autoplay policies require. Everything that needs the gesture runs
+   * synchronously, before the first await: phone WebKit only honours a
+   * context created and resumed inside the gesture itself, so the context is
+   * created here rather than by the first sound, which usually plays later
+   * without one. iOS also parks a running context as "interrupted" when the
+   * player switches apps; the next gesture brings it back like a suspended
+   * one. A pause owner outranks the unlock: the context stays frozen until
+   * released.
    */
   async resume(): Promise<void> {
-    if (this.ctx && this.ctx.state === "suspended" && !this.isPaused && !this.closedAudio) {
-      await this.ctx.resume();
+    if (this.closedAudio) return;
+    this.claimPlaybackSession();
+    const ctx = this.initContext();
+    if (resumableState(ctx.state) && !this.isPaused) {
+      try {
+        await ctx.resume();
+      } finally {
+        this.reportSoundLock();
+      }
+    }
+  }
+
+  /**
+   * True while the game's sound is off until the player taps or presses a
+   * key: no context yet, or one the browser holds suspended or interrupted.
+   * A deliberate pause is not a lock. A page cannot see the phone's silent
+   * switch, so this says nothing about it.
+   */
+  get soundLocked(): boolean {
+    if (this.closedAudio) return false;
+    if (!this.ctx) return true;
+    return this.ctx.state !== "running" && !this.isPaused;
+  }
+
+  private reportSoundLock(): void {
+    const locked = this.soundLocked;
+    if (locked === this.reportedLock) return;
+    this.reportedLock = locked;
+    this.onSoundLockChange?.(locked);
+  }
+
+  /**
+   * iOS gives Web Audio the "ambient" audio session by default, which the
+   * ring/silent switch mutes; the "playback" type plays like a music app or a
+   * video, switch or not (W3C Audio Session API, shipped in Safari 16.4).
+   * Browsers without the API are left as they are.
+   */
+  private claimPlaybackSession(): void {
+    const session = this.audioSession;
+    if (!session || session.type === "playback") return;
+    try {
+      session.type = "playback";
+    } catch {
+      /* A browser that refuses the type keeps its default session. */
     }
   }
 
   private initContext(): AudioContext {
     if (!this.ctx) {
+      this.claimPlaybackSession();
       if (this.contextFactory) this.ctx = this.contextFactory();
       else {
         const AudioCtx =
@@ -254,10 +334,14 @@ export class AgiAudio {
       // context created suspended, an OS interruption ends — so a held pause
       // is re-asserted from the state change, not only from our requests.
       if (typeof this.ctx.addEventListener === "function") {
-        this.stateListener = () => this.syncContextPause();
+        this.stateListener = () => {
+          this.syncContextPause();
+          this.reportSoundLock();
+        };
         this.ctx.addEventListener("statechange", this.stateListener);
       }
       this.syncContextPause();
+      this.reportSoundLock();
     }
     return this.ctx;
   }
@@ -286,6 +370,7 @@ export class AgiAudio {
   private applyPause(): void {
     this.applyMasterGain();
     this.syncContextPause();
+    this.reportSoundLock();
   }
 
   private applyMasterGain(): void {
@@ -317,7 +402,7 @@ export class AgiAudio {
     let transition: (() => Promise<void>) | null = null;
     if (this.isPaused && ctx.state === "running" && typeof ctx.suspend === "function")
       transition = () => ctx.suspend();
-    else if (!this.isPaused && ctx.state === "suspended" && typeof ctx.resume === "function")
+    else if (!this.isPaused && resumableState(ctx.state) && typeof ctx.resume === "function")
       transition = () => ctx.resume();
     if (!transition) return;
     this.pauseTransition = true;

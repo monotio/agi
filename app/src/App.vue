@@ -471,6 +471,17 @@ function onPageHide(): void {
 }
 
 /**
+ * Phone browsers start sound only inside a gesture, and iOS stops it when the
+ * player switches apps. Every tap or key press while a game runs turns it back
+ * on; typing a command is often the only gesture a phone player makes. These
+ * events are the ones WebKit counts as activation (a press start is not).
+ */
+const AUDIO_UNLOCK_EVENTS = ["pointerup", "touchend", "keydown"] as const;
+function unlockAudioFromGesture(): void {
+  if (state.phase === "running") resumeAudio().catch(() => {});
+}
+
+/**
  * Vite HMR (development only; the whole block is dead code in a build).
  *
  * A dev reload is a reload like any other, but it is one we get told about in
@@ -518,6 +529,8 @@ async function mountApplication(): Promise<void> {
   window.addEventListener("popstate", onPopState);
   document.addEventListener("visibilitychange", onPageHidden);
   window.addEventListener("pagehide", onPageHide);
+  for (const type of AUDIO_UNLOCK_EVENTS)
+    window.addEventListener(type, unlockAudioFromGesture, { capture: true, passive: true });
   try {
     await reconcileGameIndex();
     lib.refreshLibrary();
@@ -634,6 +647,8 @@ onUnmounted(() => {
   window.removeEventListener("popstate", onPopState);
   document.removeEventListener("visibilitychange", onPageHidden);
   window.removeEventListener("pagehide", onPageHide);
+  for (const type of AUDIO_UNLOCK_EVENTS)
+    window.removeEventListener(type, unlockAudioFromGesture, { capture: true });
   releaseAgentAudioPreviews();
   // Development only: this instance is being replaced by a hot update, and its
   // worker would otherwise keep ticking (and autosaving) behind the new one.
