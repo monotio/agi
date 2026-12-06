@@ -10,6 +10,7 @@
  */
 import { isNetworkGuarded } from "./no-network.ts";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
@@ -44,4 +45,23 @@ test("fetch to a loopback server still works", async (t) => {
   const { port } = server.address() as AddressInfo;
   const response = await fetch(`http://127.0.0.1:${port}/`);
   assert.equal(await response.text(), "ok");
+});
+
+test("every package script that runs node --test installs the guard", () => {
+  const packages = ["../package.json", "../app/package.json", "../evals/package.json"];
+  const unguarded: string[] = [];
+  let checked = 0;
+  for (const file of packages) {
+    const { scripts = {} } = JSON.parse(readFileSync(new URL(file, import.meta.url), "utf8")) as {
+      scripts?: Record<string, string>;
+    };
+    for (const [name, command] of Object.entries(scripts)) {
+      if (!/\bnode\b[^&|;]*--test\b/.test(command)) continue;
+      checked += 1;
+      if (!command.includes("--import ./test/no-network.ts"))
+        unguarded.push(file.slice(3) + " " + name);
+    }
+  }
+  assert.ok(checked > 0, "found no node --test scripts to check");
+  assert.deepEqual(unguarded, [], "these scripts run node --test without the network guard");
 });
