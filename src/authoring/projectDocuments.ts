@@ -401,11 +401,13 @@ function bindingsText(bindings: AuthoringState["bindings"]): string {
   return JSON.stringify(sorted);
 }
 
-function numBindings(
-  bindings: AuthoringState["bindings"],
-): Record<string, { readonly num: number }> {
+/** A flag or variable name compiles to its `f`/`v` operand, so the kind travels with the number. */
+function logicBindings(bindings: AuthoringState["bindings"]): CompileContext["bindings"] {
   return Object.fromEntries(
-    Object.entries(bindings).map(([name, binding]) => [name, { num: binding.num }]),
+    Object.entries(bindings).map(([name, binding]) => [
+      name,
+      { kind: binding.kind, num: binding.num },
+    ]),
   );
 }
 
@@ -422,7 +424,12 @@ interface CompileContext {
   readonly profile: AgiProfile;
   readonly maximumDrawableObjectIndex: number;
   readonly dictionary: ReadonlyMap<string, number>;
-  readonly bindings: Readonly<Record<string, { readonly num: number }>>;
+  readonly bindings: Readonly<
+    Record<
+      string,
+      { readonly kind: AuthoringState["bindings"][string]["kind"]; readonly num: number }
+    >
+  >;
 }
 
 /** The one compile path shared by source verification and image building. */
@@ -572,7 +579,7 @@ export function readProjectDocuments(input: ReadProjectDocumentsInput): ProjectD
     profile,
     maximumDrawableObjectIndex: inventoryLimit(container, profile),
     dictionary: new Map(),
-    bindings: numBindings(bindings),
+    bindings: logicBindings(bindings),
   };
 
   for (const key of Object.keys(input.sources ?? {}).sort()) {
@@ -732,7 +739,7 @@ export function compileProjectDocuments(
     profile,
     maximumDrawableObjectIndex: inventoryLimit(container, profile),
     dictionary,
-    bindings: numBindings(bindings),
+    bindings: logicBindings(bindings),
   };
 
   // Resolve every desired payload before touching the container; a rejected
@@ -787,7 +794,7 @@ export function compileProjectDocuments(
     files: Object.fromEntries(finalFiles),
     profileId: input.profileId,
     sources,
-    bindings: numBindings(bindings),
+    bindings: logicBindings(bindings),
   });
 
   const compiled = Object.freeze({

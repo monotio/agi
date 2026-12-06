@@ -538,7 +538,10 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
         profileId: profile.id,
         sources: candidate.sources,
         bindings: Object.fromEntries(
-          Object.entries(candidate.sourceBindings).map(([name, b]) => [name, { num: b.num }]),
+          Object.entries(candidate.sourceBindings).map(([name, b]) => [
+            name,
+            { kind: b.kind, num: b.num },
+          ]),
         ),
       });
       const documents = readProjectWorkspace(msg.candidate.documents);

@@ -491,3 +491,38 @@ describe("compileProjectDocuments", () => {
     assert.deepEqual(parsed, { "9": { revision: "21-abcdef12", tempo: 120 } });
   });
 });
+
+test("flag and variable names in a logic source compile as their flag and variable", () => {
+  // A named variable in a comparison must compile as `v5`; as a bare 5 it is
+  // two numbers compared, which the compiler rejects.
+  const source = "if (error_number > 0) {\n  set(game_won);\n}\nreturn;";
+  const bindings = {
+    error_number: { kind: "variable", num: 5 },
+    game_won: { kind: "flag", num: 50 },
+  } as const;
+  const payload = compileProjectLogic(source, {
+    profile: PROFILE,
+    dictionary: new Map(),
+    bindings,
+  }).assembly.payload;
+  const container = containerFromResources({ logic: new Map([[0, payload]]) });
+  container.putFile("WORDS.TOK", buildWordsTok([]));
+  const files = Object.fromEntries(container.files);
+
+  const read = readProjectDocuments({
+    files,
+    profileId: PROFILE_ID,
+    sources: { "logic:0": source },
+    bindings,
+  });
+  assert.deepEqual(read.diagnostics, []);
+  assert.equal(read.documents["logic:0"], source);
+
+  const compiled = compileProjectDocuments({
+    files,
+    profileId: PROFILE_ID,
+    documents: read.documents,
+  });
+  assert.deepEqual([...openContainer(compiled.files()).getResource("logic", 0)!], [...payload]);
+  assert.equal(compiled.build.logics[0]!.authored, source);
+});

@@ -248,7 +248,10 @@ function baseBuildId(
       profileId: inspection.profileId,
       sources,
       bindings: Object.fromEntries(
-        Object.entries(bindings).map(([name, binding]) => [name, { num: binding.num }]),
+        Object.entries(bindings).map(([name, binding]) => [
+          name,
+          { kind: binding.kind, num: binding.num },
+        ]),
       ),
     }).identity.buildId;
   } catch {

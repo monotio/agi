@@ -6,11 +6,14 @@ import { compileProjectLogic } from "../src/authoring/projectLogic.ts";
 import { DEFAULT_V2_PROFILE } from "../src/runtime/profile.ts";
 import { buildWordsTok } from "../src/logic/words.ts";
 
-function fixture(source = "return;") {
+function fixture(
+  source = "return;",
+  bindings: Parameters<typeof compileProjectLogic>[1]["bindings"] = {},
+) {
   const payload = compileProjectLogic(source, {
     profile: DEFAULT_V2_PROFILE,
     dictionary: new Map(),
-    bindings: {},
+    bindings,
   }).assembly.payload;
   const files = Object.fromEntries(
     containerFromResources({ logic: new Map([[0, payload]]) }).files,
@@ -107,4 +110,20 @@ test("invalid binding numbers are refused even for bytecode-only builds", () => 
       /binding/i,
     );
   }
+});
+
+test("named flags and variables keep their kind when a source is verified", () => {
+  const source = "if (error_number > 0) {\n  set(game_won);\n}\nreturn;";
+  const bindings = {
+    error_number: { kind: "variable", num: 5 },
+    game_won: { kind: "flag", num: 50 },
+  } as const;
+  const files = fixture(source, bindings);
+  const build = captureProjectBuild({
+    files,
+    profileId: "2.936",
+    sources: { 0: source },
+    bindings,
+  });
+  assert.equal(build.logics[0]!.authored, source);
 });

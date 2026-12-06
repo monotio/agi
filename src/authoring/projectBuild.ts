@@ -16,7 +16,8 @@ interface ProjectBuildInput {
   readonly profileId: ProfileId;
   /** Only exact authored sources belong here; missing entries remain bytecode-only. */
   readonly sources: Readonly<Record<string, string>>;
-  readonly bindings: Readonly<Record<string, { readonly num: number }>>;
+  /** Flag and variable names need their kind to compile as `f`/`v` operands. */
+  readonly bindings: Readonly<Record<string, { readonly kind?: string; readonly num: number }>>;
 }
 
 interface CapturedLogic {
@@ -70,7 +71,12 @@ export function captureProjectBuild(input: ProjectBuildInput) {
   const bindings = Object.fromEntries(
     Object.entries(input.bindings)
       .sort(([a], [b]) => compareCodePoints(a, b))
-      .map(([name, binding]) => [name, { num: binding.num }]),
+      .map(([name, binding]) => [
+        name,
+        binding.kind === undefined
+          ? { num: binding.num }
+          : { kind: binding.kind, num: binding.num },
+      ]),
   );
   for (const key of Object.keys(input.sources)) {
     const num = Number(key);
