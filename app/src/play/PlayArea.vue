@@ -29,6 +29,13 @@ import { usePresentation } from "./usePresentation.ts";
 import { useShellBridge } from "../shell/shellBridge.ts";
 import { crtFramePixel, crtFramePoint } from "../three/crtAmount.ts";
 import { displayAspect, stageScreenWidth } from "./viewportLayout.ts";
+import {
+  FULLSCREEN_CHANGE_EVENTS,
+  fullscreenSupported,
+  isFullscreen,
+  toggleFullscreen,
+} from "./fullscreen.ts";
+import UiButton from "../ui/UiButton.vue";
 import { FRAME_HEIGHT, FRAME_WIDTH } from "../render/composite.ts";
 import { amigaPointerCursor } from "./amigaPointer.ts";
 import type { ModalKind } from "../engine/useEngine.ts";
@@ -229,6 +236,29 @@ watch(
 );
 const screenEl = useTemplateRef("screenEl");
 const stageEl = useTemplateRef("stageEl");
+const playAreaEl = useTemplateRef("playAreaEl");
+
+/**
+ * Full screen takes the whole play area (stage, pad and strip) to the
+ * monitor; the stage's fit below then scales the game to the largest
+ * aspect-correct size. Browsers without element full screen (iPhone Safari)
+ * get no button.
+ */
+const canFullscreen = fullscreenSupported(document);
+const fullscreen = ref(false);
+function syncFullscreen() {
+  fullscreen.value = isFullscreen(document, playAreaEl.value);
+}
+function onFullscreen() {
+  const el = playAreaEl.value;
+  if (el) void toggleFullscreen(document, el);
+}
+onMounted(() => {
+  for (const name of FULLSCREEN_CHANGE_EVENTS) document.addEventListener(name, syncFullscreen);
+});
+onBeforeUnmount(() => {
+  for (const name of FULLSCREEN_CHANGE_EVENTS) document.removeEventListener(name, syncFullscreen);
+});
 
 /**
  * The desktop stage, in Play and in Create's centre column, fits the screen to
@@ -1083,6 +1113,7 @@ defineExpose({
 
 <template>
   <div
+    ref="playAreaEl"
     class="play-area"
     :class="{
       'with-touch': touchControls && state.phase === 'running',
@@ -1230,6 +1261,17 @@ defineExpose({
         card-host="#transport-card-host"
       />
       <div class="play-hints">
+        <UiButton
+          v-if="canFullscreen"
+          size="sm"
+          variant="ghost"
+          icon="expand"
+          data-testid="fullscreen"
+          @mousedown.prevent
+          @click="onFullscreen"
+        >
+          {{ fullscreen ? "Exit full screen" : "Full screen" }}
+        </UiButton>
         <div
           ref="keyHelpEl"
           class="key-help"
@@ -1332,6 +1374,11 @@ defineExpose({
   flex: 1 1 0;
   width: 100%;
   min-height: 0;
+}
+/* Full screen: the play area is the whole monitor, on the stage's black. */
+.play-area:fullscreen {
+  box-sizing: border-box;
+  background: var(--agi-0);
 }
 .stage {
   position: relative;
