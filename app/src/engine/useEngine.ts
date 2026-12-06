@@ -1157,7 +1157,13 @@ export function useEngine(
       device: mode === "pc-speaker" ? 0 : 1,
     } satisfies WorkerInbound);
   }
+  /**
+   * Call from inside a user gesture. Once audio is loaded the unlock runs
+   * synchronously in the gesture; awaiting the loader first would let phone
+   * WebKit treat the resume as gesture-less and keep the sound off.
+   */
   async function resumeAudio(): Promise<void> {
+    if (audio) return audio.resume();
     await (await loadAudio()).resume();
   }
 

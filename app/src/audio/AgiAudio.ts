@@ -55,6 +55,15 @@ const EMPTY_IIGS_BANK: IigsSources["bank"] = {
   },
 };
 
+/**
+ * Context states that a resume() brings back to running. "interrupted" is
+ * WebKit's state for a context the OS took away (another app, a call); it is
+ * outside the standard AudioContextState union, so it is matched as a string.
+ */
+function resumableState(state: string): boolean {
+  return state === "suspended" || state === "interrupted";
+}
+
 export class AgiAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -229,13 +238,20 @@ export class AgiAudio {
   }
 
   /**
-   * Resumes AudioContext on user gesture to comply with browser autoplay policies.
-   * A pause owner outranks the unlock: the context stays frozen until released.
+   * Turns sound on from a user gesture (tap, click or key press), as browser
+   * autoplay policies require. Everything that needs the gesture runs
+   * synchronously, before the first await: phone WebKit only honours a
+   * context created and resumed inside the gesture itself, so the context is
+   * created here rather than by the first sound, which usually plays later
+   * without one. iOS also parks a running context as "interrupted" when the
+   * player switches apps; the next gesture brings it back like a suspended
+   * one. A pause owner outranks the unlock: the context stays frozen until
+   * released.
    */
   async resume(): Promise<void> {
-    if (this.ctx && this.ctx.state === "suspended" && !this.isPaused && !this.closedAudio) {
-      await this.ctx.resume();
-    }
+    if (this.closedAudio) return;
+    const ctx = this.initContext();
+    if (resumableState(ctx.state) && !this.isPaused) await ctx.resume();
   }
 
   private initContext(): AudioContext {
@@ -317,7 +333,7 @@ export class AgiAudio {
     let transition: (() => Promise<void>) | null = null;
     if (this.isPaused && ctx.state === "running" && typeof ctx.suspend === "function")
       transition = () => ctx.suspend();
-    else if (!this.isPaused && ctx.state === "suspended" && typeof ctx.resume === "function")
+    else if (!this.isPaused && resumableState(ctx.state) && typeof ctx.resume === "function")
       transition = () => ctx.resume();
     if (!transition) return;
     this.pauseTransition = true;
