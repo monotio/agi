@@ -21,6 +21,7 @@ import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 import UiSelect from "../ui/UiSelect.vue";
 import UiSwitch from "../ui/UiSwitch.vue";
+import { useTapWalk } from "../settings/tapWalk.ts";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { useAiSettings } from "../settings/useAiSettings.ts";
 import { useShellBridge } from "./shellBridge.ts";
@@ -64,6 +65,7 @@ const pcDisplays = computed(() =>
     ? pcDisplaysFor(PROFILES[state.profile as ProfileId])
     : [],
 );
+const { enabled: tapWalk, setEnabled: setTapWalk } = useTapWalk();
 const open = ref(false);
 /** Advanced disclosure: sound-chip emulation and diagnostics live under it. */
 const advanced = ref(false);
@@ -318,7 +320,7 @@ defineExpose({ toggle, close, open });
           :aria-expanded="advanced"
           @click="advanced = !advanced"
         >
-          <span>Advanced…<small>Sound chip, screen and diagnostics</small></span>
+          <span>Advanced…<small>Sound chip, screen, controls and diagnostics</small></span>
           <UiIcon
             class="settings-row__chevron"
             :name="advanced ? 'chevron-up' : 'chevron-down'"
@@ -343,6 +345,14 @@ defineExpose({ toggle, close, open });
             >
             <span v-if="soundFamily(state.profile) === 'pc'" class="setting-value">Change</span>
           </button>
+          <UiSwitch
+            class="settings-row"
+            data-testid="toggle-tap-walk"
+            :model-value="tapWalk"
+            @update:model-value="setTapWalk"
+          >
+            Tap to walk<small>On a phone, a tap on the picture walks toward it</small>
+          </UiSwitch>
           <div
             v-if="state.phase === 'running' && soundFamily(state.profile) === 'amiga'"
             class="settings-row"

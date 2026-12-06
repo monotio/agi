@@ -6,6 +6,36 @@
 import { AGI_KEY, DIRECTION_KEYS, NAV_KEYS, isJoystickSample } from "../../../src/runtime/keys.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
 
+/** A screen object's drawn box in 320x200 frame pixels; right and bottom are exclusive. */
+export interface FrameBox {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/**
+ * Frame pixels are taller than wide on the 4:3 screen (320x200 shown at
+ * 4:3), so a row counts 1.2 columns when judging which way a tap points.
+ */
+const ROW_ASPECT = 1.2;
+
+/**
+ * The AGI direction (1 north … 8 northwest, clockwise) whose 45-degree
+ * sector, centred on ego as the player sees it, holds the tap; 0 for a tap
+ * on ego itself. Each sector spans ±22.5 degrees, so a tap that is mostly
+ * sideways or mostly up/down reads as the plain arrow.
+ */
+export function tapDirection(ego: FrameBox, x: number, y: number): number {
+  if (x >= ego.left && x < ego.right && y >= ego.top && y < ego.bottom) return 0;
+  const dx = x - (ego.left + ego.right) / 2;
+  const dy = (y - (ego.top + ego.bottom) / 2) * ROW_ASPECT;
+  // Clockwise degrees from north: 0 north, 90 east, 180 south, 270 west.
+  const degrees = (Math.atan2(dx, -dy) * 180) / Math.PI;
+  const sector = Math.round(((degrees + 360) % 360) / 45) % 8;
+  return sector + 1;
+}
+
 export function createInput(ctx: WorkerContext) {
   function setKeyWaiting(waiting: boolean): void {
     if (waiting === ctx.run.input.keyWaiting) return;
@@ -243,6 +273,59 @@ export function createInput(ctx: WorkerContext) {
   }
 
   /**
+   * Tap-to-walk on profiles without click-to-walk (README, "On a phone, a
+   * tap on the picture"): a tap presses the arrow pointing from ego toward
+   * it, through the same path as the touch pad's arrow, so the same arrow
+   * again stops ego exactly as on the original. It never positions ego. The
+   * tap is dropped while anything else owns input — an open window, a key
+   * wait, a host answer, text mode, a game holding ego's movement — and on
+   * hold-to-move games, where a tap has no matching release. Only the
+   * pressed arrow is recorded, so replays need no new history cause.
+   */
+  function onTapWalk(msg: Inbound<"tapWalk">): void {
+    const engine = ctx.run.engine;
+    if (engine === null || !ctx.run.owner.active) return;
+    if (
+      ctx.replay.replay &&
+      typeof msg.sessionId === "number" &&
+      msg.sessionId !== 0 &&
+      msg.sessionId !== ctx.replay.currentSessionId
+    ) {
+      return;
+    }
+    const x = Number(msg.x);
+    const y = Number(msg.y);
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || x > 319 || y < 0 || y > 199)
+      return;
+    if (ctx.fns.debugStoppedHeld()) return;
+    if (
+      engine.profile.clickMove !== "none" ||
+      engine.awaitingHostAnswer ||
+      engine.awaitingKey ||
+      engine.modalKind !== null ||
+      engine.textModeActive ||
+      !engine.movementControlEnabled ||
+      engine.releaseGate !== 0
+    )
+      return;
+    const ego = engine.screenObjects[0];
+    if (ego === undefined || !ego.active) return;
+    const baseRow = engine.displayBase * 8;
+    const dir = tapDirection(
+      {
+        left: ego.x * 2,
+        right: (ego.x + ego.width) * 2,
+        top: ego.y - ego.height + 1 + baseRow,
+        bottom: ego.y + 1 + baseRow,
+      },
+      x,
+      y,
+    );
+    if (dir === 0) return;
+    onDirection({ type: "direction", dir });
+  }
+
+  /**
    * The Amiga menu strip (docs/fidelity.md "Original native menu
    * dispatch"): the engine decides whether the strip may open and what a
    * pointer position means; only events that changed something are
@@ -392,6 +475,7 @@ export function createInput(ctx: WorkerContext) {
     onKey,
     onDirection,
     onClick,
+    onTapWalk,
     onMenu,
     onJoystick,
     pollJoystickInput,

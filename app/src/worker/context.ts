@@ -445,6 +445,7 @@ export interface WorkerFns {
   onKey(msg: Inbound<"key">): void;
   onDirection(msg: Inbound<"direction">): void;
   onClick(msg: Inbound<"click">): void;
+  onTapWalk(msg: Inbound<"tapWalk">): void;
   onMenu(msg: Inbound<"menu">): void;
   onJoystick(msg: Inbound<"joystick">): void;
   pollJoystickInput(): void;
