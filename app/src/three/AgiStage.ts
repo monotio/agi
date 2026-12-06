@@ -12,7 +12,8 @@
  * areas bloom together and dark ones show their lines; a slot mask of RGB
  * phosphors on device pixels; halation scattered in the glass (crtGlow.ts);
  * and gently curved glass with antialiased rounded corners. Play uses it;
- * editing always shows the crisp frame through the flat material.
+ * editing and CRT Off show the crisp frame through the flat material, which
+ * is exactly the game's pixels.
  *
  * The canvas renders at its real device-pixel size. The phosphor mask uses
  * integer device-pixel periods in screen space, so neither the warp nor CSS
@@ -116,9 +117,10 @@ const CRT = {
 };
 
 /**
- * Keyboard attention: while the game has the keyboard, a light traces the
- * inside of the glass; in Play the picture dims like a monitor in standby
- * when the keyboard is elsewhere. Lengths are CSS pixels.
+ * Keyboard attention under the CRT: while the game has the keyboard, a light
+ * traces the inside of the glass; in Play the picture dims like a monitor in
+ * standby when the keyboard is elsewhere. CRT Off draws neither, so the frame
+ * stays exact. Lengths are CSS pixels.
  */
 const ATTENTION = {
   /** The accent colour (--action, #79e5e6) in linear light. */
@@ -266,14 +268,13 @@ export class AgiStage {
         .mul(focusLevel);
     };
 
-    // Editing and CRT-off: one direct texture fetch, the crisp frame.
+    // Editing and CRT Off: one direct texture fetch, exactly the game's
+    // pixels. No keyboard light or standby dimming is drawn into the picture;
+    // the page outlines the screen instead (PlayArea `.screen.flat-keys`).
     this.flatMaterial = new MeshBasicNodeMaterial();
     this.flatMaterial.colorNode = Fn(() => {
       const p = uv();
-      const sampleUv = vec2(p.x, float(1.0).sub(p.y));
-      const picture = texture(frame, sampleUv).rgb.mul(wakeLevel);
-      // The crisp frame has no border, so its glow stays close to the edge.
-      return picture.add(rimLight(edgeDistance(p, 0.0), float(0.5)));
+      return texture(frame, vec2(p.x, float(1.0).sub(p.y))).rgb;
     })();
 
     const crtAmount = this.amount;
