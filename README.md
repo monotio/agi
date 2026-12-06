@@ -64,7 +64,7 @@ chip or PC speaker on a PC. **Settings → Advanced… → Sound chip** picks th
 fills the frame its original monitor showed: 4:3 for a PC, IIgs or NTSC Amiga game, a little wider
 for a PAL Amiga. Turn off **Settings → Original proportions** for square pixels. On a phone, a tap on
 the picture of a PC game presses the arrow pointing from the hero toward it, as the touch arrows do;
-tap that way again to stop. Mouse clicks walk the
+tap that way again to stop. **Settings → Advanced… → Tap to walk** turns that off. Mouse clicks walk the
 hero on the Amiga and IIgs. Connected gamepads follow the game's own joystick controls, and on a
 phone, **Keys** offers function, modified letter and fire-button keys. Amiga and IIgs games use
 their own palettes, fonts and status line. PC text uses this project's own 8 × 8 font, a

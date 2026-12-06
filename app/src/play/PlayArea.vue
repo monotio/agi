@@ -42,6 +42,7 @@ import {
   translatePlatformKey,
   type JoystickSample,
 } from "../../../src/runtime/keys.ts";
+import { tapWalks, useTapWalk } from "../settings/tapWalk.ts";
 import { GLYPH_CURSOR, TEXT_COLS } from "../../../src/runtime/textSurface.ts";
 
 const props = defineProps<{
@@ -57,6 +58,7 @@ const GuidedPlacement = defineAsyncComponent(() => import("./GuidedPlacement.vue
 const InspectorOverlay = defineAsyncComponent(() => import("../inspector/InspectorOverlay.vue"));
 
 const engine = useEngineApi();
+const tapWalk = useTapWalk();
 const {
   state,
   resumeAudio,
@@ -670,12 +672,18 @@ function onScreenClick(ev: MouseEvent): void {
     // Games without click-to-walk: a tap on the picture presses the arrow
     // pointing from the hero toward it (README, "On a phone, a tap on the
     // picture"); the worker drops it if the game isn't taking movement.
+    // Settings → Advanced… → Tap to walk off keeps the tap as Enter.
     if (
-      screenClickMove.value === "none" &&
-      state.inputEnabled &&
-      !state.waitingForKey &&
-      !state.textMode &&
-      !hasKeyPrompt.value
+      tapWalks(
+        {
+          clickMove: screenClickMove.value,
+          inputEnabled: state.inputEnabled,
+          waitingForKey: state.waitingForKey,
+          textMode: state.textMode,
+          keyPrompt: hasKeyPrompt.value,
+        },
+        tapWalk.enabled.value,
+      )
     ) {
       sendScreenTapWalk(ev);
       return;
