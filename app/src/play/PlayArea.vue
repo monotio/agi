@@ -1230,6 +1230,14 @@ defineExpose({
         card-host="#transport-card-host"
       />
       <div class="play-hints">
+        <!-- Phone browsers start sound only from a tap or key press. -->
+        <span
+          v-if="state.soundLocked && !state.soundMuted"
+          class="sound-hint"
+          data-testid="sound-hint"
+        >
+          {{ touchControls ? "Tap for sound" : "Click or press a key for sound" }}
+        </span>
         <div
           ref="keyHelpEl"
           class="key-help"
@@ -1482,6 +1490,9 @@ defineExpose({
   margin-left: auto;
   color: var(--ink-3);
   font: var(--text-xs) / var(--leading-tight) var(--font-sans);
+}
+.sound-hint {
+  white-space: nowrap;
 }
 .key-help {
   position: relative;

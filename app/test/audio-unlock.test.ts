@@ -12,8 +12,12 @@ import { AgiAudio } from "../src/audio/AgiAudio.ts";
  * The double records every call in order so a test can tell whether resume()
  * reached the context synchronously, inside the gesture, before any await.
  */
-function context(initial: "running" | "suspended" | "interrupted" = "suspended") {
+function context(
+  initial: "running" | "suspended" | "interrupted" = "suspended",
+  session: { type: string } | null = null,
+) {
   const calls: string[] = [];
+  const locks: boolean[] = [];
   const listeners: (() => void)[] = [];
   const params = () => ({
     value: 0,
@@ -55,12 +59,16 @@ function context(initial: "running" | "suspended" | "interrupted" = "suspended")
   const audio = new AgiAudio({
     contextFactory: () => {
       created++;
+      calls.push(`create (session ${session?.type ?? "none"})`);
       return ctx as unknown as AudioContext;
     },
+    audioSession: session,
+    onSoundLockChange: (locked) => locks.push(locked),
   });
   return {
     ctx,
     calls,
+    locks,
     audio,
     created: () => created,
     osChange(state: string) {
@@ -111,5 +119,86 @@ describe("a tap or key press turns phone audio on", () => {
     audio.close();
     void audio.resume();
     assert.equal(created(), 0);
+  });
+});
+
+/**
+ * iOS gives Web Audio the "ambient" audio session, which the ring/silent
+ * switch mutes. The player-visible rule: where the browser has the Audio
+ * Session API, the game plays like a music app, with the switch on or off.
+ */
+describe("phone sound plays with the silent switch on", () => {
+  it("claims the playback session before the tap creates the context", () => {
+    const session = { type: "auto" };
+    const { audio, calls } = context("suspended", session);
+    void audio.resume();
+    assert.equal(session.type, "playback");
+    assert.equal(calls[0], "create (session playback)");
+    assert.ok(calls.includes("resume"));
+  });
+
+  it("claims it too when the first sound creates the context", () => {
+    const session = { type: "auto" };
+    const { audio, calls } = context("running", session);
+    audio.output({ kind: "speaker", divisor: 2712 });
+    assert.equal(calls[0], "create (session playback)");
+  });
+
+  it("plays on in a browser without the Audio Session API", () => {
+    const { audio, calls } = context("suspended", null);
+    void audio.resume();
+    assert.equal(calls[0], "create (session none)");
+    assert.ok(calls.includes("resume"));
+  });
+
+  it("still turns sound on when the browser refuses the session type", () => {
+    const session = {
+      get type() {
+        return "auto";
+      },
+      set type(_value: string) {
+        throw new TypeError("unsupported");
+      },
+    };
+    const { audio, calls } = context("suspended", session);
+    void audio.resume();
+    assert.ok(calls.includes("resume"));
+  });
+});
+
+/**
+ * The player-visible rule: the play strip says to tap for sound exactly while
+ * the sound is off waiting for a tap or key press, and never for a pause the
+ * game holds on purpose. (A page cannot see the silent switch.)
+ */
+describe("the tap-for-sound hint follows the sound lock", () => {
+  it("is locked before any context exists", () => {
+    const { audio } = context("suspended");
+    assert.equal(audio.soundLocked, true);
+  });
+
+  it("stays locked while the browser holds the new context suspended", () => {
+    const { audio, locks } = context("suspended");
+    void audio.resume();
+    assert.equal(audio.soundLocked, true);
+    assert.deepEqual(locks, [true]);
+  });
+
+  it("unlocks once the context runs, and locks again when iOS interrupts it", () => {
+    const { audio, locks, osChange } = context("suspended");
+    void audio.resume();
+    osChange("running");
+    assert.equal(audio.soundLocked, false);
+    osChange("interrupted");
+    assert.equal(audio.soundLocked, true);
+    assert.deepEqual(locks, [true, false, true]);
+  });
+
+  it("is not locked while the game is paused on purpose", () => {
+    const { audio, osChange } = context("running");
+    void audio.resume();
+    audio.setPaused(true);
+    osChange("suspended");
+    assert.equal(audio.soundLocked, false);
   });
 });

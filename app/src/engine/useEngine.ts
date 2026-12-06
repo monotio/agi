@@ -169,6 +169,7 @@ export function useEngine(
     prompt: null,
     soundPlaying: false,
     soundMuted: false,
+    soundLocked: true,
     soundMode: "tandy",
     paused: false,
     powerUp: {
@@ -1129,6 +1130,9 @@ export function useEngine(
           mode: state.soundMode,
           muted: state.soundMuted,
           amigaRegion: amigaSettings.region.value,
+          onSoundLockChange: (locked) => {
+            state.soundLocked = locked;
+          },
         });
         audio.setPaused(state.paused);
         if (import.meta.env?.DEV)
