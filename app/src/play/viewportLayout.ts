@@ -47,22 +47,20 @@ export function nextViewportLayout(
     return keepPreFullscreen({ width, height: visible, keyboard: false });
   }
   if (previous?.exitingFullscreen && previous.width === width) {
-    if (visible < previous.height) {
-      const preHeight = previous.preFullscreenHeight;
-      if (preHeight !== undefined && preHeight - visible > KEYBOARD_PX) {
-        return { width, height: preHeight, keyboard: true };
-      }
-      return { width, height: visible, keyboard: false };
+    const preHeight = previous.preFullscreenHeight;
+    if (preHeight !== undefined && visible > preHeight) {
+      return {
+        width,
+        height: visible,
+        keyboard: false,
+        exitingFullscreen: true,
+        preFullscreenHeight: preHeight,
+      };
     }
-    return {
-      width,
-      height: visible,
-      keyboard: false,
-      exitingFullscreen: true,
-      ...(previous.preFullscreenHeight !== undefined
-        ? { preFullscreenHeight: previous.preFullscreenHeight }
-        : {}),
-    };
+    if (preHeight !== undefined && preHeight - visible > KEYBOARD_PX) {
+      return { width, height: preHeight, keyboard: true };
+    }
+    return { width, height: visible, keyboard: false };
   }
   const height =
     previous && previous.width === width ? Math.max(previous.height, visible) : visible;
