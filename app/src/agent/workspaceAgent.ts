@@ -408,6 +408,10 @@ export function createWorkspaceAgent(options: Options) {
     if (!pending) continue;
     const currentImage = session.model.capture().lastAdmissibleBuild!;
     const files = Object.fromEntries(currentImage.files());
+    const currentBase = {
+      documents: currentImage.documents(),
+      profileId: currentImage.identity.profileId,
+    };
     let invalidBase = false;
     let build;
     try {
@@ -415,6 +419,7 @@ export function createWorkspaceAgent(options: Options) {
         files,
         documents: readProjectWorkspace(pending.baseImage ?? pending.base),
         profileId: options.profileId,
+        base: currentBase,
       });
     } catch {
       invalidBase = true;
@@ -422,6 +427,7 @@ export function createWorkspaceAgent(options: Options) {
         files,
         documents: currentImage.documents(),
         profileId: options.profileId,
+        base: currentBase,
       });
     }
     const model = new ProjectModel({
@@ -653,6 +659,8 @@ export function createWorkspaceAgent(options: Options) {
             draft: new ProjectDraft(proposal.documents()),
             files: Object.fromEntries(current.lastAdmissibleBuild!.files()),
             profileId: options.profileId,
+            baseDocuments: current.lastAdmissibleBuild!.documents(),
+            baseProfileId: current.lastAdmissibleBuild!.identity.profileId,
             allowMissingRooms: session.allowMissingRooms,
           });
           ws.propose("Validate selection", []);
@@ -772,6 +780,8 @@ export function createWorkspaceAgent(options: Options) {
           draft: new ProjectDraft(base.documents()),
           files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
           profileId,
+          baseDocuments: base.lastAdmissibleBuild!.documents(),
+          baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
           allowMissingRooms: session.allowMissingRooms,
         });
     if (workspace) notice = describeWorkspaceDefects(workspace.defects);
@@ -858,6 +868,8 @@ export function createWorkspaceAgent(options: Options) {
         draft: new ProjectDraft(stagedDocuments()),
         files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
         profileId,
+        baseDocuments: base.lastAdmissibleBuild!.documents(),
+        baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
         allowMissingRooms: session.allowMissingRooms,
       }).openToolState().state;
       candidate.readCommittedTests = () => session.model.capture().read("tests")?.content;
@@ -881,6 +893,8 @@ export function createWorkspaceAgent(options: Options) {
         draft: new ProjectDraft(checked.documents()),
         files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
         profileId,
+        baseDocuments: base.lastAdmissibleBuild!.documents(),
+        baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
         allowMissingRooms: session.allowMissingRooms,
       });
       const nextSelection = workspaceSelection(
@@ -1053,6 +1067,8 @@ export function createWorkspaceAgent(options: Options) {
           draft: new ProjectDraft(base.documents()),
           files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
           profileId,
+          baseDocuments: base.lastAdmissibleBuild!.documents(),
+          baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
           allowMissingRooms: session.allowMissingRooms,
         });
         driver = projectDriver();
@@ -1345,6 +1361,8 @@ export function createWorkspaceAgent(options: Options) {
                   draft: new ProjectDraft(checked.documents()),
                   files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
                   profileId,
+                  baseDocuments: base.lastAdmissibleBuild!.documents(),
+                  baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
                   allowMissingRooms: session.allowMissingRooms,
                 });
                 prepared.clear();
@@ -1402,6 +1420,8 @@ export function createWorkspaceAgent(options: Options) {
                   draft: new ProjectDraft(base.documents()),
                   files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
                   profileId,
+                  baseDocuments: base.lastAdmissibleBuild!.documents(),
+                  baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
                   allowMissingRooms: session.allowMissingRooms,
                 });
                 driver = projectDriver();

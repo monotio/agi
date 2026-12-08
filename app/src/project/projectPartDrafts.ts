@@ -47,10 +47,19 @@ export function inspectPartDraftRemovals(
     const bindings = readBindingsDocument(
       typeof documents["bindings"] === "string" ? documents["bindings"] : "{}",
     );
+    const lastBuild = snapshot.lastAdmissibleBuild;
     const compiled = compileProjectDocuments({
-      files: Object.fromEntries(snapshot.lastAdmissibleBuild?.files() ?? []),
+      files: Object.fromEntries(lastBuild?.files() ?? []),
       documents,
       profileId: profile.id,
+      ...(lastBuild === undefined
+        ? {}
+        : {
+            base: {
+              documents: lastBuild.documents(),
+              profileId: lastBuild.identity.profileId,
+            },
+          }),
     });
     const image = inspectProjectReferences({
       container: openContainer(compiled.files(), { profile }),
