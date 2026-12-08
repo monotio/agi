@@ -9,7 +9,7 @@
  * does; the pill it shows on hover (or while that button has keyboard focus)
  * is decoration, and keyboard and assistive users reach the footer button.
  */
-import { useTemplateRef } from "vue";
+import { computed, ref, useTemplateRef, watch } from "vue";
 import UiChip from "../ui/UiChip.vue";
 import UiIcon from "../ui/UiIcon.vue";
 import { useLazyThumbnail, type ThumbnailSource } from "./useLazyThumbnail.ts";
@@ -52,7 +52,19 @@ const {
 const emit = defineEmits<{ play: [] }>();
 
 const root = useTemplateRef("root");
-const rendered = useLazyThumbnail(root, () => (image ? undefined : lazy));
+const failedSrc = ref<string>();
+watch(
+  () => image?.src,
+  () => {
+    failedSrc.value = undefined;
+  },
+);
+const visibleImage = computed(() => (image && image.src !== failedSrc.value ? image : undefined));
+const rendered = useLazyThumbnail(root, () => (visibleImage.value ? undefined : lazy));
+
+function onImageError(): void {
+  failedSrc.value = visibleImage.value?.src;
+}
 
 function onScreenClick(): void {
   if (playLabel && !playDisabled) emit("play");
@@ -68,12 +80,13 @@ function onScreenClick(): void {
     >
       <slot name="media">
         <img
-          v-if="image"
+          v-if="visibleImage"
           class="game-card__image"
           data-testid="library-thumbnail"
-          :data-preview-kind="image.kind"
-          :src="image.src"
-          :alt="image.alt"
+          :data-preview-kind="visibleImage.kind"
+          :src="visibleImage.src"
+          :alt="visibleImage.alt"
+          @error="onImageError"
         />
         <img
           v-else-if="rendered.src.value"
