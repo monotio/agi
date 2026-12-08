@@ -58,6 +58,10 @@ const emit = defineEmits<{
 const SaveFilesDialog = defineAsyncComponent(() => import("../saves/SaveFilesDialog.vue"));
 
 const { state, resumeAudio, toggleMute, setAudioMode, currentGame } = useEngineApi();
+
+function onSoundToggle(): void {
+  if (!toggleMute()) void resumeAudio();
+}
 const { aiModelLabel, aiSettingsUnavailable, openAiSettings } = useAiSettings();
 const bridge = useShellBridge();
 const { formatOnLeaving, setFormatOnLeaving } = useLogicFormatSettings();
@@ -244,12 +248,10 @@ defineExpose({ toggle, close, open });
         <UiSwitch
           class="settings-row"
           data-sheet-item
+          data-audio-mute-control
           data-testid="toggle-mute"
           :model-value="!state.soundMuted"
-          @update:model-value="
-            resumeAudio();
-            toggleMute();
-          "
+          @update:model-value="onSoundToggle"
         >
           Sound<small>Linked to the game’s own sound setting</small>
         </UiSwitch>

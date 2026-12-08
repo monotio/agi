@@ -172,6 +172,7 @@ export function useEngine(
     prompt: null,
     soundPlaying: false,
     soundMuted: false,
+    soundLocked: false,
     soundMode: "tandy",
     paused: false,
     powerUp: {
@@ -329,7 +330,18 @@ export function useEngine(
       engineDisposed = true;
       detachAudioGesture?.();
       detachAudioGesture = null;
-      void audio?.close();
+      if (audio !== null) {
+        void audio.close();
+      } else {
+        const staged = gameplayAudioGesture.take();
+        if (
+          staged &&
+          staged.context.state !== "closed" &&
+          typeof staged.context.close === "function"
+        )
+          void Promise.resolve(staged.context.close()).catch(() => {});
+      }
+      state.soundLocked = false;
       window.removeEventListener("storage", observeOwner);
       progressOwnership.close();
     });
@@ -1138,15 +1150,19 @@ export function useEngine(
           paused: state.paused,
           amigaRegion: amigaSettings.region.value,
           prewarmed: engineDisposed ? null : gameplayAudioGesture.take(),
+          onSoundLockChange: (locked) => {
+            if (!engineDisposed) state.soundLocked = locked;
+          },
         });
         if (engineDisposed) {
           void instance.close();
           return instance;
         }
         audio = instance;
+        state.soundLocked = instance.isLocked;
         detachAudioGesture?.();
         detachAudioGesture = gameplayAudioGesture.attach(() => {
-          if (!state.paused) instance.unlockFromGesture();
+          if (!state.paused && !state.soundMuted) instance.unlockFromGesture();
         });
         audio.setPaused(state.paused);
         if (import.meta.env?.DEV)
@@ -1178,6 +1194,7 @@ export function useEngine(
   function resumeAudio(): Promise<void> {
     // Create and unlock synchronously inside the gesture before any await,
     // and never block game boot on a pending, rejected, or missing AudioContext.
+    if (state.soundMuted) return Promise.resolve();
     if (audio !== null) {
       audio.unlockFromGesture();
       return Promise.resolve();

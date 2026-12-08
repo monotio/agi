@@ -263,6 +263,7 @@ watch(
   { immediate: true },
 );
 const screenEl = useTemplateRef("screenEl");
+const rootEl = useTemplateRef("rootEl");
 const stageEl = useTemplateRef("stageEl");
 
 /**
@@ -1186,6 +1187,7 @@ function revealScreen(): void {
 }
 
 defineExpose({
+  rootEl,
   revealScreen,
   inputEl,
   focusInput,
@@ -1203,6 +1205,7 @@ defineExpose({
 
 <template>
   <div
+    ref="rootEl"
     class="play-area"
     :class="{
       'with-touch': touchControls && state.phase === 'running',
@@ -1351,6 +1354,14 @@ defineExpose({
         card-host="#transport-card-host"
       />
       <div class="play-hints">
+        <!-- Phone browsers start sound only from a tap or key press. -->
+        <span
+          v-if="state.soundLocked && !state.soundMuted && !state.paused"
+          class="sound-hint"
+          data-testid="sound-hint"
+        >
+          {{ touchControls ? "Tap for sound" : "Click or press a key for sound" }}
+        </span>
         <div
           ref="keyHelpEl"
           class="key-help"
@@ -1604,6 +1615,9 @@ defineExpose({
   color: var(--ink-3);
   font: var(--text-xs) / var(--leading-tight) var(--font-sans);
 }
+.sound-hint {
+  white-space: nowrap;
+}
 .key-help {
   position: relative;
 }
@@ -1645,11 +1659,18 @@ defineExpose({
   }
   .play-hints {
     flex-basis: 100%;
-    justify-content: center;
+    justify-content: flex-end;
+  }
+  .sound-hint {
+    margin-right: auto;
+  }
+  .key-help {
+    position: static;
   }
   .key-help-bubble {
-    right: auto;
-    left: 0;
+    right: var(--space-4);
+    left: var(--space-4);
+    width: auto;
   }
 }
 
