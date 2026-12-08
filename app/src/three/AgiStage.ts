@@ -162,6 +162,7 @@ export class AgiStage {
   /** Picture brightness: 1 awake, lower in standby. */
   private readonly wakeLevel = uniform(1);
   private attention = { focus: 0, wake: 1 };
+  private attentionTarget = { focus: 0, wake: 1 };
   private attentionRaf: number | null = null;
   private readonly isWebGpu: boolean;
   private readonly observer: ResizeObserver | null;
@@ -747,17 +748,27 @@ export class AgiStage {
 
   /**
    * Show whether the game has the keyboard: `focused` lights the glass edge,
-   * `standby` dims the picture. Both fade unless reduced motion is preferred.
+   * `standby` dims the picture. Both fade under the CRT unless reduced motion
+   * is preferred; CRT Off snaps them silently so turning CRT back on shows the
+   * current state immediately without running an idle fade loop on the flat pass.
    */
   setAttention(focused: boolean, standby: boolean): void {
     if (this.disposed) return;
     const target = { focus: focused ? 1 : 0, wake: standby ? ATTENTION.standby : 1 };
+    this.attentionTarget = target;
+    if (this.attentionRaf !== null) cancelAnimationFrame(this.attentionRaf);
+    this.attentionRaf = null;
+    if (this.amount.value <= 0) {
+      this.attention = { ...target };
+      this.focusLevel.value = target.focus;
+      this.wakeLevel.value = target.wake;
+      return;
+    }
+    const from = { ...this.attention };
+    if (from.focus === target.focus && from.wake === target.wake) return;
     const instant =
       typeof requestAnimationFrame === "undefined" ||
       (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
-    if (this.attentionRaf !== null) cancelAnimationFrame(this.attentionRaf);
-    this.attentionRaf = null;
-    const from = { ...this.attention };
     const start = performance.now();
     const step = (now: number) => {
       const t = instant ? 1 : Math.min(1, (now - start) / ATTENTION.fade);
@@ -783,6 +794,13 @@ export class AgiStage {
     if (this.disposed) return;
     this.amount.value = Number.isFinite(amount) ? Math.min(1, Math.max(0, amount)) : 0;
     this.quad.material = this.amount.value > 0 ? this.crtMaterial : this.flatMaterial;
+    if (this.amount.value <= 0 && this.attentionRaf !== null) {
+      cancelAnimationFrame(this.attentionRaf);
+      this.attentionRaf = null;
+      this.attention = { ...this.attentionTarget };
+      this.focusLevel.value = this.attention.focus;
+      this.wakeLevel.value = this.attention.wake;
+    }
     if (this.amount.value > CRT_STAGES.light[0]) this.updateGlow();
     // Static rooms and paused games may not emit another frame. Apply the
     // display setting immediately using the texture already on the GPU.
