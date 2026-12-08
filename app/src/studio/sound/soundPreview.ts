@@ -9,6 +9,7 @@
 import type { ProfileId } from "../../../../src/runtime/profile.ts";
 import type { RuntimePauseLeaseAcquire } from "../../engine/runtimePauseLease.ts";
 import { AgiAudio, type AudioMode } from "../../audio/AgiAudio.ts";
+import { pageAudioSession, type AudioSessionCoordinator } from "../../audio/audioSession.ts";
 import {
   SoundAudition,
   type AuditionLeaseAcquire,
@@ -72,6 +73,8 @@ export function createSoundPreview(options: {
   readonly device?: AudioMode;
   /** The selected project, independent of any currently playing game. */
   readonly getGameFiles?: () => ReadonlyMap<string, Uint8Array>;
+  readonly audioSession?: AudioSessionCoordinator;
+  readonly contextFactory?: () => AudioContext | null;
 }): SoundPreview {
   let device: AudioMode = options.device ?? "tandy";
   const acquire: AuditionLeaseAcquire = (request) => options.acquirePauseLease(request.owner);
@@ -79,7 +82,13 @@ export function createSoundPreview(options: {
     options.driver !== undefined
       ? options.driver(acquire, device)
       : (() => {
-          const audio = new AgiAudio({ mode: device });
+          const audio = new AgiAudio({
+            mode: device,
+            audioSession: options.audioSession ?? pageAudioSession,
+            ...(options.contextFactory !== undefined
+              ? { contextFactory: options.contextFactory }
+              : {}),
+          });
           return { driver: new SoundAudition({ audio, acquire }), audio };
         })();
   const driver = made.driver;
@@ -116,6 +125,7 @@ export function createSoundPreview(options: {
       });
     },
     play() {
+      made.audio?.unlockFromGesture();
       void driver.play();
     },
     pause() {

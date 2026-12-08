@@ -615,3 +615,117 @@ test("an old download cannot report restored edits after the project has undone 
   await assert.rejects(restoreProjectEdits(input.entries), /changed/);
   assert.deepEqual([...records], before);
 });
+
+test("restoring a downloaded catalog-fork recovery journal restores the latest remix edit and clears catalog recovery", async () => {
+  for (const remixAlreadyCreated of [true, false]) {
+    values.clear();
+    const name = `restore-catalog-fork-${remixAlreadyCreated ? "existing" : "new"}`;
+    const catalogId = testProjectId(name);
+    const documents = { "logic:0": "return;", notes: "Original notes" };
+    const image = compileProjectDocuments({
+      files: Object.fromEntries(createContainer().files),
+      documents,
+      profileId: "2.936",
+    });
+    const history = new ProjectHistory(sha256Hex);
+    history.record(documents, { label: "Opened", origin: "logic", author: "creator", time: 1 });
+    await commitProject({
+      projectId: catalogId,
+      workspaceId: "initial",
+      commitId: "initial",
+      expected: null,
+      buildId: image.build.identity.buildId,
+      documents: [],
+      data: {
+        title: name,
+        library: {
+          version: 1,
+          revision: image.build.identity.revision,
+          source: "catalog",
+          validation: { status: "ready", message: "Ready" },
+          catalog: { id: "example", version: "1" },
+        },
+        files: Object.fromEntries(image.files()),
+        words: [],
+        workspace: writeProjectWorkspace(documents),
+        projectHistory: history.capturePortable(),
+      },
+    });
+    const opened = (await loadAuthoredGameWithHistoryLifetime(catalogId))!;
+    const forkEntered = Promise.withResolvers<void>();
+    const releaseFork = Promise.withResolvers<void>();
+    let remixId: string | undefined;
+    const owner = openProjectSession({
+      data: opened.data,
+      lifetime: opened.lifetime!,
+      admission: {
+        runToken: name,
+        admit: async () => ({
+          status: "committed",
+          expected: null,
+          current: null,
+          patchGeneration: 1,
+        }),
+      },
+      async forked(forkedData) {
+        remixId = forkedData.projectId;
+        forkEntered.resolve();
+        await releaseFork.promise;
+      },
+    });
+    try {
+      await owner.submit({
+        proposal: owner.model.propose(owner.model.capture(), "First fork edit", [
+          { key: "notes", content: "Fork edit 1" },
+        ]),
+        label: "First fork edit",
+        origin: "logic",
+        author: "creator",
+      });
+      const flushing = owner.flush();
+      await forkEntered.promise;
+      await owner.submit({
+        proposal: owner.model.propose(owner.model.capture(), "Second fork edit", [
+          { key: "notes", content: "Fork edit 2" },
+        ]),
+        label: "Second fork edit",
+        origin: "logic",
+        author: "creator",
+      });
+      owner.stopWrites("stale");
+      releaseFork.resolve();
+      await flushing.catch(() => {});
+    } finally {
+      owner.dispose();
+    }
+    assert.ok(remixId);
+    if (!remixAlreadyCreated) {
+      // Simulate restoring a catalog-fork download onto a browser state where the remix body has not been created yet.
+      for (const key of [...records.keys()]) {
+        if (
+          key === remixId ||
+          (typeof key === "string" &&
+            (key.startsWith(`commit/${remixId}/`) ||
+              key === `lifetime/${remixId}` ||
+              key.startsWith(`history/${remixId}/`)))
+        )
+          records.delete(key);
+      }
+    }
+    const recoveries = readProjectSaveRecoveries(storage, catalogId);
+    assert.equal(recoveries.length, 1);
+    const download = new Map<string, Uint8Array>([
+      ["RECOVERY-DATA/JOURNAL-1.JSON", new TextEncoder().encode(recoveries[0]!.raw)],
+    ]);
+    const restoredId = await restoreProjectEdits(download);
+    assert.equal(restoredId, remixId);
+    const saved = (await loadAuthoredGameWithHistoryLifetime(remixId as never))!;
+    assert.equal(saved.data.generation, 2);
+    assert.equal(notes(saved.data), "Fork edit 2");
+    assert.deepEqual(
+      readProjectSaveRecoveries(storage, catalogId),
+      [],
+      "restoring a catalog-fork recovery download must clear the catalog recovery marker",
+    );
+  }
+});

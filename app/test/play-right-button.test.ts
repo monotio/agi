@@ -1,50 +1,86 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { stripTypeScriptTypes } from "node:module";
 import { test } from "node:test";
 import { nextTick, reactive, shallowRef, watch } from "vue";
+import {
+  createScreenPointerState,
+  screenPointerContextMenu,
+  screenPointerDown,
+  screenPointerModeChange,
+  screenPointerUp,
+  type ScreenPointerContext,
+  type ScreenPointerEffect,
+} from "../src/play/screenPointerMachine.ts";
 
-// Run the component's actual pointer callbacks and mode watcher with Vue's
-// reactive scheduling. No browser is needed to delay a Windows contextmenu.
+// Run the screen pointer state machine with Vue's reactive scheduling. No
+// browser is needed to delay a Windows contextmenu.
 function rightButtonHarness() {
-  const source = readFileSync(new URL("../src/play/PlayArea.vue", import.meta.url), "utf8");
-  const start = source.indexOf("type RightButtonOwner = ");
-  const end = source.indexOf("/**\n * The Amiga right mouse button", start);
-  assert.ok(start >= 0 && end > start);
   const props = reactive({ inspectorDocked: true });
   const gameRoomMenu = shallowRef<{ x: number; y: number; room: number }>();
   const calls: string[] = [];
-  const evaluate = new Function(
-    "props",
-    "gameRoomMenu",
-    "watch",
-    "calls",
-    stripTypeScriptTypes(`
-      let menuDrag = false, movePending = null, screenPointerType = "mouse";
-      let longPressFired = false, longPressTimer = 0;
-      const screenPresentation = { value: "amiga" };
-      const amigaMenuReady = { value: true }, amigaMenuOpen = { value: false };
-      const engine = { roomMap: { currentRoom: { value: 7 } } };
-      const clearLongPress = () => {};
-      const sendMenu = () => calls.push("strip");
-      const onAmigaRightButton = () => calls.push("game");
-      ${source.slice(start, end)}
-    `) +
-      "; return { down: onScreenPointerDown, up: onScreenPointerUp, menu: onScreenContextMenu };",
+  let state = createScreenPointerState();
+
+  function ctx(): ScreenPointerContext {
+    return {
+      inspectorDocked: props.inspectorDocked,
+      presentation: "amiga",
+      amigaMenuReady: true,
+      amigaMenuOpen: false,
+    };
+  }
+
+  function apply(effects: readonly ScreenPointerEffect[], onPrevent?: () => void): void {
+    for (const effect of effects) {
+      if (effect.type === "preventDefault") onPrevent?.();
+      else if (
+        effect.type === "menuOpen" ||
+        effect.type === "menuRelease" ||
+        effect.type === "menuCancel"
+      )
+        calls.push("strip");
+      else if (effect.type === "amigaRightButton") calls.push("game");
+      else if (effect.type === "clearCreateRoomMenu") gameRoomMenu.value = undefined;
+      else if (effect.type === "openCreateRoomMenu")
+        gameRoomMenu.value = { x: effect.clientX, y: effect.clientY, room: 7 };
+    }
+  }
+
+  watch(
+    () => props.inspectorDocked,
+    (docked) => {
+      const next = screenPointerModeChange(state, docked);
+      state = next.state;
+      apply(next.effects);
+    },
   );
-  const handlers = evaluate(props, gameRoomMenu, watch, calls) as {
-    down(event: object): void;
-    up(event: object): void;
-    menu(event: object): void;
+
+  const pointer = {
+    pointerId: 1,
+    button: 2,
+    pointerType: "mouse",
+    isPrimary: true,
+    clientX: 100,
+    clientY: 150,
+    titleBarPoint: null,
+    menuPoint: { x: 100, y: 150 },
   };
-  const pointer = { button: 2, pointerType: "mouse" };
+  const handlers = {
+    down(event: typeof pointer) {
+      const next = screenPointerDown(state, event, ctx());
+      state = next.state;
+      apply(next.effects);
+    },
+    up(event: typeof pointer) {
+      const next = screenPointerUp(state, event);
+      state = next.state;
+      apply(next.effects);
+    },
+  };
   const menu = () => {
     let prevented = false;
-    handlers.menu({
-      button: 2,
-      clientX: 100,
-      clientY: 150,
-      preventDefault: () => (prevented = true),
+    const next = screenPointerContextMenu(state, { button: 2, clientX: 100, clientY: 150 }, ctx());
+    state = next.state;
+    apply(next.effects, () => {
+      prevented = true;
     });
     return prevented;
   };

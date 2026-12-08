@@ -37,12 +37,14 @@ to notes about working in Claude Code.
   - `sonnet` (Claude Sonnet 5.5): well-specified fixes, tests and documentation.
   - `haiku` (Claude Haiku 5.5): exploration, sweeps, reading long logs, reports and transcripts.
 - Lanes work in their own worktrees (`npm run lane:new -- <name>`) and run only the tests for what
-  they touch; the orchestrator runs the full gate once per head, in the main checkout. A Claude
-  model works its lane as a subagent (the Agent tool, with the model above). Use
-  `npm run lane:run -- <name> <preset> <brief>` (presets `sol-*`, `astra-high`, `swe2-high`,
-  `argon-high`, `kimi-high`) only for another vendor's agent. Private notes and memory hold briefs
-  and reports, never a runner. A Codex lane needs the owner's approval to run unsandboxed
-  (docs/agent-lanes.md says why).
+  they touch; the orchestrator runs the full gate once per head, in the main checkout. Use
+  `npm run lane:run -- [--read-only] <name> <preset> <brief>` (presets `sol-*`, `astra-*`,
+  `carbon-*`, `neon-*`, `hydrogen-*`, `opus-*`, `fable-*`, `agy-*`, `swe21-*`, `kimi-*`),
+  `npm run lane:reply -- <name> "<message>"` to resume a stopped session, and
+  `npm run lane:stop -- <name>` to stop a running lane's process tree. Private notes and memory hold
+  briefs and reports, never a runner. An implementation Codex lane needs the owner's approval to run
+  unsandboxed (`--read-only` keeps Codex review lanes in the read-only sandbox; docs/agent-lanes.md
+  says why).
 - Use one session per phase: planning, each implementation wave, and the release. Before a phase
   ends, write a handoff note in `.local/` with the head, gate results, open items and the next
   step, and start the next phase from it instead of letting a long session compact.

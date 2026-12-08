@@ -6,11 +6,14 @@ import { compileProjectLogic } from "../src/authoring/projectLogic.ts";
 import { DEFAULT_V2_PROFILE } from "../src/runtime/profile.ts";
 import { buildWordsTok } from "../src/logic/words.ts";
 
-function fixture(source = "return;") {
+function fixture(
+  source = "return;",
+  bindings: Parameters<typeof compileProjectLogic>[1]["bindings"] = {},
+) {
   const payload = compileProjectLogic(source, {
     profile: DEFAULT_V2_PROFILE,
     dictionary: new Map(),
-    bindings: {},
+    bindings,
   }).assembly.payload;
   const files = Object.fromEntries(
     containerFromResources({ logic: new Map([[0, payload]]) }).files,
@@ -107,4 +110,91 @@ test("invalid binding numbers are refused even for bytecode-only builds", () => 
       /binding/i,
     );
   }
+});
+
+test("named flags and variables keep their kind when a source is verified", () => {
+  const source = "if (error_number > 0) {\n  set(game_won);\n}\nreturn;";
+  const bindings = {
+    error_number: { kind: "variable", num: 5 },
+    game_won: { kind: "flag", num: 50 },
+  } as const;
+  const files = fixture(source, bindings);
+  const build = captureProjectBuild({
+    files,
+    profileId: "2.936",
+    sources: { 0: source },
+    bindings,
+  });
+  assert.equal(build.logics[0]!.authored, source);
+});
+
+test("captureProjectBuild verifies untouched v1.2.x untyped LOGIC payloads with matching maps and refuses mismatches", () => {
+  // v1.2.6 stripped kind before compiling, so `v10 = score_var;` emitted assignn(v10, 50)
+  // and `door_open = 1;` emitted assignn(v51, 1) despite door_open naming a flag.
+  const bindings = {
+    door_open: { kind: "flag", num: 51 },
+    score_var: { kind: "variable", num: 50 },
+  } as const;
+  const untypedBindings = {
+    door_open: { num: 51 },
+    score_var: { num: 50 },
+  } as const;
+
+  const varSource = "v10 = score_var;\nreturn;";
+  const varUntyped = compileProjectLogic(varSource, {
+    profile: DEFAULT_V2_PROFILE,
+    dictionary: new Map(),
+    bindings: untypedBindings,
+    sourceMap: true,
+  });
+  const varFiles = fixture(varSource, untypedBindings);
+  const varBuild = captureProjectBuild({
+    files: varFiles,
+    profileId: "2.936",
+    sources: { 0: varSource },
+    bindings,
+  });
+  assert.equal(varBuild.logics[0]!.authored, varSource);
+  assert.equal(varBuild.logics[0]!.authoredStart, varUntyped.expansion.authoredStart);
+  assert.deepEqual(varBuild.logics[0]!.sourceMap, varUntyped.assembly.sourceMap);
+
+  const flagSource = "door_open = 1;\nreturn;";
+  const flagUntyped = compileProjectLogic(flagSource, {
+    profile: DEFAULT_V2_PROFILE,
+    dictionary: new Map(),
+    bindings: untypedBindings,
+    sourceMap: true,
+  });
+  const flagFiles = fixture(flagSource, untypedBindings);
+  const flagBuild = captureProjectBuild({
+    files: flagFiles,
+    profileId: "2.936",
+    sources: { 0: flagSource },
+    bindings,
+  });
+  assert.equal(flagBuild.logics[0]!.authored, flagSource);
+  assert.equal(flagBuild.logics[0]!.authoredStart, flagUntyped.expansion.authoredStart);
+  assert.deepEqual(flagBuild.logics[0]!.sourceMap, flagUntyped.assembly.sourceMap);
+
+  // A source that reproduces neither typed nor untyped stored bytes still fails.
+  assert.throws(
+    () =>
+      captureProjectBuild({
+        files: flagFiles,
+        profileId: "2.936",
+        sources: { 0: "door_open = 2;\nreturn;" },
+        bindings,
+      }),
+    /cannot assign to 'door_open'/,
+  );
+  assert.throws(
+    () =>
+      captureProjectBuild({
+        files: varFiles,
+        profileId: "2.936",
+        sources: { 0: "return;" },
+        bindings,
+      }),
+    /Source does not reproduce LOGIC 0/,
+  );
 });

@@ -529,6 +529,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       settleRefused("Open this game in Create to restart with changes.");
       return;
     }
+    const previousDocuments = ctx.boot.project && readProjectWorkspace(ctx.boot.project.documents);
     let captured: ReturnType<typeof CaptureProjectBuild>;
     let documentId: string | undefined;
     let admittedDocuments: PortableProjectWorkspace | undefined;
@@ -538,7 +539,10 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
         profileId: profile.id,
         sources: candidate.sources,
         bindings: Object.fromEntries(
-          Object.entries(candidate.sourceBindings).map(([name, b]) => [name, { num: b.num }]),
+          Object.entries(candidate.sourceBindings).map(([name, b]) => [
+            name,
+            { kind: b.kind, num: b.num },
+          ]),
         ),
       });
       const documents = readProjectWorkspace(msg.candidate.documents);
@@ -550,6 +554,15 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
         files: candidate.record,
         profileId: profile.id,
         documents,
+        ...(previousDocuments !== undefined && profile.id === engine.profile.id
+          ? {
+              base: {
+                documents: previousDocuments,
+                files: liveImageFiles(ctx),
+                profileId: engine.profile.id,
+              },
+            }
+          : {}),
       });
       if (
         compiled.build.identity.revision !== candidate.revision ||
@@ -602,7 +615,6 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       documentId !== lane.documentId ||
       captured.identity.buildId !== lane.buildId ||
       !sameSourceBindings(lane.sourceBindings, candidate.sourceBindings);
-    const previousDocuments = ctx.boot.project && readProjectWorkspace(ctx.boot.project.documents);
     const launchMetadataOnly =
       previousDocuments !== undefined &&
       captured.identity.buildId === lane.buildId &&

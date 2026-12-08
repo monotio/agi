@@ -211,7 +211,8 @@ test("a recovery marker failure still opens the project and exposes retained edi
 });
 
 test("discard removes only the observed recovery bytes and removal clears both journal namespaces", async () => {
-  const { discardProjectSaveRecoveries } = await import("../src/project/projectSaveJournal.ts");
+  const { discardProjectSaveRecoveries, markProjectSaveRecovery } =
+    await import("../src/project/projectSaveJournal.ts");
   const values = new Map<string, string>();
   const storage = {
     clear: () => values.clear(),
@@ -227,7 +228,7 @@ test("discard removes only the observed recovery bytes and removal clears both j
   const key = projectSaveJournalKey(project, "owner");
   const marker = key.replace("project-writes.", "project-recovery.");
   values.set(key, "newer");
-  values.set(marker, "marker");
+  markProjectSaveRecovery(storage, key, "Earlier conflict");
   discardProjectSaveRecoveries(storage, project, [{ key, raw: "older" }]);
   assert.equal(values.get(key), "newer");
   discardProjectSaveRecoveries(storage, project, [{ key, raw: "newer" }]);
@@ -459,4 +460,73 @@ test("an unsupported commit receipt keeps the last save readable and marks its p
   assert.equal((await loadAuthoredGame(input.projectId))!.title, input.data.title);
   assert.equal(readProjectSaveRecoveries(cache, input.projectId)[0]?.raw, raw);
   assert.equal(cache.getItem(key), raw);
+});
+
+test("readProjectSaveRecoveries and discardProjectSaveRecoveries never expose or delete a newer journal after marking", async () => {
+  const { markProjectSaveRecovery, discardProjectSaveRecoveries } =
+    await import("../src/project/projectSaveJournal.ts");
+  const project = testProjectId("journal-recovery-toctou");
+  const key = projectSaveJournalKey(project, "owner");
+  const backing = new Map<string, string>();
+  const oldRaw = JSON.stringify({
+    version: 1,
+    entries: [{ request: request("old"), attempted: false }],
+  });
+  const newerRaw = JSON.stringify({
+    version: 1,
+    entries: [{ request: request("newer"), attempted: false }],
+  });
+  backing.set(key, oldRaw);
+  let mutateOnFirstJournalRead = false;
+  const racingStorage = {
+    clear: () => backing.clear(),
+    get length() {
+      return backing.size;
+    },
+    key: (index: number) => [...backing.keys()][index] ?? null,
+    getItem(readKey: string) {
+      const value = backing.get(readKey) ?? null;
+      if (mutateOnFirstJournalRead && readKey === key) {
+        mutateOnFirstJournalRead = false;
+        backing.set(key, newerRaw);
+      }
+      return value;
+    },
+    setItem: (writeKey: string, value: string) => {
+      backing.set(writeKey, value);
+    },
+    removeItem: (removeKey: string) => {
+      backing.delete(removeKey);
+    },
+  } as Storage;
+
+  markProjectSaveRecovery(racingStorage, key, "Earlier conflict");
+  // Simulate another tab updating `key` to `newerRaw` right after the marker-hash read.
+  mutateOnFirstJournalRead = true;
+  const observed = readProjectSaveRecoveries(racingStorage, project);
+  assert.equal(
+    observed.some((entry) => entry.raw === newerRaw),
+    false,
+    "readProjectSaveRecoveries must never return a newer journal updated after marking",
+  );
+  // Now `key` holds `newerRaw` while the old marker still hashes `oldRaw`.
+  assert.equal(backing.get(key), newerRaw);
+  assert.deepEqual(readProjectSaveRecoveries(racingStorage, project), []);
+  discardProjectSaveRecoveries(racingStorage, project, [
+    { key, raw: oldRaw },
+    { key, raw: newerRaw },
+  ]);
+  assert.equal(
+    backing.get(key),
+    newerRaw,
+    "discardProjectSaveRecoveries must never delete a newer journal whose hash mismatches the recovery marker",
+  );
+  // An unmarked journal must also never be deleted by discardProjectSaveRecoveries.
+  backing.delete(key.replace("project-writes.", "project-recovery."));
+  discardProjectSaveRecoveries(racingStorage, project, [{ key, raw: newerRaw }]);
+  assert.equal(
+    backing.get(key),
+    newerRaw,
+    "discardProjectSaveRecoveries must never delete an unmarked live journal",
+  );
 });
