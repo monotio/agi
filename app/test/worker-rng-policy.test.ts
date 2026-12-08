@@ -127,6 +127,11 @@ test("Launch and v2 walkthrough wander progress at seed 58235 under a subprocess
     );
     assert.equal(result.code, 0, result.stderr);
     assert.equal(result.ready, true, `${entry}: the child exited without signaling ready`);
+    assert.equal(
+      result.outputLimitExceeded,
+      false,
+      `${entry}: the child exceeded the buffered output limit`,
+    );
   }
 });
 

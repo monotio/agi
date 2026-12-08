@@ -121,6 +121,7 @@ test("prompt text cannot monopolize an opcode with productive or non-emitting re
   );
   assert.equal(run.code, 0, run.stderr);
   assert.equal(run.ready, true, "the child exited without signaling ready");
+  assert.equal(run.outputLimitExceeded, false, "the child exceeded the buffered output limit");
   // Capacity and work guards are host policy; wrapLines owns window geometry.
   assert.deepEqual(JSON.parse(run.stdout), ["x".repeat(800), ""]);
 });

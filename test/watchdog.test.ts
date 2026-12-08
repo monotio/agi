@@ -112,38 +112,31 @@ test("a spawn error rejects and clears its startup timer", async () => {
   assert.equal(run.stdout, "caught:ENOENT");
 });
 
-test("a child that exits while a descendant holds stdio open keeps its exit code without timing out", async (t) => {
+test("a child that exits while a descendant holds stdio open keeps its exit code without timing out", async () => {
   const run = await runWatched(
     `
     import { spawn } from "node:child_process";
     import { writeSync } from "node:fs";
-    const sleeper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 3_000)"], {
-      stdio: ["ignore", 1, 2],
-    });
+    const sleeper = spawn(
+      process.execPath,
+      [
+        "-e",
+        'setTimeout(() => { try { require("node:fs").writeSync(1, "late-descendant\\\\n"); } catch {} }, 800)',
+      ],
+      { stdio: ["ignore", 1, 2] },
+    );
     sleeper.unref();
     writeSync(1, "ready\\n");
-    writeSync(1, String(sleeper.pid) + "\\n");
+    writeSync(1, "child-done\\n");
   `,
     { cwd: REPO_ROOT, limitMs: 500 },
   );
-  const pid = Number(run.stdout.trim());
-  t.after(() => {
-    if (Number.isInteger(pid) && pid > 0) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        /* Descendant already exited. */
-      }
-    }
-  });
   assert.equal(run.timedOut, null, "exited child must not be blamed for an open descendant pipe");
   assert.equal(run.code, 0, run.stderr);
   assert.equal(run.ready, true);
   assert.equal(run.outputLimitExceeded, false);
-  assert.ok(
-    Number.isInteger(pid) && pid > 0,
-    `expected descendant pid, got ${JSON.stringify(run.stdout)}`,
-  );
+  assert.equal(run.stdout, "child-done\n");
+  assert.ok(!run.stdout.includes("late-descendant"));
 });
 
 test("output beyond maxOutputBytes is capped and kills the child cleanly", async () => {
