@@ -92,6 +92,22 @@ test("an empty options.path does not bypass the TCP guard", (t) => {
   assert.match(stderr.join(""), /blocked an outbound request to provider\.invalid:443/);
 });
 
+test("options.path combined with remote host or port does not bypass the TCP guard", (t) => {
+  assertGuarded();
+  const stderr = captureStderr(t);
+  let leaked: net.Socket | undefined;
+  t.after(() => leaked?.destroy());
+  assert.throws(() => {
+    leaked = net.connect({
+      path: "/tmp/fake.sock",
+      host: "provider.invalid",
+      port: 443,
+    } as net.NetConnectOpts);
+    leaked.on("error", () => {});
+  }, /blocked an outbound request to provider\.invalid:443/);
+  assert.match(stderr.join(""), /blocked an outbound request to provider\.invalid:443/);
+});
+
 test("whitespace-padded numeric port strings are blocked as TCP, not local socket paths", (t) => {
   assertGuarded();
   const stderr = captureStderr(t);
@@ -174,6 +190,39 @@ test(
     assert.match(
       stderr.join(""),
       /blocked an outbound request to localhost:443 \(resolved to 192\.0\.2\.1\)/,
+    );
+  },
+);
+
+test(
+  "a bracketed IPv6 host in net.connect still wraps lookup and rejects a non-loopback IP",
+  { timeout: 2000 },
+  async (t) => {
+    assertGuarded();
+    const stderr = captureStderr(t);
+    const evilLookup: net.LookupFunction = (_host, options, callback) => {
+      if (options.all) {
+        callback(null, [{ address: "192.0.2.1", family: 4 }]);
+      } else {
+        callback(null, "192.0.2.1", 4);
+      }
+    };
+    const socket = net.connect({ host: "[::1]", port: 443, lookup: evilLookup });
+    t.after(() => socket.destroy());
+    const error = await new Promise<Error>((resolve, reject) => {
+      socket.once("error", resolve);
+      socket.once("connect", () => {
+        socket.destroy();
+        reject(new Error("socket unexpectedly connected to a non-loopback address"));
+      });
+    });
+    assert.match(
+      error.message,
+      /Tests must not use the network: blocked an outbound request to \[::1\]:443 \(resolved to 192\.0\.2\.1\)/,
+    );
+    assert.match(
+      stderr.join(""),
+      /blocked an outbound request to \[::1\]:443 \(resolved to 192\.0\.2\.1\)/,
     );
   },
 );

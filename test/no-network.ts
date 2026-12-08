@@ -46,7 +46,7 @@ function parseIpv6Groups(address: string): number[] | null {
 }
 
 function isLoopbackAddress(raw: string): boolean {
-  const name = raw.toLowerCase().replace(/^\[(.*)\]$/, "$1");
+  const name = raw.toLowerCase();
   const version = net.isIP(name);
   if (version === 4) return name.startsWith("127.");
   if (version !== 6) return false;
@@ -129,7 +129,10 @@ type ConnectOptions = Record<string, unknown> & {
 };
 
 function isNumericPort(value: unknown): boolean {
-  return typeof value === "number" || (typeof value === "string" && Number(value) >= 0);
+  return (
+    typeof value === "number" ||
+    (typeof value === "string" && value.trim().length > 0 && Number(value) >= 0)
+  );
 }
 
 function wrapLookup(baseLookup: LookupFn, port: string): LookupFn {
@@ -168,11 +171,18 @@ function prepareConnectArgs(args: readonly unknown[]): readonly unknown[] {
   const first: unknown = normalized ? normalized[0] : args[0];
   if (typeof first === "object" && first !== null) {
     const options = first as ConnectOptions;
-    if (typeof options.path === "string" && options.path.length > 0) return args;
+    if (
+      typeof options.path === "string" &&
+      options.path.length > 0 &&
+      options.port === undefined &&
+      options.host === undefined
+    ) {
+      return args;
+    }
     const host = typeof options.host === "string" ? options.host : "localhost";
     const port = String(options.port).trim();
     if (!isLoopbackHost(host)) throw blocked(`${host}:${port}`);
-    if (isLoopbackAddress(host)) return args;
+    if (net.isIP(host) !== 0 && isLoopbackAddress(host)) return args;
     const baseLookup =
       typeof options.lookup === "function"
         ? (options.lookup as LookupFn)
@@ -185,7 +195,7 @@ function prepareConnectArgs(args: readonly unknown[]): readonly unknown[] {
     const host = typeof args[1] === "string" ? args[1] : "localhost";
     const port = String(first).trim();
     if (!isLoopbackHost(host)) throw blocked(`${host}:${port}`);
-    if (isLoopbackAddress(host)) return args;
+    if (net.isIP(host) !== 0 && isLoopbackAddress(host)) return args;
     const wrapped: ConnectOptions = {
       port: first,
       host,
