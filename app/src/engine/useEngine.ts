@@ -172,7 +172,7 @@ export function useEngine(
     prompt: null,
     soundPlaying: false,
     soundMuted: false,
-    soundLocked: true,
+    soundLocked: false,
     soundMode: "tandy",
     paused: false,
     powerUp: {
@@ -331,6 +331,7 @@ export function useEngine(
       detachAudioGesture?.();
       detachAudioGesture = null;
       void audio?.close();
+      state.soundLocked = false;
       window.removeEventListener("storage", observeOwner);
       progressOwnership.close();
     });
@@ -1139,12 +1140,16 @@ export function useEngine(
           paused: state.paused,
           amigaRegion: amigaSettings.region.value,
           prewarmed: engineDisposed ? null : gameplayAudioGesture.take(),
+          onSoundLockChange: (locked) => {
+            if (!engineDisposed) state.soundLocked = locked;
+          },
         });
         if (engineDisposed) {
           void instance.close();
           return instance;
         }
         audio = instance;
+        state.soundLocked = instance.isLocked;
         detachAudioGesture?.();
         detachAudioGesture = gameplayAudioGesture.attach(() => {
           if (!state.paused) instance.unlockFromGesture();

@@ -1,6 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { AgiAudio } from "../src/audio/AgiAudio.ts";
+import { createAudioGestureAdapter } from "../src/audio/audioGesture.ts";
+import { createAudioSessionCoordinator } from "../src/audio/audioSession.ts";
 
 /**
  * Phone browsers only let sound start from inside a tap or key press. iOS
@@ -18,7 +20,7 @@ function context(
 ) {
   const calls: string[] = [];
   const locks: boolean[] = [];
-  const listeners: (() => void)[] = [];
+  const listeners = new Set<() => void>();
   const params = () => ({
     value: 0,
     setValueAtTime(value: number) {
@@ -34,8 +36,11 @@ function context(
     currentTime: 0,
     sampleRate: 48000,
     destination: {},
-    addEventListener(_type: string, listener: () => void) {
-      listeners.push(listener);
+    addEventListener(type: string, listener: () => void) {
+      if (type === "statechange") listeners.add(listener);
+    },
+    removeEventListener(type: string, listener: () => void) {
+      if (type === "statechange") listeners.delete(listener);
     },
     suspend(): Promise<void> {
       calls.push("suspend");
@@ -45,6 +50,11 @@ function context(
       calls.push("resume");
       // Like WebKit without a gesture: the promise waits for the context to start.
       return new Promise<void>(() => {});
+    },
+    close(): Promise<void> {
+      calls.push("close");
+      ctx.state = "closed";
+      return Promise.resolve();
     },
     createGain: () => ({ ...node(), gain: params() }),
     createOscillator: () => ({ ...node(), type: "square", frequency: params() }),
@@ -56,13 +66,14 @@ function context(
     createBiquadFilter: () => ({ ...node(), type: "bandpass", Q: params(), frequency: params() }),
   };
   let created = 0;
+  const audioSession = createAudioSessionCoordinator(() => session);
   const audio = new AgiAudio({
     contextFactory: () => {
       created++;
       calls.push(`create (session ${session?.type ?? "none"})`);
       return ctx as unknown as AudioContext;
     },
-    audioSession: session,
+    audioSession,
     onSoundLockChange: (locked) => locks.push(locked),
   });
   return {
@@ -91,17 +102,22 @@ describe("a tap or key press turns phone audio on", () => {
     void audio.resume();
     calls.length = 0;
     osChange("interrupted");
-    calls.length = 0;
+    assert.equal(audio.isLocked, true, "interruption surfaces as locked without spinning resume");
+    assert.deepEqual(calls, [], "no non-gesture resume while iOS holds the interruption");
     void audio.resume();
     assert.deepEqual(calls, ["resume"]);
   });
 
-  it("asks an interrupted context to come back on its own when nothing holds a pause", () => {
+  it("asks an interrupted context to come back when a held pause releases", () => {
     const { audio, calls, osChange } = context("running");
     void audio.resume();
+    audio.setPaused(true);
+    osChange("suspended");
     calls.length = 0;
     osChange("interrupted");
-    assert.deepEqual(calls, ["resume"]);
+    assert.deepEqual(calls, []);
+    audio.setPaused(false);
+    assert.deepEqual(calls, ["resume"], "releasing pause reconciles the interrupted context");
   });
 
   it("leaves an interrupted context alone while the game is paused", () => {
@@ -114,9 +130,9 @@ describe("a tap or key press turns phone audio on", () => {
     assert.ok(!calls.includes("resume"), "a pause outranks the unlock");
   });
 
-  it("never creates a context after close()", () => {
+  it("never creates a context after close()", async () => {
     const { audio, created } = context("suspended");
-    audio.close();
+    await audio.close();
     void audio.resume();
     assert.equal(created(), 0);
   });
@@ -125,23 +141,40 @@ describe("a tap or key press turns phone audio on", () => {
 /**
  * iOS gives Web Audio the "ambient" audio session, which the ring/silent
  * switch mutes. The player-visible rule: where the browser has the Audio
- * Session API, the game plays like a music app, with the switch on or off.
+ * Session API, running audible game sound claims "playback" so it plays with
+ * the switch on or off, while idle/locked creation leaves background music
+ * alone and stopping/closing restores the prior session.
  */
 describe("phone sound plays with the silent switch on", () => {
-  it("claims the playback session before the tap creates the context", () => {
+  it("leaves background music alone until running audible output plays, then claims and restores playback", async () => {
     const session = { type: "auto" };
-    const { audio, calls } = context("suspended", session);
+    const { audio, calls, osChange } = context("suspended", session);
     void audio.resume();
-    assert.equal(session.type, "playback");
-    assert.equal(calls[0], "create (session playback)");
+    assert.equal(
+      session.type,
+      "auto",
+      "unlocking while silent/locked leaves background audio alone",
+    );
+    assert.equal(calls[0], "create (session auto)");
     assert.ok(calls.includes("resume"));
+
+    audio.output({ kind: "speaker", divisor: 2712 });
+    assert.equal(session.type, "auto", "locked output does not claim playback yet");
+
+    osChange("running");
+    assert.equal(session.type, "playback", "running audible output claims playback");
+
+    await audio.close();
+    assert.equal(session.type, "auto", "closing restores the prior audio session");
   });
 
-  it("claims it too when the first sound creates the context", () => {
+  it("claims playback when the first sound plays on a running context", async () => {
     const session = { type: "auto" };
-    const { audio, calls } = context("running", session);
+    const { audio } = context("running", session);
     audio.output({ kind: "speaker", divisor: 2712 });
-    assert.equal(calls[0], "create (session playback)");
+    assert.equal(session.type, "playback");
+    await audio.close();
+    assert.equal(session.type, "auto");
   });
 
   it("plays on in a browser without the Audio Session API", () => {
@@ -169,36 +202,116 @@ describe("phone sound plays with the silent switch on", () => {
 /**
  * The player-visible rule: the play strip says to tap for sound exactly while
  * the sound is off waiting for a tap or key press, and never for a pause the
- * game holds on purpose. (A page cannot see the silent switch.)
+ * game holds on purpose, mute, or before audio is requested. (A page cannot
+ * see the silent switch.)
  */
 describe("the tap-for-sound hint follows the sound lock", () => {
-  it("is locked before any context exists", () => {
-    const { audio } = context("suspended");
-    assert.equal(audio.soundLocked, true);
+  it("starts unlocked before any context is requested", () => {
+    const { audio, locks } = context("suspended");
+    assert.equal(audio.isLocked, false);
+    assert.deepEqual(locks, []);
   });
 
   it("stays locked while the browser holds the new context suspended", () => {
     const { audio, locks } = context("suspended");
     void audio.resume();
-    assert.equal(audio.soundLocked, true);
+    assert.equal(audio.isLocked, true);
     assert.deepEqual(locks, [true]);
   });
 
-  it("unlocks once the context runs, and locks again when iOS interrupts it", () => {
+  it("reconciles prewarmed contexts that are already running vs still suspended", () => {
+    const runningLocks: boolean[] = [];
+    const runningGesture = createAudioGestureAdapter(
+      () =>
+        ({
+          state: "running",
+          currentTime: 0,
+          sampleRate: 48000,
+          destination: {},
+          addEventListener() {},
+          removeEventListener() {},
+          createGain: () => ({
+            connect() {},
+            disconnect() {},
+            gain: { value: 0, setValueAtTime() {} },
+          }),
+        }) as unknown as AudioContext,
+    );
+    runningGesture.unlock();
+    const runningAudio = new AgiAudio({
+      prewarmed: runningGesture.take(),
+      onSoundLockChange: (locked) => runningLocks.push(locked),
+    });
+    assert.equal(runningAudio.isLocked, false);
+    assert.deepEqual(runningLocks, []);
+
+    const suspendedLocks: boolean[] = [];
+    const suspendedGesture = createAudioGestureAdapter(
+      () =>
+        ({
+          state: "suspended",
+          currentTime: 0,
+          sampleRate: 48000,
+          destination: {},
+          addEventListener() {},
+          removeEventListener() {},
+          resume: () => new Promise<void>(() => {}),
+          createGain: () => ({
+            connect() {},
+            disconnect() {},
+            gain: { value: 0, setValueAtTime() {} },
+          }),
+        }) as unknown as AudioContext,
+    );
+    suspendedGesture.unlock();
+    const suspendedAudio = new AgiAudio({
+      prewarmed: suspendedGesture.take(),
+      onSoundLockChange: (locked) => suspendedLocks.push(locked),
+    });
+    assert.equal(suspendedAudio.isLocked, true);
+    assert.deepEqual(suspendedLocks, [true]);
+  });
+
+  it("unlocks once the context runs, locks again when iOS interrupts it, and clears on close", async () => {
     const { audio, locks, osChange } = context("suspended");
     void audio.resume();
     osChange("running");
-    assert.equal(audio.soundLocked, false);
+    assert.equal(audio.isLocked, false);
     osChange("interrupted");
-    assert.equal(audio.soundLocked, true);
-    assert.deepEqual(locks, [true, false, true]);
+    assert.equal(audio.isLocked, true);
+    await audio.close();
+    assert.equal(audio.isLocked, false);
+    assert.deepEqual(locks, [true, false, true, false]);
   });
 
-  it("is not locked while the game is paused on purpose", () => {
-    const { audio, osChange } = context("running");
+  it("is not locked while the game is paused on purpose or muted", () => {
+    const { audio, locks, osChange } = context("running");
     void audio.resume();
     audio.setPaused(true);
     osChange("suspended");
-    assert.equal(audio.soundLocked, false);
+    assert.equal(audio.isLocked, false);
+    assert.deepEqual(locks, []);
+
+    // Ambient pause suppresses an active lock and restores it on unpause if still blocked.
+    audio.setPaused(false);
+    assert.equal(audio.isLocked, true);
+    audio.setPaused(true);
+    assert.equal(audio.isLocked, false);
+    audio.setPaused(false);
+    assert.equal(audio.isLocked, true);
+
+    // Named pause owner also suppresses lock.
+    audio.setPauseOwner("worker", true);
+    assert.equal(audio.isLocked, false);
+    audio.setPauseOwner("worker", false);
+    assert.equal(audio.isLocked, true);
+
+    // Mute suppresses lock until unmuted.
+    audio.setMuted(true);
+    assert.equal(audio.isLocked, false);
+    audio.setMuted(false);
+    assert.equal(audio.isLocked, true);
+
+    assert.deepEqual(locks, [true, false, true, false, true, false, true]);
   });
 });

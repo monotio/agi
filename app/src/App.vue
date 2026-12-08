@@ -478,7 +478,7 @@ function onPageHide(): void {
  */
 const AUDIO_UNLOCK_EVENTS = ["pointerup", "touchend", "keydown"] as const;
 function unlockAudioFromGesture(): void {
-  if (state.phase === "running") resumeAudio().catch(() => {});
+  if (state.phase === "running" && !state.paused) resumeAudio().catch(() => {});
 }
 
 /**

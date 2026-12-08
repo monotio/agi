@@ -180,6 +180,8 @@ export class AgiAudio {
   private readonly iigsActiveVoices = new Map<number, { channel: number; volume: number }>();
   private iigsSystemVolumeLevel = 15;
   private readonly contextFactory: (() => AudioContext | null) | undefined;
+  private readonly onSoundLockChange: ((locked: boolean) => void) | undefined;
+  private reportedLock: boolean;
   private activeNodes: { stop?: (when?: number) => void; disconnect: () => void }[] = [];
   /**
    * The most recent gain an event programmed per rendered lane; kept even
@@ -229,11 +231,14 @@ export class AgiAudio {
     prewarmed?: PrewarmedAudioContext | null;
     audioSession?: AudioSessionCoordinator;
     timer?: AudioTimer;
+    /** Called whenever observable isLocked changes. */
+    onSoundLockChange?: (locked: boolean) => void;
   }) {
     this.contextFactory = options?.contextFactory;
     this.audioSession = options?.audioSession ?? pageAudioSession;
     this.sessionOwner = `agi-audio-${++audioInstanceSerial}`;
     this.timer = options?.timer ?? DEFAULT_AUDIO_TIMER;
+    this.onSoundLockChange = options?.onSoundLockChange;
     this.amigaRegion = options?.amigaRegion ?? "ntsc";
     if (options?.mode) this.mode = options.mode;
     if (options?.volume !== undefined) this.volume = Math.max(0, Math.min(1, options.volume));
@@ -241,6 +246,7 @@ export class AgiAudio {
       muted: options?.muted ?? false,
       pausedAmbient: options?.paused ?? false,
     });
+    this.reportedLock = isAudioLocked(this.machine);
     if (options?.prewarmed && options.prewarmed.context.state !== "closed") {
       this.attachContext(options.prewarmed.context, options.prewarmed.pendingResume, false);
     }
@@ -500,6 +506,14 @@ export class AgiAudio {
     this.machine = step.state;
     for (const effect of step.effects) this.applyEffect(effect);
     this.reconcileTailTimerAfterContextChange(previousContextState);
+    this.reportSoundLock();
+  }
+
+  private reportSoundLock(): void {
+    const locked = isAudioLocked(this.machine);
+    if (locked === this.reportedLock) return;
+    this.reportedLock = locked;
+    this.onSoundLockChange?.(locked);
   }
 
   private reconcileTailTimerAfterContextChange(previous: ObservedAudioContextState): void {

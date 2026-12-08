@@ -1353,7 +1353,7 @@ defineExpose({
       <div class="play-hints">
         <!-- Phone browsers start sound only from a tap or key press. -->
         <span
-          v-if="state.soundLocked && !state.soundMuted"
+          v-if="state.soundLocked && !state.soundMuted && !state.paused"
           class="sound-hint"
           data-testid="sound-hint"
         >
