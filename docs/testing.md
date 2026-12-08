@@ -477,11 +477,28 @@ other test sees the flat picture players get without WebGPU or WebGL; phone WebK
 every test.
 
 CI runs WebKit on Linux, and its result is the one that counts. WebKit on macOS
-reports a Mac platform and uses Mac fonts, so results can differ, and it cannot
-launch while the display sleeps or the session is locked. To reproduce a Linux
-failure locally, run the suite in the Playwright image whose version matches
-the installed `playwright-core` package. Use the CI pin to reproduce its exact
-image (`npm ci` inside the container replaces any copied `node_modules`):
+reports a Mac platform, uses Mac fonts, and follows macOS's default button focus
+behavior on `Tab` and click, so focus-dependent desktop and phone WebKit specs
+can fail locally on macOS while passing in Linux WebKit CI. macOS WebKit also
+cannot launch while the display sleeps or the session is locked.
+
+To run the Linux WebKit suite locally in the pinned CI Playwright Noble image
+(`scripts/ci/playwright-image.txt`) without clobbering host native
+`node_modules`, use:
+
+```bash
+npm run e2e:webkit:linux
+# Or run specific specs and forward Playwright flags:
+npm run e2e:webkit:linux -- e2e/playbar-status.spec.ts
+```
+
+`scripts/e2e-webkit-linux.sh` mounts the repository, keeps Linux `node_modules`
+in a named Docker volume (re-running `npm ci` only when `package-lock.json`
+changes), and runs `xvfb-run -a npm --prefix app run e2e:webkit` with `--init`
+and `--ipc=host`.
+
+If you need a one-off container run that also dereferences worktree symlinks to
+ignored local game fixtures, pipe a tar archive instead:
 
 ```bash
 tar -ch --exclude=node_modules --exclude=.git --exclude=.local --exclude=app/test-results . |
