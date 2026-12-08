@@ -417,13 +417,14 @@ test("lane:reply resumes recorded sessions across CLIs, logs to inbox, and refus
       name: "dv",
       preset: "swe21-high",
       stdout: "markdown summary",
-      devinList: JSON.stringify([
-        {
-          id: "dv-4",
-          working_directory: repo,
-          last_activity_at: Math.floor(Date.now() / 1000) + 5,
-        },
-      ]),
+      devinList: () =>
+        JSON.stringify([
+          {
+            id: "dv-4",
+            working_directory: repo,
+            last_activity_at: Math.floor(Date.now() / 1000) + 3600,
+          },
+        ]),
       flag: "--resume",
       id: "dv-4",
     },
@@ -431,7 +432,7 @@ test("lane:reply resumes recorded sessions across CLIs, logs to inbox, and refus
   for (const c of cases) {
     const start = runLane(["--wait", c.name, c.preset, brief(), repo], {
       FAKE_STDOUT: c.stdout,
-      ...(c.devinList ? { FAKE_DEVIN_LIST: c.devinList } : {}),
+      ...(c.devinList ? { FAKE_DEVIN_LIST: c.devinList() } : {}),
     });
     assert.equal(start.status, 0, `${c.name}: ${start.stderr}`);
     assert.equal(readFileSync(join(notes(), "pids", `${c.name}.session`), "utf8"), `${c.id}\n`);
