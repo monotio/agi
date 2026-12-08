@@ -10,19 +10,20 @@ Tasks that depend on the same files usually belong in one lane or in sequence.
 
 Record what a model did in this repository here; a vendor benchmark is a lead, not
 evidence. Choose by task and the owner's current quota. Match reasoning effort to
-the task: low or medium for UI, copy, docs and well-specified fixes; high for
+the task: low or medium for UI, copy, docs and well-specified fixes; high or xhigh for
 storage, save and sync, worker and engine internals, and complex architecture.
-`run-lane.sh` starts only the presets below. Claude models run as native
-Agent-tool subagents and never go through it.
+`run-lane.sh` starts only the presets below.
 
-| Model (how it runs)                                      | Use it for                                              | Watch for                                                                                                                                                                                              |
-| -------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| GPT-6.1 Sol (`sol-low`, `sol-medium`, `sol-high`, Codex) | Engine, worker, integration and well-specified fixes    | Long final reports: read its diff, not its summary                                                                                                                                                     |
-| GPT-6 Astra (`astra-high`, Codex)                        | Reviews, design and diagnosis; it can also fix          | Same vendor as Sol: pair it with another vendor's reviewer on Sol-built deep changes when quota allows                                                                                                 |
-| Devin SWE-2 (`swe2-high`)                                | Mechanical lanes such as dependency bumps and renames   | Only `swe-2-high`: every other Devin model bills API spend. It stalled for 6 hours on UI work. `run-lane.sh` can return while `devin acp` keeps running, so check `pgrep -fl devin` before relaunching |
-| Gemini 4 Argon (`argon-high`, agy)                       | Reviews                                                 | Slow and token-heavy as an implementer; prints only when the run ends, so an empty log is not a hang                                                                                                   |
-| Kimi K3.1 Pro (`kimi-high`, omp)                         | Bounded implementation with a clear acceptance test     | Read its diff line by line; brief it to run every spec that mounts the touched component                                                                                                               |
-| Claude Opus, Sonnet, Haiku, Fable                        | Native Agent-tool subagents (CLAUDE.md lists the roles) | Never through `run-lane.sh`                                                                                                                                                                            |
+| Model (how it runs)                                                                           | Use it for                                                       | Watch for                                                                                                                                                                                                          |
+| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| GPT-6.2 Sol (`sol-low`, `sol-medium`, `sol-high`, `sol-xhigh`, `sol-max`, Codex)              | Engine, worker, integration and well-specified fixes             | Pins `service_tier="default"` and `project_doc_max_bytes=65536`; read its diff, not its summary                                                                                                                    |
+| GPT-6.2 Astra (`astra-high`, `astra-xhigh`, `astra-max`, Codex)                               | Reviews (`--read-only`), design, state machines and hard fixes   | Same vendor as Sol: pair it with another vendor's reviewer on Sol-built deep changes when quota allows                                                                                                             |
+| Gemini 4 Carbon (`carbon-low`, `carbon-medium`, `carbon-high`, agy)                           | Architecture, plans and cross-vendor reviews                     | Prints only when the run ends, so an empty log is not a hang                                                                                                                                                       |
+| Gemini 4 Neon (`neon-low`, `neon-medium`, `neon-high`, `neon-xhigh`, agy)                     | Primary builder across engine, worker, UI and tests              | Prints only when the run ends, so an empty log is not a hang                                                                                                                                                       |
+| Gemini 4 Hydrogen (`hydrogen-low`, `hydrogen-medium`, `hydrogen-high`, `hydrogen-xhigh`, agy) | Fast bounded edits, docs and mechanical passes                   | Does not review; prints only when the run ends                                                                                                                                                                     |
+| Claude Opus & Fable (`opus-*`, `fable-*`, `agy-opus-*`, `agy-sonnet-high`)                    | Native subagents or CLI lanes (`ANTHROPIC_API_KEY` unset on CLI) | `opus-*` / `fable-*` run on the Claude login rather than API spend; `agy-*` runs via `agy`                                                                                                                         |
+| Devin SWE-2.1 (`swe21-high`, `swe21-xhigh`, `swe21-max`)                                      | Bounded tasks and mechanical updates                             | Only `swe-2-1-*` presets (never Ultrafast `-lightning`, which bills API spend). `run-lane.sh` can return while `devin acp` keeps running, so use `npm run lane:stop` or check `pgrep -fl devin` before relaunching |
+| Kimi K3.1 Pro (`kimi-high`, `kimi-max`, omp)                                                  | Bounded implementation with a clear acceptance test              | Read its diff line by line; brief it to run every spec that mounts the touched component                                                                                                                           |
 
 ### Escalation ladder
 
@@ -174,24 +175,32 @@ lane contract that the logs, PID files and checks rely on. There is no free-form
 command: a new preset is a reviewed edit to `run-lane.sh`.
 
 ```sh
-npm run lane:run -- [--wait] [--rerun] <name> <preset> <brief.md> [worktree]
-npm run lane:run -- parser-fix sol-high .local/agent-lanes/briefs/parser-fix.md
-# Block until this lane completes and return its exit status:
-npm run lane:run -- --wait editor-fix astra-high .local/agent-lanes/briefs/editor-fix.md
+npm run lane:run -- [--wait] [--rerun] [--read-only] <name> <preset> <brief.md> [worktree]
+npm run lane:run -- parser-fix neon-high .local/agent-lanes/briefs/parser-fix.md
+# Sandboxed read-only review that saves its reply to reports/<name>.md:
+npm run lane:run -- --wait --read-only pr-review astra-high .local/agent-lanes/briefs/pr-review.md .
+# Resume a stopped lane in the same session:
+npm run lane:reply -- --wait parser-fix "Address review finding 1 and rerun tests."
+# Stop a running lane's whole process tree:
+npm run lane:stop -- parser-fix
 npm run lane:status
 ```
 
-Presets: `sol-low`, `sol-medium`, `sol-high` and `astra-high` run `codex exec -m
-gpt-6.1-sol|gpt-6-astra -c model_reasoning_effort="..."`; `swe2-high` runs `devin -p
---model swe-2-high`; `argon-high` runs `agy`; `kimi-high` runs `omp`. Each receives
-the prompt "Read and follow the brief at <absolute path> exactly." Configure
-paid usage limits in your chosen tool before launching it.
+Presets: `sol-*` and `astra-*` run `codex exec -m gpt-6.2-sol|gpt-6.2-astra` with
+`service_tier="default"`, `project_doc_max_bytes=65536`, and `--json`; `--read-only` restricts
+Codex lanes to `--sandbox read-only` and writes the final reply to `reports/<name>.md`.
+`carbon-*`, `neon-*`, `hydrogen-*`, and `agy-*` run `agy -p --output-format json`; `opus-*` and
+`fable-*` run `claude --print --output-format json` with `ANTHROPIC_API_KEY` unset; `swe21-*` runs
+`devin -p --model swe-2-1-*`; `kimi-*` runs `omp -p --mode json`. Each receives the prompt
+"Read and follow the brief at <absolute path> exactly." Configure paid usage limits in your chosen
+tool before launching it.
 
 An implementation lane must commit in its worktree, and a lane running browser
 checks must launch Playwright browsers. Codex's workspace sandbox blocks both
-(it keeps `.git` read-only, and Chromium cannot start inside it), so Codex
-presets pass `--dangerously-bypass-approvals-and-sandbox`.
-Only the person who owns the machine can approve running them.
+(it keeps `.git` read-only, and Chromium cannot start inside it), so implementation Codex
+presets pass `--dangerously-bypass-approvals-and-sandbox`. Read-only Codex reviews pass
+`--read-only` instead, which keeps them inside `--sandbox read-only`.
+Only the person who owns the machine can approve running unsandboxed presets.
 
 The worktree defaults to `<lanes-dir>/<name>` and must be on branch `lane/<name>`.
 An explicit worktree (relative paths resolve from the invoking directory) may be
