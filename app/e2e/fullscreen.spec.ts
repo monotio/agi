@@ -377,6 +377,77 @@ test("desktop 1063 and 1440 strips keep zero overlap or overflow with sound-hint
   expect(await playStripLayoutIssues(page)).toEqual([]);
 });
 
+test("post-exit resize at unchanged width keeps the play strip in view @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 850 });
+  await bootTutorial(page);
+
+  // Reproduce fullscreenchange firing at 1440×1000 followed by browser chrome returning at 1440×850.
+  await page.evaluate(() => {
+    let fakeFs: Element | null = null;
+    Object.defineProperty(document, "fullscreenElement", {
+      configurable: true,
+      get: () => fakeFs,
+    });
+    function grantFakeFullscreen(target: Element): void {
+      fakeFs = target;
+      document.dispatchEvent(new Event("fullscreenchange"));
+    }
+    Element.prototype.requestFullscreen = async function (this: Element) {
+      grantFakeFullscreen(this);
+    };
+    document.exitFullscreen = async () => {
+      fakeFs = null;
+      document.dispatchEvent(new Event("fullscreenchange"));
+    };
+  });
+
+  await page.getByTestId("fullscreen").click();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await expect(page.getByTestId("fullscreen")).toHaveText("Exit full screen");
+
+  // Exit fires while innerHeight is still 1000; resize to 850 arrives next.
+  await page.getByTestId("fullscreen").click();
+  await expect(page.getByTestId("fullscreen")).toHaveText("Full screen");
+  await page.setViewportSize({ width: 1440, height: 850 });
+
+  await expect
+    .poll(() =>
+      page.locator(".app-container").evaluate((el) => el.style.getPropertyValue("--layout-height")),
+    )
+    .toBe("850px");
+  const stripBox = (await page.locator(".play-strip").boundingBox())!;
+  expect(stripBox.y + stripBox.height).toBeLessThanOrEqual(850.5);
+});
+
+test("Create omits Full screen immediately even before workspace CSS loads @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await bootTutorial(page);
+  await expect(page.getByTestId("fullscreen")).toBeVisible();
+
+  // Delay CreateWorkspace so workspace.css has not hidden .play-strip yet when Create starts.
+  let releaseWorkspace!: () => void;
+  const workspaceGate = new Promise<void>((resolve) => {
+    releaseWorkspace = resolve;
+  });
+  let heldWorkspace = false;
+  await page.route("**/CreateWorkspace*", async (route) => {
+    heldWorkspace = true;
+    await workspaceGate;
+    await route.continue();
+  });
+
+  await page.getByRole("radio", { name: "Create", exact: true }).click();
+  await expect.poll(() => heldWorkspace).toBe(true);
+  await expect(page.getByTestId("fullscreen")).toHaveCount(0);
+
+  releaseWorkspace();
+  await expect(page.locator(".play-strip")).toBeHidden();
+});
+
 test.describe("play strip geometry with full screen and sound hint", () => {
   test.use({ hasTouch: true });
 

@@ -24,6 +24,11 @@ export interface FullscreenTarget {
 
 /** The change events, standard and webkit-prefixed. */
 export const FULLSCREEN_CHANGE_EVENTS = ["fullscreenchange", "webkitfullscreenchange"] as const;
+const FULLSCREEN_SETTLE_EVENTS = [
+  ...FULLSCREEN_CHANGE_EVENTS,
+  "fullscreenerror",
+  "webkitfullscreenerror",
+] as const;
 
 export function fullscreenSupported(doc: FullscreenDocument): boolean {
   return doc.fullscreenEnabled === true || doc.webkitFullscreenEnabled === true;
@@ -93,6 +98,7 @@ export function createFullscreenController(
   let ownedTarget: FullscreenTarget | null = null;
   let enterPromise: Promise<void> | null = null;
   let exitPromise: Promise<void> | null = null;
+  let cancelPendingExitWait: (() => void) | null = null;
 
   function allowed(): boolean {
     return !disposed && isAllowed();
@@ -104,6 +110,39 @@ export function createFullscreenController(
     onChange?.(next);
   }
 
+  function observePrefixedSettlement(settledNow: () => boolean): {
+    readonly wait: Promise<void>;
+    readonly finishIfSettled: () => void;
+    readonly cancel: () => void;
+  } {
+    if (!doc.addEventListener) {
+      return {
+        wait: Promise.resolve(),
+        finishIfSettled: () => {},
+        cancel: () => {},
+      };
+    }
+    let done = false;
+    let resolveWait!: () => void;
+    const onSettle = () => {
+      if (done) return;
+      done = true;
+      for (const name of FULLSCREEN_SETTLE_EVENTS) doc.removeEventListener?.(name, onSettle);
+      resolveWait();
+    };
+    const wait = new Promise<void>((resolve) => {
+      resolveWait = resolve;
+    });
+    for (const name of FULLSCREEN_SETTLE_EVENTS) doc.addEventListener(name, onSettle);
+    return {
+      wait,
+      finishIfSettled: () => {
+        if (settledNow()) onSettle();
+      },
+      cancel: onSettle,
+    };
+  }
+
   function exitIfActive(): Promise<void> {
     const target = getTarget() ?? ownedTarget;
     if (!target || !isFullscreen(doc, target)) {
@@ -112,11 +151,23 @@ export function createFullscreenController(
     }
     if (exitPromise) return exitPromise;
     const run = (async () => {
+      const prefixedWait =
+        !disposed && !doc.exitFullscreen && typeof doc.webkitExitFullscreen === "function"
+          ? observePrefixedSettlement(() => !isFullscreen(doc, target))
+          : null;
+      if (prefixedWait) cancelPendingExitWait = prefixedWait.cancel;
       try {
         await exitFullscreen(doc, target);
+        if (prefixedWait) {
+          prefixedWait.finishIfSettled();
+          await prefixedWait.wait;
+        }
       } catch {
+        prefixedWait?.cancel();
         // Browser refusal or already-exited document is non-fatal; real DOM state decides below.
       } finally {
+        prefixedWait?.cancel();
+        if (cancelPendingExitWait === prefixedWait?.cancel) cancelPendingExitWait = null;
         exitPromise = null;
         const currentTarget = getTarget() ?? ownedTarget;
         const stillActive = Boolean(currentTarget && isFullscreen(doc, currentTarget));
@@ -156,6 +207,7 @@ export function createFullscreenController(
       mounted = false;
       for (const name of FULLSCREEN_CHANGE_EVENTS) doc.removeEventListener?.(name, sync);
     }
+    cancelPendingExitWait?.();
     if (entering) cancelEnter = true;
     setActive(false);
     void exitIfActive();
@@ -183,11 +235,25 @@ export function createFullscreenController(
     cancelEnter = false;
     ownedTarget = requestTarget;
     const run = (async () => {
+      // Prefixed Safari (<16.4) returns void and delivers webkitfullscreenchange
+      // or webkitfullscreenerror asynchronously; keep one-shot settlement active
+      // even across dispose() so a late grant is exited and cleaned up.
+      const prefixedWait =
+        !requestTarget.requestFullscreen &&
+        typeof requestTarget.webkitRequestFullscreen === "function"
+          ? observePrefixedSettlement(() => isFullscreen(doc, requestTarget))
+          : null;
       try {
         await toggleFullscreen(doc, requestTarget);
+        if (prefixedWait) {
+          prefixedWait.finishIfSettled();
+          await prefixedWait.wait;
+        }
       } catch {
+        prefixedWait?.cancel();
         // Refused full-screen requests resolve quietly without unhandled rejections.
       } finally {
+        prefixedWait?.cancel();
         entering = false;
         enterPromise = null;
         const shouldExit = cancelEnter || !allowed();

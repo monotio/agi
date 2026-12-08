@@ -1379,7 +1379,7 @@ defineExpose({
           {{ touchControls ? "Tap for sound" : "Click or press a key for sound" }}
         </span>
         <UiButton
-          v-if="bridge.fullscreenSupported"
+          v-if="bridge.fullscreenSupported && !inspectorDocked"
           size="sm"
           variant="ghost"
           icon="expand"

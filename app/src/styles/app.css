@@ -54,9 +54,10 @@
 }
 /*
  * Full screen owns the shell root so the Agent drawer and every native dialog
- * stay inside the fullscreen top layer, while the top bar steps aside to give
- * the game stage the whole monitor on black. Separate standard and webkit
- * rules keep each selector valid in older engines.
+ * stay inside the fullscreen top layer. `.play-bar` (and its Settings, World
+ * map and Help launchers) steps aside intentionally for fullscreen immersion:
+ * players exit via Esc or the play strip to reach top-bar tools. Separate
+ * standard and webkit rules keep each selector valid in older engines.
  */
 .app-container.in-game.is-fullscreen {
   --shell-bar-h: 0px;

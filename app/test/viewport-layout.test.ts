@@ -1,12 +1,40 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextViewportLayout, stageScreenWidth } from "../src/play/viewportLayout.ts";
+import {
+  fullscreenViewportLayout,
+  nextViewportLayout,
+  stageScreenWidth,
+} from "../src/play/viewportLayout.ts";
 
 test("a keyboard shrinks the visible height but not the layout height", () => {
   const open = nextViewportLayout(nextViewportLayout(null, 390, 844), 390, 480);
   assert.deepEqual(open, { width: 390, height: 844, keyboard: true });
   const closed = nextViewportLayout(open, 390, 844);
   assert.deepEqual(closed, { width: 390, height: 844, keyboard: false });
+});
+
+test("exiting fullscreen at 1440×1000 followed by resize to 1440×850 shrinks layout height cleanly", () => {
+  const windowed = nextViewportLayout(null, 1440, 850, { virtualKeyboard: false });
+  const entered = nextViewportLayout(
+    fullscreenViewportLayout(windowed, true, 1440, 850),
+    1440,
+    1000,
+    { virtualKeyboard: false },
+  );
+  assert.deepEqual(entered, { width: 1440, height: 1000, keyboard: false });
+
+  // fullscreenchange fires while window.innerHeight is still 1000, before browser chrome returns.
+  const exitEvent = fullscreenViewportLayout(entered, false, 1440, 1000);
+  const settled = nextViewportLayout(exitEvent, 1440, 850);
+  assert.deepEqual(settled, { width: 1440, height: 850, keyboard: false });
+
+  // Touch layouts exiting fullscreen also accept the post-exit bar shrink and still guard a later phone keyboard.
+  const phoneFs = fullscreenViewportLayout(nextViewportLayout(null, 390, 844), true, 390, 915);
+  const phoneExit = fullscreenViewportLayout(phoneFs, false, 390, 915);
+  const phoneRestored = nextViewportLayout(phoneExit, 390, 844);
+  assert.deepEqual(phoneRestored, { width: 390, height: 844, keyboard: false });
+  const phoneKeyboard = nextViewportLayout(phoneRestored, 390, 480);
+  assert.deepEqual(phoneKeyboard, { width: 390, height: 844, keyboard: true });
 });
 
 test("browser chrome settling is not a keyboard, and the taller height wins", () => {

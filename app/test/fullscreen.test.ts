@@ -285,3 +285,116 @@ test("controller exits immediately when an in-flight requestFullscreen settles a
   assert.deepEqual(changes, []);
   controller.dispose();
 });
+
+test("prefixed Safari delayed transitions coalesce duplicate enter and exit requests and settle on webkitfullscreenerror", async () => {
+  const { doc, calls } = createFakeDoc({ webkit: true });
+  doc.webkitExitFullscreen = () => {
+    calls.push("webkit exit");
+  };
+  const target = {
+    webkitRequestFullscreen: () => {
+      calls.push("webkit request");
+    },
+  };
+
+  const controller = createFullscreenController({
+    doc,
+    getTarget: () => target,
+  });
+  controller.mount();
+
+  // Two clicks across separate event turns before webkitfullscreenchange arrives issue one request.
+  const firstEnter = controller.toggle();
+  await Promise.resolve();
+  const secondEnter = controller.toggle();
+  assert.deepEqual(calls, ["webkit request"]);
+  assert.equal(controller.active, false);
+
+  doc.webkitFullscreenElement = target as unknown as Element;
+  doc.emit("webkitfullscreenchange");
+  await Promise.all([firstEnter, secondEnter]);
+  assert.equal(controller.active, true);
+
+  // Two exit clicks across separate event turns before webkitfullscreenchange arrives issue one exit.
+  const firstExit = controller.toggle();
+  await Promise.resolve();
+  const secondExit = controller.toggle();
+  assert.deepEqual(calls, ["webkit request", "webkit exit"]);
+
+  doc.webkitFullscreenElement = null;
+  doc.emit("webkitfullscreenchange");
+  await Promise.all([firstExit, secondExit]);
+  assert.equal(controller.active, false);
+
+  // A refused prefixed entry emits webkitfullscreenerror; pending state clears so retry works.
+  const refusedEnter = controller.toggle();
+  assert.deepEqual(calls, ["webkit request", "webkit exit", "webkit request"]);
+  (doc as unknown as { emit(type: string): void }).emit("webkitfullscreenerror");
+  await refusedEnter;
+  assert.equal(controller.active, false);
+
+  const retryEnter = controller.toggle();
+  assert.deepEqual(calls, ["webkit request", "webkit exit", "webkit request", "webkit request"]);
+  doc.webkitFullscreenElement = target as unknown as Element;
+  doc.emit("webkitfullscreenchange");
+  await retryEnter;
+  assert.equal(controller.active, true);
+  controller.dispose();
+});
+
+test("prefixed Safari pending entry exits via one-shot cleanup if disallowed or disposed before late grant", async () => {
+  for (const mode of ["disallow", "dispose", "dispose-error"] as const) {
+    const { doc, calls } = createFakeDoc({ webkit: true });
+    let allowed = true;
+    doc.webkitExitFullscreen = () => {
+      calls.push("webkit exit");
+      doc.webkitFullscreenElement = null;
+    };
+    let currentTarget: Record<string, unknown> | null = {
+      webkitRequestFullscreen: () => {
+        calls.push("webkit request");
+      },
+    };
+    const grantedElement = currentTarget as unknown as Element;
+
+    const controller = createFullscreenController({
+      doc,
+      getTarget: () => currentTarget,
+      isAllowed: () => allowed,
+    });
+    controller.mount();
+
+    const entering = controller.toggle();
+    assert.deepEqual(calls, ["webkit request"]);
+
+    if (mode === "disallow") {
+      allowed = false;
+      await controller.reconcile();
+      doc.webkitFullscreenElement = grantedElement;
+      doc.emit("webkitfullscreenchange");
+      await entering;
+      assert.deepEqual(calls, ["webkit request", "webkit exit"]);
+      assert.equal(controller.active, false);
+      controller.dispose();
+      assert.equal(doc.listenerCount(), 0);
+    } else if (mode === "dispose") {
+      currentTarget = null;
+      controller.dispose();
+      assert.equal(doc.listenerCount() > 0, true, "keeps one-shot cleanup listener for late grant");
+      doc.webkitFullscreenElement = grantedElement;
+      doc.emit("webkitfullscreenchange");
+      await entering;
+      assert.deepEqual(calls, ["webkit request", "webkit exit"]);
+      assert.equal(doc.webkitFullscreenElement, null);
+      assert.equal(controller.active, false);
+      assert.equal(doc.listenerCount(), 0, "one-shot cleanup listener removes itself");
+    } else {
+      currentTarget = null;
+      controller.dispose();
+      (doc as unknown as { emit(type: string): void }).emit("webkitfullscreenerror");
+      await entering;
+      assert.deepEqual(calls, ["webkit request"]);
+      assert.equal(doc.listenerCount(), 0, "one-shot cleanup listener removes itself on error");
+    }
+  }
+});

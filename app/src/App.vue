@@ -37,7 +37,12 @@ import SetupPanel from "./home/SetupPanel.vue";
 import { followEmptyProjectRoute } from "./home/emptyProjectRoute.ts";
 import StartOverNote from "./play/StartOverNote.vue";
 import { createFullscreenController } from "./play/fullscreen.ts";
-import { displayAspect, gameAspectStyle, nextViewportLayout } from "./play/viewportLayout.ts";
+import {
+  displayAspect,
+  fullscreenViewportLayout,
+  gameAspectStyle,
+  nextViewportLayout,
+} from "./play/viewportLayout.ts";
 import { createShell, provideShell } from "./shell/useShell.ts";
 import { isGameRoute, parseGameHash } from "./shell/shellRoute.ts";
 import { createCreateWorkspace, provideCreateWorkspace } from "./shell/useCreateWorkspace.ts";
@@ -67,9 +72,15 @@ const touchControls = ref(
 const viewport = ref(
   nextViewportLayout(null, window.innerWidth, window.visualViewport?.height ?? window.innerHeight),
 );
-watch(touchControls, (enabled) =>
-  localStorage.setItem("monotio_agi.touchControls", enabled ? "on" : "off"),
-);
+watch(touchControls, (enabled) => {
+  localStorage.setItem("monotio_agi.touchControls", enabled ? "on" : "off");
+  viewport.value = nextViewportLayout(
+    null,
+    window.innerWidth,
+    window.visualViewport?.height ?? window.innerHeight,
+    { virtualKeyboard: enabled },
+  );
+});
 // Display fixtures start crisp; an explicit preference also exercises CRT.
 const crtAmount = ref(readCrtAmount(localStorage, testMode ? 0 : 1));
 
@@ -205,16 +216,18 @@ const shell = createShell({
 provideShell(shell);
 engine.setProjectMode(shell.mode.value);
 const creating = computed(() => state.phase === "running" && shell.mode.value === "create");
+// Full screen hides `.play-bar` intentionally for immersion (players exit via
+// Esc or the strip button to reach top-bar tools) while keeping dialogs inside
+// `.app-container`. Reconcile post-exit resizes when browser chrome returns.
 const fullscreen = createFullscreenController({
   doc: document,
   getTarget: () => appRootEl.value,
   isAllowed: () => state.phase === "running" && !creating.value,
   onChange: (active) => {
     shellBridge.fullscreen.value = active;
-    // Full screen adds or restores browser chrome at the same window width; reset
-    // the tallest-height watermark so exiting shrinks back to the window.
-    viewport.value = nextViewportLayout(
-      null,
+    viewport.value = fullscreenViewportLayout(
+      viewport.value,
+      active,
       window.innerWidth,
       window.visualViewport?.height ?? window.innerHeight,
     );
@@ -479,6 +492,7 @@ function resizeViewport(): void {
     viewport.value,
     window.innerWidth,
     window.visualViewport?.height ?? window.innerHeight,
+    { virtualKeyboard: touchControls.value },
   );
   // Typing on a phone: bring the whole game screen, with the command line it
   // draws, to the top of what the keyboard leaves visible.
