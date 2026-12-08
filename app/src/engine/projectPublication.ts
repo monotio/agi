@@ -73,11 +73,13 @@ export function createProjectPublication(
         const target = bindProgressTarget(game);
         autosaveController.reset();
         hook.autosave = -1;
+        const stillActive = () => current() && ports.getGame() === game;
         if (target) {
-          await progressOwnership.acquire(target);
-          if (!current()) return;
+          await progressOwnership.acquire(target, stillActive);
+          if (!stillActive()) return;
           writeResumePointer(localStorage, target.locator);
         }
+        if (!stillActive()) return;
         void autosaveController.flushAutosave();
       }
       state.patchTick++;
@@ -107,16 +109,17 @@ export function createProjectPublication(
           const retained = game.retainedProgressTarget;
           if (retained?.target === null) progressOwnership.close();
           const target = bindProgressTarget(game);
+          const stillActive = () => current() && ports.getGame() === game;
           if (retained && target)
             void progressOwnership
-              .acquire(target)
+              .acquire(target, stillActive)
               .then(() => {
-                if (!current()) return;
+                if (!stillActive()) return;
                 writeResumePointer(localStorage, target.locator);
                 void autosaveController.flushAutosave();
               })
               .catch((error: unknown) => {
-                if (current())
+                if (stillActive())
                   state.status = error instanceof Error ? error.message : String(error);
               });
         }

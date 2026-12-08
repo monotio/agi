@@ -8,6 +8,9 @@ import {
   readMusicDocument,
   readProjectDocuments,
 } from "../src/authoring/projectDocuments.ts";
+import { ProjectModel } from "../src/authoring/projectModel.ts";
+import { prepareProjectEdit } from "../src/authoring/projectEdit.ts";
+import { sha256Hex } from "../src/crypto.ts";
 import { compileProjectLogic } from "../src/authoring/projectLogic.ts";
 import { computeResourceRevision } from "../src/authoring/resourceRevision.ts";
 import { createStarterProject, type StarterProject } from "../src/authoring/starterProject.ts";
@@ -490,4 +493,280 @@ describe("compileProjectDocuments", () => {
     const parsed = readMusicDocument('{"9":{"revision":"21-abcdef12","tempo":120}}');
     assert.deepEqual(parsed, { "9": { revision: "21-abcdef12", tempo: 120 } });
   });
+});
+
+test("flag and variable names in a logic source compile as their flag and variable", () => {
+  // A named variable in a comparison must compile as `v5`; as a bare 5 it is
+  // two numbers compared, which the compiler rejects.
+  const source = "if (error_number > 0) {\n  set(game_won);\n}\nreturn;";
+  const bindings = {
+    error_number: { kind: "variable", num: 5 },
+    game_won: { kind: "flag", num: 50 },
+  } as const;
+  const payload = compileProjectLogic(source, {
+    profile: PROFILE,
+    dictionary: new Map(),
+    bindings,
+  }).assembly.payload;
+  const container = containerFromResources({ logic: new Map([[0, payload]]) });
+  container.putFile("WORDS.TOK", buildWordsTok([]));
+  const files = Object.fromEntries(container.files);
+
+  const read = readProjectDocuments({
+    files,
+    profileId: PROFILE_ID,
+    sources: { "logic:0": source },
+    bindings,
+  });
+  assert.deepEqual(read.diagnostics, []);
+  assert.equal(read.documents["logic:0"], source);
+
+  const compiled = compileProjectDocuments({
+    files,
+    profileId: PROFILE_ID,
+    documents: read.documents,
+  });
+  assert.deepEqual([...openContainer(compiled.files()).getResource("logic", 0)!], [...payload]);
+  assert.equal(compiled.build.logics[0]!.authored, source);
+});
+
+test("readProjectDocuments, compileProjectDocuments, and prepareProjectEdit preserve untouched v1.2.x LOGIC payloads while validating edited LOGIC and compile inputs", () => {
+  const bindings = {
+    door_open: { kind: "flag", num: 51 },
+    score_var: { kind: "variable", num: 50 },
+  } as const;
+  const untypedBindings = {
+    door_open: { num: 51 },
+    score_var: { num: 50 },
+  } as const;
+  const logic0 = "v10 = score_var;\nreturn;";
+  const logic1 = "door_open = 1;\nreturn;";
+  const wordsBytes = buildWordsTok([{ word: "look", id: 1 }]);
+  const dictionary = new Map([["look", 1]]);
+
+  const legacyLogic0 = compileProjectLogic(logic0, {
+    profile: PROFILE,
+    dictionary,
+    bindings: untypedBindings,
+    sourceMap: true,
+  });
+  const legacyLogic1 = compileProjectLogic(logic1, {
+    profile: PROFILE,
+    dictionary,
+    bindings: untypedBindings,
+    sourceMap: true,
+  });
+  const typedLogic0 = compileProjectLogic(logic0, {
+    profile: PROFILE,
+    dictionary,
+    bindings,
+  }).assembly.payload;
+  assert.notDeepEqual([...legacyLogic0.assembly.payload], [...typedLogic0]);
+
+  const container = containerFromResources({
+    logic: new Map([
+      [0, legacyLogic0.assembly.payload],
+      [1, legacyLogic1.assembly.payload],
+    ]),
+    picture: new Map([[1, Uint8Array.of(255)]]),
+  });
+  container.putFile("WORDS.TOK", wordsBytes);
+  const files = Object.fromEntries(container.files);
+
+  // Opening a v1.2.x project verifies both untouched LOGIC sources without false diagnostics.
+  const read = readProjectDocuments({
+    files,
+    profileId: PROFILE_ID,
+    sources: { "logic:0": logic0, "logic:1": logic1 },
+    bindings,
+  });
+  assert.deepEqual(read.diagnostics, []);
+  assert.equal(read.documents["logic:0"], logic0);
+  assert.equal(read.documents["logic:1"], logic1);
+
+  // Establishing the verified base build preserves both payloads and matching untyped maps.
+  const baseBuild = compileProjectDocuments({
+    files,
+    profileId: PROFILE_ID,
+    documents: read.documents,
+    base: { documents: read.documents, profileId: PROFILE_ID },
+  });
+  assert.deepEqual(
+    [...openContainer(baseBuild.files()).getResource("logic", 0)!],
+    [...legacyLogic0.assembly.payload],
+  );
+  assert.deepEqual(
+    [...openContainer(baseBuild.files()).getResource("logic", 1)!],
+    [...legacyLogic1.assembly.payload],
+  );
+  assert.equal(baseBuild.build.logics[0]!.authoredStart, legacyLogic0.expansion.authoredStart);
+  assert.deepEqual(baseBuild.build.logics[0]!.sourceMap, legacyLogic0.assembly.sourceMap);
+  assert.equal(baseBuild.build.logics[1]!.authoredStart, legacyLogic1.expansion.authoredStart);
+  assert.deepEqual(baseBuild.build.logics[1]!.sourceMap, legacyLogic1.assembly.sourceMap);
+
+  const model = new ProjectModel({
+    documents: read.documents,
+    digest: sha256Hex,
+    build: baseBuild,
+  });
+  const initial = model.capture();
+
+  // Unrelated PICTURE edit leaves both untouched LOGIC payloads byte-identical.
+  const pictureEdit = prepareProjectEdit({
+    model,
+    proposal: model.propose(initial, "Edit picture", [
+      { key: "picture:1", content: Uint8Array.of(240, 3, 255) },
+    ]),
+    profileId: PROFILE_ID,
+    policy: {},
+  });
+  assert.equal(pictureEdit.status, "ready", JSON.stringify(pictureEdit.diagnostics));
+  assert.ok(pictureEdit.compiled);
+  assert.deepEqual(
+    [...openContainer(pictureEdit.compiled.files()).getResource("logic", 0)!],
+    [...legacyLogic0.assembly.payload],
+  );
+  assert.deepEqual(
+    [...openContainer(pictureEdit.compiled.files()).getResource("logic", 1)!],
+    [...legacyLogic1.assembly.payload],
+  );
+
+  // Editing LOGIC 0 (even comment-only) triggers fresh typed compilation (assignv).
+  const logic0Edit = prepareProjectEdit({
+    model,
+    proposal: model.propose(initial, "Touch logic 0", [
+      { key: "logic:0", content: "v10 = score_var; // touched\nreturn;" },
+    ]),
+    profileId: PROFILE_ID,
+    policy: {},
+  });
+  assert.equal(logic0Edit.status, "ready", JSON.stringify(logic0Edit.diagnostics));
+  assert.deepEqual(
+    [...openContainer(logic0Edit.compiled!.files()).getResource("logic", 0)!],
+    [...typedLogic0],
+  );
+  assert.deepEqual(
+    [...openContainer(logic0Edit.compiled!.files()).getResource("logic", 1)!],
+    [...legacyLogic1.assembly.payload],
+  );
+
+  // Editing LOGIC 1 (even comment-only) triggers fresh typed validation and rejects flag assignment.
+  const logic1Edit = prepareProjectEdit({
+    model,
+    proposal: model.propose(initial, "Touch logic 1", [
+      { key: "logic:1", content: "door_open = 1; // touched\nreturn;" },
+    ]),
+    profileId: PROFILE_ID,
+    policy: {},
+  });
+  assert.equal(logic1Edit.status, "diagnostics");
+  assert.ok(
+    logic1Edit.diagnostics.some(
+      (d) => d.document === "logic:1" && d.severity === "error" && /door_open/.test(d.message),
+    ),
+  );
+
+  // Editing bindings (even adding an unrelated binding or changing kind) validates all LOGICs freshly.
+  const bindingsEdit = prepareProjectEdit({
+    model,
+    proposal: model.propose(initial, "Edit bindings", [
+      {
+        key: "bindings",
+        content: JSON.stringify({ ...bindings, bonus_flag: { kind: "flag", num: 60 } }),
+      },
+    ]),
+    profileId: PROFILE_ID,
+    policy: {},
+  });
+  assert.equal(bindingsEdit.status, "diagnostics");
+  assert.ok(
+    bindingsEdit.diagnostics.some(
+      (d) => d.document === "logic:1" && d.severity === "error" && /door_open/.test(d.message),
+    ),
+  );
+
+  // Editing WORDS (dictionary) triggers fresh typed validation.
+  const wordsEdit = prepareProjectEdit({
+    model,
+    proposal: model.propose(initial, "Edit words", [
+      {
+        key: "words",
+        content: JSON.stringify([
+          ["look", 1],
+          ["take", 2],
+        ]),
+      },
+    ]),
+    profileId: PROFILE_ID,
+    policy: {},
+  });
+  assert.equal(wordsEdit.status, "diagnostics");
+  assert.ok(
+    wordsEdit.diagnostics.some(
+      (d) => d.document === "logic:1" && d.severity === "error" && /door_open/.test(d.message),
+    ),
+  );
+
+  // Changing profileId triggers fresh typed validation in compileProjectDocuments.
+  assert.throws(
+    () =>
+      compileProjectDocuments({
+        files,
+        profileId: "3.002.149",
+        documents: read.documents,
+        base: { documents: read.documents, profileId: PROFILE_ID },
+      }),
+    (error: unknown) => {
+      assert.ok(error instanceof ProjectDocumentCompileError);
+      assert.equal(error.key, "logic:1");
+      return true;
+    },
+  );
+
+  // Editing literal `v10 = 50;` into `v10 = score_var;` or `v10 = door_open;` must never
+  // misclassify the edited source as untouched v1.2.x bytes that happen to equal assignn(v10, 50).
+  const literalBaseDocs = {
+    bindings: JSON.stringify(bindings),
+    "logic:0": "v10 = 50;\nreturn;",
+    words: wordsBytes,
+  };
+  const literalBaseBuild = compileProjectDocuments({
+    files: Object.fromEntries(containerFromResources({}).files),
+    profileId: PROFILE_ID,
+    documents: literalBaseDocs,
+  });
+  const literalModel = new ProjectModel({
+    documents: literalBaseDocs,
+    digest: sha256Hex,
+    build: literalBaseBuild,
+  });
+  const literalSnap = literalModel.capture();
+  const varEdit = prepareProjectEdit({
+    model: literalModel,
+    proposal: literalModel.propose(literalSnap, "Use named variable", [
+      { key: "logic:0", content: "v10 = score_var;\nreturn;" },
+    ]),
+    profileId: PROFILE_ID,
+    policy: {},
+  });
+  assert.equal(varEdit.status, "ready", JSON.stringify(varEdit.diagnostics));
+  assert.deepEqual(
+    [...openContainer(varEdit.compiled!.files()).getResource("logic", 0)!],
+    [...typedLogic0],
+  );
+  const flagEdit = prepareProjectEdit({
+    model: literalModel,
+    proposal: literalModel.propose(literalSnap, "Misuse named flag", [
+      { key: "logic:0", content: "v10 = door_open;\nreturn;" },
+    ]),
+    profileId: PROFILE_ID,
+    policy: {},
+  });
+  assert.equal(flagEdit.status, "diagnostics");
+  assert.ok(
+    flagEdit.diagnostics.some(
+      (d) =>
+        d.document === "logic:0" && d.severity === "error" && /cannot assign f/.test(d.message),
+    ),
+  );
 });

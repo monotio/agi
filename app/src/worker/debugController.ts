@@ -476,12 +476,13 @@ export function createDebugController(ctx: WorkerContext) {
    * The detached build over the live image. `identityBindings` is the
    * complete name→number map the capture verifies and the identity is hashed
    * under — the caller's full source binding map when it shipped one, else
-   * the expression bindings alone.
+   * the expression bindings alone. Each kind travels with its number, so a
+   * flag or variable name compiles to its `f`/`v` operand.
    */
   function captureBuild(
     engine: Engine,
     sources: Record<string, string>,
-    identityBindings: Readonly<Record<string, { readonly num: number }>>,
+    identityBindings: Readonly<Record<string, { readonly kind: string; readonly num: number }>>,
   ): CapturedBuild {
     const files: Record<string, Uint8Array> = {};
     for (const [name, bytes] of engine.containerFiles) files[name] = bytes.slice();
@@ -491,7 +492,7 @@ export function createDebugController(ctx: WorkerContext) {
       profileId: engine.profile.id,
       sources,
       bindings: Object.fromEntries(
-        Object.entries(identityBindings).map(([name, b]) => [name, { num: b.num }]),
+        Object.entries(identityBindings).map(([name, b]) => [name, { kind: b.kind, num: b.num }]),
       ),
     });
   }

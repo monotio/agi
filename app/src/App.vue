@@ -203,6 +203,12 @@ const shell = createShell({
 provideShell(shell);
 engine.setProjectMode(shell.mode.value);
 const creating = computed(() => state.phase === "running" && shell.mode.value === "create");
+const playAreaShown = computed(
+  () =>
+    !creating.value ||
+    !workspaceEditor.selected.value ||
+    (workspacePhone.value ? workspaceEditor.phonePlaytest.value : !workspaceEditor.focus.value),
+);
 watch(
   () => state.phase,
   (phase) => {
@@ -471,6 +477,35 @@ function onPageHide(): void {
 }
 
 /**
+ * Phone browsers start sound only inside a gesture, and iOS stops it when the
+ * player switches apps. Every tap or key press while a game runs turns it back
+ * on; typing a command is often the only gesture a phone player makes. These
+ * events are the ones WebKit counts as activation (a press start is not).
+ */
+const AUDIO_UNLOCK_EVENTS = ["pointerup", "touchend", "keydown"] as const;
+function unlockAudioFromGesture(event: Event): void {
+  if (state.phase !== "running" || state.paused || state.soundMuted) return;
+  if (document.querySelector("dialog[open]") !== null) return;
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest("[data-audio-mute-control], dialog, [role='dialog'], [role='alertdialog']"))
+    return;
+  const playRoot = playArea.value?.rootEl;
+  if (!playRoot) return;
+  if (creating.value) {
+    // In Create mode, only intentional interaction with the visible playtest
+    // surface unlocks gameplay audio; typing or clicking in editors never does.
+    if (!playAreaShown.value || !target || !playRoot.contains(target)) return;
+  } else if (target !== null && !playRoot.contains(target)) {
+    if (
+      event.type !== "keydown" ||
+      (target !== document.body && target !== document.documentElement)
+    )
+      return;
+  }
+  resumeAudio().catch(() => {});
+}
+
+/**
  * Vite HMR (development only; the whole block is dead code in a build).
  *
  * A dev reload is a reload like any other, but it is one we get told about in
@@ -518,6 +553,8 @@ async function mountApplication(): Promise<void> {
   window.addEventListener("popstate", onPopState);
   document.addEventListener("visibilitychange", onPageHidden);
   window.addEventListener("pagehide", onPageHide);
+  for (const type of AUDIO_UNLOCK_EVENTS)
+    window.addEventListener(type, unlockAudioFromGesture, { capture: true, passive: true });
   try {
     await reconcileGameIndex();
     lib.refreshLibrary();
@@ -634,6 +671,8 @@ onUnmounted(() => {
   window.removeEventListener("popstate", onPopState);
   document.removeEventListener("visibilitychange", onPageHidden);
   window.removeEventListener("pagehide", onPageHide);
+  for (const type of AUDIO_UNLOCK_EVENTS)
+    window.removeEventListener(type, unlockAudioFromGesture, { capture: true });
   releaseAgentAudioPreviews();
   // Development only: this instance is being replaced by a hot update, and its
   // worker would otherwise keep ticking (and autosaving) behind the new one.
@@ -766,11 +805,7 @@ watch(
         />
         <PlayArea
           v-if="state.phase === 'running'"
-          v-show="
-            !creating ||
-            !workspaceEditor.selected.value ||
-            (workspacePhone ? workspaceEditor.phonePlaytest.value : !workspaceEditor.focus.value)
-          "
+          v-show="playAreaShown"
           ref="playArea"
           :touch-controls="touchControls"
           :crt-amount="crtShown"

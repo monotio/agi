@@ -212,3 +212,164 @@ test("a failed save keeps the Retry label and its separate cause until the exact
     saver.dispose();
   }
 });
+
+test("a stopped writer clears its in-flight capture on durable receipt while retaining pending work", async () => {
+  let resolve!: (receipt: number) => void;
+  let saved = 0;
+  const saver = createProjectAutosave<number, number>({
+    current: () => true,
+    write: () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+    saved: () => {
+      saved++;
+    },
+    conflict: () => false,
+  });
+  try {
+    saver.enqueue(1);
+    const writing = saver.flush();
+    saver.enqueue(2);
+    saver.stop();
+    assert.deepEqual(saver.captures(), [1, 2]);
+    resolve(1);
+    await writing;
+    assert.equal(saved, 0);
+    assert.equal(saver.status().state, "conflict");
+    assert.deepEqual(
+      saver.captures(),
+      [2],
+      "the durably written in-flight capture must clear while the unattempted successor stays",
+    );
+  } finally {
+    saver.dispose();
+  }
+});
+
+test("a stopped writer clears a retried capture on durable receipt and retains exact failed work on rejection", async () => {
+  const firstCause = new Error("Temporary failure");
+  const secondCause = new Error("Conflict while stopped");
+  let attempt = 0;
+  let settle!: { resolve: (receipt: number) => void; reject: (error: unknown) => void };
+  const retried = createProjectAutosave<number, number>({
+    current: () => true,
+    write: () => {
+      if (++attempt === 1) return Promise.reject(firstCause);
+      return new Promise((resolve, reject) => {
+        settle = { resolve, reject };
+      });
+    },
+    saved: () => {},
+    conflict: () => false,
+  });
+  try {
+    retried.enqueue(1);
+    await retried.flush();
+    assert.deepEqual(retried.captures(), [1]);
+    const retry = retried.retry();
+    retried.stop();
+    settle.resolve(1);
+    await retry;
+    assert.equal(retried.status().state, "conflict");
+    assert.deepEqual(retried.captures(), []);
+  } finally {
+    retried.dispose();
+  }
+
+  let rejectWrite!: (error: unknown) => void;
+  const rejected = createProjectAutosave<number, number>({
+    current: () => true,
+    write: () =>
+      new Promise((_resolve, reject) => {
+        rejectWrite = reject;
+      }),
+    saved: () => {},
+    conflict: () => false,
+  });
+  try {
+    rejected.enqueue(1);
+    const writing = rejected.flush();
+    rejected.enqueue(2);
+    rejected.stop();
+    rejectWrite(secondCause);
+    await writing;
+    assert.equal(rejected.status().state, "conflict");
+    assert.equal(rejected.status().cause, secondCause);
+    assert.deepEqual(rejected.captures(), [1, 2]);
+  } finally {
+    rejected.dispose();
+  }
+});
+
+test("a stopped retry clears its durably written failure if saved() rejects after stop()", async () => {
+  const firstCause = new Error("Initial quota error");
+  const savedError = new Error("Post-write callback error");
+  let attempt = 0;
+  const savedEntered = Promise.withResolvers<void>();
+  const releaseSaved = Promise.withResolvers<void>();
+  const saver = createProjectAutosave<number, number>({
+    current: () => true,
+    write: async (value) => {
+      if (++attempt === 1) throw firstCause;
+      return value;
+    },
+    saved: async () => {
+      savedEntered.resolve();
+      await releaseSaved.promise;
+      throw savedError;
+    },
+    conflict: () => false,
+  });
+  try {
+    saver.enqueue(1);
+    await saver.flush();
+    assert.equal(saver.status().cause, firstCause);
+    saver.enqueue(2);
+    const retrying = saver.retry();
+    await savedEntered.promise;
+    saver.stop();
+    releaseSaved.resolve();
+    await retrying;
+    assert.equal(saver.status().state, "conflict");
+    assert.equal(
+      saver.status().cause,
+      undefined,
+      "the durably written retry must not retain the earlier write failure cause",
+    );
+    assert.deepEqual(
+      saver.captures(),
+      [2],
+      "the durably written retry must clear while preserving the pending successor",
+    );
+  } finally {
+    saver.dispose();
+  }
+});
+
+test("a disposed writer clears its in-flight capture on settlement", async () => {
+  for (const shouldReject of [false, true]) {
+    let settle!: { resolve: (receipt: number) => void; reject: (error: unknown) => void };
+    const saver = createProjectAutosave<number, number>({
+      current: () => true,
+      write: () =>
+        new Promise((resolve, reject) => {
+          settle = { resolve, reject };
+        }),
+      saved: () => {},
+      conflict: () => false,
+    });
+    saver.enqueue(1);
+    const writing = saver.flush();
+    saver.dispose();
+    assert.deepEqual(
+      saver.captures(),
+      [1],
+      "in-flight writing reference stays observable before settlement so clearing is verified",
+    );
+    if (shouldReject) settle.reject(new Error("closed"));
+    else settle.resolve(1);
+    await writing;
+    assert.deepEqual(saver.captures(), []);
+  }
+});

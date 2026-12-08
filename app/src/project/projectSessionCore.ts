@@ -39,7 +39,7 @@ import {
 } from "../../../src/authoring/projectWorkspace.ts";
 import { sha256Hex } from "../../../src/crypto.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
-import { requireProjectId, type GameIdentity } from "../../../src/gameIdentity.ts";
+import { requireProjectId, type GameIdentity, type ProjectId } from "../../../src/gameIdentity.ts";
 import { inspectEditableProject, updateAcceptedSourceClaims } from "./projectWorkspaceSource.ts";
 import type {
   authoringFingerprint,
@@ -50,10 +50,13 @@ import type {
 import { createProjectAutosave } from "./projectAutosave.ts";
 import {
   claimProjectSaveJournal,
+  decodeProjectSaveJournal,
   hasUnresolvedProjectSaveJournal,
   markProjectSaveRecovery,
   projectSaveJournalKey,
+  rebaseProjectJournalSuccessor,
   writeProjectSaveJournal,
+  type JournalEntry,
 } from "./projectSaveJournal.ts";
 import type { CachedGameData } from "./gameTypes.ts";
 import {
@@ -75,8 +78,31 @@ interface SessionSave {
   request?: ProjectCommitRequest;
   attempted?: boolean;
   acknowledged?: true;
+  rebased?: true;
+  persisted?: { readonly key: string; readonly hash: string };
   operation: number;
   journal?: ProjectJournalCapture;
+}
+type JournalPersistResult =
+  | { readonly status: "written"; readonly count: number }
+  | { readonly status: "empty" }
+  | {
+      readonly status: "skipped";
+      readonly reason: "custom-write" | "disposed" | "blocked" | "unready";
+    }
+  | { readonly status: "failed"; readonly error: Error };
+type ObservedJournal =
+  | { readonly status: "absent" }
+  | { readonly status: "present"; readonly raw: string }
+  | { readonly status: "unknown" };
+interface RetainedJournal {
+  readonly key: string;
+  readonly raw: string | undefined;
+  readonly release: () => void;
+}
+interface PendingAdmission {
+  readonly image: ProjectDocumentsCompile;
+  readonly preparedRoom: boolean;
 }
 /* Project documents and play position have separate acknowledgements.
  * State            | Editors / actions         | Flush / Retry     | Exit / Reload
@@ -328,11 +354,10 @@ function createSession(
   }
 
   let pendingRestart: PendingProjectRestart | null = null;
-  let pendingImage: ProjectDocumentsCompile | undefined;
-  let pendingPreparedRoom = false;
+  let pendingAdmission: PendingAdmission | undefined;
   let admissionTail: Promise<void> | undefined;
   let disposed = false;
-  let writeBlock: "stale" | "removed" | undefined;
+  let writeBlock: "stale" | "removed" | "yielded" | undefined;
   let epoch = 0;
   let serial = 0;
   let forkId: CachedGameData["projectId"] | undefined;
@@ -392,7 +417,7 @@ function createSession(
       current() &&
       writeBlock === undefined &&
       checkpointResourcesReady() &&
-      pendingImage === undefined &&
+      pendingAdmission === undefined &&
       (pendingRestart === null ||
         (checkpointRevision !== undefined &&
           checkpointRevision === model.capture().lastAdmissibleBuild!.identity.revision))
@@ -414,12 +439,18 @@ function createSession(
   let journalFrame: number | undefined;
   let journalKey = projectSaveJournalKey(data.projectId, input.admission.runToken);
   let releaseJournal = claimProjectSaveJournal(journalKey);
+  let pendingJournal:
+    | { readonly key: string; readonly ownership: ReturnType<typeof claimProjectSaveJournal> }
+    | undefined;
+  const retainedJournals: RetainedJournal[] = [];
+  let unacknowledgedAttempted: SessionSave | undefined;
   let journalReady = input.write !== undefined;
   let locksUnavailable = false;
   const ready =
     input.write !== undefined
       ? Promise.resolve(true)
       : releaseJournal.ready.then((held) => {
+          if (disposed) return false;
           journalReady = held;
           if (!held) {
             locksUnavailable = true;
@@ -427,12 +458,81 @@ function createSession(
           }
           return held;
         });
+  function readObservedJournal(key: string): ObservedJournal {
+    if (typeof localStorage === "undefined") return { status: "unknown" };
+    try {
+      const raw = localStorage.getItem(key);
+      return raw === null ? { status: "absent" } : { status: "present", raw };
+    } catch {
+      return { status: "unknown" };
+    }
+  }
+  function releaseRetainedJournals(removeObserved = false): void {
+    let firstError: unknown;
+    while (retainedJournals.length > 0) {
+      const retained = retainedJournals.pop()!;
+      if (removeObserved && typeof localStorage !== "undefined") {
+        try {
+          if (retained.raw === undefined) {
+            if (localStorage.getItem(retained.key) !== null) localStorage.removeItem(retained.key);
+          } else if (localStorage.getItem(retained.key) === retained.raw) {
+            localStorage.removeItem(retained.key);
+          }
+        } catch (error) {
+          firstError ??= error;
+        }
+      }
+      retained.release();
+    }
+    if (firstError !== undefined) throw firstError;
+  }
+  function retireRetainedJournals(): void {
+    if (typeof localStorage === "undefined" || retainedJournals.length === 0) return;
+    for (let index = retainedJournals.length - 1; index >= 0; index--) {
+      const retained = retainedJournals[index]!;
+      try {
+        const currentRaw = localStorage.getItem(retained.key);
+        if (currentRaw !== null && (retained.raw === undefined || currentRaw === retained.raw))
+          localStorage.removeItem(retained.key);
+      } catch {
+        continue;
+      }
+      retained.release();
+      retainedJournals.splice(index, 1);
+    }
+  }
+  function isPendingFork(): boolean {
+    return (
+      (input.forkParent !== undefined && (forkId === undefined || data.projectId !== forkId)) ||
+      data.library?.source === "catalog"
+    );
+  }
   function requestFor(capture: SessionSave): ProjectCommitRequest {
     if (capture.request !== undefined) return capture.request;
-    const fork =
-      (input.forkParent !== undefined && (forkId === undefined || data.projectId !== forkId)) ||
-      data.library?.source === "catalog";
+    const fork = isPendingFork();
     if (fork) forkId ??= requireProjectId(`remix-${crypto.randomUUID()}`);
+    const revision = capture.snapshot.lastAdmissibleBuild!.identity.revision;
+    const postFork = forkId !== undefined && data.projectId === forkId;
+    const {
+      catalog: _catalog,
+      preview: _preview,
+      ...forkMeta
+    } = capture.data.library ?? {
+      version: 1 as const,
+      revision,
+      source: "remix" as const,
+      validation: { status: "unverified" as const, message: "Ready to check." },
+    };
+    const forkedLibrary = fork
+      ? projectCommitLibrary(
+          {
+            ...forkMeta,
+            source: "remix",
+            parent: input.forkParent ?? { project: data.projectId, revision: expected.revision },
+          },
+          { revision, source: "zip" },
+        )
+      : undefined;
     const saving = {
       ...capture.data,
       projectId: forkId ?? data.projectId,
@@ -441,15 +541,18 @@ function createSession(
             title: `${data.title} Remix`,
             imported: true,
             roomGeneration: capture.data.roomGeneration === true,
-            library: {
-              ...capture.data.library!,
-              source: "remix" as const,
-              catalog: undefined,
-              preview: undefined,
-              parent: input.forkParent ?? { project: data.projectId, revision: expected.revision },
-            },
+            library: forkedLibrary,
           }
-        : { title: data.title, library: capture.data.library }),
+        : {
+            title: data.title,
+            ...(postFork
+              ? { imported: true, roomGeneration: capture.data.roomGeneration === true }
+              : {}),
+            library: projectCommitLibrary(data.library, {
+              revision,
+              source: postFork || capture.data.imported ? "zip" : "authored",
+            }),
+          }),
     };
     capture.request ??= {
       projectId: saving.projectId,
@@ -462,45 +565,66 @@ function createSession(
     };
     return capture.request;
   }
-  function persistPending(): Error | undefined {
+  function persistPending(): JournalPersistResult {
     if (journalFrame !== undefined) {
       if (typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(journalFrame);
       else clearTimeout(journalFrame);
       journalFrame = undefined;
     }
-    if (input.write !== undefined || disposed || writeBlock !== undefined || !journalReady) return;
+    if (input.write !== undefined) return { status: "skipped", reason: "custom-write" };
+    if (disposed) return { status: "skipped", reason: "disposed" };
+    if (writeBlock !== undefined) return { status: "skipped", reason: "blocked" };
+    if (!journalReady) return { status: "skipped", reason: "unready" };
     try {
       if (typeof localStorage === "undefined") throw new Error("Browser storage is unavailable.");
-      const entries = autosave
+      const active = autosave
         .captures()
-        .filter((capture) => !capture.acknowledged && !capture.skipped)
-        .map((capture) => {
-          if (capture.journal === undefined || !capture.attempted)
-            capture.journal = captureProjectJournal({
-              request: requestFor(capture),
-              base: journalBase,
-              expected: journalExpected,
-              openedAt,
-              baseImage: journalImage,
-              image: capture.snapshot.lastAdmissibleBuild!.documentId,
-              operations: operations
-                .filter(({ index }) => index > operationBase && index <= capture.operation)
-                .map(({ operation }) => operation),
-            });
-          return {
-            capture: capture.journal,
-            attempted: capture.attempted === true,
-            ...(capture.automatic ? { automatic: true } : {}),
-          };
-        });
+        .filter((capture) => !capture.acknowledged && !capture.skipped);
+      const captures =
+        unacknowledgedAttempted !== undefined &&
+        !unacknowledgedAttempted.acknowledged &&
+        !unacknowledgedAttempted.skipped &&
+        !active.includes(unacknowledgedAttempted)
+          ? [unacknowledgedAttempted, ...active]
+          : active;
+      const entries = captures.map((capture, index) => {
+        const predecessor = index > 0 ? requestFor(captures[index - 1]!).data : undefined;
+        if (capture.journal === undefined || (!capture.attempted && !capture.rebased))
+          capture.journal = captureProjectJournal({
+            request: requestFor(capture),
+            base: journalBase,
+            ...(predecessor === undefined ? {} : { predecessor }),
+            expected: journalExpected,
+            openedAt,
+            baseImage: journalImage,
+            image: capture.snapshot.lastAdmissibleBuild!.documentId,
+            operations: operations
+              .filter(({ index }) => index > operationBase && index <= capture.operation)
+              .map(({ operation }) => operation),
+          });
+        return {
+          capture: capture.journal,
+          attempted: capture.attempted === true,
+          ...(capture.automatic ? { automatic: true } : {}),
+        };
+      });
       writeProjectSaveJournal(localStorage, journalKey, entries);
+      for (const capture of captures)
+        if (capture.journal !== undefined)
+          capture.persisted = { key: journalKey, hash: capture.journal.hash };
+      retireRetainedJournals();
+      return entries.length === 0
+        ? { status: "empty" }
+        : { status: "written", count: entries.length };
     } catch {
       // The previous accepted capture remains until its durable acknowledgement.
-      return new Error(
-        "Browser recovery storage could not keep this edit. Keep this tab open until Saved.",
-      );
+      return {
+        status: "failed",
+        error: new Error(
+          "Browser recovery storage could not keep this edit. Keep this tab open until Saved.",
+        ),
+      };
     }
-    return undefined;
   }
   function scheduleJournal() {
     if (
@@ -512,16 +636,22 @@ function createSession(
       journalFrame !== undefined
     )
       return;
+    const flush = () => {
+      persistPending();
+    };
     journalFrame =
       typeof requestAnimationFrame === "undefined"
-        ? (setTimeout(persistPending, 0) as unknown as number)
-        : requestAnimationFrame(persistPending);
+        ? (setTimeout(flush, 0) as unknown as number)
+        : requestAnimationFrame(flush);
+  }
+  function pageHideJournal() {
+    persistPending();
   }
   function hiddenJournal() {
     if (document.visibilityState === "hidden") persistPending();
   }
   if (input.write === undefined && typeof addEventListener !== "undefined") {
-    addEventListener("pagehide", persistPending);
+    addEventListener("pagehide", pageHideJournal);
     document.addEventListener("visibilitychange", hiddenJournal);
   }
   const autosave = createProjectAutosave<SessionSave, ProjectCommitReceipt | undefined>({
@@ -532,30 +662,33 @@ function createSession(
       if (writeBlock !== undefined || disposed) throw new Error(session.saveStatus().message);
       requestFor(capture);
       if (!capture.attempted) {
-        capture.request = {
-          ...capture.request!,
-          expected:
-            (input.forkParent !== undefined && forkId !== undefined && data.projectId !== forkId) ||
-            data.library?.source === "catalog"
-              ? null
-              : { ...expected },
-          data: {
-            ...capture.request!.data,
-            library: projectCommitLibrary(
-              (input.forkParent !== undefined && data.projectId !== forkId) ||
-                data.library?.source === "catalog"
-                ? capture.request!.data.library
-                : data.library,
-              {
+        if (capture.rebased && capture.journal !== undefined) {
+          capture.request = {
+            ...capture.request!,
+            expected: { ...expected },
+          };
+          capture.attempted = true;
+          unacknowledgedAttempted = capture;
+          persistPending();
+        } else {
+          const fork = isPendingFork();
+          capture.request = {
+            ...capture.request!,
+            expected: fork ? null : { ...expected },
+            data: {
+              ...capture.request!.data,
+              library: projectCommitLibrary(fork ? capture.request!.data.library : data.library, {
                 revision: capture.snapshot.lastAdmissibleBuild!.identity.revision,
                 source: capture.request!.data.imported ? "zip" : "authored",
-              },
-            ),
-          },
-        };
-        capture.attempted = true;
-        delete capture.journal;
-        persistPending();
+              }),
+            },
+          };
+          capture.attempted = true;
+          unacknowledgedAttempted = capture;
+          delete capture.journal;
+          delete capture.persisted;
+          persistPending();
+        }
       }
       return input.write === undefined
         ? (
@@ -572,30 +705,170 @@ function createSession(
         // Do not leave a skipped automatic write for recovery to replay later.
         // Stored conventions stay pending, so the next open retries the update.
         capture.skipped = true;
+        if (unacknowledgedAttempted === capture) unacknowledgedAttempted = undefined;
         persistPending();
         return;
       }
-      let previousKey: string | undefined;
-      let releasePrevious: (() => void) | undefined;
-      if (receipt.saved.projectId !== data.projectId) {
-        owners.delete(data.projectId);
-        Object.assign(data, capture.request!.data, {
+      if (!current() || writeBlock !== undefined) return;
+      const forked = receipt.saved.projectId !== data.projectId;
+      let nextKey: string | undefined;
+      let nextLock: ReturnType<typeof claimProjectSaveJournal> | undefined;
+      if (forked) {
+        const forkedData: CachedGameData = structuredClone({
+          ...data,
+          ...capture.request!.data,
           projectId: receipt.saved.projectId,
           generation: receipt.saved.generation,
         });
+        if (input.write === undefined) {
+          nextKey = projectSaveJournalKey(receipt.saved.projectId, input.admission.runToken);
+          nextLock = claimProjectSaveJournal(nextKey);
+          pendingJournal = { key: nextKey, ownership: nextLock };
+          let held: boolean;
+          try {
+            held = await nextLock.ready;
+          } catch {
+            held = false;
+          }
+          if (!current() || writeBlock !== undefined) {
+            if (pendingJournal?.ownership === nextLock) pendingJournal = undefined;
+            nextLock.release();
+            return;
+          }
+          if (!held) {
+            if (pendingJournal?.ownership === nextLock) pendingJournal = undefined;
+            nextLock.release();
+            persistPending();
+            locksUnavailable = true;
+            session.stopWrites();
+            return;
+          }
+        }
+        try {
+          await input.forked?.(forkedData, receipt.saved.lifetime, capture.documentOnly);
+        } catch (error) {
+          if (nextLock !== undefined) {
+            if (pendingJournal?.ownership === nextLock) pendingJournal = undefined;
+            nextLock.release();
+          }
+          throw error;
+        }
+        if (!current() || writeBlock !== undefined) {
+          if (nextLock !== undefined) {
+            if (pendingJournal?.ownership === nextLock) pendingJournal = undefined;
+            nextLock.release();
+          }
+          return;
+        }
+        const existingDestination = owners.get(receipt.saved.projectId);
+        if (existingDestination !== undefined && existingDestination !== session) {
+          const hasSuccessor =
+            queued > 0 ||
+            autosave
+              .captures()
+              .some(
+                (candidate) =>
+                  candidate !== capture && !candidate.acknowledged && !candidate.skipped,
+              );
+          if (nextLock !== undefined) {
+            if (pendingJournal?.ownership === nextLock) pendingJournal = undefined;
+            nextLock.release();
+          }
+          if (!hasSuccessor) {
+            // The fork commit is already durable and nothing else is unsaved.
+            // Retire the source journal cleanly and yield without claiming unsaved edits.
+            capture.acknowledged = true;
+            if (unacknowledgedAttempted === capture) unacknowledgedAttempted = undefined;
+            if (input.write === undefined && journalReady) persistPending();
+            writeBlock = "yielded";
+            disposePartDrafts();
+            if (journalFrame !== undefined) {
+              if (typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(journalFrame);
+              else clearTimeout(journalFrame);
+              journalFrame = undefined;
+            }
+            autosave.stop();
+            releaseJournal.release();
+            releaseRetainedJournals();
+            if (owners.get(data.projectId) === session) owners.delete(data.projectId);
+            notify();
+            return;
+          }
+          session.stopWrites("stale");
+          return;
+        }
+      }
+      const oldProjectId = data.projectId;
+      const oldKey = journalKey;
+      const oldRelease = releaseJournal.release;
+      let previousJournal:
+        | { readonly key: string; readonly observed: ObservedJournal; readonly release: () => void }
+        | undefined;
+      if (forked && input.write === undefined && nextKey !== undefined && nextLock !== undefined) {
+        const successor = autosave
+          .captures()
+          .find(
+            (candidate) => candidate !== capture && !candidate.acknowledged && !candidate.skipped,
+          );
+        let observedOld = readObservedJournal(oldKey);
+        if (successor !== undefined && !successor.attempted) {
+          let oldMatchesSuccessor =
+            observedOld.status === "present" &&
+            successor.journal !== undefined &&
+            successor.persisted?.key === oldKey &&
+            successor.persisted.hash === successor.journal.hash;
+          if (oldMatchesSuccessor && observedOld.status === "present") {
+            try {
+              const decoded = decodeProjectSaveJournal(observedOld.raw);
+              oldMatchesSuccessor = decoded.some(
+                (entry) =>
+                  !entry.attempted &&
+                  entry.capture?.identity.commitId === successor.request?.commitId &&
+                  entry.capture?.hash === successor.journal?.hash,
+              );
+            } catch {
+              oldMatchesSuccessor = false;
+            }
+          }
+          if (!oldMatchesSuccessor) {
+            persistPending();
+            observedOld = readObservedJournal(oldKey);
+          }
+          if (successor.journal !== undefined && capture.journal !== undefined) {
+            const rebasedEntry: JournalEntry = {
+              capture: successor.journal,
+              attempted: false,
+              ...(successor.automatic ? { automatic: true } : {}),
+            };
+            rebaseProjectJournalSuccessor(
+              { capture: capture.journal, attempted: true },
+              rebasedEntry,
+              receipt,
+              journalBase,
+            );
+            if (rebasedEntry.capture !== undefined) {
+              successor.journal = rebasedEntry.capture;
+              successor.rebased = true;
+            }
+            if (successor.request !== undefined)
+              successor.request = { ...successor.request, expected: { ...receipt.saved } };
+          }
+        }
+        previousJournal = { key: oldKey, observed: observedOld, release: oldRelease };
+      }
+      if (forked) {
+        if (owners.get(oldProjectId) === session) owners.delete(oldProjectId);
+        // Apply only receipt-owned identity and storage fields; keep newer
+        // mutable session settings such as roomGeneration, chats and references.
+        data.projectId = receipt.saved.projectId;
+        data.generation = receipt.saved.generation;
+        data.title = capture.request!.data.title;
+        data.imported = capture.request!.data.imported;
+        data.roomGeneration = data.roomGeneration === true;
+        if (capture.request!.data.authoringState !== undefined)
+          data.authoringState = capture.request!.data.authoringState;
         sourceClaimBase = capture.snapshot.lastAdmissibleBuild!.documents();
         owners.set(data.projectId, session);
-        previousKey = journalKey;
-        releasePrevious = releaseJournal.release;
-        journalKey = projectSaveJournalKey(data.projectId, input.admission.runToken);
-        journalReady = false;
-        releaseJournal = claimProjectSaveJournal(journalKey);
-        void releaseJournal.ready.then((held) => {
-          journalReady = held;
-          if (held) persistPending();
-          else session.stopWrites();
-        });
-        await input.forked?.(structuredClone(data), receipt.saved.lifetime, capture.documentOnly);
       }
       data.library = capture.request!.data.library;
       expected = { ...receipt.saved };
@@ -610,21 +883,63 @@ function createSession(
       operationBase = capture.operation;
       operations = operations.filter(({ index }) => index > operationBase);
       capture.acknowledged = true;
-      const recoveryError = persistPending();
-      releasePrevious?.();
-      if (
-        previousKey !== undefined &&
-        recoveryError === undefined &&
-        input.write === undefined &&
-        typeof localStorage !== "undefined"
-      )
-        localStorage.removeItem(previousKey);
-      input.saved?.(
-        capture.request!.data,
-        receipt.saved.lifetime,
-        receipt.saved.generation,
-        capture.documentOnly,
-      );
+      if (unacknowledgedAttempted === capture) unacknowledgedAttempted = undefined;
+      if (previousJournal !== undefined && nextKey !== undefined && nextLock !== undefined) {
+        pendingJournal = undefined;
+        journalKey = nextKey;
+        releaseJournal = nextLock;
+        journalReady = true;
+      }
+      const persistResult: JournalPersistResult = persistPending();
+      if (previousJournal !== undefined) {
+        if (persistResult.status === "written" || persistResult.status === "empty") {
+          if (previousJournal.observed.status === "absent") {
+            previousJournal.release();
+          } else if (previousJournal.observed.status === "unknown") {
+            retainedJournals.push({
+              key: previousJournal.key,
+              raw: undefined,
+              release: previousJournal.release,
+            });
+          } else {
+            let retired = false;
+            try {
+              if (
+                typeof localStorage !== "undefined" &&
+                localStorage.getItem(previousJournal.key) === previousJournal.observed.raw
+              )
+                localStorage.removeItem(previousJournal.key);
+              retired = true;
+            } catch {
+              retainedJournals.push({
+                key: previousJournal.key,
+                raw: previousJournal.observed.raw,
+                release: previousJournal.release,
+              });
+            }
+            if (retired) previousJournal.release();
+          }
+        } else if (previousJournal.observed.status === "absent") {
+          previousJournal.release();
+        } else {
+          retainedJournals.push({
+            key: previousJournal.key,
+            raw:
+              previousJournal.observed.status === "present"
+                ? previousJournal.observed.raw
+                : undefined,
+            release: previousJournal.release,
+          });
+        }
+      }
+      if (forked) adoptPartDraftsOnFork();
+      if (current() && writeBlock === undefined)
+        input.saved?.(
+          capture.request!.data,
+          receipt.saved.lifetime,
+          receipt.saved.generation,
+          capture.documentOnly,
+        );
     },
     conflict(error) {
       if (
@@ -721,11 +1036,58 @@ function createSession(
       operation: operationSerial,
     });
   }
-  let partDrafts: ReturnType<typeof openProjectDrafts> | undefined;
-  let draftProjectId: string | undefined;
+  let partDrafts:
+    | {
+        readonly projectId: ProjectId;
+        readonly lifetime: string;
+        readonly store: ReturnType<typeof openProjectDrafts>;
+      }
+    | undefined;
+  function openOwnedPartDrafts(
+    projectId: ProjectId,
+    lifetime: string,
+    transferFrom?: ReturnType<typeof openProjectDrafts>,
+  ) {
+    const store = openProjectDrafts({
+      projectId,
+      lifetime,
+      currentImage: () => model.capture().documentId,
+      canWrite: () => current() && writeBlock === undefined && partDrafts?.store === store,
+      read: (key) => model.capture().read(key)?.content,
+      changed() {
+        if (partDrafts?.store !== store) return;
+        for (const observer of draftObservers) observer();
+      },
+      ...(transferFrom === undefined ? {} : { transferFrom }),
+    });
+    return { projectId, lifetime, store };
+  }
+  function disposePartDrafts(): void {
+    partDrafts?.store.dispose();
+  }
+  function adoptPartDraftsOnFork(): void {
+    if (
+      partDrafts === undefined ||
+      (partDrafts.projectId === data.projectId && partDrafts.lifetime === expected.lifetime)
+    )
+      return;
+    const previous = partDrafts.store;
+    if (previous.isReady() && (previous.isBlocked() || previous.changes().length === 0)) {
+      previous.dispose();
+      partDrafts = undefined;
+      return;
+    }
+    if (!current() || writeBlock !== undefined) return;
+    const next = openOwnedPartDrafts(data.projectId, expected.lifetime, previous);
+    partDrafts = next;
+    void next.store.flush().catch(() => {
+      /* Pending retirement stays on the remix draft store until a retry flushes durably. */
+    });
+    for (const observer of draftObservers) observer();
+  }
   function removalDrafts() {
     const base = model.capture();
-    return (partDrafts?.changes() ?? []).flatMap(({ key, content }) =>
+    return (partDrafts?.store.changes() ?? []).flatMap(({ key, content }) =>
       content === null || sameProjectContent(content, base.read(key)?.content)
         ? []
         : [{ key, content }],
@@ -774,7 +1136,7 @@ function createSession(
       beforeCommit?.();
       const before = model.capture();
       const snapshot = model.apply(application);
-      partDrafts?.rebase(
+      partDrafts?.store.rebase(
         { documentId: before.documentId, world: before.read("world")?.content },
         { documentId: snapshot.documentId, world: snapshot.read("world")?.content },
       );
@@ -900,13 +1262,12 @@ function createSession(
       outcome.status !== "deferred"
     )
       return { ...outcome, diagnostics: prepared.diagnostics };
-    const hadPendingActivation = pendingRestart !== null || pendingImage !== undefined;
+    const hadPendingActivation = pendingRestart !== null || pendingAdmission !== undefined;
     if (outcome?.status === "restartRequired") pendingRestart = restartFor(outcome);
     else if (prepared.compiled !== undefined) pendingRestart = null;
-    if (prepared.compiled !== undefined) {
-      pendingImage = outcome?.status === "deferred" ? prepared.compiled : undefined;
-      pendingPreparedRoom = pendingImage !== undefined && preparedRoom;
-    }
+    if (prepared.compiled !== undefined)
+      pendingAdmission =
+        outcome?.status === "deferred" ? { image: prepared.compiled, preparedRoom } : undefined;
     diagnostics = prepared.diagnostics;
     const before = model.capture();
     const snapshot = model.apply(prepared.application);
@@ -917,7 +1278,7 @@ function createSession(
       )
     )
       updatePending = false;
-    partDrafts?.rebase(
+    partDrafts?.store.rebase(
       { documentId: before.documentId, world: before.read("world")?.content },
       { documentId: snapshot.documentId, world: snapshot.read("world")?.content },
     );
@@ -946,7 +1307,7 @@ function createSession(
       checkpointRevision = undefined;
     }
     captureSave(snapshot, outcome, preparedRoom, true, false, automatic);
-    if (pendingImage !== undefined) void retryAdmission();
+    if (pendingAdmission !== undefined) void retryAdmission();
     return {
       status:
         outcome?.status === "restartRequired"
@@ -987,18 +1348,18 @@ function createSession(
   }
   async function settleAdmission(): Promise<void> {
     try {
-      while (current() && writeBlock === undefined && pendingImage !== undefined) {
+      while (current() && writeBlock === undefined && pendingAdmission !== undefined) {
         await (input.boundary?.() ?? new Promise<void>((resolve) => setTimeout(resolve, 50)));
         await schedule(async () => {
-          const image = pendingImage;
-          if (!current() || writeBlock !== undefined || image === undefined) return;
+          const pending = pendingAdmission;
+          if (!current() || writeBlock !== undefined || pending === undefined) return;
           const before = model.capture();
-          const outcome = await (pendingPreparedRoom && input.admission.admitPreparedRoom
-            ? input.admission.admitPreparedRoom(image, versions(before))
-            : input.admission.admit(image, versions(before)));
-          if (!current() || writeBlock !== undefined || pendingImage !== image) return;
+          const outcome = await (pending.preparedRoom && input.admission.admitPreparedRoom
+            ? input.admission.admitPreparedRoom(pending.image, versions(before))
+            : input.admission.admit(pending.image, versions(before)));
+          if (!current() || writeBlock !== undefined || pendingAdmission !== pending) return;
           if (outcome.status === "deferred") return;
-          pendingImage = undefined;
+          pendingAdmission = undefined;
           if (outcome.status === "restartRequired") pendingRestart = restartFor(outcome);
           if (outcome.status === "committed" || outcome.status === "unchanged") {
             checkpointPending = true;
@@ -1010,7 +1371,7 @@ function createSession(
       }
     } catch (cause) {
       if (current() && writeBlock === undefined) {
-        pendingImage = undefined;
+        pendingAdmission = undefined;
         pendingRestart = {
           action: "restart",
           reason: cause instanceof Error ? cause.message : String(cause),
@@ -1083,24 +1444,9 @@ function createSession(
     history,
     ready,
     drafts() {
-      if (draftProjectId !== data.projectId && partDrafts?.changes().length === 0) {
-        partDrafts.dispose();
-        partDrafts = undefined;
-      }
-      if (partDrafts === undefined) {
-        draftProjectId = data.projectId;
-        partDrafts = openProjectDrafts({
-          projectId: data.projectId,
-          lifetime: expected.lifetime,
-          currentImage: () => model.capture().documentId,
-          canWrite: () => current() && writeBlock === undefined,
-          read: (key) => model.capture().read(key)?.content,
-          changed() {
-            for (const observer of draftObservers) observer();
-          },
-        });
-      }
-      return partDrafts;
+      adoptPartDraftsOnFork();
+      partDrafts ??= openOwnedPartDrafts(data.projectId, expected.lifetime);
+      return partDrafts.store;
     },
     subscribeDrafts(observer: () => void) {
       draftObservers.add(observer);
@@ -1111,7 +1457,7 @@ function createSession(
     workingSnapshot(): ProjectSnapshot {
       const base = model.capture();
       const changes = Object.fromEntries(
-        (partDrafts?.changes() ?? []).map(({ key, content }) => [key, content]),
+        (partDrafts?.store.changes() ?? []).map(({ key, content }) => [key, content]),
       );
       const keys = new Set(base.keys);
       for (const [key, content] of Object.entries(changes)) {
@@ -1185,7 +1531,7 @@ function createSession(
           undefined,
           launch,
           reviewedRenumbering,
-          reviewedRenumbering ? partDrafts?.changes() : undefined,
+          reviewedRenumbering ? partDrafts?.store.changes() : undefined,
         ),
       );
     },
@@ -1301,7 +1647,7 @@ function createSession(
     },
     undo(review?: ComputedRoomRemovalReview) {
       return schedule(async () => {
-        if (partDrafts?.undo()) return { status: "draft" as const, diagnostics: [] };
+        if (partDrafts?.store.undo()) return { status: "draft" as const, diagnostics: [] };
         const action = history.undo(model);
         if (action === undefined) return undefined;
         if (action.proposal.changes().every((change) => change.key === "tests"))
@@ -1358,8 +1704,8 @@ function createSession(
     },
     redo() {
       return schedule(async () => {
-        if (partDrafts?.redo()) return { status: "draft" as const, diagnostics: [] };
-        if (partDrafts?.status().canUndo) return undefined;
+        if (partDrafts?.store.redo()) return { status: "draft" as const, diagnostics: [] };
+        if (partDrafts?.store.status().canUndo) return undefined;
         const action = history.redo(model);
         return action === undefined
           ? undefined
@@ -1424,13 +1770,13 @@ function createSession(
         writeBlock === undefined &&
         checkpointResourcesReady() &&
         (revision === undefined
-          ? pendingImage === undefined
+          ? pendingAdmission === undefined
           : revision === model.capture().lastAdmissibleBuild!.identity.revision);
       if (
         !ready &&
         current() &&
         writeBlock === undefined &&
-        (!checkpointResourcesReady() || pendingImage !== undefined)
+        (!checkpointResourcesReady() || pendingAdmission !== undefined)
       ) {
         checkpointPending = true;
         if (checkpointRevision !== model.capture().lastAdmissibleBuild!.identity.revision)
@@ -1450,7 +1796,7 @@ function createSession(
         history: history.capture(),
         diagnostics,
         pendingRestart,
-        pendingAdmission: pendingImage !== undefined,
+        pendingAdmission: pendingAdmission !== undefined,
         save: session.saveStatus(),
       };
     },
@@ -1470,15 +1816,18 @@ function createSession(
             ? "Editing needs Web Locks. Download this project."
             : writeBlock === "removed"
               ? "This project was removed. Download your unsaved edits to keep them."
-              : "Changed in another tab. Editing is paused. Download your unsaved edits, then reload.",
+              : writeBlock === "yielded"
+                ? "Opened in another tab. Reopen this game."
+                : "Changed in another tab. Editing is paused. Download your unsaved edits, then reload.",
         };
       return queued > 0 && status.state === "saved"
         ? { ...status, state: "pending" as const }
         : status;
     },
     stopWrites(reason: "stale" | "removed" = "stale") {
+      if (writeBlock === undefined && reason === "stale") persistPending();
       writeBlock = reason;
-      partDrafts?.dispose();
+      disposePartDrafts();
       if (journalFrame !== undefined) {
         if (typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(journalFrame);
         else clearTimeout(journalFrame);
@@ -1486,13 +1835,26 @@ function createSession(
       }
       autosave.stop();
       if (reason === "stale" && input.write === undefined && typeof localStorage !== "undefined") {
+        const message = session.saveStatus().message;
         try {
-          markProjectSaveRecovery(localStorage, journalKey, session.saveStatus().message);
+          markProjectSaveRecovery(localStorage, journalKey, message);
         } catch {
           /* Retain accepted bytes. */
         }
+        for (const retained of retainedJournals) {
+          try {
+            const currentRaw = localStorage.getItem(retained.key);
+            if (currentRaw !== null && (retained.raw === undefined || currentRaw === retained.raw))
+              markProjectSaveRecovery(localStorage, retained.key, message, currentRaw);
+          } catch {
+            /* Retain accepted bytes. */
+          }
+        }
       }
+      pendingJournal?.ownership.release();
+      pendingJournal = undefined;
       releaseJournal.release();
+      releaseRetainedJournals();
       notify();
     },
     async replay(operation: ProjectJournalOperation) {
@@ -1532,25 +1894,42 @@ function createSession(
     },
     discard() {
       writeBlock ??= "stale";
-      // An explicit discard retires this session's own journal while its lock
-      // is still held, so a later open never recovers the discarded edits.
-      if (input.write === undefined && journalReady && typeof localStorage !== "undefined")
-        localStorage.removeItem(journalKey);
-      autosave.dispose();
-      session.dispose();
+      let failure: unknown;
+      try {
+        // An explicit discard retires this session's own journal while its lock
+        // is still held, so a later open never recovers the discarded edits.
+        if (input.write === undefined && journalReady && typeof localStorage !== "undefined")
+          localStorage.removeItem(journalKey);
+      } catch (error) {
+        failure = error;
+      }
+      try {
+        if (failure === undefined) releaseRetainedJournals(true);
+      } catch (error) {
+        failure = error;
+      } finally {
+        pendingJournal?.ownership.release();
+        pendingJournal = undefined;
+        autosave.dispose();
+        session.dispose();
+      }
+      if (failure !== undefined) throw failure;
     },
     dispose() {
       persistPending();
       if (input.write === undefined && typeof removeEventListener !== "undefined") {
-        removeEventListener("pagehide", persistPending);
+        removeEventListener("pagehide", pageHideJournal);
         document.removeEventListener("visibilitychange", hiddenJournal);
       }
-      partDrafts?.dispose();
+      disposePartDrafts();
       draftObservers.clear();
       disposed = true;
       epoch++;
       autosave.dispose();
+      pendingJournal?.ownership.release();
+      pendingJournal = undefined;
       releaseJournal.release();
+      releaseRetainedJournals();
       for (const observer of observers) {
         try {
           observer();

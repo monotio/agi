@@ -15,6 +15,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, test } from "node:test";
+import { activeChild, formatElapsed, laneStatus } from "../scripts/agent-lanes/status.mjs";
+import { DEADLINES } from "./deadlines.ts";
 
 const scripts =
   process.env["AGI_TEST_LANE_SCRIPTS"] ??
@@ -27,6 +29,7 @@ let repo = "";
 let lanes = "";
 let argv = "";
 let hold = "";
+let envCapture = "";
 
 const env = (extra: Record<string, string> = {}) => ({
   ...process.env,
@@ -34,6 +37,7 @@ const env = (extra: Record<string, string> = {}) => ({
   AGI_LANES_DIR: lanes,
   FAKE_ARGV_FILE: argv,
   FAKE_HOLD_FILE: hold,
+  FAKE_ENV_FILE: envCapture,
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_SYSTEM: "/dev/null",
   ...extra,
@@ -51,6 +55,22 @@ function runLane(args: string[], extra: Record<string, string> = {}): SpawnSyncR
   });
 }
 
+function replyLane(args: string[], extra: Record<string, string> = {}): SpawnSyncReturns<string> {
+  return spawnSync("sh", [join(scripts, "reply-lane.sh"), ...args], {
+    cwd: repo,
+    encoding: "utf8",
+    env: env(extra),
+  });
+}
+
+function stopLaneCli(args: string[], extra: Record<string, string> = {}): SpawnSyncReturns<string> {
+  return spawnSync("node", [join(scripts, "stop.mjs"), ...args], {
+    cwd: repo,
+    encoding: "utf8",
+    env: env(extra),
+  });
+}
+
 const brief = () => join(repo, ".local", "agent-lanes", "briefs", "b.md");
 const notes = () => join(repo, ".local", "agent-lanes");
 
@@ -58,17 +78,26 @@ const notes = () => join(repo, ".local", "agent-lanes");
 // alive until the file is removed, with a deadline so a failed test cannot hang.
 function fake(name: string): void {
   const file = join(bin, name);
+  const devinListGuard =
+    name === "devin"
+      ? 'if [ "${1:-}" = "list" ]; then printf "%s\\n" "${FAKE_DEVIN_LIST:-[]}"; exit 0; fi'
+      : "";
   writeFileSync(
     file,
     [
       "#!/bin/sh",
+      devinListGuard,
       'for a in "$@"; do printf "%s\\n" "$a"; done > "$FAKE_ARGV_FILE"',
       'pwd -P >> "$FAKE_ARGV_FILE"',
+      'if [ -n "${FAKE_ENV_FILE:-}" ]; then printf "ANTHROPIC_API_KEY=%s\\n" "${ANTHROPIC_API_KEY-UNSET}" > "$FAKE_ENV_FILE"; fi',
+      'if [ -n "${FAKE_CHILD_PID_FILE:-}" ]; then sleep 60 & printf "%s\\n" "$!" > "$FAKE_CHILD_PID_FILE"; fi',
       'n=0; while [ -e "$FAKE_HOLD_FILE" ] && [ "$n" -lt 150 ]; do sleep 0.2; n=$((n+1)); done',
-      'printf "agent output\\n"',
+      'if [ -n "${FAKE_STDOUT:-}" ]; then printf "%s\\n" "$FAKE_STDOUT"; else printf "agent output\\n"; fi',
       'exit "${FAKE_EXIT:-0}"',
       "",
-    ].join("\n"),
+    ]
+      .filter(Boolean)
+      .join("\n"),
   );
   chmodSync(file, 0o755);
 }
@@ -77,9 +106,10 @@ before(() => {
   sandbox = realpathSync(mkdtempSync(join(tmpdir(), "agi lanes ")));
   bin = join(sandbox, "bin");
   mkdirSync(bin);
-  for (const name of ["codex", "devin", "agy", "omp"]) fake(name);
+  for (const name of ["codex", "claude", "devin", "agy", "omp"]) fake(name);
   argv = join(sandbox, "argv.txt");
   hold = join(sandbox, "hold");
+  envCapture = join(sandbox, "env.txt");
 });
 
 after(() => rmSync(sandbox, { recursive: true, force: true }));
@@ -91,6 +121,7 @@ beforeEach(() => {
   rmSync(lanes, { recursive: true, force: true });
   rmSync(argv, { force: true });
   rmSync(hold, { force: true });
+  rmSync(envCapture, { force: true });
   mkdirSync(repo);
   git("init", "-q", "-b", "main");
   git(
@@ -109,6 +140,8 @@ beforeEach(() => {
 });
 
 const prompt = () => `Read and follow the brief at ${brief()} exactly.`;
+const readOnlyPrompt = (text: string) =>
+  `${text}\nYou are a read-only reviewer. Return your report as your reply; the runner saves it as the lane's report file.`;
 const recorded = () => readFileSync(argv, "utf8").split("\n").slice(0, -1);
 
 test("each preset starts its fixed command with the brief path as the prompt, in the worktree", () => {
@@ -118,61 +151,109 @@ test("each preset starts its fixed command with the brief path as the prompt, in
     model,
     "-c",
     `model_reasoning_effort="${effort}"`,
+    "-c",
+    'service_tier="default"',
+    "-c",
+    "project_doc_max_bytes=65536",
     "--dangerously-bypass-approvals-and-sandbox",
+    "--json",
     "-C",
     repo,
     prompt(),
     repo,
   ];
+  const claude = (model: string, effort: string) => [
+    "--print",
+    prompt(),
+    "--model",
+    model,
+    "--effort",
+    effort,
+    "--output-format",
+    "json",
+    "--dangerously-skip-permissions",
+    "--strict-mcp-config",
+    "--add-dir",
+    join(repo, ".local"),
+    "--add-dir",
+    repo,
+    repo,
+  ];
+  const agy = (model: string) => [
+    "-p",
+    prompt(),
+    "--model",
+    model,
+    "--dangerously-skip-permissions",
+    "--output-format",
+    "json",
+    "--add-dir",
+    join(repo, ".local"),
+    "--add-dir",
+    repo,
+    repo,
+  ];
+  const devin = (model: string) => [
+    "-p",
+    prompt(),
+    "--model",
+    model,
+    "--permission-mode",
+    "dangerous",
+    "--respect-workspace-trust",
+    "false",
+    repo,
+  ];
+  const kimi = (name: string, thinking: string) => [
+    "-p",
+    "--model",
+    "kimi-code/k3.1-pro",
+    "--thinking",
+    thinking,
+    "--mode",
+    "json",
+    "--session-dir",
+    join(notes(), "sessions", name),
+    "--cwd",
+    repo,
+    "--add-dir",
+    join(repo, ".local"),
+    prompt(),
+    repo,
+  ];
   const cases: Record<string, string[]> = {
-    "sol-low": codex("gpt-6.1-sol", "low"),
-    "sol-medium": codex("gpt-6.1-sol", "medium"),
-    "sol-high": codex("gpt-6.1-sol", "high"),
-    "astra-high": codex("gpt-6-astra", "high"),
-    "swe2-high": [
-      "-p",
-      prompt(),
-      "--model",
-      "swe-2-high",
-      "--permission-mode",
-      "dangerous",
-      "--respect-workspace-trust",
-      "false",
-      repo,
-    ],
-    "argon-high": [
-      "-p",
-      prompt(),
-      "--model",
-      "gemini-4-argon-high",
-      "--dangerously-skip-permissions",
-      "--output-format",
-      "json",
-      "--add-dir",
-      join(repo, ".local"),
-      "--add-dir",
-      repo,
-      repo,
-    ],
-    "kimi-high": [
-      "-p",
-      "--model",
-      "kimi-code/k3.1-pro",
-      "--thinking",
-      "high",
-      "--no-session",
-      "--cwd",
-      repo,
-      "--add-dir",
-      join(repo, ".local"),
-      prompt(),
-      repo,
-    ],
+    "sol-low": codex("gpt-6.2-sol", "low"),
+    "sol-medium": codex("gpt-6.2-sol", "medium"),
+    "sol-high": codex("gpt-6.2-sol", "high"),
+    "sol-xhigh": codex("gpt-6.2-sol", "xhigh"),
+    "sol-max": codex("gpt-6.2-sol", "max"),
+    "astra-high": codex("gpt-6.2-astra", "high"),
+    "astra-xhigh": codex("gpt-6.2-astra", "xhigh"),
+    "astra-max": codex("gpt-6.2-astra", "max"),
+    "carbon-high": agy("gemini-4-carbon-high"),
+    "neon-xhigh": agy("gemini-4-neon-xhigh"),
+    "hydrogen-low": agy("gemini-4-hydrogen-low"),
+    "opus-high": claude("opus", "high"),
+    "fable-xhigh": claude("fable", "xhigh"),
+    "agy-opus-high": agy("claude-opus-5-5-high"),
+    "agy-sonnet-high": agy("claude-sonnet-5-5-high"),
+    "swe21-high": devin("swe-2-1-high"),
+    "swe21-xhigh": devin("swe-2-1-xhigh"),
+    "swe21-max": devin("swe-2-1-max"),
+    "kimi-high": kimi("lane-kimi-high", "high"),
+    "kimi-max": kimi("lane-kimi-max", "max"),
   };
   for (const [preset, expected] of Object.entries(cases)) {
-    const result = runLane(["--wait", `lane-${preset}`, preset, brief(), repo]);
+    const result = runLane(["--wait", `lane-${preset}`, preset, brief(), repo], {
+      ANTHROPIC_API_KEY: "sk-test-should-unset-for-claude",
+    });
     assert.equal(result.status, 0, `${preset}: ${result.stderr}`);
     assert.deepEqual(recorded(), expected, preset);
+    const expectedKey =
+      preset.startsWith("opus-") || preset.startsWith("fable-")
+        ? "ANTHROPIC_API_KEY=UNSET\n"
+        : "ANTHROPIC_API_KEY=sk-test-should-unset-for-claude\n";
+    assert.equal(readFileSync(envCapture, "utf8"), expectedKey, preset);
     const log = readFileSync(join(notes(), "reports", `lane-${preset}.log`), "utf8");
     assert.equal(log, "agent output\n\nexit 0\n");
     assert.equal(readFileSync(join(notes(), "pids", `lane-${preset}.exit`), "utf8"), "0\n");
@@ -183,12 +264,234 @@ test("an unknown preset and free-form commands are refused", () => {
   const result = runLane(["a", "gpt-9", brief(), repo]);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Unknown preset: gpt-9/);
-  // Other Devin models bill API spend, so only swe2-high exists.
-  assert.match(runLane(["a", "swe2-low", brief(), repo]).stderr, /Unknown preset/);
+  // Devin Ultrafast (-lightning) variants bill API spend, so only swe21-{high,xhigh,max} exist.
+  assert.match(runLane(["a", "swe21-lightning", brief(), repo]).stderr, /Unknown preset/);
+  assert.match(runLane(["a", "swe2-high", brief(), repo]).stderr, /Unknown preset/);
   const usage = runLane(["a", "sol-high"]);
   assert.equal(usage.status, 2);
   assert.match(usage.stderr, /Usage: npm run lane:run/);
   assert.equal(existsSync(argv), false);
+});
+
+test("--read-only runs Codex in read-only sandbox, saves the final reply to reports/<name>.md, and refuses other presets", () => {
+  const rejected = runLane(["--wait", "--read-only", "bad-ro", "neon-high", brief(), repo]);
+  assert.equal(rejected.status, 1);
+  assert.match(rejected.stderr, /Read-only mode is supported for Codex presets/);
+  assert.equal(existsSync(argv), false);
+
+  const codexStream = [
+    JSON.stringify({ type: "thread.started", thread_id: "thr-ro-1" }),
+    JSON.stringify({
+      type: "item.completed",
+      item: { type: "agent_message", text: "Verdict: ready.\nNo blockers found." },
+    }),
+  ].join("\n");
+  const ok = runLane(["--wait", "--read-only", "rev", "astra-high", brief(), repo], {
+    FAKE_STDOUT: codexStream,
+  });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.deepEqual(recorded(), [
+    "exec",
+    "-m",
+    "gpt-6.2-astra",
+    "-c",
+    'model_reasoning_effort="high"',
+    "-c",
+    'service_tier="default"',
+    "-c",
+    "project_doc_max_bytes=65536",
+    "--sandbox",
+    "read-only",
+    "-c",
+    'approval_policy="never"',
+    "--ignore-user-config",
+    "--ignore-rules",
+    "--json",
+    "-C",
+    repo,
+    ...readOnlyPrompt(prompt()).split("\n"),
+    repo,
+  ]);
+  assert.equal(
+    readFileSync(join(notes(), "reports", "rev.md"), "utf8"),
+    "Verdict: ready.\nNo blockers found.\n",
+  );
+  assert.equal(readFileSync(join(notes(), "pids", "rev.session"), "utf8"), "thr-ro-1\n");
+
+  const rerunStream = [
+    JSON.stringify({ type: "thread.started", thread_id: "thr-ro-2" }),
+    JSON.stringify({
+      type: "item.completed",
+      item: { type: "agent_message", text: "Verdict: rerun report." },
+    }),
+  ].join("\n");
+  const rerun = runLane(["--wait", "--rerun", "--read-only", "rev", "astra-high", brief(), repo], {
+    FAKE_STDOUT: rerunStream,
+  });
+  assert.equal(rerun.status, 0, rerun.stderr);
+  const reports = readdirSync(join(notes(), "reports")).sort();
+  assert.equal(reports.filter((file) => file.endsWith(".md")).length, 2, reports.join());
+  assert.equal(
+    readFileSync(join(notes(), "reports", "rev.md"), "utf8"),
+    "Verdict: rerun report.\n",
+  );
+});
+
+test("lane:reply resumes recorded sessions across CLIs, logs to inbox, and refuses running or sessionless lanes", () => {
+  // 1. Codex read-only session capture + resume updates reports/<name>.md.
+  const firstStream = [
+    JSON.stringify({ type: "thread.started", thread_id: "thr-123" }),
+    JSON.stringify({
+      type: "item.completed",
+      item: { type: "agent_message", text: "First pass." },
+    }),
+  ].join("\n");
+  assert.equal(
+    runLane(["--wait", "--read-only", "review", "astra-high", brief(), repo], {
+      FAKE_STDOUT: firstStream,
+    }).status,
+    0,
+  );
+  const secondStream = [
+    JSON.stringify({
+      type: "item.completed",
+      item: { type: "agent_message", text: "Second pass." },
+    }),
+  ].join("\n");
+  const resumed = replyLane(["--wait", "review", "Check failure paths too."], {
+    FAKE_STDOUT: secondStream,
+  });
+  assert.equal(resumed.status, 0, resumed.stderr);
+  assert.deepEqual(recorded(), [
+    "exec",
+    "resume",
+    "-m",
+    "gpt-6.2-astra",
+    "-c",
+    'model_reasoning_effort="high"',
+    "-c",
+    'service_tier="default"',
+    "-c",
+    "project_doc_max_bytes=65536",
+    "-c",
+    'sandbox_mode="read-only"',
+    "-c",
+    'approval_policy="never"',
+    "--ignore-user-config",
+    "--ignore-rules",
+    "--json",
+    "thr-123",
+    ...readOnlyPrompt("Check failure paths too.").split("\n"),
+    repo,
+  ]);
+  assert.equal(readFileSync(join(notes(), "reports", "review.md"), "utf8"), "Second pass.\n");
+  const sent = readFileSync(join(notes(), "inbox", "review.sent.md"), "utf8");
+  assert.match(
+    sent,
+    /## \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z — Run 2\n\nCheck failure paths too\./,
+  );
+
+  // 2. Non-Codex session capture & resume (Claude, agy, Kimi, Devin).
+  const cases = [
+    {
+      name: "cl",
+      preset: "opus-high",
+      stdout: JSON.stringify({ type: "result", session_id: "cls-9", result: "done" }),
+      flag: "--resume",
+      id: "cls-9",
+    },
+    {
+      name: "ag",
+      preset: "neon-high",
+      stdout: JSON.stringify({ conversation_id: "conv-7", response: "done" }),
+      flag: "--conversation",
+      id: "conv-7",
+    },
+    {
+      name: "km",
+      preset: "kimi-high",
+      stdout: JSON.stringify({ type: "session", id: "km-5" }),
+      flag: "--resume",
+      id: "km-5",
+    },
+    {
+      name: "dv",
+      preset: "swe21-high",
+      stdout: "markdown summary",
+      devinList: () =>
+        JSON.stringify([
+          {
+            id: "dv-4",
+            working_directory: repo,
+            last_activity_at: Math.floor(Date.now() / 1000) + 3600,
+          },
+        ]),
+      flag: "--resume",
+      id: "dv-4",
+    },
+  ];
+  for (const c of cases) {
+    const start = runLane(["--wait", c.name, c.preset, brief(), repo], {
+      FAKE_STDOUT: c.stdout,
+      ...(c.devinList ? { FAKE_DEVIN_LIST: c.devinList() } : {}),
+    });
+    assert.equal(start.status, 0, `${c.name}: ${start.stderr}`);
+    assert.equal(readFileSync(join(notes(), "pids", `${c.name}.session`), "utf8"), `${c.id}\n`);
+    const follow = replyLane(["--wait", c.name, "Follow-up"], { FAKE_STDOUT: c.stdout });
+    assert.equal(follow.status, 0, `${c.name} reply: ${follow.stderr}`);
+    const args = recorded();
+    const flagIdx = args.indexOf(c.flag);
+    assert.ok(flagIdx >= 0 && args[flagIdx + 1] === c.id, `${c.name}: ${args.join(" ")}`);
+  }
+
+  // 3. Refuses sessionless and running lanes.
+  assert.equal(runLane(["--wait", "nosess", "sol-high", brief(), repo]).status, 0);
+  const noSessReply = replyLane(["--wait", "nosess", "Hello"]);
+  assert.equal(noSessReply.status, 1);
+  assert.match(noSessReply.stderr, /no session id recorded/);
+
+  writeFileSync(hold, "");
+  assert.equal(runLane(["busy", "sol-high", brief(), repo]).status, 0);
+  try {
+    const busyReply = replyLane(["--wait", "busy", "Hello"]);
+    assert.equal(busyReply.status, 1);
+    assert.match(busyReply.stderr, /Lane pid still exists/);
+  } finally {
+    rmSync(hold);
+  }
+});
+
+test("lane:stop terminates a running lane's whole process tree and leaves non-running lanes alone", () => {
+  const childPidFile = join(sandbox, "child.pid");
+  writeFileSync(hold, "");
+  assert.equal(
+    runLane(["tree", "sol-high", brief(), repo], { FAKE_CHILD_PID_FILE: childPidFile }).status,
+    0,
+  );
+  for (let i = 0; i < 100 && !existsSync(childPidFile); i++) spawnSync("sleep", ["0.05"]);
+  const wrapperPid = Number(readFileSync(join(notes(), "pids", "tree.pid"), "utf8"));
+  const childPid = Number(readFileSync(childPidFile, "utf8"));
+  process.kill(wrapperPid, 0);
+  process.kill(childPid, 0);
+
+  const stopped = stopLaneCli(["tree"], { AGI_LANE_STOP_GRACE_MS: "2000" });
+  assert.equal(stopped.status, 0, stopped.stderr || stopped.stdout);
+  assert.match(stopped.stdout, /Lane tree: stopped \d+ of \d+ processes\./);
+  assert.throws(() => process.kill(wrapperPid, 0));
+  assert.throws(() => process.kill(childPid, 0));
+  rmSync(hold);
+
+  // Stopping an already-exited or missing lane exits 0 cleanly.
+  assert.equal(runLane(["--wait", "finished", "sol-high", brief(), repo]).status, 0);
+  const idle = stopLaneCli(["finished"]);
+  assert.equal(idle.status, 0);
+  assert.match(idle.stdout, /Lane finished is not running: exited 0\./);
+
+  // A pid with no recorded identity is refused rather than killed blindly.
+  writeFileSync(join(notes(), "pids", "unverified.pid"), `${process.pid}\n`);
+  const unverified = stopLaneCli(["unverified"]);
+  assert.equal(unverified.status, 1);
+  assert.match(unverified.stdout, /no recorded identity.*left alone/);
 });
 
 test("a brief outside .local is refused", () => {
@@ -290,7 +593,7 @@ test("PATH loses node_modules/.bin so the lane runs the operator's own agent CLI
 });
 
 test("lane:status shows pid, state and last log line for running, exited and stale lanes", () => {
-  assert.equal(runLane(["--wait", "done", "swe2-high", brief(), join(sandbox)]).status, 0);
+  assert.equal(runLane(["--wait", "done", "swe21-high", brief(), join(sandbox)]).status, 0);
   writeFileSync(hold, "");
   assert.equal(runLane(["running", "sol-high", brief(), repo]).status, 0);
   // A lane whose process vanished without an exit file.
@@ -325,6 +628,72 @@ test("lane:status shows pid, state and last log line for running, exited and sta
     assert.deepEqual(rows["gone"], { pid: "pid 999999", state: "stale", last: "Working on it" });
   } finally {
     rmSync(hold);
+  }
+});
+
+test("lane:status reports deepest active leaf child command and elapsed time, or idle", () => {
+  assert.equal(formatElapsed("00:05"), "5s");
+  assert.equal(formatElapsed("00:00"), "0s");
+  assert.equal(formatElapsed("24:16"), "24m16s");
+  assert.equal(formatElapsed("01:02:03"), "1h02m03s");
+  assert.equal(formatElapsed("2-03:04:05"), "2d03h04m05s");
+
+  const table = [
+    { pid: 100, ppid: 1, stat: "S", etime: "30:00", command: "sh -c lane-agent" },
+    { pid: 101, ppid: 100, stat: "S", etime: "29:59", command: "node session.mjs" },
+    { pid: 102, ppid: 101, stat: "S", etime: "29:58", command: "agy -p brief" },
+    { pid: 103, ppid: 102, stat: "S", etime: "24:20", command: "sh -c npm test" },
+    { pid: 104, ppid: 103, stat: "R", etime: "24:16", command: "node --test test/foo.test.ts" },
+    { pid: 105, ppid: 103, stat: "S", etime: "00:08", command: "node --test test/bar.test.ts" },
+    { pid: 106, ppid: 104, stat: "Z", etime: "00:01", command: "<defunct>" },
+    { pid: 200, ppid: 1, stat: "S", etime: "05:00", command: "sh -c lone-lane" },
+  ];
+  // Picks deepest non-zombie leaf (depth 4), breaking ties by longest elapsed time.
+  assert.equal(activeChild(100, table), "child: node --test test/foo.test.ts (24m16s)");
+  // A running lane with no non-zombie descendants reports idle.
+  assert.equal(activeChild(200, table), "idle");
+
+  // laneStatus stays resilient if reading the process table throws.
+  const pids = join(notes(), "pids");
+  mkdirSync(pids, { recursive: true });
+  writeFileSync(join(pids, "live.pid"), "100\n");
+  const rows = laneStatus({
+    notes: notes(),
+    inspect: () => "Mon Jan  1 00:00:00 2026 sh",
+    readTable: () => {
+      throw new Error("ps unavailable");
+    },
+  });
+  assert.equal(rows[0]?.state, "running");
+  assert.equal(rows[0]?.child, "idle");
+
+  // Live CLI check: a running lane with a spawned sleep 60 child surfaces it in column 5.
+  const childPidFile = join(sandbox, "status-child.pid");
+  writeFileSync(hold, "");
+  assert.equal(
+    runLane(["with-child", "sol-high", brief(), repo], { FAKE_CHILD_PID_FILE: childPidFile })
+      .status,
+    0,
+  );
+  try {
+    for (let i = 0; i < 100 && !existsSync(childPidFile); i++) spawnSync("sleep", ["0.05"]);
+    const output = execFileSync("node", [join(scripts, "status.mjs")], {
+      cwd: repo,
+      encoding: "utf8",
+      env: env(),
+    });
+    const line = output
+      .trim()
+      .split("\n")
+      .find((row) => row.startsWith("with-child\t"));
+    assert.ok(line, output);
+    const cols = line.split("\t");
+    assert.equal(cols.length, 5, line);
+    assert.equal(cols[2], "running");
+    assert.match(cols[4] ?? "", /^child: sleep 60 \(\d+(?:s|m\d{2}s)\)$/);
+  } finally {
+    rmSync(hold);
+    stopLaneCli(["with-child"], { AGI_LANE_STOP_GRACE_MS: "2000" });
   }
 });
 
@@ -377,7 +746,15 @@ test("the lane guide and CLAUDE.md describe presets, with no free-form agent com
   for (const heading of ["Model roster", "Escalation ladder", "Standard brief", "Every lane"]) {
     assert.match(docs, new RegExp(`^#+ ${heading}`, "m"), heading);
   }
-  for (const preset of ["sol-high", "astra-high", "swe2-high", "argon-high", "kimi-high"]) {
+  for (const preset of [
+    "sol-high",
+    "astra-high",
+    "carbon-high",
+    "neon-high",
+    "hydrogen-high",
+    "swe21-high",
+    "kimi-high",
+  ]) {
     assert.ok(docs.includes(`\`${preset}\``), preset);
   }
   assert.match(docs, /pgrep -fl devin/);
@@ -417,7 +794,7 @@ test("simultaneous launches of one lane name admit exactly one agent", async () 
           cwd: repo,
           env: env(),
           stdio: "ignore",
-          timeout: 10_000,
+          timeout: DEADLINES.childProcess,
         },
       );
       child.on("error", reject);

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { randomSource } from "../../src/agent/gameTestSteps.ts";
 import { parseGameTests, serializeGameTests } from "../../src/agent/gameTestFormat.ts";
 import { workerHarness, gameContainer } from "./worker-ctx.ts";
 import { adoptResumePoint, enterCreateRun } from "../src/worker/resumePoint.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
+import { runWatched } from "../../test/watchdog.ts";
 
 test("zero and 58235 keep word and entropy cursor across exact returns, history, native restart and restore", () => {
   for (const seed of [0, 58235]) {
@@ -100,17 +100,14 @@ test("deterministic game-test entropy advances while released v1 retains its seq
   );
 });
 
-test("Launch and v2 walkthrough wander progress at seed 58235 under a subprocess watchdog", () => {
+test("Launch and v2 walkthrough wander progress at seed 58235 under a subprocess watchdog", async () => {
   for (const entry of ["launch", "replay"] as const) {
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--experimental-strip-types",
-        "--input-type=module",
-        "-e",
-        `
+    const result = await runWatched(
+      `
+      import { writeSync } from 'node:fs';
       import { workerHarness, gameContainer } from './app/test/worker-ctx.ts';
       import { buildView } from './src/view/view.ts';
+      writeSync(1, 'ready\\n');
       const game = gameContainer(['if(equaln(v0,0)){new.room(1);}call.v(v0);return;', 'if(isset(f5)){load.view(0);animate.obj(o0);set.view(o0,0);position(o0,80,120);draw(o0);wander(o0);}return;'], c => c.putResource('view',0,buildView({loops:[{cels:[{width:1,height:1,pixels:[1]}]}]})));
       const {ctx}=workerHarness(game);
       ctx.boot.currentBootFiles=game.files; ctx.boot.currentDictionary=new Map();
@@ -121,11 +118,20 @@ test("Launch and v2 walkthrough wander progress at seed 58235 under a subprocess
       ctx.run.rng.word=58235;
       ctx.fns.tickEngine(); ctx.fns.stopTimers();
     `,
-      ],
-      { cwd: new URL("../..", import.meta.url), timeout: 3000, encoding: "utf8" },
+      { cwd: new URL("../..", import.meta.url), limitMs: 3000 },
     );
-    assert.equal(result.error, undefined, `${entry}: ${result.error?.message}`);
-    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      result.timedOut,
+      null,
+      `${entry}: the child passed its ${result.timedOut} deadline (wander limit 3000 ms)`,
+    );
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.ready, true, `${entry}: the child exited without signaling ready`);
+    assert.equal(
+      result.outputLimitExceeded,
+      false,
+      `${entry}: the child exceeded the buffered output limit`,
+    );
   }
 });
 

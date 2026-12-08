@@ -12,6 +12,7 @@ import { sha256Hex } from "../../../src/crypto.ts";
 import {
   MODEL_CAPABILITIES,
   modelCapability,
+  providerUsageUrl,
   requestRates,
 } from "../../../src/agent/modelEffort.ts";
 export interface AgentRunState {
@@ -45,16 +46,50 @@ export interface AgentProgress {
 export { DEFAULT_TASK_BUDGET_USD } from "../settings/aiSettings.ts";
 import { DEFAULT_TASK_BUDGET_USD } from "../settings/aiSettings.ts";
 
+type RunLifecycle =
+  | { readonly kind: "idle" }
+  | { readonly kind: "running"; readonly runId: number }
+  | {
+      readonly kind: "stopping";
+      readonly runId: number;
+      reason: string;
+    }
+  | {
+      readonly kind: "paused";
+      readonly runId: number;
+      reason: string;
+      readonly promise: Promise<void>;
+      readonly resolve: () => void;
+    }
+  | { readonly kind: "cancelled"; readonly runId: number };
+
+function lifecycleStatus(lifecycle: RunLifecycle): AgentRunState["status"] {
+  switch (lifecycle.kind) {
+    case "paused":
+      return "paused";
+    case "running":
+    case "stopping":
+      return "running";
+    case "idle":
+    case "cancelled":
+      return "idle";
+  }
+}
+
+function lifecycleReason(lifecycle: RunLifecycle): string {
+  return lifecycle.kind === "stopping" || lifecycle.kind === "paused" ? lifecycle.reason : "";
+}
+
 export class AgentRun {
-  private state: AgentRunState;
+  private state: Omit<AgentRunState, "status" | "reason">;
+  private lifecycle: RunLifecycle = { kind: "idle" };
+  private nextRunId = 0;
+  /** Live in-flight request abort controllers for the current run, independent of lifecycle variant. */
+  private readonly activeControllers = new Set<AbortController>();
   private account: ProviderBudget | null = null;
   private readonly model: string;
   private readonly changed: (state: AgentRunState) => void;
   private readonly allowance: number;
-  private wake: (() => void) | undefined;
-  private controller: AbortController | undefined;
-  private stopped = false;
-  private cancelled = false;
   private signatures: string[] = [];
   private streamUsage: Record<string, { charge: number; input: number; cachedInput: number }> = {};
   /** This task's input tokens and the cached share of them, for the hit share. */
@@ -72,13 +107,8 @@ export class AgentRun {
     this.changed = changed;
     this.allowance = budget;
     this.state = {
-      usageUrl:
-        MODEL_CAPABILITIES[model]?.provider === "anthropic"
-          ? "https://console.anthropic.com/settings/usage"
-          : "https://platform.openai.com/usage",
+      usageUrl: providerUsageUrl(MODEL_CAPABILITIES[model]?.provider),
       progress: null,
-      status: "idle",
-      reason: "",
       spent: 0,
       reportedSpent: 0,
       budget,
@@ -92,6 +122,8 @@ export class AgentRun {
   snapshot(): AgentRunState {
     return {
       ...this.state,
+      status: lifecycleStatus(this.lifecycle),
+      reason: lifecycleReason(this.lifecycle),
       ...(this.account
         ? {
             spent: this.account.spent,
@@ -105,7 +137,22 @@ export class AgentRun {
   private publish(): void {
     this.changed(this.snapshot());
   }
+  private clearProgressTimer(): void {
+    if (this.progressTimer !== undefined) {
+      clearTimeout(this.progressTimer);
+      this.progressTimer = undefined;
+    }
+  }
+  private abortActiveControllers(): void {
+    for (const controller of this.activeControllers) controller.abort();
+  }
+  private ownsRun(runId: number | null): boolean {
+    const current = this.lifecycle as RunLifecycle;
+    if (runId === null) return current.kind === "idle";
+    return current.kind !== "idle" && current.runId === runId;
+  }
   updateProgress(phase?: AgentProgress["phase"], text = "", tool?: string): void {
+    if (this.lifecycle.kind !== "running") return;
     const progress = this.state.progress;
     if (!progress) return;
     const previous = progress.phase;
@@ -118,7 +165,7 @@ export class AgentRun {
     if (this.progressTimer === undefined)
       this.progressTimer = setTimeout(() => {
         this.progressTimer = undefined;
-        this.publish();
+        if (this.lifecycle.kind === "running" && this.state.progress !== null) this.publish();
       }, 100);
   }
   markUsageIncomplete(): void {
@@ -126,11 +173,11 @@ export class AgentRun {
     this.publish();
   }
   async run<T>(work: () => Promise<T>): Promise<T> {
-    if (this.state.status !== "idle") throw new Error("An agent task is already active.");
+    if (this.lifecycle.kind !== "idle") throw new Error("An agent task is already active.");
+    const runId = ++this.nextRunId;
     this.state = {
       ...this.state,
-      status: "running",
-      reason: "",
+      progress: null,
       spent: 0,
       reportedSpent: 0,
       budget: this.allowance,
@@ -142,48 +189,88 @@ export class AgentRun {
     const unsubscribeBudget = subscribeProviderBudget(this.account, () => this.publish());
     this.taskInput = 0;
     this.taskCachedInput = 0;
-    this.stopped = false;
-    this.cancelled = false;
     this.signatures = [];
+    this.streamUsage = {};
+    this.activeControllers.clear();
+    this.lifecycle = { kind: "running", runId };
     this.publish();
     try {
       return await work();
     } finally {
       unsubscribeBudget();
-      this.state.status = "idle";
-      this.controller = undefined;
+      this.clearProgressTimer();
+      this.state.progress = null;
+      // Re-read the full union: work() may have transitioned lifecycle asynchronously.
+      const ending = this.lifecycle as RunLifecycle;
+      this.lifecycle = { kind: "idle" };
+      this.abortActiveControllers();
+      this.activeControllers.clear();
+      if (ending.kind === "paused") ending.resolve();
       this.publish();
     }
   }
   pause(reason: string): void {
-    this.stopped = true;
-    this.state.reason = reason;
+    if (this.lifecycle.kind === "running") {
+      this.lifecycle = {
+        kind: "stopping",
+        runId: this.lifecycle.runId,
+        reason,
+      };
+    } else if (this.lifecycle.kind === "stopping" || this.lifecycle.kind === "paused") {
+      this.lifecycle.reason = reason;
+    }
   }
   stop(): void {
-    if (this.state.status === "idle") return;
-    this.stopped = true;
-    this.state.reason = "Stopped. Your work is kept in this tab.";
-    this.controller?.abort();
-    this.publish();
+    const reason = "Stopped. Your work is kept in this tab.";
+    if (this.lifecycle.kind === "running") {
+      this.clearProgressTimer();
+      this.lifecycle = { kind: "stopping", runId: this.lifecycle.runId, reason };
+      this.abortActiveControllers();
+      this.publish();
+      return;
+    }
+    if (this.lifecycle.kind === "stopping") {
+      this.clearProgressTimer();
+      this.lifecycle.reason = reason;
+      this.abortActiveControllers();
+      this.publish();
+      return;
+    }
+    if (this.lifecycle.kind === "paused") {
+      this.clearProgressTimer();
+      this.lifecycle.reason = reason;
+      this.abortActiveControllers();
+      this.publish();
+    }
   }
   assertActive(): void {
-    if (this.cancelled) throw new Error("Agent task cancelled. Unapplied changes were discarded.");
+    if (this.lifecycle.kind === "cancelled")
+      throw new Error("Agent task cancelled. Unapplied changes were discarded.");
   }
   cancel(): void {
-    this.cancelled = true;
-    this.controller?.abort();
-    this.wake?.();
+    if (this.lifecycle.kind === "idle" || this.lifecycle.kind === "cancelled") return;
+    const prev = this.lifecycle;
+    this.clearProgressTimer();
+    this.lifecycle = { kind: "cancelled", runId: prev.runId };
+    this.abortActiveControllers();
+    if (prev.kind === "paused") prev.resolve();
   }
   resume(_requestLimit?: number): void {
-    if (this.state.status !== "paused") return;
+    if (this.lifecycle.kind !== "paused" && this.lifecycle.kind !== "stopping") return;
     if (this.account && providerBudgetReached(this.account)) {
       extendProviderBudget(this.account);
       this.state.budget = this.account.limit;
     }
-    this.stopped = false;
-    this.state.reason = "";
     this.signatures = [];
-    this.wake?.();
+    if (this.lifecycle.kind === "paused") {
+      const { resolve, runId } = this.lifecycle;
+      this.lifecycle = { kind: "running", runId };
+      resolve();
+      this.publish();
+      return;
+    }
+    this.lifecycle = { kind: "running", runId: this.lifecycle.runId };
+    this.publish();
   }
   recordUsage(usage: LlmUsage, model = this.model): void {
     this.applyUsage(usage, model, false);
@@ -249,36 +336,78 @@ export class AgentRun {
     this.signatures.push(signature);
     if (this.signatures.length > 16) this.signatures.shift();
     if (this.signatures.filter((value) => value === signature).length >= 8) {
-      this.stopped = true;
-      this.state.reason = "The agent is repeating the same operation without new results.";
+      this.pause("The agent is repeating the same operation without new results.");
     }
   }
   async checkpoint(billable = true): Promise<void> {
-    if (this.cancelled) throw new Error("Agent task cancelled. Unapplied changes were discarded.");
-    if (billable && this.account && providerBudgetReached(this.account)) {
-      this.stopped = true;
-      this.state.reason = "Budget reached. Continue adds another task budget. Your work is kept.";
+    const admittedRunId = this.lifecycle.kind === "idle" ? null : this.lifecycle.runId;
+    await this.checkpointForRun(admittedRunId, billable);
+  }
+  private async checkpointForRun(admittedRunId: number | null, billable: boolean): Promise<void> {
+    for (;;) {
+      const current = this.lifecycle as RunLifecycle;
+      if (current.kind === "cancelled")
+        throw new Error("Agent task cancelled. Unapplied changes were discarded.");
+      if (current.kind === "idle") return;
+      if (admittedRunId !== null && current.runId !== admittedRunId) return;
+      if (billable && this.account && providerBudgetReached(this.account)) {
+        const budgetReason =
+          "Budget reached. Continue adds another task budget. Your work is kept.";
+        if (current.kind === "running") {
+          this.pause(budgetReason);
+          continue;
+        }
+        if (current.kind === "stopping" && current.reason !== budgetReason) {
+          current.reason = budgetReason;
+        } else if (current.kind === "paused" && current.reason !== budgetReason) {
+          current.reason = budgetReason;
+          this.publish();
+          continue;
+        }
+      }
+      if (current.kind === "running") return;
+      if (current.kind === "stopping") {
+        let resolve!: () => void;
+        const promise = new Promise<void>((r) => {
+          resolve = r;
+        });
+        this.lifecycle = {
+          kind: "paused",
+          runId: current.runId,
+          reason: current.reason,
+          promise,
+          resolve,
+        };
+        this.publish();
+        await promise;
+      } else {
+        await current.promise;
+      }
     }
-    if (!this.stopped) return;
-    this.state.status = "paused";
-    const waiting = new Promise<void>((resolve) => {
-      this.wake = resolve;
-    });
-    this.publish();
-    await waiting;
-    this.wake = undefined;
-    if (this.cancelled) throw new Error("Agent task cancelled. Unapplied changes were discarded.");
-    this.state.status = "running";
-    this.publish();
   }
   async request<T>(send: (signal: AbortSignal, maxTokens: number) => Promise<T>): Promise<T> {
+    const admittedRunId = this.lifecycle.kind === "idle" ? null : this.lifecycle.runId;
     for (;;) {
-      await this.checkpoint();
+      await this.checkpointForRun(admittedRunId, true);
+      // Synchronous admission gate after checkpoint(): cancellation, run exit,
+      // or a newer stop that arrived in the microtask window must never admit send().
+      const beforeSend = this.lifecycle as RunLifecycle;
+      if (admittedRunId !== null) {
+        if (
+          beforeSend.kind === "idle" ||
+          beforeSend.runId !== admittedRunId ||
+          beforeSend.kind === "cancelled"
+        )
+          throw new Error("Agent task cancelled. Unapplied changes were discarded.");
+        if (beforeSend.kind === "stopping" || beforeSend.kind === "paused") continue;
+      } else if (beforeSend.kind !== "idle") {
+        throw new Error("Agent task cancelled. Unapplied changes were discarded.");
+      }
       // No wall-clock cut: a long turn at high effort is normal, and the SDKs
       // swallow keep-alive pings, so silence cannot be told from a stall.
       // The budget and Stop (which aborts here) are the controls.
       const controller = new AbortController();
-      this.controller = controller;
+      this.activeControllers.add(controller);
       const maxTokens = modelCapability(this.model).maxOutputTokens;
       this.streamUsage = {};
       this.state.requests++;
@@ -290,22 +419,55 @@ export class AgentRun {
         lastEventAt: Date.now(),
       };
       this.publish();
+      const afterPublish = this.lifecycle as RunLifecycle;
+      if (admittedRunId !== null) {
+        if (
+          afterPublish.kind === "idle" ||
+          afterPublish.runId !== admittedRunId ||
+          afterPublish.kind === "cancelled"
+        ) {
+          this.activeControllers.delete(controller);
+          if (this.ownsRun(admittedRunId)) {
+            this.clearProgressTimer();
+            this.state.progress = null;
+            this.publish();
+          }
+          throw new Error("Agent task cancelled. Unapplied changes were discarded.");
+        }
+        if (afterPublish.kind === "stopping" || afterPublish.kind === "paused") {
+          this.activeControllers.delete(controller);
+          this.clearProgressTimer();
+          this.state.progress = null;
+          this.state.requests--;
+          this.publish();
+          continue;
+        }
+      }
       let response: T;
       try {
         response = await send(controller.signal, maxTokens);
       } catch (error) {
+        if (!this.ownsRun(admittedRunId)) throw error;
         this.state.usageIncomplete = true;
-        if (!controller.signal.aborted || this.cancelled) throw error;
+        const afterError = this.lifecycle as RunLifecycle;
+        if (
+          !controller.signal.aborted ||
+          afterError.kind === "cancelled" ||
+          afterError.kind === "idle"
+        )
+          throw error;
         // An aborted provider request may still be billed; do not call this total exact.
         continue;
       } finally {
-        clearTimeout(this.progressTimer);
-        this.progressTimer = undefined;
-        this.state.progress = null;
-        this.controller = undefined;
-        this.publish();
+        this.activeControllers.delete(controller);
+        if (this.ownsRun(admittedRunId)) {
+          this.clearProgressTimer();
+          this.state.progress = null;
+          this.publish();
+        }
       }
-      await this.checkpoint();
+      if (!this.ownsRun(admittedRunId)) return response;
+      await this.checkpointForRun(admittedRunId, true);
       return response;
     }
   }
