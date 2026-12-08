@@ -5,9 +5,12 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { validateGenesisToolCalls } from "../lib/asserts.ts";
 import { DEADLINES } from "../../test/deadlines.ts";
 import { providerSse } from "../../test/provider-stream.ts";
+
+const NETWORK_GUARD = fileURLToPath(new URL("../../test/no-network.ts", import.meta.url));
 
 const readOpeningRoom = {
   type: "function_call",
@@ -56,6 +59,8 @@ test(
       const child = spawn(
         process.execPath,
         [
+          "--import",
+          NETWORK_GUARD,
           "--experimental-strip-types",
           "evals/genesis-cli.ts",
           "--provider",
