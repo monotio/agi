@@ -8,7 +8,13 @@
  */
 import { test, expect } from "./test.ts";
 import type { Page } from "@playwright/test";
-import { isolateStorage, observe, textHook, waitForCycles } from "./engineProbe.ts";
+import {
+  isolateStorage,
+  observe,
+  openGameOptions,
+  textHook,
+  waitForCycles,
+} from "./engineProbe.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildZip } from "../src/archive/zip.ts";
@@ -21,7 +27,7 @@ function solidView(width: number, height: number): Uint8Array {
   return new Uint8Array([0, 0, 1, 0, 0, 7, 0, 1, 3, 0, width, height, 0, ...rows]);
 }
 
-function clickGame(repeatPlayerControl = false, acceptInput = false): Buffer {
+function clickGame(repeatPlayerControl = false, acceptInput = false, pacing = 0): Buffer {
   const game = createContainer();
   game.putResource(
     "logic",
@@ -29,6 +35,7 @@ function clickGame(repeatPlayerControl = false, acceptInput = false): Buffer {
     assembleLogic(
       `if (!isset(f200)) {
          set(f200);
+         ${pacing > 0 ? `assignn(v10, ${pacing});` : ""}
          configure.screen(1, 22, 0);
          load.pic(v250); draw.pic(v250); show.pic();
          animate.obj(o0); load.view(0); set.view(o0, 0); position(o0, 20, 100);
@@ -54,11 +61,12 @@ async function importClickGame(
   name: string,
   repeatPlayerControl = false,
   acceptInput = false,
+  pacing = 0,
 ): Promise<void> {
   await page.getByTestId("game-zip-input").setInputFiles({
     name: `${name}.zip`,
     mimeType: "application/zip",
-    buffer: clickGame(repeatPlayerControl, acceptInput),
+    buffer: clickGame(repeatPlayerControl, acceptInput, pacing),
   });
 }
 
@@ -69,8 +77,9 @@ async function bootClickGame(
   profile: string,
   repeatPlayerControl = false,
   acceptInput = false,
+  pacing = 0,
 ): Promise<void> {
-  await importClickGame(page, name, repeatPlayerControl, acceptInput);
+  await importClickGame(page, name, repeatPlayerControl, acceptInput, pacing);
   const picker = page.getByTestId("profile-picker-dialog");
   await expect(picker).toBeVisible();
   await page.getByTestId("profile-picker-select").selectOption(profile);
@@ -85,6 +94,26 @@ async function bootClickGame(
   await waitForCycles(page, 2);
 }
 
+/** A touch tap at frame pixel (x, y) — offset by half a pixel so the floor lands on it exactly. */
+async function tapFramePixel(page: Page, x: number, y: number): Promise<void> {
+  const box = await page.locator(".screen").boundingBox();
+  if (!box) throw new Error("no visible game surface");
+  await page.touchscreen.tap(
+    box.x + ((x + 0.5) * box.width) / 320,
+    box.y + ((y + 0.5) * box.height) / 200,
+  );
+}
+
+async function openClickWalkToggle(page: Page) {
+  await openGameOptions(page, "settings-menu");
+  const advanced = page.getByTestId("settings-advanced");
+  await expect(advanced).toBeVisible();
+  if ((await advanced.getAttribute("aria-expanded")) !== "true") await advanced.click();
+  const toggle = page.getByTestId("toggle-click-walk");
+  await toggle.scrollIntoViewIfNeeded();
+  await expect(toggle).toBeVisible();
+  return toggle;
+}
 /** A mouse click at frame pixel (x, y) — offset by half a pixel so the floor lands on it exactly. */
 async function clickFramePixel(page: Page, x: number, y: number): Promise<void> {
   // The screen stays mounted while GPU initialization replaces the visible canvas.
@@ -125,7 +154,7 @@ test("with Click to walk off, the same click leaves ego still on a PC profile", 
   expect((await textHook(page)).egoX).toBe(20);
 });
 
-test("with Click to walk on, a mouse click walks ego to the spot on a PC profile and stops", async ({
+test("with Click to walk on, a mouse click walks ego to the spot on a PC profile, stops, and ignores status and prompt rows", async ({
   page,
 }) => {
   await isolateStorage(page);
@@ -136,6 +165,14 @@ test("with Click to walk on, a mouse click walks ego to the spot on a PC profile
   await page.goto("/");
   await bootClickGame(page, "click-walk-pc-on", "2.936", false, true);
 
+  // Status bar (y = 2) and prompt/input rows (y = 180) lie outside the 168-row play area.
+  await clickFramePixel(page, 161, 2);
+  await clickFramePixel(page, 161, 180);
+  await observe(page);
+  await waitForCycles(page, 3);
+  const unchanged = await textHook(page);
+  expect([unchanged.egoX, unchanged.egoY]).toEqual([20, 100]);
+
   await clickFramePixel(page, 161, 108);
   await expect.poll(async () => (await textHook(page)).egoX, { timeout: 20_000 }).toBe(78);
   expect((await textHook(page)).egoY).toBe(100);
@@ -144,10 +181,71 @@ test("with Click to walk on, a mouse click walks ego to the spot on a PC profile
   expect([settled.egoX, settled.egoY]).toEqual([78, 100]);
 });
 
+test("pressing an arrow key mid-walk cancels a PC click walk", async ({ page }) => {
+  await isolateStorage(page);
+  await page.addInitScript(() => {
+    localStorage.setItem("monotio_agi.crtAmount", "0");
+    localStorage.setItem("monotio_agi.clickWalk", "on");
+  });
+  await page.goto("/");
+  await bootClickGame(page, "click-walk-pc-cancel", "2.936", false, true, 2);
+
+  // Target x = 148, y = 100 (128 steps at 100 ms/step).
+  await clickFramePixel(page, 301, 108);
+  await expect.poll(async () => (await textHook(page)).egoX).toBeGreaterThan(22);
+
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(async () => (await textHook(page)).egoY).toBeLessThan(100);
+
+  // Second ArrowUp toggles north off so ego stands still well short of x = 148.
+  await page.keyboard.press("ArrowUp");
+  await waitForCycles(page, 2);
+  const stopped = await textHook(page);
+  expect(stopped.egoX).toBeLessThan(148);
+  await waitForCycles(page, 3);
+  const after = await textHook(page);
+  expect([after.egoX, after.egoY]).toEqual([stopped.egoX, stopped.egoY]);
+});
+
+test("Settings → Advanced… → Click to walk persists across reload and toggles PC click walking live", async ({
+  page,
+}) => {
+  await isolateStorage(page);
+  await page.addInitScript(() => localStorage.setItem("monotio_agi.crtAmount", "0"));
+  await page.goto("/");
+
+  const initialToggle = await openClickWalkToggle(page);
+  await expect(initialToggle).toHaveAttribute("aria-checked", "false");
+  await initialToggle.click();
+  await expect(initialToggle).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+
+  await page.reload();
+  const reloadedToggle = await openClickWalkToggle(page);
+  await expect(reloadedToggle).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+
+  await bootClickGame(page, "click-walk-toggle", "2.936", false, true);
+  await clickFramePixel(page, 161, 108);
+  await expect.poll(async () => (await textHook(page)).egoX, { timeout: 20_000 }).toBe(78);
+
+  const liveToggle = await openClickWalkToggle(page);
+  await expect(liveToggle).toHaveAttribute("aria-checked", "true");
+  await liveToggle.click();
+  await expect(liveToggle).toHaveAttribute("aria-checked", "false");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-menu-menu")).toBeHidden();
+
+  await clickFramePixel(page, 45, 108);
+  await observe(page);
+  await waitForCycles(page, 3);
+  expect((await textHook(page)).egoX).toBe(78);
+});
+
 test.describe("by touch", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
-  test("with Click to walk on, a tap walks ego to the spot on a PC profile and stops @phone", async ({
+  test("with Click to walk on, a tap walks ego to the spot on a PC profile, stops, and ignores status and prompt rows @phone", async ({
     page,
   }) => {
     await isolateStorage(page);
@@ -159,12 +257,14 @@ test.describe("by touch", () => {
     await page.goto("/");
     await bootClickGame(page, "tap-walk-pc-on", "2.936", false, true);
 
-    const box = await page.locator(".screen").boundingBox();
-    if (!box) throw new Error("no visible game surface");
-    await page.touchscreen.tap(
-      box.x + ((161 + 0.5) * box.width) / 320,
-      box.y + ((108 + 0.5) * box.height) / 200,
-    );
+    await tapFramePixel(page, 161, 2);
+    await tapFramePixel(page, 161, 180);
+    await observe(page);
+    await waitForCycles(page, 3);
+    const unchanged = await textHook(page);
+    expect([unchanged.egoX, unchanged.egoY]).toEqual([20, 100]);
+
+    await tapFramePixel(page, 161, 108);
     await expect.poll(async () => (await textHook(page)).egoX, { timeout: 20_000 }).toBe(78);
     await waitForCycles(page, 4);
     const settled = await textHook(page);

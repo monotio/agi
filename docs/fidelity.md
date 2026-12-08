@@ -625,10 +625,13 @@ bar instead.
 The engine takes left-button presses from the host as screen pixels and applies
 them in the input phase, after queued keys, according to the profile.
 
-On a PC profile the engine walks a click the host passes as the Amiga does
-(no nudge, no `mouse.posn` latch, a print window blocks it), and a direction
-key cancels it on every PC build. This is not original behavior: the app
-passes PC clicks only while **Settings → Advanced… → Click to walk** is on.
+On a PC profile the engine walks a click inside the 168-row play area
+(`8 * displayBaseRow` to `8 * displayBaseRow + 167`) when ego is active and
+updating under player control, following the Amiga target rule (no nudge, no
+`mouse.posn` latch, a print window blocks it; clicks on the status or prompt
+rows are ignored), and a direction key cancels it on every PC build. This is
+not original behavior: the app passes PC clicks only while **Settings →
+Advanced… → Click to walk** is on.
 
 **Evidence:** [Original click-to-walk](#original-click-to-walk).
 

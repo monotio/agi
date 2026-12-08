@@ -11,9 +11,9 @@ let setting: ReturnType<typeof createSwitchSetting> | undefined;
  */
 export function useClickWalk() {
   setting ??= createSwitchSetting(
-    localStorage,
+    undefined,
     CLICK_WALK_KEY,
-    import.meta.env.MODE !== "test",
+    import.meta.env?.MODE !== "test",
     globalThis,
   );
   return setting;

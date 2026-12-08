@@ -236,6 +236,54 @@ test("program control ignores a PC click", () => {
   assert.equal(ego.motionMode, 0);
 });
 
+test("a PC click on the status row or prompt rows is ignored instead of wrapping or marching to an edge", () => {
+  // With configure.screen(1, 22, 0), the 168-row play area occupies y = 8..175.
+  const { engine, host, ego } = boot("2.936");
+  for (const y of [0, 2, 7, 176, 180, 199]) {
+    host.clicks.push([161, y]);
+    engine.tick();
+    assert.equal(ego.motionMode, 0, `y=${y} outside play area must not start click-move`);
+    run(engine, 5);
+    assert.deepEqual([ego.x, ego.y], [20, 100], `y=${y} leaves ego stationary`);
+  }
+
+  // Exact play-area top and bottom pixels (y = 8 -> 0, y = 175 -> 167) are accepted.
+  host.clicks.push([161, 8]);
+  engine.tick();
+  assert.equal(ego.motionMode, 4);
+  assert.equal(ego.paramBank[1], 0);
+
+  host.clicks.push([161, 175]);
+  engine.tick();
+  assert.equal(ego.motionMode, 4);
+  assert.equal(ego.paramBank[1], 167);
+
+  // Shifted displayBaseRow = 0 puts the play area at y = 0..167 and status/input below at y >= 168.
+  const topBase = boot("2.936", "configure.screen(0, 22, 23);");
+  topBase.engine.tick();
+  topBase.host.clicks.push([161, 168]);
+  topBase.engine.tick();
+  assert.equal(topBase.ego.motionMode, 0, "y=168 is below displayBaseRow=0 play area");
+  topBase.host.clicks.push([161, 2]);
+  topBase.engine.tick();
+  assert.equal(topBase.ego.motionMode, 4, "y=2 is inside displayBaseRow=0 play area");
+  assert.equal(topBase.ego.paramBank[1], 2);
+});
+
+test("a PC click with an inactive, unanimated or stopped ego does not arm click-move", () => {
+  for (const [label, script] of [
+    ["erased", "erase(o0);"],
+    ["stopped", "stop.update(o0);"],
+    ["unanimated", "unanimate.all();"],
+  ] as const) {
+    const { engine, host, ego } = boot("2.936", script);
+    engine.tick();
+    host.clicks.push([161, 108]);
+    engine.tick();
+    assert.equal(ego.motionMode, 0, `${label} ego ignores PC click-to-walk`);
+  }
+});
+
 test("a native save keeps the whole click-move target words", () => {
   const { engine, host, ego } = boot("amiga-2.316");
   host.clicks.push([161, 0]);

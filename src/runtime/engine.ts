@@ -3657,6 +3657,23 @@ export class Engine {
   }
 
   /**
+   * Whether a host click at screen pixel (x, y) can walk ego on a PC profile
+   * (`clickMove === "none"`): inside the 168-row play area starting at
+   * `8 * displayBaseRow`, with no modal, text screen or persistent f15
+   * window, player movement control on, and ego active and updating.
+   */
+  pcClickWalkAllowedAt(x: number, y: number): boolean {
+    if (this.profile.clickMove !== "none") return false;
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || x >= 320 || y >= 200) return false;
+    const playTop = this.displayBaseRow * 8;
+    if (y < playTop || y >= playTop + 168) return false;
+    if (this.textMode || this.modalKind !== null || this.persistentWindow !== null) return false;
+    if (this.directionCoupling === 0) return false;
+    const ego = this.objects[0]!;
+    return ego.active && ego.update && !ego.earlierPartition;
+  }
+
+  /**
    * Amiga IDCMP MENUUP (0xe9) right-button double-click (docs/fidelity.md
    * "Original click-to-walk"): posts type-1 word 0x0401 unless a text window
    * is open; text mode does not gate it. Engine modals count as open windows.
@@ -6421,8 +6438,9 @@ export class Engine {
    * step size and aims ego's left edge half its width left of the click,
    * on the play area's rows. Targets are words: nothing clamps them.
    * The PC interpreters had no pointer; a click the host passes on a PC
-   * profile walks as the Amiga's does (README, "Click to walk"; the app
-   * sends one only when that setting is on).
+   * profile inside the 168-row play area with an active, updating ego walks
+   * as the Amiga's does (README, "Click to walk"; the app sends one only when
+   * that setting is on).
    */
   private pointerClick(x: number, y: number): void {
     const key = this.pointerKeyAt(x, y);
@@ -6431,6 +6449,7 @@ export class Engine {
       return;
     }
     if (this.textMode) return;
+    if (this.profile.clickMove === "none" && !this.pcClickWalkAllowedAt(x, y)) return;
     const rule = this.profile.clickMove === "none" ? "amiga" : this.profile.clickMove;
     if (rule === "iigs" && y < 8) return;
     if (rule === "amiga-2.31x") {

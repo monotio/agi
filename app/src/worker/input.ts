@@ -239,6 +239,7 @@ export function createInput(ctx: WorkerContext) {
     if (engine.modalKind !== null || engine.textModeActive) {
       if (engine.pointerKeyAt(x, y) === null) return;
     }
+    if (engine.profile.clickMove === "none" && !engine.pcClickWalkAllowedAt(x, y)) return;
     ctx.fns.historyRecord({ kind: "click", x, y });
     ctx.run.input.clickQueue.push([x, y]);
   }

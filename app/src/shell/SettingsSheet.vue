@@ -393,14 +393,6 @@ defineExpose({ toggle, close, open });
             >
             <span v-if="soundFamily(state.profile) === 'pc'" class="setting-value">Change</span>
           </button>
-          <UiSwitch
-            class="settings-row"
-            data-testid="toggle-click-walk"
-            :model-value="clickWalk"
-            @update:model-value="setClickWalk"
-          >
-            Click to walk<small>In a PC game, a click or tap on the picture walks there</small>
-          </UiSwitch>
           <div
             v-if="state.phase === 'running' && soundFamily(state.profile) === 'amiga'"
             class="settings-row"
@@ -439,6 +431,14 @@ defineExpose({ toggle, close, open });
             @update:model-value="setArrowDiagonals"
           >
             Arrow diagonals<small>Two arrows pressed together walk the diagonal</small>
+          </UiSwitch>
+          <UiSwitch
+            class="settings-row"
+            data-testid="toggle-click-walk"
+            :model-value="clickWalk"
+            @update:model-value="setClickWalk"
+          >
+            Click to walk<small>In a PC game, a click or tap on the picture walks there</small>
           </UiSwitch>
           <UiSwitch
             v-if="state.phase === 'running'"
