@@ -1,6 +1,6 @@
 ## What
 
-<!-- One paragraph. Link the issue if there is one. -->
+<!-- One paragraph. Link the issue if there is one. Target `main` (or an open `release/1.x` branch if applicable) and keep "Allow edits by maintainers" checked so maintainers can merge forward while preserving your authorship. -->
 
 ## Verification (use the items relevant to this change)
 

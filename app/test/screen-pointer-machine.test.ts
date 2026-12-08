@@ -534,3 +534,43 @@ test("Create right-button ownership survives mode switches and keyboard contextm
   res = screenPointerContextMenu(state, { button: 2, clientX: 160, clientY: 100 }, withdrawnCtx);
   assert.deepEqual(res.effects, [{ type: "amigaRightButton" }]);
 });
+
+test("synthetic touch pointerdown followed directly by click preserves touch tap and clears active candidate", () => {
+  // Synthetic dispatchEvent('pointerdown', { pointerType: 'touch' }) + dispatchEvent('click')
+  // omits pointerup; screenPointerClick must still preserve touch pointerType and retire active.
+  let state = createScreenPointerState();
+  state = screenPointerDown(
+    state,
+    down({ pointerId: 0, pointerType: "touch", button: 0, clientX: 100, clientY: 80 }),
+    ctx(),
+  ).state;
+  const syntheticNoId = screenPointerClick(state, {
+    pointerId: -1,
+    pointerType: "",
+    button: 0,
+    clientX: 100,
+    clientY: 80,
+  });
+  assert.deepEqual(syntheticNoId.effects, [
+    { type: "tap", pointerType: "touch", button: 0, clientX: 100, clientY: 80 },
+  ]);
+  assert.equal(syntheticNoId.state.active, null);
+
+  // Also when click carries the same pointerId without a preceding pointerup.
+  state = screenPointerDown(
+    createScreenPointerState(),
+    down({ pointerId: 0, pointerType: "touch", button: 0, clientX: 100, clientY: 80 }),
+    ctx(),
+  ).state;
+  const syntheticSameId = screenPointerClick(state, {
+    pointerId: 0,
+    pointerType: "",
+    button: 0,
+    clientX: 100,
+    clientY: 80,
+  });
+  assert.deepEqual(syntheticSameId.effects, [
+    { type: "tap", pointerType: "touch", button: 0, clientX: 100, clientY: 80 },
+  ]);
+  assert.equal(syntheticSameId.state.active, null);
+});

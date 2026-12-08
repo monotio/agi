@@ -588,6 +588,25 @@ export function screenPointerClick(
       };
     }
 
+    if (
+      state.active?.kind === "pointer" &&
+      state.active.pointerId === ev.pointerId &&
+      state.active.button === ev.button
+    ) {
+      return {
+        state: { ...state, active: null },
+        effects: [
+          {
+            type: "tap",
+            pointerType: state.active.pointerType,
+            button: ev.button,
+            clientX: ev.clientX,
+            clientY: ev.clientY,
+          },
+        ],
+      };
+    }
+
     // Do not consume another pointer's pending completion or suppression.
     const pointerType = ev.pointerType && ev.pointerType.length > 0 ? ev.pointerType : "mouse";
     return {
@@ -619,9 +638,20 @@ export function screenPointerClick(
     };
   }
 
-  const nextState: ScreenPointerState = completed !== null ? { ...state, completed: null } : state;
+  const matchedActive =
+    completed === null && state.active?.kind === "pointer" && state.active.button === ev.button;
+  const nextState: ScreenPointerState =
+    completed !== null
+      ? { ...state, completed: null }
+      : matchedActive
+        ? { ...state, active: null }
+        : state;
   const pointerType =
-    completed?.kind === "tap" && completed.button === ev.button ? completed.pointerType : "mouse";
+    completed?.kind === "tap" && completed.button === ev.button
+      ? completed.pointerType
+      : matchedActive
+        ? state.active!.pointerType
+        : "mouse";
 
   return {
     state: nextState,
