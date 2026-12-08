@@ -39,6 +39,8 @@
     "test": "node --test --experimental-strip-types 'test/*.test.ts'",
     "lane:new": "scripts/agent-lanes/new-lane.sh",
     "lane:run": "scripts/agent-lanes/run-lane.sh",
+    "lane:reply": "scripts/agent-lanes/reply-lane.sh",
+    "lane:stop": "node scripts/agent-lanes/stop.mjs",
     "lane:status": "node scripts/agent-lanes/status.mjs",
     "test:app": "node --test --experimental-strip-types 'app/test/*.test.ts'",
     "test:e2e": "npm --prefix app run e2e",
