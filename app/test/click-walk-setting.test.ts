@@ -15,6 +15,7 @@ import { createSwitchSetting, readSwitch } from "../src/settings/switchSetting.t
 
 const playing: ClickWalkMoment = {
   clickMove: "none",
+  pcClickWalkReady: true,
   modalOpen: false,
   inputEnabled: true,
   waitingForKey: false,
@@ -27,8 +28,9 @@ test("during play a PC click walks with Click to walk on and is left alone with 
   assert.equal(pcClickWalks(playing, false), false);
 });
 
-test("windows, title screens, prompts, text screens and Amiga/IIgs games never take this path", () => {
+test("windows, title screens, erased-ego accept.input screens, prompts, text screens and Amiga/IIgs games never take this path", () => {
   for (const moment of [
+    { ...playing, pcClickWalkReady: false },
     { ...playing, modalOpen: true },
     { ...playing, inputEnabled: false },
     { ...playing, waitingForKey: true },

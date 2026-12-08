@@ -270,6 +270,96 @@ test.describe("by touch", () => {
     const settled = await textHook(page);
     expect([settled.egoX, settled.egoY]).toEqual([78, 100]);
   });
+
+  test("a title screen with accept.input and erased ego advances on tap instead of dropping a walk @phone", async ({
+    page,
+  }) => {
+    const titleGame = createContainer();
+    titleGame.putResource(
+      "logic",
+      0,
+      assembleLogic(
+        `if (!isset(f200)) {
+           set(f200);
+           configure.screen(1, 22, 0);
+           load.pic(v250); draw.pic(v250); show.pic();
+           animate.obj(o0); load.view(0); set.view(o0, 0); position(o0, 20, 100);
+           assignn(v251, 1); step.size(o0, v251); step.time(o0, v251);
+           erase(o0);
+           accept.input();
+           display(10, 10, "Press Enter");
+         }
+         if (!isset(f201) && have.key()) {
+           set(f201);
+           clear.lines(10, 10, 0);
+           draw(o0);
+         }
+         return;`,
+        { dictionary: new Map() },
+      ).payload,
+    );
+    titleGame.putResource("picture", 0, Uint8Array.of(0xff));
+    titleGame.putResource("view", 0, solidView(4, 10));
+    titleGame.putFile("WORDS.TOK", new Uint8Array(52));
+    const zipBuffer = Buffer.from(
+      buildZip([...titleGame.files].map(([name, data]) => ({ name, data }))),
+    );
+
+    await isolateStorage(page);
+    await page.addInitScript(() => {
+      localStorage.setItem("monotio_agi.crtAmount", "0");
+      localStorage.setItem("monotio_agi.touchControls", "on");
+      localStorage.setItem("monotio_agi.clickWalk", "on");
+    });
+    await page.goto("/");
+    await page.getByTestId("game-zip-input").setInputFiles({
+      name: "title-tap-pc.zip",
+      mimeType: "application/zip",
+      buffer: zipBuffer,
+    });
+    const picker = page.getByTestId("profile-picker-dialog");
+    await expect(picker).toBeVisible();
+    await page.getByTestId("profile-picker-select").selectOption("2.936");
+    await page.getByTestId("profile-picker-confirm").click();
+    await expect(picker).toBeHidden();
+    await page
+      .locator("[data-testid^='saved-game-card-']", { hasText: "title-tap-pc" })
+      .getByTestId("btn-resume-cached")
+      .click();
+    await expect.poll(async () => (await textHook(page)).rows.join("\n")).toContain("Press Enter");
+
+    // Ego is erased even though accept.input() is active: tap sends Enter and starts play.
+    await tapFramePixel(page, 161, 108);
+    await expect
+      .poll(async () => (await textHook(page)).rows.join("\n"))
+      .not.toContain("Press Enter");
+    await expect.poll(async () => (await textHook(page)).egoX).toBe(20);
+    await waitForCycles(page, 2);
+
+    // Once ego is drawn in play, tapping walks ego to (78, 100).
+    await tapFramePixel(page, 161, 108);
+    await expect.poll(async () => (await textHook(page)).egoX, { timeout: 20_000 }).toBe(78);
+  });
+
+  test("a finger tap still walks ego on PC when On-screen controls are hidden @phone", async ({
+    page,
+  }) => {
+    await isolateStorage(page);
+    await page.addInitScript(() => {
+      localStorage.setItem("monotio_agi.crtAmount", "0");
+      localStorage.setItem("monotio_agi.touchControls", "off");
+      localStorage.setItem("monotio_agi.clickWalk", "on");
+    });
+    await page.goto("/");
+    await bootClickGame(page, "tap-walk-controls-hidden", "2.936", false, true);
+    await expect(page.getByTestId("touch-controls")).toBeHidden();
+
+    await tapFramePixel(page, 161, 108);
+    await expect.poll(async () => (await textHook(page)).egoX, { timeout: 20_000 }).toBe(78);
+    await waitForCycles(page, 4);
+    const settled = await textHook(page);
+    expect([settled.egoX, settled.egoY]).toEqual([78, 100]);
+  });
 });
 
 for (const target of [

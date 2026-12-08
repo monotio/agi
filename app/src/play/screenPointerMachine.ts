@@ -607,6 +607,44 @@ export function screenPointerClick(
       };
     }
 
+    // WebKit synthesizes click after touchend as a default mouse PointerEvent
+    // (pointerId 1, pointerType "mouse") even though touch pointerdown/pointerup
+    // ran under pointerId 0 without any mouse pointerdown. Match that pending
+    // non-mouse completion while leaving secondary touch/pen pointers isolated.
+    if (
+      state.active === null &&
+      state.completed !== null &&
+      state.completed.button === ev.button &&
+      state.completed.pointerType !== "mouse" &&
+      (!ev.pointerType || ev.pointerType === "mouse")
+    ) {
+      const completed = state.completed;
+      if (completed.kind === "suppress-click") {
+        return {
+          effects: [],
+          state: {
+            ...state,
+            completed: null,
+            suppressedClicks: state.suppressedClicks.filter(
+              (entry) => entry.pointerId !== completed.pointerId,
+            ),
+          },
+        };
+      }
+      return {
+        state: { ...state, completed: null },
+        effects: [
+          {
+            type: "tap",
+            pointerType: completed.pointerType,
+            button: ev.button,
+            clientX: ev.clientX,
+            clientY: ev.clientY,
+          },
+        ],
+      };
+    }
+
     // Do not consume another pointer's pending completion or suppression.
     const pointerType = ev.pointerType && ev.pointerType.length > 0 ? ev.pointerType : "mouse";
     return {

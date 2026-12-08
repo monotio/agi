@@ -256,6 +256,7 @@ interface PresentationState {
   /** The Amiga strip of the last published frame, serialized; "" for none. */
   lastMenuJson: string;
   lastMenuAvailable: boolean;
+  lastPcClickWalkReady: boolean;
   lastInputEnabled: boolean;
   lastReleaseGate: number;
   lastModal: string | null;

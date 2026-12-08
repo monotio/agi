@@ -19,7 +19,11 @@ import { gameContainer, replayHistorySegment } from "./worker-ctx.ts";
 import { createWorkerContext, type WorkerContext } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
-import type { WorkerControl, WorkerInbound } from "../src/worker/workerProtocol.ts";
+import type {
+  WorkerControl,
+  WorkerInbound,
+  WorkerPresentation,
+} from "../src/worker/workerProtocol.ts";
 
 /** 1 loop, 1 cel: a solid width x height block of color 5. */
 function solidView(width: number, height: number): Uint8Array {
@@ -35,6 +39,7 @@ const EGO_SETUP = `
     load.pic(v250); overlay.pic(v250); show.pic();
     animate.obj(o0); load.view(0); set.view(o0, 0); position(o0, 20, 100);
     assignn(v251, 1); step.size(o0, v251); step.time(o0, v251); draw(o0);
+    accept.input();
   }
   return;
 `;
@@ -45,10 +50,13 @@ function clickSession(profile: ProfileId, logic = EGO_SETUP) {
     c.putResource("view", 0, solidView(4, 10));
   });
   const control: WorkerControl[] = [];
+  const frames: Extract<WorkerPresentation, { type: "frame" }>[] = [];
   let now = 0;
   const ctx: WorkerContext = createWorkerContext({
     control: (message) => control.push(message),
-    presentation: () => {},
+    presentation: (message) => {
+      if (message.type === "frame") frames.push(message);
+    },
     now: () => now,
   });
   ctx.host = createEngineHost(ctx);
@@ -67,7 +75,7 @@ function clickSession(profile: ProfileId, logic = EGO_SETUP) {
   const passes = (n = 1): void => tick(n * framesPerPass);
   const clickCauses = () =>
     ctx.history.open.events.filter((e) => e.cause.kind === "click").map((e) => e.cause);
-  return { ctx, control, send, tick, passes, clickCauses };
+  return { ctx, control, frames, send, tick, passes, clickCauses };
 }
 
 test("a click message records the cause and the engine walks ego to it", () => {
@@ -154,8 +162,9 @@ test("a PC click on the status bar or prompt rows is dropped, not queued or reco
   assert.deepEqual([ego.x, ego.y], [20, 100]);
 });
 
-test("a PC click blocked by program.control, a persistent f15 window or an inactive ego is dropped", () => {
+test("a PC click blocked by prevent.input, program.control, a persistent f15 window or an inactive ego is dropped", () => {
   for (const [label, extra] of [
+    ["prevent.input", "prevent.input();"],
     ["program.control", "program.control();"],
     ["persistent f15 window", 'set(f15); print.at("Banner", 2, 2, 20);'],
     ["erased ego", "erase(o0);"],
@@ -169,6 +178,7 @@ test("a PC click blocked by program.control, a persistent f15 window or an inact
          load.pic(v250); overlay.pic(v250); show.pic();
          animate.obj(o0); load.view(0); set.view(o0, 0); position(o0, 20, 100);
          assignn(v251, 1); step.size(o0, v251); step.time(o0, v251); draw(o0);
+         accept.input();
          ${extra}
        }
        return;`,
@@ -177,7 +187,52 @@ test("a PC click blocked by program.control, a persistent f15 window or an inact
     send({ type: "click", x: 161, y: 108 });
     assert.deepEqual(ctx.run.input.clickQueue, [], `${label}: not queued`);
     assert.deepEqual(clickCauses(), [], `${label}: not recorded`);
+    tick(5);
+    assert.equal(ctx.run.engine!.screenObjects[0]!.x, 20, `${label}: ego stays at 20`);
   }
+});
+
+test("a stale PC click arriving after prevent.input is dropped and frames publish pcClickWalkReady", () => {
+  const { ctx, frames, send, tick, clickCauses } = clickSession(
+    "2.936",
+    `if (!isset(f200)) {
+       set(f200);
+       configure.screen(1, 22, 0);
+       load.pic(v250); overlay.pic(v250); show.pic();
+       animate.obj(o0); load.view(0); set.view(o0, 0); position(o0, 20, 100);
+       assignn(v251, 1); step.size(o0, v251); step.time(o0, v251);
+       accept.input();
+     }
+     if (isset(f210)) { reset(f210); draw(o0); }
+     if (isset(f211)) { reset(f211); prevent.input(); }
+     return;`,
+  );
+  tick(2);
+  assert.equal(
+    frames.at(-1)?.pcClickWalkReady,
+    false,
+    "undrawn ego on accept.input title screen reports pcClickWalkReady: false",
+  );
+
+  ctx.run.engine!.flags[210] = 1;
+  tick(1);
+  assert.equal(
+    frames.at(-1)?.pcClickWalkReady,
+    true,
+    "drawn ego under accept.input + player.control reports pcClickWalkReady: true",
+  );
+
+  // Script calls prevent.input() while ego remains drawn and under player.control().
+  ctx.run.engine!.flags[211] = 1;
+  tick(1);
+  assert.equal(frames.at(-1)?.pcClickWalkReady, false, "prevent.input withdraws pcClickWalkReady");
+
+  // Stale click from the preceding UI frame arrives now and must be dropped.
+  send({ type: "click", x: 161, y: 108 });
+  assert.deepEqual(ctx.run.input.clickQueue, []);
+  assert.deepEqual(clickCauses(), []);
+  tick(10);
+  assert.equal(ctx.run.engine!.screenObjects[0]!.x, 20);
 });
 
 test("a valid PC play-area click records and replays identically through the history drive", () => {

@@ -242,6 +242,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     state.inputReady = false;
     state.holdToMove = false;
     state.menuAvailable = false;
+    state.pcClickWalkReady = false;
     state.waitingForKey = false;
     state.gameEdit = null;
     state.rows = [];

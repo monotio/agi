@@ -574,3 +574,67 @@ test("synthetic touch pointerdown followed directly by click preserves touch tap
   ]);
   assert.equal(syntheticSameId.state.active, null);
 });
+
+test("WebKit synthetic mouse-typed click (pointerId 1, pointerType mouse) after touch pointerId 0 preserves touch tap and long-press suppression", () => {
+  const c = ctx({ presentation: "amiga", amigaMenuReady: true });
+
+  // 1. WebKit touch tap: pointerdown(0, touch) -> pointerup(0) -> lostpointercapture(0) -> click(1, mouse)
+  let state = createScreenPointerState();
+  state = screenPointerDown(
+    state,
+    down({ pointerId: 0, pointerType: "touch", button: 0, isPrimary: true }),
+    c,
+  ).state;
+  state = screenPointerUp(state, { pointerId: 0, button: 0, clientX: 160, clientY: 100 }).state;
+  state = screenPointerLostCapture(state, 0).state;
+  let click = screenPointerClick(state, {
+    pointerId: 1,
+    pointerType: "mouse",
+    button: 0,
+    clientX: 160,
+    clientY: 100,
+  });
+  assert.deepEqual(click.effects, [
+    { type: "tap", pointerType: "touch", button: 0, clientX: 160, clientY: 100 },
+  ]);
+  assert.equal(click.state.completed, null);
+
+  // A subsequent standalone mouse click (without touch completion) still reports mouse.
+  click = screenPointerClick(click.state, {
+    pointerId: 1,
+    pointerType: "mouse",
+    button: 0,
+    clientX: 160,
+    clientY: 100,
+  });
+  assert.deepEqual(click.effects, [
+    { type: "tap", pointerType: "mouse", button: 0, clientX: 160, clientY: 100 },
+  ]);
+
+  // 2. WebKit touch long-press on Amiga title bar suppresses the trailing click(1, mouse)
+  let lpState = createScreenPointerState();
+  lpState = screenPointerDown(
+    lpState,
+    down({
+      pointerId: 0,
+      pointerType: "touch",
+      button: 0,
+      isPrimary: true,
+      titleBarPoint: { x: 100, y: 4 },
+    }),
+    c,
+  ).state;
+  lpState = screenPointerLongPressTimeout(lpState, 1, true).state;
+  lpState = screenPointerUp(lpState, { pointerId: 0, button: 0, clientX: 100, clientY: 4 }).state;
+  lpState = screenPointerLostCapture(lpState, 0).state;
+  const suppressed = screenPointerClick(lpState, {
+    pointerId: 1,
+    pointerType: "mouse",
+    button: 0,
+    clientX: 100,
+    clientY: 4,
+  });
+  assert.deepEqual(suppressed.effects, []);
+  assert.equal(suppressed.state.completed, null);
+  assert.deepEqual(suppressed.state.suppressedClicks, []);
+});

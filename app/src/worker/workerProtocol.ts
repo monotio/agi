@@ -956,6 +956,8 @@ export type WorkerPresentation =
       menu?: NativeMenuChrome;
       /** The Amiga strip can open now (gate and inhibitor clear): the host offers its Menu access. */
       menuAvailable?: boolean;
+      /** A play-area click or tap on a PC profile can walk ego right now. */
+      pcClickWalkReady?: boolean;
       modal: string | null;
       textMode: boolean;
       inputEnabled: boolean;

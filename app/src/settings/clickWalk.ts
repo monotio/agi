@@ -22,6 +22,7 @@ export function useClickWalk() {
 /** The free-play state in which a click on the picture of a PC game walks. */
 export interface ClickWalkMoment {
   clickMove: string;
+  pcClickWalkReady: boolean;
   modalOpen: boolean;
   inputEnabled: boolean;
   waitingForKey: boolean;
@@ -38,6 +39,7 @@ export function pcClickWalks(moment: ClickWalkMoment, enabled: boolean): boolean
   return (
     enabled &&
     moment.clickMove === "none" &&
+    moment.pcClickWalkReady &&
     !moment.modalOpen &&
     moment.inputEnabled &&
     !moment.waitingForKey &&

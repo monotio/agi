@@ -724,22 +724,21 @@ function handleScreenTap(tap: {
   // focusing the window could skip a screen, acknowledge a modal, or submit a
   // half-typed command. The pointer type decides, not the touch-controls
   // mode: `any-pointer: coarse` also matches hybrid laptops with a mouse.
-  if (props.touchControls && tap.pointerType !== "mouse") {
+  if (tap.pointerType !== "mouse") {
     if (state.modal !== null) {
       // The tap's screen pixel lets the worker select an Amiga confirmation
       // gadget (Restart / Cancel, Quit / Continue) under it, or a save
       // dialog's OK / Cancel gadget or slot line.
       if (amigaDialogOpen.value) sendScreenClick(tap.clientX, tap.clientY);
-      else if (state.modal !== "save" && state.modal !== "restore")
+      else if (props.touchControls && state.modal !== "save" && state.modal !== "restore")
         dismissModal(screenFramePoint(tap.clientX, tap.clientY) ?? undefined);
+      else if (!props.touchControls) sendScreenClick(tap.clientX, tap.clientY);
       return;
     }
     if (
       screenClickMove.value !== "none" &&
-      state.inputEnabled &&
-      !state.waitingForKey &&
-      !state.textMode &&
-      !hasKeyPrompt.value
+      (!props.touchControls ||
+        (state.inputEnabled && !state.waitingForKey && !state.textMode && !hasKeyPrompt.value))
     ) {
       sendScreenClick(tap.clientX, tap.clientY);
       return;
@@ -748,18 +747,18 @@ function handleScreenTap(tap: {
       sendScreenWalkClick(tap.clientX, tap.clientY);
       return;
     }
-    // A tap is Enter, which wakes have.key() on title screens and prompts —
-    // or, on a "press any key" screen whose script maps Enter, the key the
-    // hint names instead.
-    sendKey(hasKeyPrompt.value ? (keyPromptKeys.value[0]?.[0] ?? AGI_KEY.ENTER) : AGI_KEY.ENTER);
+    if (props.touchControls) {
+      // A tap is Enter, which wakes have.key() on title screens and prompts —
+      // or, on a "press any key" screen whose script maps Enter, the key the
+      // hint names instead.
+      sendKey(hasKeyPrompt.value ? (keyPromptKeys.value[0]?.[0] ?? AGI_KEY.ENTER) : AGI_KEY.ENTER);
+    }
     return;
   }
   // A mouse click is also pointer input on Amiga and IIgs profiles, and walks
   // the hero on PC profiles with Click to walk on.
-  if (tap.pointerType === "mouse") {
-    if (screenClickWalks()) sendScreenWalkClick(tap.clientX, tap.clientY);
-    else sendScreenClick(tap.clientX, tap.clientY);
-  }
+  if (screenClickWalks()) sendScreenWalkClick(tap.clientX, tap.clientY);
+  else sendScreenClick(tap.clientX, tap.clientY);
   inputEl.value?.focus({ preventScroll: true });
 }
 
@@ -771,6 +770,7 @@ function screenClickWalks(): boolean {
   return pcClickWalks(
     {
       clickMove: screenClickMove.value,
+      pcClickWalkReady: state.pcClickWalkReady,
       modalOpen: state.modal !== null,
       inputEnabled: state.inputEnabled,
       waitingForKey: state.waitingForKey,
