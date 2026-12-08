@@ -36,7 +36,13 @@ import { readCrtAmount } from "./settings/crtPreference.ts";
 import SetupPanel from "./home/SetupPanel.vue";
 import { followEmptyProjectRoute } from "./home/emptyProjectRoute.ts";
 import StartOverNote from "./play/StartOverNote.vue";
-import { displayAspect, gameAspectStyle, nextViewportLayout } from "./play/viewportLayout.ts";
+import { createFullscreenController } from "./play/fullscreen.ts";
+import {
+  displayAspect,
+  fullscreenViewportLayout,
+  gameAspectStyle,
+  nextViewportLayout,
+} from "./play/viewportLayout.ts";
 import { createShell, provideShell } from "./shell/useShell.ts";
 import { isGameRoute, parseGameHash } from "./shell/shellRoute.ts";
 import { createCreateWorkspace, provideCreateWorkspace } from "./shell/useCreateWorkspace.ts";
@@ -66,9 +72,15 @@ const touchControls = ref(
 const viewport = ref(
   nextViewportLayout(null, window.innerWidth, window.visualViewport?.height ?? window.innerHeight),
 );
-watch(touchControls, (enabled) =>
-  localStorage.setItem("monotio_agi.touchControls", enabled ? "on" : "off"),
-);
+watch(touchControls, (enabled) => {
+  localStorage.setItem("monotio_agi.touchControls", enabled ? "on" : "off");
+  viewport.value = nextViewportLayout(
+    null,
+    window.innerWidth,
+    window.visualViewport?.height ?? window.innerHeight,
+    { virtualKeyboard: enabled },
+  );
+});
 // Display fixtures start crisp; an explicit preference also exercises CRT.
 const crtAmount = ref(readCrtAmount(localStorage, testMode ? 0 : 1));
 
@@ -87,6 +99,7 @@ watch(originalAspect, (on) =>
 const presentation = createPresentation();
 providePresentation(presentation);
 const { gpuBackend, debugOpen } = presentation;
+const appRootEl = useTemplateRef("appRootEl");
 const playArea = useTemplateRef("playArea");
 
 watch(crtAmount, (amount) => localStorage.setItem("monotio_agi.crtAmount", String(amount)));
@@ -203,6 +216,34 @@ const shell = createShell({
 provideShell(shell);
 engine.setProjectMode(shell.mode.value);
 const creating = computed(() => state.phase === "running" && shell.mode.value === "create");
+// Full screen hides `.play-bar` intentionally for immersion (players exit via
+// Esc or the strip button to reach top-bar tools) while keeping dialogs inside
+// `.app-container`. Reconcile post-exit resizes when browser chrome returns.
+const fullscreen = createFullscreenController({
+  doc: document,
+  getTarget: () => appRootEl.value,
+  isAllowed: () => state.phase === "running" && !creating.value,
+  onChange: (active) => {
+    shellBridge.fullscreen.value = active;
+    viewport.value = fullscreenViewportLayout(
+      viewport.value,
+      active,
+      window.innerWidth,
+      window.visualViewport?.height ?? window.innerHeight,
+    );
+  },
+});
+shellBridge.fullscreenSupported = fullscreen.supported;
+shellBridge.toggleFullscreen = () => {
+  void fullscreen.toggle();
+};
+watch(
+  () => state.phase === "running" && !creating.value,
+  () => {
+    void fullscreen.reconcile();
+  },
+  { flush: "sync" },
+);
 const playAreaShown = computed(
   () =>
     !creating.value ||
@@ -451,6 +492,7 @@ function resizeViewport(): void {
     viewport.value,
     window.innerWidth,
     window.visualViewport?.height ?? window.innerHeight,
+    { virtualKeyboard: touchControls.value },
   );
   // Typing on a phone: bring the whole game screen, with the command line it
   // draws, to the top of what the keyboard leaves visible.
@@ -544,6 +586,7 @@ async function mountApplication(): Promise<void> {
   const initialHash = location.hash;
   // An unreadable game route can never resume: drop it before anything waits.
   if (isGameRoute(location.hash) && !parseGameHash(location.hash)) clearPlayHash();
+  fullscreen.mount();
   window.addEventListener("blur", releaseMovement);
   window.visualViewport?.addEventListener("resize", resizeViewport);
   window.addEventListener("resize", resizeViewport);
@@ -658,6 +701,7 @@ async function openRoutedGame(key: string): Promise<void> {
 }
 
 onUnmounted(() => {
+  fullscreen.dispose();
   lib.unmountCatalog();
   cancelWatchHash();
   releaseMovement();
@@ -713,10 +757,12 @@ watch(
 
 <template>
   <div
+    ref="appRootEl"
     class="app-container"
     :class="{
       'at-menu': state.phase === 'idle' || state.phase === 'error',
       'in-game': state.phase === 'running',
+      'is-fullscreen': shellBridge.fullscreen.value && state.phase === 'running' && !creating,
       'touch-layout': touchControls,
       'layout-portrait': viewport.height >= viewport.width,
       'layout-landscape-short': viewport.width > viewport.height && viewport.height <= 600,
@@ -872,6 +918,7 @@ watch(
               class="agent-button"
               :class="{ 'agent-button--away': state.powerUp.open }"
               data-testid="menu-agent"
+              :aria-label="VOCABULARY.agent.label"
               :aria-expanded="state.powerUp.open"
               title="Ask questions or get hints about this game."
               :disabled="

@@ -9,6 +9,7 @@ import {
   liveProjectSession,
   matchConversationProjectOpening,
   matchConversationTransition,
+  mountedProjectSession,
   sessionRunScope,
   stepSessionMode,
   type DisposableProjectSession,
@@ -183,6 +184,7 @@ test("replacing an open session disposes the previous session on resolution, fai
     }),
   );
   assert.equal(activeProjectSession(state), session1);
+  assert.equal(mountedProjectSession(state), null);
   assert.equal(liveProjectSession(state), null);
   assert.equal(sessionRunScope(state), "run-2");
   assert.equal(session1.disposed, 0);
@@ -199,9 +201,12 @@ test("replacing an open session disposes the previous session on resolution, fai
   assert.equal(session1.disposed, 1);
   assert.equal(session2.disposed, 0);
   assert.equal(activeProjectSession(state), session2);
+  assert.equal(mountedProjectSession(state), session2);
   assert.equal(liveProjectSession(state), session2);
-  // liveProjectSession also returns null if an open session reports closed === true.
+  // liveProjectSession returns null if an open session reports closed === true,
+  // while mountedProjectSession still returns it for read-only inspection and disposal.
   (session2 as { closed: boolean }).closed = true;
+  assert.equal(mountedProjectSession(state), session2);
   assert.equal(liveProjectSession(state), null);
   (session2 as { closed: boolean }).closed = false;
 

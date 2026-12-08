@@ -69,7 +69,8 @@ hero on the Amiga and IIgs, as the originals did. PC games get the same: a click
 picture walks the hero to that spot and stops there, and an arrow key stops it sooner. The PC
 interpreters had no pointer, so **Settings → Advanced… → Click to walk** turns this off. Connected
 gamepads follow the game's own joystick controls, and on a phone, **Keys** offers function, modified
-letter and fire-button keys. Amiga and IIgs games use
+letter and fire-button keys. **Full screen** under the game fills the monitor with it, in browsers
+that allow full screen. Amiga and IIgs games use
 their own palettes, fonts and status line. PC text uses this project's own 8 × 8 font, a
 [pixel-for-pixel recreation of the original BIOS typeface](docs/fidelity.md#text-beyond-ascii). A
 game's own AGIFONT file is used when the player's copy has one. Native IIgs menus and the Standard

@@ -4,7 +4,7 @@
  * siblings (or the shell's global key/hash routing) call it through the
  * injected bridge instead of reaching across templates.
  */
-import { inject, provide, type InjectionKey } from "vue";
+import { inject, provide, ref, type InjectionKey, type Ref } from "vue";
 import type { ProjectId } from "../project/gameTypes.ts";
 
 export interface ShellBridge {
@@ -40,6 +40,12 @@ export interface ShellBridge {
    * Open the stored project in Create on its LOGIC editor.
    */
   openLogicProject(projectId: ProjectId): void;
+  /** Whether the browser supports element full screen (registered by App.vue). */
+  fullscreenSupported: boolean;
+  /** Whether the shell root is currently in Play full screen (owned by App.vue). */
+  readonly fullscreen: Ref<boolean>;
+  /** Enter or exit Play full screen on the shell root (registered by App.vue). */
+  toggleFullscreen(): void;
 }
 
 /** Inject it with a null default where the shell may be absent (the Studio harness). */
@@ -59,6 +65,9 @@ export function createShellBridge(): ShellBridge {
     openHelp: () => {},
     openSettings: () => {},
     openLogicProject: () => {},
+    fullscreenSupported: false,
+    fullscreen: ref(false),
+    toggleFullscreen: () => {},
   };
 }
 

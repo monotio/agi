@@ -86,6 +86,7 @@ import {
   liveProjectSession,
   matchConversationProjectOpening,
   matchConversationTransition,
+  mountedProjectSession,
   sessionRunScope,
   stepSessionMode,
   type ProjectMode,
@@ -444,7 +445,7 @@ export function useEngine(
     (window as unknown as { __AGI_STATE__: EngineState }).__AGI_STATE__ = state;
     window.__AGI_FRAME__ = link.getLatestFrame;
     (window as unknown as { __AGI_PROJECT__: unknown }).__AGI_PROJECT__ = {
-      getSession: () => liveProjectSession(sessionMode),
+      getSession: () => mountedProjectSession(sessionMode),
       getWorker: link.getWorker,
       query: link.query,
     };
@@ -982,7 +983,7 @@ export function useEngine(
     const { useAuthoringController } = await import("../authoring/useAuthoringController.ts");
     return useAuthoringController({
       state,
-      getProjectSession: () => liveProjectSession(sessionMode),
+      getProjectSession: () => mountedProjectSession(sessionMode),
       ensureProjectSession: ensureConversationProject,
       getConversationMode: () => sessionMode.mode,
       getWorker: link.getWorker,
@@ -1043,7 +1044,7 @@ export function useEngine(
     query: link.query,
     logAgent,
     getBootedGame: () => lifecycle.getBootedGame(),
-    getProjectSession: () => liveProjectSession(sessionMode),
+    getProjectSession: () => mountedProjectSession(sessionMode),
     flushAutosave: () => autosaveController.flushAutosave(),
   });
 
@@ -1316,7 +1317,7 @@ export function useEngine(
       worker: link.getWorker(),
       mode: sessionMode.mode,
       modeGeneration: sessionMode.modeEpoch,
-      project: liveProjectSession(sessionMode),
+      project: mountedProjectSession(sessionMode),
       sessionId: activeWalkthroughSession,
     }),
     publish(config, commit) {
@@ -1883,7 +1884,7 @@ export function useEngine(
         return agent;
       }
     },
-    getProjectSession: () => liveProjectSession(sessionMode),
+    getProjectSession: () => mountedProjectSession(sessionMode),
     async setRoomGeneration(
       projectId: ProjectId,
       enabled: boolean,
@@ -1900,7 +1901,7 @@ export function useEngine(
       await setStoredRoomGeneration(projectId, enabled, expectedGeneration);
     },
     previewImageCels(bytes: Uint8Array | null, loops?: readonly number[]): void {
-      const session = liveProjectSession(sessionMode);
+      const session = mountedProjectSession(sessionMode);
       if (session)
         link.getWorker()?.postMessage({
           type: "imageEgoPreview",
@@ -1911,15 +1912,15 @@ export function useEngine(
     },
     pendingProjectRestart,
     restartWithChanges() {
-      return liveProjectSession(sessionMode)?.restartWithChanges();
+      return mountedProjectSession(sessionMode)?.restartWithChanges();
     },
     reenterRoom() {
-      return liveProjectSession(sessionMode)?.reenterRoom();
+      return mountedProjectSession(sessionMode)?.reenterRoom();
     },
     submitProjectEdit(
       edit: { changes: readonly ProjectChange[] } & Omit<ProjectCommitMetadata, "time">,
     ) {
-      const session = liveProjectSession(sessionMode);
+      const session = mountedProjectSession(sessionMode);
       if (session === null) throw new Error("Open this game in Create to edit it.");
       if (edit.author === "creator") return session.stage(edit.changes);
       const proposal = session.model.propose(session.model.capture(), edit.label, edit.changes);
