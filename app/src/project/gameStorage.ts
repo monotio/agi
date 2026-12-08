@@ -18,11 +18,8 @@ export {
   bodyTransaction,
   updateBodyRecords,
   readBodyRecords,
-  readBodyRecordSet,
-  liveLifetime,
   lifetimeHolds,
   historyLifetimeGuard,
-  type HistoryLifetime,
 } from "./gameBodyStorage.ts";
 import {
   readAgentChats,
