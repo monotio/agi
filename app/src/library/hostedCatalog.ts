@@ -85,7 +85,10 @@ export function readHostedCatalogManifest(raw: unknown, manifestUrl: URL): Hoste
       return file;
     });
     const preview = game["preview"];
-    if (preview !== undefined && (typeof preview !== "string" || !PREVIEW_NAME.test(preview)))
+    if (
+      preview !== undefined &&
+      (typeof preview !== "string" || preview.length > 240 || !PREVIEW_NAME.test(preview))
+    )
       throw new Error("Hosted catalog preview must be a PNG file name in the game's directory.");
     const description = text(game["description"], "description", 600, false);
     const author = text(game["author"], "author", 160, false);
@@ -151,7 +154,17 @@ function catalogEntry(
 ): GameCatalogEntry {
   const directory = new URL(record.path, manifestUrl);
   // The card's <img> loads the cover; nothing here fetches it.
-  const preview = record.preview ? new URL(record.preview, directory).href : undefined;
+  let preview: string | undefined;
+  if (record.preview) {
+    const previewUrl = new URL(record.preview, directory);
+    // Defence in depth: the cover stays inside the game's directory on the catalog origin.
+    if (
+      previewUrl.origin !== manifestUrl.origin ||
+      !previewUrl.pathname.startsWith(directory.pathname)
+    )
+      throw new Error("Hosted catalog preview must be a PNG file name in the game's directory.");
+    preview = previewUrl.href;
+  }
   return {
     id: record.id,
     version: record.version,

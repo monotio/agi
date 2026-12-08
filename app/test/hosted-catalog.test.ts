@@ -124,6 +124,29 @@ test("a hosted cover is a PNG in the game's directory that the catalog never fet
   assert.deepEqual(requests, [base.href]);
 });
 
+test("hosted cover rejects preview file names over 240 characters", () => {
+  const entry = {
+    id: "garden",
+    version: "1.0.0",
+    title: "Garden",
+    license: "CC0-1.0",
+    path: "games/garden/",
+    files: ["LOGDIR", "VOL.0", "WORDS.TOK"],
+  };
+  const maxLength = `${"a".repeat(236)}.png`;
+  const overLength = `${"a".repeat(237)}.png`;
+  assert.equal(maxLength.length, 240);
+  assert.equal(overLength.length, 241);
+  assert.equal(
+    readHostedCatalogManifest(manifest([{ ...entry, preview: maxLength }]), base)[0]?.preview,
+    maxLength,
+  );
+  assert.throws(
+    () => readHostedCatalogManifest(manifest([{ ...entry, preview: overLength }]), base),
+    /preview/,
+  );
+});
+
 test("loader is lazy, requests exact declared files, and applies manifest provenance", async () => {
   const container = createContainer();
   container.putResource("logic", 0, assembleLogic("return;", { dictionary: new Map() }).payload);
