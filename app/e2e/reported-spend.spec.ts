@@ -425,15 +425,28 @@ test("Gemini Nano Banana 3 defaults for Gemini-only keys, enables mask edits and
   await expect(page.getByTestId("generate-key")).toBeHidden();
   await page.getByTestId("generate-options").click();
   await expect(page.getByTestId("generate-model")).toHaveValue("gemini-nano-banana-3");
-  await expect(page.getByTestId("generate-kind-edit")).toBeEnabled();
+  // Without an editable source in this workspace, Edit and Variation stay disabled with clear reasons.
+  await expect(page.getByTestId("generate-kind-variation")).toBeDisabled();
+  await expect(page.getByTestId("generate-kind-edit")).toBeDisabled();
+  await expect(page.getByTestId("generate-kind-edit")).toHaveAttribute(
+    "title",
+    "Add a reference image before editing a region.",
+  );
   await expect(page.getByTestId("generate-background").locator("option")).toHaveText([
     "opaque",
     "transparent",
   ]);
   await page.getByTestId("generate-model").selectOption("gemini-3.1-flash-image");
   await expect(page.getByTestId("generate-kind-edit")).toBeDisabled();
+  await expect(page.getByTestId("generate-kind-edit")).toHaveAttribute(
+    "title",
+    "Choose Gemini Nano Banana 3 or an OpenAI image model for mask editing.",
+  );
   await page.getByTestId("generate-model").selectOption("gemini-nano-banana-3");
-  await expect(page.getByTestId("generate-kind-edit")).toBeEnabled();
+  await expect(page.getByTestId("generate-kind-edit")).toHaveAttribute(
+    "title",
+    "Add a reference image before editing a region.",
+  );
   await page.getByTestId("generate-prompt").fill("A mossy stone arch");
   await page.getByTestId("generate-review").click();
   await expect(page.getByTestId("generate-offer")).toBeVisible();

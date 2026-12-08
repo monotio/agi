@@ -184,6 +184,51 @@ export function encodePngPaletteRgb(width: number, height: number, rgb: Uint8Arr
 }
 
 /**
+ * Encode a 1-bit grayscale PNG (`colorType = 0`, MSB-first):
+ * `bits` holds one byte per pixel (0 = black, non-zero = white). A 2048×2048
+ * binary mask fits in ~514 KB without compression.
+ */
+export function encodePngGrayscale1(width: number, height: number, bits: Uint8Array): Uint8Array {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
+    throw new RangeError(`png: bad dimensions ${width}x${height}`);
+  }
+  if (bits.length !== width * height) {
+    throw new RangeError(`png: expected ${width * height} binary pixels, got ${bits.length}`);
+  }
+  const rowBytes = Math.ceil(width / 8);
+  const raw = new Uint8Array((rowBytes + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const outRow = y * (rowBytes + 1);
+    raw[outRow] = 0; // filter type: none
+    const srcRow = y * width;
+    for (let x = 0; x < width; x++) {
+      if (bits[srcRow + x]! !== 0) {
+        raw[outRow + 1 + (x >> 3)]! |= 1 << (7 - (x & 7));
+      }
+    }
+  }
+  const ihdr = new Uint8Array(13);
+  const v = new DataView(ihdr.buffer);
+  v.setUint32(0, width);
+  v.setUint32(4, height);
+  ihdr[8] = 1; // bit depth: 1-bit
+  ihdr[9] = 0; // colour type: grayscale
+  const parts = [
+    new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", zlibStored(raw)),
+    chunk("IEND", new Uint8Array(0)),
+  ];
+  const png = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let off = 0;
+  for (const p of parts) {
+    png.set(p, off);
+    off += p.length;
+  }
+  return png;
+}
+
+/**
  * `encodePngPaletteRgb`, compressed: `deflate` turns the scanlines into a
  * zlib stream (RFC 1950, as IDAT requires). The host supplies it, e.g. the
  * browser's CompressionStream("deflate"), so the core stays platform-free.

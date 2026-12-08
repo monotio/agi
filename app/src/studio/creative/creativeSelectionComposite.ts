@@ -20,6 +20,7 @@
  * issuer stage and private archive admission recompute the exact bytes a
  * composite record claims.
  */
+import { encodePngGrayscale1 } from "../../../../src/picture/png.ts";
 import type { Rect } from "../../../../src/creative/catalog.ts";
 import {
   checkCompositeSelection,
@@ -183,9 +184,11 @@ export function buildSelectionMaskPng(width: number, height: number, selection: 
 }
 
 /**
- * Binary selection mask for Gemini Nano Banana 3 hard mask-based editing: an
- * opaque PNG the size of the edited asset with white pixels (`255`) marking
- * the editable selection and black pixels (`0`) preserving everything outside.
+ * Binary selection mask for Gemini Nano Banana 3 hard mask-based editing: a
+ * 1-bit lossless grayscale PNG (`colorType = 0`) the size of the edited asset
+ * with white pixels (`1`) marking the editable selection and black pixels (`0`)
+ * preserving everything outside. Keeps 2K masks around 514 KB, well inside the
+ * 8 MiB per-image upload ceiling.
  */
 export function buildBinarySelectionMaskPng(
   width: number,
@@ -194,18 +197,12 @@ export function buildBinarySelectionMaskPng(
 ): Uint8Array {
   const rect = normalizeSelection(selection, width, height);
   checkCompositeSelection(rect, width, height);
-  const rgba = new Uint8Array(width * height * 4);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const inside =
-        x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
-      const p = (y * width + x) * 4;
-      const v = inside ? 255 : 0;
-      rgba[p] = v;
-      rgba[p + 1] = v;
-      rgba[p + 2] = v;
-      rgba[p + 3] = 255;
+  const bits = new Uint8Array(width * height);
+  for (let y = rect.y; y < rect.y + rect.height; y++) {
+    const row = y * width;
+    for (let x = rect.x; x < rect.x + rect.width; x++) {
+      bits[row + x] = 1;
     }
   }
-  return encodePngRgba(width, height, rgba);
+  return encodePngGrayscale1(width, height, bits);
 }

@@ -19,6 +19,7 @@ import {
   inspectCreativeImageHeader,
   type CreativeImageFormat,
 } from "../../../../src/creative/imageHeader.ts";
+import { inspectBinaryPngMask } from "./pngMaskInspect.ts";
 import {
   OPENAI_IMAGE_LIMITS,
   OpenAiImageError,
@@ -73,6 +74,9 @@ export const GEMINI_IMAGE_LIMITS: typeof OPENAI_IMAGE_LIMITS = Object.freeze({
   maxInputBytesTotal: 14 * 1024 * 1024,
 });
 const GEMINI_MAX_REQUEST_BYTES = 20_000_000;
+/** Google's hard-mask contract: base_image between 512×512 and the 2K patch budget, max 8:1. */
+const GEMINI_MIN_MASK_PIXELS = 512 * 512;
+const GEMINI_MAX_MASK_PIXELS = 2048 * 2048;
 const GEMINI_MAX_MASK_ASPECT_RATIO = 8;
 
 type GeminiThinkingLevel = "MINIMAL" | "MEDIUM" | "HIGH";
@@ -384,6 +388,12 @@ function capture(
         `That mask is ${verdict.header.width}x${verdict.header.height}; it must match its asset's ${base.summary.width}x${base.summary.height}.`,
         "mask-dimensions",
       );
+    const basePixels = base.summary.width * base.summary.height;
+    if (basePixels < GEMINI_MIN_MASK_PIXELS || basePixels > GEMINI_MAX_MASK_PIXELS)
+      throw invalidRequest(
+        "Mask editing requires a base image between 512x512 and 2K (4,194,304 pixels).",
+        "mask-base-size",
+      );
     const ratio =
       Math.max(base.summary.width, base.summary.height) /
       Math.min(base.summary.width, base.summary.height);
@@ -392,6 +402,10 @@ function capture(
         `Mask editing accepts aspect ratios up to ${GEMINI_MAX_MASK_ASPECT_RATIO}:1.`,
         "aspect-ratio",
       );
+    const maskCheck = inspectBinaryPngMask(offeredMaskBytes);
+    if (!maskCheck.ok) throw invalidRequest(maskCheck.message, "mask-format");
+    if (!maskCheck.hasWhitePixel)
+      throw invalidRequest("A mask needs at least one editable white pixel.", "mask-empty");
     mask = {
       bytes: offeredMaskBytes,
       summary: Object.freeze({

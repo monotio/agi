@@ -406,6 +406,8 @@ export class GenerationRefusal extends Error {
 }
 
 export interface CreativeGenerationController {
+  /** True when the host supplies derivative staging for masked selection edits. */
+  readonly supportsEdit: boolean;
   /** The adapter's capability table; the form filters options by model. */
   readonly provider: OpenAiImageProvider;
   readonly phase: CreativeGenerationPhase;
@@ -546,6 +548,9 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
       options.host.intakeOffer ?? ((offer, signal) => intakeGeneratedImage(offer, signal));
   }
 
+  get supportsEdit(): boolean {
+    return this.host.stageComposite !== undefined;
+  }
   get phase(): CreativeGenerationPhase {
     return this.state.kind === "disposed" ? "compose" : this.state.kind;
   }

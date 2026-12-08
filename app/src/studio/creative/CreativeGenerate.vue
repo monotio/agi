@@ -117,17 +117,32 @@ const credentialReady = computed(() => {
   return controller.credentialReady(model.value);
 });
 
+const sourceOptions = computed(() => state.value.sources);
+const referenceOptions = computed(() => state.value.references);
+const hasSources = computed(() => sourceOptions.value.length > 0);
+const editDisabledReason = computed(() => {
+  if (capability.value?.mask === false)
+    return "Choose Gemini Nano Banana 3 or an OpenAI image model for mask editing.";
+  if (!controller.supportsEdit || !hasSources.value)
+    return "Add a reference image before editing a region.";
+  return "";
+});
+
 const KIND_OPTIONS = computed(() => [
   { value: "generate" as const, label: "Generate", testid: "generate-kind-generate" },
-  { value: "variation" as const, label: "Variation", testid: "generate-kind-variation" },
+  {
+    value: "variation" as const,
+    label: "Variation",
+    testid: "generate-kind-variation",
+    disabled: !hasSources.value,
+    ...(hasSources.value ? {} : { title: "Add a reference image before creating a variation." }),
+  },
   {
     value: "edit" as const,
     label: "Edit",
     testid: "generate-kind-edit",
-    disabled: capability.value?.mask === false,
-    ...(capability.value?.mask === false
-      ? { title: "Choose Gemini Nano Banana 3 or an OpenAI image model for mask editing." }
-      : {}),
+    disabled: editDisabledReason.value !== "",
+    ...(editDisabledReason.value !== "" ? { title: editDisabledReason.value } : {}),
   },
 ]);
 const ROLE_OPTIONS: readonly { value: OpenAiImageRole; label: string }[] = [
@@ -140,8 +155,6 @@ const ROLE_OPTIONS: readonly { value: OpenAiImageRole; label: string }[] = [
 const usesAsset = computed(() => kind.value === "variation" || kind.value === "edit");
 const usesFidelity = computed(() => usesAsset.value && capability.value?.inputFidelity === true);
 
-const sourceOptions = computed(() => state.value.sources);
-const referenceOptions = computed(() => state.value.references);
 const sourceByKey = computed(
   () => new Map(sourceOptions.value.map((option) => [option.key, option])),
 );
@@ -170,11 +183,17 @@ watch(
       background.value = caps.backgrounds[0] ?? "";
     if (initialRole !== "room" && caps.backgrounds.includes("transparent"))
       background.value = "transparent";
-    if (kind.value === "edit" && caps.mask === false) kind.value = "variation";
+    if (kind.value === "edit" && editDisabledReason.value !== "")
+      kind.value = hasSources.value ? "variation" : "generate";
+    if (kind.value === "variation" && !hasSources.value) kind.value = "generate";
     if (!usesFidelity.value) inputFidelity.value = "";
   },
   { immediate: true },
 );
+
+watch(hasSources, (available) => {
+  if (!available && kind.value !== "generate") kind.value = "generate";
+});
 
 watch(kind, () => {
   if (!usesFidelity.value) inputFidelity.value = "";

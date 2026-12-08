@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { deflateSync } from "node:zlib";
+import { encodePngGrayscale1 } from "../../src/picture/png.ts";
 import { encodePngRgba } from "../../src/creative/composite.ts";
 import { sha256Hex } from "../../src/crypto.ts";
 import { buildBinarySelectionMaskPng } from "../src/studio/creative/creativeSelectionComposite.ts";
@@ -591,7 +593,7 @@ test("Nano Banana 3 supports transparent RGBA PNGs, thinking tiers, and rejects 
     kind: "generate",
     role: "character",
     model: "gemini-nano-banana-3",
-    prompt: "A tiny pixel-art lantern sprite",
+    prompt: "A tiny pixel-art lantern cel",
     size: "1024x1024",
     quality: "low",
     background: "transparent",
@@ -653,8 +655,8 @@ test("Nano Banana 3 supports transparent RGBA PNGs, thinking tiers, and rejects 
 });
 
 test("Nano Banana 3 supports hard mask-based editing with BASE_IMAGE and MASK metadata and validates mask bounds", async () => {
-  const basePng = tinyPng(16, 12);
-  const maskPng = tinyPng(16, 12);
+  const basePng = encodePngGrayscale1(512, 512, new Uint8Array(512 * 512).fill(1));
+  const maskPng = buildBinarySelectionMaskPng(512, 512, { x: 64, y: 64, width: 128, height: 128 });
   const refPng = tinyPng(8, 8);
   const sentBodies: Record<string, unknown>[] = [];
   const provider = createGeminiImageProvider({
@@ -673,7 +675,7 @@ test("Nano Banana 3 supports hard mask-based editing with BASE_IMAGE and MASK me
                   {
                     inlineData: {
                       mimeType: "image/png",
-                      data: Buffer.from(tinyPng(16, 12)).toString("base64"),
+                      data: Buffer.from(basePng).toString("base64"),
                     },
                   },
                 ],
@@ -715,14 +717,14 @@ test("Nano Banana 3 supports hard mask-based editing with BASE_IMAGE and MASK me
     ],
     mask: { bytes: maskPng },
   });
-  assert.equal(prepared.summary.mask?.width, 16);
-  assert.equal(prepared.summary.mask?.height, 12);
+  assert.equal(prepared.summary.mask?.width, 512);
+  assert.equal(prepared.summary.mask?.height, 512);
   assert.equal(prepared.summary.mask?.byteLength, maskPng.length);
   assert.equal(prepared.summary.totalInputBytes, basePng.length + refPng.length + maskPng.length);
 
   const offer = await provider.submit(prepared);
-  assert.equal(offer.width, 16);
-  assert.equal(offer.height, 12);
+  assert.equal(offer.width, 512);
+  assert.equal(offer.height, 512);
 
   const body = sentBodies[0]!;
   const parts = (body["contents"] as { parts: Record<string, unknown>[] }[])[0]!.parts;
@@ -739,7 +741,55 @@ test("Nano Banana 3 supports hard mask-based editing with BASE_IMAGE and MASK me
     thinkingConfig: { thinkingLevel: "MEDIUM" },
   });
 
-  // Rejects JPEG mask, mismatched mask dimensions, and >8:1 base aspect ratios locally.
+  // Valid 2K (2048x2048) base + 1-bit binary mask fits comfortably inside upload limits.
+  const base2k = encodePngGrayscale1(2048, 2048, new Uint8Array(2048 * 2048).fill(1));
+  const mask2k = buildBinarySelectionMaskPng(2048, 2048, { x: 0, y: 0, width: 1, height: 1 });
+  const prepared2k = provider.prepare({
+    kind: "edit",
+    role: "room",
+    model: "gemini-nano-banana-3",
+    prompt: "Touch up one corner",
+    size: "1024x1024",
+    quality: "high",
+    background: "opaque",
+    asset: { identity: { id: "b2k", incarnation: "r", revision: 1 }, roles: [], bytes: base2k },
+    mask: { bytes: mask2k },
+  });
+  assert.equal(prepared2k.summary.mask?.width, 2048);
+
+  // Helper to build a deflated 8-bit grayscale PNG (compressed IDAT) to exercise Huffman inflate.
+  const deflatedGrayPng = (w: number, h: number, fillByte: number): Uint8Array => {
+    const raw = new Uint8Array((w + 1) * h);
+    for (let y = 0; y < h; y++) raw.fill(fillByte, y * (w + 1) + 1, (y + 1) * (w + 1));
+    const ihdr = new Uint8Array(13);
+    const dv = new DataView(ihdr.buffer);
+    dv.setUint32(0, w);
+    dv.setUint32(4, h);
+    ihdr[8] = 8;
+    ihdr[9] = 0;
+    const chunkOf = (tag: string, data: Uint8Array) => {
+      const out = new Uint8Array(12 + data.length);
+      new DataView(out.buffer).setUint32(0, data.length);
+      for (let i = 0; i < 4; i++) out[4 + i] = tag.charCodeAt(i);
+      out.set(data, 8);
+      return out;
+    };
+    const parts = [
+      new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      chunkOf("IHDR", ihdr),
+      chunkOf("IDAT", new Uint8Array(deflateSync(raw))),
+      chunkOf("IEND", new Uint8Array(0)),
+    ];
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let off = 0;
+    for (const p of parts) {
+      out.set(p, off);
+      off += p.length;
+    }
+    return out;
+  };
+
+  // Rejects JPEG mask, mismatched dims, undersized (160x160), oversized (4096x4096), >8:1, and all-black masks.
   assert.throws(
     () =>
       provider.prepare({
@@ -776,6 +826,45 @@ test("Nano Banana 3 supports hard mask-based editing with BASE_IMAGE and MASK me
       err.reason === "invalid-request" &&
       err.code === "mask-dimensions",
   );
+  const small160 = encodePngGrayscale1(160, 160, new Uint8Array(160 * 160).fill(1));
+  assert.throws(
+    () =>
+      provider.prepare({
+        kind: "edit",
+        role: "room",
+        model: "gemini-nano-banana-3",
+        prompt: "Edit",
+        size: "1024x1024",
+        quality: "low",
+        background: "opaque",
+        asset: { identity: { id: "b", incarnation: "r", revision: 1 }, roles: [], bytes: small160 },
+        mask: { bytes: small160 },
+      }),
+    (err: unknown) =>
+      err instanceof OpenAiImageError &&
+      err.reason === "invalid-request" &&
+      err.code === "mask-base-size",
+  );
+  const big4k = encodePngGrayscale1(4096, 4096, new Uint8Array(4096 * 4096).fill(1));
+  assert.throws(
+    () =>
+      provider.prepare({
+        kind: "edit",
+        role: "room",
+        model: "gemini-nano-banana-3",
+        prompt: "Edit",
+        size: "1024x1024",
+        quality: "low",
+        background: "opaque",
+        asset: { identity: { id: "b", incarnation: "r", revision: 1 }, roles: [], bytes: big4k },
+        mask: { bytes: big4k },
+      }),
+    (err: unknown) =>
+      err instanceof OpenAiImageError &&
+      err.reason === "invalid-request" &&
+      err.code === "mask-base-size",
+  );
+  const wideStrip = encodePngGrayscale1(2000, 200, new Uint8Array(2000 * 200).fill(1));
   assert.throws(
     () =>
       provider.prepare({
@@ -789,21 +878,49 @@ test("Nano Banana 3 supports hard mask-based editing with BASE_IMAGE and MASK me
         asset: {
           identity: { id: "b", incarnation: "r", revision: 1 },
           roles: [],
-          bytes: tinyPng(90, 10),
+          bytes: wideStrip,
         },
-        mask: { bytes: tinyPng(90, 10) },
+        mask: { bytes: wideStrip },
       }),
     (err: unknown) =>
       err instanceof OpenAiImageError &&
       err.reason === "invalid-request" &&
       err.code === "aspect-ratio",
   );
+  // All-black stored 1-bit mask and all-black deflated 8-bit mask both refuse locally as mask-empty.
+  for (const emptyMask of [
+    encodePngGrayscale1(512, 512, new Uint8Array(512 * 512)),
+    deflatedGrayPng(512, 512, 0),
+  ]) {
+    assert.throws(
+      () =>
+        provider.prepare({
+          kind: "edit",
+          role: "room",
+          model: "gemini-nano-banana-3",
+          prompt: "Edit",
+          size: "1024x1024",
+          quality: "low",
+          background: "opaque",
+          asset: {
+            identity: { id: "b", incarnation: "r", revision: 1 },
+            roles: [],
+            bytes: basePng,
+          },
+          mask: { bytes: emptyMask },
+        }),
+      (err: unknown) =>
+        err instanceof OpenAiImageError &&
+        err.reason === "invalid-request" &&
+        err.code === "mask-empty",
+    );
+  }
 });
 
-test("creativeGeneration masked edit on Nano Banana 3 sends the binary white-on-black PNG mask matching the review hash", async () => {
-  const basePixels = new Uint8Array(2 * 2 * 4);
+test("creativeGeneration masked edit on Nano Banana 3 sends the binary 1-bit PNG mask matching the review hash", async () => {
+  const basePixels = new Uint8Array(512 * 512 * 4);
   for (let i = 0; i < basePixels.length; i += 4) basePixels.set([20, 40, 60, 255], i);
-  const basePng = encodePngRgba(2, 2, basePixels);
+  const basePng = encodePngGrayscale1(512, 512, new Uint8Array(512 * 512).fill(1));
   const baseHash = sha256Hex(basePng);
   const identity = { id: "src-1", incarnation: "run", revision: 1 };
   const record = {
@@ -815,8 +932,8 @@ test("creativeGeneration masked edit on Nano Banana 3 sends the binary white-on-
     normalized: {
       blob: { hash: baseHash, byteLength: basePixels.length, mime: "application/octet-stream" },
       format: "rgba8-srgb-unpremultiplied-v1" as const,
-      width: 2,
-      height: 2,
+      width: 512,
+      height: 512,
     },
     origin: { kind: "import" as const, title: "Courtyard" },
   };
@@ -882,11 +999,13 @@ test("creativeGeneration masked edit on Nano Banana 3 sends the binary white-on-
       stageGenerated: async () => {
         throw new Error("not staging in this unit test");
       },
+      stageComposite: async () => record,
     },
   });
+  assert.equal(controller.supportsEdit, true);
 
-  const rect = { x: 0, y: 0, width: 1, height: 1 };
-  const expectedMask = buildBinarySelectionMaskPng(2, 2, rect);
+  const rect = { x: 32, y: 32, width: 64, height: 64 };
+  const expectedMask = buildBinarySelectionMaskPng(512, 512, rect);
   await controller.prepareReview({
     kind: "edit",
     role: "room",
