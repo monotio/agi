@@ -163,7 +163,19 @@ export function activeProjectSession<TSession extends DisposableProjectSession, 
   return null;
 }
 
-/** Return the live open project session, or null if idle, opening, failed, or closed. */
+/**
+ * Return the currently mounted open project session, or null while idle, opening
+ * a replacement, or failed. Unlike `liveProjectSession`, this retains a mounted
+ * session whose backing project became read-only (stale or removed in another tab)
+ * so workspace editors, recovery downloads, and teardown still reach it.
+ */
+export function mountedProjectSession<TSession extends DisposableProjectSession, TGame, TWorker>(
+  state: SessionModeState<TSession, TGame, TWorker>,
+): TSession | null {
+  return state.session.phase === "open" ? state.session.session : null;
+}
+
+/** Return the live writable open project session, or null if idle, opening, failed, or closed. */
 export function liveProjectSession<TSession extends DisposableProjectSession, TGame, TWorker>(
   state: SessionModeState<TSession, TGame, TWorker>,
 ): TSession | null {
