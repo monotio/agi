@@ -1203,6 +1203,10 @@ async function writeProjectCommit(
           const expected = request.expected;
           if (expected === null) {
             if (current !== undefined) throw new ProjectExistsError("This project already exists.");
+            if (journalHash !== undefined && previousLifetime?.deleted === true)
+              throw new ProjectDeletedError(
+                "This project was removed or replaced by another window.",
+              );
           } else {
             if (current === undefined || lifetime !== expected.lifetime)
               throw new ProjectDeletedError(
@@ -1435,7 +1439,7 @@ async function recoverProjectJournal(
   capture: ProjectJournalCapture,
   automatic?: AutomaticProjectWrite,
   stage?: ProjectRestoreStage,
-): Promise<{ receipt: ProjectCommitReceipt } | undefined> {
+): Promise<{ receipt: ProjectCommitReceipt; baseData?: CachedGameData } | undefined> {
   const { hash, ...intent } = capture;
   if (sha256Hex(new TextEncoder().encode(JSON.stringify(encodeJournalValue(intent)))) !== hash)
     throw Object.assign(new Error("Invalid pending project write identity."), {
@@ -1468,8 +1472,42 @@ async function recoverProjectJournal(
         throw Object.assign(new Error("This commit ID was reused for a different change set."), {
           name: "ProjectJournalDecodeError",
         });
-      return { receipt: committed.receipt };
+      let baseData: CachedGameData | undefined;
+      if (capture.base.projectId !== capture.identity.projectId) {
+        try {
+          let baseLifetime: string | null = null;
+          let candidate: CachedGameData | null = null;
+          if (stage !== undefined) {
+            baseLifetime = liveLifetime(
+              stage.rows.get(`lifetime/${capture.base.projectId}`) as HistoryLifetime | undefined,
+            );
+            const body = stage.rows.get(capture.base.projectId) as StoredGameBody | undefined;
+            candidate = body === undefined ? null : readStoredBody(body, capture.base.projectId);
+          } else {
+            candidate = await readBody(
+              capture.base.projectId,
+              (value) => {
+                baseLifetime = value;
+              },
+              false,
+            );
+          }
+          if (
+            candidate !== null &&
+            baseLifetime === capture.base.lifetime &&
+            (candidate.generation ?? 0) === capture.base.generation
+          )
+            baseData = candidate;
+        } catch {
+          /* An already-committed receipt does not depend on reading its source catalog. */
+        }
+      }
+      return { receipt: committed.receipt, ...(baseData === undefined ? {} : { baseData }) };
     }
+    const destLifetime = rows.get(`lifetime/${capture.identity.projectId}`) as
+      HistoryLifetime | undefined;
+    if (capture.identity.expected === null && destLifetime?.deleted === true)
+      throw new ProjectDeletedError("This project was removed or replaced by another window.");
     let lifetime: string | null = null;
     let data: CachedGameData | null;
     if (stage !== undefined) {
@@ -1506,13 +1544,18 @@ async function recoverProjectJournal(
   const base = await (stage === undefined
     ? serializeWrite(capture.base.projectId, inspect)
     : inspect());
-  if ("receipt" in base) return { receipt: base.receipt! };
+  if ("receipt" in base)
+    return {
+      receipt: base.receipt!,
+      ...(base.baseData === undefined ? {} : { baseData: base.baseData }),
+    };
   const { rebuildProjectJournal } = await import("./projectSessionCore.ts");
   const rebuilt = await rebuildProjectJournal(base.data!, capture, {
     commit: commitProject,
     fingerprint: authoringFingerprint,
   });
-  return writeProjectCommit(rebuilt, capture.hash, automatic, stage);
+  const written = await writeProjectCommit(rebuilt, capture.hash, automatic, stage);
+  return written === undefined ? undefined : { receipt: written.receipt, baseData: base.data! };
 }
 
 export async function loadAuthoredGame(projectId: ProjectId): Promise<CachedGameData | null> {
@@ -2683,23 +2726,59 @@ export function restoreProjectJournals(
         ),
       ),
     ];
+    const baseIds = [
+      ...new Set(
+        captures.flatMap((entries) =>
+          entries.flatMap((entry) =>
+            entry.capture !== undefined && entry.capture.base.projectId !== id
+              ? [entry.capture.base.projectId]
+              : [],
+          ),
+        ),
+      ),
+    ];
     const snapshot = await readBodyRecords(id, (raw) => [
       `lifetime/${id}`,
       ...receiptKeys,
       ...historyBlobKeys(id, (raw as StoredGameBody).editHistory),
     ]);
-    if (snapshot.head === undefined)
+    if (snapshot.head === undefined && baseIds.length === 0)
       throw new ProjectDeletedError("The original project is missing.");
-    const originalBody = readStoredBody(snapshot.head, id);
-    readLibrary(originalBody);
     const original = new Map(snapshot.records);
-    original.set(id, snapshot.head);
-    for (const key of [
-      `lifetime/${id}`,
-      ...receiptKeys,
-      ...historyBlobKeys(id, (snapshot.head as StoredGameBody).editHistory),
-    ])
-      if (!original.has(key)) original.set(key, undefined);
+    if (snapshot.head !== undefined) {
+      const originalBody = readStoredBody(snapshot.head, id);
+      readLibrary(originalBody);
+      original.set(id, snapshot.head);
+      for (const key of [
+        `lifetime/${id}`,
+        ...receiptKeys,
+        ...historyBlobKeys(id, (snapshot.head as StoredGameBody).editHistory),
+      ])
+        if (!original.has(key)) original.set(key, undefined);
+    } else {
+      original.set(id, undefined);
+      const missingMeta = await readBodyRecordSet([`lifetime/${id}`, ...receiptKeys]);
+      for (const key of [`lifetime/${id}`, ...receiptKeys]) original.set(key, missingMeta.get(key));
+    }
+    for (const baseId of baseIds) {
+      const baseSnapshot = await readBodyRecords(baseId, (raw) => [
+        `lifetime/${baseId}`,
+        ...historyBlobKeys(baseId, (raw as StoredGameBody).editHistory),
+      ]);
+      if (baseSnapshot.head !== undefined) {
+        original.set(baseId, baseSnapshot.head);
+        for (const [key, value] of baseSnapshot.records) original.set(key, value);
+        for (const key of [
+          `lifetime/${baseId}`,
+          ...historyBlobKeys(baseId, (baseSnapshot.head as StoredGameBody).editHistory),
+        ])
+          if (!original.has(key)) original.set(key, undefined);
+      } else {
+        original.set(baseId, undefined);
+        const baseMeta = await readBodyRecordSet([`lifetime/${baseId}`]);
+        original.set(`lifetime/${baseId}`, baseMeta.get(`lifetime/${baseId}`));
+      }
+    }
     const stage = projectRestoreStage(original);
     let saved: ProjectCommitReceipt["saved"] | undefined;
     for (const entries of captures) {
@@ -2712,12 +2791,18 @@ export function restoreProjectJournals(
         if (result === undefined) throw new Error("Project recovery did not produce a receipt.");
         if (saved === undefined || result.receipt.saved.generation > saved.generation)
           saved = result.receipt.saved;
-        rebaseProjectJournalSuccessor(entry, entries[index + 1], result.receipt);
+        rebaseProjectJournalSuccessor(
+          entry,
+          entries[index + 1],
+          result.receipt,
+          "baseData" in result ? result.baseData : undefined,
+        );
       }
     }
     const restored = stage.rows.get(id) as StoredGameBody;
     if (
       saved === undefined ||
+      restored === undefined ||
       generationOf(restored) !== saved.generation ||
       restored.library?.revision !== saved.revision ||
       authoringFingerprint(restored.authoringState, restored.workspace) !== saved.authoring ||
@@ -2734,7 +2819,8 @@ export function restoreProjectJournals(
     );
     const final = await updateBodyRecords(id, (raw) => {
       const current = raw as StoredGameBody | undefined;
-      if (current === undefined) throw new ProjectDeletedError("The original project was removed.");
+      if (snapshot.head !== undefined && current === undefined)
+        throw new ProjectDeletedError("The original project was removed.");
       if (JSON.stringify(encodeJournalValue(current)) !== expectedRows.get(id))
         throw new ConcurrencyConflictError(
           "The original project changed during recovery.",
@@ -2746,7 +2832,7 @@ export function restoreProjectJournals(
           for (const [key, expected] of expectedRows) {
             if (key === id || JSON.stringify(encodeJournalValue(rows.get(key))) === expected)
               continue;
-            if (key === `lifetime/${id}`)
+            if (key === `lifetime/${id}` || baseIds.some((baseId) => key === `lifetime/${baseId}`))
               throw new ProjectDeletedError("The original project was reimported.");
             throw new ConcurrencyConflictError("The project changed during recovery.", current);
           }
