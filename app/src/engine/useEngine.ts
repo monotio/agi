@@ -35,6 +35,7 @@ import type { LlmConfig } from "../agent/llmClient.ts";
 import { useAmigaRegion } from "../settings/amigaRegion.ts";
 import { usePcDisplay } from "../settings/pcDisplay.ts";
 import type { AgiAudio, AudioMode } from "../audio/AgiAudio.ts";
+import { gameplayAudioGesture } from "../audio/audioGesture.ts";
 import {
   autosaveKey,
   clearAutosave,
@@ -134,6 +135,8 @@ export function useEngine(
   const pendingProjectRestart = shallowRef<PendingProjectRestart | null>(null);
   let projectOpenEpoch = 0;
   let audio: AgiAudio | null = null;
+  let detachAudioGesture: (() => void) | null = null;
+  let engineDisposed = false;
   const amigaSettings = useAmigaRegion();
   const pcDisplaySettings = usePcDisplay();
 
@@ -323,6 +326,10 @@ export function useEngine(
   window.addEventListener("storage", observeOwner);
   if (getCurrentScope())
     onScopeDispose(() => {
+      engineDisposed = true;
+      detachAudioGesture?.();
+      detachAudioGesture = null;
+      void audio?.close();
       window.removeEventListener("storage", observeOwner);
       progressOwnership.close();
     });
@@ -1125,10 +1132,21 @@ export function useEngine(
   function loadAudio(): Promise<AgiAudio> {
     audioLoading ??= import("../audio/AgiAudio.ts")
       .then(({ AgiAudio }) => {
-        audio = new AgiAudio({
+        const instance = new AgiAudio({
           mode: state.soundMode,
           muted: state.soundMuted,
+          paused: state.paused,
           amigaRegion: amigaSettings.region.value,
+          prewarmed: engineDisposed ? null : gameplayAudioGesture.take(),
+        });
+        if (engineDisposed) {
+          void instance.close();
+          return instance;
+        }
+        audio = instance;
+        detachAudioGesture?.();
+        detachAudioGesture = gameplayAudioGesture.attach(() => {
+          if (!state.paused) instance.unlockFromGesture();
         });
         audio.setPaused(state.paused);
         if (import.meta.env?.DEV)
@@ -1157,8 +1175,15 @@ export function useEngine(
       device: mode === "pc-speaker" ? 0 : 1,
     } satisfies WorkerInbound);
   }
-  async function resumeAudio(): Promise<void> {
-    await (await loadAudio()).resume();
+  function resumeAudio(): Promise<void> {
+    // Create and unlock synchronously inside the gesture before any await,
+    // and never block game boot on a pending, rejected, or missing AudioContext.
+    if (audio !== null) {
+      audio.unlockFromGesture();
+      return Promise.resolve();
+    }
+    if (!state.paused) gameplayAudioGesture.unlock();
+    return loadAudio().then(() => undefined);
   }
 
   const walkthrough = useWalkthroughController({

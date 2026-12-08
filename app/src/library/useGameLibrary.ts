@@ -12,6 +12,7 @@ import {
   removeLibraryGame,
   type AutosaveRecord,
 } from "../engine/useEngine.ts";
+import { gameplayAudioGesture } from "../audio/audioGesture.ts";
 import { clearAutosave } from "../saves/useAutosaveController.ts";
 import {
   LEGACY_LAST_GAME_KEY,
@@ -1001,6 +1002,7 @@ export function createGameLibrary(
   async function startLatestVersion(): Promise<void> {
     const offer = latestVersion.value;
     if (offer?.kind !== "project" || libraryActionBusy.value) return;
+    if (!state.paused) gameplayAudioGesture.unlock();
     const context = selectionContext;
     let target: ProjectProgressTarget | null;
     try {
@@ -1027,6 +1029,7 @@ export function createGameLibrary(
     expected?: ProgressTarget,
     isCurrent?: () => boolean,
   ): Promise<void> {
+    if (!state.paused) gameplayAudioGesture.unlock();
     selectLibraryGame(game);
     const selected = game.projectId;
     const context = selectionContext;
@@ -1429,6 +1432,7 @@ export function createGameLibrary(
     if (libraryActionBusy.value) return;
     const entry = catalogEntries.value.find((item) => item.id === id);
     if (!entry) return;
+    if (!state.paused) gameplayAudioGesture.unlock();
     libraryActionError.value = "";
     libraryActionBusy.value = true;
     try {
