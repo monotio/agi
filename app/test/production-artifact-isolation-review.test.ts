@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { DEADLINES } from "../../test/deadlines.ts";
 
 const appRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -62,7 +63,7 @@ test("production runs retain sibling evidence and the preceding port's artifacts
             AGI_DEPLOY_URL: "http://unused.invalid",
           },
           encoding: "utf8",
-          timeout: 30_000,
+          timeout: DEADLINES.childProcess,
         },
       );
       assert.equal(run.status, 0, `${run.error?.message ?? ""}\n${run.stdout}\n${run.stderr}`);

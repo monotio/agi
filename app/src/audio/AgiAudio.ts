@@ -30,6 +30,85 @@ import {
   type NoiseChange,
   type PsgChip,
 } from "../../../src/sound/psgNoise.ts";
+import {
+  createAudioContextMachineState,
+  isAudioLocked,
+  isAudioPaused,
+  normalizeAudioContextState,
+  shouldSilenceMasterGain,
+  stepAudioContextMachine,
+  type AudioContextMachineEffect,
+  type AudioContextMachineEvent,
+  type AudioContextMachineState,
+  type ObservedAudioContextState,
+} from "./audioContextMachine.ts";
+import type { PrewarmedAudioContext } from "./audioGesture.ts";
+import { pageAudioSession, type AudioSessionCoordinator } from "./audioSession.ts";
+
+/** Timer hooks for scheduled tail release; tests inject a controlled clock. */
+export interface AudioTimer {
+  setTimeout(cb: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+const DEFAULT_AUDIO_TIMER: AudioTimer = {
+  setTimeout: (cb, ms) => {
+    const handle = globalThis.setTimeout(cb, ms);
+    if (typeof handle === "object" && handle !== null && "unref" in handle)
+      (handle as { unref: () => void }).unref();
+    return handle;
+  },
+  clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+/** Consecutive wakes with zero running-clock progress before releasing a stalled tail. */
+const MAX_STALLED_TAIL_WAKES = 2;
+
+let audioInstanceSerial = 0;
+
+interface ParsedStreamGeneration {
+  readonly namespace: string;
+  readonly generation: number;
+}
+
+interface ParsedNamespaceEpoch {
+  readonly prefix: string;
+  readonly epoch: number;
+}
+
+function parseStreamGeneration(stream: string): ParsedStreamGeneration | null {
+  const sep = stream.lastIndexOf(":");
+  if (sep <= 0 || sep === stream.length - 1) return null;
+  const suffix = stream.slice(sep + 1);
+  if (!/^\d+$/.test(suffix)) return null;
+  const generation = Number(suffix);
+  if (!Number.isSafeInteger(generation)) return null;
+  return { namespace: stream.slice(0, sep), generation };
+}
+
+function parseNamespaceEpoch(namespace: string): ParsedNamespaceEpoch | null {
+  const sep = namespace.lastIndexOf("-");
+  if (sep <= 0 || sep === namespace.length - 1) return null;
+  const suffix = namespace.slice(sep + 1);
+  if (!/^\d+$/.test(suffix)) return null;
+  const epoch = Number(suffix);
+  if (!Number.isSafeInteger(epoch)) return null;
+  return { prefix: namespace.slice(0, sep), epoch };
+}
+
+function createDefaultBrowserAudioContext(): AudioContext | null {
+  const scope = globalThis as typeof globalThis & {
+    AudioContext?: typeof AudioContext;
+    webkitAudioContext?: typeof AudioContext;
+  };
+  const AudioCtx = scope.AudioContext ?? scope.webkitAudioContext;
+  if (typeof AudioCtx !== "function") return null;
+  try {
+    return new AudioCtx();
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The player's PC sound-chip preference, which is also the `soundDevice`
@@ -60,15 +139,16 @@ export class AgiAudio {
   private masterGain: GainNode | null = null;
   private mode: AudioMode = "tandy";
   private volume: number = 0.5;
-  private muted: boolean = false;
-  /** The ambient pause channel: setPaused, shared by the local hold owners. */
-  private pausedAmbient = false;
-  /** Identified owners beside the ambient channel (the worker's suspension). */
-  private readonly pauseOwners = new Set<string>();
-  /** A suspend/resume is settling; requests made during it fold into a recheck. */
-  private pauseTransition = false;
-  private pauseRequeue = false;
+  private machine: AudioContextMachineState;
+  private readonly audioSession: AudioSessionCoordinator;
+  private readonly sessionOwner: string;
+  private readonly timer: AudioTimer;
   private playing = false;
+  private hadAudibleRender = false;
+  private scheduledUntil = 0;
+  private tailReleaseTimer: unknown = null;
+  private tailLastTime = -1;
+  private tailStalledWakes = 0;
   private family: SoundOutput["kind"] | "paula-2.082" | null = null;
   private channelGains: GainNode[] = [];
   private oscillators: OscillatorNode[] = [];
@@ -96,7 +176,10 @@ export class AgiAudio {
     number,
     { osc: OscillatorNode; gain: GainNode; channel: number }
   >();
-  private readonly contextFactory: (() => AudioContext) | undefined;
+  /** Active IIgs voices (voice -> { channel, volume }) for audible session gating. */
+  private readonly iigsActiveVoices = new Map<number, { channel: number; volume: number }>();
+  private iigsSystemVolumeLevel = 15;
+  private readonly contextFactory: (() => AudioContext | null) | undefined;
   private activeNodes: { stop?: (when?: number) => void; disconnect: () => void }[] = [];
   /**
    * The most recent gain an event programmed per rendered lane; kept even
@@ -109,8 +192,6 @@ export class AgiAudio {
    * event state.
    */
   private laneAudible: (boolean | undefined)[] = [];
-  /** A disposed instance never recreates a context or resurrects output. */
-  private closedAudio = false;
   private stateListener: (() => void) | null = null;
   private timing: {
     stream: string;
@@ -119,7 +200,22 @@ export class AgiAudio {
     anchorTick: number;
     anchorTime: number;
   } | null = null;
-  private readonly retiredStreams = new Set<string>();
+  /** Authoritative host namespace for monotonic `${namespace}:${generation}` streams. */
+  private activeStreamNamespace: string | null = null;
+  /** Highest retired generation in `activeStreamNamespace` (-1 before any retirement). */
+  private retiredStreamGeneration = -1;
+  /** True initially and after stop() so a replacement host namespace can be adopted. */
+  private acceptingNewNamespace = true;
+  /** Explicitly bound host namespace; while set, no other namespace may claim the renderer. */
+  private boundStreamNamespace: string | null = null;
+  /** Previous host namespace fenced out on opaque namespace handoffs. */
+  private lastRetiredNamespace: string | null = null;
+  /** Monotonic host-epoch watermark for `${prefix}-${epoch}` namespaces. */
+  private activeEpochPrefix: string | null = null;
+  private activeHostEpoch = -1;
+  private minNextHostEpoch = 0;
+  /** Most recently retired un-namespaced stream identifier (standalone/test callers). */
+  private lastRetiredOpaqueStream: string | null = null;
   private readonly retiredGraphs = new Set<typeof this.activeNodes>();
   private readonly sourceStops = new WeakMap<object, number>();
 
@@ -128,13 +224,26 @@ export class AgiAudio {
     amigaRegion?: AmigaRegion;
     volume?: number;
     muted?: boolean;
-    contextFactory?: () => AudioContext;
+    paused?: boolean;
+    contextFactory?: () => AudioContext | null;
+    prewarmed?: PrewarmedAudioContext | null;
+    audioSession?: AudioSessionCoordinator;
+    timer?: AudioTimer;
   }) {
     this.contextFactory = options?.contextFactory;
+    this.audioSession = options?.audioSession ?? pageAudioSession;
+    this.sessionOwner = `agi-audio-${++audioInstanceSerial}`;
+    this.timer = options?.timer ?? DEFAULT_AUDIO_TIMER;
     this.amigaRegion = options?.amigaRegion ?? "ntsc";
     if (options?.mode) this.mode = options.mode;
     if (options?.volume !== undefined) this.volume = Math.max(0, Math.min(1, options.volume));
-    if (options?.muted !== undefined) this.muted = options.muted;
+    this.machine = createAudioContextMachineState({
+      muted: options?.muted ?? false,
+      pausedAmbient: options?.paused ?? false,
+    });
+    if (options?.prewarmed && options.prewarmed.context.state !== "closed") {
+      this.attachContext(options.prewarmed.context, options.prewarmed.pendingResume, false);
+    }
   }
 
   /** Change the colour clock on active voices, keeping DMA and game state. */
@@ -156,7 +265,7 @@ export class AgiAudio {
   }
 
   get isMuted(): boolean {
-    return this.muted;
+    return this.machine.muted;
   }
 
   get currentVolume(): number {
@@ -173,12 +282,24 @@ export class AgiAudio {
 
   /** Any pause channel held: the ambient flag or a named owner. */
   get isPaused(): boolean {
-    return this.pausedAmbient || this.pauseOwners.size > 0;
+    return isAudioPaused(this.machine);
+  }
+
+  /** True when audio is requested and blocked ("suspended" or "interrupted") while unmuted and unpaused. */
+  get isLocked(): boolean {
+    this.syncObservedContextState();
+    return isAudioLocked(this.machine);
+  }
+
+  /** Last observed AudioContext state, or "uninitialized" / "closed". */
+  get contextState(): ObservedAudioContextState {
+    this.syncObservedContextState();
+    return this.machine.contextState;
   }
 
   /** True after close(): no output, context or pause request is served again. */
   get closed(): boolean {
-    return this.closedAudio;
+    return this.machine.closed;
   }
 
   /**
@@ -197,6 +318,15 @@ export class AgiAudio {
         audible ? (this.laneProgrammed[lane] ?? 0) : 0,
         this.ctx.currentTime,
       );
+    if (this.playing && this.family !== null && this.family !== "iigs") {
+      if (this.hasAudibleLane()) {
+        this.hadAudibleRender = true;
+        this.markOutputActive(this.ctx?.currentTime ?? 0);
+      } else {
+        this.clearTailReleaseTimer();
+        this.dispatch({ type: "setOutputActive", active: false });
+      }
+    }
   }
 
   /** One lane's rendered gain: the event's value, or 0 while the lane is gated. */
@@ -219,47 +349,80 @@ export class AgiAudio {
   }
 
   setMuted(mute: boolean): void {
-    this.muted = mute;
-    this.applyMasterGain();
+    this.dispatch({ type: "setMuted", muted: mute });
   }
 
   toggleMute(): boolean {
-    this.setMuted(!this.muted);
-    return this.muted;
+    this.setMuted(!this.isMuted);
+    return this.isMuted;
+  }
+
+  /**
+   * Synchronously attempt to create/unlock the AudioContext inside a trusted
+   * user gesture. A pause owner outranks the unlock; never throws or awaits.
+   */
+  unlockFromGesture(): void {
+    if (this.machine.closed) return;
+    this.syncObservedContextState();
+    if (isAudioPaused(this.machine)) return;
+    if (!this.ctx) {
+      this.initContext(true);
+      return;
+    }
+    this.dispatch({ type: "requestUnlock", trustedGesture: true });
   }
 
   /**
    * Resumes AudioContext on user gesture to comply with browser autoplay policies.
-   * A pause owner outranks the unlock: the context stays frozen until released.
+   * Non-blocking: initiates unlock synchronously and resolves immediately so
+   * callers never deadlock on a pending, rejected, or unavailable AudioContext.
    */
   async resume(): Promise<void> {
-    if (this.ctx && this.ctx.state === "suspended" && !this.isPaused && !this.closedAudio) {
-      await this.ctx.resume();
-    }
+    this.unlockFromGesture();
   }
 
-  private initContext(): AudioContext {
-    if (!this.ctx) {
-      if (this.contextFactory) this.ctx = this.contextFactory();
-      else {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        this.ctx = new AudioCtx();
-      }
-      this.masterGain = this.ctx.createGain();
-      this.applyMasterGain();
-      this.masterGain.connect(this.ctx.destination);
-      // The context can reach "running" on its own — WebKit auto-resumes a
-      // context created suspended, an OS interruption ends — so a held pause
-      // is re-asserted from the state change, not only from our requests.
-      if (typeof this.ctx.addEventListener === "function") {
-        this.stateListener = () => this.syncContextPause();
-        this.ctx.addEventListener("statechange", this.stateListener);
-      }
-      this.syncContextPause();
+  private initContext(fromGesture = false): AudioContext | null {
+    if (this.machine.closed) return null;
+    if (this.ctx) return this.ctx;
+    let created: AudioContext | null;
+    try {
+      created = this.contextFactory ? this.contextFactory() : createDefaultBrowserAudioContext();
+    } catch {
+      created = null;
     }
+    if (!created) return null;
+    this.attachContext(created, null, fromGesture);
     return this.ctx;
+  }
+
+  private attachContext(
+    ctx: AudioContext,
+    pendingResume: Promise<boolean> | null,
+    fromGesture: boolean,
+  ): void {
+    this.ctx = ctx;
+    this.masterGain = ctx.createGain();
+    this.masterGain.connect(ctx.destination);
+    // The context can reach "running" or "interrupted" on its own — WebKit
+    // auto-resumes a context created suspended or ends an OS interruption — so
+    // state transitions flow back into the state machine on every statechange.
+    if (typeof ctx.addEventListener === "function") {
+      this.stateListener = () => this.onContextStateChange(ctx);
+      ctx.addEventListener("statechange", this.stateListener);
+    }
+    const observed = normalizeAudioContextState(ctx.state);
+    const adoptPending =
+      pendingResume !== null && (observed === "suspended" || observed === "interrupted");
+    this.dispatch({
+      type: "contextAttached",
+      contextState: observed,
+      pendingGestureResume: adoptPending,
+      fromGesture,
+    });
+    if (adoptPending && this.machine.pending === "resuming") {
+      const opId = this.machine.pendingId;
+      void pendingResume.then((ok) => this.onOperationSettled(ctx, opId, ok));
+    }
   }
 
   /**
@@ -267,8 +430,10 @@ export class AgiAudio {
    * owner set through setPauseOwner keeps the freeze after this releases.
    */
   setPaused(paused: boolean): void {
-    this.pausedAmbient = paused;
-    this.applyPause();
+    this.syncObservedContextState();
+    const wasPaused = isAudioPaused(this.machine);
+    this.dispatch({ type: "setPaused", paused });
+    this.reconcileTailTimerAfterPauseChange(wasPaused);
   }
 
   /**
@@ -277,88 +442,331 @@ export class AgiAudio {
    * context stays frozen until every owner and the ambient channel release.
    */
   setPauseOwner(owner: string, paused: boolean): void {
-    if (paused) this.pauseOwners.add(owner);
-    else this.pauseOwners.delete(owner);
-    this.applyPause();
+    this.syncObservedContextState();
+    const wasPaused = isAudioPaused(this.machine);
+    this.dispatch({ type: "setPauseOwner", owner, paused });
+    this.reconcileTailTimerAfterPauseChange(wasPaused);
   }
 
-  /** Silence is immediate; the clock freeze settles through syncContextPause. */
-  private applyPause(): void {
-    this.applyMasterGain();
-    this.syncContextPause();
-  }
-
-  private applyMasterGain(): void {
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setValueAtTime(
-        this.muted || this.isPaused ? 0 : this.volume,
-        this.ctx.currentTime,
-      );
+  private reconcileTailTimerAfterPauseChange(wasPaused: boolean): void {
+    const nowPaused = isAudioPaused(this.machine);
+    if (!wasPaused && nowPaused) {
+      this.clearTailReleaseTimer();
+    } else if (wasPaused && !nowPaused && !this.playing && this.machine.outputActive) {
+      this.scheduleTailRelease();
     }
   }
 
-  /**
-   * Drive the context toward the owners' answer: suspend() freezes
-   * currentTime — scheduled samples, envelope ramps and oscillator phases —
-   * where the muted master gain cannot. One transition runs at a time; a
-   * request made mid-flight marks a recheck so a rapid pause-release-pause
-   * ends frozen regardless of settle order. Rejections (a closed or
-   * replaced context) are swallowed: the gain is already zero, and the next
-   * request retries. A suspended context is only resumed when nothing holds
-   * the pause — output() and the autoplay unlock never lift an owner's hold.
-   */
-  private syncContextPause(): void {
+  private applyMasterGain(silent = shouldSilenceMasterGain(this.machine)): void {
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setValueAtTime(silent ? 0 : this.volume, this.ctx.currentTime);
+    }
+  }
+
+  private isOfflineContext(): boolean {
+    return typeof OfflineAudioContext !== "undefined" && this.ctx instanceof OfflineAudioContext;
+  }
+
+  private syncObservedContextState(): void {
     const ctx = this.ctx;
-    if (!ctx) return;
-    if (this.pauseTransition) {
-      this.pauseRequeue = true;
+    if (!ctx || this.machine.closed) return;
+    const live = normalizeAudioContextState(ctx.state);
+    if (live !== this.machine.contextState) {
+      this.dispatch({ type: "stateChanged", contextState: live });
+    }
+  }
+
+  private onContextStateChange(ctx: AudioContext): void {
+    if (this.ctx !== ctx) return;
+    this.dispatch({
+      type: "stateChanged",
+      contextState: normalizeAudioContextState(ctx.state),
+    });
+  }
+
+  private onOperationSettled(ctx: AudioContext, opId: number, ok: boolean): void {
+    if (this.ctx !== ctx) return;
+    this.dispatch({
+      type: "operationSettled",
+      opId,
+      ok,
+      contextState: normalizeAudioContextState(ctx.state),
+    });
+  }
+
+  private dispatch(event: AudioContextMachineEvent): void {
+    const previousContextState = this.machine.contextState;
+    const step = stepAudioContextMachine(this.machine, event);
+    this.machine = step.state;
+    for (const effect of step.effects) this.applyEffect(effect);
+    this.reconcileTailTimerAfterContextChange(previousContextState);
+  }
+
+  private reconcileTailTimerAfterContextChange(previous: ObservedAudioContextState): void {
+    const current = this.machine.contextState;
+    if (previous === current) return;
+    if (current !== "running") {
+      this.clearTailReleaseTimer();
+    } else if (!this.playing && this.machine.outputActive && !isAudioPaused(this.machine)) {
+      this.scheduleTailRelease();
+    }
+  }
+
+  private applyEffect(effect: AudioContextMachineEffect): void {
+    if (effect.type === "syncGain") {
+      this.applyMasterGain(effect.silent);
       return;
     }
-    let transition: (() => Promise<void>) | null = null;
-    if (this.isPaused && ctx.state === "running" && typeof ctx.suspend === "function")
-      transition = () => ctx.suspend();
-    else if (!this.isPaused && ctx.state === "suspended" && typeof ctx.resume === "function")
-      transition = () => ctx.resume();
-    if (!transition) return;
-    this.pauseTransition = true;
+    if (effect.type === "syncAudioSession") {
+      if (this.isOfflineContext()) {
+        if (!effect.eligible) this.audioSession.release(this.sessionOwner);
+        return;
+      }
+      if (effect.eligible) this.audioSession.acquire(this.sessionOwner);
+      else this.audioSession.release(this.sessionOwner);
+      return;
+    }
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (effect.type === "suspend") {
+      if (typeof ctx.suspend !== "function") {
+        this.onOperationSettled(ctx, effect.opId, false);
+        return;
+      }
+      let outcome: Promise<void>;
+      try {
+        outcome = Promise.resolve(ctx.suspend());
+      } catch (error) {
+        outcome = Promise.reject(error);
+      }
+      void outcome.then(
+        () => this.onOperationSettled(ctx, effect.opId, true),
+        () => this.onOperationSettled(ctx, effect.opId, false),
+      );
+      return;
+    }
+    if (typeof ctx.resume !== "function") {
+      this.onOperationSettled(ctx, effect.opId, false);
+      return;
+    }
     let outcome: Promise<void>;
     try {
-      outcome = Promise.resolve(transition());
+      outcome = Promise.resolve(ctx.resume());
     } catch (error) {
       outcome = Promise.reject(error);
     }
-    void outcome
-      .catch(() => {})
-      .then(() => {
-        this.pauseTransition = false;
-        if (this.pauseRequeue) {
-          this.pauseRequeue = false;
-          this.syncContextPause();
+    void outcome.then(
+      () => this.onOperationSettled(ctx, effect.opId, true),
+      () => this.onOperationSettled(ctx, effect.opId, false),
+    );
+  }
+
+  private clearTailReleaseTimer(): void {
+    if (this.tailReleaseTimer !== null) {
+      this.timer.clearTimeout(this.tailReleaseTimer);
+      this.tailReleaseTimer = null;
+    }
+    this.tailLastTime = -1;
+    this.tailStalledWakes = 0;
+  }
+
+  private markOutputActive(at: number): void {
+    this.clearTailReleaseTimer();
+    if (at > this.scheduledUntil) this.scheduledUntil = at;
+    this.dispatch({ type: "setOutputActive", active: true });
+  }
+
+  private scheduleTailRelease(stalledWakes = 0): void {
+    this.clearTailReleaseTimer();
+    if (this.machine.closed || isAudioPaused(this.machine)) return;
+    const ctx = this.ctx;
+    const now = ctx?.currentTime ?? 0;
+    const remaining = ctx ? this.scheduledUntil - now : 0;
+    if (remaining <= 0) {
+      this.scheduledUntil = 0;
+      this.hadAudibleRender = false;
+      this.dispatch({ type: "setOutputActive", active: false });
+      return;
+    }
+    if (this.machine.contextState !== "running") return;
+    this.tailLastTime = now;
+    this.tailStalledWakes = stalledWakes;
+    const delayMs = Math.max(1, Math.ceil(remaining * 1000));
+    this.tailReleaseTimer = this.timer.setTimeout(() => this.onTailReleaseTimer(), delayMs);
+  }
+
+  private onTailReleaseTimer(): void {
+    const previousTime = this.tailLastTime;
+    const stalledWakes = this.tailStalledWakes;
+    this.tailReleaseTimer = null;
+    this.tailLastTime = -1;
+    this.tailStalledWakes = 0;
+    if (this.machine.closed || this.playing || isAudioPaused(this.machine)) return;
+    this.syncObservedContextState();
+    const ctx = this.ctx;
+    if (!ctx || this.machine.contextState === "closed") {
+      this.scheduledUntil = 0;
+      this.hadAudibleRender = false;
+      this.dispatch({ type: "setOutputActive", active: false });
+      return;
+    }
+    const now = ctx.currentTime;
+    if (now < this.scheduledUntil) {
+      // Preserve an unplayed scheduled tail while interrupted or suspended, and
+      // reschedule whenever the wall clock ran ahead of a running audio clock.
+      if (this.machine.contextState !== "running") return;
+      if (now > previousTime) {
+        this.scheduleTailRelease(0);
+        return;
+      }
+      if (stalledWakes < MAX_STALLED_TAIL_WAKES) {
+        this.scheduleTailRelease(stalledWakes + 1);
+        return;
+      }
+    }
+    this.scheduledUntil = 0;
+    this.hadAudibleRender = false;
+    this.dispatch({ type: "setOutputActive", active: false });
+  }
+
+  private hasAudibleLane(): boolean {
+    const count = this.family === "speaker" ? 1 : 4;
+    for (let lane = 0; lane < count; lane++) {
+      if (this.laneAudible[lane] !== false && (this.laneProgrammed[lane] ?? 0) > 0) return true;
+    }
+    return false;
+  }
+
+  private hasAudibleIigsVoice(): boolean {
+    if (this.iigsSystemVolumeLevel <= 0) return false;
+    for (const voice of this.iigsActiveVoices.values()) {
+      if (voice.volume > 0) return true;
+    }
+    return false;
+  }
+
+  private hasAudibleOutput(event: SoundOutput): boolean {
+    if (event.kind === "iigs") return this.hasAudibleIigsVoice();
+    return this.hasAudibleLane();
+  }
+
+  private recordRenderedAudibility(event: SoundOutput, at: number): void {
+    if (this.hasAudibleOutput(event)) {
+      this.hadAudibleRender = true;
+      this.markOutputActive(at);
+      return;
+    }
+    if (!this.hadAudibleRender) return;
+    const now = this.ctx?.currentTime ?? 0;
+    if (at > this.scheduledUntil) this.scheduledUntil = at;
+    if (this.scheduledUntil <= now) {
+      this.scheduledUntil = 0;
+      this.hadAudibleRender = false;
+      this.clearTailReleaseTimer();
+      this.dispatch({ type: "setOutputActive", active: false });
+    }
+  }
+
+  /** Explicitly bind the renderer to one authoritative host stream namespace. */
+  bindStreamNamespace(namespace: string): void {
+    this.stop();
+    this.boundStreamNamespace = namespace;
+    this.activeStreamNamespace = namespace;
+    this.retiredStreamGeneration = -1;
+    this.acceptingNewNamespace = false;
+    this.lastRetiredNamespace = null;
+  }
+
+  private isStreamRetired(stream: string): boolean {
+    const parsed = parseStreamGeneration(stream);
+    if (parsed === null) {
+      if (this.boundStreamNamespace !== null) return true;
+      return stream === this.lastRetiredOpaqueStream;
+    }
+    if (this.boundStreamNamespace !== null) {
+      if (parsed.namespace !== this.boundStreamNamespace) return true;
+      return parsed.generation <= this.retiredStreamGeneration;
+    }
+    if (this.activeStreamNamespace === null) return false;
+    if (parsed.namespace === this.activeStreamNamespace)
+      return parsed.generation <= this.retiredStreamGeneration;
+    if (!this.acceptingNewNamespace) return true;
+    if (parsed.namespace === this.lastRetiredNamespace) return true;
+    const nsEpoch = parseNamespaceEpoch(parsed.namespace);
+    if (
+      nsEpoch !== null &&
+      nsEpoch.prefix === this.activeEpochPrefix &&
+      nsEpoch.epoch < this.minNextHostEpoch
+    )
+      return true;
+    return false;
+  }
+
+  private acceptStream(stream: string): void {
+    const parsed = parseStreamGeneration(stream);
+    if (parsed === null) return;
+    if (this.activeStreamNamespace !== parsed.namespace) {
+      if (this.activeStreamNamespace !== null)
+        this.lastRetiredNamespace = this.activeStreamNamespace;
+      this.activeStreamNamespace = parsed.namespace;
+      this.retiredStreamGeneration = parsed.generation - 1;
+      const nsEpoch = parseNamespaceEpoch(parsed.namespace);
+      if (nsEpoch !== null) {
+        if (this.activeEpochPrefix === nsEpoch.prefix) {
+          if (nsEpoch.epoch > this.activeHostEpoch) this.activeHostEpoch = nsEpoch.epoch;
+        } else {
+          this.activeEpochPrefix = nsEpoch.prefix;
+          this.activeHostEpoch = nsEpoch.epoch;
+          this.minNextHostEpoch = nsEpoch.epoch;
         }
-      });
+      } else {
+        this.activeEpochPrefix = null;
+        this.activeHostEpoch = -1;
+        this.minNextHostEpoch = 0;
+      }
+    } else if (parsed.generation - 1 > this.retiredStreamGeneration) {
+      this.retiredStreamGeneration = parsed.generation - 1;
+    }
+    this.acceptingNewNamespace = false;
+  }
+
+  private retireStream(stream: string): void {
+    const parsed = parseStreamGeneration(stream);
+    if (parsed === null) {
+      this.lastRetiredOpaqueStream = stream;
+      return;
+    }
+    if (
+      this.activeStreamNamespace === parsed.namespace &&
+      parsed.generation > this.retiredStreamGeneration
+    ) {
+      this.retiredStreamGeneration = parsed.generation;
+    }
   }
 
   /** Apply a whole heartbeat at one context time, including natural completion. */
   outputTick(packet: SoundTick): void {
-    if (this.closedAudio || this.retiredStreams.has(packet.stream)) return;
+    if (this.machine.closed || this.isStreamRetired(packet.stream)) return;
     if (packet.amigaRegion !== undefined) this.setAmigaRegion(packet.amigaRegion);
     const at = this.tickTime(packet);
     if (at === null) return;
     for (const event of packet.outputs) this.render(event, at);
     if (packet.complete) {
-      this.retiredStreams.add(packet.stream);
+      this.retireStream(packet.stream);
       this.timing = null;
+      if (this.hadAudibleRender && at > this.scheduledUntil) this.scheduledUntil = at;
       // The chip's DAC and analogue capacitors survive a SOUND terminator.
       if (this.family !== "paula" && this.family !== "paula-2.082" && this.family !== "psg")
         this.releaseGraph(at);
       else this.playing = false;
+      this.scheduleTailRelease();
     }
   }
 
   /** Immediate register writes, or explicitly identified logical ticks. */
   output(event: SoundOutput, timing?: SoundTiming): void {
-    if (this.closedAudio) return;
-    const at = timing ? this.tickTime(timing) : this.initContext().currentTime;
+    if (this.machine.closed) return;
+    const at = timing ? this.tickTime(timing) : (this.initContext()?.currentTime ?? null);
     if (at !== null) this.render(event, at);
   }
 
@@ -366,15 +774,17 @@ export class AgiAudio {
     if (
       !Number.isSafeInteger(position.tick) ||
       position.tick < 0 ||
-      this.retiredStreams.has(position.stream)
+      this.isStreamRetired(position.stream)
     )
       return null;
     const ctx = this.initContext();
+    if (!ctx) return null;
     if (this.timing?.stream !== position.stream) {
       if (this.timing) {
-        this.retiredStreams.add(this.timing.stream);
+        this.retireStream(this.timing.stream);
         this.releaseGraph(ctx.currentTime);
       }
+      this.acceptStream(position.stream);
       this.timing = {
         stream: position.stream,
         tick: position.tick,
@@ -400,7 +810,7 @@ export class AgiAudio {
   }
 
   private render(event: SoundOutput, at: number): void {
-    if (this.closedAudio) return;
+    if (this.machine.closed) return;
     // The two Amiga drivers loop different buffers; a source's buffer
     // cannot be reassigned, so a driver change rebuilds the voices.
     const family = event.kind === "paula" && event.driver === "2.082" ? "paula-2.082" : event.kind;
@@ -409,10 +819,17 @@ export class AgiAudio {
       this.family = family;
     }
     const ctx = this.initContext();
+    if (!ctx) return;
+    this.syncObservedContextState();
     // A held pause keeps a fresh or suspended context frozen; without one
-    // this is still the autoplay-unlock retry the suspended state needs.
-    this.syncContextPause();
+    // this attempts non-gesture unlock once without spamming rejections.
+    this.dispatch({ type: "requestUnlock", trustedGesture: false });
     this.playing = true;
+    this.applySoundEvent(ctx, event, at);
+    this.recordRenderedAudibility(event, at);
+  }
+
+  private applySoundEvent(ctx: AudioContext, event: SoundOutput, at: number): void {
     const maxFreq = (ctx.sampleRate || 48000) / 2;
     if (event.kind === "iigs") {
       if (!this.iigsVolume) {
@@ -421,14 +838,30 @@ export class AgiAudio {
         this.activeNodes.push(this.iigsVolume);
       }
       if (event.event === "system-volume") {
+        this.iigsSystemVolumeLevel = event.volume >> 4;
         // ROM 01 FF:420a..4216 writes the upper nibble to the system DAC.
-        this.iigsVolume.gain.setValueAtTime((event.volume >> 4) / 15, at);
+        this.iigsVolume.gain.setValueAtTime(this.iigsSystemVolumeLevel / 15, at);
         return;
       }
       if (event.event === "all-off") {
+        this.iigsActiveVoices.clear();
         this.iigsSynth?.output(event, at);
         this.iigsFallbackOutput(ctx, event, maxFreq, at);
         return;
+      }
+      if (event.event === "note-off") {
+        this.iigsActiveVoices.delete(event.voice);
+      } else if (event.event === "note-on") {
+        this.iigsActiveVoices.set(event.voice, {
+          channel: event.channel,
+          volume: event.volume,
+        });
+      } else if (event.event === "sample") {
+        this.iigsActiveVoices.set(event.voice, { channel: -1, volume: 127 });
+      } else if (event.event === "volume") {
+        for (const voice of this.iigsActiveVoices.values()) {
+          if (voice.channel === event.channel) voice.volume = event.volume;
+        }
       }
       if (this.iigsSources || event.event === "sample") {
         this.iigsSynth ??= new IigsSynth(
@@ -584,14 +1017,31 @@ export class AgiAudio {
         this.setLaneGain(lane, 0, this.ctx.currentTime);
       }
     }
-    if (this.timing) this.retiredStreams.add(this.timing.stream);
+    if (this.timing) this.retireStream(this.timing.stream);
     this.timing = null;
     this.playing = false;
+    if (this.family === "psg") {
+      this.clearTailReleaseTimer();
+      this.scheduledUntil = 0;
+      this.hadAudibleRender = false;
+      this.dispatch({ type: "setOutputActive", active: false });
+    } else {
+      this.scheduleTailRelease();
+    }
   }
 
   stop(): void {
-    if (this.timing) this.retiredStreams.add(this.timing.stream);
+    if (this.timing) this.retireStream(this.timing.stream);
     this.timing = null;
+    if (this.boundStreamNamespace === null) {
+      this.acceptingNewNamespace = true;
+      if (this.activeEpochPrefix !== null && this.activeHostEpoch >= 0) {
+        this.minNextHostEpoch = Math.max(this.minNextHostEpoch, this.activeHostEpoch + 1);
+      }
+    }
+    this.clearTailReleaseTimer();
+    this.scheduledUntil = 0;
+    this.hadAudibleRender = false;
     this.releaseGraph();
     for (const graph of this.retiredGraphs) {
       for (const node of graph) {
@@ -604,6 +1054,7 @@ export class AgiAudio {
       }
     }
     this.retiredGraphs.clear();
+    this.dispatch({ type: "setOutputActive", active: false });
   }
 
   /** Detach the register state now; let scheduled voices finish at their tick. */
@@ -617,6 +1068,16 @@ export class AgiAudio {
     const detach = (): void => {
       for (const node of graph) node.disconnect();
       this.retiredGraphs.delete(graph);
+      if (
+        !this.playing &&
+        this.retiredGraphs.size === 0 &&
+        (!this.ctx || this.ctx.currentTime >= this.scheduledUntil)
+      ) {
+        this.clearTailReleaseTimer();
+        this.scheduledUntil = 0;
+        this.hadAudibleRender = false;
+        this.dispatch({ type: "setOutputActive", active: false });
+      }
     };
     if (scheduled && graph.length > 0) {
       this.retiredGraphs.add(graph);
@@ -641,6 +1102,8 @@ export class AgiAudio {
     this.iigsSynth = null;
     this.iigsVolume = null;
     this.iigsFallback.clear();
+    this.iigsActiveVoices.clear();
+    this.iigsSystemVolumeLevel = 15;
     this.divisors.fill(0);
     this.latchedRegister = 0;
     // Fresh channels have no programmed volume; the lane gates themselves
@@ -670,11 +1133,9 @@ export class AgiAudio {
    * gameplay instance is another AgiAudio and is untouched.
    */
   async close(): Promise<void> {
-    if (this.closedAudio) return;
-    this.closedAudio = true;
-    this.pauseOwners.clear();
-    this.pausedAmbient = false;
+    if (this.machine.closed) return;
     this.stop();
+    this.dispatch({ type: "close" });
     const ctx = this.ctx;
     try {
       this.masterGain?.disconnect();

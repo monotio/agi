@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { DEADLINES } from "../../test/deadlines.ts";
 
 const configUrl = new URL("../configs/genesis.ts", import.meta.url);
 for (const location of ["../../", "../"]) {
@@ -21,7 +22,7 @@ for (const location of ["../../", "../"]) {
         cwd,
         env: { ...process.env, OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "" },
         encoding: "utf8",
-        timeout: 10_000,
+        timeout: DEADLINES.childProcess,
       },
     );
     assert.equal(

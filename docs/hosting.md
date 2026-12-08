@@ -9,7 +9,8 @@ copy.
 Run `npm ci` at the root, then `npm run build`, and serve `app/dist` over HTTPS. Copy the security and cache
 headers from [app/staticwebapp.config.json](../app/staticwebapp.config.json):
 CSP, HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` and
-`Cache-Control`. Keep `https://api.openai.com` and `https://api.anthropic.com` in
+`Cache-Control`. Keep `https://api.openai.com`, `https://api.anthropic.com` and
+`https://generativelanguage.googleapis.com` in
 CSP `connect-src` so browser provider requests can reach them. The CSP permits
 local workers, blob media and image previews, and restricts scripts to the app's
 origin. Configure the `/assets/*` immutable cache rule alongside the default
@@ -49,6 +50,7 @@ deployed `index.html`.
       "author": "Your studio",
       "license": "MIT",
       "path": "games/garden/",
+      "preview": "cover.png",
       "files": [
         "LOGDIR",
         "PICDIR",
@@ -72,10 +74,13 @@ deployed `index.html`.
   authoring conversations.
 - Paths are relative to the manifest on the same origin, including when the app
   is hosted under a subpath.
+- `preview` is optional: the file name of a PNG cover in the game's directory,
+  outside `files`. The card shows it before play.
 
-Each entry appears in **Your games** with a checked opening screenshot and
-**Play**. The opening check runs when its card comes into view and reports
-missing or broken resources before play. Playing stores that release in the
+Each entry appears in **Your games** with **Play**, and with its cover when it
+has one. Nothing else loads before play: **Play** fetches the declared files and
+checks the opening, reporting missing or broken resources before the game
+starts. Playing stores that release in the
 browser; later visits use the saved copy and checkpoint. Change the entry's
 version when you publish changed resources, so an existing player's saved
 release stays intact.

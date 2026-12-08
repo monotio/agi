@@ -56,6 +56,109 @@ function difference(base: unknown, next: unknown): Patch | undefined {
     return undefined;
   return { value: next };
 }
+const MISSING = Symbol("missing");
+function differenceAgainst(base: unknown, predecessor: unknown, next: unknown): Patch | undefined {
+  if (Object.is(base, next) && Object.is(predecessor, next)) return undefined;
+  if (plain(base) && plain(predecessor) && plain(next)) {
+    const fields: Record<string, Patch> = Object.create(null);
+    for (const key of Object.keys(next)) {
+      const hasBase = Object.hasOwn(base, key);
+      const hasPred = Object.hasOwn(predecessor, key);
+      const patch = differenceAgainst(
+        hasBase ? base[key] : MISSING,
+        hasPred ? predecessor[key] : MISSING,
+        next[key],
+      );
+      if (patch !== undefined || !hasBase || !hasPred) fields[key] = patch ?? { value: next[key] };
+    }
+    const keys = Object.keys(next).sort(compareCodePoints);
+    const sameBaseKeys = keys.length === Object.keys(base).length;
+    const samePredKeys = keys.length === Object.keys(predecessor).length;
+    return Object.keys(fields).length === 0 && sameBaseKeys && samePredKeys
+      ? undefined
+      : { keys, fields };
+  }
+  if (
+    base !== MISSING &&
+    predecessor !== MISSING &&
+    difference(base, next) === undefined &&
+    difference(predecessor, next) === undefined
+  )
+    return undefined;
+  return { value: next };
+}
+function expandObjectPatch(value: Record<string, unknown>): {
+  readonly fields: Record<string, Patch>;
+  readonly keys: readonly string[];
+} {
+  const keys = Object.keys(value).sort(compareCodePoints);
+  const fields: Record<string, Patch> = Object.create(null);
+  for (const key of keys) fields[key] = { value: value[key] };
+  return { keys, fields };
+}
+function injectRevertedPatch(basePatch: Patch, nextPatch: Patch, baseValue: unknown): Patch {
+  if ("value" in nextPatch) return nextPatch;
+  const baseObj =
+    "fields" in basePatch
+      ? basePatch
+      : plain(basePatch.value)
+        ? expandObjectPatch(basePatch.value)
+        : undefined;
+  if (baseObj === undefined) {
+    if (!plain(baseValue)) return nextPatch;
+    let changed = false;
+    const fields: Record<string, Patch> = Object.assign(Object.create(null), nextPatch.fields);
+    for (const key of nextPatch.keys) {
+      if (Object.hasOwn(nextPatch.fields, key) || !Object.hasOwn(baseValue, key)) continue;
+      fields[key] = { value: structuredClone(baseValue[key]) };
+      changed = true;
+    }
+    return changed ? { keys: nextPatch.keys, fields } : nextPatch;
+  }
+  const baseKeys = new Set(baseObj.keys);
+  const baseRecord = plain(baseValue) ? baseValue : undefined;
+  let changed = false;
+  const fields: Record<string, Patch> = Object.create(null);
+  for (const key of nextPatch.keys) {
+    if (Object.hasOwn(nextPatch.fields, key)) {
+      const nextField = nextPatch.fields[key]!;
+      if (baseKeys.has(key) && Object.hasOwn(baseObj.fields, key)) {
+        const rebasedField = injectRevertedPatch(
+          baseObj.fields[key]!,
+          nextField,
+          baseRecord?.[key],
+        );
+        fields[key] = rebasedField;
+        if (rebasedField !== nextField) changed = true;
+      } else {
+        fields[key] = nextField;
+      }
+      continue;
+    }
+    if (
+      baseRecord !== undefined &&
+      Object.hasOwn(baseRecord, key) &&
+      (!baseKeys.has(key) || Object.hasOwn(baseObj.fields, key))
+    ) {
+      fields[key] = { value: structuredClone(baseRecord[key]) };
+      changed = true;
+    }
+  }
+  return changed ? { keys: nextPatch.keys, fields } : nextPatch;
+}
+/**
+ * Preserve every existing field in `nextPatch` for hash compatibility with
+ * earlier journal archives, and only inject keys that `basePatch` changed
+ * and `nextPatch` omitted by reverting back to `baseData`.
+ */
+export function rebaseMetadataPatch(
+  basePatch: Patch,
+  nextPatch: Patch,
+  baseData?: CachedGameData,
+): Patch {
+  if (baseData === undefined) return nextPatch;
+  return injectRevertedPatch(basePatch, nextPatch, metadata(baseData));
+}
 function applyPatch(base: unknown, patch: Patch): unknown {
   if ("value" in patch) return patch.value;
   const record = plain(base) ? base : {};
@@ -88,6 +191,7 @@ export interface ProjectJournalCapture {
 export function captureProjectJournal(input: {
   readonly request: ProjectCommitRequest;
   readonly base: CachedGameData;
+  readonly predecessor?: ProjectCommitRequest["data"];
   readonly expected: NonNullable<ProjectCommitRequest["expected"]>;
   readonly openedAt: number;
   readonly baseImage: string;
@@ -96,7 +200,9 @@ export function captureProjectJournal(input: {
 }): ProjectJournalCapture {
   const { data, documents, ...identity } = input.request;
   const original = metadata(data);
-  const patch = difference(metadata(input.base), original) ?? {
+  const patch = (input.predecessor === undefined
+    ? difference(metadata(input.base), original)
+    : differenceAgainst(metadata(input.base), metadata(input.predecessor), original)) ?? {
     fields: Object.create(null),
     keys: Object.keys(original).sort(compareCodePoints),
   };
