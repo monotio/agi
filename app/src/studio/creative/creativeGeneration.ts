@@ -321,9 +321,72 @@ interface ReviewState {
 
 interface OfferState {
   readonly offer: OpenAiImageOffer;
-  stale: boolean;
-  intake?: CreativeImageIntake;
+  readonly stale: boolean;
+  readonly intake?: CreativeImageIntake;
 }
+
+interface SpendState {
+  readonly reported: ReportedSpend;
+  readonly budgetStopped: boolean;
+}
+
+type GenerationMachineState =
+  | {
+      readonly kind: "compose";
+      readonly notice: string;
+      readonly failure: CreativeGenerationFailureInfo | null;
+      readonly spend: SpendState | null;
+      readonly cancelledSubmitOpId?: number;
+    }
+  | {
+      readonly kind: "preparing";
+      readonly opId: number;
+      readonly notice: string;
+      readonly failure: CreativeGenerationFailureInfo | null;
+    }
+  | {
+      readonly kind: "review";
+      readonly review: ReviewState;
+      readonly notice: string;
+      readonly failure: CreativeGenerationFailureInfo | null;
+    }
+  | {
+      readonly kind: "submitting";
+      readonly opId: number;
+      readonly review: ReviewState;
+      readonly job: AbortController;
+      readonly partialImage: Uint8Array | null;
+      readonly spend: SpendState | null;
+      readonly notice: string;
+      readonly failure: CreativeGenerationFailureInfo | null;
+    }
+  | {
+      readonly kind: "offer";
+      readonly opId: number;
+      readonly review: ReviewState;
+      readonly offer: OfferState;
+      readonly decodeController: AbortController | null;
+      readonly writePending: boolean;
+      readonly spend: SpendState | null;
+      readonly notice: string;
+      readonly failure: CreativeGenerationFailureInfo | null;
+    }
+  | {
+      readonly kind: "using";
+      readonly opId: number;
+      readonly review: ReviewState;
+      readonly offer: OfferState;
+      readonly job: AbortController;
+      readonly writeInFlight: boolean;
+      readonly spend: SpendState | null;
+      readonly notice: string;
+      readonly failure: CreativeGenerationFailureInfo | null;
+    }
+  | {
+      readonly kind: "disposed";
+      readonly notice: string;
+      readonly failure: CreativeGenerationFailureInfo | null;
+    };
 
 /**
  * Carries a refusal reason through the controller's own throws. Hosts raise
@@ -419,8 +482,38 @@ function sameGenerationContext(
   );
 }
 
+function isWorkspaceClosedOrMoved(
+  fresh: CreativeGenerationContext,
+  pinned: CreativeGenerationContext,
+): boolean {
+  return (
+    fresh.closed || fresh.workspaceId !== pinned.workspaceId || fresh.lifetime !== pinned.lifetime
+  );
+}
+
 function fail(reason: CreativeGenerationFailure, message: string): GenerationRefusal {
   return new GenerationRefusal(reason, message);
+}
+
+function spendOf(state: GenerationMachineState): SpendState | null {
+  switch (state.kind) {
+    case "compose":
+    case "submitting":
+    case "offer":
+    case "using":
+      return state.spend;
+    case "preparing":
+    case "review":
+    case "disposed":
+      return null;
+  }
+}
+
+function mergeSpend(previous: SpendState | null, reported: ReportedSpend): SpendState {
+  return {
+    reported,
+    budgetStopped: previous?.budgetStopped ?? false,
+  };
 }
 
 class CreativeGenerationControllerImpl implements CreativeGenerationController {
@@ -431,21 +524,16 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
     signal?: AbortSignal,
   ) => Promise<CreativeImageIntake>;
   private readonly listeners = new Set<() => void>();
-  private phaseState: CreativeGenerationPhase = "compose";
-  private noticeText = "";
-  private failureInfo: CreativeGenerationFailureInfo | null = null;
-  private reviewState: ReviewState | null = null;
-  private offerState: OfferState | null = null;
-  private partialBytes: Uint8Array | null = null;
-  private spendState: ReportedSpend | null = null;
-  private budgetStopped = false;
-  private job: { readonly controller: AbortController; cancelled: boolean } | null = null;
-  private isDisposed = false;
+  private state: GenerationMachineState = {
+    kind: "compose",
+    notice: "",
+    failure: null,
+    spend: null,
+  };
   private versionCount = 0;
   /**
-   * Async-operation ownership: the latest admitted preparation carries the
-   * newest stamp. discardReview and dispose invalidate a pending one, so a
-   * job that resolves late publishes nothing — no review, phase or notice.
+   * Async-operation ownership: every admitted operation and cancellation
+   * advances the monotonic stamp so late continuations publish nothing.
    */
   private operationStamp = 0;
 
@@ -457,31 +545,46 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
   }
 
   get phase(): CreativeGenerationPhase {
-    return this.phaseState;
+    return this.state.kind === "disposed" ? "compose" : this.state.kind;
   }
   get notice(): string {
-    return this.noticeText;
+    return this.state.notice;
   }
   get failure(): CreativeGenerationFailureInfo | null {
-    return this.failureInfo;
+    return this.state.failure;
   }
   get review(): CreativeGenerationReview | null {
-    return this.reviewState?.record ?? null;
+    switch (this.state.kind) {
+      case "review":
+      case "submitting":
+      case "offer":
+      case "using":
+        return this.state.review.record;
+      case "compose":
+      case "preparing":
+      case "disposed":
+        return null;
+    }
   }
   get offer(): OpenAiImageOffer | null {
-    return this.offerState?.offer ?? null;
+    return this.state.kind === "offer" || this.state.kind === "using"
+      ? this.state.offer.offer
+      : null;
   }
   get spend(): ReportedSpend | null {
-    return this.spendState ? { ...this.spendState } : null;
+    const spend = spendOf(this.state);
+    return spend ? { ...spend.reported } : null;
   }
   get partialImage(): Uint8Array | null {
-    return this.partialBytes;
+    return this.state.kind === "submitting" ? this.state.partialImage : null;
   }
   get offerStale(): boolean {
-    return this.offerState?.stale ?? false;
+    return this.state.kind === "offer" || this.state.kind === "using"
+      ? this.state.offer.stale
+      : false;
   }
   get disposed(): boolean {
-    return this.isDisposed;
+    return this.state.kind === "disposed";
   }
   get version(): number {
     return this.versionCount;
@@ -497,30 +600,45 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
     for (const listener of this.listeners) listener();
   }
 
-  private refuse(reason: CreativeGenerationFailure, message: string, detail?: string): void {
-    this.failureInfo = { reason, message, ...(detail === undefined ? {} : { detail }) };
-    this.noticeText = message;
+  private transition(next: GenerationMachineState): void {
+    this.state = next;
     this.changed();
   }
 
-  private checkAlive(): void {
-    if (this.isDisposed) throw fail("closed", "This generation panel is closed.");
+  private nextOpId(): number {
+    return ++this.operationStamp;
   }
 
-  /** A job is abandoned when the panel closed or a newer operation took over. */
-  private abandoned(stamp: number): boolean {
-    return this.isDisposed || stamp !== this.operationStamp;
+  private isCurrentOp(opId: number): boolean {
+    return this.state.kind !== "disposed" && opId === this.operationStamp;
+  }
+
+  private activeState<K extends "preparing" | "submitting" | "offer" | "using">(
+    kind: K,
+    opId: number,
+  ): Extract<GenerationMachineState, { readonly kind: K }> | null {
+    if (!this.isCurrentOp(opId) || this.state.kind !== kind) return null;
+    return this.state as Extract<GenerationMachineState, { readonly kind: K }>;
+  }
+
+  private refuse(reason: CreativeGenerationFailure, message: string, detail?: string): void {
+    const failure: CreativeGenerationFailureInfo = {
+      reason,
+      message,
+      ...(detail === undefined ? {} : { detail }),
+    };
+    this.transition({ ...this.state, failure, notice: message });
   }
 
   /**
    * Boundary check against the pinned review context: a closed or moved
-   * workspace refuses `closed`, any other drift refuses `superseded`.
+   * workspace or lifetime refuses `closed`, any other drift refuses `superseded`.
    */
   private async checkContext(
     pinned: CreativeGenerationContext,
   ): Promise<CreativeGenerationContext> {
     const fresh = await this.host.context();
-    if (fresh.closed || fresh.workspaceId !== pinned.workspaceId)
+    if (isWorkspaceClosedOrMoved(fresh, pinned))
       throw fail("closed", "The workspace changed; the reviewed request was dropped.");
     if (!sameGenerationContext(fresh, pinned))
       throw fail("superseded", "The work changed since the review; review the request again.");
@@ -531,9 +649,13 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
    * Every image input the review froze must still resolve to the same
    * encoded bytes; a moved or edited source revokes the decision.
    */
-  private async checkConsulted(consulted: readonly ConsultedMaterial[]): Promise<void> {
+  private async checkConsulted(
+    consulted: readonly ConsultedMaterial[],
+    opId: number,
+  ): Promise<void> {
     for (const entry of consulted) {
       const resolved = await this.host.material(entry.identity);
+      if (!this.isCurrentOp(opId)) return;
       if (resolved === null || resolved.record.encoded.hash !== entry.encodedHash)
         throw fail("superseded", "A consulted source changed; review the request again.");
     }
@@ -597,9 +719,9 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
     readonly width: number;
     readonly height: number;
   } | null> {
-    if (this.isDisposed) return null;
+    if (this.disposed) return null;
     const found = await this.host.raster(identity);
-    if (found === null) return null;
+    if (this.disposed || found === null) return null;
     return {
       pixels: found.pixels,
       width: found.record.normalized.width,
@@ -617,23 +739,22 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
   }
 
   async prepareReview(input: CreativeGenerationInput): Promise<void> {
-    if (this.isDisposed) return this.refuse("closed", "This generation panel is closed.");
-    if (this.phaseState === "submitting" || this.phaseState === "using")
+    if (this.state.kind === "disposed")
+      return this.refuse("closed", "This generation panel is closed.");
+    if (this.state.kind === "submitting" || this.state.kind === "using")
       return this.refuse("busy", "A generation is running; wait for it or cancel it first.");
-    if (this.phaseState === "offer")
+    if (this.state.kind === "offer")
       return this.refuse("invalid-request", "Settle the held offer before a new request.");
-    const stamp = ++this.operationStamp;
-    this.spendState = null;
-    this.phaseState = "preparing";
-    this.failureInfo = null;
-    this.reviewState = null;
-    this.changed();
+    const opId = this.nextOpId();
+    this.transition({ kind: "preparing", opId, notice: "", failure: null });
+    if (!this.isCurrentOp(opId)) return;
     // Every offered field is read once here; the caller mutating the form
     // object afterwards cannot change what this review freezes.
     const kind = input.kind;
     const role = input.role;
     const model = input.model;
     const prompt = input.prompt;
+    const title = input.title;
     const size = input.size;
     const quality = input.quality;
     const background = input.background;
@@ -645,7 +766,7 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
       // The host's snapshot is a token object: own a copy so a caller
       // mutating the shared record cannot move the pinned context.
       const before = { ...(await this.host.context()) };
-      if (this.abandoned(stamp)) return;
+      if (!this.isCurrentOp(opId)) return;
       if (before.closed) throw fail("closed", "The workspace is closed.");
       if (before.busy)
         throw fail("busy", "A creative Save is in progress; try again once it finishes.");
@@ -666,7 +787,7 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
         if (assetRef === undefined)
           throw fail("invalid-request", `A ${kind} needs the asset it departs from.`);
         const asset = await this.resolveMaterial(assetRef, "The asset");
-        if (this.abandoned(stamp)) return;
+        if (!this.isCurrentOp(opId)) return;
         const header = inspectCreativeImageHeader(asset.encoded);
         if (!header.ok)
           throw fail("invalid-request", `The asset could not be read: ${header.message}`);
@@ -686,7 +807,7 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
               "Edit selection works on upright sources; this image carries a stored rotation.",
             );
           const raster = await this.host.raster(assetRef);
-          if (this.abandoned(stamp)) return;
+          if (!this.isCurrentOp(opId)) return;
           if (raster === null)
             throw fail("invalid-request", "The asset's pixels are not available any more.");
           const oriented = orientedImageDimensions(header.header);
@@ -735,7 +856,7 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
         if (entry === undefined)
           throw fail("invalid-request", "Only approved board references can leave the browser.");
         const material = await this.resolveMaterial(entry.source, "A reference");
-        if (this.abandoned(stamp)) return;
+        if (!this.isCurrentOp(opId)) return;
         materials.push({
           identity: { ...entry.source },
           roles: entry.roles.map(String),
@@ -765,20 +886,20 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
       });
 
       const pinned = await this.checkContext(before);
-      if (this.abandoned(stamp)) return;
+      if (!this.isCurrentOp(opId)) return;
       // The material capture is issued against the same pinned instant:
       // it freezes the consulted records and authority axes the Use stage
       // will recheck inside the workspace's serialized admission.
       const capture = this.host.issueCapture?.({
         keys: consulted.map((entry) => versionRefKey(entry.identity)),
       });
-      if (this.abandoned(stamp)) return;
+      if (!this.isCurrentOp(opId)) return;
       // The published review is detached and frozen: host token objects,
       // form state and board arrays mutate on their own clock, and the
       // reviewed decision must stay the one the user saw.
       const record: CreativeGenerationReview = Object.freeze({
         summary: Object.freeze(prepared.summary),
-        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(title !== undefined ? { title } : {}),
         images: Object.freeze(
           prepared.summary.images.map((image, index) =>
             Object.freeze({
@@ -802,14 +923,14 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
               })
             : undefined,
       });
-      this.reviewState = { record, prepared, consulted, capture, selection: selectionState };
-      this.offerState = null;
-      this.phaseState = "review";
-      this.noticeText = "";
-      this.failureInfo = null;
-      this.changed();
+      this.transition({
+        kind: "review",
+        review: { record, prepared, consulted, capture, selection: selectionState },
+        notice: "",
+        failure: null,
+      });
     } catch (error) {
-      if (this.abandoned(stamp)) return;
+      if (!this.isCurrentOp(opId)) return;
       const reason =
         error instanceof GenerationRefusal
           ? error.reason
@@ -818,245 +939,395 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
             : error instanceof CreativeSelectionError
               ? "invalid-request"
               : "invalid-request";
-      this.phaseState = "compose";
-      this.refuse(reason, ...failureText(error));
+      const [message, detail] = failureText(error);
+      this.transition({
+        kind: "compose",
+        notice: message,
+        failure: { reason, message, ...(detail === undefined ? {} : { detail }) },
+        spend: null,
+      });
     }
   }
 
   get budgetPaused(): boolean {
-    const spend = this.spendState;
-    return !this.budgetStopped && spend?.budget !== undefined && spend.amount >= spend.budget;
+    const spend = spendOf(this.state);
+    return (
+      spend !== null &&
+      !spend.budgetStopped &&
+      spend.reported.budget !== undefined &&
+      spend.reported.amount >= spend.reported.budget
+    );
   }
 
   stopBudget(): void {
-    this.budgetStopped = true;
-    this.failureInfo = null;
-    this.changed();
+    if (this.state.kind === "disposed") return;
+    if (
+      this.state.kind === "compose" ||
+      this.state.kind === "submitting" ||
+      this.state.kind === "offer" ||
+      this.state.kind === "using"
+    ) {
+      const spend = this.state.spend;
+      this.transition({
+        ...this.state,
+        spend: spend === null ? null : { ...spend, budgetStopped: true },
+        failure: null,
+      });
+      return;
+    }
+    this.transition({ ...this.state, failure: null });
   }
 
   continueBudget(): void {
-    this.budgetStopped = false;
+    if (this.state.kind === "disposed") return;
     const budget = this.host.continueBudget?.();
-    if (budget !== undefined && this.spendState) {
-      this.spendState = { ...this.spendState, budget };
-      this.failureInfo = null;
-      this.changed();
+    if (budget === undefined) return;
+    if (
+      this.state.kind === "compose" ||
+      this.state.kind === "submitting" ||
+      this.state.kind === "offer" ||
+      this.state.kind === "using"
+    ) {
+      const spend = this.state.spend;
+      if (spend !== null) {
+        this.transition({
+          ...this.state,
+          spend: { reported: { ...spend.reported, budget }, budgetStopped: false },
+          failure: null,
+        });
+        return;
+      }
+    }
+    if (this.state.failure?.reason === "budget") {
+      this.transition({ ...this.state, failure: null });
     }
   }
 
   async submit(): Promise<void> {
-    if (this.isDisposed) return this.refuse("closed", "This generation panel is closed.");
-    if (this.phaseState === "submitting" || this.phaseState === "using")
+    if (this.state.kind === "disposed")
+      return this.refuse("closed", "This generation panel is closed.");
+    if (this.state.kind === "submitting" || this.state.kind === "using")
       return this.refuse("busy", "A generation is already running; wait for it or cancel it.");
-    const review = this.reviewState;
-    if (this.phaseState !== "review" || review === null)
+    if (this.state.kind !== "review")
       return this.refuse("invalid-request", "Review the request before submitting.");
+    const review = this.state.review;
     // The phase moves synchronously: a second click sees `submitting` and
     // refuses instead of sending a duplicate paid request.
-    this.budgetStopped = false;
-    this.phaseState = "submitting";
-    this.partialBytes = null;
-    this.failureInfo = null;
-    const job = { controller: new AbortController(), cancelled: false };
-    this.job = job;
-    this.changed();
+    const opId = this.nextOpId();
+    const job = new AbortController();
+    this.transition({
+      kind: "submitting",
+      opId,
+      review,
+      job,
+      partialImage: null,
+      spend: null,
+      notice: "",
+      failure: null,
+    });
+    if (!this.isCurrentOp(opId)) return;
     let settle: ((offer: OpenAiImageOffer | null) => ReportedSpend | void) | undefined;
     let sent = false;
+    const invokeSettle = (settledOffer: OpenAiImageOffer | null): ReportedSpend | undefined => {
+      const fn = settle;
+      settle = undefined;
+      if (fn !== undefined) {
+        const reported = fn(settledOffer);
+        if (reported !== undefined) return reported;
+      }
+      if (settledOffer !== null) {
+        return imageReportedSpend(settledOffer.summary.model, settledOffer.usage);
+      }
+      if (sent) return imageReportedSpend(review.record.summary.model);
+      return undefined;
+    };
+    const applyCancelledSpend = (reported: ReportedSpend | undefined): void => {
+      if (reported === undefined) return;
+      const current = this.state as GenerationMachineState;
+      if (current.kind === "compose" && current.cancelledSubmitOpId === opId) {
+        this.transition({
+          ...current,
+          spend: mergeSpend(current.spend, reported),
+        });
+      }
+    };
     try {
       await this.checkContext(review.record.context);
-      await this.checkConsulted(review.consulted);
+      if (!this.isCurrentOp(opId)) return;
+      await this.checkConsulted(review.consulted, opId);
+      if (!this.isCurrentOp(opId)) return;
       // The paid boundary: the last awaited host read before the request is
       // the full context itself, so a move that lands while consulted
       // material reads run still refuses the send.
       await this.checkContext(review.record.context);
+      if (!this.isCurrentOp(opId)) return;
       if (!this.host.hasCredential(review.record.summary.model)) {
         const providerLabel =
           review.record.summary.provider === "gemini" ? "Google Gemini" : "OpenAI";
         throw fail("no-key", `Generation needs a saved ${providerLabel} API key.`);
       }
-      if (job.cancelled) throw fail("cancelled", "The request was cancelled.");
       settle = this.host.startRequest?.(review.record.summary);
-      this.spendState = this.host.currentSpend?.() ?? null;
-      this.changed();
-      sent = true;
-      const offer = await this.provider.submit(review.prepared, {
-        signal: job.controller.signal,
-        onPartial: (bytes) => {
-          if (job.cancelled || this.isDisposed || this.job !== job) return;
-          this.partialBytes = bytes;
-          this.changed();
-        },
-      });
-      const spend = settle?.(offer) ?? imageReportedSpend(offer.summary.model, offer.usage);
-      if (this.job === job) this.spendState = spend;
-      settle = undefined;
-      this.partialBytes = null;
-      // A transport that settles after cancel/dispose is consumed by nobody.
-      if (job.cancelled || this.isDisposed) return;
-      const fresh = await this.host.context();
-      if (fresh.closed || fresh.workspaceId !== review.record.context.workspaceId) {
-        this.reviewState = null;
-        this.offerState = null;
-        this.phaseState = "compose";
-        this.refuse("closed", "The workspace changed; the arrived result was dropped.");
+      const beforeSpendRead = this.activeState("submitting", opId);
+      if (beforeSpendRead === null) {
+        applyCancelledSpend(invokeSettle(null));
         return;
       }
-      const state: OfferState = {
-        offer,
-        stale: !sameGenerationContext(fresh, review.record.context),
+      const current = this.host.currentSpend?.();
+      const beforeSend = this.activeState("submitting", opId);
+      if (beforeSend === null) {
+        applyCancelledSpend(invokeSettle(null));
+        return;
+      }
+      this.transition({
+        ...beforeSend,
+        spend: current === undefined ? beforeSend.spend : mergeSpend(beforeSend.spend, current),
+      });
+      if (this.activeState("submitting", opId) === null) {
+        applyCancelledSpend(invokeSettle(null));
+        return;
+      }
+      sent = true;
+      const offer = await this.provider.submit(review.prepared, {
+        signal: job.signal,
+        onPartial: (bytes) => {
+          const active = this.activeState("submitting", opId);
+          if (active === null) return;
+          this.transition({ ...active, partialImage: bytes });
+        },
+      });
+      // Receipt accounting stays attached to the provider request independently
+      // of cancel/dispose so actual usage is always recorded on the account.
+      const reportedSpend = invokeSettle(offer);
+      // A transport that settles after cancel/dispose is consumed by nobody.
+      const afterSettle = this.activeState("submitting", opId);
+      if (afterSettle === null) {
+        applyCancelledSpend(reportedSpend);
+        return;
+      }
+      const settledSpend =
+        reportedSpend === undefined
+          ? afterSettle.spend
+          : mergeSpend(afterSettle.spend, reportedSpend);
+      this.state = {
+        ...afterSettle,
+        partialImage: null,
+        spend: settledSpend,
       };
-      this.offerState = state;
-      this.phaseState = "offer";
-      this.noticeText = state.stale
-        ? "The result arrived after the work changed; it stays a comparison."
-        : "";
-      this.changed();
+      const fresh = await this.host.context();
+      const afterContext = this.activeState("submitting", opId);
+      if (afterContext === null) return;
+      if (isWorkspaceClosedOrMoved(fresh, review.record.context)) {
+        const message = "The workspace changed; the arrived result was dropped.";
+        this.transition({
+          kind: "compose",
+          notice: message,
+          failure: { reason: "closed", message },
+          spend: afterContext.spend,
+        });
+        return;
+      }
+      const stale = !sameGenerationContext(fresh, review.record.context);
+      const needsEagerDecode = review.record.summary.kind === "edit" && !stale;
+      const decodeController = needsEagerDecode ? new AbortController() : null;
+      const offerOpId = this.nextOpId();
+      const offerState: OfferState = { offer, stale };
+      this.transition({
+        kind: "offer",
+        opId: offerOpId,
+        review,
+        offer: offerState,
+        decodeController,
+        writePending: false,
+        spend: afterContext.spend,
+        notice: stale ? "The result arrived after the work changed; it stays a comparison." : "",
+        failure: null,
+      });
       // An edit offer decodes eagerly so the composite preview is exact and
       // Use has the raster ready. A decode refusal keeps the detached offer.
-      if (review.record.summary.kind === "edit" && !state.stale) {
+      if (needsEagerDecode && decodeController !== null) {
+        if (this.activeState("offer", offerOpId) === null) return;
         try {
-          const intake = await this.decodeOffer(offer);
-          if (this.isDisposed || job.cancelled) return;
+          const intake = await this.decodeOffer(offer, decodeController.signal);
+          if (this.activeState("offer", offerOpId) === null) return;
           const after = await this.host.context();
-          if (after.closed || after.workspaceId !== review.record.context.workspaceId) {
-            this.reviewState = null;
-            this.offerState = null;
-            this.phaseState = "compose";
-            this.refuse("closed", "The workspace changed; the arrived result was dropped.");
+          const currentOffer = this.activeState("offer", offerOpId);
+          if (currentOffer === null) return;
+          if (isWorkspaceClosedOrMoved(after, review.record.context)) {
+            const message = "The workspace changed; the arrived result was dropped.";
+            this.transition({
+              kind: "compose",
+              notice: message,
+              failure: { reason: "closed", message },
+              spend: currentOffer.spend,
+            });
             return;
           }
-          if (!sameGenerationContext(after, fresh)) {
-            state.stale = true;
-            this.noticeText = "The result arrived after the work changed; it stays a comparison.";
+          if (!sameGenerationContext(after, review.record.context)) {
+            this.transition({
+              ...currentOffer,
+              decodeController: null,
+              offer: { offer, stale: true },
+              notice: "The result arrived after the work changed; it stays a comparison.",
+            });
           } else {
-            state.intake = intake;
+            this.transition({
+              ...currentOffer,
+              decodeController: null,
+              offer: { offer, stale: false, intake },
+            });
           }
-          this.changed();
         } catch (error) {
-          if (this.isDisposed) return;
-          this.noticeText =
-            error instanceof Error ? error.message : "The result could not be decoded.";
-          this.changed();
+          const currentOffer = this.activeState("offer", offerOpId);
+          if (currentOffer === null) return;
+          this.transition({
+            ...currentOffer,
+            decodeController: null,
+            notice: error instanceof Error ? error.message : "The result could not be decoded.",
+          });
         }
       }
     } catch (error) {
-      if (job.cancelled || this.isDisposed) return;
+      const reportedSpend = invokeSettle(null);
+      const active = this.activeState("submitting", opId);
+      if (active === null) {
+        applyCancelledSpend(reportedSpend);
+        return;
+      }
+      const settledSpend =
+        reportedSpend === undefined ? active.spend : mergeSpend(active.spend, reportedSpend);
       const reason =
         error instanceof GenerationRefusal
           ? error.reason
           : error instanceof OpenAiImageError
             ? error.reason
             : "transport";
-      // A missing key keeps the still-live reviewed request so the user can
-      // save one and resubmit the identical summary; every other refusal
-      // revokes the review and a new one is required.
+      const [message, detail] = failureText(error);
+      const failure: CreativeGenerationFailureInfo = {
+        reason,
+        message,
+        ...(detail === undefined ? {} : { detail }),
+      };
+      // A missing key or budget pause keeps the still-live reviewed request so
+      // the user can save one or continue and resubmit the identical summary;
+      // every other refusal revokes the review and a new one is required.
       if (reason === "no-key" || reason === "budget") {
-        this.phaseState = "review";
+        this.transition({ kind: "review", review, notice: message, failure });
       } else {
-        this.reviewState = null;
-        this.offerState = null;
-        this.phaseState = "compose";
+        this.transition({ kind: "compose", notice: message, failure, spend: settledSpend });
       }
-      this.refuse(reason, ...failureText(error));
     } finally {
-      const spend = settle?.(null);
-      if (this.job === job) {
-        if (sent && this.spendState === null)
-          this.spendState = spend ?? imageReportedSpend(review.record.summary.model);
-        this.partialBytes = null;
-        this.job = null;
-        if (!this.isDisposed) this.changed();
+      if (settle !== undefined) {
+        applyCancelledSpend(invokeSettle(null));
       }
     }
   }
 
   discardReview(): void {
-    if (this.isDisposed) return;
-    if (this.phaseState !== "review" && this.phaseState !== "preparing") return;
+    if (this.state.kind !== "review" && this.state.kind !== "preparing") return;
     // A pending preparation is invalidated with the held one: whichever
     // resolves later stays silent instead of reviving the request.
-    this.operationStamp++;
-    this.reviewState = null;
-    this.phaseState = "compose";
-    this.failureInfo = null;
-    this.noticeText = "";
-    this.changed();
+    this.nextOpId();
+    this.transition({ kind: "compose", notice: "", failure: null, spend: null });
   }
 
   cancel(): void {
-    const job = this.job;
-    if (job === null) return;
-    if (this.phaseState === "submitting") {
-      job.cancelled = true;
-      job.controller.abort();
-      this.partialBytes = null;
-      this.reviewState = null;
-      this.phaseState = "compose";
-      this.noticeText = "The request was cancelled.";
-      this.changed();
+    if (this.state.kind === "submitting") {
+      const prev = this.state;
+      this.nextOpId();
+      prev.job.abort();
+      this.transition({
+        kind: "compose",
+        notice: "The request was cancelled.",
+        failure: null,
+        spend: prev.spend,
+        cancelledSubmitOpId: prev.opId,
+      });
       return;
     }
     // A use in flight keeps its held offer: aborting revokes the stage's
-    // operation authority, and the offer returns to review for a retry.
-    if (this.phaseState === "using") {
-      job.cancelled = true;
-      job.controller.abort();
-      this.phaseState = "offer";
-      this.noticeText = "The stage was cancelled.";
-      this.changed();
+    // operation authority, and any already-admitted host write stays locked
+    // until settled so the offer cannot stage twice.
+    if (this.state.kind === "using") {
+      const prev = this.state;
+      const offerOpId = this.nextOpId();
+      prev.job.abort();
+      this.transition({
+        kind: "offer",
+        opId: offerOpId,
+        review: prev.review,
+        offer: prev.offer,
+        decodeController: null,
+        writePending: prev.writeInFlight,
+        spend: prev.spend,
+        notice: "The stage was cancelled.",
+        failure: null,
+      });
     }
   }
 
   dismissOffer(): void {
-    if (this.phaseState !== "offer") return;
-    this.offerState = null;
-    this.reviewState = null;
-    this.phaseState = "compose";
-    this.noticeText = "";
-    this.changed();
+    if (this.state.kind !== "offer") return;
+    const prev = this.state;
+    this.nextOpId();
+    prev.decodeController?.abort();
+    this.transition({ kind: "compose", notice: "", failure: null, spend: prev.spend });
   }
 
   editComposite(): SelectionComposite | null {
-    const review = this.reviewState;
-    const offer = this.offerState;
-    if (review === null || offer === null || review.selection === undefined) return null;
-    const intake = offer.intake;
-    if (intake === undefined) return null;
+    if (this.state.kind !== "offer" && this.state.kind !== "using") return null;
+    const { review, offer } = this.state;
+    if (review.selection === undefined || offer.intake === undefined) return null;
     return compositeSelection(
       review.selection.base,
       {
-        pixels: intake.pixels,
-        width: intake.normalized.width,
-        height: intake.normalized.height,
+        pixels: offer.intake.pixels,
+        width: offer.intake.normalized.width,
+        height: offer.intake.normalized.height,
       },
       review.selection.rect,
     );
   }
 
   async useImage(): Promise<void> {
-    if (this.isDisposed) return this.refuse("closed", "This generation panel is closed.");
-    if (this.phaseState === "using")
+    if (this.state.kind === "disposed")
+      return this.refuse("closed", "This generation panel is closed.");
+    if (this.state.kind === "using")
       return this.refuse("busy", "The image is already being staged.");
-    const offer = this.offerState;
-    const review = this.reviewState;
-    if (this.phaseState !== "offer" || offer === null || review === null)
+    if (this.state.kind !== "offer")
       return this.refuse("invalid-request", "There is no result to use.");
-    if (offer.stale)
+    if (this.state.writePending)
+      return this.refuse("busy", "The previous stage is still finishing.");
+    if (this.state.offer.stale)
       return this.refuse("superseded", "This result predates a change; it stays a comparison.");
-    this.phaseState = "using";
-    this.failureInfo = null;
+    const prev = this.state;
+    const { review, offer } = prev;
+    prev.decodeController?.abort();
+    const opId = this.nextOpId();
     // A use carries its own abort authority: cancel revokes the stage
     // through this signal, dispose revokes it too.
-    const job = { controller: new AbortController(), cancelled: false };
-    this.job = job;
-    this.changed();
+    const job = new AbortController();
+    this.transition({
+      kind: "using",
+      opId,
+      review,
+      offer,
+      job,
+      writeInFlight: false,
+      spend: prev.spend,
+      notice: "",
+      failure: null,
+    });
+    if (!this.isCurrentOp(opId)) return;
     try {
       await this.checkContext(review.record.context);
-      await this.checkConsulted(review.consulted);
-      const intake = offer.intake ?? (await this.decodeOffer(offer.offer, job.controller.signal));
-      this.checkAlive();
-      if (job.cancelled) throw fail("cancelled", "The stage was cancelled.");
+      if (!this.isCurrentOp(opId)) return;
+      await this.checkConsulted(review.consulted, opId);
+      if (!this.isCurrentOp(opId)) return;
+      const intake = offer.intake ?? (await this.decodeOffer(offer.offer, job.signal));
+      if (!this.isCurrentOp(opId)) return;
       await this.checkContext(review.record.context);
+      const beforeStage = this.activeState("using", opId);
+      if (beforeStage === null) return;
       if (review.record.summary.kind === "edit") {
         if (this.host.stageComposite === undefined)
           throw fail(
@@ -1072,87 +1343,163 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
           },
           review.selection!.rect,
         );
+        this.state = { ...beforeStage, writeInFlight: true };
         await this.host.stageComposite({
           offer: offer.offer,
           intake,
           review: review.record,
           capture: review.capture,
-          signal: job.controller.signal,
+          signal: job.signal,
           composite,
           base: review.selection!.baseIdentity,
           selection: review.selection!.rect,
         });
       } else {
+        this.state = { ...beforeStage, writeInFlight: true };
         await this.host.stageGenerated({
           offer: offer.offer,
           intake,
           review: review.record,
           capture: review.capture,
-          signal: job.controller.signal,
+          signal: job.signal,
         });
       }
       // A resolved stage is the admitted write's receipt: the host
       // validated the pinned context before mutating, so its own
       // workspaceVersion advance is consumed here — it is not foreign
-      // supersession. Consume the offer and review synchronously, before
-      // any fallible observation; a status read can never revoke the
-      // write or leave the staged image usable a second time.
-      this.offerState = null;
-      this.reviewState = null;
-      this.phaseState = "compose";
-      this.failureInfo = null;
-      if (this.isDisposed) return;
+      // supersession. Consume and publish immediately before any fallible
+      // observation; a status read can never revoke the write or leave the
+      // staged image usable a second time.
+      const committed = this.activeState("using", opId);
+      if (committed === null) {
+        // Even if cancelled mid-stage, if the host still committed while the
+        // same offer sits waiting, consume it so it can never stage twice.
+        const current = this.state as GenerationMachineState;
+        if (current.kind === "offer" && current.offer.offer === offer.offer) {
+          this.nextOpId();
+          this.transition({
+            kind: "compose",
+            notice: "Image added to the workspace.",
+            failure: null,
+            spend: current.spend,
+          });
+        }
+        return;
+      }
+      this.transition({
+        kind: "compose",
+        notice: "Image added to the workspace.",
+        failure: null,
+        spend: committed.spend,
+      });
+      if (!this.isCurrentOp(opId)) return;
       // Advisory only: a real close or workspace move during the await is
-      // reported, and a rejected read still leaves the consumed state.
+      // applied to current state without clobbering newer budget updates.
       const after = await this.host.context().catch(() => null);
-      if (this.isDisposed) return;
-      if (
-        after !== null &&
-        (after.closed || after.workspaceId !== review.record.context.workspaceId)
-      ) {
+      if (!this.isCurrentOp(opId)) return;
+      if (after !== null && isWorkspaceClosedOrMoved(after, review.record.context)) {
         this.refuse("closed", "The image was staged; the workspace moved as it landed.");
-      } else {
-        this.noticeText = "Image added to the workspace.";
-        this.changed();
       }
     } catch (error) {
-      if (this.isDisposed) return;
+      const active = this.activeState("using", opId);
+      if (active === null) {
+        // If cancelled while the host write was in flight and the write
+        // rejected (nothing committed), unlock or update the held offer.
+        const current = this.state as GenerationMachineState;
+        if (
+          current.kind === "offer" &&
+          current.offer.offer === offer.offer &&
+          current.writePending
+        ) {
+          const reason =
+            error instanceof GenerationRefusal
+              ? error.reason
+              : error instanceof OpenAiImageError
+                ? error.reason
+                : "transport";
+          if (reason === "closed") {
+            const [message, detail] = failureText(error);
+            this.transition({
+              kind: "compose",
+              notice: message,
+              failure: { reason, message, ...(detail === undefined ? {} : { detail }) },
+              spend: current.spend,
+            });
+          } else if (reason === "superseded") {
+            const [message, detail] = failureText(error);
+            this.transition({
+              ...current,
+              writePending: false,
+              offer: { ...current.offer, stale: true },
+              notice: message,
+              failure: { reason, message, ...(detail === undefined ? {} : { detail }) },
+            });
+          } else {
+            this.transition({
+              ...current,
+              writePending: false,
+              failure: current.failure?.reason === "busy" ? null : current.failure,
+            });
+          }
+        }
+        return;
+      }
       const reason =
         error instanceof GenerationRefusal
           ? error.reason
           : error instanceof OpenAiImageError
             ? error.reason
             : "transport";
-      if (reason === "superseded" || reason === "closed") {
-        // The moved work wins: the offer becomes comparison-only when its
-        // workspace still lives, or is dropped when the workspace ended.
-        if (reason === "closed") {
-          this.offerState = null;
-          this.reviewState = null;
-          this.phaseState = "compose";
-        } else {
-          offer.stale = true;
-          this.phaseState = "offer";
-        }
+      const [message, detail] = failureText(error);
+      const failure: CreativeGenerationFailureInfo = {
+        reason,
+        message,
+        ...(detail === undefined ? {} : { detail }),
+      };
+      if (reason === "closed") {
+        // The moved workspace wins: drop the offer cleanly.
+        this.transition({ kind: "compose", notice: message, failure, spend: active.spend });
+      } else if (reason === "superseded") {
+        // Same-lifetime drift: the offer stays a comparison that cannot stage.
+        this.transition({
+          kind: "offer",
+          opId: this.nextOpId(),
+          review,
+          offer: { ...offer, stale: true },
+          decodeController: null,
+          writePending: false,
+          spend: active.spend,
+          notice: message,
+          failure,
+        });
       } else {
-        this.phaseState = "offer";
+        this.transition({
+          kind: "offer",
+          opId: this.nextOpId(),
+          review,
+          offer,
+          decodeController: null,
+          writePending: false,
+          spend: active.spend,
+          notice: message,
+          failure,
+        });
       }
-      this.refuse(reason, ...failureText(error));
-    } finally {
-      if (this.job === job) this.job = null;
     }
   }
 
   dispose(): void {
-    if (this.isDisposed) return;
-    this.isDisposed = true;
-    this.operationStamp++;
-    this.job?.controller.abort();
-    this.job = null;
-    this.reviewState = null;
-    this.offerState = null;
-    this.phaseState = "compose";
-    this.changed();
+    if (this.state.kind === "disposed") return;
+    const prev = this.state;
+    this.nextOpId();
+    if (prev.kind === "submitting") {
+      prev.job.abort();
+    } else if (prev.kind === "using") {
+      prev.job.abort();
+    } else if (prev.kind === "offer") {
+      prev.decodeController?.abort();
+    }
+    this.transition({ kind: "disposed", notice: "", failure: null });
   }
 }
 
