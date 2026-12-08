@@ -156,6 +156,7 @@ export function useEngine(
     inputReady: false,
     holdToMove: false,
     menuAvailable: false,
+    pcClickWalkReady: false,
     waitingForKey: false,
     gameEdit: null,
     phase: "idle",

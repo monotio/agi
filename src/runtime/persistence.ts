@@ -1709,11 +1709,30 @@ interface HostDraw {
 /** Host-only text and draw ages; these never enter an authentic save.game file. */
 export interface HostPresentation {
   joystick?: JoystickReplayState;
+  pcWalkTarget?: [number, number];
   cells: Uint8Array;
   written: Uint32Array;
   seq: number;
   draws: HostDraw[];
   titleFill?: Uint32Array;
+}
+
+function validatePcWalkTarget(value: unknown): [number, number] {
+  if (!Array.isArray(value) || value.length !== 2)
+    throw new RangeError("host autosave PC walk target is invalid");
+  const [x, y] = value as [unknown, unknown];
+  if (
+    typeof x !== "number" ||
+    !Number.isSafeInteger(x) ||
+    x < -32768 ||
+    x > 32767 ||
+    typeof y !== "number" ||
+    !Number.isSafeInteger(y) ||
+    y < -32768 ||
+    y > 32767
+  )
+    throw new RangeError("host autosave PC walk target is invalid");
+  return [x, y];
 }
 
 /** A host autosave taken apart (see Engine.autosaveImage). */
@@ -1789,13 +1808,19 @@ export function encodeHostImage(
     ? new TextEncoder().encode(JSON.stringify(continuation))
     : new Uint8Array(0);
   const timingBytes =
-    amigaRegion === "pal" || titleFillRuns !== undefined || presentation?.joystick !== undefined
+    amigaRegion === "pal" ||
+    titleFillRuns !== undefined ||
+    presentation?.joystick !== undefined ||
+    presentation?.pcWalkTarget !== undefined
       ? new TextEncoder().encode(
           JSON.stringify({
             ...(amigaRegion === "pal" ? { amigaRegion } : {}),
             ...(titleFillRuns !== undefined ? { titleFill: titleFillRuns } : {}),
             ...(presentation?.joystick !== undefined
               ? { joystick: validateJoystickState(presentation.joystick) }
+              : {}),
+            ...(presentation?.pcWalkTarget !== undefined
+              ? { pcWalkTarget: validatePcWalkTarget(presentation.pcWalkTarget) }
               : {}),
           }),
         )
@@ -1941,7 +1966,9 @@ export function decodeHostImage(bytes: Uint8Array): HostImage {
       typeof timing !== "object" ||
       Array.isArray(timing) ||
       Object.keys(timing).length === 0 ||
-      Object.keys(timing).some((k) => k !== "amigaRegion" && k !== "titleFill" && k !== "joystick")
+      Object.keys(timing).some(
+        (k) => k !== "amigaRegion" && k !== "titleFill" && k !== "joystick" && k !== "pcWalkTarget",
+      )
     )
       throw new RangeError("host autosave region is invalid");
     if ("amigaRegion" in timing) {
@@ -1959,6 +1986,11 @@ export function decodeHostImage(bytes: Uint8Array): HostImage {
       )
         throw new RangeError("host autosave joystick calibration is missing its window");
       result.presentation.joystick = state;
+    }
+    if ("pcWalkTarget" in timing) {
+      if (!result.presentation)
+        throw new RangeError("host autosave PC walk target requires presentation");
+      result.presentation.pcWalkTarget = validatePcWalkTarget(timing.pcWalkTarget);
     }
     if ("titleFill" in timing) {
       const runs = timing.titleFill;

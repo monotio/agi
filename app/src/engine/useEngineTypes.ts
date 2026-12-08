@@ -176,6 +176,8 @@ export interface EngineState {
   holdToMove: boolean;
   /** The Amiga menu strip can open now; the play UI offers its touch and help access. */
   menuAvailable: boolean;
+  /** A play-area click or tap on a PC profile can walk ego right now. */
+  pcClickWalkReady: boolean;
   waitingForKey: boolean;
   gameEdit: { text: string } | null;
   phase: "idle" | "loading" | "running" | "error";

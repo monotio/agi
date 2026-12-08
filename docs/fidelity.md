@@ -625,6 +625,18 @@ bar instead.
 The engine takes left-button presses from the host as screen pixels and applies
 them in the input phase, after queued keys, according to the profile.
 
+On a PC profile the engine steers a click inside the 168-row play area
+(`8 * displayBaseRow` to `8 * displayBaseRow + 167`) when parser input is
+accepted and ego is active and updating under player control, following the
+Amiga target coordinates (no nudge, no `mouse.posn` latch, a print window
+blocks it, and clicks on the status or prompt rows are ignored) through a
+host-only walk target in normal player motion so authentic PC `motionMode`,
+`paramBank`, `stepSize`, `directionCoupling`, and `.SAV` records stay
+untouched. A direction key, `program.control`, `prevent.input`, room change,
+repositioning, or scripted ego motion cancels the walk on every PC build. This
+is not original behavior: the app passes PC clicks only while **Settings →
+Advanced… → Click to walk** is on.
+
 **Evidence:** [Original click-to-walk](#original-click-to-walk).
 
 ### Motion counters

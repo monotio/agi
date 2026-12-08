@@ -1002,6 +1002,12 @@ export class Engine {
    * later click's target and never cleared.
    */
   readonly clickMoveNudge: [number, number] = [0, 0];
+  /**
+   * Host click-to-walk target `[x, y]` on PC profiles (`clickMove === "none"`),
+   * steered in normal player motion without mutating `ego.motionMode`,
+   * `ego.paramBank`, `ego.stepSize`, or `directionCoupling`.
+   */
+  private pcWalkTarget: [number, number] | null = null;
   /** Joystick polling enabled (on at boot on Amiga via InitEvents -> InitJoy; calibrated by init.joy on PC/IIgs). */
   private joyEnabled = false;
   private joyObserved = false;
@@ -3657,6 +3663,41 @@ export class Engine {
   }
 
   /**
+   * Whether a host click on the play area can walk ego on a PC profile
+   * (`clickMove === "none"`): no modal, text screen or persistent f15 window,
+   * parser input accepted (`accept.input`), player movement control on, and ego
+   * active and updating.
+   */
+  get pcClickWalkReady(): boolean {
+    if (this.profile.clickMove !== "none") return false;
+    if (this.textMode || this.modalKind !== null || this.persistentWindow !== null) return false;
+    if (!this.inputAccepted || this.directionCoupling === 0) return false;
+    const ego = this.objects[0]!;
+    return ego.active && ego.update && !ego.earlierPartition;
+  }
+
+  /**
+   * Whether a host click at screen pixel (x, y) can walk ego on a PC profile:
+   * `pcClickWalkReady` and inside the 168-row play area starting at
+   * `8 * displayBaseRow`.
+   */
+  pcClickWalkAllowedAt(x: number, y: number): boolean {
+    if (!this.pcClickWalkReady) return false;
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || x >= 320 || y >= 200) return false;
+    const playTop = this.displayBaseRow * 8;
+    return y >= playTop && y < playTop + 168;
+  }
+
+  private cancelPcWalk(stopHeading: boolean): void {
+    if (this.pcWalkTarget === null) return;
+    this.pcWalkTarget = null;
+    if (stopHeading) {
+      this.objects[0]!.direction = 0;
+      this.vars[V_EGO_DIR] = 0;
+    }
+  }
+
+  /**
    * Amiga IDCMP MENUUP (0xe9) right-button double-click (docs/fidelity.md
    * "Original click-to-walk"): posts type-1 word 0x0401 unless a text window
    * is open; text mode does not gate it. Engine modals count as open windows.
@@ -5025,6 +5066,9 @@ export class Engine {
       this.hostReplay,
       {
         ...(this.joystickState() ? { joystick: this.joystickState()! } : {}),
+        ...(this.pcWalkTarget
+          ? { pcWalkTarget: [this.pcWalkTarget[0], this.pcWalkTarget[1]] as [number, number] }
+          : {}),
         cells: this.text.cells,
         written: this.text.written,
         seq: this.text.seq,
@@ -5122,6 +5166,10 @@ export class Engine {
     // continuation peels its windows back onto the snapshot's surface.
     if (continuation) this.restoreContinuation(continuation, !options.preservePresentation);
     this.restoreJoystickState(presentation?.joystick);
+    this.pcWalkTarget =
+      this.profile.clickMove === "none" && presentation?.pcWalkTarget
+        ? [presentation.pcWalkTarget[0], presentation.pcWalkTarget[1]]
+        : null;
     this.restoreRevealOwed = false;
     this.screenShown = true;
     // Host authoring: the checkpoint's own boot block already ran, so the
@@ -5162,6 +5210,7 @@ export class Engine {
     }
     this.pendingInteraction = null;
     this.pendingAnswer = undefined;
+    this.pcWalkTarget = null;
     this.conditionReplayUntil = -1;
     this.saveDialogMode = null;
     this.saveDialog = null;
@@ -6149,8 +6198,11 @@ export class Engine {
           // normal while the player controls movement on 2.272+, Amiga and
           // IIgs, while 2.001..2.230 omit the motionMode clear
           // (docs/fidelity.md "Original input, menu and modal handling", F-IN-01).
-          if (this.directionCoupling !== 0 && this.profile.inputLineEditCap !== "early-35")
-            this.objects[0]!.motionMode = MOTION_NORMAL;
+          if (this.directionCoupling !== 0) {
+            this.pcWalkTarget = null;
+            if (this.profile.inputLineEditCap !== "early-35")
+              this.objects[0]!.motionMode = MOTION_NORMAL;
+          }
         } else if (event.type === 3) this.controllers[event.value] = 1;
         else {
           // Script key mappings apply here, and only here (docs/fidelity.md,
@@ -6402,7 +6454,10 @@ export class Engine {
     this.flags[flag] = 0;
     // move.obj selects the updating partition without start.update's redraw.
     o.earlierPartition = false;
-    if (o === this.objects[0]) this.directionCoupling = 0;
+    if (o === this.objects[0]) {
+      this.directionCoupling = 0;
+      this.pcWalkTarget = null;
+    }
     if (!this.profile.targetMotionDeferred) this.updateMotion(o);
     if (o === this.objects[0]) this.vars[V_EGO_DIR] = o.direction;
   }
@@ -6414,6 +6469,11 @@ export class Engine {
    * then blocks the walk. The starter needs player control; it saves the
    * step size and aims ego's left edge half its width left of the click,
    * on the play area's rows. Targets are words: nothing clamps them.
+   * The PC interpreters had no pointer; a click the host passes on a PC
+   * profile inside the 168-row play area with `accept.input()` and an active,
+   * updating ego sets `pcWalkTarget` so ego walks there in normal player
+   * motion without mutating authentic PC `motionMode` or `paramBank` bytes
+   * (README, "Click to walk"; the app sends one only when that setting is on).
    */
   private pointerClick(x: number, y: number): void {
     const key = this.pointerKeyAt(x, y);
@@ -6422,8 +6482,16 @@ export class Engine {
       return;
     }
     if (this.textMode) return;
+    if (this.profile.clickMove === "none") {
+      if (!this.pcClickWalkAllowedAt(x, y)) return;
+      const ego = this.objects[0]!;
+      this.pcWalkTarget = [
+        ((x & 0xffff) >> 1) - Math.trunc(ego.width / 2),
+        y - this.displayBaseRow * 8,
+      ];
+      return;
+    }
     const rule = this.profile.clickMove;
-    if (rule === "none") return;
     if (rule === "iigs" && y < 8) return;
     if (rule === "amiga-2.31x") {
       this.flags[19] = 1;
@@ -6518,6 +6586,26 @@ export class Engine {
   }
 
   private updateMotion(obj: ScreenObject): void {
+    if (
+      obj === this.objects[0] &&
+      obj.motionMode === MOTION_NORMAL &&
+      this.pcWalkTarget !== null &&
+      this.directionCoupling !== 0
+    ) {
+      const [targetX, targetY] = this.pcWalkTarget;
+      const step = obj.stepSize;
+      const dx = targetX - obj.x;
+      const dy = targetY - obj.y;
+      if ((dx === 0 && dy === 0) || (dx > -step && dx < step && dy > -step && dy < step)) {
+        this.pcWalkTarget = null;
+        obj.direction = 0;
+        this.vars[V_EGO_DIR] = 0;
+        return;
+      }
+      obj.direction = directionToward(dx, dy, step);
+      this.vars[V_EGO_DIR] = obj.direction;
+      return;
+    }
     switch (obj.motionMode) {
       case MOTION_MOVE_OBJ: {
         const bank = obj.paramBank;
@@ -8391,6 +8479,7 @@ export class Engine {
       }
       case 0x24: {
         const o = obj(0);
+        if (o === this.objects[0]) this.cancelPcWalk(true);
         // Erasing restores the pixels saved when the cel was drawn: text
         // written since then is gone.
         if (o.active) this.restoreBehind(o);
@@ -8406,6 +8495,7 @@ export class Engine {
       // coordinates (docs/fidelity.md "Original position handlers", F-motion-02).
       case 0x25: {
         const o = obj(0);
+        if (o === this.objects[0]) this.cancelPcWalk(true);
         o.x = a(1);
         o.y = a(2);
         if (this.profile.positionActionOrder === "place-when-drawn" && o.active)
@@ -8416,6 +8506,7 @@ export class Engine {
       }
       case 0x26: {
         const o = obj(0);
+        if (o === this.objects[0]) this.cancelPcWalk(true);
         o.x = this.vars[a(1)]!;
         o.y = this.vars[a(2)]!;
         if (this.profile.positionActionOrder === "place-when-drawn" && o.active)
@@ -8436,6 +8527,7 @@ export class Engine {
         // which also refreshes f0/f3 for ego (spec, action 0x28). Like
         // reposition.to, the previous-position snapshot is left alone.
         const o = obj(0);
+        if (o === this.objects[0]) this.cancelPcWalk(true);
         const dx = (this.vars[a(1)]! << 24) >> 24;
         const dy = (this.vars[a(2)]! << 24) >> 24;
         o.x = Math.max(0, o.x + dx);
@@ -8511,9 +8603,14 @@ export class Engine {
       case 0x39:
         this.vars[a(1)] = obj(0).priority;
         return next;
-      case 0x3a:
-        if (obj(0).active) obj(0).earlierPartition = true;
+      case 0x3a: {
+        const o = obj(0);
+        if (o.active) {
+          if (o === this.objects[0]) this.cancelPcWalk(true);
+          o.earlierPartition = true;
+        }
         return next;
+      }
       case 0x3b:
         if (obj(0).active) obj(0).earlierPartition = false;
         return next;
@@ -8597,6 +8694,7 @@ export class Engine {
         return next;
       case 0x53: {
         const o = obj(0);
+        if (o === this.objects[0]) this.pcWalkTarget = null;
         o.motionMode = MOTION_FOLLOW;
         // The threshold captures max(request, current step size) at command
         // time; the retry byte starts at 255 and the fourth byte keeps
@@ -8614,7 +8712,10 @@ export class Engine {
         // The PC handler zeroes the countdown (the bank's first byte); the
         // Amiga and IIgs handlers leave the word as they found it.
         if (this.profile.motionCounters === "byte") o.paramBank[0] = 0;
-        if (o === this.objects[0]) this.directionCoupling = 0;
+        if (o === this.objects[0]) {
+          this.directionCoupling = 0;
+          this.pcWalkTarget = null;
+        }
         return next;
       }
       case 0x4c: {
@@ -8649,6 +8750,7 @@ export class Engine {
         o.direction = 0;
         if (this.profile.movementClear === "later") o.motionMode = MOTION_NORMAL;
         if (o === this.objects[0]) {
+          this.pcWalkTarget = null;
           this.vars[V_EGO_DIR] = 0;
           this.directionCoupling = 0;
         }
@@ -8658,21 +8760,30 @@ export class Engine {
         const o = obj(0);
         if (this.profile.movementClear === "later") o.motionMode = MOTION_NORMAL;
         if (o === this.objects[0]) {
+          this.pcWalkTarget = null;
           this.vars[V_EGO_DIR] = 0;
           this.directionCoupling = 1;
         }
         return next;
       }
-      case 0x56:
-        obj(0).direction = this.vars[a(1)]!;
-        if (obj(0) === this.objects[0]) this.vars[V_EGO_DIR] = obj(0).direction;
+      case 0x56: {
+        const o = obj(0);
+        o.direction = this.vars[a(1)]!;
+        if (o === this.objects[0]) {
+          this.pcWalkTarget = null;
+          this.vars[V_EGO_DIR] = o.direction;
+        }
         return next;
+      }
       case 0x57:
         this.vars[a(1)] = obj(0).direction;
         return next;
-      case 0x55:
-        obj(0).motionMode = MOTION_NORMAL;
+      case 0x55: {
+        const o = obj(0);
+        if (o === this.objects[0]) this.cancelPcWalk(true);
+        o.motionMode = MOTION_NORMAL;
         return next;
+      }
       case 0x58:
         obj(0).observeBlocks = false;
         return next;
@@ -8954,6 +9065,7 @@ export class Engine {
         return next;
       }
       case 0x77:
+        this.cancelPcWalk(true);
         this.inputAccepted = false;
         this.drawInputRow();
         return next;
@@ -9036,6 +9148,7 @@ export class Engine {
         return next;
       case 0x93: {
         const o = obj(0);
+        if (o === this.objects[0]) this.cancelPcWalk(true);
         o.x = a(1);
         o.y = a(2);
         o.newlyPositioned = true;
@@ -9044,6 +9157,7 @@ export class Engine {
       }
       case 0x94: {
         const o = obj(0);
+        if (o === this.objects[0]) this.cancelPcWalk(true);
         o.x = this.vars[a(1)]!;
         o.y = this.vars[a(2)]!;
         o.newlyPositioned = true;
@@ -9109,6 +9223,7 @@ export class Engine {
       // program.control: v6 follows ego. player.control: ego follows v6. The
       // selected coupling is save block 1's object-0/global-direction selector.
       case 0x83:
+        this.cancelPcWalk(true);
         this.directionCoupling = 0;
         return next;
       case 0x84: {
@@ -9350,6 +9465,7 @@ export class Engine {
       // replay sequence. Stop at the edge and let the player try again.
       this.vars[V_EGO_DIR] = 0;
       this.vars[V_EDGE] = 0;
+      this.cancelPcWalk(true);
       this.objects[0]!.direction = 0;
       this.emitPrint("That room is not available. Try again.");
       throw new ContinuationAbort();
@@ -9380,6 +9496,7 @@ export class Engine {
       this.objects[0]!.motionMode = MOTION_NORMAL;
       this.vars[V_EGO_DIR] = 0;
     }
+    this.cancelPcWalk(true);
     this.vars[V_OBJ_HIT] = 0;
     this.vars[V_OBJ_EDGE] = 0;
     this.parsedWords = [];
@@ -9610,6 +9727,7 @@ export class Engine {
   }
 
   private unanimateAll(): void {
+    this.cancelPcWalk(true);
     for (const o of this.objects) {
       o.active = false;
       o.update = false;
@@ -9719,6 +9837,7 @@ export class Engine {
     this.parsedWordTexts = [];
     this.parserCount = 0;
     this.lastInputLine = "";
+    this.pcWalkTarget = null;
     for (const o of this.objects) Object.assign(o, newScreenObject());
     this.maxDrawnObjectsCount = null;
     this.inventoryMetaCache = null;

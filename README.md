@@ -65,9 +65,12 @@ pressed together walk the diagonal, as Home, Page Up, Page Down and End do; **Se
 Arrow diagonals** turns that off. The picture
 fills the frame its original monitor showed: 4:3 for a PC, IIgs or NTSC Amiga game, a little wider
 for a PAL Amiga. Turn off **Settings → Original proportions** for square pixels. Mouse clicks walk the
-hero on the Amiga and IIgs. Connected gamepads follow the game's own joystick controls, and on a
-phone, **Keys** offers function, modified letter and fire-button keys. **Full screen** under the
-game fills the monitor with it, in browsers that allow full screen. Amiga and IIgs games use
+hero on the Amiga and IIgs, as the originals did. PC games get the same: a click or tap on the
+picture walks the hero to that spot and stops there, and an arrow key stops it sooner. The PC
+interpreters had no pointer, so **Settings → Advanced… → Click to walk** turns this off. Connected
+gamepads follow the game's own joystick controls, and on a phone, **Keys** offers function, modified
+letter and fire-button keys. **Full screen** under the game fills the monitor with it, in browsers
+that allow full screen. Amiga and IIgs games use
 their own palettes, fonts and status line. PC text uses this project's own 8 × 8 font, a
 [pixel-for-pixel recreation of the original BIOS typeface](docs/fidelity.md#text-beyond-ascii). A
 game's own AGIFONT file is used when the player's copy has one. Native IIgs menus and the Standard

@@ -62,6 +62,7 @@ import {
   type JoystickSample,
 } from "../../../src/runtime/keys.ts";
 import { GLYPH_CURSOR, TEXT_COLS } from "../../../src/runtime/textSurface.ts";
+import { pcClickWalks, useClickWalk } from "../settings/clickWalk.ts";
 
 const props = defineProps<{
   touchControls: boolean;
@@ -76,6 +77,7 @@ const GuidedPlacement = defineAsyncComponent(() => import("./GuidedPlacement.vue
 const InspectorOverlay = defineAsyncComponent(() => import("../inspector/InspectorOverlay.vue"));
 
 const engine = useEngineApi();
+const clickWalk = useClickWalk();
 const {
   state,
   resumeAudio,
@@ -726,14 +728,15 @@ function handleScreenTap(tap: {
   // focusing the window could skip a screen, acknowledge a modal, or submit a
   // half-typed command. The pointer type decides, not the touch-controls
   // mode: `any-pointer: coarse` also matches hybrid laptops with a mouse.
-  if (props.touchControls && tap.pointerType !== "mouse") {
+  if (tap.pointerType !== "mouse") {
     if (state.modal !== null) {
       // The tap's screen pixel lets the worker select an Amiga confirmation
       // gadget (Restart / Cancel, Quit / Continue) under it, or a save
       // dialog's OK / Cancel gadget or slot line.
       if (amigaDialogOpen.value) sendScreenClick(tap.clientX, tap.clientY);
-      else if (state.modal !== "save" && state.modal !== "restore")
+      else if (props.touchControls && state.modal !== "save" && state.modal !== "restore")
         dismissModal(screenFramePoint(tap.clientX, tap.clientY) ?? undefined);
+      if (!props.touchControls) inputEl.value?.focus({ preventScroll: true });
       return;
     }
     if (
@@ -744,17 +747,48 @@ function handleScreenTap(tap: {
       !hasKeyPrompt.value
     ) {
       sendScreenClick(tap.clientX, tap.clientY);
+      if (!props.touchControls) inputEl.value?.focus({ preventScroll: true });
       return;
     }
-    // A tap is Enter, which wakes have.key() on title screens and prompts —
-    // or, on a "press any key" screen whose script maps Enter, the key the
-    // hint names instead.
-    sendKey(hasKeyPrompt.value ? (keyPromptKeys.value[0]?.[0] ?? AGI_KEY.ENTER) : AGI_KEY.ENTER);
+    if (screenClickWalks()) {
+      sendScreenWalkClick(tap.clientX, tap.clientY);
+      if (!props.touchControls) inputEl.value?.focus({ preventScroll: true });
+      return;
+    }
+    if (props.touchControls) {
+      // A tap is Enter, which wakes have.key() on title screens and prompts —
+      // or, on a "press any key" screen whose script maps Enter, the key the
+      // hint names instead.
+      sendKey(hasKeyPrompt.value ? (keyPromptKeys.value[0]?.[0] ?? AGI_KEY.ENTER) : AGI_KEY.ENTER);
+      return;
+    }
+    inputEl.value?.focus({ preventScroll: true });
     return;
   }
-  // A mouse click is also pointer input on Amiga and IIgs profiles.
-  if (tap.pointerType === "mouse") sendScreenClick(tap.clientX, tap.clientY);
+  // A mouse click is also pointer input on Amiga and IIgs profiles, and walks
+  // the hero on PC profiles with Click to walk on.
+  if (screenClickWalks()) sendScreenWalkClick(tap.clientX, tap.clientY);
+  else sendScreenClick(tap.clientX, tap.clientY);
   inputEl.value?.focus({ preventScroll: true });
+}
+
+/**
+ * Settings → Advanced… → Click to walk: in a PC game, a click or tap on the
+ * picture during play walks the hero to that spot (README, "Click to walk").
+ */
+function screenClickWalks(): boolean {
+  return pcClickWalks(
+    {
+      clickMove: screenClickMove.value,
+      pcClickWalkReady: state.pcClickWalkReady,
+      modalOpen: state.modal !== null,
+      inputEnabled: state.inputEnabled,
+      waitingForKey: state.waitingForKey,
+      textMode: state.textMode,
+      keyPrompt: hasKeyPrompt.value,
+    },
+    clickWalk.enabled.value,
+  );
 }
 
 /** The live game's click-move mode; PC profiles and unknown ids ignore clicks. */
@@ -797,6 +831,13 @@ function sendScreenClick(clientX: number, clientY: number): void {
     !amigaDialogOpen.value
   )
     return;
+  const point = screenFramePoint(clientX, clientY);
+  if (point) sendClick(point.x, point.y);
+}
+
+/** A click or tap that walks the hero in a PC game with Click to walk on. */
+function sendScreenWalkClick(clientX: number, clientY: number): void {
+  if (state.walkthrough.active || state.paused || agentBlocksGame.value) return;
   const point = screenFramePoint(clientX, clientY);
   if (point) sendClick(point.x, point.y);
 }
