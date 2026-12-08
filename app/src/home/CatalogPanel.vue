@@ -2,9 +2,9 @@
 import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
 /**
  * The installed-fixture and hosted-catalog cards on the Home shelf: installed
- * games with their autosave state, and catalog entries whose openings load
- * through the shelf's bounded thumbnail queue once the cards come near the
- * viewport. An installed copy of the tutorial folds into the tutorial's card
+ * games with their autosave state, and catalog entries with their supplied
+ * cover, if any, until Play loads and checks the opening. An installed copy of
+ * the tutorial folds into the tutorial's card
  * (shelfIdentity.ts). All state comes from the injected shared library
  * controller.
  */
@@ -104,8 +104,12 @@ function localImage(game: InstalledGameDescriptor) {
 }
 
 function catalogImage(entry: GameCatalogEntry) {
-  const src = catalogOpenings.value[entry.id]?.preview ?? entry.preview;
-  return src ? { src, alt: `${entry.title} opening room`, kind: "opening" as const } : undefined;
+  const opening = catalogOpenings.value[entry.id]?.preview;
+  if (opening)
+    return { src: opening, alt: `${entry.title} opening room`, kind: "opening" as const };
+  if (entry.preview)
+    return { src: entry.preview, alt: `${entry.title} cover`, kind: "opening" as const };
+  return undefined;
 }
 </script>
 <template>

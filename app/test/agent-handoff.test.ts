@@ -119,14 +119,17 @@ test("migrated user-action message text retains semantics without nested payload
   assert.ok(!handoff.includes(payload));
 });
 
-for (const provider of ["openai", "anthropic", "stub"] as const) {
+for (const provider of ["openai", "anthropic", "gemini", "stub"] as const) {
   test(`${provider} handoff retains undo and restore in order with tool outcomes and their applied answer`, () => {
-    const envelope = (value: unknown) => ({
-      role: "user",
-      ...(provider === "stub"
-        ? { text: JSON.stringify(value) }
-        : { content: JSON.stringify(value) }),
-    });
+    const envelope = (value: unknown) =>
+      provider === "gemini"
+        ? { role: "user", parts: [{ text: JSON.stringify(value) }] }
+        : {
+            role: "user",
+            ...(provider === "stub"
+              ? { text: JSON.stringify(value) }
+              : { content: JSON.stringify(value) }),
+          };
     const revision = { documentId: "b".repeat(64), revision: 2, commit: "before" };
     const actions = ["undo", "restore"].map((decision) => ({
       format: "monotio.agi.user-action",
@@ -146,10 +149,23 @@ for (const provider of ["openai", "anthropic", "stub"] as const) {
               role: "user",
               content: [{ type: "tool_result", tool_use_id: "room", content: ordinary }],
             }
-          : {
-              role: "assistant",
-              text: JSON.stringify({ toolCallId: "room", result: JSON.parse(ordinary) }),
-            };
+          : provider === "gemini"
+            ? {
+                role: "user",
+                parts: [
+                  {
+                    functionResponse: {
+                      id: "room",
+                      name: "read_room",
+                      response: JSON.parse(ordinary),
+                    },
+                  },
+                ],
+              }
+            : {
+                role: "assistant",
+                text: JSON.stringify({ toolCallId: "room", result: JSON.parse(ordinary) }),
+              };
     const current = chat([envelope(actions[0]), tool, envelope(actions[1])]);
     current.messages[1] = {
       ...current.messages[1]!,
@@ -211,7 +227,9 @@ for (const provider of ["openai", "anthropic", "stub"] as const) {
         ...("explanation" in event ? {} : { resultingRevision: { ...revision, snapshot } }),
         snapshot,
       });
-      return { role: "user", ...(provider === "stub" ? { text: value } : { content: value }) };
+      return provider === "gemini"
+        ? { role: "user", parts: [{ text: value }] }
+        : { role: "user", ...(provider === "stub" ? { text: value } : { content: value }) };
     });
     const handoff = agentHandoffContext(chat(transcript));
     assert.deepEqual(JSON.parse(handoff.split("\n")[3]!), [
@@ -311,17 +329,66 @@ for (const provider of ["openai", "anthropic", "stub"] as const) {
                 content: [{ type: "tool_result", tool_use_id: "room", content: ordinary }],
               },
             ]
-          : [
-              {
-                role: "assistant",
-                text: JSON.stringify({ toolCallId: "read", result: JSON.parse(binary) }),
-              },
-              {
-                role: "assistant",
-                text: JSON.stringify({ toolCallId: "room", result: JSON.parse(ordinary) }),
-              },
-              { role: "user", content: [image] },
-            ];
+          : provider === "gemini"
+            ? [
+                {
+                  role: "model",
+                  parts: [
+                    {
+                      text: "private-thinking",
+                      thought: true,
+                      thoughtSignature: "private-signature",
+                    },
+                    {
+                      functionCall: {
+                        id: "read",
+                        name: "read_document",
+                        args: { key: "picture:7" },
+                      },
+                    },
+                  ],
+                },
+                {
+                  role: "user",
+                  parts: [
+                    {
+                      functionResponse: {
+                        id: "read",
+                        name: "read_document",
+                        response: JSON.parse(binary),
+                        parts: [{ inlineData: { mimeType: "image/png", data: payload } }],
+                      },
+                    },
+                  ],
+                },
+                {
+                  role: "model",
+                  parts: [{ functionCall: { id: "room", name: "read_room", args: { room: 7 } } }],
+                },
+                {
+                  role: "user",
+                  parts: [
+                    {
+                      functionResponse: {
+                        id: "room",
+                        name: "read_room",
+                        response: JSON.parse(ordinary),
+                      },
+                    },
+                  ],
+                },
+              ]
+            : [
+                {
+                  role: "assistant",
+                  text: JSON.stringify({ toolCallId: "read", result: JSON.parse(binary) }),
+                },
+                {
+                  role: "assistant",
+                  text: JSON.stringify({ toolCallId: "room", result: JSON.parse(ordinary) }),
+                },
+                { role: "user", content: [image] },
+              ];
     const handoff = agentHandoffContext(chat(transcript));
     assert.doesNotMatch(
       handoff,
@@ -336,3 +403,54 @@ for (const provider of ["openai", "anthropic", "stub"] as const) {
     assert.ok(handoff.includes('"length":3'));
   });
 }
+
+test("gemini handoff matches batched ID-less calls to the same tool in order, including empty summaries", () => {
+  const transcript = [
+    {
+      role: "model",
+      parts: [
+        { functionCall: { name: "read_room", args: { room: 1 } } },
+        { functionCall: { name: "read_room", args: { room: 2 } } },
+        { functionCall: { name: "read_room", args: { room: 3 } } },
+      ],
+    },
+    {
+      role: "user",
+      parts: [
+        {
+          functionResponse: {
+            name: "read_room",
+            response: { success: false, error: "Room 1 is missing" },
+          },
+        },
+        // No semantic summary: must still consume room 2 so room 3 is not misattributed.
+        {
+          functionResponse: {
+            name: "read_room",
+            response: {},
+          },
+        },
+        {
+          functionResponse: {
+            name: "read_room",
+            response: { success: true, message: "Room 3 loaded" },
+          },
+        },
+      ],
+    },
+  ];
+  const handoff = agentHandoffContext(chat(transcript));
+  const records = JSON.parse(handoff.split("\n")[3]!);
+  assert.deepEqual(records, [
+    {
+      tool: "read_room",
+      resources: [1],
+      outcomes: [{ success: false, error: "Room 1 is missing" }],
+    },
+    {
+      tool: "read_room",
+      resources: [3],
+      outcomes: [{ success: true, message: "Room 3 loaded" }],
+    },
+  ]);
+});

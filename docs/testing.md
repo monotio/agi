@@ -127,8 +127,8 @@ use `games/<edition>-disks/disk1.td0` and `disk2.td0`. Every missing image produ
 an explicit skip naming its hash and setup instructions.
 
 ```bash
-node --test --experimental-strip-types test/disk.test.ts test/disk-fixtures.test.ts
-node --test --experimental-strip-types app/test/disk-import.test.ts
+node --import ./test/no-network.ts --test --experimental-strip-types test/disk.test.ts test/disk-fixtures.test.ts
+node --import ./test/no-network.ts --test --experimental-strip-types app/test/disk-import.test.ts
 npm --prefix app run e2e -- e2e/disk-import.spec.ts --workers=1 --retries=0
 ```
 
@@ -235,7 +235,7 @@ and `profileKind` fields.
 
 ```bash
 npm run fixtures:audit -- games .captures/fixture-audit.json
-node --test --experimental-strip-types test/openings.test.ts
+node --import ./test/no-network.ts --test --experimental-strip-types test/openings.test.ts
 npm --prefix app run e2e -- fixture-openings.spec.ts
 ```
 
@@ -528,7 +528,7 @@ the app replays under **Watch walkthrough**.
 After supplying any of the fixtures above, run:
 
 ```bash
-node --test --experimental-strip-types 'test/walkthroughs-*.test.ts'
+node --import ./test/no-network.ts --test --experimental-strip-types 'test/walkthroughs-*.test.ts'
 npm --prefix app run e2e -- e2e/walkthroughs.spec.ts
 npm --prefix app run e2e:walkthrough-full
 ```
@@ -1083,7 +1083,7 @@ absolute per-channel `*-diff.png` (black means exact agreement), plus:
 Keep the entire output private. Compare static scene content separately in the
 review notes when animation phases differ. The metric tests use synthetic RGB
 pixels and need no original media:
-`node --test --experimental-strip-types test/mame-diff.test.ts`.
+`node --import ./test/no-network.ts --test --experimental-strip-types test/mame-diff.test.ts`.
 
 ## Original interpreter audio comparison
 

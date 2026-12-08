@@ -161,15 +161,22 @@ function messageText(value: string): string {
 }
 
 function transcriptRecords(transcript: readonly unknown[]): unknown[] {
-  const calls = new Map<string, { tool: string; resources: unknown[] }>();
+  type CallInfo = { tool: string; resources: unknown[] };
+  const calls = new Map<string, CallInfo>();
+  const pendingGemini: Array<{ id?: string; name: string; info: CallInfo }> = [];
   const outcomes: unknown[] = [];
-  function call(item: Record<string, unknown>, id: unknown, input: unknown): void {
-    if (typeof id !== "string" || typeof item["name"] !== "string") return;
+  function callInfo(item: Record<string, unknown>, input: unknown): CallInfo | undefined {
+    if (typeof item["name"] !== "string") return undefined;
     const args = record(parse(input));
     const resources = ["key", "target", "num", "room"].flatMap((key) =>
       ["string", "number"].includes(typeof args?.[key]) ? [args![key]] : [],
     );
-    calls.set(id, { tool: item["name"], resources });
+    return { tool: item["name"], resources };
+  }
+  function call(item: Record<string, unknown>, id: unknown, input: unknown): void {
+    const info = callInfo(item, input);
+    if (typeof id !== "string" || !info) return;
+    calls.set(id, info);
   }
   function output(id: unknown, content: unknown): void {
     const summaries = toolText(content);
@@ -189,6 +196,39 @@ function transcriptRecords(transcript: readonly unknown[]): unknown[] {
         const block = record(value);
         if (block?.["type"] === "tool_use") call(block, block["id"], block["input"]);
         else if (block?.["type"] === "tool_result") output(block["tool_use_id"], block["content"]);
+      }
+    } else if (Array.isArray(item["parts"])) {
+      for (const rawPart of item["parts"]) {
+        const part = record(rawPart);
+        if (!part) continue;
+        if (item["role"] === "user" && typeof part["text"] === "string") {
+          const partAction = userAction(part["text"]);
+          if (partAction) outcomes.push(partAction);
+        }
+        const fc = record(part["functionCall"]);
+        if (fc) {
+          const info = callInfo(fc, fc["args"]);
+          if (info)
+            pendingGemini.push({
+              ...(typeof fc["id"] === "string" && fc["id"] ? { id: fc["id"] } : {}),
+              name: info.tool,
+              info,
+            });
+        }
+        const fr = record(part["functionResponse"]);
+        if (fr) {
+          // Consume matching pending call in FIFO order (mirroring validateTranscript),
+          // even when the response produces no semantic summary.
+          const matched =
+            typeof fr["id"] === "string" && fr["id"]
+              ? pendingGemini.findIndex((entry) => entry.id === fr["id"])
+              : typeof fr["name"] === "string"
+                ? pendingGemini.findIndex((entry) => entry.name === fr["name"])
+                : -1;
+          const info = matched >= 0 ? pendingGemini.splice(matched, 1)[0]?.info : undefined;
+          const summary = outcome(fr["response"]);
+          if (summary !== undefined) outcomes.push({ ...info, outcomes: [summary] });
+        }
       }
     } else if (typeof item["text"] === "string") {
       const wrapped = record(parse(item["text"]));

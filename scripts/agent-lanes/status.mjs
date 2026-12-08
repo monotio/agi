@@ -5,7 +5,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-function processIdentity(pid) {
+export function processIdentity(pid) {
   if (!Number.isSafeInteger(pid) || pid < 1) return undefined;
   try {
     return (
@@ -28,7 +28,16 @@ export function laneState({ pid, identity, exit }, inspect = processIdentity) {
   return !identity || current === identity ? "running" : "stale";
 }
 
-const read = (file) => (existsSync(file) ? readFileSync(file, "utf8").trim() : undefined);
+export function laneNotesDir() {
+  if (process.env["AGI_LANE_NOTES_DIR"]) return path.resolve(process.env["AGI_LANE_NOTES_DIR"]);
+  const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+    encoding: "utf8",
+  }).trim();
+  return path.join(path.dirname(common), ".local/agent-lanes");
+}
+
+export const readLaneFile = (file) =>
+  existsSync(file) ? readFileSync(file, "utf8").trim() : undefined;
 
 export function laneStatus({ notes, inspect = processIdentity }) {
   const reports = path.join(notes, "reports");
@@ -44,14 +53,14 @@ export function laneStatus({ notes, inspect = processIdentity }) {
   );
   return [...names].sort().flatMap((name) => {
     // Archived runs are named <name>.<timestamp>.log and never match the pattern above.
-    const pid = Number(read(path.join(pids, `${name}.pid`))) || undefined;
-    const exitText = read(path.join(pids, `${name}.exit`));
+    const pid = Number(readLaneFile(path.join(pids, `${name}.pid`))) || undefined;
+    const exitText = readLaneFile(path.join(pids, `${name}.exit`));
     const exit = exitText !== undefined && /^\d+$/u.test(exitText) ? Number(exitText) : undefined;
     const state = laneState(
-      { pid, identity: read(path.join(pids, `${name}.identity`)), exit },
+      { pid, identity: readLaneFile(path.join(pids, `${name}.identity`)), exit },
       inspect,
     );
-    const text = (read(path.join(reports, `${name}.log`)) ?? "")
+    const text = (readLaneFile(path.join(reports, `${name}.log`)) ?? "")
       // eslint-disable-next-line no-control-regex
       .replace(/\u001b\[[0-?]*[ -/]*[@-~]/gu, "");
     const lastLine =
@@ -67,15 +76,7 @@ export function laneStatus({ notes, inspect = processIdentity }) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
-    const common = execFileSync(
-      "git",
-      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-      {
-        encoding: "utf8",
-      },
-    ).trim();
-    const notes =
-      process.env["AGI_LANE_NOTES_DIR"] || path.join(path.dirname(common), ".local/agent-lanes");
+    const notes = laneNotesDir();
     const rows = laneStatus({ notes });
     console.log(
       rows.length

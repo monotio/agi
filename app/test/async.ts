@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { beforeEach } from "node:test";
 import { scheduler } from "node:timers/promises";
+import { DEADLINES } from "../../test/deadlines.ts";
 
 /** Poll an observable condition between event-loop turns, with a failure deadline. */
 export async function waitUntil(
   check: () => boolean | Promise<boolean>,
   message: string,
 ): Promise<void> {
-  const deadline = performance.now() + 1000;
+  const deadline = performance.now() + DEADLINES.poll;
   while (!(await check())) {
     assert.ok(performance.now() < deadline, message);
     await scheduler.yield();

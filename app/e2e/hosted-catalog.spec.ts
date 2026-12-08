@@ -71,6 +71,94 @@ test("hosted games preview, play and resume in the same library without a provid
   await page.screenshot({ path: test.info().outputPath("hosted-library.png"), fullPage: true });
 });
 
+test("a hosted game's supplied cover shows on its card, and only the cover loads before Play", async ({
+  page,
+}) => {
+  // A 1×1 PNG, enough for the browser to decode the cover.
+  const cover = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const covered = {
+    ...manifest,
+    games: [
+      { ...manifest.games[0]!, id: "covered", preview: "cover.png" },
+      { ...manifest.games[0]!, id: "plain" },
+    ],
+  };
+  await isolateStorage(page);
+  let playClicked = false;
+  const beforePlay: string[] = [];
+  const afterPlay: string[] = [];
+  await page.route("**/fixtures/", (route) => route.fulfill({ json: [] }));
+  await page.route("**/catalog.json", (route) => route.fulfill({ json: covered }));
+  await page.route("**/games/workshop/**", (route) => {
+    const name = new URL(route.request().url()).pathname.split("/").at(-1)!;
+    (playClicked ? afterPlay : beforePlay).push(name);
+    if (name === "cover.png") return route.fulfill({ body: cover, contentType: "image/png" });
+    const bytes = game.files[name];
+    return bytes ? route.fulfill({ body: Buffer.from(bytes) }) : route.fulfill({ status: 404 });
+  });
+  await page.goto("/");
+  const card = page.getByTestId("hosted-game-card-covered");
+  await card.scrollIntoViewIfNeeded();
+  const image = card.getByRole("img");
+  await expect(image).toHaveAttribute("src", /\/games\/workshop\/cover\.png$/);
+  await expect(image).toHaveAttribute("alt", "The Hosted Workshop cover");
+  await expect
+    .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
+    .toBe(1);
+  const plain = page.getByTestId("hosted-game-card-plain");
+  await plain.scrollIntoViewIfNeeded();
+  await expect(plain).toContainText("The Hosted Workshop");
+  await expect(plain.getByRole("img")).toHaveCount(0);
+  const playButton = card.getByRole("button", { name: "Play", exact: true });
+  await playButton.scrollIntoViewIfNeeded();
+  await expect(playButton).toBeEnabled();
+  expect(beforePlay).toEqual(["cover.png"]);
+  playClicked = true;
+  await playButton.click();
+  await expect.poll(async () => (await textHook(page)).room).toBe(1);
+  expect(beforePlay).toEqual(["cover.png"]);
+  expect(afterPlay.sort()).toEqual(Object.keys(game.files).sort());
+});
+
+test("a missing hosted cover falls back to the monogram without loading game files before Play", async ({
+  page,
+}) => {
+  const missingCover = {
+    ...manifest,
+    games: [{ ...manifest.games[0]!, id: "missing-cover", preview: "cover.png" }],
+  };
+  await isolateStorage(page);
+  let playClicked = false;
+  const beforePlay: string[] = [];
+  const afterPlay: string[] = [];
+  await page.route("**/fixtures/", (route) => route.fulfill({ json: [] }));
+  await page.route("**/catalog.json", (route) => route.fulfill({ json: missingCover }));
+  await page.route("**/games/workshop/**", (route) => {
+    const name = new URL(route.request().url()).pathname.split("/").at(-1)!;
+    (playClicked ? afterPlay : beforePlay).push(name);
+    if (name === "cover.png") return route.fulfill({ status: 404 });
+    const bytes = game.files[name];
+    return bytes ? route.fulfill({ body: Buffer.from(bytes) }) : route.fulfill({ status: 404 });
+  });
+  await page.goto("/");
+  const card = page.getByTestId("hosted-game-card-missing-cover");
+  await card.scrollIntoViewIfNeeded();
+  await expect(card.locator(".game-card__monogram")).toBeVisible();
+  await expect(card.locator(".game-card__monogram")).toHaveText("AGI");
+  await expect(card.getByRole("img")).toHaveCount(0);
+  const playButton = card.getByRole("button", { name: "Play", exact: true });
+  await expect(playButton).toBeEnabled();
+  expect(beforePlay).toEqual(["cover.png"]);
+  playClicked = true;
+  await playButton.click();
+  await expect.poll(async () => (await textHook(page)).room).toBe(1);
+  expect(beforePlay).toEqual(["cover.png"]);
+  expect(afterPlay.sort()).toEqual(Object.keys(game.files).sort());
+});
+
 test("a hosted game's declared interpreter is the one its library entry and playback use", async ({
   page,
 }) => {
@@ -147,5 +235,6 @@ test("catalog and opening failures explain the problem before play and allow ret
   fileReady = true;
   await card.getByRole("button", { name: "Retry preview", exact: true }).click();
   await expect(card.getByRole("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
+  await expect(card.getByRole("img")).toHaveAttribute("alt", "The Hosted Workshop opening room");
   await expect(card.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
 });

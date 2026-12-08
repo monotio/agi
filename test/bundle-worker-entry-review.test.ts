@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GraphChunk } from "../scripts/check-bundle-budget.ts";
+import { DEADLINES } from "./deadlines.ts";
 
 const entry = "assets/engine.worker.js";
 function chunk(
@@ -98,7 +99,7 @@ function runGate(startup: boolean, unsafe: boolean, homeEntry = true) {
     return spawnSync(
       process.execPath,
       ["--experimental-strip-types", join(scripts, "check-bundle-budget.ts")],
-      { encoding: "utf8", timeout: 10000 },
+      { encoding: "utf8", timeout: DEADLINES.childProcess },
     );
   } finally {
     rmSync(directory, { recursive: true, force: true });

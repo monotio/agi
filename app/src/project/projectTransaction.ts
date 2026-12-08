@@ -442,16 +442,22 @@ export async function requireSaved(game: BootedGame, base: SavedBase): Promise<S
 /**
  * One conditional project write: `write` runs with the record the gate read
  * and returns whether storage took it. A refused write meets the gate again,
- * so losing the race to a newer save refuses as `stale`; false means storage
- * itself failed.
+ * so losing the race to a newer save refuses as `stale`; if a same-base write
+ * (such as metadata or a conversation) bumped only the generation in flight,
+ * retries once against that newer generation. False means storage itself failed.
  */
 export async function writeOverSaved(
   game: BootedGame,
   base: SavedBase,
   write: (saved: SavedProject) => Promise<boolean>,
 ): Promise<boolean> {
-  if (await write(await requireSaved(game, base))) return true;
-  await requireSaved(game, base);
+  const first = await requireSaved(game, base);
+  if (await write(first)) return true;
+  const second = await requireSaved(game, base);
+  if (second.generation !== first.generation) {
+    if (await write(second)) return true;
+    await requireSaved(game, base);
+  }
   return false;
 }
 

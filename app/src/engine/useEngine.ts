@@ -35,6 +35,7 @@ import type { LlmConfig } from "../agent/llmClient.ts";
 import { useAmigaRegion } from "../settings/amigaRegion.ts";
 import { usePcDisplay } from "../settings/pcDisplay.ts";
 import type { AgiAudio, AudioMode } from "../audio/AgiAudio.ts";
+import { gameplayAudioGesture } from "../audio/audioGesture.ts";
 import {
   autosaveKey,
   clearAutosave,
@@ -134,6 +135,8 @@ export function useEngine(
   const pendingProjectRestart = shallowRef<PendingProjectRestart | null>(null);
   let projectOpenEpoch = 0;
   let audio: AgiAudio | null = null;
+  let detachAudioGesture: (() => void) | null = null;
+  let engineDisposed = false;
   const amigaSettings = useAmigaRegion();
   const pcDisplaySettings = usePcDisplay();
 
@@ -324,6 +327,10 @@ export function useEngine(
   window.addEventListener("storage", observeOwner);
   if (getCurrentScope())
     onScopeDispose(() => {
+      engineDisposed = true;
+      detachAudioGesture?.();
+      detachAudioGesture = null;
+      void audio?.close();
       window.removeEventListener("storage", observeOwner);
       progressOwnership.close();
     });
@@ -1126,13 +1133,21 @@ export function useEngine(
   function loadAudio(): Promise<AgiAudio> {
     audioLoading ??= import("../audio/AgiAudio.ts")
       .then(({ AgiAudio }) => {
-        audio = new AgiAudio({
+        const instance = new AgiAudio({
           mode: state.soundMode,
           muted: state.soundMuted,
+          paused: state.paused,
           amigaRegion: amigaSettings.region.value,
-          onSoundLockChange: (locked) => {
-            state.soundLocked = locked;
-          },
+          prewarmed: engineDisposed ? null : gameplayAudioGesture.take(),
+        });
+        if (engineDisposed) {
+          void instance.close();
+          return instance;
+        }
+        audio = instance;
+        detachAudioGesture?.();
+        detachAudioGesture = gameplayAudioGesture.attach(() => {
+          if (!state.paused) instance.unlockFromGesture();
         });
         audio.setPaused(state.paused);
         if (import.meta.env?.DEV)
@@ -1161,14 +1176,15 @@ export function useEngine(
       device: mode === "pc-speaker" ? 0 : 1,
     } satisfies WorkerInbound);
   }
-  /**
-   * Call from inside a user gesture. Once audio is loaded the unlock runs
-   * synchronously in the gesture; awaiting the loader first would let phone
-   * WebKit treat the resume as gesture-less and keep the sound off.
-   */
-  async function resumeAudio(): Promise<void> {
-    if (audio) return audio.resume();
-    await (await loadAudio()).resume();
+  function resumeAudio(): Promise<void> {
+    // Create and unlock synchronously inside the gesture before any await,
+    // and never block game boot on a pending, rejected, or missing AudioContext.
+    if (audio !== null) {
+      audio.unlockFromGesture();
+      return Promise.resolve();
+    }
+    if (!state.paused) gameplayAudioGesture.unlock();
+    return loadAudio().then(() => undefined);
   }
 
   const walkthrough = useWalkthroughController({
@@ -1781,6 +1797,36 @@ export function useEngine(
     currentGame: lifecycle.currentGame,
     getBootedGame: lifecycle.getBootedGame,
     exportCurrentGame: lifecycle.exportCurrentGame,
+    exportOriginalSavFile: (description?: string) =>
+      link.query("exportSav", description === undefined ? {} : { description }, 10_000),
+    importOriginalSavFile: async (
+      bytes: Uint8Array,
+    ): Promise<{
+      ok: boolean;
+      room?: number;
+      error?: string;
+      storageWarning?: string;
+    }> => {
+      const reply = await link.query("importSav", { bytes }, 10_000);
+      if (!reply.ok) {
+        return {
+          ok: false,
+          ...(reply.error ? { error: reply.error } : {}),
+        };
+      }
+      const flush = await autosaveController.flushAutosaveDetailed(3_000);
+      const durable = flush.status === "saved";
+      return {
+        ok: true,
+        ...(reply.room !== undefined ? { room: reply.room } : {}),
+        ...(!durable
+          ? {
+              storageWarning:
+                "The save loaded in this tab, but browser storage could not save it. Save inside the game or export a backup before leaving.",
+            }
+          : {}),
+      };
+    },
     recoverHistory: () => link.query("historyRecover"),
     startTestRecording,
     stopTestRecording,

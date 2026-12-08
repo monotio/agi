@@ -55,14 +55,20 @@ const KEY_NAMES: Record<number, string> = {
   [AGI_KEY.DELETE]: "Delete",
 };
 
-const MOVEMENT_KEYS: Record<string, number> = {
+export type PhysicalArrowKey = "ArrowUp" | "ArrowRight" | "ArrowDown" | "ArrowLeft";
+
+export const ARROW_DIRECTIONS: Record<PhysicalArrowKey, number> = {
   ArrowUp: 1,
-  PageUp: 2,
   ArrowRight: 3,
-  PageDown: 4,
   ArrowDown: 5,
-  End: 6,
   ArrowLeft: 7,
+};
+
+const MOVEMENT_KEYS: Record<string, number> = {
+  ...ARROW_DIRECTIONS,
+  PageUp: 2,
+  PageDown: 4,
+  End: 6,
   Home: 8,
 };
 
@@ -88,17 +94,82 @@ const NUMPAD_MOVEMENT_DIGITS: Record<string, number> = {
   "7": 8,
 };
 
-/** Translate an unmodified navigation or numeric-keypad event to an AGI direction. */
-export function movementDirection(event: KeyboardEvent): number | undefined {
+export interface MovementKeyInput {
+  readonly key: string;
+  readonly code: string;
+  readonly location: number;
+  readonly altKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly shiftKey: boolean;
+  readonly isComposing: boolean;
+}
+
+type ClassifiedMovementKey =
+  | { readonly kind: "arrow"; readonly arrow: PhysicalArrowKey; readonly direction: number }
+  | { readonly kind: "direct"; readonly id: string; readonly direction: number };
+
+export function isPhysicalArrowKey(value: string): value is PhysicalArrowKey {
+  return Object.hasOwn(ARROW_DIRECTIONS, value);
+}
+
+/**
+ * Classify an unmodified movement keydown into either a physical arrow key
+ * (eligible for optional arrow chording) or a direct numpad/navigation key.
+ */
+export function classifyMovementKey(event: MovementKeyInput): ClassifiedMovementKey | undefined {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing)
     return undefined;
   const keypadDirection = NUMPAD_MOVEMENT_CODES[event.code];
-  if (keypadDirection !== undefined) return keypadDirection;
+  if (keypadDirection !== undefined) {
+    return { kind: "direct", id: event.code, direction: keypadDirection };
+  }
+  if (event.location === 3) {
+    if (!event.code || event.code === "Unidentified") {
+      const fallbackDir = NUMPAD_MOVEMENT_DIGITS[event.key] ?? MOVEMENT_KEYS[event.key];
+      if (fallbackDir !== undefined) {
+        return { kind: "direct", id: `Numpad:${fallbackDir}`, direction: fallbackDir };
+      }
+      return undefined;
+    }
+    const navDir = MOVEMENT_KEYS[event.key];
+    if (navDir !== undefined) {
+      return { kind: "direct", id: event.code, direction: navDir };
+    }
+    return undefined;
+  }
+  if (isPhysicalArrowKey(event.code)) {
+    return { kind: "arrow", arrow: event.code, direction: ARROW_DIRECTIONS[event.code] };
+  }
+  if ((!event.code || event.code === "Unidentified") && isPhysicalArrowKey(event.key)) {
+    return { kind: "arrow", arrow: event.key, direction: ARROW_DIRECTIONS[event.key] };
+  }
   const navigationDirection = MOVEMENT_KEYS[event.key];
-  if (navigationDirection !== undefined) return navigationDirection;
-  if (event.location === 3 && (!event.code || event.code === "Unidentified"))
-    return NUMPAD_MOVEMENT_DIGITS[event.key];
+  if (navigationDirection !== undefined) {
+    const id = event.code && event.code !== "Unidentified" ? event.code : event.key;
+    return { kind: "direct", id, direction: navigationDirection };
+  }
   return undefined;
+}
+
+/** Stable physical identifier for matching a movement keyup to its keydown. */
+export function movementKeyUpId(
+  event: Pick<MovementKeyInput, "key" | "code" | "location">,
+): string {
+  if (NUMPAD_MOVEMENT_CODES[event.code] !== undefined) return event.code;
+  if (event.location === 3 && (!event.code || event.code === "Unidentified")) {
+    const fallbackDir = NUMPAD_MOVEMENT_DIGITS[event.key] ?? MOVEMENT_KEYS[event.key];
+    if (fallbackDir !== undefined) return `Numpad:${fallbackDir}`;
+  }
+  if (isPhysicalArrowKey(event.code)) return event.code;
+  if ((!event.code || event.code === "Unidentified") && isPhysicalArrowKey(event.key))
+    return event.key;
+  return event.code && event.code !== "Unidentified" ? event.code : event.key;
+}
+
+/** Translate an unmodified navigation or numeric-keypad event to an AGI direction. */
+export function movementDirection(event: MovementKeyInput): number | undefined {
+  return classifyMovementKey(event)?.direction;
 }
 
 export function gameShortcuts(bindings: GameControlBinding[]) {
