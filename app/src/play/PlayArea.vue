@@ -249,11 +249,16 @@ watch(layoutDragging, (dragging) => {
   const el = stageEl.value;
   if (!dragging && el) stageBox.value = { width: el.clientWidth, height: el.clientHeight };
 });
+/** Space outside `.screen` for the flat focus outline (`outline: 2px`, `outline-offset: 3px`). */
+const FLAT_OUTLINE_CLEARANCE = 6;
+/** Flat presentation (CRT Off or 2D fallback) outlines `.screen` instead of lighting CRT glass. */
+const flatScreen = computed(() => !gpuBackend.value || props.crtAmount <= 0);
 const stageStyle = computed(() => {
   const box = stageBox.value;
   if (props.touchControls || !box || box.width <= 0 || box.height <= 0) return undefined;
   const ratio = displayAspect(state.profile, state.amigaRegion, props.originalAspect);
-  return { "--game-width": `${stageScreenWidth(box.width, box.height, ratio)}px` };
+  const inset = flatScreen.value ? FLAT_OUTLINE_CLEARANCE * 2 : 0;
+  return { "--game-width": `${stageScreenWidth(box.width - inset, box.height - inset, ratio)}px` };
 });
 /**
  * The Amiga interpreter shows its own arrow pointer over the game; the
@@ -1098,7 +1103,7 @@ defineExpose({
           active: state.phase === 'running',
           'gpu-stage': !!gpuBackend,
           tube: !!gpuBackend && crtAmount > 0,
-          'flat-keys': !!gpuBackend && crtAmount <= 0 && gameFocused,
+          'flat-keys': flatScreen && gameFocused,
           shaking: shakeSurfaceStyle !== undefined,
           remixing: state.powerUp.open && state.powerUp.mode !== 'ask',
         }"
@@ -1547,9 +1552,8 @@ defineExpose({
   font-size: var(--text-lg);
 }
 /* The CRT lights its own glass while the game has the keyboard (AgiStage
-   setAttention). CRT Off keeps the picture exact, so the page draws the same
-   outline as the 2D fallback outside it. */
-.screen:not(.gpu-stage):has(.input-row input:focus),
+   setAttention). Flat screens (CRT Off and the 2D fallback) outline the
+   screen outside the picture instead. */
 .screen.flat-keys {
   outline: 2px solid var(--action-line);
   outline-offset: 3px;

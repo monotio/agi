@@ -157,7 +157,9 @@ test("CRT Off renders exactly the flat material's pixels and reuses the shader @
   expect(Buffer.from(off.rgba).equals(Buffer.from(flat.rgba))).toBe(true);
 });
 
-test("CRT Off shows the game's exact pixels whatever has the keyboard @phone", async ({ page }) => {
+test("CRT Off shows the game's exact pixels whatever has the keyboard @webkit-desktop", async ({
+  page,
+}) => {
   // Off means the plain frame: no keyboard light on the glass edge and no
   // standby dimming drawn into the picture (the page outlines it instead).
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -212,7 +214,7 @@ test("CRT Off shows the game's exact pixels whatever has the keyboard @phone", a
   expect(await mismatches(false, true), "the keyboard is elsewhere").toBe(0);
 });
 
-test("CRT Off snaps attention synchronously without scheduling a fade loop @phone", async ({
+test("CRT Off snaps attention synchronously without scheduling a fade loop @webkit-desktop", async ({
   page,
 }) => {
   // Needs motion so CRT On takes the rAF fade path while CRT Off skips it.
@@ -236,18 +238,26 @@ test("CRT Off snaps attention synchronously without scheduling a fade loop @phon
       focusLevel: { value: number };
       wakeLevel: { value: number };
       attentionRaf: number | null;
+      renderPass(): void;
     };
     const origRaf = window.requestAnimationFrame.bind(window);
+    const origRenderPass = internals.renderPass.bind(stage);
     let rafCount = 0;
+    let renderCount = 0;
     window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
       rafCount++;
       return origRaf(cb);
     }) as typeof window.requestAnimationFrame;
+    internals.renderPass = () => {
+      renderCount++;
+      origRenderPass();
+    };
 
     try {
       stage.setAttention(true, false);
       const focusedOff = {
         rafCount,
+        renderCount,
         focus: internals.focusLevel.value,
         wake: internals.wakeLevel.value,
         pendingRaf: internals.attentionRaf !== null,
@@ -256,6 +266,7 @@ test("CRT Off snaps attention synchronously without scheduling a fade loop @phon
       stage.setAttention(false, true);
       const standbyOff = {
         rafCount,
+        renderCount,
         focus: internals.focusLevel.value,
         wake: internals.wakeLevel.value,
         pendingRaf: internals.attentionRaf !== null,
@@ -275,7 +286,23 @@ test("CRT Off snaps attention synchronously without scheduling a fade loop @phon
         pendingRaf: internals.attentionRaf !== null,
       };
       stage.crtAmount = 0;
+      const rendersAfterCancel = renderCount;
+      // Wait across animation frames past the 160ms fade window so an uncancelled
+      // rAF loop would fire, render extra frames, and overwrite the snapped uniforms.
+      let minFocus = internals.focusLevel.value;
+      let minWake = internals.wakeLevel.value;
+      const waitStart = performance.now();
+      let frames = 0;
+      while (frames < 4 || performance.now() - waitStart < 200) {
+        await new Promise<void>((resolve) => origRaf(() => resolve()));
+        frames++;
+        minFocus = Math.min(minFocus, internals.focusLevel.value);
+        minWake = Math.min(minWake, internals.wakeLevel.value);
+      }
       const cancelledMidFade = {
+        extraRenders: renderCount - rendersAfterCancel,
+        minFocus,
+        minWake,
         focus: internals.focusLevel.value,
         wake: internals.wakeLevel.value,
         pendingRaf: internals.attentionRaf !== null,
@@ -296,15 +323,35 @@ test("CRT Off snaps attention synchronously without scheduling a fade loop @phon
       };
     } finally {
       window.requestAnimationFrame = origRaf;
+      internals.renderPass = origRenderPass;
     }
   });
 
-  expect(result.focusedOff).toEqual({ rafCount: 0, focus: 1, wake: 1, pendingRaf: false });
-  expect(result.standbyOff).toEqual({ rafCount: 0, focus: 0, wake: 0.72, pendingRaf: false });
+  expect(result.focusedOff).toEqual({
+    rafCount: 0,
+    renderCount: 0,
+    focus: 1,
+    wake: 1,
+    pendingRaf: false,
+  });
+  expect(result.standbyOff).toEqual({
+    rafCount: 0,
+    renderCount: 0,
+    focus: 0,
+    wake: 0.72,
+    pendingRaf: false,
+  });
   expect(result.turnedOn).toEqual({ focus: 0, wake: 0.72 });
   expect(result.startedOnFade.rafCount).toBeGreaterThan(0);
   expect(result.startedOnFade.pendingRaf).toBe(true);
-  expect(result.cancelledMidFade).toEqual({ focus: 1, wake: 1, pendingRaf: false });
+  expect(result.cancelledMidFade).toEqual({
+    extraRenders: 0,
+    minFocus: 1,
+    minWake: 1,
+    focus: 1,
+    wake: 1,
+    pendingRaf: false,
+  });
   expect(result.turnedOnAfterCancel).toEqual({ focus: 1, wake: 1 });
 
   // Visible pixel check: switching CRT back on after standby while Off renders dimmer than awake.
@@ -340,19 +387,17 @@ test("CRT Off snaps attention synchronously without scheduling a fade loop @phon
   await expect.poll(centerLuma).toBeLessThan(awakeLuma - 15);
 });
 
-test("CRT Off outlines the focused game screen and clears it on blur or CRT On @phone", async ({
+test("CRT Off outlines the focused game screen within the viewport and clears it on blur or CRT On @webkit-desktop", async ({
   page,
-  browserName,
 }) => {
-  const phone = browserName === "webkit";
-  await page.addInitScript((isPhone) => {
+  await page.addInitScript(() => {
     localStorage.setItem("monotio_agi.crtAmount", "0");
-    if (isPhone) localStorage.setItem("monotio_agi.touchControls", "on");
-  }, phone);
-  await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await play(page);
   await expect.poll(() => uniformAmount(page)).toBe(0);
 
+  const stage = page.locator(".stage");
   const screen = page.locator(".screen");
   const outline = () =>
     screen.evaluate((el) => {
@@ -360,22 +405,34 @@ test("CRT Off outlines the focused game screen and clears it on blur or CRT On @
       return { style: style.outlineStyle, width: style.outlineWidth };
     });
 
-  // Focused game with CRT Off draws the flat-keys outline outside the screen.
+  // Focused game with CRT Off draws the flat-keys outline inside the stage and viewport on all 4 sides.
   await screen.click();
   await expect(screen).toHaveClass(/\bflat-keys\b/);
   await expect.poll(outline).toEqual({ style: "solid", width: "2px" });
-  await page.screenshot({
-    path: test.info().outputPath(phone ? "crt-off-phone-390.png" : "crt-off-desktop-1440.png"),
-    animations: "disabled",
-  });
-  if (!phone) {
-    await page.setViewportSize({ width: 1063, height: 815 });
+  for (const size of [
+    { width: 1440, height: 900 },
+    { width: 1063, height: 815 },
+  ]) {
+    await page.setViewportSize(size);
+    await expect
+      .poll(async () => {
+        const box = await screen.boundingBox();
+        const stageBox = await stage.boundingBox();
+        if (!box || !stageBox) return false;
+        return (
+          box.x >= 5 &&
+          box.x + box.width <= size.width - 5 &&
+          box.y >= stageBox.y + 5 &&
+          box.y + box.height <= stageBox.y + stageBox.height - 5
+        );
+      })
+      .toBe(true);
     await page.screenshot({
-      path: test.info().outputPath("crt-off-desktop-1063.png"),
+      path: test.info().outputPath(`crt-off-desktop-${size.width}.png`),
       animations: "disabled",
     });
-    await page.setViewportSize({ width: 1440, height: 900 });
   }
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   // Opening Settings moves keyboard focus off the game and clears the outline.
   const slider = await settings(page);
@@ -393,6 +450,76 @@ test("CRT Off outlines the focused game screen and clears it on blur or CRT On @
   await expect(screen).toHaveClass(/\btube\b/);
   await expect(screen).not.toHaveClass(/\bflat-keys\b/);
   await expect.poll(async () => (await outline()).style).toBe("none");
+
+  // Losing the GPU falls back to the 2D canvas and keeps the flat-keys focus outline
+  // even when focus is on the document body rather than the hidden command input.
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    (window as unknown as { crtStage: { onLost: (() => void) | null } }).crtStage.onLost?.();
+  });
+  await expect(page.getByTestId("game-canvas")).toBeVisible();
+  await expect(page.getByTestId("game-keys")).toHaveClass(/\bon\b/);
+  await expect(screen).toHaveClass(/\bflat-keys\b/);
+  await expect.poll(outline).toEqual({ style: "solid", width: "2px" });
+});
+
+test.describe("phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("CRT Off outlines the game screen on phone and stays clear of touch controls @phone", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("monotio_agi.crtAmount", "0");
+      localStorage.setItem("monotio_agi.touchControls", "on");
+    });
+    await play(page);
+    await expect.poll(() => uniformAmount(page)).toBe(0);
+
+    const screen = page.locator(".screen");
+    const touchControls = page.getByTestId("touch-controls");
+    const outline = () =>
+      screen.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return { style: style.outlineStyle, width: style.outlineWidth };
+      });
+
+    // Phone Play starts with game focus and keeps the 5px outline clear of edges and touch controls.
+    await expect(screen).toHaveClass(/\bflat-keys\b/);
+    await expect.poll(outline).toEqual({ style: "solid", width: "2px" });
+    await expect(touchControls).toBeVisible();
+
+    // Tapping the game screen on touch keeps focus on the game and does not clip the outline.
+    await screen.tap();
+    await expect(screen).toHaveClass(/\bflat-keys\b/);
+    await expect.poll(outline).toEqual({ style: "solid", width: "2px" });
+    const screenBox = (await screen.boundingBox())!;
+    const touchBox = (await touchControls.boundingBox())!;
+    expect(screenBox.x).toBeGreaterThanOrEqual(5);
+    expect(screenBox.x + screenBox.width).toBeLessThanOrEqual(390 - 5);
+    expect(screenBox.y + screenBox.height + 5).toBeLessThanOrEqual(touchBox.y);
+    await page.screenshot({
+      path: test.info().outputPath("crt-off-phone-390.png"),
+      animations: "disabled",
+    });
+
+    // Tapping Settings opens the sheet and clears flat-keys while Settings holds focus.
+    await page.getByTestId("settings-menu").tap();
+    const slider = page.getByRole("slider", { name: "CRT", exact: true });
+    await expect(slider).toBeVisible();
+    await expect(screen).not.toHaveClass(/\bflat-keys\b/);
+    await expect.poll(async () => (await outline()).style).toBe("none");
+
+    // Turning CRT on and closing Settings restores game focus without flat-keys.
+    await slider.fill("1");
+    await expect.poll(() => uniformAmount(page)).toBe(1);
+    await page.getByTestId("settings-menu-menu").getByRole("button", { name: "Close" }).tap();
+    await expect(slider).toBeHidden();
+    await expect(page.getByTestId("game-keys")).toHaveClass(/\bon\b/);
+    await expect(screen).toHaveClass(/\btube\b/);
+    await expect(screen).not.toHaveClass(/\bflat-keys\b/);
+    await expect.poll(async () => (await outline()).style).toBe("none");
+  });
 });
 
 test("CRT screenshots show every step and Settings fits each screen @phone", async ({
