@@ -608,7 +608,7 @@ test("a resource label commit in tab A never erases tab B's saved conversation, 
       transcript: [],
       authoringState: {},
     },
-    historyLifetime: a.game.historyLifetime,
+    historyLifetime: a.game.historyLifetime ?? null,
   };
   assert.equal(
     hydrateConversation(freshTab, storedAfterLabel),
