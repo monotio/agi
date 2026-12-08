@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./test.ts";
-import { isolateStorage, textHook } from "./engineProbe.ts";
+import { enterCreateMode, isolateStorage, textHook } from "./engineProbe.ts";
 
 interface AudioUnlockProbe {
   setHeld(held: boolean): void;
@@ -76,6 +76,15 @@ async function installControlledAudioContext(page: Page): Promise<void> {
   });
 }
 
+async function stripGeometry(page: Page) {
+  return {
+    bar: await page.locator(".play-strip").boundingBox(),
+    keys: await page.getByTestId("game-keys").boundingBox(),
+    dot: await page.getByTestId("game-keys").locator(".led").boundingBox(),
+    agent: await page.getByTestId("menu-agent").boundingBox(),
+  };
+}
+
 /**
  * Verify that the sound hint and every play strip control stay clear of each
  * other and within the strip's horizontal bounds.
@@ -141,14 +150,58 @@ for (const [width, height] of [
     await expect(hint).toBeVisible();
     await expect(hint).toHaveText("Click or press a key for sound");
     await expect.poll(() => stripHintOverlaps(page)).toEqual([]);
+    const lockedGeometry = await stripGeometry(page);
     await page.screenshot({ path: test.info().outputPath(`${width}-sound-locked.png`) });
 
-    // Muting hides the hint; unmuting brings it back while still suspended.
+    // Opening Settings and turning Sound OFF must never call resume(), nor may
+    // later clicks or keys while muted.
+    await page.evaluate(() =>
+      (window as unknown as { __audioUnlockProbe: AudioUnlockProbe }).__audioUnlockProbe.setHeld(
+        false,
+      ),
+    );
+    const resumeBeforeMute = await page.evaluate(() =>
+      (
+        window as unknown as { __audioUnlockProbe: AudioUnlockProbe }
+      ).__audioUnlockProbe.getResumeCount(),
+    );
     await page.getByTestId("settings-menu").click();
     await page.getByTestId("toggle-mute").click();
     await expect(hint).toBeHidden();
+    expect(
+      await page.evaluate(() =>
+        (
+          window as unknown as { __audioUnlockProbe: AudioUnlockProbe }
+        ).__audioUnlockProbe.getResumeCount(),
+      ),
+    ).toBe(resumeBeforeMute);
+    await page.keyboard.press("Escape");
+    await page.locator(".screen").click();
+    await page.keyboard.press("ArrowRight");
+    expect(
+      await page.evaluate(() =>
+        (
+          window as unknown as { __audioUnlockProbe: AudioUnlockProbe }
+        ).__audioUnlockProbe.getResumeCount(),
+      ),
+    ).toBe(resumeBeforeMute);
+
+    // Turning Sound back ON calls resume() once; hold it suspended so the hint returns.
+    await page.evaluate(() =>
+      (window as unknown as { __audioUnlockProbe: AudioUnlockProbe }).__audioUnlockProbe.setHeld(
+        true,
+      ),
+    );
+    await page.getByTestId("settings-menu").click();
     await page.getByTestId("toggle-mute").click();
     await expect(hint).toBeVisible();
+    expect(
+      await page.evaluate(() =>
+        (
+          window as unknown as { __audioUnlockProbe: AudioUnlockProbe }
+        ).__audioUnlockProbe.getResumeCount(),
+      ),
+    ).toBe(resumeBeforeMute + 1);
     await page.keyboard.press("Escape");
 
     // Deliberate pause hides the hint and suppresses gesture unlock while paused.
@@ -181,7 +234,8 @@ for (const [width, height] of [
     await page.getByTestId("btn-transport-resume").click();
     await expect(hint).toBeVisible();
 
-    // A keydown while running unlocks audio synchronously and clears the hint.
+    // A keydown while running unlocks audio synchronously and clears the hint
+    // without moving the Keys indicator or Agent button.
     await page.evaluate(() =>
       (window as unknown as { __audioUnlockProbe: AudioUnlockProbe }).__audioUnlockProbe.setHeld(
         false,
@@ -198,8 +252,10 @@ for (const [width, height] of [
         ),
       )
       .toBe("running");
+    expect(await stripGeometry(page)).toEqual(lockedGeometry);
 
-    // An OS interruption shows the hint again; clicking unlocks back to running.
+    // An OS interruption shows the hint again; clicking the hint itself exercises
+    // the window capture listener directly and unlocks back to running.
     await page.evaluate(() => {
       const probe = (window as unknown as { __audioUnlockProbe: AudioUnlockProbe })
         .__audioUnlockProbe;
@@ -214,7 +270,7 @@ for (const [width, height] of [
         false,
       ),
     );
-    await page.locator(".screen").click();
+    await hint.click();
     await expect(hint).toBeHidden();
     await expect
       .poll(() =>
@@ -225,13 +281,71 @@ for (const [width, height] of [
         ),
       )
       .toBe("running");
+    expect(await stripGeometry(page)).toEqual(lockedGeometry);
   });
 }
+
+test("typing in a Create editor never restarts interrupted gameplay audio; clicking the Create stage does", async ({
+  page,
+}) => {
+  await bootTutorialLocked(page, 1440, 900);
+  await page.evaluate(() =>
+    (window as unknown as { __audioUnlockProbe: AudioUnlockProbe }).__audioUnlockProbe.setHeld(
+      false,
+    ),
+  );
+  await page.getByTestId("sound-hint").click();
+  await expect(page.getByTestId("sound-hint")).toBeHidden();
+
+  await enterCreateMode(page);
+  await page.getByTestId("part-words").click();
+  const editorInput = page.getByTestId("workspace-words-editor").locator("input").first();
+  await expect(editorInput).toBeVisible();
+
+  await page.evaluate(() => {
+    const probe = (window as unknown as { __audioUnlockProbe: AudioUnlockProbe })
+      .__audioUnlockProbe;
+    probe.setHeld(false);
+    probe.setState("interrupted");
+  });
+  const resumeBeforeEdit = await page.evaluate(() =>
+    (
+      window as unknown as { __audioUnlockProbe: AudioUnlockProbe }
+    ).__audioUnlockProbe.getResumeCount(),
+  );
+
+  await editorInput.click();
+  await page.keyboard.type("lamp");
+  expect(
+    await page.evaluate(() =>
+      (
+        window as unknown as { __audioUnlockProbe: AudioUnlockProbe }
+      ).__audioUnlockProbe.getResumeCount(),
+    ),
+  ).toBe(resumeBeforeEdit);
+  expect(
+    await page.evaluate(() =>
+      (window as unknown as { __audioUnlockProbe: AudioUnlockProbe }).__audioUnlockProbe.getState(),
+    ),
+  ).toBe("interrupted");
+
+  // Interacting intentionally with the Create playtest surface still unlocks audio.
+  await page.locator(".screen").click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (
+          window as unknown as { __audioUnlockProbe: AudioUnlockProbe }
+        ).__audioUnlockProbe.getState(),
+      ),
+    )
+    .toBe("running");
+});
 
 test.describe("phone audio unlock", () => {
   test.use({ hasTouch: true });
 
-  test("phone tap-for-sound hint stays clear of strip controls and clears on tap @phone", async ({
+  test("phone tap-for-sound hint keeps controls still, clears via window capture, and stays clear of strip controls @phone", async ({
     page,
   }) => {
     await bootTutorialLocked(page, 390, 844);
@@ -240,18 +354,21 @@ test.describe("phone audio unlock", () => {
     await expect(hint).toBeVisible();
     await expect(hint).toHaveText("Tap for sound");
     await expect.poll(() => stripHintOverlaps(page)).toEqual([]);
+    const lockedGeometry = await stripGeometry(page);
     await page.screenshot({ path: test.info().outputPath("390-sound-locked.png") });
 
-    // Tapping unlocks suspended audio and clears the hint.
+    // Tapping the hint itself (no handler on the span) proves the window capture
+    // listener unlocks suspended audio and leaves Keys/Agent geometry unchanged.
     await page.evaluate(() =>
       (window as unknown as { __audioUnlockProbe: AudioUnlockProbe }).__audioUnlockProbe.setHeld(
         false,
       ),
     );
-    await page.locator(".screen").tap();
+    await hint.tap();
     await expect(hint).toBeHidden();
+    expect(await stripGeometry(page)).toEqual(lockedGeometry);
 
-    // App switch ("interrupted") shows "Tap for sound" again; the next tap clears it.
+    // App switch ("interrupted") shows "Tap for sound" again without shifting controls.
     await page.evaluate(() => {
       const probe = (window as unknown as { __audioUnlockProbe: AudioUnlockProbe })
         .__audioUnlockProbe;
@@ -261,13 +378,15 @@ test.describe("phone audio unlock", () => {
     await expect(hint).toBeVisible();
     await expect(hint).toHaveText("Tap for sound");
     await expect.poll(() => stripHintOverlaps(page)).toEqual([]);
+    expect(await stripGeometry(page)).toEqual(lockedGeometry);
 
     await page.evaluate(() =>
       (window as unknown as { __audioUnlockProbe: AudioUnlockProbe }).__audioUnlockProbe.setHeld(
         false,
       ),
     );
-    await page.locator(".screen").tap();
+    await hint.tap();
     await expect(hint).toBeHidden();
+    expect(await stripGeometry(page)).toEqual(lockedGeometry);
   });
 });

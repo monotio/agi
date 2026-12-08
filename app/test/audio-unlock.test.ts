@@ -136,6 +136,29 @@ describe("a tap or key press turns phone audio on", () => {
     void audio.resume();
     assert.equal(created(), 0);
   });
+
+  it("never creates or resumes a context while muted, and unlocks once unmuted", () => {
+    const fresh = context("suspended");
+    fresh.audio.setMuted(true);
+    fresh.audio.unlockFromGesture();
+    void fresh.audio.resume();
+    assert.equal(fresh.created(), 0, "muted gesture never creates a context");
+    assert.deepEqual(fresh.calls, []);
+
+    fresh.audio.setMuted(false);
+    fresh.audio.unlockFromGesture();
+    assert.equal(fresh.created(), 1);
+    assert.deepEqual(fresh.calls, ["create (session none)", "resume"]);
+
+    // Existing suspended context stays untouched while muted.
+    const existing = context("suspended");
+    existing.audio.output({ kind: "speaker", divisor: 2712 });
+    existing.calls.length = 0;
+    existing.audio.setMuted(true);
+    existing.audio.unlockFromGesture();
+    void existing.audio.resume();
+    assert.deepEqual(existing.calls, [], "muted gesture never resumes an existing context");
+  });
 });
 
 /**

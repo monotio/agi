@@ -203,6 +203,12 @@ const shell = createShell({
 provideShell(shell);
 engine.setProjectMode(shell.mode.value);
 const creating = computed(() => state.phase === "running" && shell.mode.value === "create");
+const playAreaShown = computed(
+  () =>
+    !creating.value ||
+    !workspaceEditor.selected.value ||
+    (workspacePhone.value ? workspaceEditor.phonePlaytest.value : !workspaceEditor.focus.value),
+);
 watch(
   () => state.phase,
   (phase) => {
@@ -477,8 +483,26 @@ function onPageHide(): void {
  * events are the ones WebKit counts as activation (a press start is not).
  */
 const AUDIO_UNLOCK_EVENTS = ["pointerup", "touchend", "keydown"] as const;
-function unlockAudioFromGesture(): void {
-  if (state.phase === "running" && !state.paused) resumeAudio().catch(() => {});
+function unlockAudioFromGesture(event: Event): void {
+  if (state.phase !== "running" || state.paused || state.soundMuted) return;
+  if (document.querySelector("dialog[open]") !== null) return;
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest("[data-audio-mute-control], dialog, [role='dialog'], [role='alertdialog']"))
+    return;
+  const playRoot = playArea.value?.rootEl;
+  if (!playRoot) return;
+  if (creating.value) {
+    // In Create mode, only intentional interaction with the visible playtest
+    // surface unlocks gameplay audio; typing or clicking in editors never does.
+    if (!playAreaShown.value || !target || !playRoot.contains(target)) return;
+  } else if (target !== null && !playRoot.contains(target)) {
+    if (
+      event.type !== "keydown" ||
+      (target !== document.body && target !== document.documentElement)
+    )
+      return;
+  }
+  resumeAudio().catch(() => {});
 }
 
 /**
@@ -781,11 +805,7 @@ watch(
         />
         <PlayArea
           v-if="state.phase === 'running'"
-          v-show="
-            !creating ||
-            !workspaceEditor.selected.value ||
-            (workspacePhone ? workspaceEditor.phonePlaytest.value : !workspaceEditor.focus.value)
-          "
+          v-show="playAreaShown"
           ref="playArea"
           :touch-controls="touchControls"
           :crt-amount="crtShown"

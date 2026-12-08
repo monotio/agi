@@ -368,7 +368,7 @@ export class AgiAudio {
    * user gesture. A pause owner outranks the unlock; never throws or awaits.
    */
   unlockFromGesture(): void {
-    if (this.machine.closed) return;
+    if (this.machine.closed || this.machine.muted) return;
     this.syncObservedContextState();
     if (isAudioPaused(this.machine)) return;
     if (!this.ctx) {
