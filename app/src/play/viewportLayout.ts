@@ -16,6 +16,8 @@ export interface ViewportLayout {
    * mistaken for a phone keyboard.
    */
   readonly exitingFullscreen?: boolean;
+  /** Pre-fullscreen layout height at `width` while fullscreen is active or exiting. */
+  readonly preFullscreenHeight?: number;
 }
 
 interface ViewportLayoutOptions {
@@ -29,9 +31,6 @@ interface ViewportLayoutOptions {
 /** A keyboard takes far more than browser chrome settling (about 60 px). */
 const KEYBOARD_PX = 150;
 
-/** Pre-fullscreen layout height at `ViewportLayout.width` while fullscreen is active or exiting. */
-const preFullscreenHeights = new WeakMap<ViewportLayout, number>();
-
 export function nextViewportLayout(
   previous: ViewportLayout | null,
   width: number,
@@ -40,18 +39,16 @@ export function nextViewportLayout(
 ): ViewportLayout {
   const preFullscreenHeight =
     previous !== null && previous.width === width && !previous.exitingFullscreen
-      ? preFullscreenHeights.get(previous)
+      ? previous.preFullscreenHeight
       : undefined;
-  const keepPreFullscreen = (layout: ViewportLayout): ViewportLayout => {
-    if (preFullscreenHeight !== undefined) preFullscreenHeights.set(layout, preFullscreenHeight);
-    return layout;
-  };
+  const keepPreFullscreen = (layout: ViewportLayout): ViewportLayout =>
+    preFullscreenHeight !== undefined ? { ...layout, preFullscreenHeight } : layout;
   if (options?.virtualKeyboard === false) {
     return keepPreFullscreen({ width, height: visible, keyboard: false });
   }
   if (previous?.exitingFullscreen && previous.width === width) {
     if (visible < previous.height) {
-      const preHeight = preFullscreenHeights.get(previous);
+      const preHeight = previous.preFullscreenHeight;
       if (preHeight !== undefined && preHeight - visible > KEYBOARD_PX) {
         return { width, height: preHeight, keyboard: true };
       }
@@ -80,14 +77,12 @@ export function fullscreenViewportLayout(
   if (active) {
     const preHeight =
       previous !== null && previous.width === width
-        ? (preFullscreenHeights.get(previous) ?? previous.height)
+        ? (previous.preFullscreenHeight ?? previous.height)
         : visible;
-    const layout: ViewportLayout = { width, height: visible, keyboard: false };
-    preFullscreenHeights.set(layout, preHeight);
-    return layout;
+    return { width, height: visible, keyboard: false, preFullscreenHeight: preHeight };
   }
   const preHeight =
-    previous !== null && previous.width === width ? preFullscreenHeights.get(previous) : undefined;
+    previous !== null && previous.width === width ? previous.preFullscreenHeight : undefined;
   if (
     previous !== null &&
     previous.width === width &&
@@ -95,14 +90,13 @@ export function fullscreenViewportLayout(
     preHeight !== undefined &&
     visible > preHeight
   ) {
-    const layout: ViewportLayout = {
+    return {
       width,
       height: visible,
       keyboard: false,
       exitingFullscreen: true,
+      preFullscreenHeight: preHeight,
     };
-    preFullscreenHeights.set(layout, preHeight);
-    return layout;
   }
   return { width, height: visible, keyboard: false };
 }

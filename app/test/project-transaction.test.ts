@@ -19,6 +19,7 @@ import {
 } from "../src/authoring/useAuthoringController.ts";
 import {
   adoptStoredProject,
+  hydrateConversation,
   openDraft,
   ResourceCommitError,
   watchProjectWrites,
@@ -553,4 +554,62 @@ test("concurrent conversation saves on the same revision never overwrite another
   const afterThird = (await loadAuthoredGame(projectId))!;
   assert.deepEqual(afterThird.transcript, afterRace.transcript);
   assert.deepEqual(afterThird.authoringState?.["chat"], afterRace.authoringState?.["chat"]);
+});
+
+test("a resource label commit in tab A never erases tab B's saved conversation, and a fresh project detects B's first turn", async (t) => {
+  const { projectId, files, revision } = await storeProject(t, "resource-commit-preserves-chat");
+  const a = await openTab(projectId, files);
+  const b = await openTab(projectId, files);
+
+  b.ui.powerUp.mode = "ask";
+  b.controller.getSession()!.getTranscript = () => [
+    { role: "user", content: "Saved question from tab B" },
+    { role: "assistant", content: "Saved answer for tab B" },
+  ];
+  await b.controller.submitPowerUp("Saved question from tab B");
+  assert.equal(b.ui.powerUp.error, "");
+
+  // Tab A has its agent session open with empty local chat, then commits a picture label edit.
+  const kept = await EDITS.label.keep(a, revision);
+  assert.equal(kept.status, "committed");
+
+  const storedAfterLabel = (await loadAuthoredGame(projectId))!;
+  assert.ok(
+    JSON.stringify(storedAfterLabel.transcript ?? []).includes("Saved question from tab B"),
+    "Tab A's picture label commit must preserve Tab B's stored transcript",
+  );
+  const chatAfterLabel = (storedAfterLabel.authoringState?.["chat"] ?? []) as {
+    role: string;
+    text: string;
+  }[];
+  assert.ok(
+    chatAfterLabel.some((msg) => msg.text === "Saved question from tab B"),
+    "Tab A's picture label commit must preserve Tab B's stored chat",
+  );
+
+  // Freshly created project: Tab A has authoredGame with empty conversation, never hydrated yet.
+  // If Tab B saves a conversation first, Tab A's first conversation save must refuse instead of overwriting B.
+  const freshTab: BootedGame = {
+    installed: false,
+    projectId,
+    title: "Fresh project",
+    revision,
+    files,
+    words: [],
+    authoredGame: {
+      projectId,
+      authoredAt: new Date().toISOString(),
+      title: "Fresh project",
+      files,
+      words: [],
+      transcript: [],
+      authoringState: {},
+    },
+    historyLifetime: a.game.historyLifetime,
+  };
+  assert.equal(
+    hydrateConversation(freshTab, storedAfterLabel),
+    false,
+    "a freshly created tab must detect that storage moved past its initial empty conversation",
+  );
 });

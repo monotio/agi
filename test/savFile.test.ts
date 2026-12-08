@@ -355,7 +355,8 @@ test("originalSavFilename formats slot-1 names for DOS and Amiga and rejects uns
   assert.equal(originalSavFilename(PROFILES["amiga-2.202"], "SQ2"), "SQ2sg.1");
   assert.equal(originalSavFilename(PROFILES["iigs-1.014"], "KQ1"), undefined);
   assert.equal(originalSavFilename(PROFILES["2.001"], "KQ1"), undefined);
-  assert.equal(originalSavFilename(PROFILES["2.936"], ""), undefined);
+  assert.equal(originalSavFilename(PROFILES["2.936"], ""), "SG.1");
+  assert.equal(originalSavFilename(PROFILES["amiga-2.202"], ""), "sg.1");
   assert.equal(originalSavFilename(PROFILES["2.936"], "TOO_LONG"), undefined);
   assert.equal(originalSavFilename(PROFILES["2.936"], "../GR"), undefined);
   assert.equal(originalSavFilename(PROFILES["2.936"], "GR", 0), undefined);

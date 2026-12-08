@@ -251,9 +251,10 @@ export function exportOriginalSav(engine: Engine, description?: string): Uint8Ar
 /**
  * Slot save filename scanned by the original interpreter's Restore Game dialog
  * (docs/fidelity.md, "Game signature across restore" and "Amiga save and
- * restore dialogs"): `"%ssg.%d"` on PC (DOS 8.3 uppercase, e.g. `GRSG.1`) and
- * Amiga (`SQ2sg.1`). Undefined on Apple IIgs (GS/OS file dialog), booter 2.001,
- * or when `signature` has no safe 1–6 character filename stem.
+ * restore dialogs"): `"%ssg.%d"` on PC (DOS 8.3 uppercase, e.g. `GRSG.1`, or
+ * `SG.1` when empty) and Amiga (`SQ2sg.1`, or `sg.1` when empty). Undefined on
+ * Apple IIgs (GS/OS file dialog), booter 2.001, or when `signature` has no safe
+ * 0–6 character filename stem.
  */
 export function originalSavFilename(
   profile: AgiProfile,
@@ -261,7 +262,7 @@ export function originalSavFilename(
   slot = 1,
 ): string | undefined {
   if (profile.id === "2.001" || !Number.isInteger(slot) || slot < 1 || slot > 12) return undefined;
-  if (!/^[A-Za-z0-9_-]{1,6}$/.test(signature)) return undefined;
+  if (!/^[A-Za-z0-9_-]{0,6}$/.test(signature)) return undefined;
   const kind = block1Layout(profile).kind;
   if (kind === "pc") return `${signature.toUpperCase()}SG.${slot}`;
   if (kind === "amiga") return `${signature}sg.${slot}`;

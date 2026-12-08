@@ -176,10 +176,16 @@ export function hydrateConversation(
   data: ConversationFields | undefined,
 ): boolean {
   const fingerprint = conversationFingerprint(data);
-  const base = conversationBases.get(game);
-  if (base === undefined) conversationBases.set(game, { fingerprint, stale: false });
-  else if (base.fingerprint !== fingerprint) base.stale = true;
-  return base?.stale !== true;
+  let base = conversationBases.get(game);
+  if (base === undefined) {
+    const initial =
+      game.authoredGame !== undefined ? conversationFingerprint(game.authoredGame) : fingerprint;
+    base = { fingerprint: initial, stale: initial !== fingerprint };
+    conversationBases.set(game, base);
+  } else if (base.fingerprint !== fingerprint) {
+    base.stale = true;
+  }
+  return !base.stale;
 }
 
 /** The tab freshly hydrated or saved `data`'s conversation for `game`: the base moves with it. */

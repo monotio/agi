@@ -43,6 +43,7 @@ import { bindProgressTarget } from "../project/progressBinding.ts";
 import type { ProgressTarget } from "../project/progressTarget.ts";
 import {
   advanceAuthoring,
+  advanceConversation,
   hydrateAuthoring,
   hydrateConversation,
   needsReload,
@@ -945,8 +946,9 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       throw error;
     }
     if (!isCurrent()) return;
-    // The world's first record is this tab's own authoring content.
+    // The world's first record is this tab's own authoring content and conversation.
     advanceAuthoring(game, authoringState);
+    advanceConversation(game, authoredGame);
     let authoring = options.authoring;
     if (!authoring) {
       try {

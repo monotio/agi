@@ -983,6 +983,7 @@ async function readStreamedOffer(
   secret: string,
   signal: AbortSignal,
   onPartial?: (bytes: Uint8Array) => void,
+  onCompleted?: (offer: OpenAiImageOffer) => void,
 ): Promise<OpenAiImageOffer> {
   if (!response.body) throw invalidOutput("The image stream is empty.", "missing-image");
   const reader = response.body.getReader();
@@ -1039,6 +1040,7 @@ async function readStreamedOffer(
         response.headers,
         secret,
       );
+      onCompleted?.(completed);
     } else if (event["type"] === "error" || event["error"] !== undefined) {
       throw classifyHttpError(
         400,
@@ -1208,6 +1210,22 @@ export function createOpenAiImageProvider(
     // header of this one request. Declared outside the try so error
     // scrubbing can reach it.
     let key: string | null | undefined;
+    let observedUsage: OpenAiImageUsage | undefined;
+    let observedRequestId: string | undefined;
+    const withObserved = (error: OpenAiImageError): OpenAiImageError => {
+      const requestId = error.requestId ?? observedRequestId;
+      const usage = error.usage ?? observedUsage;
+      if (requestId === error.requestId && usage === error.usage) return error;
+      return new MintedImageError(error.reason, error.message, {
+        ...(error.provider !== undefined ? { provider: error.provider } : {}),
+        ...(error.code !== undefined ? { code: error.code } : {}),
+        ...(error.status !== undefined ? { status: error.status } : {}),
+        ...(requestId !== undefined ? { requestId } : {}),
+        ...(usage !== undefined ? { usage } : {}),
+        possiblyCors: error.possiblyCors,
+        ...(error.cause !== undefined ? { cause: error.cause } : {}),
+      });
+    };
     try {
       try {
         key = await Promise.race([options.credentials(), halt]);
@@ -1231,7 +1249,10 @@ export function createOpenAiImageProvider(
       checkAborted();
       if (response.ok && response.headers.get("content-type")?.includes("text/event-stream")) {
         const offer = await Promise.race([
-          readStreamedOffer(response, captured, key, controller.signal, onPartial),
+          readStreamedOffer(response, captured, key, controller.signal, onPartial, (done) => {
+            if (done.usage !== undefined) observedUsage = done.usage;
+            if (done.requestId !== undefined) observedRequestId = done.requestId;
+          }),
           halt,
         ]);
         checkAborted();
@@ -1250,8 +1271,13 @@ export function createOpenAiImageProvider(
       checkAborted();
       return offer;
     } catch (error) {
-      if (isMinted(error)) throw error;
-      checkAborted();
+      if (isMinted(error)) throw withObserved(error);
+      try {
+        checkAborted();
+      } catch (abortError) {
+        if (isMinted(abortError)) throw withObserved(abortError);
+        throw abortError;
+      }
       // External material is rebuilt, never rethrown: a same-class error's
       // message, cause and stack could all carry the key. Bounded detached
       // scalar fields are kept; the cause becomes a scrubbed message.
@@ -1260,6 +1286,7 @@ export function createOpenAiImageProvider(
         code?: string;
         status?: number;
         requestId?: string;
+        usage?: OpenAiImageUsage;
         possiblyCors: boolean;
         cause?: string;
       } = { possiblyCors: error instanceof TypeError };
@@ -1283,6 +1310,9 @@ export function createOpenAiImageProvider(
         const requestId = boundedMessage(error.requestId, 120, secret);
         if (requestId !== undefined) detail.requestId = requestId;
       }
+      if (detail.requestId === undefined && observedRequestId !== undefined)
+        detail.requestId = observedRequestId;
+      if (observedUsage !== undefined) detail.usage = observedUsage;
       throw new MintedImageError(
         "transport",
         "The provider could not be reached: offline, DNS or a browser network block.",

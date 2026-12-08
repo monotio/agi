@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ref } from "vue";
 import {
   fullscreenViewportLayout,
   nextViewportLayout,
@@ -21,7 +22,12 @@ test("exiting fullscreen at 1440×1000 followed by resize to 1440×850 shrinks l
     1000,
     { virtualKeyboard: false },
   );
-  assert.deepEqual(entered, { width: 1440, height: 1000, keyboard: false });
+  assert.deepEqual(entered, {
+    width: 1440,
+    height: 1000,
+    keyboard: false,
+    preFullscreenHeight: 850,
+  });
 
   // fullscreenchange fires while window.innerHeight is still 1000, before browser chrome returns.
   const exitEvent = fullscreenViewportLayout(entered, false, 1440, 1000);
@@ -70,6 +76,20 @@ test("same-size fullscreen enter and exit on a phone never arms exitingFullscree
   const desktopExit = fullscreenViewportLayout(desktopFs, false, 1440, 1000);
   const desktopSettled = nextViewportLayout(desktopExit, 1440, 850);
   assert.deepEqual(desktopSettled, { width: 1440, height: 850, keyboard: false });
+
+  // (c) Through a Vue ref proxy (as App.vue holds viewport), entering fullscreen
+  // from 390×640 to 390×810, exiting at 390×810, and restoring browser chrome to
+  // 390×640 must keep preFullscreenHeight across the proxy and settle at 640
+  // with keyboard: false.
+  const phoneRef = ref(nextViewportLayout(null, 390, 640, { virtualKeyboard: true }));
+  phoneRef.value = fullscreenViewportLayout(phoneRef.value, true, 390, 640);
+  phoneRef.value = nextViewportLayout(phoneRef.value, 390, 810, { virtualKeyboard: true });
+  phoneRef.value = fullscreenViewportLayout(phoneRef.value, false, 390, 810);
+  assert.equal(phoneRef.value.exitingFullscreen, true);
+  phoneRef.value = nextViewportLayout(phoneRef.value, 390, 640, { virtualKeyboard: true });
+  assert.equal(phoneRef.value.width, 390);
+  assert.equal(phoneRef.value.height, 640);
+  assert.equal(phoneRef.value.keyboard, false);
 });
 
 test("browser chrome settling is not a keyboard, and the taller height wins", () => {

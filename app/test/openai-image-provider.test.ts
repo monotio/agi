@@ -1016,3 +1016,42 @@ test("a streaming request accepts a provider's ordinary JSON response without an
   assert.deepEqual(offer.encodedBytes, PNG_1x1);
   assert.equal(requests, 1);
 });
+
+test("streaming preserves a completed usage receipt if the stream disconnects before EOF", async () => {
+  const b64 = Buffer.from(PNG_1x1).toString("base64");
+  const final = `data: ${JSON.stringify({
+    type: "image_generation.completed",
+    b64_json: b64,
+    output_format: "png",
+    usage: {
+      input_tokens: 100,
+      output_tokens: 1000,
+      input_tokens_details: { text_tokens: 100, image_tokens: 0 },
+    },
+  })}\n\n`;
+  let sent = false;
+  const provider = createOpenAiImageProvider({
+    credentials: () => "test-key",
+    models: { [TINY.id]: { ...TINY, streaming: true } },
+    fetch: async () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            if (!sent) {
+              sent = true;
+              controller.enqueue(new TextEncoder().encode(final));
+              return;
+            }
+            controller.error(new TypeError("network stream reset"));
+          },
+        }),
+        { headers: { "content-type": "text/event-stream", "x-request-id": "req-stream-drop" } },
+      ),
+  });
+  const error = await errorOf(provider.submit(provider.prepare(request())));
+  assert.equal(error.reason, "transport");
+  assert.equal(error.requestId, "req-stream-drop");
+  assert.equal(error.usage?.inputTokens, 100);
+  assert.equal(error.usage?.outputTokens, 1000);
+  assert.equal(error.usage?.inputTextTokens, 100);
+});

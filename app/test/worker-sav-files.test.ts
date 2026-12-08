@@ -386,13 +386,14 @@ test("generation change during async import refuses cleanly without touching the
   assert.equal(ctx.run.engine!.vars[100], 88, "replacement engine state stays untouched");
 });
 
-test("savExported returns authentic slot-1 filename for DOS and Amiga game signatures and omits it on IIgs or unsigned games", async (t) => {
+test("savExported returns authentic slot-1 filename for DOS and Amiga (including empty signature) and omits it on IIgs", async (t) => {
   for (const [profile, gameId, expectedName] of [
     ["2.936", "DEMO", "DEMOSG.1"],
     ["3.002.149", "GR", "GRSG.1"],
     ["amiga-2.202", "SQ2", "SQ2sg.1"],
     ["iigs-1.014", "KQ1", undefined],
-    ["2.936", "", undefined],
+    ["2.936", "", "SG.1"],
+    ["amiga-2.202", "", "sg.1"],
   ] as const) {
     const { ctx, send, tick, waitForReply } = makeHarness(t);
     const game = makeGame(profile, gameId);
