@@ -3,6 +3,68 @@
 Changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Released notes are also available on [GitHub Releases](https://github.com/monotio/agi/releases).
 
+## [Unreleased]
+
+### Added
+
+- Diagonal walking when two arrow keys are pressed together, with
+  **Settings → Advanced… → Arrow diagonals** to turn it off
+  ([#124](https://github.com/monotio/agi/pull/124),
+  [@zephyern](https://github.com/zephyern)).
+- Optional click-or-tap-to-walk for PC games under **Settings → Advanced… →
+  Click to walk**, steering through a host walk target that keeps PC object
+  records and exported `.SAV` files authentic
+  ([#121](https://github.com/monotio/agi/pull/121),
+  [@zephyern](https://github.com/zephyern)).
+- A **Full screen** button under the game in browsers that support it, owned by
+  the shell root so the Agent drawer and dialogs stay reachable
+  ([#120](https://github.com/monotio/agi/pull/120),
+  [@zephyern](https://github.com/zephyern)).
+- Optional `preview` cover images for self-hosted game catalog entries
+  ([Hosting](docs/hosting.md))
+  ([#117](https://github.com/monotio/agi/pull/117),
+  [@zephyern](https://github.com/zephyern)).
+- Contributor and release playbooks, `npm run e2e:webkit:linux`, and agent-lane
+  read-only reviews, session replies, stop controls and child-process status
+  ([CONTRIBUTING.md](CONTRIBUTING.md), [Hosting](docs/hosting.md),
+  [Parallel agent lanes](docs/agent-lanes.md)).
+
+### Changed
+
+- **CRT: Off** presents the game's exact 320 × 200 pixels with no inner keyboard
+  glow or unfocused dimming, using a flat outline outside the frame when the
+  game holds keyboard focus ([#122](https://github.com/monotio/agi/pull/122),
+  [@zephyern](https://github.com/zephyern)).
+- Extracted explicit state machines and lifecycle coordinators across Play
+  movement chords and screen pointers, Web Audio context and gesture unlock,
+  catalog-fork journal handoff and draft writers, creative generation and Agent
+  runs, and engine session modes.
+- Centralized shared test hang deadlines and a ready-gated child-process
+  watchdog so slow or loaded machines do not fail on import overhead
+  ([#116](https://github.com/monotio/agi/pull/116),
+  [@zephyern](https://github.com/zephyern)).
+- Preloaded an outbound network and DNS lookup guard across offline unit and
+  eval test suites ([#118](https://github.com/monotio/agi/pull/118),
+  [@zephyern](https://github.com/zephyern)).
+
+### Fixed
+
+- iPhone and phone audio unlocks synchronously on the first tap or key press,
+  recovers after app-switch interruptions, plays past the iOS silent switch
+  through the Audio Session API, and shows a **Tap for sound** cue while locked
+  ([#119](https://github.com/monotio/agi/pull/119),
+  [@zephyern](https://github.com/zephyern)).
+- The project compiler preserves each named binding's flag or variable kind
+  across build capture, editable projects, debugger and preview admission while
+  keeping untouched released LOGIC resources byte-identical
+  ([#123](https://github.com/monotio/agi/pull/123),
+  [@zephyern](https://github.com/zephyern)).
+- Batched Google Gemini tool calls without explicit call IDs match their results
+  in FIFO order during Agent handoff.
+- Project transactions retry once when another tab or background metadata write
+  bumps storage generation on the same base revision, and Windows test script
+  globs are quoted.
+
 ## [1.3.0-rc.1] - 2026-11-27
 
 ### Added
