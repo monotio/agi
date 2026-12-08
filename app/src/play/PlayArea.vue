@@ -249,16 +249,13 @@ watch(layoutDragging, (dragging) => {
   const el = stageEl.value;
   if (!dragging && el) stageBox.value = { width: el.clientWidth, height: el.clientHeight };
 });
-/** Space outside `.screen` for the flat focus outline (`outline: 2px`, `outline-offset: 3px`). */
-const FLAT_OUTLINE_CLEARANCE = 6;
 /** Flat presentation (CRT Off or 2D fallback) outlines `.screen` instead of lighting CRT glass. */
 const flatScreen = computed(() => !gpuBackend.value || props.crtAmount <= 0);
 const stageStyle = computed(() => {
   const box = stageBox.value;
   if (props.touchControls || !box || box.width <= 0 || box.height <= 0) return undefined;
   const ratio = displayAspect(state.profile, state.amigaRegion, props.originalAspect);
-  const inset = flatScreen.value ? FLAT_OUTLINE_CLEARANCE * 2 : 0;
-  return { "--game-width": `${stageScreenWidth(box.width - inset, box.height - inset, ratio)}px` };
+  return { "--game-width": `${stageScreenWidth(box.width, box.height, ratio)}px` };
 });
 /**
  * The Amiga interpreter shows its own arrow pointer over the game; the
