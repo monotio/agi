@@ -29,6 +29,7 @@ import { PROFILES } from "../../src/runtime/profile.ts";
 import { capturedResourceDocuments } from "../src/agent/agentResultPreview.ts";
 import { computeResourceRevision } from "../../src/authoring/resourceRevision.ts";
 import { wordsTaskReply } from "../src/studio/workspace/wordsPrompts.ts";
+import { validateTranscript } from "../../src/agent/transcript.ts";
 
 let seq = 0;
 
@@ -961,6 +962,108 @@ test("model switch continues with a summary handoff and keeps thinking blocks aw
         (chat) => chat.archived && JSON.stringify(chat.transcript).includes("private-thinking"),
       ),
   );
+  session.dispose();
+});
+
+test("Gemini handoff and out-of-turn user actions keep the Gemini parts transcript shape", async () => {
+  const { session } = fixture();
+  let provider: "openai" | "gemini" = "openai";
+  let model = "gpt-5.4";
+  const offered: { provider: string; transcript: unknown[] }[] = [];
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider, model, apiKey: "" }),
+    conversation(cfg, transcript) {
+      offered.push({ provider: cfg.provider, transcript: structuredClone(transcript) });
+      if (cfg.provider === "gemini") validateTranscript(transcript, "gemini", true);
+      const history = [...transcript];
+      let step = 0;
+      return {
+        setAvailableTools() {},
+        async sendUserMessage(text) {
+          step++;
+          if (cfg.provider === "gemini") history.push({ role: "user", parts: [{ text }] });
+          else history.push({ role: "user", content: text });
+          if (text.includes("compaction summary pattern"))
+            return { text: "Objective: add a sign. Next: add a note.", toolCalls: [] };
+          if (cfg.provider === "gemini" && step === 1 && text.includes("Add a note")) {
+            history.push({
+              role: "model",
+              parts: [
+                {
+                  functionCall: {
+                    id: "c1",
+                    name: "write_notes",
+                    args: { text: "Remember the lighthouse." },
+                  },
+                },
+              ],
+            });
+            return {
+              text: "",
+              toolCalls: [
+                {
+                  id: "c1",
+                  name: "write_notes",
+                  input: { text: "Remember the lighthouse." },
+                },
+              ],
+            };
+          }
+          if (cfg.provider === "gemini")
+            history.push({ role: "model", parts: [{ text: "Done." }] });
+          else
+            history.push({ role: "assistant", content: [{ type: "output_text", text: "Done." }] });
+          return { text: "Done.", toolCalls: [] };
+        },
+        appendToolResults(results) {
+          if (cfg.provider === "gemini") {
+            history.push({
+              role: "user",
+              parts: results.map((r) => ({
+                functionResponse: {
+                  id: r.toolCallId,
+                  name: "write_notes",
+                  response: { success: r.result.success, message: r.result.message },
+                },
+              })),
+            });
+          }
+        },
+        async complete() {
+          if (cfg.provider === "gemini")
+            history.push({ role: "model", parts: [{ text: "Proposed the note." }] });
+          return { text: "Proposed the note.", toolCalls: [] };
+        },
+        getTranscript() {
+          return structuredClone(history);
+        },
+      };
+    },
+  });
+  await agent.send("Add a sign");
+  // Switch from OpenAI to Gemini: handoff must pass Gemini parts-shaped summary.
+  provider = "gemini";
+  model = "gemini-4-neon";
+  await agent.send("Add a note");
+  const handoffInitial = offered.find(
+    (entry) => entry.provider === "gemini" && entry.transcript.length > 0,
+  );
+  assert.ok(handoffInitial, "Gemini receives the handoff summary transcript");
+  assert.deepEqual(handoffInitial.transcript, [
+    { role: "user", parts: [{ text: "Task summary:\nObjective: add a sign. Next: add a note." }] },
+  ]);
+  // Out-of-turn reject records a Gemini parts-shaped user-action entry that validates on the next turn.
+  assert.ok(agent.pending(), "write_notes staged a review");
+  await agent.reject();
+  const lastEntry = agent.current().transcript.at(-1) as Record<string, unknown>;
+  assert.equal(lastEntry["role"], "user");
+  assert.ok(Array.isArray(lastEntry["parts"]), "reject action uses Gemini parts shape");
+  await agent.send("Try another wording");
+  const afterReject = offered.at(-1)!;
+  assert.equal(afterReject.provider, "gemini");
+  validateTranscript(afterReject.transcript, "gemini", true);
   session.dispose();
 });
 
