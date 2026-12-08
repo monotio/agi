@@ -893,6 +893,7 @@ describe("projectAgent: guard rails", () => {
       );
     });
     const { agent } = createAgent({});
+    t.after(() => agent.close());
     // The reported first response costs $0.101, crossing the actual-spend limit.
     beginProviderTask(0.1);
     // No injected factory: the request goes through the real OpenAI transport.

@@ -14,27 +14,89 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 
 function assertGuarded(): void {
   assert.ok(isNetworkGuarded(), "the network guard must own fetch and Socket#connect");
 }
 
-test("fetch to a remote host is blocked and names the URL", async () => {
+function captureStderr(t: TestContext): string[] {
+  const chunks: string[] = [];
+  t.mock.method(process.stderr, "write", (chunk: string | Uint8Array) => {
+    chunks.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+    return true;
+  });
+  return chunks;
+}
+
+test("fetch to a remote host is blocked and names the URL", async (t) => {
   assertGuarded();
+  const stderr = captureStderr(t);
   await assert.rejects(
     fetch("https://provider.invalid/v1/responses", { method: "POST", body: "{}" }),
     /Tests must not use the network: blocked an outbound request to https:\/\/provider\.invalid\/v1\/responses/,
   );
+  assert.match(
+    stderr.join(""),
+    /blocked an outbound request to https:\/\/provider\.invalid\/v1\/responses/,
+  );
 });
 
-test("a raw TCP connection to a remote host is blocked and names it", () => {
+test("blocked fetch errors and stderr omit query strings and credentials", async (t) => {
   assertGuarded();
+  const stderr = captureStderr(t);
+  for (const target of [
+    "https://provider.invalid/v1/models?key=secret-token",
+    "https://user:secret-pass@provider.invalid/v1/models?key=secret-token#frag",
+  ]) {
+    let caught: unknown;
+    try {
+      await fetch(target);
+    } catch (error) {
+      caught = error;
+    }
+    assert.ok(caught instanceof Error, `expected ${target} to reject with an Error`);
+    assert.match(
+      caught.message,
+      /blocked an outbound request to https:\/\/provider\.invalid\/v1\/models\./,
+    );
+    assert.doesNotMatch(caught.message, /secret-token|secret-pass|user|frag/);
+  }
+  const output = stderr.join("");
+  assert.match(output, /blocked an outbound request to https:\/\/provider\.invalid\/v1\/models\./);
+  assert.doesNotMatch(output, /secret-token|secret-pass|user|frag/);
+});
+
+test("a raw TCP connection to a remote host is blocked and names it", (t) => {
+  assertGuarded();
+  const stderr = captureStderr(t);
   assert.throws(
     () => net.connect({ host: "provider.invalid", port: 443 }),
     /blocked an outbound request to provider\.invalid:443/,
   );
   assert.throws(() => net.connect(443, "192.0.2.1"), /192\.0\.2\.1:443/);
+  const output = stderr.join("");
+  assert.match(output, /blocked an outbound request to provider\.invalid:443/);
+  assert.match(output, /blocked an outbound request to 192\.0\.2\.1:443/);
+});
+
+test("an empty options.path does not bypass the TCP guard", (t) => {
+  assertGuarded();
+  const stderr = captureStderr(t);
+  let leaked: net.Socket | undefined;
+  t.after(() => leaked?.destroy());
+  assert.throws(() => {
+    leaked = net.connect({ path: "", host: "provider.invalid", port: 443 });
+    leaked.on("error", () => {});
+  }, /blocked an outbound request to provider\.invalid:443/);
+  assert.match(stderr.join(""), /blocked an outbound request to provider\.invalid:443/);
+});
+
+test("relative fetch input fails with URL parsing rather than a network guard block", async (t) => {
+  assertGuarded();
+  const stderr = captureStderr(t);
+  await assert.rejects(fetch("/relative/path"), TypeError);
+  assert.equal(stderr.join(""), "");
 });
 
 test("fetch to a loopback server still works", async (t) => {

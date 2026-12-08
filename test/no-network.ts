@@ -42,14 +42,31 @@ function blocked(destination: string): Error {
 
 const LOCAL_PROTOCOLS = new Set(["data:", "blob:", "file:"]);
 
+function parseFetchUrl(input: string | URL | Request): URL | null {
+  if (input instanceof URL) return input;
+  const raw = input instanceof Request ? input.url : String(input);
+  try {
+    return new URL(raw);
+  } catch {
+    return null;
+  }
+}
+
+function safeDestination(url: URL): string {
+  if (url.origin !== "null") return `${url.origin}${url.pathname}`;
+  return url.host
+    ? `${url.protocol}//${url.host}${url.pathname}`
+    : `${url.protocol}${url.pathname}`;
+}
+
 const realFetch = globalThis.fetch;
 const guardedFetch = async function guardedFetch(
   input: string | URL | Request,
   init?: RequestInit,
 ): Promise<Response> {
-  const url = new URL(input instanceof Request ? input.url : input.toString());
-  if (!LOCAL_PROTOCOLS.has(url.protocol) && !isLoopbackHost(url.hostname)) {
-    throw blocked(url.href);
+  const url = parseFetchUrl(input);
+  if (url !== null && !LOCAL_PROTOCOLS.has(url.protocol) && !isLoopbackHost(url.hostname)) {
+    throw blocked(safeDestination(url));
   }
   return realFetch(input, init);
 };
@@ -64,7 +81,7 @@ function remoteDestination(args: readonly unknown[]): string | undefined {
   const first: unknown = Array.isArray(args[0]) ? (args[0] as unknown[])[0] : args[0];
   if (typeof first === "object" && first !== null) {
     const options = first as { path?: unknown; host?: unknown; port?: unknown };
-    if (typeof options.path === "string") return undefined;
+    if (typeof options.path === "string" && options.path.length > 0) return undefined;
     const host = typeof options.host === "string" ? options.host : "localhost";
     return isLoopbackHost(host) ? undefined : `${host}:${String(options.port)}`;
   }
