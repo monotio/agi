@@ -48,9 +48,9 @@ export function createImageGenerationMount(input: {
     const settings = readSettings();
     const hasOpenAi = openaiCredential() !== null;
     const hasGemini = geminiCredential() !== null;
-    if (settings.provider === "gemini" && hasGemini) return "gemini-3.1-flash-image";
+    if (settings.provider === "gemini" && hasGemini) return "gemini-nano-banana-3";
     if (hasOpenAi) return "gpt-image-2.6-sunburst";
-    if (hasGemini) return "gemini-3.1-flash-image";
+    if (hasGemini) return "gemini-nano-banana-3";
     return undefined;
   };
   const context = () => ({

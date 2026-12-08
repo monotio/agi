@@ -42,6 +42,7 @@ import {
 import type { CreativeImageIntake } from "../../references/creativeImageDecode.ts";
 import { intakeGeneratedImage } from "./generatedImageIntake.ts";
 import {
+  buildBinarySelectionMaskPng,
   buildSelectionMaskPng,
   compositeSelection,
   normalizeSelection,
@@ -827,7 +828,11 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
             raster.record.normalized.width,
             raster.record.normalized.height,
           );
-          maskBytes = buildSelectionMaskPng(header.header.width, header.header.height, rect);
+          const providerKind = this.provider.models[model]?.provider ?? "openai";
+          maskBytes =
+            providerKind === "gemini"
+              ? buildBinarySelectionMaskPng(header.header.width, header.header.height, rect)
+              : buildSelectionMaskPng(header.header.width, header.header.height, rect);
           maskSummary = {
             hash: sha256Hex(maskBytes),
             byteLength: maskBytes.length,

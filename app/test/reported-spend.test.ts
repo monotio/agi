@@ -108,6 +108,25 @@ test("a finished message without reported usage says so instead of waiting", () 
 });
 
 test("Gemini image spend prices input, text/thinking output, and image output separately", () => {
+  // Nano Banana 3: 2,000 input * $1.50/M + 1,000 text/thinking * $7.50/M + 1,120 image * $30/M
+  // = $0.003 + $0.0075 + $0.0336 = $0.0441.
+  const nb3 = imageReportedSpend("gemini-nano-banana-3", {
+    inputTextTokens: 1000,
+    inputImageTokens: 1000,
+    outputTextTokens: 1000,
+    outputImageTokens: 1120,
+  });
+  assert.equal(nb3.priceKnown, true);
+  assert.equal(nb3.incomplete, false);
+  assert.ok(Math.abs(nb3.amount - 0.0441) < 1e-12, `expected 0.0441, got ${nb3.amount}`);
+  // Nano Banana 3 2K image only: 1,680 * $30/M = $0.0504.
+  const nb3TwoK = imageReportedSpend("gemini-nano-banana-3", {
+    inputTextTokens: 0,
+    inputImageTokens: 0,
+    outputTextTokens: 0,
+    outputImageTokens: 1680,
+  });
+  assert.ok(Math.abs(nb3TwoK.amount - 0.0504) < 1e-12, `expected 0.0504, got ${nb3TwoK.amount}`);
   // Nano Banana 2: 2,000 input * $0.50/M + 1,000 text * $3/M + 1,000 image * $60/M
   // = $0.001 + $0.003 + $0.060 = $0.064.
   assert.deepEqual(

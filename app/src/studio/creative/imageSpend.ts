@@ -10,6 +10,16 @@ function imageTokenRates(model: string) {
   )
     return { text: 5, image: 8, cached: 2, outputImage: 30, outputText: 30, splitOutput: false };
   // Gemini image generation list prices per 1M tokens:
+  // Nano Banana 3: $1.50 input, $7.50 text/thinking output, $30 image output.
+  if (model === "gemini-nano-banana-3")
+    return {
+      text: 1.5,
+      image: 1.5,
+      cached: 1.5,
+      outputImage: 30,
+      outputText: 7.5,
+      splitOutput: true,
+    };
   // Nano Banana 2: $0.50 input, $3 text/thinking output, $60 image output.
   if (model === "gemini-3.1-flash-image")
     return {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  buildBinarySelectionMaskPng,
   buildSelectionMaskPng,
   compositeSelection,
   CreativeSelectionError,
@@ -178,6 +179,22 @@ test("the provider mask is a same-size RGBA PNG with alpha 0 only inside the sel
   const expected = [
     0, 255, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 255, 255, 255, 255, 255, 255,
   ];
+  assert.deepEqual([...raw], expected);
+});
+
+test("the binary selection mask is an opaque PNG with white inside the selection and black outside", () => {
+  const png = buildBinarySelectionMaskPng(2, 2, { x: 0, y: 0, width: 1, height: 1 });
+  const verdict = inspectCreativeImageHeader(png);
+  assert.ok(verdict.ok, `the built binary mask parses: ${verdict.ok ? "" : verdict.message}`);
+  assert.equal(verdict.header.format, "png");
+  assert.equal(verdict.header.width, 2);
+  assert.equal(verdict.header.height, 2);
+
+  const chunks = parsePng(png);
+  const idat = chunks.find((chunk) => chunk.type === "IDAT")!;
+  const raw = unzlibStored(idat.data);
+  // 2 rows of filter byte + 2 opaque RGBA pixels: white (editable) at (0,0), black (preserved) elsewhere.
+  const expected = [0, 255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 255];
   assert.deepEqual([...raw], expected);
 });
 

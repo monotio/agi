@@ -6,9 +6,12 @@
  * endpoint (`x-goog-api-key` header, `responseModalities: ["IMAGE"]`).
  *
  * Gemini image models accept prompt-only generation and multimodal image
- * variations with reference images, and do not take PNG edit masks. Returned
- * images may be PNG, JPEG, or WebP and are validated through the shared
- * creative image header inspector before handoff to canonical intake.
+ * variations with reference images; Gemini Nano Banana 3 also supports native
+ * alpha transparency (`background: "TRANSPARENT"`) and hard mask-based editing
+ * via binary PNG masks (`BASE_IMAGE` / `MASK` image metadata). Returned images
+ * may be PNG, JPEG, or WebP (PNG required for transparent outputs) and are
+ * validated through the shared creative image header inspector before handoff
+ * to canonical intake.
  */
 import { sha256Hex } from "../../../../src/crypto.ts";
 import {
@@ -56,17 +59,23 @@ function isMinted(error: unknown): error is OpenAiImageError {
 }
 
 const GEMINI_SIZES: readonly string[] = ["1024x1024", "1536x1024", "1024x1536"];
+const GEMINI_NANO_BANANA_3_QUALITIES: readonly OpenAiImageQuality[] = ["low", "medium", "high"];
 const GEMINI_FLASH_QUALITIES: readonly OpenAiImageQuality[] = ["low", "medium", "high"];
 /** Pro omits 4K ("high") because 3:2/2:3 4K (5056×3392) exceeds the 16 MiP intake cap. */
 const GEMINI_PRO_QUALITIES: readonly OpenAiImageQuality[] = ["low", "medium"];
 const GEMINI_BACKGROUNDS: readonly OpenAiImageBackground[] = ["opaque"];
+const GEMINI_TRANSPARENT_BACKGROUNDS: readonly OpenAiImageBackground[] = ["opaque", "transparent"];
 
 /** Inline JSON base64 expands ~4/3; 14 MiB raw keeps total requests under Gemini's 20 MB cap. */
 export const GEMINI_IMAGE_LIMITS: typeof OPENAI_IMAGE_LIMITS = Object.freeze({
   ...OPENAI_IMAGE_LIMITS,
+  maxInputImages: 14,
   maxInputBytesTotal: 14 * 1024 * 1024,
 });
 const GEMINI_MAX_REQUEST_BYTES = 20_000_000;
+const GEMINI_MAX_MASK_ASPECT_RATIO = 8;
+
+type GeminiThinkingLevel = "MINIMAL" | "MEDIUM" | "HIGH";
 
 const ASPECT_RATIO_BY_SIZE: Record<string, string> = {
   "1024x1024": "1:1",
@@ -75,16 +84,35 @@ const ASPECT_RATIO_BY_SIZE: Record<string, string> = {
 };
 
 const IMAGE_SIZE_BY_MODEL: Record<string, Record<string, string>> = {
+  "gemini-nano-banana-3": { low: "1K", medium: "1K", high: "2K" },
   "gemini-3.1-flash-image": { low: "512", medium: "1K", high: "2K" },
   "gemini-3-pro-image": { low: "1K", medium: "2K" },
 };
 
+const THINKING_LEVEL_BY_MODEL: Record<string, Record<string, GeminiThinkingLevel>> = {
+  "gemini-nano-banana-3": { low: "MINIMAL", medium: "MEDIUM", high: "HIGH" },
+};
+
 /**
  * Shipped Gemini image generation models:
+ * - Nano Banana 3 (`gemini-nano-banana-3`): latest default with native alpha transparency and hard
+ *   mask editing, $1.50 input / $7.50 text+thinking / $30 image per 1M ($0.0336 1K, $0.0504 2K).
  * - Nano Banana 2 (`gemini-3.1-flash-image`): fast, $0.50 input / $3 text / $60 image per 1M.
  * - Nano Banana Pro (`gemini-3-pro-image`): highest fidelity, $2 input / $12 text / $120 image per 1M.
  */
 export const GEMINI_IMAGE_MODELS: Readonly<Record<string, OpenAiImageModel>> = Object.freeze({
+  "gemini-nano-banana-3": Object.freeze({
+    id: "gemini-nano-banana-3",
+    label: "Gemini Nano Banana 3",
+    provider: "gemini",
+    edits: true,
+    streaming: false,
+    mask: true,
+    inputFidelity: false,
+    qualities: GEMINI_NANO_BANANA_3_QUALITIES,
+    sizes: GEMINI_SIZES,
+    backgrounds: GEMINI_TRANSPARENT_BACKGROUNDS,
+  }),
   "gemini-3.1-flash-image": Object.freeze({
     id: "gemini-3.1-flash-image",
     label: "Gemini 3.1 Flash Image (Nano Banana 2)",
@@ -135,7 +163,14 @@ interface CapturedGeminiRequest {
   readonly prompt: string;
   readonly aspectRatio: string;
   readonly imageSize: string;
+  readonly background: OpenAiImageBackground;
+  readonly sendsBackgroundConfig: boolean;
+  readonly thinkingLevel?: GeminiThinkingLevel;
   readonly images: readonly CapturedGeminiImage[];
+  readonly mask?: {
+    readonly bytes: Uint8Array;
+    readonly summary: NonNullable<OpenAiImageSummary["mask"]>;
+  };
   consumed: boolean;
 }
 
@@ -268,9 +303,12 @@ function capture(
     );
   if (inputFidelity !== undefined && !capability.inputFidelity)
     throw unsupported(`Input fidelity is not supported by ${capability.label}.`, "input-fidelity");
-  if (kind === "edit" || request.mask !== undefined)
+  const offeredMask = request.mask;
+  if (offeredMask !== undefined && kind !== "edit")
+    throw invalidRequest("A mask belongs to an edit of the selected asset.", "mask");
+  if ((kind === "edit" || offeredMask !== undefined) && !capability.mask)
     throw unsupported(
-      `Mask editing is not supported by ${capability.label}. Choose an OpenAI image model for mask editing.`,
+      `Mask editing is not supported by ${capability.label}. Choose Gemini Nano Banana 3 or an OpenAI image model for mask editing.`,
       "mask",
     );
 
@@ -278,14 +316,16 @@ function capture(
   const references = request.references ? [...request.references] : [];
   if (kind === "variation" && asset === undefined)
     throw invalidRequest("A variation needs a source image.", "asset");
+  if (kind === "edit" && asset === undefined)
+    throw invalidRequest("An edit needs a source image.", "asset");
   if (kind === "generate" && asset !== undefined)
     throw invalidRequest("A new image does not take an edited asset.", "asset");
   const inputCount = (asset ? 1 : 0) + references.length;
   if (inputCount > 0 && !capability.edits)
     throw unsupported(`${capability.label} does not accept reference images.`, "edits");
-  if (inputCount > OPENAI_IMAGE_LIMITS.maxInputImages)
+  if (inputCount > GEMINI_IMAGE_LIMITS.maxInputImages)
     throw invalidRequest(
-      `Choose at most ${OPENAI_IMAGE_LIMITS.maxInputImages} input images.`,
+      `Choose at most ${GEMINI_IMAGE_LIMITS.maxInputImages} input images.`,
       "input-count",
     );
 
@@ -307,6 +347,19 @@ function capture(
       );
     totalInputBytes += bytes.length;
   }
+  let offeredMaskBytes: Uint8Array | undefined;
+  if (offeredMask !== undefined) {
+    const bytes = offeredMask.bytes;
+    if (!(bytes instanceof Uint8Array))
+      throw invalidRequest("The mask must carry its encoded bytes.", "bytes");
+    if (bytes.length > OPENAI_IMAGE_LIMITS.maxEncodedBytes)
+      throw invalidRequest(
+        `The mask is ${Math.ceil(bytes.length / 1024 / 1024)} MB; inputs accept up to ${OPENAI_IMAGE_LIMITS.maxEncodedBytes / 1024 / 1024} MB each.`,
+        "oversize",
+      );
+    offeredMaskBytes = bytes.slice();
+    totalInputBytes += offeredMaskBytes.length;
+  }
   if (totalInputBytes > GEMINI_IMAGE_LIMITS.maxInputBytesTotal)
     throw invalidRequest(
       `Those inputs total ${Math.ceil(totalInputBytes / 1024 / 1024)} MB; Google Gemini requests accept up to ${GEMINI_IMAGE_LIMITS.maxInputBytesTotal / 1024 / 1024} MB of reference images.`,
@@ -316,9 +369,44 @@ function capture(
   const images = offeredMaterials.map(([label, m], i) =>
     captureMaterial(m, offeredBytes[i]!, label),
   );
+  let mask: CapturedGeminiRequest["mask"];
+  if (offeredMaskBytes !== undefined) {
+    const base = images[0]!;
+    const verdict = inspectCreativeImageHeader(offeredMaskBytes);
+    if (!verdict.ok) throw invalidRequest(`The mask: ${verdict.message}`, verdict.reason);
+    if (verdict.header.format !== "png")
+      throw invalidRequest("A mask must be a lossless PNG image.", "mask-format");
+    if (
+      verdict.header.width !== base.summary.width ||
+      verdict.header.height !== base.summary.height
+    )
+      throw invalidRequest(
+        `That mask is ${verdict.header.width}x${verdict.header.height}; it must match its asset's ${base.summary.width}x${base.summary.height}.`,
+        "mask-dimensions",
+      );
+    const ratio =
+      Math.max(base.summary.width, base.summary.height) /
+      Math.min(base.summary.width, base.summary.height);
+    if (ratio > GEMINI_MAX_MASK_ASPECT_RATIO)
+      throw invalidRequest(
+        `Mask editing accepts aspect ratios up to ${GEMINI_MAX_MASK_ASPECT_RATIO}:1.`,
+        "aspect-ratio",
+      );
+    mask = {
+      bytes: offeredMaskBytes,
+      summary: Object.freeze({
+        hash: sha256Hex(offeredMaskBytes),
+        byteLength: offeredMaskBytes.length,
+        width: verdict.header.width,
+        height: verdict.header.height,
+      }),
+    };
+  }
   const endpoint: `/v1beta/models/${string}:generateContent` = `/v1beta/models/${encodeURIComponent(capability.id)}:generateContent`;
   const aspectRatio = ASPECT_RATIO_BY_SIZE[size] ?? "1:1";
   const imageSize = IMAGE_SIZE_BY_MODEL[capability.id]?.[quality] ?? "1K";
+  const thinkingLevel = THINKING_LEVEL_BY_MODEL[capability.id]?.[quality];
+  const sendsBackgroundConfig = capability.backgrounds.includes("transparent");
   const summary: OpenAiImageSummary = {
     provider: "gemini",
     kind,
@@ -332,8 +420,9 @@ function capture(
     size,
     quality,
     background,
-    outputFormat: "image",
+    outputFormat: background === "transparent" ? "png" : "image",
     images: Object.freeze(images.map((image) => image.summary)),
+    ...(mask ? { mask: mask.summary } : {}),
     totalInputBytes,
     limits: GEMINI_IMAGE_LIMITS,
   };
@@ -344,7 +433,11 @@ function capture(
     prompt,
     aspectRatio,
     imageSize,
+    background,
+    sendsBackgroundConfig,
+    ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
     images,
+    ...(mask ? { mask } : {}),
     consumed: false,
   };
 }
@@ -589,6 +682,11 @@ function parseOffer(
   const verdict = inspectCreativeImageHeader(bytes);
   if (!verdict.ok)
     throw failOutput(`The returned image is unreadable: ${verdict.message}`, verdict.reason);
+  if (captured.background === "transparent" && verdict.header.format !== "png")
+    throw failOutput(
+      `Google Gemini returned ${verdict.header.format} bytes; a transparent background requires PNG.`,
+      "format",
+    );
 
   const mime = CREATIVE_IMAGE_MIME[verdict.header.format];
   return Object.freeze({
@@ -602,7 +700,7 @@ function parseOffer(
     width: verdict.header.width,
     height: verdict.header.height,
     format: verdict.header.format,
-    transparent: false,
+    transparent: captured.background === "transparent",
     ...receipt,
   });
 }
@@ -690,24 +788,58 @@ export function createGeminiImageProvider(
         );
       const trimmedKey = key.trim();
       const parts: Record<string, unknown>[] = [];
-      for (const image of captured.images) {
+      if (captured.mask !== undefined) {
+        const base = captured.images[0]!;
         parts.push({
           inlineData: {
-            mimeType: image.summary.mime,
-            data: encodeBase64(image.bytes),
+            mimeType: base.summary.mime,
+            data: encodeBase64(base.bytes),
           },
+          imageMetadata: { referenceType: "BASE_IMAGE" },
         });
+        parts.push({
+          inlineData: {
+            mimeType: "image/png",
+            data: encodeBase64(captured.mask.bytes),
+          },
+          imageMetadata: { referenceType: "MASK" },
+        });
+        for (const image of captured.images.slice(1)) {
+          parts.push({
+            inlineData: {
+              mimeType: image.summary.mime,
+              data: encodeBase64(image.bytes),
+            },
+          });
+        }
+      } else {
+        for (const image of captured.images) {
+          parts.push({
+            inlineData: {
+              mimeType: image.summary.mime,
+              data: encodeBase64(image.bytes),
+            },
+          });
+        }
       }
       parts.push({ text: captured.prompt });
+      const imageConfig: Record<string, string> = {
+        ...(captured.mask === undefined ? { aspectRatio: captured.aspectRatio } : {}),
+        imageSize: captured.imageSize,
+        ...(captured.sendsBackgroundConfig
+          ? { background: captured.background === "transparent" ? "TRANSPARENT" : "OPAQUE" }
+          : {}),
+      };
+      const generationConfig: Record<string, unknown> = {
+        responseModalities: ["IMAGE"],
+        imageConfig,
+        ...(captured.thinkingLevel !== undefined
+          ? { thinkingConfig: { thinkingLevel: captured.thinkingLevel } }
+          : {}),
+      };
       const requestBody = JSON.stringify({
         contents: [{ role: "user", parts }],
-        generationConfig: {
-          responseModalities: ["IMAGE"],
-          imageConfig: {
-            aspectRatio: captured.aspectRatio,
-            imageSize: captured.imageSize,
-          },
-        },
+        generationConfig,
       });
       if (new TextEncoder().encode(requestBody).byteLength > GEMINI_MAX_REQUEST_BYTES)
         throw invalidRequest(

@@ -357,7 +357,7 @@ test("a background task retains foreground reply spend", async ({ page }) => {
   }
 });
 
-test("Gemini image generation defaults for Gemini-only keys, disables mask edits, and reports spend", async ({
+test("Gemini Nano Banana 3 defaults for Gemini-only keys, enables mask edits and transparency, and reports spend", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -380,10 +380,12 @@ test("Gemini image generation defaults for Gemini-only keys, disables mask edits
   await expect(dialog).toBeHidden();
 
   let capturedKey: string | null = null;
+  let capturedBody: Record<string, unknown> | null = null;
   await page.route(
-    "**/api/test-gemini-images/v1beta/models/gemini-3.1-flash-image:generateContent",
+    "**/api/test-gemini-images/v1beta/models/gemini-nano-banana-3:generateContent",
     async (route) => {
       capturedKey = route.request().headers()["x-goog-api-key"] ?? null;
+      capturedBody = route.request().postDataJSON() as Record<string, unknown>;
       const pixels = new Uint8Array(64 * 48 * 4);
       for (let i = 0; i < pixels.length; i += 4) pixels.set([85, 170, 85, 255], i);
       await route.fulfill({
@@ -407,11 +409,11 @@ test("Gemini image generation defaults for Gemini-only keys, disables mask edits
           ],
           usageMetadata: {
             promptTokenCount: 2000,
-            candidatesTokenCount: 1100,
-            thoughtsTokenCount: 1000,
-            totalTokenCount: 4100,
+            candidatesTokenCount: 1400,
+            thoughtsTokenCount: 2000,
+            totalTokenCount: 5400,
             promptTokensDetails: [{ modality: "TEXT", tokenCount: 2000 }],
-            candidatesTokensDetails: [{ modality: "IMAGE", tokenCount: 1100 }],
+            candidatesTokensDetails: [{ modality: "IMAGE", tokenCount: 1400 }],
           },
         },
       });
@@ -422,17 +424,30 @@ test("Gemini image generation defaults for Gemini-only keys, disables mask edits
   await page.getByRole("button", { name: "Generate", exact: true }).click();
   await expect(page.getByTestId("generate-key")).toBeHidden();
   await page.getByTestId("generate-options").click();
-  await expect(page.getByTestId("generate-model")).toHaveValue("gemini-3.1-flash-image");
+  await expect(page.getByTestId("generate-model")).toHaveValue("gemini-nano-banana-3");
+  await expect(page.getByTestId("generate-kind-edit")).toBeEnabled();
+  await expect(page.getByTestId("generate-background").locator("option")).toHaveText([
+    "opaque",
+    "transparent",
+  ]);
+  await page.getByTestId("generate-model").selectOption("gemini-3.1-flash-image");
   await expect(page.getByTestId("generate-kind-edit")).toBeDisabled();
+  await page.getByTestId("generate-model").selectOption("gemini-nano-banana-3");
+  await expect(page.getByTestId("generate-kind-edit")).toBeEnabled();
   await page.getByTestId("generate-prompt").fill("A mossy stone arch");
   await page.getByTestId("generate-review").click();
   await expect(page.getByTestId("generate-offer")).toBeVisible();
-  // 2,000 * $0.50/M + 1,000 * $3/M + 1,100 * $60/M = $0.001 + $0.003 + $0.066 = $0.07.
-  await expect(page.getByTestId("generate-spent")).toHaveText("$0.07 of $5 spent");
+  // 2,000 * $1.50/M + 2,000 * $7.50/M + 1,400 * $30/M = $0.003 + $0.015 + $0.042 = $0.06.
+  await expect(page.getByTestId("generate-spent")).toHaveText("$0.06 of $5 spent");
   await expect(
     page.getByTestId("generate-offer").getByRole("link", { name: "See your usage", exact: true }),
   ).toHaveAttribute("href", "https://aistudio.google.com/usage");
   expect(capturedKey).toBe("gemini-only-key");
+  expect(capturedBody?.["generationConfig"]).toEqual({
+    responseModalities: ["IMAGE"],
+    imageConfig: { aspectRatio: "3:2", imageSize: "1K", background: "OPAQUE" },
+    thinkingConfig: { thinkingLevel: "MINIMAL" },
+  });
   await page.getByTestId("generate-use").click();
   await expect(page.getByTestId("trace-opacity")).toBeVisible();
 });

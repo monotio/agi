@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { encodePngRgba } from "../../src/creative/composite.ts";
+import { sha256Hex } from "../../src/crypto.ts";
+import { buildBinarySelectionMaskPng } from "../src/studio/creative/creativeSelectionComposite.ts";
 import {
   GEMINI_IMAGE_LIMITS,
   GEMINI_IMAGE_MODELS,
@@ -79,7 +81,17 @@ test("Gemini image provider sends x-goog-api-key, maps aspectRatio/imageSize, an
     },
   });
 
-  assert.deepEqual(Object.keys(provider.models), ["gemini-3.1-flash-image", "gemini-3-pro-image"]);
+  assert.deepEqual(Object.keys(provider.models), [
+    "gemini-nano-banana-3",
+    "gemini-3.1-flash-image",
+    "gemini-3-pro-image",
+  ]);
+  assert.equal(GEMINI_IMAGE_MODELS["gemini-nano-banana-3"]?.mask, true);
+  assert.deepEqual(GEMINI_IMAGE_MODELS["gemini-nano-banana-3"]?.backgrounds, [
+    "opaque",
+    "transparent",
+  ]);
+  assert.equal(GEMINI_IMAGE_LIMITS.maxInputImages, 14);
   assert.equal(GEMINI_IMAGE_MODELS["gemini-3.1-flash-image"]?.mask, false);
   assert.equal(GEMINI_IMAGE_MODELS["gemini-3-pro-image"]?.provider, "gemini");
 
@@ -529,5 +541,373 @@ test("Gemini HTTP 200 with rejected extra images still settles full reported spe
   assert.equal(controller.spend?.incomplete, false);
   assert.ok(Math.abs(account.spent - 0.07758) < 1e-9);
   assert.equal(account.usageIncomplete, false);
+  controller.dispose();
+});
+
+test("Nano Banana 3 supports transparent RGBA PNGs, thinking tiers, and rejects non-PNG transparent replies with usage", async () => {
+  const calls: Record<string, unknown>[] = [];
+  let replyMime = "image/png";
+  let replyBytes: Uint8Array = tinyPng(16, 16);
+  const provider = createGeminiImageProvider({
+    credentials: () => "gm-nb3-key",
+    baseUrl: "https://example.test",
+    fetch: async (_url, init) => {
+      calls.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return new Response(
+        JSON.stringify({
+          responseId: "resp-nb3",
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: replyMime,
+                      data: Buffer.from(replyBytes).toString("base64"),
+                    },
+                  },
+                ],
+              },
+              finishReason: "STOP",
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 200,
+            candidatesTokenCount: 1120,
+            thoughtsTokenCount: 100,
+            totalTokenCount: 1420,
+            promptTokensDetails: [{ modality: "TEXT", tokenCount: 200 }],
+            candidatesTokensDetails: [{ modality: "IMAGE", tokenCount: 1120 }],
+          },
+        }),
+        { headers: { "content-type": "application/json" } },
+      );
+    },
+  });
+
+  // Low quality + transparent background -> 1K, MINIMAL thinking, TRANSPARENT background, PNG output.
+  const lowPrepared = provider.prepare({
+    kind: "generate",
+    role: "character",
+    model: "gemini-nano-banana-3",
+    prompt: "A tiny pixel-art lantern sprite",
+    size: "1024x1024",
+    quality: "low",
+    background: "transparent",
+  });
+  assert.equal(lowPrepared.summary.outputFormat, "png");
+  const lowOffer = await provider.submit(lowPrepared);
+  assert.equal(lowOffer.transparent, true);
+  assert.equal(lowOffer.format, "png");
+  assert.deepEqual(calls[0]?.["generationConfig"], {
+    responseModalities: ["IMAGE"],
+    imageConfig: { aspectRatio: "1:1", imageSize: "1K", background: "TRANSPARENT" },
+    thinkingConfig: { thinkingLevel: "MINIMAL" },
+  });
+
+  // High quality + opaque background -> 2K, HIGH thinking, OPAQUE background.
+  const highPrepared = provider.prepare({
+    kind: "generate",
+    role: "room",
+    model: "gemini-nano-banana-3",
+    prompt: "A moonlit tavern hall",
+    size: "1536x1024",
+    quality: "high",
+    background: "opaque",
+  });
+  assert.equal(highPrepared.summary.outputFormat, "image");
+  const highOffer = await provider.submit(highPrepared);
+  assert.equal(highOffer.transparent, false);
+  assert.deepEqual(calls[1]?.["generationConfig"], {
+    responseModalities: ["IMAGE"],
+    imageConfig: { aspectRatio: "3:2", imageSize: "2K", background: "OPAQUE" },
+    thinkingConfig: { thinkingLevel: "HIGH" },
+  });
+
+  // If the server ignores TRANSPARENT and sends JPEG, reject as invalid-output while keeping usage receipt.
+  replyMime = "image/jpeg";
+  replyBytes = tinyJpeg();
+  const badTransparent = provider.prepare({
+    kind: "generate",
+    role: "object",
+    model: "gemini-nano-banana-3",
+    prompt: "A brass key",
+    size: "1024x1024",
+    quality: "medium",
+    background: "transparent",
+  });
+  await assert.rejects(provider.submit(badTransparent), (err: unknown) => {
+    assert.ok(err instanceof OpenAiImageError);
+    assert.equal(err.reason, "invalid-output");
+    assert.equal(err.code, "format");
+    assert.equal(err.usage?.outputImageTokens, 1120);
+    assert.equal(err.requestId, "resp-nb3");
+    return true;
+  });
+  assert.deepEqual(calls[2]?.["generationConfig"], {
+    responseModalities: ["IMAGE"],
+    imageConfig: { aspectRatio: "1:1", imageSize: "1K", background: "TRANSPARENT" },
+    thinkingConfig: { thinkingLevel: "MEDIUM" },
+  });
+});
+
+test("Nano Banana 3 supports hard mask-based editing with BASE_IMAGE and MASK metadata and validates mask bounds", async () => {
+  const basePng = tinyPng(16, 12);
+  const maskPng = tinyPng(16, 12);
+  const refPng = tinyPng(8, 8);
+  const sentBodies: Record<string, unknown>[] = [];
+  const provider = createGeminiImageProvider({
+    credentials: () => "gm-mask-key",
+    baseUrl: "https://example.test",
+    fetch: async (_url, init) => {
+      sentBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return new Response(
+        JSON.stringify({
+          responseId: "resp-mask",
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: "image/png",
+                      data: Buffer.from(tinyPng(16, 12)).toString("base64"),
+                    },
+                  },
+                ],
+              },
+              finishReason: "STOP",
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 500,
+            candidatesTokenCount: 1120,
+            thoughtsTokenCount: 50,
+            totalTokenCount: 1670,
+          },
+        }),
+        { headers: { "content-type": "application/json" } },
+      );
+    },
+  });
+
+  const prepared = provider.prepare({
+    kind: "edit",
+    role: "room",
+    model: "gemini-nano-banana-3",
+    prompt: "Replace the wooden door with an iron gate",
+    size: "1536x1024",
+    quality: "medium",
+    background: "opaque",
+    asset: {
+      identity: { id: "base", incarnation: "run", revision: 1 },
+      roles: ["exact-source"],
+      bytes: basePng,
+    },
+    references: [
+      {
+        identity: { id: "ref", incarnation: "run", revision: 1 },
+        roles: ["style"],
+        bytes: refPng,
+      },
+    ],
+    mask: { bytes: maskPng },
+  });
+  assert.equal(prepared.summary.mask?.width, 16);
+  assert.equal(prepared.summary.mask?.height, 12);
+  assert.equal(prepared.summary.mask?.byteLength, maskPng.length);
+  assert.equal(prepared.summary.totalInputBytes, basePng.length + refPng.length + maskPng.length);
+
+  const offer = await provider.submit(prepared);
+  assert.equal(offer.width, 16);
+  assert.equal(offer.height, 12);
+
+  const body = sentBodies[0]!;
+  const parts = (body["contents"] as { parts: Record<string, unknown>[] }[])[0]!.parts;
+  assert.equal(parts.length, 4);
+  assert.deepEqual(parts[0]?.["imageMetadata"], { referenceType: "BASE_IMAGE" });
+  assert.deepEqual(parts[1]?.["imageMetadata"], { referenceType: "MASK" });
+  assert.equal((parts[1]?.["inlineData"] as Record<string, unknown>)?.["mimeType"], "image/png");
+  assert.equal(parts[2]?.["imageMetadata"], undefined);
+  assert.equal(parts[3]?.["text"], "Replace the wooden door with an iron gate");
+  // Masked edits omit aspectRatio so Nano Banana 3 preserves base_image alignment.
+  assert.deepEqual(body["generationConfig"], {
+    responseModalities: ["IMAGE"],
+    imageConfig: { imageSize: "1K", background: "OPAQUE" },
+    thinkingConfig: { thinkingLevel: "MEDIUM" },
+  });
+
+  // Rejects JPEG mask, mismatched mask dimensions, and >8:1 base aspect ratios locally.
+  assert.throws(
+    () =>
+      provider.prepare({
+        kind: "edit",
+        role: "room",
+        model: "gemini-nano-banana-3",
+        prompt: "Edit",
+        size: "1024x1024",
+        quality: "low",
+        background: "opaque",
+        asset: { identity: { id: "b", incarnation: "r", revision: 1 }, roles: [], bytes: basePng },
+        mask: { bytes: tinyJpeg() },
+      }),
+    (err: unknown) =>
+      err instanceof OpenAiImageError &&
+      err.reason === "invalid-request" &&
+      err.code === "mask-format",
+  );
+  assert.throws(
+    () =>
+      provider.prepare({
+        kind: "edit",
+        role: "room",
+        model: "gemini-nano-banana-3",
+        prompt: "Edit",
+        size: "1024x1024",
+        quality: "low",
+        background: "opaque",
+        asset: { identity: { id: "b", incarnation: "r", revision: 1 }, roles: [], bytes: basePng },
+        mask: { bytes: tinyPng(8, 8) },
+      }),
+    (err: unknown) =>
+      err instanceof OpenAiImageError &&
+      err.reason === "invalid-request" &&
+      err.code === "mask-dimensions",
+  );
+  assert.throws(
+    () =>
+      provider.prepare({
+        kind: "edit",
+        role: "room",
+        model: "gemini-nano-banana-3",
+        prompt: "Edit",
+        size: "1024x1024",
+        quality: "low",
+        background: "opaque",
+        asset: {
+          identity: { id: "b", incarnation: "r", revision: 1 },
+          roles: [],
+          bytes: tinyPng(90, 10),
+        },
+        mask: { bytes: tinyPng(90, 10) },
+      }),
+    (err: unknown) =>
+      err instanceof OpenAiImageError &&
+      err.reason === "invalid-request" &&
+      err.code === "aspect-ratio",
+  );
+});
+
+test("creativeGeneration masked edit on Nano Banana 3 sends the binary white-on-black PNG mask matching the review hash", async () => {
+  const basePixels = new Uint8Array(2 * 2 * 4);
+  for (let i = 0; i < basePixels.length; i += 4) basePixels.set([20, 40, 60, 255], i);
+  const basePng = encodePngRgba(2, 2, basePixels);
+  const baseHash = sha256Hex(basePng);
+  const identity = { id: "src-1", incarnation: "run", revision: 1 };
+  const record = {
+    format: "agi.creative-source" as const,
+    version: 1 as const,
+    identity,
+    encoded: { hash: baseHash, byteLength: basePng.length, mime: "image/png" },
+    availability: "original" as const,
+    normalized: {
+      blob: { hash: baseHash, byteLength: basePixels.length, mime: "application/octet-stream" },
+      format: "rgba8-srgb-unpremultiplied-v1" as const,
+      width: 2,
+      height: 2,
+    },
+    origin: { kind: "import" as const, title: "Courtyard" },
+  };
+  let sentBody: Record<string, unknown> | undefined;
+
+  const provider = createGeminiImageProvider({
+    credentials: () => "gm-edit-key",
+    baseUrl: "https://example.test",
+    fetch: async (_url, init) => {
+      sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          responseId: "resp-edit",
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: "image/png",
+                      data: Buffer.from(basePng).toString("base64"),
+                    },
+                  },
+                ],
+              },
+              finishReason: "STOP",
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 400,
+            candidatesTokenCount: 1120,
+            thoughtsTokenCount: 20,
+            totalTokenCount: 1540,
+          },
+        }),
+        { headers: { "content-type": "application/json" } },
+      );
+    },
+  });
+
+  const { createCreativeGeneration } = await import("../src/studio/creative/creativeGeneration.ts");
+  const controller = createCreativeGeneration({
+    provider,
+    host: {
+      context: async () => ({
+        workspaceId: "ws-nb3-mask",
+        closed: false,
+        busy: false,
+        lifetime: "life-1",
+        generation: 1,
+        revision: "rev-1",
+        authoring: "auth-1",
+        draftRevision: 0,
+        workspaceVersion: 0,
+      }),
+      sources: () => [record],
+      board: () => [],
+      material: async () => ({ record, encoded: basePng }),
+      raster: async () => ({ record, pixels: basePixels }),
+      hasCredential: () => true,
+      openSettings: () => {},
+      stageGenerated: async () => {
+        throw new Error("not staging in this unit test");
+      },
+    },
+  });
+
+  const rect = { x: 0, y: 0, width: 1, height: 1 };
+  const expectedMask = buildBinarySelectionMaskPng(2, 2, rect);
+  await controller.prepareReview({
+    kind: "edit",
+    role: "room",
+    model: "gemini-nano-banana-3",
+    prompt: "Add a glowing torch",
+    size: "1024x1024",
+    quality: "low",
+    background: "opaque",
+    asset: identity,
+    selection: rect,
+  });
+  assert.equal(controller.phase, "review");
+  assert.equal(controller.review?.selection?.mask.hash, sha256Hex(expectedMask));
+
+  await controller.submit();
+  assert.equal(controller.phase, "offer");
+  const parts = (sentBody?.["contents"] as { parts: Record<string, unknown>[] }[])[0]!.parts;
+  const maskInline = parts[1]?.["inlineData"] as { mimeType: string; data: string };
+  assert.deepEqual(parts[0]?.["imageMetadata"], { referenceType: "BASE_IMAGE" });
+  assert.deepEqual(parts[1]?.["imageMetadata"], { referenceType: "MASK" });
+  assert.equal(maskInline.mimeType, "image/png");
+  assert.deepEqual(new Uint8Array(Buffer.from(maskInline.data, "base64")), expectedMask);
   controller.dispose();
 });

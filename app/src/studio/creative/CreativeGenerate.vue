@@ -126,7 +126,7 @@ const KIND_OPTIONS = computed(() => [
     testid: "generate-kind-edit",
     disabled: capability.value?.mask === false,
     ...(capability.value?.mask === false
-      ? { title: "Choose an OpenAI image model for mask editing." }
+      ? { title: "Choose Gemini Nano Banana 3 or an OpenAI image model for mask editing." }
       : {}),
   },
 ]);

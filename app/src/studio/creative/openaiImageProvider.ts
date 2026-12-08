@@ -230,19 +230,28 @@ export const OPENAI_IMAGE_DEFAULTS = Object.freeze({
   background: "opaque" as OpenAiImageBackground,
 });
 
-/** Engineering admission bounds — a policy ceiling, not a promised dollar cost. */
-export const OPENAI_IMAGE_LIMITS = Object.freeze({
+export interface OpenAiImageLimits {
   /** Selected image inputs on one request: the asset plus approved references. */
-  maxInputImages: 16,
+  readonly maxInputImages: number;
   /** Encoded bytes per input image, mask or returned original. */
-  maxEncodedBytes: CREATIVE_LIMITS.maxFileBytes,
+  readonly maxEncodedBytes: number;
   /** Total encoded input bytes, mask included. */
-  maxInputBytesTotal: 16 * 1024 * 1024,
+  readonly maxInputBytesTotal: number;
   /** Prompt length in UTF-16 code units. */
-  maxPromptLength: 32000,
+  readonly maxPromptLength: number;
   /** Whole-body response ceiling; covers the 4/3 base64 expansion of the output cap. */
-  maxResponseBytes: 12 * 1024 * 1024,
+  readonly maxResponseBytes: number;
   /** Baseline whole-job timeout; quality and pixel count extend it. */
+  readonly timeoutMs: number;
+}
+
+/** Engineering admission bounds — a policy ceiling, not a promised dollar cost. */
+export const OPENAI_IMAGE_LIMITS: OpenAiImageLimits = Object.freeze({
+  maxInputImages: 16,
+  maxEncodedBytes: CREATIVE_LIMITS.maxFileBytes,
+  maxInputBytesTotal: 16 * 1024 * 1024,
+  maxPromptLength: 32000,
+  maxResponseBytes: 12 * 1024 * 1024,
   timeoutMs: 180_000,
 });
 
