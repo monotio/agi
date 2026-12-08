@@ -104,8 +104,12 @@ function localImage(game: InstalledGameDescriptor) {
 }
 
 function catalogImage(entry: GameCatalogEntry) {
-  const src = catalogOpenings.value[entry.id]?.preview ?? entry.preview;
-  return src ? { src, alt: `${entry.title} opening room`, kind: "opening" as const } : undefined;
+  const opening = catalogOpenings.value[entry.id]?.preview;
+  if (opening)
+    return { src: opening, alt: `${entry.title} opening room`, kind: "opening" as const };
+  if (entry.preview)
+    return { src: entry.preview, alt: `${entry.title} cover`, kind: "opening" as const };
+  return undefined;
 }
 </script>
 <template>
