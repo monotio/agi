@@ -5,11 +5,10 @@ await Promise.all(
 );
 
 /**
- * Pointer clicks: admitted only on click-to-walk profiles and only while the
- * interpreter could consume them — an open modal, a parked key wait or a
- * suspended host answer owns the screen — recorded as history causes, then
- * drained by the engine's input phase (test/click-move.test.ts owns the
- * movement semantics).
+ * Pointer clicks: admitted only while the interpreter could consume them —
+ * an open modal, a parked key wait or a suspended host answer owns the
+ * screen — recorded as history causes, then drained by the engine's input
+ * phase (test/click-move.test.ts owns the movement semantics).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -116,14 +115,30 @@ test("a click under an open modal is dropped, not queued or recorded", () => {
   assert.deepEqual(clickCauses(), []);
 });
 
-test("a click on a PC profile is dropped, not queued or recorded", () => {
+// README "Click to walk": the app sends a PC click only while that setting is
+// on, so the worker admits it like an Amiga click and the engine walks it.
+test("a click on a PC profile records the cause and the engine walks ego there", () => {
   const { ctx, send, tick, clickCauses } = clickSession("2.936");
   tick(2);
   send({ type: "click", x: 161, y: 108 });
+  assert.deepEqual(ctx.run.input.clickQueue, [[161, 108]]);
+  assert.deepEqual(clickCauses(), [{ kind: "click", x: 161, y: 108 }]);
+  tick(80);
+  const ego = ctx.run.engine!.screenObjects[0]!;
+  assert.deepEqual([ego.x, ego.y], [78, 100]);
+  assert.equal(ego.motionMode, 0, "arrival ends the walk");
+});
+
+test("a PC click under an open message window is dropped, not queued or recorded", () => {
+  const { ctx, send, tick, clickCauses } = clickSession(
+    "2.936",
+    `if (!isset(f201)) { set(f201); print("Hello"); } return;`,
+  );
+  tick(1);
+  assert.notEqual(ctx.run.engine!.modalKind, null, "the print window is open");
+  send({ type: "click", x: 161, y: 108 });
   assert.deepEqual(ctx.run.input.clickQueue, []);
   assert.deepEqual(clickCauses(), []);
-  tick(3);
-  assert.equal(ctx.run.engine!.screenObjects[0]!.x, 20, "ego never moved");
 });
 
 test("a queued click rides the retained boot and lands on the restored session", () => {

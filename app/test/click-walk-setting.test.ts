@@ -1,0 +1,64 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { CLICK_WALK_KEY, pcClickWalks, type ClickWalkMoment } from "../src/settings/clickWalk.ts";
+import { createSwitchSetting, readSwitch } from "../src/settings/switchSetting.ts";
+
+// Player-visible rule (README, "Click to walk"): Settings → Advanced… → Click
+// to walk is on for players, so during play a click or tap on the picture of a
+// PC game walks the hero to that spot. Turned off, a tap is Enter again and a
+// mouse click only focuses the game, as on the original PC interpreters.
+
+const playing: ClickWalkMoment = {
+  clickMove: "none",
+  modalOpen: false,
+  inputEnabled: true,
+  waitingForKey: false,
+  textMode: false,
+  keyPrompt: false,
+};
+
+test("during play a PC click walks with Click to walk on and is left alone with it off", () => {
+  assert.equal(pcClickWalks(playing, true), true);
+  assert.equal(pcClickWalks(playing, false), false);
+});
+
+test("windows, title screens, prompts, text screens and Amiga/IIgs games never take this path", () => {
+  for (const moment of [
+    { ...playing, modalOpen: true },
+    { ...playing, inputEnabled: false },
+    { ...playing, waitingForKey: true },
+    { ...playing, textMode: true },
+    { ...playing, keyPrompt: true },
+    { ...playing, clickMove: "amiga" },
+  ]) {
+    assert.equal(pcClickWalks(moment, true), false, JSON.stringify(moment));
+  }
+});
+
+function memoryStorage(initial: Record<string, string> = {}) {
+  const items = new Map(Object.entries(initial));
+  return {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => void items.set(key, value),
+  };
+}
+
+test("Click to walk survives a reload when turned off and reaches a second tab", () => {
+  assert.equal(readSwitch(memoryStorage(), CLICK_WALK_KEY, true), true);
+  const storage = memoryStorage();
+  const listeners: ((event: Event) => void)[] = [];
+  const events = {
+    addEventListener: (_: string, run: (event: Event) => void) => listeners.push(run),
+  };
+  const first = createSwitchSetting(storage, CLICK_WALK_KEY, true, events);
+  assert.equal(first.enabled.value, true);
+  first.setEnabled(false);
+  assert.equal(first.enabled.value, false);
+  assert.equal(createSwitchSetting(storage, CLICK_WALK_KEY, true).enabled.value, false);
+
+  const shared = memoryStorage({ [CLICK_WALK_KEY]: "off" });
+  const tab = createSwitchSetting(shared, CLICK_WALK_KEY, true, events);
+  shared.setItem(CLICK_WALK_KEY, "on");
+  for (const run of listeners) run({ key: CLICK_WALK_KEY } as StorageEvent);
+  assert.equal(tab.enabled.value, true);
+});

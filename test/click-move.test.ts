@@ -198,12 +198,42 @@ test("the IIgs ignores clicks on the menu bar rows", () => {
   assert.equal(engine.flags[19], 0);
 });
 
-test("PC profiles take no pointer input", () => {
-  const { engine, host, ego } = boot("3.002.149");
+// README "Click to walk": the PC interpreters had no pointer, and the app
+// passes a PC click only while that setting is on. A click that reaches a PC
+// engine walks ego as the Amiga's does and stops at the spot.
+test("a click the host passes on PC walks ego to the spot and stops there", () => {
+  for (const id of ["3.002.149", "2.936"] as const) {
+    const { engine, host, ego } = boot(id);
+    host.clicks.push([161, 108]);
+    engine.tick();
+    assert.equal(ego.motionMode, 4, id);
+    assert.deepEqual(ego.paramBank.slice(0, 3), [78, 100, 1], id);
+    run(engine, 80);
+    assert.deepEqual([ego.x, ego.y], [78, 100], id);
+    assert.equal(ego.motionMode, 0, `${id}: arrival ends the walk`);
+    assert.equal(engine.vars[6], 0, `${id}: ego stands still`);
+    assert.equal(engine.flags[19], 0, `${id}: no 2.31x bookkeeping`);
+    assert.deepEqual([engine.pointerX, engine.pointerY], [0, 0], id);
+  }
+});
+
+test("a direction key cancels a PC click walk, on the early PC builds too", () => {
+  for (const id of ["3.002.149", "2.089"] as const) {
+    const { engine, host, ego } = boot(id);
+    host.clicks.push([161, 108]);
+    engine.tick();
+    assert.equal(ego.motionMode, 4, id);
+    host.keys.push(AGI_KEY.UP);
+    engine.tick();
+    assert.equal(ego.motionMode, 0, id);
+  }
+});
+
+test("program control ignores a PC click", () => {
+  const { engine, host, ego } = boot("3.002.149", "program.control();");
   host.clicks.push([161, 108]);
   engine.tick();
   assert.equal(ego.motionMode, 0);
-  assert.equal(engine.flags[19], 0);
 });
 
 test("a native save keeps the whole click-move target words", () => {

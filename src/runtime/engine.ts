@@ -6149,7 +6149,13 @@ export class Engine {
           // normal while the player controls movement on 2.272+, Amiga and
           // IIgs, while 2.001..2.230 omit the motionMode clear
           // (docs/fidelity.md "Original input, menu and modal handling", F-IN-01).
-          if (this.directionCoupling !== 0 && this.profile.inputLineEditCap !== "early-35")
+          // A host click-move on those PC builds (README, "Click to walk")
+          // is cancelled the same way.
+          if (
+            this.directionCoupling !== 0 &&
+            (this.profile.inputLineEditCap !== "early-35" ||
+              this.objects[0]!.motionMode === MOTION_CLICK_MOVE)
+          )
             this.objects[0]!.motionMode = MOTION_NORMAL;
         } else if (event.type === 3) this.controllers[event.value] = 1;
         else {
@@ -6414,6 +6420,9 @@ export class Engine {
    * then blocks the walk. The starter needs player control; it saves the
    * step size and aims ego's left edge half its width left of the click,
    * on the play area's rows. Targets are words: nothing clamps them.
+   * The PC interpreters had no pointer; a click the host passes on a PC
+   * profile walks as the Amiga's does (README, "Click to walk"; the app
+   * sends one only when that setting is on).
    */
   private pointerClick(x: number, y: number): void {
     const key = this.pointerKeyAt(x, y);
@@ -6422,8 +6431,7 @@ export class Engine {
       return;
     }
     if (this.textMode) return;
-    const rule = this.profile.clickMove;
-    if (rule === "none") return;
+    const rule = this.profile.clickMove === "none" ? "amiga" : this.profile.clickMove;
     if (rule === "iigs" && y < 8) return;
     if (rule === "amiga-2.31x") {
       this.flags[19] = 1;

@@ -1,6 +1,7 @@
 /**
  * Click-to-walk: a mouse click on the screen is pointer input for the
- * Amiga/IIgs profiles (it walks ego to the click) and ignored on PC profiles.
+ * Amiga/IIgs profiles (it walks ego to the click), and on PC profiles while
+ * Settings → Advanced… → Click to walk is on (off in the browser suites).
  * The game mirrors test/click-move.test.ts: ego is a 4-wide block parked at
  * (20, 100) with step size and time 1, so a click at frame (161, 108) walks
  * ego to x = 161/2 - 2 = 78.
@@ -20,7 +21,7 @@ function solidView(width: number, height: number): Uint8Array {
   return new Uint8Array([0, 0, 1, 0, 0, 7, 0, 1, 3, 0, width, height, 0, ...rows]);
 }
 
-function clickGame(repeatPlayerControl = false): Buffer {
+function clickGame(repeatPlayerControl = false, acceptInput = false): Buffer {
   const game = createContainer();
   game.putResource(
     "logic",
@@ -33,6 +34,7 @@ function clickGame(repeatPlayerControl = false): Buffer {
          animate.obj(o0); load.view(0); set.view(o0, 0); position(o0, 20, 100);
          assignn(v251, 1); step.size(o0, v251); step.time(o0, v251); draw(o0);
          set.key(1, 4, 1);
+         ${acceptInput ? "accept.input();" : ""}
        }
        if (controller(c1)) { print("Hello"); }
        ${repeatPlayerControl ? "player.control();" : ""}
@@ -51,11 +53,12 @@ async function importClickGame(
   page: Page,
   name: string,
   repeatPlayerControl = false,
+  acceptInput = false,
 ): Promise<void> {
   await page.getByTestId("game-zip-input").setInputFiles({
     name: `${name}.zip`,
     mimeType: "application/zip",
-    buffer: clickGame(repeatPlayerControl),
+    buffer: clickGame(repeatPlayerControl, acceptInput),
   });
 }
 
@@ -65,8 +68,9 @@ async function bootClickGame(
   name: string,
   profile: string,
   repeatPlayerControl = false,
+  acceptInput = false,
 ): Promise<void> {
-  await importClickGame(page, name, repeatPlayerControl);
+  await importClickGame(page, name, repeatPlayerControl, acceptInput);
   const picker = page.getByTestId("profile-picker-dialog");
   await expect(picker).toBeVisible();
   await page.getByTestId("profile-picker-select").selectOption(profile);
@@ -106,15 +110,66 @@ test("a mouse click walks ego on the Amiga profile", async ({ page, context }) =
   expect((await textHook(page)).egoY).toBe(100);
 });
 
-test("the same click leaves ego still on a PC profile", async ({ page }) => {
+// README "Click to walk": PC games walk on a click or tap while that setting
+// is on (it is off in the browser suites, as the original PC had no pointer).
+test("with Click to walk off, the same click leaves ego still on a PC profile", async ({
+  page,
+}) => {
   await isolateStorage(page);
   await page.addInitScript(() => localStorage.setItem("monotio_agi.crtAmount", "0"));
   await page.goto("/");
-  await bootClickGame(page, "click-walk-pc", "2.936");
+  await bootClickGame(page, "click-walk-pc", "2.936", false, true);
 
   await clickFramePixel(page, 161, 108);
   await observe(page);
   expect((await textHook(page)).egoX).toBe(20);
+});
+
+test("with Click to walk on, a mouse click walks ego to the spot on a PC profile and stops", async ({
+  page,
+}) => {
+  await isolateStorage(page);
+  await page.addInitScript(() => {
+    localStorage.setItem("monotio_agi.crtAmount", "0");
+    localStorage.setItem("monotio_agi.clickWalk", "on");
+  });
+  await page.goto("/");
+  await bootClickGame(page, "click-walk-pc-on", "2.936", false, true);
+
+  await clickFramePixel(page, 161, 108);
+  await expect.poll(async () => (await textHook(page)).egoX, { timeout: 20_000 }).toBe(78);
+  expect((await textHook(page)).egoY).toBe(100);
+  await waitForCycles(page, 4);
+  const settled = await textHook(page);
+  expect([settled.egoX, settled.egoY]).toEqual([78, 100]);
+});
+
+test.describe("by touch", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("with Click to walk on, a tap walks ego to the spot on a PC profile and stops @phone", async ({
+    page,
+  }) => {
+    await isolateStorage(page);
+    await page.addInitScript(() => {
+      localStorage.setItem("monotio_agi.crtAmount", "0");
+      localStorage.setItem("monotio_agi.touchControls", "on");
+      localStorage.setItem("monotio_agi.clickWalk", "on");
+    });
+    await page.goto("/");
+    await bootClickGame(page, "tap-walk-pc-on", "2.936", false, true);
+
+    const box = await page.locator(".screen").boundingBox();
+    if (!box) throw new Error("no visible game surface");
+    await page.touchscreen.tap(
+      box.x + ((161 + 0.5) * box.width) / 320,
+      box.y + ((108 + 0.5) * box.height) / 200,
+    );
+    await expect.poll(async () => (await textHook(page)).egoX, { timeout: 20_000 }).toBe(78);
+    await waitForCycles(page, 4);
+    const settled = await textHook(page);
+    expect([settled.egoX, settled.egoY]).toEqual([78, 100]);
+  });
 });
 
 for (const target of [

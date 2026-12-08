@@ -43,6 +43,7 @@ import {
   type JoystickSample,
 } from "../../../src/runtime/keys.ts";
 import { GLYPH_CURSOR, TEXT_COLS } from "../../../src/runtime/textSurface.ts";
+import { pcClickWalks, useClickWalk } from "../settings/clickWalk.ts";
 
 const props = defineProps<{
   touchControls: boolean;
@@ -57,6 +58,7 @@ const GuidedPlacement = defineAsyncComponent(() => import("./GuidedPlacement.vue
 const InspectorOverlay = defineAsyncComponent(() => import("../inspector/InspectorOverlay.vue"));
 
 const engine = useEngineApi();
+const clickWalk = useClickWalk();
 const {
   state,
   resumeAudio,
@@ -666,15 +668,41 @@ function onScreenClick(ev: MouseEvent): void {
       sendScreenClick(ev);
       return;
     }
+    if (screenClickWalks()) {
+      sendScreenWalkClick(ev);
+      return;
+    }
     // A tap is Enter, which wakes have.key() on title screens and prompts —
     // or, on a "press any key" screen whose script maps Enter, the key the
     // hint names instead.
     sendKey(hasKeyPrompt.value ? (keyPromptKeys.value[0]?.[0] ?? AGI_KEY.ENTER) : AGI_KEY.ENTER);
     return;
   }
-  // A mouse click is also pointer input on Amiga and IIgs profiles.
-  if (screenPointerType === "mouse") sendScreenClick(ev);
+  // A mouse click is also pointer input on Amiga and IIgs profiles, and walks
+  // the hero on PC profiles with Click to walk on.
+  if (screenPointerType === "mouse") {
+    if (screenClickWalks()) sendScreenWalkClick(ev);
+    else sendScreenClick(ev);
+  }
   inputEl.value?.focus({ preventScroll: true });
+}
+
+/**
+ * Settings → Advanced… → Click to walk: in a PC game, a click or tap on the
+ * picture during play walks the hero to that spot (README, "Click to walk").
+ */
+function screenClickWalks(): boolean {
+  return pcClickWalks(
+    {
+      clickMove: screenClickMove.value,
+      modalOpen: state.modal !== null,
+      inputEnabled: state.inputEnabled,
+      waitingForKey: state.waitingForKey,
+      textMode: state.textMode,
+      keyPrompt: hasKeyPrompt.value,
+    },
+    clickWalk.enabled.value,
+  );
 }
 
 /** The live game's click-move mode; PC profiles and unknown ids ignore clicks. */
@@ -717,6 +745,13 @@ function sendScreenClick(ev: MouseEvent): void {
     !amigaDialogOpen.value
   )
     return;
+  const point = screenFramePoint(ev.clientX, ev.clientY);
+  if (point) sendClick(point.x, point.y);
+}
+
+/** A click or tap that walks the hero in a PC game with Click to walk on. */
+function sendScreenWalkClick(ev: MouseEvent): void {
+  if (state.walkthrough.active || state.paused || agentBlocksGame.value) return;
   const point = screenFramePoint(ev.clientX, ev.clientY);
   if (point) sendClick(point.x, point.y);
 }

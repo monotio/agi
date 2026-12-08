@@ -21,6 +21,7 @@ import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 import UiSelect from "../ui/UiSelect.vue";
 import UiSwitch from "../ui/UiSwitch.vue";
+import { useClickWalk } from "../settings/clickWalk.ts";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { useAiSettings } from "../settings/useAiSettings.ts";
 import { useShellBridge } from "./shellBridge.ts";
@@ -64,6 +65,7 @@ const pcDisplays = computed(() =>
     ? pcDisplaysFor(PROFILES[state.profile as ProfileId])
     : [],
 );
+const { enabled: clickWalk, setEnabled: setClickWalk } = useClickWalk();
 const open = ref(false);
 /** Advanced disclosure: sound-chip emulation and diagnostics live under it. */
 const advanced = ref(false);
@@ -318,7 +320,7 @@ defineExpose({ toggle, close, open });
           :aria-expanded="advanced"
           @click="advanced = !advanced"
         >
-          <span>Advanced…<small>Sound chip, screen and diagnostics</small></span>
+          <span>Advanced…<small>Sound chip, screen, controls and diagnostics</small></span>
           <UiIcon
             class="settings-row__chevron"
             :name="advanced ? 'chevron-up' : 'chevron-down'"
@@ -343,6 +345,14 @@ defineExpose({ toggle, close, open });
             >
             <span v-if="soundFamily(state.profile) === 'pc'" class="setting-value">Change</span>
           </button>
+          <UiSwitch
+            class="settings-row"
+            data-testid="toggle-click-walk"
+            :model-value="clickWalk"
+            @update:model-value="setClickWalk"
+          >
+            Click to walk<small>In a PC game, a click or tap on the picture walks there</small>
+          </UiSwitch>
           <div
             v-if="state.phase === 'running' && soundFamily(state.profile) === 'amiga'"
             class="settings-row"

@@ -176,10 +176,11 @@ export function createInput(ctx: WorkerContext) {
   }
 
   /**
-   * A pointer click is engine input only on click-to-walk profiles, and only
-   * while the interpreter could consume it — an open modal, a parked key wait
-   * or a suspended host answer owns the screen. Accepted clicks record like
-   * any boundary and queue for the next input-phase drain.
+   * A pointer click is engine input only while the interpreter could consume
+   * it — an open modal, a parked key wait or a suspended host answer owns the
+   * screen. On PC profiles the app sends one only when Click to walk is on
+   * (README); the engine walks it as the Amiga does. Accepted clicks record
+   * like any boundary and queue for the next input-phase drain.
    */
   function onClick(msg: Inbound<"click">): void {
     const engine = ctx.run.engine;
@@ -235,7 +236,7 @@ export function createInput(ctx: WorkerContext) {
       return;
     }
     if (engine.awaitingHostAnswer) return;
-    if (engine.modalKind !== null || engine.textModeActive || engine.profile.clickMove === "none") {
+    if (engine.modalKind !== null || engine.textModeActive) {
       if (engine.pointerKeyAt(x, y) === null) return;
     }
     ctx.fns.historyRecord({ kind: "click", x, y });
