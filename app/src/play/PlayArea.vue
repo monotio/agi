@@ -29,6 +29,7 @@ import { usePresentation } from "./usePresentation.ts";
 import { useShellBridge } from "../shell/shellBridge.ts";
 import { crtFramePixel, crtFramePoint } from "../three/crtAmount.ts";
 import { displayAspect, stageScreenWidth } from "./viewportLayout.ts";
+import UiButton from "../ui/UiButton.vue";
 import { FRAME_HEIGHT, FRAME_WIDTH } from "../render/composite.ts";
 import { amigaPointerCursor } from "./amigaPointer.ts";
 import type { ModalKind } from "../engine/useEngine.ts";
@@ -266,6 +267,9 @@ watch(
 const screenEl = useTemplateRef("screenEl");
 const rootEl = useTemplateRef("rootEl");
 const stageEl = useTemplateRef("stageEl");
+const fullscreenLabel = computed(() =>
+  bridge.fullscreen.value ? "Exit full screen" : "Full screen",
+);
 
 /**
  * The desktop stage, in Play and in Create's centre column, fits the screen to
@@ -1374,6 +1378,20 @@ defineExpose({
         >
           {{ touchControls ? "Tap for sound" : "Click or press a key for sound" }}
         </span>
+        <UiButton
+          v-if="bridge.fullscreenSupported && !inspectorDocked"
+          size="sm"
+          variant="ghost"
+          icon="expand"
+          class="fullscreen-button"
+          data-testid="fullscreen"
+          :aria-label="fullscreenLabel"
+          :title="fullscreenLabel"
+          @mousedown.prevent
+          @click="bridge.toggleFullscreen()"
+        >
+          {{ fullscreenLabel }}
+        </UiButton>
         <div
           ref="keyHelpEl"
           class="key-help"
@@ -1683,6 +1701,11 @@ defineExpose({
     right: var(--space-4);
     left: var(--space-4);
     width: auto;
+  }
+}
+@media (max-width: 520px) {
+  .play-hints {
+    gap: var(--space-2);
   }
 }
 

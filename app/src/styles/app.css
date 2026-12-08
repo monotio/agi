@@ -52,6 +52,64 @@
   padding: 0;
   background: var(--agi-0);
 }
+/*
+ * Full screen owns the shell root so the Agent drawer and every native dialog
+ * stay inside the fullscreen top layer. `.play-bar` (and its Settings, World
+ * map and Help launchers) steps aside intentionally for fullscreen immersion:
+ * players exit via Esc or the play strip to reach top-bar tools. Separate
+ * standard and webkit rules keep each selector valid in older engines.
+ */
+.app-container.in-game.is-fullscreen {
+  --shell-bar-h: 0px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  background: var(--agi-0);
+}
+.app-container.in-game:fullscreen {
+  --shell-bar-h: 0px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  background: var(--agi-0);
+}
+.app-container.in-game:-webkit-full-screen {
+  --shell-bar-h: 0px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  background: var(--agi-0);
+}
+.app-container.in-game.is-fullscreen .play-bar,
+.app-container.in-game.is-fullscreen > [data-testid="latest-sound-preview"] {
+  display: none;
+}
+.app-container.in-game:fullscreen .play-bar,
+.app-container.in-game:fullscreen > [data-testid="latest-sound-preview"] {
+  display: none;
+}
+.app-container.in-game:-webkit-full-screen .play-bar,
+.app-container.in-game:-webkit-full-screen > [data-testid="latest-sound-preview"] {
+  display: none;
+}
+.app-container.in-game.is-fullscreen:not(.touch-layout) .shell {
+  height: 100%;
+}
+.app-container.in-game:fullscreen:not(.touch-layout) .shell {
+  height: 100%;
+}
+.app-container.in-game:-webkit-full-screen:not(.touch-layout) .shell {
+  height: 100%;
+}
+.app-container.in-game.touch-layout.is-fullscreen {
+  overflow-y: auto;
+}
+.app-container.in-game.touch-layout:fullscreen {
+  overflow-y: auto;
+}
+.app-container.in-game.touch-layout:-webkit-full-screen {
+  overflow-y: auto;
+}
 .in-game .shell {
   display: flex;
   flex-direction: column;
@@ -135,14 +193,6 @@
 }
 .agent-button--away {
   visibility: hidden;
-}
-/* Narrow strips wrap the hints under the transport: the hint reads from the
-   left and Agent holds the right edge. */
-@media (max-width: 900px) {
-  .play-hints:has(.agent-button) {
-    justify-content: space-between;
-    text-align: left;
-  }
 }
 
 /* Narrow windows: Create stacks its docks under the stage, and an open
@@ -228,9 +278,41 @@
   margin: 0 calc(-1 * var(--space-4));
 }
 .layout-landscape-short .play-area.with-touch .play-hints {
-  flex: 0 1 min(36%, 440px);
+  flex: 0 1 auto;
   justify-content: flex-end;
   text-align: right;
+}
+.layout-landscape-short
+  .play-area.with-touch
+  .play-strip
+  .play-hints
+  :is(.fullscreen-button, .agent-button) {
+  width: var(--control-h-touch);
+  padding: 0;
+}
+.layout-landscape-short
+  .play-area.with-touch
+  .play-strip
+  .play-hints
+  :is(.fullscreen-button, .agent-button)
+  .ui-btn__label {
+  display: none;
+}
+/* Narrow portrait phones keep Full screen and Agent as icon buttons so the
+   sound hint, Full screen, keyboard status and Agent fit on one row. */
+@media (max-width: 520px) {
+  .play-strip .play-hints :is(.fullscreen-button, .agent-button) {
+    width: var(--control-h-sm);
+    padding: 0;
+  }
+  .play-strip .play-hints :is(.fullscreen-button, .agent-button) .ui-btn__label {
+    display: none;
+  }
+}
+@media (max-width: 520px) and (pointer: coarse) {
+  .play-strip .play-hints :is(.fullscreen-button, .agent-button) {
+    width: var(--control-h-touch);
+  }
 }
 .layout-portrait .play-area.with-touch {
   --game-width: min(
