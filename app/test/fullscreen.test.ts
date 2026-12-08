@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fullscreenSupported, isFullscreen, toggleFullscreen } from "../src/play/fullscreen.ts";
+import {
+  FULLSCREEN_CHANGE_EVENTS,
+  createFullscreenController,
+  exitFullscreen,
+  fullscreenSupported,
+  isFullscreen,
+  toggleFullscreen,
+} from "../src/play/fullscreen.ts";
 
 const element = {} as Element;
 
@@ -61,4 +68,220 @@ test("a refused request reaches the caller", async () => {
     ),
     refused,
   );
+});
+
+test("exitFullscreen exits only when the target owns full screen, or unconditionally when omitted", async () => {
+  const calls: string[] = [];
+  const other = {} as Element;
+  const doc = {
+    fullscreenElement: other as Element | null,
+    exitFullscreen: async () => {
+      calls.push("exit");
+      doc.fullscreenElement = null;
+    },
+  };
+  await exitFullscreen(doc, element);
+  assert.equal(calls.length, 0, "never exits another element's full screen");
+
+  doc.fullscreenElement = element;
+  await exitFullscreen(doc, element);
+  assert.deepEqual(calls, ["exit"]);
+
+  const webkitDoc = {
+    webkitFullscreenElement: element as Element | null,
+    webkitExitFullscreen: () => {
+      calls.push("webkit exit");
+      webkitDoc.webkitFullscreenElement = null;
+    },
+  };
+  await exitFullscreen(webkitDoc);
+  assert.deepEqual(calls, ["exit", "webkit exit"]);
+});
+
+function createFakeDoc(options: { webkit?: boolean } = {}) {
+  const listeners = new Map<string, Set<() => void>>();
+  const calls: string[] = [];
+  const doc = {
+    ...(options.webkit ? { webkitFullscreenEnabled: true } : { fullscreenEnabled: true }),
+    fullscreenElement: null as Element | null,
+    webkitFullscreenElement: null as Element | null,
+    addEventListener(type: string, listener: () => void) {
+      let set = listeners.get(type);
+      if (!set) {
+        set = new Set();
+        listeners.set(type, set);
+      }
+      set.add(listener);
+    },
+    removeEventListener(type: string, listener: () => void) {
+      listeners.get(type)?.delete(listener);
+    },
+    emit(type: (typeof FULLSCREEN_CHANGE_EVENTS)[number]) {
+      for (const listener of listeners.get(type) ?? []) listener();
+    },
+    listenerCount() {
+      let count = 0;
+      for (const set of listeners.values()) count += set.size;
+      return count;
+    },
+    exitFullscreen: options.webkit
+      ? undefined
+      : async () => {
+          calls.push("exit");
+          doc.fullscreenElement = null;
+          doc.emit("fullscreenchange");
+        },
+    webkitExitFullscreen: options.webkit
+      ? () => {
+          calls.push("webkit exit");
+          doc.webkitFullscreenElement = null;
+          doc.emit("webkitfullscreenchange");
+        }
+      : undefined,
+  };
+  return { doc, calls };
+}
+
+test("controller reconciles standard and webkit change events, external Esc exit, and unmount", async () => {
+  for (const webkit of [false, true]) {
+    const { doc, calls } = createFakeDoc({ webkit });
+    const changes: boolean[] = [];
+    let currentTarget: Record<string, unknown> | null = webkit
+      ? {
+          webkitRequestFullscreen: () => {
+            calls.push("webkit request");
+            doc.webkitFullscreenElement = currentTarget as unknown as Element;
+            doc.emit("webkitfullscreenchange");
+          },
+        }
+      : {
+          requestFullscreen: async () => {
+            calls.push("request");
+            doc.fullscreenElement = currentTarget as unknown as Element;
+            doc.emit("fullscreenchange");
+          },
+        };
+
+    const controller = createFullscreenController({
+      doc,
+      getTarget: () => currentTarget,
+      onChange: (active) => changes.push(active),
+    });
+    assert.equal(controller.supported, true);
+    controller.mount();
+    assert.equal(doc.listenerCount(), FULLSCREEN_CHANGE_EVENTS.length);
+
+    await controller.toggle();
+    assert.equal(controller.active, true);
+
+    // Simulate browser Esc exit outside our button.
+    if (webkit) {
+      doc.webkitFullscreenElement = null;
+      doc.emit("webkitfullscreenchange");
+    } else {
+      doc.fullscreenElement = null;
+      doc.emit("fullscreenchange");
+    }
+    assert.equal(controller.active, false);
+
+    // Re-enter, then clear the template ref as Vue unmount does before dispose().
+    await controller.toggle();
+    assert.equal(controller.active, true);
+    currentTarget = null;
+    controller.dispose();
+    await Promise.resolve();
+    assert.equal(controller.active, false);
+    assert.equal(doc.listenerCount(), 0);
+    assert.deepEqual(changes, [true, false, true, false]);
+    assert.deepEqual(
+      calls,
+      webkit ? ["webkit request", "webkit request", "webkit exit"] : ["request", "request", "exit"],
+    );
+  }
+});
+
+test("controller catches rejected requestFullscreen and exitFullscreen promises without unhandled rejections", async () => {
+  const { doc } = createFakeDoc();
+  let rejectExit = false;
+  doc.exitFullscreen = async () => {
+    if (rejectExit) throw new Error("exit refused");
+    doc.fullscreenElement = null;
+    doc.emit("fullscreenchange");
+  };
+  let allowEnter = false;
+  const target = {
+    requestFullscreen: async () => {
+      if (!allowEnter) throw new Error("enter refused");
+      doc.fullscreenElement = target as unknown as Element;
+      doc.emit("fullscreenchange");
+    },
+  };
+
+  const controller = createFullscreenController({
+    doc,
+    getTarget: () => target,
+  });
+  controller.mount();
+
+  // Refused enter resolves cleanly and leaves active false.
+  await controller.toggle();
+  assert.equal(controller.active, false);
+
+  // Enter succeeds, then exit is refused once; controller still settles cleanly.
+  allowEnter = true;
+  await controller.toggle();
+  assert.equal(controller.active, true);
+
+  rejectExit = true;
+  await controller.toggle();
+  assert.equal(controller.active, true, "still reflects real fullscreenElement when exit failed");
+
+  rejectExit = false;
+  await controller.exit();
+  assert.equal(controller.active, false);
+  controller.dispose();
+});
+
+test("controller exits immediately when an in-flight requestFullscreen settles after leaving play", async () => {
+  const { doc, calls } = createFakeDoc();
+  let resolveEnter!: () => void;
+  let allowed = true;
+  const changes: boolean[] = [];
+  const target = {
+    requestFullscreen: () =>
+      new Promise<void>((resolve) => {
+        calls.push("request");
+        resolveEnter = () => {
+          doc.fullscreenElement = target as unknown as Element;
+          doc.emit("fullscreenchange");
+          resolve();
+        };
+      }),
+  };
+
+  const controller = createFullscreenController({
+    doc,
+    getTarget: () => target,
+    isAllowed: () => allowed,
+    onChange: (active) => changes.push(active),
+  });
+  controller.mount();
+
+  const entering = controller.toggle();
+  assert.equal(controller.active, false);
+  assert.deepEqual(calls, ["request"]);
+
+  // Player leaves the running game while requestFullscreen() is still pending.
+  allowed = false;
+  await controller.reconcile();
+  assert.equal(controller.active, false);
+
+  // Browser finally grants fullscreen; controller immediately exits without flashing active.
+  resolveEnter();
+  await entering;
+  assert.equal(doc.fullscreenElement, null);
+  assert.equal(controller.active, false);
+  assert.deepEqual(calls, ["request", "exit"]);
+  assert.deepEqual(changes, []);
+  controller.dispose();
 });
