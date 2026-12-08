@@ -22,6 +22,7 @@ import {
   openDraft,
   ResourceCommitError,
   watchProjectWrites,
+  writeOverSaved,
 } from "../src/project/projectTransaction.ts";
 import { PROJECT_CHANNEL, type NoticeChannel } from "../src/project/projectBroadcast.ts";
 import { gameRevision } from "../src/project/gameMetadata.ts";
@@ -439,4 +440,53 @@ test("entering Create after another tab saved the starter reports it and keeps t
   );
   assert.equal(game.behindStorage, true, "the tab says 'Changed in another tab'");
   assert.equal(game.authoredGame, booted);
+});
+
+test("writeOverSaved retries once when a same-base write bumps storage generation in flight", async (t) => {
+  const { projectId, files } = await storeProject(t, "same-base-generation-race");
+  const game = await bootForPlay(projectId, files);
+  const attempts: number[] = [];
+
+  const saved = await writeOverSaved(
+    game,
+    { authoring: true, message: STALE_SAVE_MESSAGE },
+    async (snapshot) => {
+      attempts.push(snapshot.generation);
+      if (attempts.length === 1) {
+        // Another tab writes metadata at the exact same revision and authoring base.
+        await saveAuthoredGame(projectId, {
+          ...snapshot.data,
+          model: "concurrent-metadata",
+        });
+        return false;
+      }
+      return true;
+    },
+  );
+  assert.equal(saved, true);
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[1], attempts[0]! + 1);
+
+  // A genuine storage failure (unchanged generation) still returns false without retrying.
+  let failureCalls = 0;
+  const failed = await writeOverSaved(
+    game,
+    { authoring: true, message: STALE_SAVE_MESSAGE },
+    async () => {
+      failureCalls += 1;
+      return false;
+    },
+  );
+  assert.equal(failed, false);
+  assert.equal(failureCalls, 1);
+
+  // A concurrent write that changes files still refuses as stale instead of retrying.
+  await assert.rejects(
+    writeOverSaved(game, { authoring: true, message: STALE_SAVE_MESSAGE }, async (snapshot) => {
+      await saveAuthoredGame(projectId, { ...snapshot.data, files: roomFiles("return;") });
+      return false;
+    }),
+    (error) =>
+      error instanceof ResourceCommitError && error.code === "stale" && error.behindStorage,
+  );
 });
