@@ -20,7 +20,12 @@ export interface HostedCatalogRecord {
   license: string;
   path: string;
   files: string[];
+  /** A PNG cover in the game's directory, shown on its card before Play. */
+  preview?: string | undefined;
 }
+
+// A bare file name, like `files`, that names a PNG image.
+const PREVIEW_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*\.png$/i;
 
 function text(value: unknown, name: string, limit: number, required: boolean): string | undefined {
   if (typeof value !== "string") {
@@ -79,6 +84,12 @@ export function readHostedCatalogManifest(raw: unknown, manifestUrl: URL): Hoste
       names.add(canonical);
       return file;
     });
+    const preview = game["preview"];
+    if (
+      preview !== undefined &&
+      (typeof preview !== "string" || preview.length > 240 || !PREVIEW_NAME.test(preview))
+    )
+      throw new Error("Hosted catalog preview must be a PNG file name in the game's directory.");
     const description = text(game["description"], "description", 600, false);
     const author = text(game["author"], "author", 160, false);
     return {
@@ -90,6 +101,7 @@ export function readHostedCatalogManifest(raw: unknown, manifestUrl: URL): Hoste
       license: text(game["license"], "license provenance", 160, true)!,
       path,
       files,
+      ...(preview ? { preview } : {}),
     };
   });
 }
@@ -140,6 +152,19 @@ function catalogEntry(
   manifestUrl: URL,
   fetchImpl: typeof fetch,
 ): GameCatalogEntry {
+  const directory = new URL(record.path, manifestUrl);
+  // The card's <img> loads the cover; nothing here fetches it.
+  let preview: string | undefined;
+  if (record.preview) {
+    const previewUrl = new URL(record.preview, directory);
+    // Defence in depth: the cover stays inside the game's directory on the catalog origin.
+    if (
+      previewUrl.origin !== manifestUrl.origin ||
+      !previewUrl.pathname.startsWith(directory.pathname)
+    )
+      throw new Error("Hosted catalog preview must be a PNG file name in the game's directory.");
+    preview = previewUrl.href;
+  }
   return {
     id: record.id,
     version: record.version,
@@ -147,10 +172,10 @@ function catalogEntry(
     description: record.description ?? "",
     author: record.author ?? "",
     license: record.license,
+    ...(preview ? { preview } : {}),
     load: async (): Promise<OpenedGame> => {
       const files = new Map<string, Uint8Array>();
       let total = 0;
-      const directory = new URL(record.path, manifestUrl);
       for (const name of record.files) {
         const url = new URL(name, directory);
         // Defence in depth: every request stays inside the game's directory.

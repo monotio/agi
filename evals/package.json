@@ -11,15 +11,18 @@
   "scripts": {
     "eval": "promptfoo eval -c configs/genesis.ts",
     "eval:effort": "promptfoo eval -c configs/effort.ts",
-    "eval:replay": "cd .. && node --test --experimental-strip-types \"evals/tests/**/*.test.ts\"",
+    "eval:replay": "npm --prefix .. run eval:replay",
     "test": "npm run eval:replay"
   },
   "devDependencies": {
-    "promptfoo": "^0.125.1"
+    "promptfoo": "^0.127.0"
   },
   "overrides": {
-    "glob": "14.0.3",
-    "minimatch": "11.0.3",
-    "basic-ftp": "6.2.4"
+    "glob": "14.0.6",
+    "minimatch": "11.0.11",
+    "basic-ftp": "6.2.6",
+    "cross-spawn": "7.1.2",
+    "engine.io": "6.6.13",
+    "ws": "8.23.1"
   }
 }

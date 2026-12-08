@@ -1113,22 +1113,30 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         projectProgressTarget(remixProjectId, revision, historyLifetime) ?? undefined;
       setBootedGame(owner);
       onRemixCreated?.(remixProjectId);
-    } else if (
-      !(await updateGameConversation(
-        game.projectId!,
-        author.getTranscript(),
-        author.getSessionId(),
-        authoringState,
-        context.provider,
-        context.model,
-        files,
-        saved!.generation,
-        author.getBackgroundChats(),
-      ))
-    ) {
-      // A write that won the race since the gate refuses as stale.
-      await requireSaved(game, base);
-      throw unavailable;
+    } else {
+      const writeConversation = (generation: number) =>
+        updateGameConversation(
+          game.projectId!,
+          author.getTranscript(),
+          author.getSessionId(),
+          authoringState,
+          context.provider,
+          context.model,
+          files,
+          generation,
+          author.getBackgroundChats(),
+        );
+      let stored = await writeConversation(saved!.generation);
+      if (!stored) {
+        // A write that won the race since the gate either moved the base
+        // (refusing as stale) or kept the same base at a newer generation.
+        const latest = await requireSaved(game, base);
+        if (latest.generation !== saved!.generation) {
+          stored = await writeConversation(latest.generation);
+          if (!stored) await requireSaved(game, base);
+        }
+        if (!stored) throw unavailable;
+      }
     }
     advanceAuthoring(owner, authoringState);
     remixNeedsSave = false;

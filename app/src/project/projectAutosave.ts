@@ -35,21 +35,41 @@ export function createProjectAutosave<Capture, Receipt>(input: {
       if (failed === undefined) pending = undefined;
       writing = capture;
       notify("saving");
+      let written = false;
       try {
         const receipt = await input.write(capture);
-        if (!current() || stopped) return;
+        written = true;
+        if (!current() || stopped) {
+          if (failed === capture) {
+            failed = undefined;
+            cause = undefined;
+          }
+          writing = undefined;
+          if (!disposed && input.current()) input.changed?.();
+          return;
+        }
         await input.saved(receipt, capture);
         failed = undefined;
         cause = undefined;
-        writing = undefined;
       } catch (error) {
-        if (!current() || stopped) return;
-        failed = capture;
-        cause = error;
         writing = undefined;
+        if (disposed) return;
+        if (!written || (current() && !stopped)) {
+          failed = capture;
+          cause = error;
+        } else if (failed === capture) {
+          failed = undefined;
+          cause = undefined;
+        }
+        if (!current() || stopped) {
+          if (input.current()) input.changed?.();
+          return;
+        }
         stopped = input.conflict(error);
         notify(stopped ? "conflict" : "failed");
         return;
+      } finally {
+        writing = undefined;
       }
     }
     if (current() && !stopped) notify("saved");

@@ -461,6 +461,74 @@ test("a deferred prepared room retries its native image adoption", async () => {
   }
 });
 
+test("clearing a deferred prepared-room admission leaves ordinary deferred admissions on admit()", async () => {
+  const compiled = compileProjectDocuments({
+    files: Object.fromEntries(createContainer().files),
+    documents: { "logic:0": "return;" },
+    profileId: "2.936",
+  });
+  let preparedCalls = 0;
+  let ordinaryCalls = 0;
+  const session = openProjectSession({
+    data: {
+      projectId: requireProjectId("prepared-room-cleanup"),
+      title: "Prepared Cleanup",
+      authoredAt: "",
+      files: Object.fromEntries(compiled.files()),
+      words: [],
+    },
+    lifetime: "initial",
+    boundary: async () => {},
+    admission: {
+      runToken: "prepared-room-cleanup-run",
+      admitPreparedRoom: async () => {
+        preparedCalls++;
+        return preparedCalls === 1
+          ? { status: "deferred", expected: null, current: null, patchGeneration: 0 }
+          : { status: "committed", expected: null, current: null, patchGeneration: 1 };
+      },
+      admit: async () => {
+        ordinaryCalls++;
+        return ordinaryCalls === 1
+          ? { status: "deferred", expected: null, current: null, patchGeneration: 1 }
+          : { status: "committed", expected: null, current: null, patchGeneration: 2 };
+      },
+    },
+  });
+  try {
+    await session.submitPreparedRoom({
+      proposal: session.model.propose(session.model.capture(), "Room", [
+        { key: "logic:2", content: "return;" },
+      ]),
+      origin: "agent",
+      label: "Room",
+      author: "agent",
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(preparedCalls, 2);
+    assert.equal(session.capture().pendingAdmission, false);
+
+    await session.submit({
+      proposal: session.model.propose(session.model.capture(), "Edit", [
+        { key: "logic:0", content: 'print("ok"); return;' },
+      ]),
+      origin: "logic",
+      label: "Edit",
+      author: "creator",
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(
+      preparedCalls,
+      2,
+      "ordinary deferred retry must not reuse prepared-room admission",
+    );
+    assert.equal(ordinaryCalls, 2);
+    assert.equal(session.capture().pendingAdmission, false);
+  } finally {
+    session.dispose();
+  }
+});
+
 test("borrowed editors observe the same owned documents and diagnostics", async () => {
   const compiled = compileProjectDocuments({
     files: Object.fromEntries(createContainer().files),

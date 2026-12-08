@@ -70,6 +70,14 @@ export interface ProjectDocumentsRead {
   readonly diagnostics: readonly { key: string; message: string }[];
 }
 
+export interface ProjectDocumentsCompileBase {
+  /** Verified documents matching `files` (or `input.files`) under `profileId`. */
+  readonly documents: Readonly<Record<string, DocumentContent>>;
+  readonly profileId: ProfileId;
+  /** Optional base file image when `input.files` already holds candidate bytes. */
+  readonly files?: Readonly<Record<string, Uint8Array>>;
+}
+
 export interface CompileProjectDocumentsInput {
   readonly files: Readonly<Record<string, Uint8Array>>;
   readonly profileId: ProfileId;
@@ -79,6 +87,18 @@ export interface CompileProjectDocumentsInput {
    * deleted, and so are WORDS.TOK/OBJECT without `words`/`inventory`.
    */
   readonly documents: Readonly<Record<string, DocumentContent>>;
+  /**
+   * Verified baseline from which this build is derived. An untouched LOGIC
+   * whose compile inputs (source, bindings, dictionary, profile) match the
+   * baseline keeps its verified native payload when released untyped expansion
+   * reproduces it byte-for-byte.
+   */
+  readonly base?: ProjectDocumentsCompileBase;
+  /**
+   * Binding expansion mode. Defaults to `"typed"`. `"untyped"` replays the
+   * released v1.2.x bare-number expansion strictly for compact-journal recovery.
+   */
+  readonly bindingExpansion?: "typed" | "untyped";
 }
 
 /** A document compile failure retains its document identity and original cause. */
@@ -159,6 +179,15 @@ function describeKey(key: DocumentKey): string {
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   return a.length === b.length && a.every((byte, index) => byte === b[index]);
+}
+
+function sameDocumentContent(
+  left: DocumentContent | undefined,
+  right: DocumentContent | undefined,
+): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  if (typeof left === "string" || typeof right === "string") return left === right;
+  return sameBytes(left, right);
 }
 
 /** Canonical-name owned copies; two spellings of one playable file conflict. */
@@ -401,11 +430,163 @@ function bindingsText(bindings: AuthoringState["bindings"]): string {
   return JSON.stringify(sorted);
 }
 
-function numBindings(
+/** A flag or variable name compiles to its `f`/`v` operand, so the kind travels with the number. */
+function logicBindings(bindings: AuthoringState["bindings"]): CompileContext["bindings"] {
+  return Object.fromEntries(
+    Object.entries(bindings).map(([name, binding]) => [
+      name,
+      { kind: binding.kind, num: binding.num },
+    ]),
+  );
+}
+
+/** Bare-number binding projection used by released v1.2.x expansion and untouched-LOGIC verification. */
+export function untypedLogicBindings(
   bindings: AuthoringState["bindings"],
-): Record<string, { readonly num: number }> {
+): Readonly<Record<string, { readonly num: number }>> {
   return Object.fromEntries(
     Object.entries(bindings).map(([name, binding]) => [name, { num: binding.num }]),
+  );
+}
+
+function hasTypedLogicBindings(bindings: AuthoringState["bindings"]): boolean {
+  return Object.values(bindings).some(
+    (binding) => binding.kind === "flag" || binding.kind === "variable",
+  );
+}
+
+function sameLogicBindings(
+  left: AuthoringState["bindings"],
+  right: AuthoringState["bindings"],
+): boolean {
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length) return false;
+  for (const key of keys) {
+    const a = left[key];
+    const b = right[key];
+    if (!a || !b || a.kind !== b.kind || a.num !== b.num) return false;
+  }
+  return true;
+}
+
+function sameDictionary(
+  left: ReadonlyMap<string, number>,
+  right: ReadonlyMap<string, number>,
+): boolean {
+  if (left.size !== right.size) return false;
+  for (const [word, id] of left) {
+    if (right.get(word) !== id) return false;
+  }
+  return true;
+}
+
+function resolveUntouchedLegacyPayloads(input: {
+  readonly container: GameContainer;
+  readonly profile: AgiProfile;
+  readonly profileId: ProfileId;
+  readonly documents: ReadonlyMap<string, DocumentContent>;
+  readonly bindings: AuthoringState["bindings"];
+  readonly dictionary: ReadonlyMap<string, number>;
+  readonly base: ProjectDocumentsCompileBase | undefined;
+}): Map<string, Uint8Array> {
+  const reused = new Map<string, Uint8Array>();
+  const { base, bindings, dictionary, documents, profile, profileId } = input;
+  if (base === undefined || base.profileId !== profileId || !hasTypedLogicBindings(bindings))
+    return reused;
+  const baseBindingsDoc = base.documents["bindings"];
+  if (baseBindingsDoc !== undefined && typeof baseBindingsDoc !== "string") return reused;
+  let baseBindings: AuthoringState["bindings"];
+  try {
+    baseBindings = readBindingsDocument(baseBindingsDoc ?? "{}");
+  } catch {
+    return reused;
+  }
+  if (!sameLogicBindings(baseBindings, bindings)) return reused;
+  if (!sameDocumentContent(base.documents["words"], documents.get("words"))) return reused;
+  let baseContainer: GameContainer;
+  try {
+    baseContainer =
+      base.files === undefined
+        ? input.container
+        : openContainer(canonicalFiles(base.files), { profile });
+  } catch {
+    return reused;
+  }
+  const baseWords = baseContainer.files.get("WORDS.TOK");
+  let baseDictionary: Map<string, number>;
+  try {
+    baseDictionary = new Map(
+      baseWords ? parseWordsTok(baseWords).map(({ word, id }) => [word, id]) : [],
+    );
+  } catch {
+    return reused;
+  }
+  if (!sameDictionary(baseDictionary, dictionary)) return reused;
+  const typed = logicBindings(bindings);
+  const untyped = untypedLogicBindings(bindings);
+  for (const [key, content] of documents) {
+    if (!key.startsWith("logic:") || typeof content !== "string") continue;
+    if (base.documents[key] !== content) continue;
+    const num = Number(key.slice(6));
+    if (!Number.isInteger(num) || num < 0 || num > 255) continue;
+    const stored = indexedPayload(baseContainer, "logic", num);
+    if (stored === undefined) continue;
+    let typedMatches = false;
+    try {
+      const compiled = compileProjectLogic(content, {
+        profile,
+        dictionary,
+        bindings: typed,
+      }).assembly.payload;
+      typedMatches = sameBytes(compiled, stored);
+    } catch {
+      /* Untyped compatibility check runs below when typed compilation throws. */
+    }
+    if (typedMatches) continue;
+    try {
+      const legacy = compileProjectLogic(content, {
+        profile,
+        dictionary,
+        bindings: untyped,
+      }).assembly.payload;
+      if (sameBytes(legacy, stored)) reused.set(key, stored);
+    } catch {
+      /* Only verified released untyped payloads qualify for untouched reuse. */
+    }
+  }
+  return reused;
+}
+
+/**
+ * Untouched `logic:N` documents whose verified baseline payload reproduces
+ * under released untyped bindings while compile inputs stay unchanged.
+ */
+export function untouchedLegacyLogicKeys(input: {
+  readonly files: Readonly<Record<string, Uint8Array>>;
+  readonly profileId: ProfileId;
+  readonly documents: Readonly<Record<string, DocumentContent>>;
+  readonly bindings: AuthoringState["bindings"];
+  readonly dictionary: ReadonlyMap<string, number>;
+  readonly base: ProjectDocumentsCompileBase;
+}): ReadonlySet<string> {
+  const profile = profileOrThrow(input.profileId);
+  let container: GameContainer;
+  try {
+    container = openContainer(canonicalFiles(input.files), { profile });
+  } catch {
+    return new Set();
+  }
+  const documents = new Map(Object.entries(input.documents));
+  return new Set(
+    resolveUntouchedLegacyPayloads({
+      container,
+      profile,
+      profileId: input.profileId,
+      documents,
+      bindings: input.bindings,
+      dictionary: input.dictionary,
+      base: input.base,
+    }).keys(),
   );
 }
 
@@ -422,7 +603,12 @@ interface CompileContext {
   readonly profile: AgiProfile;
   readonly maximumDrawableObjectIndex: number;
   readonly dictionary: ReadonlyMap<string, number>;
-  readonly bindings: Readonly<Record<string, { readonly num: number }>>;
+  readonly bindings: Readonly<
+    Record<
+      string,
+      { readonly kind?: AuthoringState["bindings"][string]["kind"]; readonly num: number }
+    >
+  >;
 }
 
 /** The one compile path shared by source verification and image building. */
@@ -572,7 +758,7 @@ export function readProjectDocuments(input: ReadProjectDocumentsInput): ProjectD
     profile,
     maximumDrawableObjectIndex: inventoryLimit(container, profile),
     dictionary: new Map(),
-    bindings: numBindings(bindings),
+    bindings: logicBindings(bindings),
   };
 
   for (const key of Object.keys(input.sources ?? {}).sort()) {
@@ -598,12 +784,34 @@ export function readProjectDocuments(input: ReadProjectDocumentsInput): ProjectD
     }
     try {
       const needsDictionary = target.type === "resource" && target.kind === "logic";
-      const compiled = compileTextDocument(target, source, {
-        ...context,
-        dictionary: needsDictionary ? requireDictionary() : context.dictionary,
-      });
-      if (sameBytes(compiled, stored)) {
+      const logicDictionary = needsDictionary ? requireDictionary() : context.dictionary;
+      let matched = false;
+      let typedError: unknown;
+      try {
+        const compiled = compileTextDocument(target, source, {
+          ...context,
+          dictionary: logicDictionary,
+        });
+        matched = sameBytes(compiled, stored);
+      } catch (error) {
+        typedError = error;
+      }
+      if (!matched && needsDictionary && hasTypedLogicBindings(bindings)) {
+        try {
+          const legacy = compileProjectLogic(source, {
+            profile,
+            dictionary: logicDictionary,
+            bindings: untypedLogicBindings(bindings),
+          }).assembly.payload;
+          matched = sameBytes(legacy, stored);
+        } catch {
+          /* Report the primary typed failure when untyped compatibility does not match. */
+        }
+      }
+      if (matched) {
         documents[key] = source;
+      } else if (typedError !== undefined) {
+        throw typedError;
       } else {
         diagnostics.push({
           key,
@@ -728,12 +936,25 @@ export function compileProjectDocuments(
     throw new ProjectDocumentCompileError("inventory", error);
   }
 
+  const untypedExpansion = input.bindingExpansion === "untyped";
+  const buildBindings = untypedExpansion ? untypedLogicBindings(bindings) : logicBindings(bindings);
   const context: CompileContext = {
     profile,
     maximumDrawableObjectIndex: inventoryLimit(container, profile),
     dictionary,
-    bindings: numBindings(bindings),
+    bindings: buildBindings,
   };
+  const untouchedLegacyPayloads = untypedExpansion
+    ? new Map<string, Uint8Array>()
+    : resolveUntouchedLegacyPayloads({
+        container,
+        profile,
+        profileId: input.profileId,
+        documents,
+        bindings,
+        dictionary,
+        base: input.base,
+      });
 
   // Resolve every desired payload before touching the container; a rejected
   // document leaves the staged image (and both caller arguments) untouched.
@@ -746,7 +967,11 @@ export function compileProjectDocuments(
     let payload: Uint8Array;
     try {
       if (typeof content === "string") {
-        payload = compileTextDocument(documentKey, content, context);
+        const preserved = kind === "logic" ? untouchedLegacyPayloads.get(key) : undefined;
+        payload =
+          preserved !== undefined
+            ? new Uint8Array(preserved)
+            : compileTextDocument(documentKey, content, context);
         if (kind === "logic") sources[String(num)] = content;
       } else {
         payload = content;
@@ -787,7 +1012,7 @@ export function compileProjectDocuments(
     files: Object.fromEntries(finalFiles),
     profileId: input.profileId,
     sources,
-    bindings: numBindings(bindings),
+    bindings: buildBindings,
   });
 
   const compiled = Object.freeze({

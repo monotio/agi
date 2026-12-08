@@ -127,8 +127,8 @@ use `games/<edition>-disks/disk1.td0` and `disk2.td0`. Every missing image produ
 an explicit skip naming its hash and setup instructions.
 
 ```bash
-node --test --experimental-strip-types test/disk.test.ts test/disk-fixtures.test.ts
-node --test --experimental-strip-types app/test/disk-import.test.ts
+node --import ./test/no-network.ts --test --experimental-strip-types test/disk.test.ts test/disk-fixtures.test.ts
+node --import ./test/no-network.ts --test --experimental-strip-types app/test/disk-import.test.ts
 npm --prefix app run e2e -- e2e/disk-import.spec.ts --workers=1 --retries=0
 ```
 
@@ -235,7 +235,7 @@ and `profileKind` fields.
 
 ```bash
 npm run fixtures:audit -- games .captures/fixture-audit.json
-node --test --experimental-strip-types test/openings.test.ts
+node --import ./test/no-network.ts --test --experimental-strip-types test/openings.test.ts
 npm --prefix app run e2e -- fixture-openings.spec.ts
 ```
 
@@ -477,11 +477,28 @@ other test sees the flat picture players get without WebGPU or WebGL; phone WebK
 every test.
 
 CI runs WebKit on Linux, and its result is the one that counts. WebKit on macOS
-reports a Mac platform and uses Mac fonts, so results can differ, and it cannot
-launch while the display sleeps or the session is locked. To reproduce a Linux
-failure locally, run the suite in the Playwright image whose version matches
-the installed `playwright-core` package. Use the CI pin to reproduce its exact
-image (`npm ci` inside the container replaces any copied `node_modules`):
+reports a Mac platform, uses Mac fonts, and follows macOS's default button focus
+behavior on `Tab` and click, so focus-dependent desktop and phone WebKit specs
+can fail locally on macOS while passing in Linux WebKit CI. macOS WebKit also
+cannot launch while the display sleeps or the session is locked.
+
+To run the Linux WebKit suite locally in the pinned CI Playwright Noble image
+(`scripts/ci/playwright-image.txt`) without clobbering host native
+`node_modules`, use:
+
+```bash
+npm run e2e:webkit:linux
+# Or run specific specs and forward Playwright flags:
+npm run e2e:webkit:linux -- e2e/playbar-status.spec.ts
+```
+
+`scripts/e2e-webkit-linux.sh` mounts the repository, keeps Linux `node_modules`
+in a named Docker volume (re-running `npm ci` only when `package-lock.json`
+changes), and runs `xvfb-run -a npm --prefix app run e2e:webkit` with `--init`
+and `--ipc=host`.
+
+If you need a one-off container run that also dereferences worktree symlinks to
+ignored local game fixtures, pipe a tar archive instead:
 
 ```bash
 tar -ch --exclude=node_modules --exclude=.git --exclude=.local --exclude=app/test-results . |
@@ -528,7 +545,7 @@ the app replays under **Watch walkthrough**.
 After supplying any of the fixtures above, run:
 
 ```bash
-node --test --experimental-strip-types 'test/walkthroughs-*.test.ts'
+node --import ./test/no-network.ts --test --experimental-strip-types 'test/walkthroughs-*.test.ts'
 npm --prefix app run e2e -- e2e/walkthroughs.spec.ts
 npm --prefix app run e2e:walkthrough-full
 ```
@@ -1083,7 +1100,7 @@ absolute per-channel `*-diff.png` (black means exact agreement), plus:
 Keep the entire output private. Compare static scene content separately in the
 review notes when animation phases differ. The metric tests use synthetic RGB
 pixels and need no original media:
-`node --test --experimental-strip-types test/mame-diff.test.ts`.
+`node --import ./test/no-network.ts --test --experimental-strip-types test/mame-diff.test.ts`.
 
 ## Original interpreter audio comparison
 

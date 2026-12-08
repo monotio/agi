@@ -15,6 +15,7 @@ import { beginProviderTask } from "./providerBudget.ts";
 import { DEFAULT_TASK_BUDGET_USD, AgentRun, type AgentRunState } from "./agentRun.ts";
 import {
   createAnthropicConversation,
+  createGeminiConversation,
   createOpenAiConversation,
   LlmResponseError,
   LlmRefusalError,
@@ -187,6 +188,8 @@ function conversation(
     return createOpenAiConversation(config, transcript, sessionId, run, catalog);
   if (config.provider === "anthropic")
     return createAnthropicConversation(config, transcript, run, catalog, sessionId);
+  if (config.provider === "gemini")
+    return createGeminiConversation(config, transcript, run, catalog, sessionId);
   return stubConversation(transcript);
 }
 /** Offline authoring uses real validation and admission, with a deterministic resource edit. */
@@ -405,6 +408,10 @@ export function createWorkspaceAgent(options: Options) {
     if (!pending) continue;
     const currentImage = session.model.capture().lastAdmissibleBuild!;
     const files = Object.fromEntries(currentImage.files());
+    const currentBase = {
+      documents: currentImage.documents(),
+      profileId: currentImage.identity.profileId,
+    };
     let invalidBase = false;
     let build;
     try {
@@ -412,6 +419,7 @@ export function createWorkspaceAgent(options: Options) {
         files,
         documents: readProjectWorkspace(pending.baseImage ?? pending.base),
         profileId: options.profileId,
+        base: currentBase,
       });
     } catch {
       invalidBase = true;
@@ -419,6 +427,7 @@ export function createWorkspaceAgent(options: Options) {
         files,
         documents: currentImage.documents(),
         profileId: options.profileId,
+        base: currentBase,
       });
     }
     const model = new ProjectModel({
@@ -483,6 +492,11 @@ export function createWorkspaceAgent(options: Options) {
     await session.saveChats(store);
     notify();
   };
+  function syntheticUserEntry(provider: string, text: string) {
+    if (provider === "stub") return { role: "user", text };
+    if (provider === "gemini") return { role: "user", parts: [{ text }] };
+    return { role: "user", content: text };
+  }
   function action(chat: AgentChat, decision: string, details: Record<string, unknown> = {}) {
     const snapshot = session.model.capture();
     const text = JSON.stringify({
@@ -497,11 +511,7 @@ export function createWorkspaceAgent(options: Options) {
       ...details,
     });
     if (actionQueue !== null && busy && chat.id === actionChat) actionQueue.push(text);
-    else
-      chat.transcript.push({
-        role: "user",
-        ...(chat.provider === "stub" ? { text } : { content: text }),
-      });
+    else chat.transcript.push(syntheticUserEntry(chat.provider, text));
   }
   function newChat(title = "New chat", background = false): AgentChat {
     if ((busy || applying) && !background)
@@ -649,6 +659,8 @@ export function createWorkspaceAgent(options: Options) {
             draft: new ProjectDraft(proposal.documents()),
             files: Object.fromEntries(current.lastAdmissibleBuild!.files()),
             profileId: options.profileId,
+            baseDocuments: current.lastAdmissibleBuild!.documents(),
+            baseProfileId: current.lastAdmissibleBuild!.identity.profileId,
             allowMissingRooms: session.allowMissingRooms,
           });
           ws.propose("Validate selection", []);
@@ -768,6 +780,8 @@ export function createWorkspaceAgent(options: Options) {
           draft: new ProjectDraft(base.documents()),
           files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
           profileId,
+          baseDocuments: base.lastAdmissibleBuild!.documents(),
+          baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
           allowMissingRooms: session.allowMissingRooms,
         });
     if (workspace) notice = describeWorkspaceDefects(workspace.defects);
@@ -854,6 +868,8 @@ export function createWorkspaceAgent(options: Options) {
         draft: new ProjectDraft(stagedDocuments()),
         files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
         profileId,
+        baseDocuments: base.lastAdmissibleBuild!.documents(),
+        baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
         allowMissingRooms: session.allowMissingRooms,
       }).openToolState().state;
       candidate.readCommittedTests = () => session.model.capture().read("tests")?.content;
@@ -877,6 +893,8 @@ export function createWorkspaceAgent(options: Options) {
         draft: new ProjectDraft(checked.documents()),
         files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
         profileId,
+        baseDocuments: base.lastAdmissibleBuild!.documents(),
+        baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
         allowMissingRooms: session.allowMissingRooms,
       });
       const nextSelection = workspaceSelection(
@@ -1049,6 +1067,8 @@ export function createWorkspaceAgent(options: Options) {
           draft: new ProjectDraft(base.documents()),
           files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
           profileId,
+          baseDocuments: base.lastAdmissibleBuild!.documents(),
+          baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
           allowMissingRooms: session.allowMissingRooms,
         });
         driver = projectDriver();
@@ -1079,7 +1099,7 @@ export function createWorkspaceAgent(options: Options) {
           store.chats.push(archived);
           knownChats.add(archived.id);
           chat.summary = handoff.text;
-          initial = [{ role: "user", content: `Task summary:\n${chat.summary}` }];
+          initial = [syntheticUserEntry(config.provider, `Task summary:\n${chat.summary}`)];
         }
         chat.sessionId ??= crypto.randomUUID();
         provider = make(config, initial, run, WORKSPACE_AGENT_TOOLS, chat.sessionId);
@@ -1341,6 +1361,8 @@ export function createWorkspaceAgent(options: Options) {
                   draft: new ProjectDraft(checked.documents()),
                   files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
                   profileId,
+                  baseDocuments: base.lastAdmissibleBuild!.documents(),
+                  baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
                   allowMissingRooms: session.allowMissingRooms,
                 });
                 prepared.clear();
@@ -1398,6 +1420,8 @@ export function createWorkspaceAgent(options: Options) {
                   draft: new ProjectDraft(base.documents()),
                   files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
                   profileId,
+                  baseDocuments: base.lastAdmissibleBuild!.documents(),
+                  baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
                   allowMissingRooms: session.allowMissingRooms,
                 });
                 driver = projectDriver();

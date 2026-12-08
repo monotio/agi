@@ -37,11 +37,3 @@ export function loadAuthoringStack(): Promise<AuthoringStackModule> {
   });
   return pending;
 }
-
-/** Start loading the stack when the browser is idle; a failure waits for the action that needs it. */
-export function prefetchAuthoringStack(): void {
-  if (pending) return;
-  const warm = () => void loadAuthoringStack().catch(() => {});
-  if (typeof requestIdleCallback === "function") requestIdleCallback(warm, { timeout: 2000 });
-  else setTimeout(warm, 500);
-}
