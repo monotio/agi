@@ -25,9 +25,6 @@ const config: KnipConfig = {
         "scripts/dependency-report.mjs",
       ],
       project: ["src/**/*.ts", "scripts/**/*.{ts,mjs}", "test/**/*.ts", "games/**/*.ts"],
-      // The built-in command runner plugin resolves to this specifier inside
-      // @stryker-mutator/core, not a separately installed package.
-      ignoreDependencies: ["@stryker-mutator/command-runner"],
     },
     app: {
       entry: [
