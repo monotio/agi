@@ -6,24 +6,30 @@ import { DEADLINES } from "./deadlines.ts";
 export interface WatchedRun {
   readonly code: number | null;
   readonly timedOut: "imports" | "work" | null;
+  /** Whether the child wrote its `ready` line before exiting or timing out. */
+  readonly ready: boolean;
   /** Standard output after the child's `ready` line. */
   readonly stdout: string;
   readonly stderr: string;
 }
 
+const READY_LINE = /(?:^|\n)ready\n/;
+
 /**
  * Runs an ES module `script` in a child node and bounds the code under test by
- * `limitMs`. The script prints `ready\n` once its static imports have loaded,
- * and the clock starts there, so node startup and type-stripping the module
- * graph, which take seconds on a loaded machine, don't count against the
- * limit. A separate process lets the limit interrupt a synchronous loop that
- * would monopolize the test's event loop. Startup itself has the shared
- * child-process hang deadline. Stdout to a pipe is synchronous on Linux, so
- * `ready` is out before any loop that follows it, and a hang gets SIGKILL.
+ * `limitMs`. The script writes `ready\n` with `writeSync(1, "ready\n")` once
+ * its static imports have loaded, and the clock starts there, so node startup
+ * and type-stripping the module graph, which take seconds on a loaded machine,
+ * don't count against the limit. Writing directly to fd 1 flushes the signal
+ * synchronously across platforms before any tight CPU loop starts, whereas
+ * `process.stdout.write` to a pipe is not guaranteed synchronous. A separate
+ * process lets the limit interrupt a synchronous loop that would monopolize the
+ * test's event loop. Startup itself uses the shared child-process hang deadline
+ * (or `importsLimitMs` when specified), and a hang gets SIGKILL.
  */
 export async function runWatched(
   script: string,
-  options: { readonly cwd: URL; readonly limitMs: number },
+  options: { readonly cwd: URL; readonly limitMs: number; readonly importsLimitMs?: number },
 ): Promise<WatchedRun> {
   const child = spawn(
     process.execPath,
@@ -32,23 +38,36 @@ export async function runWatched(
   );
   let output = "";
   let stderr = "";
-  let ready = -1;
+  let readyOffset = -1;
   let timedOut: WatchedRun["timedOut"] = null;
   const kill = (phase: "imports" | "work") => () => {
     timedOut = phase;
     child.kill("SIGKILL");
   };
-  let timer = setTimeout(kill("imports"), DEADLINES.childProcess);
+  let timer = setTimeout(kill("imports"), options.importsLimitMs ?? DEADLINES.childProcess);
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
   child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
     output += chunk;
-    if (ready < 0 && output.includes("ready\n")) {
-      ready = output.indexOf("ready\n") + "ready\n".length;
-      clearTimeout(timer);
-      timer = setTimeout(kill("work"), options.limitMs);
+    if (readyOffset < 0 && timedOut === null) {
+      const match = READY_LINE.exec(output);
+      if (match !== null) {
+        readyOffset = match.index + match[0].length;
+        clearTimeout(timer);
+        timer = setTimeout(kill("work"), options.limitMs);
+      }
     }
   });
-  const [code] = (await once(child, "close")) as [number | null];
-  clearTimeout(timer);
-  return { code, timedOut, stdout: ready < 0 ? "" : output.slice(ready), stderr };
+  let code: number | null;
+  try {
+    [code] = (await once(child, "close")) as [number | null];
+  } finally {
+    clearTimeout(timer);
+  }
+  return {
+    code,
+    timedOut,
+    ready: readyOffset >= 0,
+    stdout: readyOffset < 0 ? "" : output.slice(readyOffset),
+    stderr,
+  };
 }

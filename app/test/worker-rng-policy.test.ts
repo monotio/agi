@@ -104,9 +104,10 @@ test("Launch and v2 walkthrough wander progress at seed 58235 under a subprocess
   for (const entry of ["launch", "replay"] as const) {
     const result = await runWatched(
       `
+      import { writeSync } from 'node:fs';
       import { workerHarness, gameContainer } from './app/test/worker-ctx.ts';
       import { buildView } from './src/view/view.ts';
-      process.stdout.write('ready\\n');
+      writeSync(1, 'ready\\n');
       const game = gameContainer(['if(equaln(v0,0)){new.room(1);}call.v(v0);return;', 'if(isset(f5)){load.view(0);animate.obj(o0);set.view(o0,0);position(o0,80,120);draw(o0);wander(o0);}return;'], c => c.putResource('view',0,buildView({loops:[{cels:[{width:1,height:1,pixels:[1]}]}]})));
       const {ctx}=workerHarness(game);
       ctx.boot.currentBootFiles=game.files; ctx.boot.currentDictionary=new Map();
@@ -125,6 +126,7 @@ test("Launch and v2 walkthrough wander progress at seed 58235 under a subprocess
       `${entry}: the child passed its ${result.timedOut} deadline (wander limit 3000 ms)`,
     );
     assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.ready, true, `${entry}: the child exited without signaling ready`);
   }
 });
 

@@ -94,8 +94,9 @@ test("prompt text cannot monopolize an opcode with productive or non-emitting re
   );
   const run = await runWatched(
     `
+    import { writeSync } from "node:fs";
     ${imports.join("\n")}
-    process.stdout.write("ready\\n");
+    writeSync(1, "ready\\n");
     const outputs = [];
     for (const answer of ["x%s1%s1%s1", "%s1%s1%s1"]) {
       const container = createContainer();
@@ -119,6 +120,7 @@ test("prompt text cannot monopolize an opcode with productive or non-emitting re
     `message expansion must finish within the subprocess limit (passed the ${run.timedOut} deadline)`,
   );
   assert.equal(run.code, 0, run.stderr);
+  assert.equal(run.ready, true, "the child exited without signaling ready");
   // Capacity and work guards are host policy; wrapLines owns window geometry.
   assert.deepEqual(JSON.parse(run.stdout), ["x".repeat(800), ""]);
 });
