@@ -99,13 +99,13 @@ test("export .SAV, import DOS-named save, persist across reload, and surface err
   const downloadPromise = page.waitForEvent("download");
   await page.getByTestId("sav-export-btn").click();
   const download = await downloadPromise;
-  expect(download.suggestedFilename()).toBe("sav-roundtrip.sav");
+  expect(download.suggestedFilename()).toBe("DEMOSG.1");
   const downloadPath = await download.path();
   expect(downloadPath).toBeTruthy();
   const exportedBytes = new Uint8Array(readFileSync(downloadPath!));
   const decoded = decodeOriginalSav(exportedBytes, PROFILES["2.936"]);
   expect(decoded.description).toBe("Courtyard");
-  await expect(page.getByTestId("sav-status")).toContainText("Downloaded sav-roundtrip.sav.");
+  await expect(page.getByTestId("sav-status")).toContainText("Downloaded DEMOSG.1.");
   await page.screenshot({ path: test.info().outputPath("save-files-dialog.png") });
 
   await page.getByTestId("sav-done").click();

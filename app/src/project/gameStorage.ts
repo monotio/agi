@@ -390,6 +390,42 @@ export function authoringFingerprint(
   return sha256Hex(new TextEncoder().encode(canonical)) as AuthoringFingerprint;
 }
 
+/** A digest of a stored project's conversation state; see `conversationFingerprint`. */
+export type ConversationFingerprint = string & { readonly __conversationFingerprint: true };
+
+export type ConversationFields = Pick<
+  CachedGameData,
+  | "provider"
+  | "model"
+  | "sessionId"
+  | "transcript"
+  | "conversationHistory"
+  | "chats"
+  | "authoringState"
+>;
+
+/**
+ * The conversation fingerprint of a stored project: SHA-256 of its provider,
+ * model, session id, transcript, archived conversation history and chat
+ * messages. Missing and empty message lists produce the same empty digest so
+ * an authoring-only save with no turns leaves the conversation base intact.
+ */
+export function conversationFingerprint(
+  data: ConversationFields | undefined,
+): ConversationFingerprint {
+  const chat = data?.authoringState?.["chat"];
+  const canonical = canonicalJson({
+    provider: data?.provider,
+    model: data?.model,
+    sessionId: data?.sessionId,
+    transcript: data?.transcript?.length ? data.transcript : undefined,
+    conversationHistory: data?.conversationHistory?.length ? data.conversationHistory : undefined,
+    chats: data?.chats,
+    chat: Array.isArray(chat) && chat.length > 0 ? chat : undefined,
+  });
+  return sha256Hex(new TextEncoder().encode(canonical)) as ConversationFingerprint;
+}
+
 /** A boot captures this before its worker starts; deletion invalidates it permanently. */
 export async function readHistoryLifetime(storageKey: string): Promise<string | null> {
   const stored = await bodyTransaction<HistoryLifetime | undefined>("readonly", (store) =>
@@ -1861,6 +1897,35 @@ function applyConversation(
   if (model) data.model = model;
 }
 
+/** Project the stored conversation fields after a conversation or session write. */
+export function applyConversationSnapshot(
+  previous: ConversationFields | undefined,
+  update: {
+    provider?: string | undefined;
+    model?: string | undefined;
+    sessionId?: string | undefined;
+    transcript: unknown[];
+    chat?: unknown;
+    chats?: AgentChats | undefined;
+    backgroundChats?: readonly AgentChat[] | undefined;
+  },
+): ConversationFields {
+  const next = {
+    provider: previous?.provider,
+    model: previous?.model,
+    sessionId: previous?.sessionId,
+    transcript: previous?.transcript,
+    conversationHistory: previous?.conversationHistory,
+    chats: previous?.chats,
+    authoringState: previous?.authoringState,
+  } as CachedGameData;
+  if (update.backgroundChats?.length) next.chats = appendAgentTasks(next, update.backgroundChats);
+  else if (update.chats !== undefined) next.chats = readAgentChats(update.chats);
+  applyConversation(next, update.transcript, update.sessionId, update.provider, update.model);
+  if ("chat" in update) next.authoringState = { ...previous?.authoringState, chat: update.chat };
+  return next;
+}
+
 /**
  * Store a project's conversation (see `ConversationUpdate`) under the
  * generation check every project write shares, beside the files and
@@ -1875,6 +1940,7 @@ export function updateProjectConversation(
     try {
       const data = await readBody(projectId, undefined, false);
       if (!data) return false;
+      if (update.chats !== undefined) data.chats = readAgentChats(update.chats);
       applyConversation(data, update.transcript, update.sessionId, update.provider, update.model);
       data.authoringState = { ...data.authoringState, chat: update.chat };
       await writeBody(data, { expectedGeneration });

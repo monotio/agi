@@ -44,6 +44,7 @@ import type { ProgressTarget } from "../project/progressTarget.ts";
 import {
   advanceAuthoring,
   hydrateAuthoring,
+  hydrateConversation,
   needsReload,
   ResourceCommitError,
 } from "../project/projectTransaction.ts";
@@ -1188,6 +1189,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
           slotWorker = link.getWorker?.();
           // The authoring content this boot read is the tab's base for it.
           hydrateAuthoring(game, cached.authoringState);
+          if (cachedSession) hydrateConversation(game, cached);
           booted = game;
           slotGame = game;
           if (cachedSession) {

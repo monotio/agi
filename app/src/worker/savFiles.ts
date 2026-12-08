@@ -3,7 +3,11 @@
  * Loaded dynamically from dispatch.ts so savFile.ts stays off the worker startup bundle.
  */
 import type { Engine } from "../../../src/runtime/engine.ts";
-import { exportOriginalSav, importOriginalSav } from "../../../src/runtime/savFile.ts";
+import {
+  exportOriginalSav,
+  importOriginalSav,
+  originalSavFilename,
+} from "../../../src/runtime/savFile.ts";
 import type { WorkerContext, Inbound } from "./context.ts";
 import { configureSessionTiming } from "./session.ts";
 
@@ -65,7 +69,16 @@ export function handleExportSav(
   }
   try {
     const bytes = exportOriginalSav(engine, msg.description);
-    ctx.ports.control({ type: "savExported", id: msg.id, bytes }, [bytes.buffer]);
+    const filename = originalSavFilename(engine.profile, engine.gameSignature);
+    ctx.ports.control(
+      {
+        type: "savExported",
+        id: msg.id,
+        bytes,
+        ...(filename ? { filename } : {}),
+      },
+      [bytes.buffer],
+    );
   } catch (error) {
     ctx.ports.control({
       type: "savExported",

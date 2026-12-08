@@ -429,3 +429,105 @@ test("Gemini image provider enforces its 14 MiB reference ceiling locally before
   );
   assert.equal(called, false);
 });
+
+test("Gemini HTTP 200 with rejected extra images still settles full reported spend ($0.07758) in creativeGeneration", async () => {
+  const { createCreativeGeneration } = await import("../src/studio/creative/creativeGeneration.ts");
+  const { beginProviderBudget, trackImageSpend } = await import("../src/agent/providerBudget.ts");
+  const { imageReportedSpend } = await import("../src/studio/creative/imageSpend.ts");
+
+  const pngA = tinyPng(12, 8);
+  const pngB = tinyPng(12, 8);
+  const provider = createGeminiImageProvider({
+    credentials: () => "gm-spend-secret",
+    baseUrl: "https://example.test",
+    fetch: async () =>
+      new Response(
+        JSON.stringify({
+          responseId: "resp-two-pngs",
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: [
+                  { inlineData: { mimeType: "image/png", data: toBase64(pngA) } },
+                  { inlineData: { mimeType: "image/png", data: toBase64(pngB) } },
+                ],
+              },
+              finishReason: "STOP",
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 120,
+            candidatesTokenCount: 1290,
+            thoughtsTokenCount: 40,
+            totalTokenCount: 1450,
+            promptTokensDetails: [{ modality: "TEXT", tokenCount: 120 }],
+            candidatesTokensDetails: [{ modality: "IMAGE", tokenCount: 1290 }],
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+  });
+
+  const account = beginProviderBudget(5);
+  const controller = createCreativeGeneration({
+    provider,
+    host: {
+      context: async () => ({
+        workspaceId: "ws-gemini-spend",
+        closed: false,
+        busy: false,
+        lifetime: "life-1",
+        generation: 1,
+        revision: "rev-1",
+        authoring: "auth-1",
+        draftRevision: 0,
+        workspaceVersion: 0,
+      }),
+      sources: () => [],
+      board: () => [],
+      material: async () => null,
+      raster: async () => null,
+      hasCredential: () => true,
+      openSettings: () => {},
+      startRequest(summary) {
+        const settle = trackImageSpend(account);
+        return (offer, usage = offer?.usage) => {
+          const spend = imageReportedSpend(summary.model, usage);
+          const budget = settle(spend.incomplete ? null : spend.amount, spend.amount);
+          return {
+            ...spend,
+            amount: account.spent,
+            incomplete: account.usageIncomplete,
+            budget,
+          };
+        };
+      },
+      stageGenerated: async () => {
+        throw new Error("should not stage a rejected multi-image response");
+      },
+    },
+  });
+
+  await controller.prepareReview({
+    kind: "generate",
+    role: "room",
+    model: "gemini-3.1-flash-image",
+    prompt: "Two lanterns",
+    size: "1024x1024",
+    quality: "medium",
+    background: "opaque",
+  });
+  await controller.submit();
+
+  assert.equal(controller.phase, "compose");
+  assert.equal(controller.failure?.reason, "invalid-output");
+  assert.ok(
+    Math.abs((controller.spend?.amount ?? 0) - 0.07758) < 1e-9,
+    `expected $0.07758 reported spend, got ${controller.spend?.amount}`,
+  );
+  assert.equal(controller.spend?.incomplete, false);
+  assert.ok(Math.abs(account.spent - 0.07758) < 1e-9);
+  assert.equal(account.usageIncomplete, false);
+  controller.dispose();
+});

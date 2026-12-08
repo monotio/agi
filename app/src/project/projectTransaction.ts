@@ -42,11 +42,14 @@ import type { ProjectId, ResourceRevision } from "../../../src/gameIdentity.ts";
 import { gameRevision, updateBootedResources } from "./gameMetadata.ts";
 import {
   authoringFingerprint,
+  conversationFingerprint,
   generationOf,
   lifetimeHolds,
   loadAuthoredGameWithHistoryLifetime,
   type AuthoringFingerprint,
   type CachedGameData,
+  type ConversationFields,
+  type ConversationFingerprint,
 } from "./gameStorage.ts";
 import type { BootedGame } from "./gameTypes.ts";
 import { listenForProjectWrites, type NoticeChannel } from "./projectBroadcast.ts";
@@ -153,6 +156,37 @@ export function authoringBaseOf(game: BootedGame): AuthoringFingerprint | undefi
   return authoringBases.get(game)?.fingerprint;
 }
 
+/** The conversation a game's in-tab session hydrated from, and whether another tab changed it. */
+interface ConversationBase {
+  fingerprint: ConversationFingerprint;
+  /** Another tab changed the conversation: no conversation write lands over it. */
+  stale: boolean;
+}
+
+const conversationBases = new WeakMap<BootedGame, ConversationBase>();
+
+/**
+ * Record or verify the stored conversation `game`'s session builds on. The
+ * first read sets the base; a later read holding another conversation means
+ * another tab saved a turn or settings change since, and conversation writes
+ * refuse rather than erase it.
+ */
+export function hydrateConversation(
+  game: BootedGame,
+  data: ConversationFields | undefined,
+): boolean {
+  const fingerprint = conversationFingerprint(data);
+  const base = conversationBases.get(game);
+  if (base === undefined) conversationBases.set(game, { fingerprint, stale: false });
+  else if (base.fingerprint !== fingerprint) base.stale = true;
+  return base?.stale !== true;
+}
+
+/** The tab freshly hydrated or saved `data`'s conversation for `game`: the base moves with it. */
+export function advanceConversation(game: BootedGame, data: ConversationFields | undefined): void {
+  conversationBases.set(game, { fingerprint: conversationFingerprint(data), stale: false });
+}
+
 /**
  * A Studio draft opens on the authoring content the tab holds for `game` —
  * its live session's, or the booted record's — and keeps against it: the
@@ -174,6 +208,7 @@ export interface SavedProject {
   /** The resource revision of the stored files. */
   readonly revision: ResourceRevision;
   readonly fingerprint: AuthoringFingerprint;
+  readonly conversation: ConversationFingerprint;
   /** The generation a write over this record must expect. */
   readonly generation: number;
   /** The live history lifetime; null once the project was removed. */
@@ -189,6 +224,7 @@ async function readSaved(projectId: ProjectId): Promise<SavedProject | null> {
     lifetime,
     revision: await gameRevision(data.files),
     fingerprint: authoringFingerprint(data.authoringState, data.workspace),
+    conversation: conversationFingerprint(data),
     generation: generationOf(data),
   };
 }
@@ -382,6 +418,12 @@ export interface SavedBase {
    * bytes.
    */
   readonly authoring: boolean;
+  /**
+   * A conversation write — transcript, chat, model metadata — must also find
+   * the stored conversation this tab's session hydrated from or last saved, so
+   * a generation-mismatch retry never overwrites another tab's saved turn.
+   */
+  readonly conversation?: boolean | undefined;
   /** The refusal, in the words of the surface that asked. */
   readonly message: string;
   /**
@@ -414,6 +456,7 @@ export async function requireSaved(game: BootedGame, base: SavedBase): Promise<S
     new ResourceCommitError("stale", PROJECT_REMOVED_MESSAGE, { removed: true });
   if (game.removed) throw removed();
   if (base.authoring && authoringBases.get(game)?.stale) throw stale();
+  if (base.conversation && conversationBases.get(game)?.stale) throw stale();
   const saved = await readSaved(game.projectId!);
   if (!saved) {
     // No record at all: the project was removed, and no reload brings it
@@ -436,6 +479,7 @@ export async function requireSaved(game: BootedGame, base: SavedBase): Promise<S
     !hydrateAuthoring(game, saved.data.authoringState, saved.data.workspace ?? null)
   )
     throw stale();
+  if (base.conversation && !hydrateConversation(game, saved.data)) throw stale();
   return saved;
 }
 

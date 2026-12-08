@@ -59,6 +59,7 @@ import {
   type OpenAiImageQuality,
   type OpenAiImageRole,
   type OpenAiImageSummary,
+  type OpenAiImageUsage,
   type PreparedOpenAiImage,
 } from "./openaiImageProvider.ts";
 import type { AiSettings } from "../../settings/aiSettings.ts";
@@ -182,7 +183,7 @@ export interface CreativeGenerationHost {
   /** Track actual usage on the task that sent this request. */
   startRequest?(
     summary: OpenAiImageSummary,
-  ): (offer: OpenAiImageOffer | null) => ReportedSpend | void;
+  ): (offer: OpenAiImageOffer | null, usage?: OpenAiImageUsage) => ReportedSpend | void;
   /** Actual task spend while a request is pending. */
   currentSpend?(): ReportedSpend;
   continueBudget?(): number;
@@ -1026,19 +1027,27 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
       failure: null,
     });
     if (!this.isCurrentOp(opId)) return;
-    let settle: ((offer: OpenAiImageOffer | null) => ReportedSpend | void) | undefined;
+    let settle:
+      | ((offer: OpenAiImageOffer | null, usage?: OpenAiImageUsage) => ReportedSpend | void)
+      | undefined;
     let sent = false;
-    const invokeSettle = (settledOffer: OpenAiImageOffer | null): ReportedSpend | undefined => {
+    const invokeSettle = (
+      settledOffer: OpenAiImageOffer | null,
+      rejectedUsage?: OpenAiImageUsage,
+    ): ReportedSpend | undefined => {
+      const usage = settledOffer?.usage ?? rejectedUsage;
       const fn = settle;
       settle = undefined;
       if (fn !== undefined) {
-        const reported = fn(settledOffer);
+        const reported = fn(settledOffer, usage);
         if (reported !== undefined) return reported;
       }
       if (settledOffer !== null) {
         return imageReportedSpend(settledOffer.summary.model, settledOffer.usage);
       }
-      if (sent) return imageReportedSpend(review.record.summary.model);
+      if (sent || usage !== undefined) {
+        return imageReportedSpend(review.record.summary.model, usage);
+      }
       return undefined;
     };
     const applyCancelledSpend = (reported: ReportedSpend | undefined): void => {
@@ -1187,7 +1196,8 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
         }
       }
     } catch (error) {
-      const reportedSpend = invokeSettle(null);
+      const rejectedUsage = error instanceof OpenAiImageError ? error.usage : undefined;
+      const reportedSpend = invokeSettle(null, rejectedUsage);
       const active = this.activeState("submitting", opId);
       if (active === null) {
         applyCancelledSpend(reportedSpend);

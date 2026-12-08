@@ -42,6 +42,7 @@ class MintedGeminiImageError extends OpenAiImageError {
       code?: string;
       status?: number;
       requestId?: string;
+      usage?: OpenAiImageUsage;
       possiblyCors?: boolean;
       cause?: unknown;
     },
@@ -519,6 +520,20 @@ function parseOffer(
   }
   if (!isRecord(parsed))
     throw invalidOutput("The provider returned an unexpected response.", "json");
+  const usage = parseGeminiUsage(parsed["usageMetadata"], captured.images.length > 0);
+  const requestId =
+    typeof parsed["responseId"] === "string"
+      ? boundedMessage(parsed["responseId"], 120, secret)
+      : undefined;
+  const receipt = {
+    ...(usage ? { usage } : {}),
+    ...(requestId ? { requestId } : {}),
+  };
+  const failOutput = (message: string, code?: string): OpenAiImageError =>
+    new MintedGeminiImageError("invalid-output", message, {
+      ...(code ? { code } : {}),
+      ...receipt,
+    });
   if (
     isRecord(parsed["promptFeedback"]) &&
     typeof parsed["promptFeedback"]["blockReason"] === "string"
@@ -527,7 +542,7 @@ function parseOffer(
     const message =
       boundedMessage(parsed["promptFeedback"]["blockReasonMessage"], 300, secret) ??
       `Google Gemini blocked the image request (${reason}).`;
-    throw new MintedGeminiImageError("user-error", message, { code: reason });
+    throw new MintedGeminiImageError("user-error", message, { code: reason, ...receipt });
   }
   const candidates = Array.isArray(parsed["candidates"]) ? parsed["candidates"] : [];
   const candidate = isRecord(candidates[0]) ? candidates[0] : undefined;
@@ -542,7 +557,7 @@ function parseOffer(
     throw new MintedGeminiImageError(
       "user-error",
       `Google Gemini declined to generate that image (${finishReason}).`,
-      { code: finishReason },
+      { code: finishReason, ...receipt },
     );
   }
 
@@ -557,24 +572,25 @@ function parseOffer(
     }
   }
   if (imageDataList.length !== 1)
-    throw invalidOutput(
+    throw failOutput(
       imageDataList.length === 0
         ? "Google Gemini did not return an image for this prompt."
         : "Google Gemini returned multiple images; one is expected.",
       "count",
     );
 
-  const bytes = decodeBase64Strict(imageDataList[0]!, OPENAI_IMAGE_LIMITS.maxEncodedBytes);
+  let bytes: Uint8Array;
+  try {
+    bytes = decodeBase64Strict(imageDataList[0]!, OPENAI_IMAGE_LIMITS.maxEncodedBytes);
+  } catch (error) {
+    if (error instanceof MintedGeminiImageError) throw failOutput(error.message, error.code);
+    throw error;
+  }
   const verdict = inspectCreativeImageHeader(bytes);
   if (!verdict.ok)
-    throw invalidOutput(`The returned image is unreadable: ${verdict.message}`, verdict.reason);
+    throw failOutput(`The returned image is unreadable: ${verdict.message}`, verdict.reason);
 
   const mime = CREATIVE_IMAGE_MIME[verdict.header.format];
-  const usage = parseGeminiUsage(parsed["usageMetadata"], captured.images.length > 0);
-  const requestId =
-    typeof parsed["responseId"] === "string"
-      ? boundedMessage(parsed["responseId"], 120, secret)
-      : undefined;
   return Object.freeze({
     summary: captured.summary,
     encoded: Object.freeze({
@@ -587,8 +603,7 @@ function parseOffer(
     height: verdict.header.height,
     format: verdict.header.format,
     transparent: false,
-    ...(usage ? { usage } : {}),
-    ...(requestId ? { requestId } : {}),
+    ...receipt,
   });
 }
 

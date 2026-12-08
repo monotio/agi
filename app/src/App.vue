@@ -42,6 +42,7 @@ import {
   fullscreenViewportLayout,
   gameAspectStyle,
   nextViewportLayout,
+  type ViewportLayout,
 } from "./play/viewportLayout.ts";
 import { createShell, provideShell } from "./shell/useShell.ts";
 import { isGameRoute, parseGameHash } from "./shell/shellRoute.ts";
@@ -219,14 +220,20 @@ const creating = computed(() => state.phase === "running" && shell.mode.value ==
 // Full screen hides `.play-bar` intentionally for immersion (players exit via
 // Esc or the strip button to reach top-bar tools) while keeping dialogs inside
 // `.app-container`. Reconcile post-exit resizes when browser chrome returns.
+let beforeFullscreen: ViewportLayout | null = null;
 const fullscreen = createFullscreenController({
   doc: document,
   getTarget: () => appRootEl.value,
   isAllowed: () => state.phase === "running" && !creating.value,
   onChange: (active) => {
     shellBridge.fullscreen.value = active;
+    const base =
+      active && beforeFullscreen !== null && beforeFullscreen.width === viewport.value.width
+        ? beforeFullscreen
+        : viewport.value;
+    beforeFullscreen = null;
     viewport.value = fullscreenViewportLayout(
-      viewport.value,
+      base,
       active,
       window.innerWidth,
       window.visualViewport?.height ?? window.innerHeight,
@@ -235,7 +242,10 @@ const fullscreen = createFullscreenController({
 });
 shellBridge.fullscreenSupported = fullscreen.supported;
 shellBridge.toggleFullscreen = () => {
-  void fullscreen.toggle();
+  if (!fullscreen.active) beforeFullscreen = viewport.value;
+  void fullscreen.toggle().finally(() => {
+    beforeFullscreen = null;
+  });
 };
 watch(
   () => state.phase === "running" && !creating.value,

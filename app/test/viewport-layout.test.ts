@@ -37,6 +37,41 @@ test("exiting fullscreen at 1440×1000 followed by resize to 1440×850 shrinks l
   assert.deepEqual(phoneKeyboard, { width: 390, height: 844, keyboard: true });
 });
 
+test("same-size fullscreen enter and exit on a phone never arms exitingFullscreen for a later keyboard", () => {
+  // (a) 390×844 -> fullscreen 390×844 -> exit 390×844 -> keyboard 390×300 keeps portrait height 844 and keyboard: true.
+  const initial = nextViewportLayout(null, 390, 844, { virtualKeyboard: true });
+  const entered = fullscreenViewportLayout(initial, true, 390, 844);
+  const exited = fullscreenViewportLayout(entered, false, 390, 844);
+  const keyboardOpen = nextViewportLayout(exited, 390, 300, { virtualKeyboard: true });
+  assert.deepEqual(keyboardOpen, { width: 390, height: 844, keyboard: true });
+
+  // Non-shrinking settle after an armed fullscreen exit also disarms exitingFullscreen cleanly.
+  const tallerFs = fullscreenViewportLayout(initial, true, 390, 915);
+  const armedExit = fullscreenViewportLayout(tallerFs, false, 390, 915);
+  const nonShrinkingSettle = nextViewportLayout(armedExit, 390, 915, { virtualKeyboard: true });
+  assert.equal(nonShrinkingSettle.exitingFullscreen, undefined);
+  assert.deepEqual(nextViewportLayout(nonShrinkingSettle, 390, 300, { virtualKeyboard: true }), {
+    width: 390,
+    height: 915,
+    keyboard: true,
+  });
+
+  // Width change after an armed fullscreen exit disarms exitingFullscreen cleanly.
+  const rotated = nextViewportLayout(armedExit, 844, 390, { virtualKeyboard: true });
+  assert.deepEqual(rotated, { width: 844, height: 390, keyboard: false });
+
+  // (b) 1440×850 -> fullscreen 1440×1000 -> exit at 1440×1000 -> resize to 1440×850 still lowers height to 850.
+  const desktopInitial = nextViewportLayout(null, 1440, 850);
+  const desktopFs = nextViewportLayout(
+    fullscreenViewportLayout(desktopInitial, true, 1440, 850),
+    1440,
+    1000,
+  );
+  const desktopExit = fullscreenViewportLayout(desktopFs, false, 1440, 1000);
+  const desktopSettled = nextViewportLayout(desktopExit, 1440, 850);
+  assert.deepEqual(desktopSettled, { width: 1440, height: 850, keyboard: false });
+});
+
 test("browser chrome settling is not a keyboard, and the taller height wins", () => {
   const collapsed = nextViewportLayout(nextViewportLayout(null, 390, 780), 390, 844);
   assert.deepEqual(collapsed, { width: 390, height: 844, keyboard: false });

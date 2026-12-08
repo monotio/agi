@@ -29,31 +29,47 @@ interface ViewportLayoutOptions {
 /** A keyboard takes far more than browser chrome settling (about 60 px). */
 const KEYBOARD_PX = 150;
 
+/** Pre-fullscreen layout height at `ViewportLayout.width` while fullscreen is active or exiting. */
+const preFullscreenHeights = new WeakMap<ViewportLayout, number>();
+
 export function nextViewportLayout(
   previous: ViewportLayout | null,
   width: number,
   visible: number,
   options?: ViewportLayoutOptions,
 ): ViewportLayout {
+  const preFullscreenHeight =
+    previous !== null && previous.width === width && !previous.exitingFullscreen
+      ? preFullscreenHeights.get(previous)
+      : undefined;
+  const keepPreFullscreen = (layout: ViewportLayout): ViewportLayout => {
+    if (preFullscreenHeight !== undefined) preFullscreenHeights.set(layout, preFullscreenHeight);
+    return layout;
+  };
   if (options?.virtualKeyboard === false) {
-    return { width, height: visible, keyboard: false };
+    return keepPreFullscreen({ width, height: visible, keyboard: false });
   }
   if (previous?.exitingFullscreen && previous.width === width) {
     if (visible < previous.height) {
-      return { width, height: visible, keyboard: false };
+      const preHeight = preFullscreenHeights.get(previous);
+      if (preHeight !== undefined && preHeight - visible > KEYBOARD_PX) {
+        return { width, height: preHeight, keyboard: true };
+      }
     }
-    return { width, height: visible, keyboard: false, exitingFullscreen: true };
+    return { width, height: visible, keyboard: false };
   }
   const height =
     previous && previous.width === width ? Math.max(previous.height, visible) : visible;
-  return { width, height, keyboard: height - visible > KEYBOARD_PX };
+  return keepPreFullscreen({ width, height, keyboard: height - visible > KEYBOARD_PX });
 }
 
 /**
  * Reconcile viewport layout across a fullscreen transition. Desktop and mobile
  * browsers often fire `fullscreenchange` on exit while `innerHeight` still
  * reflects the fullscreen monitor, then fire `resize` at the same width once
- * browser chrome returns.
+ * browser chrome returns. Arm `exitingFullscreen` only when the exit height
+ * actually exceeds the pre-fullscreen height so a same-size fullscreen exit
+ * cannot swallow a later phone keyboard.
  */
 export function fullscreenViewportLayout(
   previous: ViewportLayout | null,
@@ -61,8 +77,32 @@ export function fullscreenViewportLayout(
   width: number,
   visible: number,
 ): ViewportLayout {
-  if (!active && previous !== null && previous.width === width && visible >= previous.height) {
-    return { width, height: visible, keyboard: false, exitingFullscreen: true };
+  if (active) {
+    const preHeight =
+      previous !== null && previous.width === width
+        ? (preFullscreenHeights.get(previous) ?? previous.height)
+        : visible;
+    const layout: ViewportLayout = { width, height: visible, keyboard: false };
+    preFullscreenHeights.set(layout, preHeight);
+    return layout;
+  }
+  const preHeight =
+    previous !== null && previous.width === width ? preFullscreenHeights.get(previous) : undefined;
+  if (
+    previous !== null &&
+    previous.width === width &&
+    visible >= previous.height &&
+    preHeight !== undefined &&
+    visible > preHeight
+  ) {
+    const layout: ViewportLayout = {
+      width,
+      height: visible,
+      keyboard: false,
+      exitingFullscreen: true,
+    };
+    preFullscreenHeights.set(layout, preHeight);
+    return layout;
   }
   return { width, height: visible, keyboard: false };
 }

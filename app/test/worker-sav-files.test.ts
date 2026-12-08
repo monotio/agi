@@ -385,3 +385,28 @@ test("generation change during async import refuses cleanly without touching the
   assert.match(result.error ?? "", /running game changed/);
   assert.equal(ctx.run.engine!.vars[100], 88, "replacement engine state stays untouched");
 });
+
+test("savExported returns authentic slot-1 filename for DOS and Amiga game signatures and omits it on IIgs or unsigned games", async (t) => {
+  for (const [profile, gameId, expectedName] of [
+    ["2.936", "DEMO", "DEMOSG.1"],
+    ["3.002.149", "GR", "GRSG.1"],
+    ["amiga-2.202", "SQ2", "SQ2sg.1"],
+    ["iigs-1.014", "KQ1", undefined],
+    ["2.936", "", undefined],
+  ] as const) {
+    const { ctx, send, tick, waitForReply } = makeHarness(t);
+    const game = makeGame(profile, gameId);
+    send({ type: "boot", files: Object.fromEntries(game.files), words: [], profile });
+    await ctx.projectLoader.loading;
+    ctx.fns.stopTimers();
+    for (let step = 0; step < 40; step++) tick();
+
+    send({ type: "exportSav", id: 80 });
+    const exported = (await waitForReply("savExported", 80)) as {
+      bytes: Uint8Array | null;
+      filename?: string;
+    };
+    assert.ok(exported.bytes);
+    assert.equal(exported.filename, expectedName, `${profile} (${gameId})`);
+  }
+});

@@ -141,10 +141,12 @@ async function onExport(): Promise<void> {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = savFilename(title);
+    anchor.download = result.filename || savFilename(title);
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
-    status.value = `Downloaded ${anchor.download}.`;
+    status.value = result.filename
+      ? `Downloaded ${anchor.download}. Change .1 to .2 through .12 for another slot.`
+      : `Downloaded ${anchor.download}.`;
   } catch (caught) {
     if (token !== requestToken) return;
     error.value = caught instanceof Error ? caught.message : String(caught);

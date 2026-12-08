@@ -32,6 +32,7 @@ import {
 import {
   getCachedGameMeta,
   loadAuthoredGame,
+  applyConversationSnapshot,
   loadGameConversation,
   saveAuthoredGameWithLifetime,
   saveGameConversationUpdate,
@@ -44,6 +45,7 @@ import {
 } from "../project/gameStorage.ts";
 import {
   advanceAuthoring,
+  advanceConversation,
   confirmSaved,
   hydrateAuthoring,
   installSaved,
@@ -54,6 +56,7 @@ import {
   type RunningGame,
   type SavedBase,
   type SavedFiles,
+  type SavedProject,
 } from "../project/projectTransaction.ts";
 import {
   REFERENCE_COUNT_LIMIT,
@@ -399,7 +402,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
 
   /** The record the running game confirmed, as a conversation or authoring write must still find it. */
   function sessionBase(authoring: boolean): SavedBase {
-    return { authoring, message: STALE_SAVE_MESSAGE };
+    return { authoring, conversation: true, message: STALE_SAVE_MESSAGE };
   }
 
   /**
@@ -434,20 +437,38 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     }
     const authoringState = author.getAuthoringState();
     const { provider, model } = author.getProviderContext();
-    const saved = await writeOverSaved(game, sessionBase(true), ({ generation }) =>
-      updateGameConversation(
+    const transcript = author.getTranscript();
+    const sessionId = author.getSessionId();
+    const backgroundChats = author.getBackgroundChats();
+    let written: SavedProject | undefined;
+    const saved = await writeOverSaved(game, sessionBase(true), (snapshot) => {
+      written = snapshot;
+      return updateGameConversation(
         game.projectId!,
-        author.getTranscript(),
-        author.getSessionId(),
+        transcript,
+        sessionId,
         authoringState,
         provider,
         model,
         files,
-        generation,
-        author.getBackgroundChats(),
-      ),
-    );
-    if (saved) advanceAuthoring(game, authoringState);
+        snapshot.generation,
+        backgroundChats,
+      );
+    });
+    if (saved) {
+      advanceAuthoring(game, authoringState);
+      advanceConversation(
+        game,
+        applyConversationSnapshot(written?.data, {
+          provider,
+          model,
+          transcript,
+          sessionId,
+          chat: authoringState["chat"],
+          backgroundChats,
+        }),
+      );
+    }
     return saved;
   }
 
@@ -472,9 +493,14 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       await saveGameConversationUpdate(locator, conversationOf(author));
       return true;
     }
-    return writeOverSaved(game, sessionBase(false), ({ generation }) =>
-      updateProjectConversation(game.projectId!, conversationOf(author), generation),
-    );
+    const update = conversationOf(author);
+    let written: SavedProject | undefined;
+    const saved = await writeOverSaved(game, sessionBase(false), (snapshot) => {
+      written = snapshot;
+      return updateProjectConversation(game.projectId!, update, snapshot.generation);
+    });
+    if (saved) advanceConversation(game, applyConversationSnapshot(written?.data, update));
+    return saved;
   }
 
   async function refreshProjectTask(author: AgentSession): Promise<ProjectSnapshot | undefined> {
@@ -500,6 +526,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     // The session holds this record's authoring content from now on: one
     // another tab changed since boot leaves the game stale for authoring.
     hydrateAuthoring(game, cached?.authoringState, authored?.workspace ?? null);
+    if (!game.installed) advanceConversation(game, authored ?? undefined);
     return stack.AgentSession.fromAuthoredData(
       config,
       logAgent,
@@ -1035,7 +1062,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       : game.words;
     const authoringState = author.getAuthoringState();
     const writtenRev = planRevisionOf(author);
-    const base: SavedBase = { authoring: true, message: STALE_TURN_MESSAGE };
+    const base: SavedBase = { authoring: true, conversation: true, message: STALE_TURN_MESSAGE };
     // A write landing since boot (a commit whose install never arrived,
     // another tab) is newer than these files: refuse rather than overwrite
     // it, and let the write below stay conditional on this read.
@@ -1113,30 +1140,47 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         projectProgressTarget(remixProjectId, revision, historyLifetime) ?? undefined;
       setBootedGame(owner);
       onRemixCreated?.(remixProjectId);
+      advanceConversation(owner, owner.authoredGame);
     } else {
+      const transcript = author.getTranscript();
+      const sessionId = author.getSessionId();
+      const backgroundChats = author.getBackgroundChats();
       const writeConversation = (generation: number) =>
         updateGameConversation(
           game.projectId!,
-          author.getTranscript(),
-          author.getSessionId(),
+          transcript,
+          sessionId,
           authoringState,
           context.provider,
           context.model,
           files,
           generation,
-          author.getBackgroundChats(),
+          backgroundChats,
         );
-      let stored = await writeConversation(saved!.generation);
+      let target = saved!;
+      let stored = await writeConversation(target.generation);
       if (!stored) {
         // A write that won the race since the gate either moved the base
         // (refusing as stale) or kept the same base at a newer generation.
         const latest = await requireSaved(game, base);
-        if (latest.generation !== saved!.generation) {
-          stored = await writeConversation(latest.generation);
+        if (latest.generation !== target.generation) {
+          target = latest;
+          stored = await writeConversation(target.generation);
           if (!stored) await requireSaved(game, base);
         }
         if (!stored) throw unavailable;
       }
+      advanceConversation(
+        owner,
+        applyConversationSnapshot(target.data, {
+          provider: context.provider,
+          model: context.model,
+          transcript,
+          sessionId,
+          chat: authoringState["chat"],
+          backgroundChats,
+        }),
+      );
     }
     advanceAuthoring(owner, authoringState);
     remixNeedsSave = false;
@@ -1656,22 +1700,42 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
           // Conditional on the generation that still holds the turn's base,
           // so a write landing after the gate refuses this one too; storage
           // failing leaves the room playable but unsaved.
-          const base: SavedBase = { authoring: true, message: STALE_TURN_MESSAGE };
-          const stored = await writeOverSaved(game, base, ({ generation }) =>
-            updateGameConversation(
+          const base: SavedBase = {
+            authoring: true,
+            conversation: true,
+            message: STALE_TURN_MESSAGE,
+          };
+          const transcript = author!.getTranscript();
+          const sessionId = author!.getSessionId();
+          const backgroundChats = author!.getBackgroundChats();
+          let written: SavedProject | undefined;
+          const stored = await writeOverSaved(game, base, (snapshot) => {
+            written = snapshot;
+            return updateGameConversation(
               game.projectId!,
-              author!.getTranscript(),
-              author!.getSessionId(),
+              transcript,
+              sessionId,
               authoringState,
               provider,
               model,
               saved.files,
-              generation,
-              author!.getBackgroundChats(),
-            ),
-          );
+              snapshot.generation,
+              backgroundChats,
+            );
+          });
           if (stored) {
             advanceAuthoring(game, authoringState);
+            advanceConversation(
+              game,
+              applyConversationSnapshot(written?.data, {
+                provider,
+                model,
+                transcript,
+                sessionId,
+                chat: authoringState["chat"],
+                backgroundChats,
+              }),
+            );
             reportPlanSaved(writtenRev);
             confirmRoom(runningGame(game, author), saved, Number(req.context["room"]));
           } else logAgent("error", "Browser storage could not save the room conversation.");
@@ -1931,8 +1995,10 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       }
     } else if (getBootedGame() === game && !game.installed && game.projectId) {
       // No session: the adopted files alone follow, over the same revision.
-      const saved = await writeOverSaved(game, sessionBase(false), ({ generation }) =>
-        updateAuthoredGameFiles(game.projectId!, files, generation),
+      const saved = await writeOverSaved(
+        game,
+        { authoring: false, message: STALE_SAVE_MESSAGE },
+        ({ generation }) => updateAuthoredGameFiles(game.projectId!, files, generation),
       );
       if (!saved) logAgent("error", "Browser storage could not save the adopted game.");
     }

@@ -676,7 +676,13 @@ export type WorkerControl =
   /** Session replacement discarded the active Playtest tape. */
   | { type: "recordingReset" }
   | { type: "exportFiles"; id: number; files: Record<string, Uint8Array> | null }
-  | { type: "savExported"; id: number; bytes: Uint8Array | null; error?: string }
+  | {
+      type: "savExported";
+      id: number;
+      bytes: Uint8Array | null;
+      filename?: string;
+      error?: string;
+    }
   | { type: "savImported"; id: number; ok: boolean; room?: number; error?: string }
   | {
       type: "restored";

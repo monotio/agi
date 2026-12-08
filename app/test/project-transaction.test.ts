@@ -490,3 +490,67 @@ test("writeOverSaved retries once when a same-base write bumps storage generatio
       error instanceof ResourceCommitError && error.code === "stale" && error.behindStorage,
   );
 });
+
+test("concurrent conversation saves on the same revision never overwrite another tab's saved turn", async (t) => {
+  const { projectId, files } = await storeProject(t, "concurrent-conversation-turn");
+  const a = await openTab(projectId, files);
+  const b = await openTab(projectId, files);
+  const c = await openTab(projectId, files);
+
+  a.ui.powerUp.mode = "ask";
+  b.ui.powerUp.mode = "ask";
+  c.ui.powerUp.mode = "ask";
+
+  b.controller.getSession()!.getTranscript = () => [
+    { role: "user", content: "Question from tab B" },
+    { role: "assistant", content: "Answer for tab B" },
+  ];
+  a.controller.getSession()!.getTranscript = () => [
+    { role: "user", content: "Question from tab A" },
+    { role: "assistant", content: "Answer for tab A" },
+  ];
+  c.controller.getSession()!.getTranscript = () => [
+    { role: "user", content: "Question from tab C" },
+    { role: "assistant", content: "Answer for tab C" },
+  ];
+
+  // Tab B and Tab A both hydrated at generation 1 with the same provider and model,
+  // and finish their Ask turns together so Tab A's first write hits generation 1 vs 2
+  // conflict and enters writeOverSaved's retry path.
+  await Promise.all([
+    b.controller.submitPowerUp("Question from tab B"),
+    a.controller.submitPowerUp("Question from tab A"),
+  ]);
+
+  assert.equal(b.ui.powerUp.error, "", "the first tab to commit saves cleanly");
+  assert.equal(a.ui.powerUp.error, STALE_SAVE_MESSAGE, "the racing tab refuses to overwrite B");
+  assert.equal(a.ui.powerUp.offerReload, true);
+  assert.match(a.ui.powerUp.chatSaveError ?? "", /Retry save/);
+
+  const afterRace = (await loadAuthoredGame(projectId))!;
+  const chatAfterRace = (afterRace.authoringState?.["chat"] ?? []) as {
+    role: string;
+    text: string;
+  }[];
+  assert.ok(
+    chatAfterRace.some((msg) => msg.text === "Question from tab B"),
+    "Tab B's saved chat turn must survive Tab A's retried save",
+  );
+  assert.ok(
+    !chatAfterRace.some((msg) => msg.text === "Question from tab A"),
+    "Tab A's conflicting turn must not replace Tab B's chat",
+  );
+  assert.ok(
+    JSON.stringify(afterRace.transcript ?? []).includes("Question from tab B"),
+    "Tab B's saved transcript must survive Tab A's retried save",
+  );
+
+  // A third tab that also hydrated at generation 1 and saves afterwards must not
+  // overwrite Tab B's generation-2 conversation either.
+  await c.controller.submitPowerUp("Question from tab C");
+  assert.equal(c.ui.powerUp.error, STALE_SAVE_MESSAGE);
+  assert.equal(c.ui.powerUp.offerReload, true);
+  const afterThird = (await loadAuthoredGame(projectId))!;
+  assert.deepEqual(afterThird.transcript, afterRace.transcript);
+  assert.deepEqual(afterThird.authoringState?.["chat"], afterRace.authoringState?.["chat"]);
+});

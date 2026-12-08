@@ -96,8 +96,8 @@ export function createImageGenerationMount(input: {
           );
         const requestAccount = account;
         const settle = trackImageSpend(requestAccount);
-        return (offer) => {
-          const spend = imageReportedSpend(summary.model, offer?.usage);
+        return (offer, usage = offer?.usage) => {
+          const spend = imageReportedSpend(summary.model, usage);
           const budget = settle(spend.incomplete ? null : spend.amount, spend.amount);
           return {
             ...spend,

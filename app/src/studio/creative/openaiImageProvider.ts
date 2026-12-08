@@ -99,6 +99,8 @@ export class OpenAiImageError extends Error {
   readonly status?: number;
   /** `x-request-id` when the provider answered; useful for support. */
   readonly requestId?: string;
+  /** Provider-reported token usage when a billed response was rejected locally. */
+  readonly usage?: OpenAiImageUsage;
   /** A fetch-class failure a browser CORS block can also produce. */
   readonly possiblyCors: boolean;
   constructor(
@@ -109,6 +111,7 @@ export class OpenAiImageError extends Error {
       code?: string;
       status?: number;
       requestId?: string;
+      usage?: OpenAiImageUsage;
       possiblyCors?: boolean;
       cause?: unknown;
     },
@@ -121,6 +124,7 @@ export class OpenAiImageError extends Error {
     if (options?.code !== undefined) this.code = options.code;
     if (options?.status !== undefined) this.status = options.status;
     if (options?.requestId !== undefined) this.requestId = options.requestId;
+    if (options?.usage !== undefined) this.usage = options.usage;
     if (options?.cause !== undefined) this.cause = options.cause;
   }
 }
@@ -910,48 +914,54 @@ function parseOffer(
     throw invalidOutput("The provider's response is not JSON.", "json");
   }
   if (!isRecord(parsed)) throw invalidOutput("The provider's response is not an object.", "json");
+  const requestId = boundedMessage(headers.get("x-request-id"), 120, secret);
+  const created = typeof parsed["created"] === "number" ? parsed["created"] : undefined;
+  const usage = readUsage(parsed["usage"]);
+  const failOutput = (message: string, code: string): OpenAiImageError =>
+    new MintedImageError("invalid-output", message, {
+      code,
+      ...(requestId ? { requestId } : {}),
+      ...(usage ? { usage } : {}),
+    });
   const data = parsed["data"];
   if (!Array.isArray(data) || data.length !== 1)
-    throw invalidOutput(
+    throw failOutput(
       `The provider returned ${Array.isArray(data) ? data.length : 0} images; exactly one was requested.`,
       "count",
     );
   const item = data[0];
   if (!isRecord(item) || typeof item["b64_json"] !== "string")
-    throw invalidOutput(
+    throw failOutput(
       isRecord(item) && typeof item["url"] === "string"
         ? "The provider returned a URL; byte output was requested."
         : "The provider returned no image bytes.",
       "missing-image",
     );
   if (parsed["output_format"] !== undefined && parsed["output_format"] !== "png")
-    throw invalidOutput(
+    throw failOutput(
       `The provider answered in '${String(parsed["output_format"])}' format; PNG was requested.`,
       "format",
     );
-  const bytes = decodeBase64Strict(item["b64_json"], OPENAI_IMAGE_LIMITS.maxEncodedBytes);
+  let bytes: Uint8Array;
+  try {
+    bytes = decodeBase64Strict(item["b64_json"], OPENAI_IMAGE_LIMITS.maxEncodedBytes);
+  } catch (error) {
+    if (error instanceof MintedImageError) throw failOutput(error.message, error.code ?? "base64");
+    throw error;
+  }
   const verdict = inspectCreativeImageHeader(bytes);
   if (!verdict.ok)
-    throw invalidOutput(
-      `The provider's image is not a valid PNG: ${verdict.message}`,
-      verdict.reason,
-    );
+    throw failOutput(`The provider's image is not a valid PNG: ${verdict.message}`, verdict.reason);
   const header = verdict.header;
   if (header.format !== "png")
-    throw invalidOutput(
-      `The provider returned ${header.format} bytes; PNG was requested.`,
-      "format",
-    );
-  if (header.animated) throw invalidOutput("The provider returned an animated image.", "animated");
+    throw failOutput(`The provider returned ${header.format} bytes; PNG was requested.`, "format");
+  if (header.animated) throw failOutput("The provider returned an animated image.", "animated");
   const size = parseSize(captured.size);
   if (header.width !== size.width || header.height !== size.height)
-    throw invalidOutput(
+    throw failOutput(
       `The provider returned ${header.width}x${header.height}; ${size.width}x${size.height} was requested.`,
       "dimensions",
     );
-  const requestId = boundedMessage(headers.get("x-request-id"), 120, secret);
-  const created = typeof parsed["created"] === "number" ? parsed["created"] : undefined;
-  const usage = readUsage(parsed["usage"]);
   return {
     summary: captured.summary,
     encoded: { hash: sha256Hex(bytes), byteLength: bytes.length, mime: OUTPUT_MIME },
