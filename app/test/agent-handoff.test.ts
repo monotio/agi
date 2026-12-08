@@ -403,3 +403,54 @@ for (const provider of ["openai", "anthropic", "gemini", "stub"] as const) {
     assert.ok(handoff.includes('"length":3'));
   });
 }
+
+test("gemini handoff matches batched ID-less calls to the same tool in order, including empty summaries", () => {
+  const transcript = [
+    {
+      role: "model",
+      parts: [
+        { functionCall: { name: "read_room", args: { room: 1 } } },
+        { functionCall: { name: "read_room", args: { room: 2 } } },
+        { functionCall: { name: "read_room", args: { room: 3 } } },
+      ],
+    },
+    {
+      role: "user",
+      parts: [
+        {
+          functionResponse: {
+            name: "read_room",
+            response: { success: false, error: "Room 1 is missing" },
+          },
+        },
+        // No semantic summary: must still consume room 2 so room 3 is not misattributed.
+        {
+          functionResponse: {
+            name: "read_room",
+            response: {},
+          },
+        },
+        {
+          functionResponse: {
+            name: "read_room",
+            response: { success: true, message: "Room 3 loaded" },
+          },
+        },
+      ],
+    },
+  ];
+  const handoff = agentHandoffContext(chat(transcript));
+  const records = JSON.parse(handoff.split("\n")[3]!);
+  assert.deepEqual(records, [
+    {
+      tool: "read_room",
+      resources: [1],
+      outcomes: [{ success: false, error: "Room 1 is missing" }],
+    },
+    {
+      tool: "read_room",
+      resources: [3],
+      outcomes: [{ success: true, message: "Room 3 loaded" }],
+    },
+  ]);
+});
