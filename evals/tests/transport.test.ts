@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertNoImageData } from "../../test/modelText.ts";
+import { DEADLINES } from "../../test/deadlines.ts";
 import { providerSse } from "../../test/provider-stream.ts";
 
 const NETWORK_GUARD = fileURLToPath(new URL("../../test/no-network.ts", import.meta.url));
@@ -43,7 +44,7 @@ const finish = [
 for (const provider of ["openai", "anthropic"] as const) {
   test(
     `Genesis CLI sends PNG image blocks to ${provider} on the correction turn`,
-    { timeout: 20000 },
+    { timeout: DEADLINES.childProcessTest },
     async () => {
       const requests: unknown[] = [];
       const server = createServer(async (req, res) => {
@@ -137,7 +138,7 @@ for (const provider of ["openai", "anthropic"] as const) {
         child.stderr.on("data", (chunk) => {
           output += chunk;
         });
-        const timer = setTimeout(() => child.kill(), 15000);
+        const timer = setTimeout(() => child.kill(), DEADLINES.childProcess);
         const code = await new Promise((resolve) => child.on("close", resolve));
         clearTimeout(timer);
         assert.equal(code, 0, output);
@@ -210,7 +211,7 @@ for (const provider of ["openai", "anthropic"] as const) {
   for (const defect of ["incomplete", "invalid arguments"]) {
     test(
       `Genesis CLI preserves usage and rejects ${provider} ${defect} before executing any tools`,
-      { timeout: 20000 },
+      { timeout: DEADLINES.childProcessTest },
       async () => {
         const server = createServer(async (req, res) => {
           for await (const chunk of req) {
@@ -297,7 +298,7 @@ for (const provider of ["openai", "anthropic"] as const) {
           child.stderr.on("data", (chunk) => {
             output += chunk;
           });
-          const timer = setTimeout(() => child.kill(), 15000);
+          const timer = setTimeout(() => child.kill(), DEADLINES.childProcess);
           const code = await new Promise((resolve) => child.on("close", resolve));
           clearTimeout(timer);
           assert.equal(code, 1, output);

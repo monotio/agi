@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateGenesisToolCalls } from "../lib/asserts.ts";
+import { DEADLINES } from "../../test/deadlines.ts";
 import { providerSse } from "../../test/provider-stream.ts";
 
 const NETWORK_GUARD = fileURLToPath(new URL("../../test/no-network.ts", import.meta.url));
@@ -24,7 +25,7 @@ test("Genesis tool-call assertions inspect the complete Boilerplate promised by 
 
 test(
   "Genesis CLI offers its promised Boilerplate to the first real tool request",
-  { timeout: 20000 },
+  { timeout: DEADLINES.childProcessTest },
   async () => {
     const requests: unknown[] = [];
     const server = createServer(async (req, res) => {
@@ -84,7 +85,7 @@ test(
       child.stderr.on("data", (data) => {
         output += data;
       });
-      const timer = setTimeout(() => child.kill(), 15000);
+      const timer = setTimeout(() => child.kill(), DEADLINES.childProcess);
       const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
       clearTimeout(timer);
       assert.equal(code, 1, output);
