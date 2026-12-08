@@ -120,6 +120,7 @@ export interface KeyTarget {
   onPromptKey(ev: KeyboardEvent): void;
   onModalKey(ev: KeyboardEvent): void;
   triggerKey(code: number): void;
+  flushPendingMovement(): void;
   movementKeyDown(ev: KeyboardEvent): boolean;
   movementKeyUp(ev: KeyboardEvent): void;
   mirrorPrintableChar(char: string): void;
@@ -247,6 +248,7 @@ export function useGameKeys(deps: {
     }
     if (ev.key === "ScrollLock") {
       ev.preventDefault();
+      area()?.flushPendingMovement();
       sendKey(0x4600);
       return;
     }

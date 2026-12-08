@@ -35,7 +35,8 @@ import { amigaPointerCursor } from "./amigaPointer.ts";
 import type { ModalKind } from "../engine/useEngine.ts";
 import { modalWaitsOnClock } from "../engine/useEngineTypes.ts";
 import { movementDirection } from "./gameControls.ts";
-import { createMovementDriver } from "./movementChordMachine.ts";
+import { CHORD_WINDOW_MS, createMovementDriver } from "./movementChordMachine.ts";
+import { useArrowDiagonals } from "../settings/arrowDiagonals.ts";
 import {
   TITLE_BAR_BOTTOM,
   createScreenPointerState,
@@ -830,6 +831,7 @@ function claimGameFocus(): void {
 function triggerKey(code: number): void {
   resumeAudio();
   bridge.closeNavMenus();
+  movementDriver.flushPending();
   sendKey(code);
   if (!props.touchControls) inputEl.value?.focus({ preventScroll: true });
 }
@@ -1056,11 +1058,13 @@ const engineCycle = computed(() =>
   Math.max(engine.currentCycle.value, presentation.lastFrame.value?.cycle ?? 0),
 );
 
+const arrowDiagonals = useArrowDiagonals();
+
 const movementDriver = createMovementDriver({
   isRunActive: () => movementRunActive.value,
   isRunning: () => state.phase === "running",
   isHoldToMove: () => state.holdToMove,
-  chordWindowMs: () => 0,
+  chordWindowMs: () => (arrowDiagonals.enabled.value && state.modal === null ? CHORD_WINDOW_MS : 0),
   getCycle: () => engineCycle.value,
   sendDirection: (dir) => sendDirection(dir, 0),
 });
@@ -1093,7 +1097,10 @@ function movementKeyDown(ev: KeyboardEvent): boolean {
     }
     return false;
   }
-  if (!movementDriver.keyDown(ev)) return false;
+  if (!movementDriver.keyDown(ev)) {
+    movementDriver.flushPending();
+    return false;
+  }
   ev.preventDefault();
   return true;
 }
@@ -1106,6 +1113,10 @@ function movementKeyUp(ev: KeyboardEvent): void {
 
 function releaseMovement(): void {
   movementDriver.loseOwnership();
+}
+
+function flushPendingMovement(): void {
+  movementDriver.flushPending();
 }
 
 /**
@@ -1196,6 +1207,7 @@ defineExpose({
   inputEl,
   focusInput,
   triggerKey,
+  flushPendingMovement,
   onPromptKey,
   onModalKey,
   movementKeyDown,

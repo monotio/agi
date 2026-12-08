@@ -1,0 +1,1215 @@
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { test } from "node:test";
+import { scheduler } from "node:timers/promises";
+import { effectScope } from "vue";
+import { waitUntil } from "./async.ts";
+import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
+import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
+import { createContainer } from "../../src/container/container.ts";
+import { requireProjectId } from "../../src/gameIdentity.ts";
+import type { LlmConfig } from "../src/agent/llmClient.ts";
+import {
+  loadAuthoredGameWithHistoryLifetime,
+  saveAuthoredGame,
+} from "../src/project/gameStorage.ts";
+import { projectSaveJournalKey, withUnownedJournal } from "../src/project/projectSaveJournal.ts";
+import type { BootedGame, CachedGameData } from "../src/project/gameTypes.ts";
+import type {
+  PreviewLaneIdentity,
+  WorkerInbound,
+  WorkerOutbound,
+} from "../src/worker/workerProtocol.ts";
+import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { installWebLocksFixture } from "./webLocksFixture.ts";
+
+interface AuthoringDepsCapture {
+  ensureProjectSession: () => Promise<{ runToken: string; closed: boolean } | null>;
+  getBootedGame: () => BootedGame | null;
+  setBootedGame: (game: BootedGame) => void;
+  getProjectSession: () => { runToken: string; closed: boolean } | null;
+}
+
+interface HistoryViewDepsCapture {
+  adoptSession: (
+    game: BootedGame,
+    boot: { files: Record<string, string>; profile: string; project?: { documents: unknown } },
+    snapshot: unknown,
+  ) => Promise<void>;
+}
+
+interface TestFaultHooks {
+  authoringMode: "stub" | "fail-once" | "real";
+  authoringFactoryCalls: number;
+  authoringUpdateCalls: number;
+  authoringDeps: AuthoringDepsCapture | null;
+  prepareConversationTransferImpl: (() => Promise<undefined>) | null;
+  historyViewDeps: HistoryViewDepsCapture | null;
+  audioGate: PromiseWithResolvers<void> | null;
+  audioImportStarted: boolean;
+  audioConstructed: number;
+  roomMapThrow: Error | null;
+  projectSessionGate: PromiseWithResolvers<void> | null;
+  projectSessionImports: number;
+  caseSeq: number;
+}
+
+const hooks: TestFaultHooks = {
+  authoringMode: "stub",
+  authoringFactoryCalls: 0,
+  authoringUpdateCalls: 0,
+  authoringDeps: null,
+  prepareConversationTransferImpl: null,
+  historyViewDeps: null,
+  audioGate: null,
+  audioImportStarted: false,
+  audioConstructed: 0,
+  roomMapThrow: null,
+  projectSessionGate: null,
+  projectSessionImports: 0,
+  caseSeq: 0,
+};
+
+(globalThis as Record<string, unknown>)["__AGI_ENGINE_TEST_HOOKS__"] = hooks;
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const resolved = nextResolve(specifier, context);
+    if (
+      resolved.url.endsWith("/app/src/authoring/useAuthoringController.ts") &&
+      context.parentURL?.endsWith("/app/src/engine/useEngine.ts")
+    ) {
+      return {
+        ...resolved,
+        url: `${resolved.url}?testCase=${++hooks.caseSeq}&kind=authoring`,
+      };
+    }
+    if (
+      resolved.url.endsWith("/app/src/audio/AgiAudio.ts") &&
+      context.parentURL?.endsWith("/app/src/engine/useEngine.ts")
+    ) {
+      return {
+        ...resolved,
+        url: `${resolved.url}?testCase=${++hooks.caseSeq}&kind=audio`,
+      };
+    }
+    if (
+      resolved.url.endsWith("/app/src/history/useHistoryView.ts") &&
+      context.parentURL?.endsWith("/app/src/engine/useEngine.ts")
+    ) {
+      return {
+        ...resolved,
+        url: `${resolved.url}?testCase=${++hooks.caseSeq}&kind=historyView`,
+      };
+    }
+    if (
+      resolved.url.endsWith("/app/src/world/useRoomMap.ts") &&
+      context.parentURL?.endsWith("/app/src/engine/useEngine.ts")
+    ) {
+      return {
+        ...resolved,
+        url: `${resolved.url}?testCase=${++hooks.caseSeq}&kind=roomMap`,
+      };
+    }
+    if (
+      resolved.url.endsWith("/app/src/project/projectSession.ts") &&
+      context.parentURL?.endsWith("/app/src/engine/useEngine.ts")
+    ) {
+      return {
+        ...resolved,
+        url: `${resolved.url}?testCase=${++hooks.caseSeq}&kind=projectSession`,
+      };
+    }
+    if (
+      resolved.url.endsWith("/app/src/agent/agentLog.ts") &&
+      context.parentURL?.endsWith("/app/src/engine/useEngine.ts")
+    ) {
+      return {
+        ...resolved,
+        url: `${resolved.url}?testCase=${++hooks.caseSeq}&kind=agentLog`,
+      };
+    }
+    return resolved;
+  },
+  load(url, context, nextLoad) {
+    const parsed = new URL(url);
+    const kind = parsed.searchParams.get("kind");
+    if (kind === "authoring") {
+      const baseUrl = url.slice(0, url.indexOf("?"));
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `
+          const hooks = globalThis.__AGI_ENGINE_TEST_HOOKS__;
+          hooks.authoringFactoryCalls++;
+          if (hooks.authoringMode === "fail-once") {
+            hooks.authoringMode = "stub";
+            throw new Error("Transient authoring chunk fetch failure");
+          }
+          const real = hooks.authoringMode === "real" ? await import(${JSON.stringify(baseUrl)}) : null;
+          export function useAuthoringController(deps) {
+            hooks.authoringDeps = deps;
+            if (real) return real.useAuthoringController(deps);
+            return {
+              async prepareConversationTransfer() {
+                if (hooks.prepareConversationTransferImpl) return await hooks.prepareConversationTransferImpl();
+                return undefined;
+              },
+              async updateAiConfig(_config, commit) {
+                hooks.authoringUpdateCalls++;
+                commit?.();
+              },
+              openPowerUp: async () => {},
+              closePowerUp: () => {},
+              submitPowerUp: async () => {},
+              getSession: () => null,
+              getConversationAgent: async () => null,
+              adoptSessionState: async () => {},
+              persistSessionState: async () => {},
+              buildRoomFromMap: async () => {},
+              handleRoomAuthoring: async () => "",
+              roomAnswered: () => {},
+              resetForBoot: () => {},
+              stopRoomGeneration: () => {},
+              retryRoomGeneration: () => {},
+              stopAgent: () => {},
+              continueAgent: () => {},
+              discardAgent: () => {},
+              getAgentRuntime: async () => null,
+              retryAskSave: async () => {},
+              listReferences: async () => [],
+              attachRoomReference: async () => {},
+              attachCharacterReference: async () => {},
+              attachStudioReference: async () => {},
+              detachReference: async () => {},
+              commitStagedView: async () => {},
+              commitPictureEdit: async () => {},
+              commitRoomEdit: async () => {},
+              commitViewEdit: async () => {},
+            };
+          }
+        `,
+      };
+    }
+    if (kind === "audio") {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `
+          const hooks = globalThis.__AGI_ENGINE_TEST_HOOKS__;
+          hooks.audioImportStarted = true;
+          if (hooks.audioGate) await hooks.audioGate.promise;
+          export class AgiAudio {
+            closed = false;
+            isLocked = false;
+            constructor() {
+              hooks.audioConstructed++;
+            }
+            setPaused() {}
+            setPauseOwner() {}
+            setMuted() {}
+            setMode() {}
+            setAmigaRegion() {}
+            stop() {}
+            unlockFromGesture() {}
+            useGameFiles() {}
+            close() {
+              this.closed = true;
+              return Promise.resolve();
+            }
+          }
+        `,
+      };
+    }
+    if (kind === "historyView") {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `
+          const hooks = globalThis.__AGI_ENGINE_TEST_HOOKS__;
+          export function useHistoryView(deps) {
+            hooks.historyViewDeps = deps;
+            return {
+              applyReport() {},
+              resetHistoryView() {},
+              observeBatch() {},
+              expectStartOver() {},
+              undoStartOver: async () => false,
+              transport: null,
+            };
+          }
+        `,
+      };
+    }
+    if (kind === "roomMap") {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `
+          const hooks = globalThis.__AGI_ENGINE_TEST_HOOKS__;
+          export function useRoomMap() {
+            if (hooks.roomMapThrow) throw hooks.roomMapThrow;
+            return {
+              select() {},
+              observeFrame() {},
+              projectImageAdmitted() {},
+              noteIntentFor: () => [],
+              resources: { value: { profile: { id: "2.936" } } },
+            };
+          }
+        `,
+      };
+    }
+    if (kind === "projectSession") {
+      const baseUrl = url.slice(0, url.indexOf("?"));
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `
+          const hooks = globalThis.__AGI_ENGINE_TEST_HOOKS__;
+          hooks.projectSessionImports++;
+          if (hooks.projectSessionGate) await hooks.projectSessionGate.promise;
+          export { openProjectSession } from ${JSON.stringify(baseUrl)};
+        `,
+      };
+    }
+    if (kind === "agentLog") {
+      const baseUrl = url.slice(0, url.indexOf("?"));
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `export { createAgentLogger } from ${JSON.stringify(baseUrl)};`,
+      };
+    }
+    return nextLoad(url, context);
+  },
+});
+
+class FakeStorage implements Storage {
+  private readonly store = new Map<string, string>();
+  get length(): number {
+    return this.store.size;
+  }
+  clear(): void {
+    this.store.clear();
+  }
+  getItem(key: string): string | null {
+    return this.store.get(key) ?? null;
+  }
+  key(index: number): string | null {
+    return [...this.store.keys()][index] ?? null;
+  }
+  removeItem(key: string): void {
+    this.store.delete(key);
+  }
+  setItem(key: string, value: string): void {
+    this.store.set(key, value);
+  }
+}
+
+class FakeWorker {
+  onmessage: ((ev: MessageEvent) => void) | null = null;
+  onerror: ((ev: ErrorEvent) => void) | null = null;
+  readonly posted: WorkerInbound[] = [];
+  terminated = false;
+
+  constructor(_url: string | URL, _options?: WorkerOptions) {
+    workers.push(this);
+  }
+
+  postMessage(msg: WorkerInbound): void {
+    this.posted.push(msg);
+    const handler = onWorkerMessage;
+    if (handler) queueMicrotask(() => handler(this, msg));
+  }
+
+  terminate(): void {
+    this.terminated = true;
+  }
+
+  emit(msg: WorkerOutbound): void {
+    this.onmessage?.({ data: msg } as MessageEvent);
+  }
+}
+
+const workers: FakeWorker[] = [];
+let onWorkerMessage: ((worker: FakeWorker, msg: WorkerInbound) => void) | null = null;
+
+function installBrowserGlobals(): FakeStorage {
+  const storage = new FakeStorage();
+  const listeners = new Map<string, Set<EventListener>>();
+  const win = {
+    location: { search: "", href: "http://localhost/" },
+    localStorage: storage,
+    addEventListener(type: string, listener: EventListener) {
+      let set = listeners.get(type);
+      if (!set) {
+        set = new Set();
+        listeners.set(type, set);
+      }
+      set.add(listener);
+    },
+    removeEventListener(type: string, listener: EventListener) {
+      listeners.get(type)?.delete(listener);
+    },
+  };
+  Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true });
+  Object.defineProperty(globalThis, "window", { value: win, configurable: true });
+  Object.defineProperty(globalThis, "location", { value: win.location, configurable: true });
+  Object.defineProperty(globalThis, "addEventListener", {
+    value: win.addEventListener.bind(win),
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "removeEventListener", {
+    value: win.removeEventListener.bind(win),
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "document", {
+    value: {
+      visibilityState: "visible",
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "Worker", { value: FakeWorker, configurable: true });
+  return storage;
+}
+
+installWebLocksFixture();
+installIndexedDbFixture();
+installBrowserGlobals();
+
+const { useEngine } = await import("../src/engine/useEngine.ts");
+
+function makeAuthoredData(projectId: string): CachedGameData {
+  const world = {
+    rooms: { "1": { title: "Home", description: "", exits: {} } },
+    facts: {},
+    quests: {},
+  };
+  const documents = { "logic:0": "return;", "logic:1": "return;", world: JSON.stringify(world) };
+  const compiled = compileProjectDocuments({
+    files: Object.fromEntries(createContainer().files),
+    documents,
+    profileId: "2.936",
+  });
+  return {
+    projectId: requireProjectId(projectId),
+    title: "Test Adventure",
+    authoredAt: "",
+    files: Object.fromEntries(compiled.files()),
+    words: [],
+    workspace: writeProjectWorkspace(documents),
+    authoringConventions: { version: 1 },
+  };
+}
+
+function makeIdentity(epoch = 1): PreviewLaneIdentity {
+  return {
+    epoch,
+    updateSerial: 0,
+    buildId: "build-1",
+    revision: "rev-1",
+    documentId: "doc-1",
+  };
+}
+
+function resetHooks(): void {
+  hooks.authoringMode = "stub";
+  hooks.authoringFactoryCalls = 0;
+  hooks.authoringUpdateCalls = 0;
+  hooks.authoringDeps = null;
+  hooks.prepareConversationTransferImpl = null;
+  hooks.historyViewDeps = null;
+  hooks.audioGate = null;
+  hooks.audioImportStarted = false;
+  hooks.audioConstructed = 0;
+  hooks.roomMapThrow = null;
+  hooks.projectSessionGate = null;
+  hooks.projectSessionImports = 0;
+  workers.length = 0;
+  onWorkerMessage = null;
+}
+
+async function bootCached(
+  engine: ReturnType<typeof useEngine>,
+  data: CachedGameData,
+): Promise<void> {
+  await engine.bootAuthoredGame("", dummyConfig, {
+    projectId: data.projectId,
+    title: data.title,
+    useCached: true,
+  });
+}
+
+const dummyConfig: LlmConfig = { provider: "stub", apiKey: "", model: "offline-stub" };
+
+test("Blocker 1: a retired conversation opening cannot replace the session installed by history adoption", async () => {
+  resetHooks();
+  const data = makeAuthoredData("blocker-1-race");
+  await saveAuthoredGame(data.projectId, data);
+  const scope2 = effectScope();
+  try {
+    const engine = scope2.run(() => useEngine(() => {}))!;
+    await engine.setProjectMode("create");
+    const held: { id: number; worker: FakeWorker }[] = [];
+    let calls = 0;
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot") {
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+        });
+        return;
+      }
+      if (msg.type === "projectCreate") {
+        calls++;
+        if (calls === 1) {
+          held.push({ id: msg.id, worker });
+        } else {
+          worker.emit({
+            type: "projectCreated",
+            id: msg.id,
+            grant: { runToken: "adopted", identity: makeIdentity(2) },
+          });
+        }
+        return;
+      }
+      if (msg.type === "previewUpdateStatus") {
+        worker.emit({
+          type: "previewUpdateStatus",
+          id: msg.id,
+          runToken: "adopted",
+          current: makeIdentity(2),
+          transaction: null,
+        });
+        return;
+      }
+      if (msg.type === "previewUpdate") {
+        worker.emit({
+          type: "previewUpdateResult",
+          id: msg.id,
+          runToken: "adopted",
+          status: "committed",
+          expected: msg.expected,
+          current: {
+            epoch: msg.expected.epoch,
+            updateSerial: msg.expected.updateSerial + 1,
+            buildId: msg.candidate.buildId,
+            revision: msg.candidate.revision,
+            ...(msg.candidate.documentId !== undefined
+              ? { documentId: msg.candidate.documentId }
+              : {}),
+          },
+          patchGeneration: 1,
+        });
+      }
+    };
+
+    await bootCached(engine, data);
+    await engine.getConversationAgent();
+    assert.ok(hooks.authoringDeps);
+    assert.ok(hooks.historyViewDeps);
+
+    const retiredOpening = hooks.authoringDeps.ensureProjectSession();
+    await waitUntil(() => held.length === 1, "first projectCreate query in flight");
+
+    const booted = engine.getBootedGame()!;
+    const bootFiles = Object.fromEntries(
+      Object.entries(data.files).map(([name, bytes]) => [
+        name,
+        Buffer.from(bytes).toString("base64"),
+      ]),
+    );
+    await hooks.historyViewDeps.adoptSession(
+      booted,
+      { files: bootFiles, profile: "2.936", project: { documents: data.workspace! } },
+      null,
+    );
+    assert.equal(engine.getProjectSession()?.runToken, "adopted");
+
+    // Now release the stale projectCreate #1 reply carrying "retired".
+    held[0]!.worker.emit({
+      type: "projectCreated",
+      id: held[0]!.id,
+      grant: { runToken: "retired", identity: makeIdentity(1) },
+    });
+    const retiredResult = await retiredOpening;
+    assert.equal(retiredResult, null, "retired opening must return null after resetSession");
+    assert.equal(
+      engine.getProjectSession()?.runToken,
+      "adopted",
+      "retired conversation opening must not overwrite the history-adopted session",
+    );
+  } finally {
+    scope2.stop();
+  }
+});
+
+test("Blocker 2: an aborted replacement never reports closed previous session A as open to a joiner", async () => {
+  resetHooks();
+  const data = makeAuthoredData("blocker-2-aborted-replacement");
+  await saveAuthoredGame(data.projectId, data);
+
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot") {
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+          projectAdmission: { runToken: "run-A", identity: makeIdentity(1) },
+        });
+        return;
+      }
+      if (msg.type === "projectCreate") {
+        worker.emit({
+          type: "projectCreated",
+          id: msg.id,
+          grant: { runToken: "run-B", identity: makeIdentity(2) },
+        });
+      }
+    };
+
+    await bootCached(engine, data);
+    await waitUntil(() => engine.getProjectSession() !== null, "session opened");
+    const sessionA = engine.getProjectSession();
+    assert.ok(sessionA, "session A should be open");
+    assert.equal(sessionA.runToken, "run-A");
+
+    // Hold projectSession import while two callers open replacement run-B.
+    hooks.projectSessionGate = Promise.withResolvers<void>();
+    const importsBefore = hooks.projectSessionImports;
+    const worker = workers.at(-1)!;
+    // Caller 1 starts opening run-B via projectBooted admission.
+    worker.emit({
+      type: "booted",
+      profile: "2.936",
+      kind: "default",
+      projectAdmission: { runToken: "run-B", identity: makeIdentity(2) },
+    });
+    await waitUntil(() => hooks.projectSessionImports > importsBefore, "run-B opening started");
+
+    // Caller 2 joins the in-flight run-B open via setProjectMode("create").
+    const joiner = engine.setProjectMode("create");
+    await scheduler.yield();
+
+    // Mark the game behind storage while run-B is still opening, then release the gate.
+    engine.getBootedGame()!.behindStorage = true;
+    hooks.projectSessionGate.resolve();
+    const joinerResult = await joiner;
+    assert.equal(joinerResult, false, "joiner must not succeed on an aborted replacement");
+    const current = engine.getProjectSession();
+    assert.ok(
+      current === null || !current.closed,
+      "active session after aborted replacement must not be a closed session",
+    );
+
+    // Eject and verify previous session A's journal lock was released (not leaked on abort).
+    await engine.ejectGame({ abandonUnsaved: true, abandonHistory: true });
+    let recoveredJournal = false;
+    await withUnownedJournal(projectSaveJournalKey(data.projectId, "run-A"), () => {
+      recoveredJournal = true;
+    });
+    assert.equal(
+      recoveredJournal,
+      true,
+      "withUnownedJournal must acquire A's journal lock after aborting replacement B",
+    );
+  } finally {
+    scope.stop();
+  }
+});
+
+test("Medium 2b: ensureProjectSession never returns closed session A while replacement B is held", async () => {
+  resetHooks();
+  const data = makeAuthoredData("medium-2b-ensure-closed-a");
+  await saveAuthoredGame(data.projectId, data);
+
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot") {
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+          projectAdmission: { runToken: "run-A", identity: makeIdentity(1) },
+        });
+        return;
+      }
+      if (msg.type === "exportFiles") {
+        worker.emit({ type: "exportFiles", id: msg.id, files: data.files });
+      }
+    };
+
+    await bootCached(engine, data);
+    await waitUntil(() => engine.getProjectSession() !== null, "session A opened");
+    await engine.getConversationAgent();
+    assert.ok(hooks.authoringDeps);
+    assert.equal(engine.getProjectSession()?.runToken, "run-A");
+
+    // Hold replacement B's import so session A's epoch is superseded (closed === true).
+    hooks.projectSessionGate = Promise.withResolvers<void>();
+    const importsBefore = hooks.projectSessionImports;
+    workers.at(-1)!.emit({
+      type: "booted",
+      profile: "2.936",
+      kind: "default",
+      projectAdmission: { runToken: "run-B", identity: makeIdentity(2) },
+    });
+    await waitUntil(() => hooks.projectSessionImports > importsBefore, "run-B opening started");
+
+    // Calling ensureProjectSession while B is held must NOT return closed run-A.
+    const ensuredPromise = hooks.authoringDeps.ensureProjectSession();
+    await scheduler.yield();
+    hooks.projectSessionGate.resolve();
+    const ensured = await ensuredPromise;
+    assert.ok(ensured !== null, "ensureProjectSession should settle on the live replacement B");
+    assert.equal(ensured.runToken, "run-B", "must return live run-B, not closed run-A");
+    assert.equal(ensured.closed, false, "returned session must not be closed");
+  } finally {
+    scope.stop();
+  }
+});
+
+test("Medium 2c: getConversationAgent waits for held replacement B instead of attaching to closed session A", async () => {
+  resetHooks();
+  hooks.authoringMode = "real";
+  const data = makeAuthoredData("medium-2c-real-agent-replacement");
+  await saveAuthoredGame(data.projectId, data);
+
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot") {
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+          projectAdmission: { runToken: "run-A", identity: makeIdentity(1) },
+        });
+        return;
+      }
+      if (msg.type === "exportFiles") {
+        worker.emit({ type: "exportFiles", id: msg.id, files: data.files });
+      }
+    };
+
+    await bootCached(engine, data);
+    await waitUntil(() => engine.getProjectSession() !== null, "session A opened");
+    const agentA = await engine.getConversationAgent();
+    assert.ok(agentA !== null, "initial Agent should attach to session A");
+
+    // Start replacement B on the same worker and hold B's session import.
+    hooks.projectSessionGate = Promise.withResolvers<void>();
+    const importsBefore = hooks.projectSessionImports;
+    workers.at(-1)!.emit({
+      type: "booted",
+      profile: "2.936",
+      kind: "default",
+      projectAdmission: { runToken: "run-B", identity: makeIdentity(2) },
+    });
+    await waitUntil(() => hooks.projectSessionImports > importsBefore, "run-B opening started");
+
+    // While B is opening, getProjectSession() must return null (never closed A).
+    assert.equal(
+      engine.getProjectSession(),
+      null,
+      "getProjectSession must return null while replacement B is opening",
+    );
+
+    // Calling getConversationAgent() while B is held must wait for B rather than returning A's closed agent.
+    let agentSettled = false;
+    const agentPromise = engine.getConversationAgent().then((agent) => {
+      agentSettled = true;
+      return agent;
+    });
+    await scheduler.yield();
+    await scheduler.yield();
+    assert.equal(
+      agentSettled,
+      false,
+      "getConversationAgent must wait for replacement B instead of returning A's closed agent",
+    );
+
+    hooks.projectSessionGate.resolve();
+    const agentB = await agentPromise;
+    assert.ok(agentB !== null, "Agent should attach to live replacement B");
+    assert.equal(engine.getProjectSession()?.runToken, "run-B");
+    assert.equal(engine.getProjectSession()?.closed, false);
+
+    // Calling ask() on agentB must not reject with "The project session was closed."
+    await assert.doesNotReject(agentB.ask("What room am I in?"), /The project session was closed/);
+  } finally {
+    scope.stop();
+  }
+});
+
+test("Medium 3: replacing an open real ProjectSession disposes previous session A exactly once", async () => {
+  resetHooks();
+  const data = makeAuthoredData("medium-3-single-dispose");
+  await saveAuthoredGame(data.projectId, data);
+
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot") {
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+          projectAdmission: { runToken: "run-A", identity: makeIdentity(1) },
+        });
+        return;
+      }
+      if (msg.type === "projectCreate") {
+        worker.emit({
+          type: "projectCreated",
+          id: msg.id,
+          grant: { runToken: "run-B", identity: makeIdentity(2) },
+        });
+      }
+    };
+
+    await bootCached(engine, data);
+    await waitUntil(() => engine.getProjectSession() !== null, "session opened");
+    const sessionA = engine.getProjectSession();
+    assert.ok(sessionA);
+    assert.equal(sessionA.runToken, "run-A");
+
+    let disposeCalls = 0;
+    const origDispose = sessionA.dispose.bind(sessionA);
+    sessionA.dispose = () => {
+      disposeCalls++;
+      origDispose();
+    };
+
+    const switched = await engine.setProjectMode("create");
+    assert.equal(switched, true);
+    assert.equal(engine.getProjectSession()?.runToken, "run-B");
+    assert.equal(disposeCalls, 1, "previous session A must be disposed exactly once, not twice");
+  } finally {
+    scope.stop();
+  }
+});
+
+test("Medium 4a: rejecting prepareConversationTransfer rolls back mode, sets entryProblem, and clears transfer status", async () => {
+  resetHooks();
+  const data = makeAuthoredData("medium-4a-catalog");
+  await saveAuthoredGame(data.projectId, data);
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot") {
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+        });
+      }
+    };
+    await bootCached(engine, data);
+    await engine.getConversationAgent();
+    // Shape the live booted game as an installed catalog game without authoredGame yet.
+    const booted = engine.getBootedGame()!;
+    hooks.authoringDeps!.setBootedGame({
+      ...booted,
+      installed: true,
+      authoredGame: undefined,
+      historyLifetime: "catalog-life",
+    });
+
+    hooks.prepareConversationTransferImpl = async () => {
+      throw new Error("Conversation transfer failed");
+    };
+
+    const ok = await engine.setProjectMode("create");
+    assert.equal(ok, false);
+    assert.ok(engine.state.entryProblem.length > 0, "entryProblem must explain the failure");
+    assert.doesNotMatch(
+      engine.state.status,
+      /Finishing the current conversation/,
+      "transfer status must be cleared on failure",
+    );
+    assert.equal(engine.state.conversationTransitioning, false);
+  } finally {
+    scope.stop();
+  }
+});
+
+test("Medium 4b: same-worker remix via authoring controller setBootedGame during transfer completes Create transition", async () => {
+  resetHooks();
+  const data = makeAuthoredData("medium-4b-catalog");
+  const remixData = makeAuthoredData("medium-4b-remix");
+  await saveAuthoredGame(data.projectId, data);
+  await saveAuthoredGame(remixData.projectId, remixData);
+
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot") {
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+        });
+        return;
+      }
+      if (msg.type === "projectCreate") {
+        worker.emit({
+          type: "projectCreated",
+          id: msg.id,
+          grant: { runToken: "remix-run", identity: makeIdentity(1) },
+        });
+      }
+    };
+
+    await bootCached(engine, data);
+    await engine.getConversationAgent();
+    const booted = engine.getBootedGame()!;
+    hooks.authoringDeps!.setBootedGame({
+      ...booted,
+      installed: true,
+      authoredGame: undefined,
+      historyLifetime: "catalog-life",
+    });
+
+    const savedRemix = (await loadAuthoredGameWithHistoryLifetime(remixData.projectId))!;
+    hooks.prepareConversationTransferImpl = async () => {
+      const current = hooks.authoringDeps!.getBootedGame()!;
+      hooks.authoringDeps!.setBootedGame({
+        ...current,
+        installed: false,
+        projectId: remixData.projectId,
+        authoredGame: savedRemix.data,
+        historyLifetime: savedRemix.lifetime,
+      });
+      return undefined;
+    };
+
+    const ok = await engine.setProjectMode("create");
+    assert.equal(ok, true, "same-worker remix during transfer should complete Create transition");
+    assert.equal(engine.getProjectSession()?.runToken, "remix-run");
+    assert.doesNotMatch(engine.state.status, /Finishing the current conversation/);
+  } finally {
+    scope.stop();
+  }
+});
+
+test("Medium 4d: failed transfer after same-worker remix still rolls back to Play, sets entryProblem, and clears transfer status", async () => {
+  resetHooks();
+  const data = makeAuthoredData("medium-4d-catalog");
+  const remixData = makeAuthoredData("medium-4d-remix");
+  await saveAuthoredGame(data.projectId, data);
+  await saveAuthoredGame(remixData.projectId, remixData);
+
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot") {
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+        });
+      }
+    };
+
+    await bootCached(engine, data);
+    await engine.getConversationAgent();
+    const booted = engine.getBootedGame()!;
+    hooks.authoringDeps!.setBootedGame({
+      ...booted,
+      installed: true,
+      authoredGame: undefined,
+      historyLifetime: "catalog-life",
+    });
+
+    const savedRemix = (await loadAuthoredGameWithHistoryLifetime(remixData.projectId))!;
+    hooks.prepareConversationTransferImpl = async () => {
+      const current = hooks.authoringDeps!.getBootedGame()!;
+      hooks.authoringDeps!.setBootedGame({
+        ...current,
+        installed: false,
+        projectId: remixData.projectId,
+        authoredGame: savedRemix.data,
+        historyLifetime: savedRemix.lifetime,
+      });
+      throw new Error("Transfer failed after same-worker remix");
+    };
+
+    const ok = await engine.setProjectMode("create");
+    assert.equal(ok, false);
+    assert.ok(engine.state.entryProblem.length > 0, "entryProblem must be set on failed transfer");
+    assert.doesNotMatch(
+      engine.state.status,
+      /Finishing the current conversation/,
+      "transfer status must be cleared on failure after remix",
+    );
+    // Verify mode rolled back to Play: opening PowerUp in Play pauses the engine (Create never pauses).
+    await engine.openPowerUp(dummyConfig);
+    assert.equal(engine.state.paused, true, "engine must have rolled back to Play mode");
+  } finally {
+    scope.stop();
+  }
+});
+
+test("Medium 4e: switching back to Play during a held transfer clears the transfer status", async () => {
+  resetHooks();
+  const data = makeAuthoredData("medium-4e-catalog");
+  await saveAuthoredGame(data.projectId, data);
+
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot") {
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+        });
+        return;
+      }
+      if (msg.type === "projectPlay" && msg.id !== undefined) {
+        worker.emit({ type: "projectPlayed", id: msg.id, ok: true });
+      }
+    };
+
+    await bootCached(engine, data);
+    await engine.getConversationAgent();
+    const booted = engine.getBootedGame()!;
+    hooks.authoringDeps!.setBootedGame({
+      ...booted,
+      installed: true,
+      authoredGame: undefined,
+      historyLifetime: "catalog-life",
+    });
+
+    const transferGate = Promise.withResolvers<undefined>();
+    let transferStarted = false;
+    hooks.prepareConversationTransferImpl = () => {
+      transferStarted = true;
+      return transferGate.promise;
+    };
+
+    const enteringCreate = engine.setProjectMode("create");
+    await waitUntil(() => transferStarted, "conversation transfer started");
+    assert.match(engine.state.status, /Finishing the current conversation/);
+
+    const returnedToPlay = await engine.setProjectMode("play");
+    assert.equal(returnedToPlay, true);
+    assert.equal(await enteringCreate, false);
+    assert.doesNotMatch(
+      engine.state.status,
+      /Finishing the current conversation/,
+      "Play switch must clear the retired transfer status",
+    );
+    transferGate.resolve(undefined);
+    await scheduler.yield();
+  } finally {
+    scope.stop();
+  }
+});
+
+test("Medium 4c: worker-query rejection on Play path after close resolves false without escaping", async () => {
+  resetHooks();
+  const data = makeAuthoredData("medium-4c-play-reject");
+  await saveAuthoredGame(data.projectId, data);
+
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot") {
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+          projectAdmission: { runToken: "run-create", identity: makeIdentity(1) },
+        });
+        return;
+      }
+      // Deliberately hold projectPlay query so ejectGame drains and rejects it.
+    };
+
+    await engine.setProjectMode("create");
+    await bootCached(engine, data);
+    await waitUntil(() => engine.getProjectSession() !== null, "session opened");
+
+    const returningToPlay = engine.setProjectMode("play");
+    await waitUntil(
+      () => workers.at(-1)!.posted.some((m) => m.type === "projectPlay"),
+      "projectPlay query posted",
+    );
+    await engine.ejectGame({ abandonUnsaved: true, abandonHistory: true });
+
+    const ok = await returningToPlay;
+    assert.equal(ok, false, "post-close projectPlay rejection must resolve false, not throw");
+    assert.equal(
+      engine.state.returnProblem,
+      "",
+      "stale post-close failure must not set returnProblem",
+    );
+  } finally {
+    scope.stop();
+  }
+});
+
+test("Medium 5: retrying AI settings after a failed authoring load still updates the running game controller", async () => {
+  resetHooks();
+  const data = makeAuthoredData("medium-5-ai-retry");
+  await saveAuthoredGame(data.projectId, data);
+
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot") {
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+        });
+      }
+    };
+
+    await bootCached(engine, data);
+    hooks.authoringMode = "fail-once";
+
+    // Trigger authoring controller load (e.g. opening Agent), which fails transiently.
+    await engine.openPowerUp(dummyConfig);
+    assert.equal(hooks.authoringFactoryCalls, 1);
+
+    // Retry saving AI settings: must retry loading the authoring controller rather than taking the Home fast path.
+    let commits = 0;
+    await engine.updateAiConfig({ provider: "stub", apiKey: "", model: "updated-model" }, () => {
+      commits++;
+    });
+    assert.equal(hooks.authoringFactoryCalls, 2, "must retry authoring controller load");
+    assert.equal(
+      hooks.authoringUpdateCalls,
+      1,
+      "running game controller.updateAiConfig must be called on retry",
+    );
+    assert.equal(commits, 1);
+  } finally {
+    scope.stop();
+  }
+});
+
+test("Medium 6a: disposing engine scope during audio import never caches a closed AgiAudio or triggers unhandled rejections for fire-and-forget resumeAudio", async () => {
+  resetHooks();
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => {
+    unhandled.push(reason);
+  };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const scope = effectScope();
+    const engine = scope.run(() => useEngine(() => {}))!;
+    hooks.audioGate = Promise.withResolvers<void>();
+
+    // Mirror fire-and-forget gesture callers like CatalogPanel.vue:91 (no .catch()).
+    void engine.resumeAudio();
+    await waitUntil(() => hooks.audioImportStarted, "audio import started");
+    scope.stop();
+    hooks.audioGate.resolve();
+    await scheduler.yield();
+    await scheduler.yield();
+
+    assert.deepEqual(
+      unhandled,
+      [],
+      "fire-and-forget resumeAudio racing scope dispose must not produce an unhandled rejection",
+    );
+    assert.equal(hooks.audioConstructed, 0, "disposed engine must not construct a closed AgiAudio");
+    assert.equal(engine.audio, null, "audio must remain null after teardown");
+    assert.equal(engine.roomMap, null);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+test("Medium 6b: storage exception during roomMap construction does not publish historyView and retries cleanly", async () => {
+  resetHooks();
+  const data = makeAuthoredData("medium-6b-atomic-prepare");
+  await saveAuthoredGame(data.projectId, data);
+
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot") {
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+        });
+      }
+    };
+
+    hooks.roomMapThrow = new Error("Storage unavailable during map construction");
+    await bootCached(engine, data);
+    assert.equal(engine.state.phase, "error", "boot should fail when map construction throws");
+    assert.equal(
+      engine.historyView,
+      undefined,
+      "historyView must not be published when roomMap construction fails",
+    );
+    assert.equal(engine.roomMap, null);
+
+    // Retry after storage recovers: all prepared controllers publish cleanly.
+    hooks.roomMapThrow = null;
+    await bootCached(engine, data);
+    assert.equal(engine.state.phase, "running");
+    assert.ok(engine.historyView, "historyView publishes on clean retry");
+    assert.ok(engine.roomMap, "roomMap publishes on clean retry");
+  } finally {
+    scope.stop();
+  }
+});
+
+test("Minor 7: a circular queued log entry does not drop later queued entries or restart sequence numbers", async () => {
+  resetHooks();
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    const circular: Record<string, unknown> = {};
+    circular["self"] = circular;
+
+    engine.logAgent("log", "first-valid");
+    engine.logAgent("log", "bad-circular", circular);
+    engine.logAgent("log", "second-valid");
+
+    await waitUntil(() => engine.state.agentLog.length >= 2, "queued valid entries drained");
+    engine.logAgent("log", "third-valid");
+    await waitUntil(() => engine.state.agentLog.length >= 3, "third entry logged");
+
+    const details = engine.state.agentLog.map((e) => e.detail);
+    const seqs = engine.state.agentLog.map((e) => e.seq);
+    assert.deepEqual(
+      details,
+      ["first-valid", "second-valid", "third-valid"],
+      "valid entries after a throwing queued entry must survive",
+    );
+    assert.deepEqual(
+      seqs,
+      [1, 3, 4],
+      "sequence numbers must stay strictly monotonic without restarting at 1",
+    );
+  } finally {
+    scope.stop();
+  }
+});

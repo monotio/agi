@@ -15,6 +15,9 @@ import {
   type PhysicalArrowKey,
 } from "./gameControls.ts";
 
+/** Shorter than one game cycle at normal speed (50 ms). */
+export const CHORD_WINDOW_MS = 40;
+
 /**
  * Fallback delay before releasing a quick single-arrow tap in holdToMove if no
  * engine cycle advance is reported (exceeds slow 100-200 ms AGI cycles; normal
@@ -74,6 +77,8 @@ interface MovementChordState {
   readonly heldDirect: readonly DirectKeyEntry[];
   readonly pendingChord: PendingChord | null;
   readonly pendingTapRelease: PendingTapRelease | null;
+  /** Cycle at which a pending hold.key arrow was flushed, so same-cycle release defers one cycle. */
+  readonly flushedCycle: number | null;
   readonly deliveredDir: number;
   readonly deliveredRunId: number | null;
   readonly nextPressOrder: number;
@@ -144,6 +149,7 @@ export function createMovementChordState(): MovementChordState {
     heldDirect: [],
     pendingChord: null,
     pendingTapRelease: null,
+    flushedCycle: null,
     deliveredDir: 0,
     deliveredRunId: null,
     nextPressOrder: 1,
@@ -172,6 +178,13 @@ export function movementKeyDown(
     }
     if (state.pendingChord !== null) {
       effects.push({ type: "cancelChord", timerId: state.pendingChord.timerId });
+      if (!ctx.holdToMove && state.pendingChord.runId === ctx.runId) {
+        effects.push({
+          type: "direction",
+          dir: state.pendingChord.direction,
+          runId: state.pendingChord.runId,
+        });
+      }
     }
     if (!sameDeliveredHoldHeading(state, ctx, classified.direction, ctx.runId)) {
       effects.push({ type: "direction", dir: classified.direction, runId: ctx.runId });
@@ -188,6 +201,7 @@ export function movementKeyDown(
         ],
         pendingChord: null,
         pendingTapRelease: null,
+        flushedCycle: null,
         deliveredDir: classified.direction,
         deliveredRunId: ctx.runId,
         nextPressOrder: order + 1,
@@ -217,6 +231,13 @@ export function movementKeyDown(
   // arrows still chord into diagonals when arrowDiagonals is enabled.
   if (!ctx.holdToMove) {
     if (!allowDiagonals) {
+      if (state.pendingChord !== null && state.pendingChord.runId === ctx.runId) {
+        effects.push({
+          type: "direction",
+          dir: state.pendingChord.direction,
+          runId: state.pendingChord.runId,
+        });
+      }
       effects.push({ type: "direction", dir: classified.direction, runId: ctx.runId });
       return {
         handled: true,
@@ -235,6 +256,8 @@ export function movementKeyDown(
 
     // If a chord was pending and the new arrow is perpendicular to it, combine
     // the pair immediately into a diagonal even if an older opposite key lingers.
+    // If opposite, flush the pending arrow first so both presses stay distinct.
+    let flushedPending: PendingChord | null = null;
     if (state.pendingChord !== null) {
       const pairDir = resolveArrowDirection(
         [
@@ -259,6 +282,14 @@ export function movementKeyDown(
           },
         };
       }
+      if (state.pendingChord.runId === ctx.runId) {
+        effects.push({
+          type: "direction",
+          dir: state.pendingChord.direction,
+          runId: state.pendingChord.runId,
+        });
+        flushedPending = state.pendingChord;
+      }
     }
 
     const resolvedDir = resolveArrowDirection(nextHeldArrows, true);
@@ -280,6 +311,8 @@ export function movementKeyDown(
             runId: ctx.runId,
           },
           pendingTapRelease: null,
+          deliveredDir: flushedPending ? flushedPending.direction : state.deliveredDir,
+          deliveredRunId: flushedPending ? flushedPending.runId : state.deliveredRunId,
           nextPressOrder: order + 1,
           nextTimerId: timerId + 1,
         },
@@ -323,6 +356,7 @@ export function movementKeyDown(
         heldArrows: nextHeldArrows,
         pendingChord: null,
         pendingTapRelease: null,
+        flushedCycle: null,
         deliveredDir,
         deliveredRunId,
         nextPressOrder: order + 1,
@@ -348,6 +382,7 @@ export function movementKeyDown(
           runId: ctx.runId,
         },
         pendingTapRelease: null,
+        flushedCycle: null,
         nextPressOrder: order + 1,
         nextTimerId: timerId + 1,
       },
@@ -365,6 +400,7 @@ export function movementKeyDown(
       heldArrows: nextHeldArrows,
       pendingChord: null,
       pendingTapRelease: null,
+      flushedCycle: null,
       deliveredDir: nextDir,
       deliveredRunId: ctx.runId,
       nextPressOrder: order + 1,
@@ -496,17 +532,49 @@ export function movementKeyUp(
 
   let deliveredDir = state.deliveredDir;
   let deliveredRunId = state.deliveredRunId;
+  let flushedCycle = state.flushedCycle;
 
   if (nextDir === 0) {
     if (deliveredRunId !== null) {
+      if (
+        flushedCycle !== null &&
+        deliveredRunId === ctx.runId &&
+        (ctx.cycle ?? 0) <= flushedCycle
+      ) {
+        const releaseTimerId = state.nextTimerId;
+        effects.push({
+          type: "scheduleTapRelease",
+          timerId: releaseTimerId,
+          delayMs: QUICK_TAP_RELEASE_MS,
+        });
+        return {
+          handled: true,
+          effects,
+          state: {
+            ...state,
+            heldArrows: nextHeldArrows,
+            heldDirect: nextHeldDirect,
+            pendingChord: null,
+            pendingTapRelease: {
+              timerId: releaseTimerId,
+              runId: deliveredRunId,
+              armedCycle: flushedCycle,
+            },
+            flushedCycle: null,
+            nextTimerId: releaseTimerId + 1,
+          },
+        };
+      }
       effects.push({ type: "release", runId: deliveredRunId });
       deliveredDir = 0;
       deliveredRunId = null;
+      flushedCycle = null;
     }
   } else if (nextDir !== deliveredDir) {
     effects.push({ type: "direction", dir: nextDir, runId: ctx.runId });
     deliveredDir = nextDir;
     deliveredRunId = ctx.runId;
+    flushedCycle = null;
   }
 
   return {
@@ -517,6 +585,7 @@ export function movementKeyUp(
       heldArrows: nextHeldArrows,
       heldDirect: nextHeldDirect,
       pendingChord: null,
+      flushedCycle,
       deliveredDir,
       deliveredRunId,
     },
@@ -540,7 +609,8 @@ export function movementChordTimeout(
     };
   }
   const effects: MovementEffect[] = [];
-  if (!sameDeliveredHoldHeading(state, ctx, pending.direction, pending.runId)) {
+  const emitted = !sameDeliveredHoldHeading(state, ctx, pending.direction, pending.runId);
+  if (emitted) {
     effects.push({ type: "direction", dir: pending.direction, runId: pending.runId });
   }
   return {
@@ -549,6 +619,44 @@ export function movementChordTimeout(
     state: {
       ...state,
       pendingChord: null,
+      flushedCycle: emitted && ctx.holdToMove ? (ctx.cycle ?? 0) : null,
+      deliveredDir: pending.direction,
+      deliveredRunId: pending.runId,
+    },
+  };
+}
+
+/**
+ * Send a waiting arrow now before a non-movement key is delivered, cancelling
+ * its chord timer while keeping runId fencing intact.
+ */
+export function movementFlushPending(
+  state: MovementChordState,
+  ctx: MovementContext,
+): MovementTransition {
+  const pending = state.pendingChord;
+  if (pending === null) {
+    return { state, handled: false, effects: [] };
+  }
+  const effects: MovementEffect[] = [{ type: "cancelChord", timerId: pending.timerId }];
+  if (pending.runId !== ctx.runId) {
+    return {
+      handled: false,
+      effects,
+      state: { ...state, pendingChord: null },
+    };
+  }
+  const emitted = !sameDeliveredHoldHeading(state, ctx, pending.direction, pending.runId);
+  if (emitted) {
+    effects.push({ type: "direction", dir: pending.direction, runId: pending.runId });
+  }
+  return {
+    handled: true,
+    effects,
+    state: {
+      ...state,
+      pendingChord: null,
+      flushedCycle: emitted && ctx.holdToMove ? (ctx.cycle ?? 0) : null,
       deliveredDir: pending.direction,
       deliveredRunId: pending.runId,
     },
@@ -642,6 +750,7 @@ export function movementLoseOwnership(
     state.heldDirect.length > 0 ||
     state.pendingChord !== null ||
     state.pendingTapRelease !== null ||
+    state.flushedCycle !== null ||
     state.deliveredRunId !== null ||
     state.deliveredDir !== 0;
   return {
@@ -654,6 +763,7 @@ export function movementLoseOwnership(
           heldDirect: [],
           pendingChord: null,
           pendingTapRelease: null,
+          flushedCycle: null,
           deliveredDir: 0,
           deliveredRunId: null,
         }
@@ -795,6 +905,18 @@ export function createMovementDriver(options: MovementDriverOptions) {
     return true;
   }
 
+  function flushPending(): void {
+    if (state.pendingChord === null || !options.isRunActive()) return;
+    const next = movementFlushPending(state, context());
+    state = next.state;
+    if (next.effects.length === 0) return;
+    applyEffects(next.effects, {
+      allowDirection: options.isRunActive(),
+      allowRelease: false,
+      expectedRunId: runId,
+    });
+  }
+
   function notifyCycle(cycle: number): void {
     if (state.pendingTapRelease === null || !options.isRunActive()) return;
     const next = movementEngineCycle(state, cycle, context());
@@ -845,5 +967,5 @@ export function createMovementDriver(options: MovementDriverOptions) {
     clearTapReleaseTimer();
   }
 
-  return { keyDown, keyUp, notifyCycle, loseOwnership, syncRunActive, dispose };
+  return { keyDown, keyUp, flushPending, notifyCycle, loseOwnership, syncRunActive, dispose };
 }
