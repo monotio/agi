@@ -51,14 +51,15 @@ test("same-size fullscreen enter and exit on a phone never arms exitingFullscree
   const keyboardOpen = nextViewportLayout(exited, 390, 300, { virtualKeyboard: true });
   assert.deepEqual(keyboardOpen, { width: 390, height: 844, keyboard: true });
 
-  // Non-shrinking settle after an armed fullscreen exit also disarms exitingFullscreen cleanly.
+  // An unchanged resize immediately after fullscreen exit retains preFullscreenHeight
+  // until the chrome-restore drop arrives, while still detecting a keyboard if one opens.
   const tallerFs = fullscreenViewportLayout(initial, true, 390, 915);
   const armedExit = fullscreenViewportLayout(tallerFs, false, 390, 915);
-  const nonShrinkingSettle = nextViewportLayout(armedExit, 390, 915, { virtualKeyboard: true });
-  assert.equal(nonShrinkingSettle.exitingFullscreen, undefined);
-  assert.deepEqual(nextViewportLayout(nonShrinkingSettle, 390, 300, { virtualKeyboard: true }), {
+  const unchangedAfterExit = nextViewportLayout(armedExit, 390, 915, { virtualKeyboard: true });
+  assert.equal(unchangedAfterExit.exitingFullscreen, true);
+  assert.deepEqual(nextViewportLayout(unchangedAfterExit, 390, 300, { virtualKeyboard: true }), {
     width: 390,
-    height: 915,
+    height: 844,
     keyboard: true,
   });
 
@@ -78,13 +79,15 @@ test("same-size fullscreen enter and exit on a phone never arms exitingFullscree
   assert.deepEqual(desktopSettled, { width: 1440, height: 850, keyboard: false });
 
   // (c) Through a Vue ref proxy (as App.vue holds viewport), entering fullscreen
-  // from 390×640 to 390×810, exiting at 390×810, and restoring browser chrome to
-  // 390×640 must keep preFullscreenHeight across the proxy and settle at 640
-  // with keyboard: false.
+  // from 390×640 to 390×810, exiting at 390×810, receiving an unchanged 390×810
+  // resize notification (window vs visualViewport), and then restoring browser
+  // chrome to 390×640 must settle at 640 with keyboard: false.
   const phoneRef = ref(nextViewportLayout(null, 390, 640, { virtualKeyboard: true }));
   phoneRef.value = fullscreenViewportLayout(phoneRef.value, true, 390, 640);
   phoneRef.value = nextViewportLayout(phoneRef.value, 390, 810, { virtualKeyboard: true });
   phoneRef.value = fullscreenViewportLayout(phoneRef.value, false, 390, 810);
+  assert.equal(phoneRef.value.exitingFullscreen, true);
+  phoneRef.value = nextViewportLayout(phoneRef.value, 390, 810, { virtualKeyboard: true });
   assert.equal(phoneRef.value.exitingFullscreen, true);
   phoneRef.value = nextViewportLayout(phoneRef.value, 390, 640, { virtualKeyboard: true });
   assert.equal(phoneRef.value.width, 390);

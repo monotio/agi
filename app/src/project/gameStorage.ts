@@ -153,8 +153,9 @@ const CONVERSATION_RECORD = {
 /**
  * Local discussions of installed games, without copying game resources into
  * a project. `expected` makes it an authoring write: it lands only while the
- * stored record still holds the authoring content it was made from, and
- * refuses with a `StaleAuthoringError` otherwise.
+ * stored record still holds the authoring content it was made from, refuses
+ * with a `StaleAuthoringError` otherwise, and preserves any conversation turns
+ * already stored inside the same transaction.
  */
 export async function saveGameConversation(
   storageKey: string,
@@ -165,6 +166,18 @@ export async function saveGameConversation(
   await putVersionedRecord(key, CONVERSATION_RECORD, (stored: GameConversation | undefined) => {
     if (expected && authoringFingerprint(stored?.authoringState) !== expected.fingerprint)
       throw new StaleAuthoringError("This game's authoring was changed elsewhere.");
+    if (expected && stored) {
+      const { chat: _callerChat, ...authoring } = context.authoringState ?? {};
+      const preservedChat =
+        stored.authoringState && "chat" in stored.authoringState
+          ? { chat: stored.authoringState["chat"] }
+          : {};
+      return {
+        ...stored,
+        authoringState: { ...authoring, ...preservedChat },
+        projectId: key,
+      };
+    }
     return { ...context, projectId: key };
   });
 }

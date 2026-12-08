@@ -526,7 +526,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     // The session holds this record's authoring content from now on: one
     // another tab changed since boot leaves the game stale for authoring.
     hydrateAuthoring(game, cached?.authoringState, authored?.workspace ?? null);
-    if (!game.installed) advanceConversation(game, authored ?? undefined);
+    advanceConversation(game, cached ?? undefined);
     return stack.AgentSession.fromAuthoredData(
       config,
       logAgent,

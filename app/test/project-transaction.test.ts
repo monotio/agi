@@ -31,9 +31,12 @@ import {
   authoringFingerprint,
   clearCachedGame,
   loadAuthoredGame,
+  loadGameConversation,
   readHistoryLifetime,
   saveAuthoredGame,
+  saveGameConversationUpdate,
 } from "../src/project/gameStorage.ts";
+import { bindProgressTarget } from "../src/project/progressBinding.ts";
 import type { BootedGame, ProjectId } from "../src/project/gameTypes.ts";
 import type { AwaitPatchedFn } from "../src/engine/workerQueries.ts";
 import type { LlmConfig } from "../src/agent/llmClient.ts";
@@ -611,5 +614,149 @@ test("a resource label commit in tab A never erases tab B's saved conversation, 
     hydrateConversation(freshTab, storedAfterLabel),
     false,
     "a freshly created tab must detect that storage moved past its initial empty conversation",
+  );
+});
+
+test("a source-only edit on an installed edition preserves conversations saved before and during the edit", async () => {
+  const files = projectFiles();
+  const revision = await gameRevision(files);
+  const alias = `installed-conv-${crypto.randomUUID()}`;
+  const makeInstalledTab = async (onExportFiles?: () => Promise<void>) => {
+    const game: BootedGame = {
+      installed: true,
+      folder: alias,
+      alias,
+      title: "Installed Edition",
+      revision,
+      files,
+      words: [],
+    };
+    bindProgressTarget(game);
+    const ui = {
+      phase: "running" as const,
+      powerUp: powerUp(),
+      agentTask: null,
+      agentLog: [],
+      profile: "2.936",
+      worldTick: 0,
+      planDurableRev: "",
+    };
+    const worker = { postMessage() {} } as unknown as Worker;
+    const controller = useAuthoringController({
+      state: ui,
+      getWorker: () => worker,
+      query: async <T>(type: string) => {
+        if (type === "exportFiles") {
+          await onExportFiles?.();
+          return files as T;
+        }
+        return (type === "state" ? { room: 1, profile: "2.936" } : null) as T;
+      },
+      awaitPatched: ackPatch,
+      logAgent: () => {},
+      readFrames: async () => [],
+      pauseEngine: () => {},
+      resumeEngine: () => {},
+      getBootedGame: () => game,
+      setBootedGame: () => {},
+      flushAutosave: async () => true,
+      getAutosaveWrite: async () => true,
+      clearAutosave: () => {},
+    });
+    await controller.openPowerUp(STUB);
+    controller.closePowerUp();
+    return { game, ui, controller };
+  };
+
+  let midEditSaved = false;
+  const a = await makeInstalledTab(async () => {
+    if (midEditSaved) return;
+    midEditSaved = true;
+    const locator = a.game.progressTarget!.locator;
+    await saveGameConversationUpdate(locator, {
+      provider: "stub",
+      model: "offline-stub",
+      transcript: [
+        { role: "user", content: "Before edit from tab B" },
+        { role: "user", content: "During edit from tab B" },
+      ],
+      sessionId: "sess-b-2",
+      chat: [
+        { role: "user", text: "Before edit from tab B" },
+        { role: "user", text: "During edit from tab B" },
+      ],
+      chats: {
+        format: "monotio.agi.chats",
+        version: 1,
+        active: "chat-b",
+        chats: [
+          {
+            id: "chat-b",
+            title: "Tab B chat",
+            provider: "stub",
+            model: "offline-stub",
+            transcript: [
+              { role: "user", content: "Before edit from tab B" },
+              { role: "user", content: "During edit from tab B" },
+            ],
+            messages: [
+              { id: "m-1", role: "user", text: "Before edit from tab B" },
+              { id: "m-2", role: "user", text: "During edit from tab B" },
+            ],
+          },
+        ],
+      },
+    });
+  });
+
+  // Tab B saves a conversation turn before Tab A starts its source-only label edit.
+  const locator = a.game.progressTarget!.locator;
+  await saveGameConversationUpdate(locator, {
+    provider: "stub",
+    model: "offline-stub",
+    transcript: [{ role: "user", content: "Before edit from tab B" }],
+    sessionId: "sess-b-1",
+    chat: [{ role: "user", text: "Before edit from tab B" }],
+    chats: {
+      format: "monotio.agi.chats",
+      version: 1,
+      active: "chat-b",
+      chats: [
+        {
+          id: "chat-b",
+          title: "Tab B chat",
+          provider: "stub",
+          model: "offline-stub",
+          transcript: [{ role: "user", content: "Before edit from tab B" }],
+          messages: [{ id: "m-1", role: "user", text: "Before edit from tab B" }],
+        },
+      ],
+    },
+  });
+
+  const kept = await a.controller.commitPictureEdit({
+    pictureNumber: 1,
+    bytes: PICTURE,
+    source: sky("Dawn sky"),
+    baseRevision: revision,
+    baseAuthoring: openDraft(a.game),
+  });
+  assert.equal(kept.status, "committed");
+
+  const stored = await loadGameConversation(locator);
+  assert.ok(stored, "installed edition conversation record must exist");
+  assert.ok(
+    JSON.stringify(stored.transcript ?? []).includes("During edit from tab B"),
+    "mid-edit conversation turn must survive source-only label commit",
+  );
+  assert.equal(stored.chats?.chats.length, 1, "saved chats must survive source-only label commit");
+  const chat = (stored.authoringState?.["chat"] ?? []) as { text: string }[];
+  assert.ok(
+    chat.some((msg) => msg.text === "During edit from tab B"),
+    "authoringState.chat must survive source-only label commit",
+  );
+  assert.ok(
+    JSON.stringify(stored.authoringState ?? {}).includes("Dawn sky"),
+    "Tab A's source-only label edit must also land",
   );
 });

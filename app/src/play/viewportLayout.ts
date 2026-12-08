@@ -52,8 +52,17 @@ export function nextViewportLayout(
       if (preHeight !== undefined && preHeight - visible > KEYBOARD_PX) {
         return { width, height: preHeight, keyboard: true };
       }
+      return { width, height: visible, keyboard: false };
     }
-    return { width, height: visible, keyboard: false };
+    return {
+      width,
+      height: visible,
+      keyboard: false,
+      exitingFullscreen: true,
+      ...(previous.preFullscreenHeight !== undefined
+        ? { preFullscreenHeight: previous.preFullscreenHeight }
+        : {}),
+    };
   }
   const height =
     previous && previous.width === width ? Math.max(previous.height, visible) : visible;
