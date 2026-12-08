@@ -5,8 +5,11 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { assertNoImageData } from "../../test/modelText.ts";
 import { providerSse } from "../../test/provider-stream.ts";
+
+const NETWORK_GUARD = fileURLToPath(new URL("../../test/no-network.ts", import.meta.url));
 
 function record(value: unknown): Record<string, unknown> {
   assert.ok(value !== null && typeof value === "object" && !Array.isArray(value));
@@ -108,6 +111,8 @@ for (const provider of ["openai", "anthropic"] as const) {
         const child = spawn(
           process.execPath,
           [
+            "--import",
+            NETWORK_GUARD,
             "--experimental-strip-types",
             "evals/genesis-cli.ts",
             "--provider",
@@ -266,6 +271,8 @@ for (const provider of ["openai", "anthropic"] as const) {
           const child = spawn(
             process.execPath,
             [
+              "--import",
+              NETWORK_GUARD,
               "--experimental-strip-types",
               "evals/genesis-cli.ts",
               "--provider",

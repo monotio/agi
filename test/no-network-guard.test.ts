@@ -92,6 +92,92 @@ test("an empty options.path does not bypass the TCP guard", (t) => {
   assert.match(stderr.join(""), /blocked an outbound request to provider\.invalid:443/);
 });
 
+test("whitespace-padded numeric port strings are blocked as TCP, not local socket paths", (t) => {
+  assertGuarded();
+  const stderr = captureStderr(t);
+  const leaked: net.Socket[] = [];
+  t.after(() => {
+    for (const socket of leaked) socket.destroy();
+  });
+  assert.throws(() => {
+    const socket = net.connect(" 443 " as unknown as number, "provider.invalid");
+    leaked.push(socket);
+    socket.on("error", () => {});
+  }, /blocked an outbound request to provider\.invalid:443/);
+  assert.throws(() => {
+    const socket = new net.Socket();
+    leaked.push(socket);
+    socket.on("error", () => {});
+    socket.connect(" 443 " as unknown as number, "provider.invalid");
+  }, /blocked an outbound request to provider\.invalid:443/);
+  assert.match(stderr.join(""), /blocked an outbound request to provider\.invalid:443/);
+});
+
+test("invalid loopback-like IP literals such as 127.999.0.1 are rejected", (t) => {
+  assertGuarded();
+  const stderr = captureStderr(t);
+  const leaked: net.Socket[] = [];
+  t.after(() => {
+    for (const socket of leaked) socket.destroy();
+  });
+  for (const host of ["127.999.0.1", "::ffff:127.999.0.1"]) {
+    assert.throws(() => {
+      const socket = net.connect({ host, port: 443 });
+      leaked.push(socket);
+      socket.on("error", () => {});
+    }, /blocked an outbound request to /);
+  }
+  assert.match(stderr.join(""), /blocked an outbound request to 127\.999\.0\.1:443/);
+  assert.match(stderr.join(""), /blocked an outbound request to ::ffff:127\.999\.0\.1:443/);
+});
+
+test(
+  "a loopback hostname whose DNS lookup returns a non-loopback IP is rejected",
+  { timeout: 5000 },
+  async (t) => {
+    assertGuarded();
+    const stderr = captureStderr(t);
+    const lookups: net.LookupFunction[] = [
+      (_host, options, callback) => {
+        if (options.all) {
+          callback(null, [{ address: "192.0.2.1", family: 4 }]);
+        } else {
+          callback(null, "192.0.2.1", 4);
+        }
+      },
+      (_host, options, callback) => {
+        if (options.all) {
+          callback(null, [
+            { address: "127.0.0.1", family: 4 },
+            { address: "192.0.2.1", family: 4 },
+          ]);
+        } else {
+          callback(null, "192.0.2.1", 4);
+        }
+      },
+    ];
+    for (const lookup of lookups) {
+      const socket = net.connect({ host: "localhost", port: 443, lookup });
+      t.after(() => socket.destroy());
+      const error = await new Promise<Error>((resolve, reject) => {
+        socket.once("error", resolve);
+        socket.once("connect", () => {
+          socket.destroy();
+          reject(new Error("socket unexpectedly connected to a non-loopback address"));
+        });
+      });
+      assert.match(
+        error.message,
+        /Tests must not use the network: blocked an outbound request to localhost:443 \(resolved to 192\.0\.2\.1\)/,
+      );
+    }
+    assert.match(
+      stderr.join(""),
+      /blocked an outbound request to localhost:443 \(resolved to 192\.0\.2\.1\)/,
+    );
+  },
+);
+
 test("relative fetch input fails with URL parsing rather than a network guard block", async (t) => {
   assertGuarded();
   const stderr = captureStderr(t);
@@ -105,7 +191,21 @@ test("fetch to a loopback server still works", async (t) => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
   const { port } = server.address() as AddressInfo;
-  const response = await fetch(`http://127.0.0.1:${port}/`);
+  const byIp = await fetch(`http://127.0.0.1:${port}/`);
+  assert.equal(await byIp.text(), "ok");
+  const byHost = await fetch(`http://localhost:${port}/`);
+  assert.equal(await byHost.text(), "ok");
+});
+
+test("fetch to an IPv4-mapped IPv6 loopback URL works after URL hex normalization", async (t) => {
+  assertGuarded();
+  const server = createServer((_request, response) => response.end("ok"));
+  await new Promise<void>((resolve) => server.listen(0, "::ffff:127.0.0.1", resolve));
+  t.after(() => server.close());
+  const { port } = server.address() as AddressInfo;
+  const target = `http://[::ffff:127.0.0.1]:${port}/`;
+  assert.equal(new URL(target).hostname, "[::ffff:7f00:1]");
+  const response = await fetch(target);
   assert.equal(await response.text(), "ok");
 });
 
