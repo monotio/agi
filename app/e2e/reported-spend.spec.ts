@@ -430,7 +430,7 @@ test("Gemini Nano Banana 3 defaults for Gemini-only keys, enables mask edits and
   await expect(page.getByTestId("generate-kind-edit")).toBeDisabled();
   await expect(page.getByTestId("generate-kind-edit")).toHaveAttribute(
     "title",
-    "Add a reference image before editing a region.",
+    "Region edits are unavailable in this panel.",
   );
   await expect(page.getByTestId("generate-background").locator("option")).toHaveText([
     "opaque",
@@ -445,7 +445,7 @@ test("Gemini Nano Banana 3 defaults for Gemini-only keys, enables mask edits and
   await page.getByTestId("generate-model").selectOption("gemini-nano-banana-3");
   await expect(page.getByTestId("generate-kind-edit")).toHaveAttribute(
     "title",
-    "Add a reference image before editing a region.",
+    "Region edits are unavailable in this panel.",
   );
   await page.getByTestId("generate-prompt").fill("A mossy stone arch");
   await page.getByTestId("generate-review").click();

@@ -5,7 +5,7 @@
  * a binary PNG mask's decoded pixels contain at least one editable white pixel
  * (luminance > 127), as Google's hard-mask contract requires. Supports both
  * stored and deflated (fixed/dynamic Huffman) zlib IDAT streams across standard
- * non-interlaced PNG color types and filter modes.
+ * and Adam7-interlaced PNG color types and filter modes.
  */
 
 const PNG_IHDR = 0x49484452;
@@ -326,10 +326,16 @@ export type PngMaskCheck =
   | { readonly ok: true; readonly hasWhitePixel: boolean }
   | { readonly ok: false; readonly message: string };
 
+const ADAM7_X0 = [0, 4, 0, 2, 0, 1, 0];
+const ADAM7_DX = [8, 8, 4, 4, 2, 2, 1];
+const ADAM7_Y0 = [0, 0, 4, 0, 2, 0, 1];
+const ADAM7_DY = [8, 8, 8, 4, 4, 2, 2];
+
 /**
  * Inspect a validated PNG mask's decoded scanlines to confirm at least one
- * editable pixel has luminance > 127. Returns `{ ok: false }` if the PNG is
- * interlaced or its IDAT zlib stream is unreadable.
+ * editable pixel has luminance > 127. Supports standard (interlace 0) and
+ * Adam7-interlaced (interlace 1) PNGs. Returns `{ ok: false }` if the PNG
+ * header or IDAT zlib stream is unreadable.
  */
 export function inspectBinaryPngMask(bytes: Uint8Array): PngMaskCheck {
   if (bytes.length < 33) return { ok: false, message: "The mask PNG is truncated." };
@@ -346,7 +352,8 @@ export function inspectBinaryPngMask(bytes: Uint8Array): PngMaskCheck {
   const channels = channelsOf(colorType);
   if (channels === 0 || compression !== 0 || filter !== 0 || ![1, 2, 4, 8, 16].includes(sampleBits))
     return { ok: false, message: "The mask PNG format is unsupported." };
-  if (interlace !== 0) return { ok: false, message: "A mask must be a non-interlaced PNG image." };
+  if (interlace !== 0 && interlace !== 1)
+    return { ok: false, message: "The mask PNG interlace mode is unsupported." };
 
   let palette: Uint8Array | null = null;
   const idatSlices: Uint8Array[] = [];
@@ -378,38 +385,55 @@ export function inspectBinaryPngMask(bytes: Uint8Array): PngMaskCheck {
     off += slice.length;
   }
 
-  const stride = Math.ceil((width * channels * sampleBits) / 8);
+  const passes: { readonly w: number; readonly h: number; readonly stride: number }[] = [];
+  if (interlace === 0) {
+    passes.push({ w: width, h: height, stride: Math.ceil((width * channels * sampleBits) / 8) });
+  } else {
+    for (let p = 0; p < 7; p++) {
+      const x0 = ADAM7_X0[p]!;
+      const y0 = ADAM7_Y0[p]!;
+      if (width <= x0 || height <= y0) continue;
+      const pw = Math.ceil((width - x0) / ADAM7_DX[p]!);
+      const ph = Math.ceil((height - y0) / ADAM7_DY[p]!);
+      passes.push({ w: pw, h: ph, stride: Math.ceil((pw * channels * sampleBits) / 8) });
+    }
+  }
+  const expectedBytes = passes.reduce((sum, pass) => sum + (pass.stride + 1) * pass.h, 0);
   const bpp = Math.max(1, Math.ceil((channels * sampleBits) / 8));
   let raw: Uint8Array;
   try {
-    raw = inflateZlib(zlib, (stride + 1) * height);
+    raw = inflateZlib(zlib, expectedBytes);
   } catch {
     return { ok: false, message: "The mask PNG stream could not be decoded." };
   }
 
-  let prev = new Uint8Array(stride);
-  let cur = new Uint8Array(stride);
-  for (let y = 0; y < height; y++) {
-    const rowStart = y * (stride + 1);
-    const mode = raw[rowStart]!;
-    if (mode > 4) return { ok: false, message: "The mask PNG uses an unknown filter mode." };
-    for (let i = 0; i < stride; i++) {
-      const x = raw[rowStart + 1 + i]!;
-      const left = i >= bpp ? cur[i - bpp]! : 0;
-      const up = prev[i]!;
-      const upLeft = i >= bpp ? prev[i - bpp]! : 0;
-      if (mode === 0) cur[i] = x;
-      else if (mode === 1) cur[i] = (x + left) & 0xff;
-      else if (mode === 2) cur[i] = (x + up) & 0xff;
-      else if (mode === 3) cur[i] = (x + ((left + up) >>> 1)) & 0xff;
-      else cur[i] = (x + paeth(left, up, upLeft)) & 0xff;
+  let passOffset = 0;
+  for (const pass of passes) {
+    let prev = new Uint8Array(pass.stride);
+    let cur = new Uint8Array(pass.stride);
+    for (let y = 0; y < pass.h; y++) {
+      const rowStart = passOffset + y * (pass.stride + 1);
+      const mode = raw[rowStart]!;
+      if (mode > 4) return { ok: false, message: "The mask PNG uses an unknown filter mode." };
+      for (let i = 0; i < pass.stride; i++) {
+        const x = raw[rowStart + 1 + i]!;
+        const left = i >= bpp ? cur[i - bpp]! : 0;
+        const up = prev[i]!;
+        const upLeft = i >= bpp ? prev[i - bpp]! : 0;
+        if (mode === 0) cur[i] = x;
+        else if (mode === 1) cur[i] = (x + left) & 0xff;
+        else if (mode === 2) cur[i] = (x + up) & 0xff;
+        else if (mode === 3) cur[i] = (x + ((left + up) >>> 1)) & 0xff;
+        else cur[i] = (x + paeth(left, up, upLeft)) & 0xff;
+      }
+      if (rowHasEditablePixel(cur, pass.w, colorType, sampleBits, palette)) {
+        return { ok: true, hasWhitePixel: true };
+      }
+      const swap = prev;
+      prev = cur;
+      cur = swap;
     }
-    if (rowHasEditablePixel(cur, width, colorType, sampleBits, palette)) {
-      return { ok: true, hasWhitePixel: true };
-    }
-    const swap = prev;
-    prev = cur;
-    cur = swap;
+    passOffset += (pass.stride + 1) * pass.h;
   }
   return { ok: true, hasWhitePixel: false };
 }

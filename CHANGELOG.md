@@ -71,9 +71,9 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 - Google Gemini 4 models (`Gemini 4 Neon`, `Gemini 4 Carbon`, `Gemini 4 Hydrogen`)
   for the in-app agent, plus Gemini image generation (`Gemini Nano Banana 3`
-  with native alpha transparency and hard mask-based editing, `Gemini 3.1 Flash
-Image (Nano Banana 2)`, `Gemini 3 Pro Image (Nano Banana Pro)`) for reference
-  art and cel sheets, connected straight from the browser.
+  with native alpha transparency, `Gemini 3.1 Flash Image (Nano Banana 2)`,
+  `Gemini 3 Pro Image (Nano Banana Pro)`) for reference art and cel sheets,
+  connected straight from the browser.
 - Original `.SAV` import and export under **Settings → This game → Save files…**
   for every supported DOS, Amiga and Apple IIgs build (all profiles except PC
   booter `2.001`), accepting original Sierra filenames such as `KQ1SG.1`.

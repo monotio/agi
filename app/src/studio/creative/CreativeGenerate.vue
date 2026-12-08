@@ -123,8 +123,8 @@ const hasSources = computed(() => sourceOptions.value.length > 0);
 const editDisabledReason = computed(() => {
   if (capability.value?.mask === false)
     return "Choose Gemini Nano Banana 3 or an OpenAI image model for mask editing.";
-  if (!controller.supportsEdit || !hasSources.value)
-    return "Add a reference image before editing a region.";
+  if (!controller.supportsEdit) return "Region edits are unavailable in this panel.";
+  if (!hasSources.value) return "Add a reference image before editing a region.";
   return "";
 });
 
@@ -135,7 +135,13 @@ const KIND_OPTIONS = computed(() => [
     label: "Variation",
     testid: "generate-kind-variation",
     disabled: !hasSources.value,
-    ...(hasSources.value ? {} : { title: "Add a reference image before creating a variation." }),
+    ...(hasSources.value
+      ? {}
+      : {
+          title: controller.supportsEdit
+            ? "Add a reference image before creating a variation."
+            : "Variations are unavailable in this panel.",
+        }),
   },
   {
     value: "edit" as const,

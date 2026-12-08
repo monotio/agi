@@ -915,6 +915,85 @@ test("Nano Banana 3 supports hard mask-based editing with BASE_IMAGE and MASK me
         err.code === "mask-empty",
     );
   }
+
+  // Adam7-interlaced 8-bit grayscale PNG masks are supported (accepted with >=1 white pixel, rejected when all-black).
+  const adam7GrayPng = (w: number, h: number, whitePixel: boolean): Uint8Array => {
+    const x0 = [0, 4, 0, 2, 0, 1, 0];
+    const dx = [8, 8, 4, 4, 2, 2, 1];
+    const y0 = [0, 0, 4, 0, 2, 0, 1];
+    const dy = [8, 8, 8, 4, 4, 2, 2];
+    const passBufs: Uint8Array[] = [];
+    for (let p = 0; p < 7; p++) {
+      const pw = Math.ceil((w - x0[p]!) / dx[p]!);
+      const ph = Math.ceil((h - y0[p]!) / dy[p]!);
+      const buf = new Uint8Array((pw + 1) * ph);
+      if (whitePixel && p === 6) buf[1] = 255; // single white pixel in pass 7
+      passBufs.push(buf);
+    }
+    const raw = new Uint8Array(passBufs.reduce((n, b) => n + b.length, 0));
+    let off = 0;
+    for (const b of passBufs) {
+      raw.set(b, off);
+      off += b.length;
+    }
+    const ihdr = new Uint8Array(13);
+    const dv = new DataView(ihdr.buffer);
+    dv.setUint32(0, w);
+    dv.setUint32(4, h);
+    ihdr[8] = 8;
+    ihdr[9] = 0;
+    ihdr[12] = 1; // Adam7 interlace
+    const chunkOf = (tag: string, data: Uint8Array) => {
+      const out = new Uint8Array(12 + data.length);
+      new DataView(out.buffer).setUint32(0, data.length);
+      for (let i = 0; i < 4; i++) out[4 + i] = tag.charCodeAt(i);
+      out.set(data, 8);
+      return out;
+    };
+    const parts = [
+      new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      chunkOf("IHDR", ihdr),
+      chunkOf("IDAT", new Uint8Array(deflateSync(raw))),
+      chunkOf("IEND", new Uint8Array(0)),
+    ];
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let pos = 0;
+    for (const p of parts) {
+      out.set(p, pos);
+      pos += p.length;
+    }
+    return out;
+  };
+  const interlacedValid = provider.prepare({
+    kind: "edit",
+    role: "room",
+    model: "gemini-nano-banana-3",
+    prompt: "Edit interlaced",
+    size: "1024x1024",
+    quality: "low",
+    background: "opaque",
+    asset: { identity: { id: "b", incarnation: "r", revision: 1 }, roles: [], bytes: basePng },
+    mask: { bytes: adam7GrayPng(512, 512, true) },
+  });
+  assert.equal(interlacedValid.summary.mask?.width, 512);
+  assert.throws(
+    () =>
+      provider.prepare({
+        kind: "edit",
+        role: "room",
+        model: "gemini-nano-banana-3",
+        prompt: "Edit interlaced empty",
+        size: "1024x1024",
+        quality: "low",
+        background: "opaque",
+        asset: { identity: { id: "b", incarnation: "r", revision: 1 }, roles: [], bytes: basePng },
+        mask: { bytes: adam7GrayPng(512, 512, false) },
+      }),
+    (err: unknown) =>
+      err instanceof OpenAiImageError &&
+      err.reason === "invalid-request" &&
+      err.code === "mask-empty",
+  );
 });
 
 test("creativeGeneration masked edit on Nano Banana 3 sends the binary 1-bit PNG mask matching the review hash", async () => {
