@@ -187,7 +187,7 @@ test("a context read failing after successful staging cannot leave a reusable of
   controller.dispose();
 });
 
-test("cancelling during post-submit context check cannot publish a ghost offer", async () => {
+test("cancelling during post-submit context check cannot publish a late offer", async () => {
   const h = setup();
   let releaseContext!: (value: CreativeGenerationContext) => void;
   let contextCalls = 0;
@@ -210,13 +210,13 @@ test("cancelling during post-submit context check cannot publish a ghost offer",
   assert.equal(controller.phase, "compose");
   releaseContext({ ...h.context });
   await pending;
-  assert.equal(controller.phase, "compose", "cancelled submit must not publish a ghost offer");
+  assert.equal(controller.phase, "compose", "cancelled submit must not publish a late offer");
   assert.equal(controller.offer, null);
   assert.equal(controller.review, null);
   controller.dispose();
 });
 
-test("disposing during post-submit context check cannot publish a ghost offer", async () => {
+test("disposing during post-submit context check cannot publish a late offer", async () => {
   const h = setup();
   let releaseContext!: (value: CreativeGenerationContext) => void;
   let contextCalls = 0;
