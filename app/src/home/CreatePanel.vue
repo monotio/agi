@@ -12,7 +12,7 @@ import {
 import UiIconButton from "../ui/UiIconButton.vue";
 import UiButton from "../ui/UiButton.vue";
 import AdventureOutline from "./AdventureOutline.vue";
-import { BUILTIN_TEMPLATES } from "../library/gameTemplates.ts";
+import { BUILTIN_TEMPLATES, completeAdventureOutline } from "../library/gameTemplates.ts";
 import { useAiSettings } from "../settings/useAiSettings.ts";
 import { useGameLibrary } from "../library/useGameLibrary.ts";
 import { useShellBridge } from "../shell/shellBridge.ts";
@@ -178,7 +178,6 @@ async function onAiCreated(title: string): Promise<void> {
   loadFailure.value = undefined;
   try {
     adventureDraft.value.title = title;
-    const { completeAdventureOutline } = await import("../library/gameTemplates.ts");
     if (intent !== opening) return;
     adventureDraft.value.brief = completeAdventureOutline(adventureDraft.value.brief, title).trim();
     adventureDraft.value.frontmatter = "";

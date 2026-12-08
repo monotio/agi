@@ -1,4 +1,5 @@
 import { AUTHORING_CONVENTIONS_VERSION } from "../../../src/authoring/projectConventions.ts";
+import { readProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts";
 /**
  * The durable resource transaction behind every commit — a staged reference
  * view, a PICTURE editor picture, a VIEW editor view: the edited bytes, the source that describes
@@ -455,15 +456,9 @@ export function createResourceCommit(
               });
         let projectHistory = stored.projectHistory;
         if (projectHistory !== undefined && workspace !== undefined) {
-          const [
-            { ProjectHistory },
-            { readProjectHistory },
-            { readProjectWorkspace },
-            { sha256Hex },
-          ] = await Promise.all([
+          const [{ ProjectHistory }, { readProjectHistory }, { sha256Hex }] = await Promise.all([
             import("../../../src/authoring/projectHistory.ts"),
             import("../../../src/authoring/projectHistoryCodec.ts"),
-            import("../../../src/authoring/projectWorkspace.ts"),
             import("../../../src/crypto.ts"),
           ]);
           const history = new ProjectHistory(

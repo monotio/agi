@@ -3,8 +3,8 @@
  * sources earlierProgress.ts discovers, the pinned read of the selected one,
  * and the download the export adapter proved exact.
  *
- * Both storage adapters load through dynamic `import()` on first use, so
- * discovery and export code stays off the Play boot path; tests inject `hooks`
+ * The export adapter loads through dynamic `import()` on first use, so
+ * export code stays off the Home and Play boot path; tests inject `hooks`
  * to drive fakes and `local` to supply a storage view. Everything is
  * read-only — context changes, dialog close, a new selection and scope
  * disposal retire in-flight work through generations, and each await
@@ -22,13 +22,15 @@ import { parseAutosaveRecord } from "../saves/gameProgress.ts";
 import { readGameSaves } from "../saves/gameSaves.ts";
 import { readMapSidecar } from "../world/roomMapStore.ts";
 import type { EarlierDetailsContext } from "./cardDetails.ts";
-import type {
-  EarlierEntry,
-  EarlierLocalSource,
-  EarlierProgressPage,
-  EarlierProgressQuery,
-  EarlierRead,
-  EarlierSource,
+import {
+  listEarlierProgress,
+  readEarlierProgress,
+  type EarlierEntry,
+  type EarlierLocalSource,
+  type EarlierProgressPage,
+  type EarlierProgressQuery,
+  type EarlierRead,
+  type EarlierSource,
 } from "../project/earlierProgress.ts";
 import type { EarlierExport } from "../project/earlierProgressExport.ts";
 
@@ -48,32 +50,21 @@ interface EarlierProgressAdapters {
   exportEarlierProgress: NonNullable<EarlierProgressHooks["exportEarlierProgress"]>;
 }
 
-let realAdapters: Promise<EarlierProgressAdapters> | undefined;
+let realExport: Promise<NonNullable<EarlierProgressHooks["exportEarlierProgress"]>> | undefined;
 
-function loadAdapters(): Promise<EarlierProgressAdapters> {
-  realAdapters ??= Promise.all([
-    import("../project/earlierProgress.ts"),
-    import("../project/earlierProgressExport.ts"),
-  ]).then(([progress, exporter]) => ({
-    listEarlierProgress: progress.listEarlierProgress,
-    readEarlierProgress: progress.readEarlierProgress,
-    exportEarlierProgress: exporter.exportEarlierProgress,
-  }));
-  return realAdapters;
+function loadExportAdapter(): Promise<NonNullable<EarlierProgressHooks["exportEarlierProgress"]>> {
+  realExport ??= import("../project/earlierProgressExport.ts").then(
+    (exporter) => exporter.exportEarlierProgress,
+  );
+  return realExport;
 }
 
-function resolveAdapters(hooks?: EarlierProgressHooks): Promise<EarlierProgressAdapters> {
-  if (hooks?.listEarlierProgress && hooks.readEarlierProgress && hooks.exportEarlierProgress)
-    return Promise.resolve({
-      listEarlierProgress: hooks.listEarlierProgress,
-      readEarlierProgress: hooks.readEarlierProgress,
-      exportEarlierProgress: hooks.exportEarlierProgress,
-    });
-  return loadAdapters().then((real) => ({
-    listEarlierProgress: hooks?.listEarlierProgress ?? real.listEarlierProgress,
-    readEarlierProgress: hooks?.readEarlierProgress ?? real.readEarlierProgress,
-    exportEarlierProgress: hooks?.exportEarlierProgress ?? real.exportEarlierProgress,
-  }));
+async function resolveAdapters(hooks?: EarlierProgressHooks): Promise<EarlierProgressAdapters> {
+  return {
+    listEarlierProgress: hooks?.listEarlierProgress ?? listEarlierProgress,
+    readEarlierProgress: hooks?.readEarlierProgress ?? readEarlierProgress,
+    exportEarlierProgress: hooks?.exportEarlierProgress ?? (await loadExportAdapter()),
+  };
 }
 
 function describe(error: unknown): string {
@@ -525,12 +516,10 @@ export function useEarlierProgressPresence(
     presence.value = "checking";
     presenceError.value = "";
     try {
-      const listEarlierProgress =
-        options?.hooks?.listEarlierProgress ??
-        (await import("../project/earlierProgress.ts")).listEarlierProgress;
+      const list = options?.hooks?.listEarlierProgress ?? listEarlierProgress;
       let cursor: string | undefined;
       for (let page = 0; page < PRESENCE_PAGE_BOUND; page++) {
-        const result = await listEarlierProgress({
+        const result = await list({
           includeAll: true,
           limit: 1,
           ...(cursor === undefined ? {} : { cursor }),

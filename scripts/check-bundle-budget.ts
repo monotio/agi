@@ -187,7 +187,12 @@ const BUDGETS: Record<Group, { readonly gzip: number; readonly brotli: number }>
   // tables and cel provenance. Measured 217.2 kB gzip, 180.0 kB brotli; the
   // authored script buffer floor brings it to 220.4 kB gzip, 182.6 kB
   // brotli. The warning recurred on every lane of that release.
-  workers: { gzip: 223_000, brotli: 185_000 },
+  // 1.2.6 and 1.3 add synchronous Engine runtime behavior: authentic
+  // restart.game and restore.game state transitions, Engine .SAV capture and
+  // restore hooks (savFiles.ts itself loads on demand), and PC click-to-walk
+  // cycle stepping (pcWalkTarget, pcClickWalkReady). Measured 226.7 kB gzip,
+  // 187.7 kB brotli; the warning recurred across 1.3 lanes.
+  workers: { gzip: 230_000, brotli: 190_000 },
 };
 
 const GROUP_LABELS: Record<Group, string> = {

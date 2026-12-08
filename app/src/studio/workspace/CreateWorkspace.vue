@@ -94,7 +94,8 @@ import { derivedLogicSource } from "../logic/logicWorkspace.ts";
 import { roomPictureNumber } from "../logic/guided/guidedPreview.ts";
 import { createWorkspacePending } from "./workspacePending.ts";
 import { createWorkspaceHistorySummary } from "./workspaceHistorySummary.ts";
-import type { WorkspaceAction } from "./workspaceGuided.ts";
+import { prepareWorkspaceAction, type WorkspaceAction } from "./workspaceGuided.ts";
+import { nextWordGroup } from "./wordGroups.ts";
 import { useWorkspaceDebug, type LogicEditorHandle } from "./useWorkspaceDebug.ts";
 const props = defineProps<{ creating: boolean }>();
 const ChangeNumberDialog = defineAsyncComponent(() => import("./ChangeNumberDialog.vue"));
@@ -2211,7 +2212,6 @@ async function guidedAction(
     await writes.flush();
     const capture = workingSnapshot();
     if (!capture) return;
-    const { prepareWorkspaceAction } = await import("./workspaceGuided.ts");
     const prepared = prepareWorkspaceAction(capture, profile.value.id, action);
     if (!prepared.ok) throw new Error(prepared.message);
     const result = await engine.submitProjectEdit({
@@ -2386,7 +2386,6 @@ async function add(group: string, option?: string): Promise<void> {
     const source = text(key);
     const rows = typeof source === "string" ? (JSON.parse(source) as unknown[]) : [];
     if (group === "WORDS") {
-      const { nextWordGroup } = await import("./wordGroups.ts");
       rows.push(["word", nextWordGroup(rows as [string, number][])]);
     } else rows.push({ name: "Object", startingRoom: 255 });
     edit(key, JSON.stringify(rows));

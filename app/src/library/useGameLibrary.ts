@@ -42,6 +42,7 @@ import {
 } from "../project/gameStorage.ts";
 import { bindSavedProgressTarget } from "../project/progressBinding.ts";
 import { earlierProgressReceiptKey } from "../project/earlierProgressReceipt.ts";
+import { readEarlierProgress } from "../project/earlierProgress.ts";
 import { adoptEarlierProjectProgress } from "../project/earlierProgressAdoption.ts";
 import {
   installedProgressTarget,
@@ -882,9 +883,7 @@ export function createGameLibrary(
   async function observeLegacyLocal(target: ProjectProgressTarget): Promise<RawLocalEntry[]> {
     const byKey = new Map<string, RawLocalEntry>();
     for (const legacyKey of target.legacyKeys) {
-      const read = await (
-        await import("../project/earlierProgress.ts")
-      ).readEarlierProgress({ kind: "live", legacyKey });
+      const read = await readEarlierProgress({ kind: "live", legacyKey });
       if (read.kind === "live") for (const entry of read.local) byKey.set(entry.key, entry);
     }
     return [...byKey.values()];

@@ -4,6 +4,7 @@
  * and game resume / start-over lifecycle.
  */
 import { progressWriterMatches } from "./progressWriter.ts";
+import { adoptEarlierProjectProgress } from "../project/earlierProgressAdoption.ts";
 import type { HostRngState } from "../../../src/runtime/rng.ts";
 import type { AgentLogEntry } from "../agent/agentLog.ts";
 import type { LlmConfig } from "../agent/llmClient.ts";
@@ -1238,8 +1239,6 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
       const bound = await bindSavedProgressTarget(legacyProject).catch(() => null);
       if (operation !== resumeGeneration || bound === null) return false;
       try {
-        const { adoptEarlierProjectProgress } =
-          await import("../project/earlierProgressAdoption.ts");
         await adoptEarlierProjectProgress(localStorage, bound);
       } catch {
         /* Unreadable progress or refused storage stays available for inspection. */

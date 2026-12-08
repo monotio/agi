@@ -23,7 +23,7 @@ import {
 } from "vue";
 import { useEngine, type AutosaveRecord } from "./engine/useEngine.ts";
 import { MODEL_OPTIONS } from "../../src/agent/modelEffort.ts";
-import { reconcileGameIndex } from "./project/gameStorage.ts";
+import { loadAuthoredGame, reconcileGameIndex } from "./project/gameStorage.ts";
 import type { ProjectId } from "./project/gameTypes.ts";
 import { useGameKeys } from "./play/useGameKeys.ts";
 
@@ -392,7 +392,6 @@ async function openLogicProject(projectId: ProjectId): Promise<void> {
     await lib.onPlayLibraryGame(stored);
     shell.expectCreate(projectId);
   } else shell.setMode("create");
-  const { loadAuthoredGame } = await import("./project/gameStorage.ts");
   const data = await loadAuthoredGame(projectId);
   const { inspectEditableProject } = await import("./project/projectWorkspaceSource.ts");
   const keys = data

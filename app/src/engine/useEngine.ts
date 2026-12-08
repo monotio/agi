@@ -3,12 +3,13 @@ import { requireProjectId } from "../../../src/gameIdentity.ts";
 import type { createExecutionDebugLink } from "./executionDebugLink.ts";
 import type { PlayerSentence } from "../project/playerSentences.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
-import type { ProjectChange } from "../../../src/authoring/projectContent.ts";
+import { diffProjectDocuments, type ProjectChange } from "../../../src/authoring/projectContent.ts";
+import { readProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts";
 import type { ProjectCommitMetadata } from "../../../src/authoring/projectHistoryData.ts";
 import type { ProjectSession, PendingProjectRestart } from "../project/projectSession.ts";
 import type { HistoryBoot } from "../../../src/agent/history.ts";
 import { base64ToBytes } from "../project/bytes.ts";
-import type { ProfileId } from "../../../src/runtime/profile.ts";
+import { detectProfile, type ProfileId } from "../../../src/runtime/profile.ts";
 import type { AgentHandler, LlmRequest } from "../agent/hostRequests.ts";
 import {
   computed,
@@ -43,7 +44,11 @@ import {
   useAutosaveController,
   writeAutosave,
 } from "../saves/useAutosaveController.ts";
-import { clearCachedGame } from "../project/gameStorage.ts";
+import {
+  clearCachedGame,
+  loadAuthoredGame,
+  setStoredRoomGeneration,
+} from "../project/gameStorage.ts";
 import { resolveProgressTarget } from "../project/progressBinding.ts";
 import { createProjectPublication } from "./projectPublication.ts";
 import {
@@ -860,7 +865,6 @@ export function useEngine(
   async function adoptHistorySession(game: BootedGame, boot: HistoryBoot, snapshot: unknown) {
     const worker = link.getWorker();
     const editable = activeProjectSession(sessionMode) !== null || sessionMode.mode === "create";
-    const { loadAuthoredGame } = await import("../project/gameStorage.ts");
     if (lifecycle.getBootedGame() !== game || link.getWorker() !== worker) return;
     if (!editable || game.installed || !game.projectId) {
       const controller = await loadAuthoringController();
@@ -875,18 +879,9 @@ export function useEngine(
     const data = await loadAuthoredGame(game.projectId);
     if (lifecycle.getBootedGame() !== game || link.getWorker() !== worker) return;
     if (data === null) throw new Error("The saved project is missing. Reopen the game.");
-    const [
-      { readProjectWorkspace },
-      { historyProjectDocuments },
-      { readProjectDocuments },
-      { diffProjectDocuments },
-      { detectProfile },
-    ] = await Promise.all([
-      import("../../../src/authoring/projectWorkspace.ts"),
+    const [{ historyProjectDocuments }, { readProjectDocuments }] = await Promise.all([
       import("../history/historyProject.ts"),
       import("../../../src/authoring/projectDocuments.ts"),
-      import("../../../src/authoring/projectContent.ts"),
-      import("../../../src/runtime/profile.ts"),
     ]);
     const files = Object.fromEntries(
       Object.entries(boot.files).map(([name, bytes]) => [name, base64ToBytes(bytes)]),
@@ -1778,7 +1773,6 @@ export function useEngine(
         const existingSession = activeProjectSession(sessionMode);
         if (existingSession && existingSession.runToken !== reply.grant.runToken) {
           await existingSession.flush();
-          const { loadAuthoredGame } = await import("../project/gameStorage.ts");
           const saved = await loadAuthoredGame(data.projectId);
           if (
             !isModeEpochCurrent(sessionMode, change, "create") ||
@@ -1897,7 +1891,6 @@ export function useEngine(
         await session.flush();
         return;
       }
-      const { setStoredRoomGeneration } = await import("../project/gameStorage.ts");
       await setStoredRoomGeneration(projectId, enabled, expectedGeneration);
     },
     previewImageCels(bytes: Uint8Array | null, loops?: readonly number[]): void {
