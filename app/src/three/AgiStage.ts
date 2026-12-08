@@ -12,7 +12,8 @@
  * areas bloom together and dark ones show their lines; a slot mask of RGB
  * phosphors on device pixels; halation scattered in the glass (crtGlow.ts);
  * and gently curved glass with antialiased rounded corners. Play uses it;
- * editing always shows the crisp frame through the flat material.
+ * editing and CRT Off show the crisp frame through the flat material, which
+ * is exactly the game's pixels.
  *
  * The canvas renders at its real device-pixel size. The phosphor mask uses
  * integer device-pixel periods in screen space, so neither the warp nor CSS
@@ -116,9 +117,10 @@ const CRT = {
 };
 
 /**
- * Keyboard attention: while the game has the keyboard, a light traces the
- * inside of the glass; in Play the picture dims like a monitor in standby
- * when the keyboard is elsewhere. Lengths are CSS pixels.
+ * Keyboard attention under the CRT: while the game has the keyboard, a light
+ * traces the inside of the glass; in Play the picture dims like a monitor in
+ * standby when the keyboard is elsewhere. CRT Off draws neither, so the frame
+ * stays exact. Lengths are CSS pixels.
  */
 const ATTENTION = {
   /** The accent colour (--action, #79e5e6) in linear light. */
@@ -160,6 +162,7 @@ export class AgiStage {
   /** Picture brightness: 1 awake, lower in standby. */
   private readonly wakeLevel = uniform(1);
   private attention = { focus: 0, wake: 1 };
+  private attentionTarget = { focus: 0, wake: 1 };
   private attentionRaf: number | null = null;
   private readonly isWebGpu: boolean;
   private readonly observer: ResizeObserver | null;
@@ -266,14 +269,13 @@ export class AgiStage {
         .mul(focusLevel);
     };
 
-    // Editing and CRT-off: one direct texture fetch, the crisp frame.
+    // Editing and CRT Off: one direct texture fetch, exactly the game's
+    // pixels. No keyboard light or standby dimming is drawn into the picture;
+    // the page outlines the screen instead (PlayArea `.screen.flat-keys`).
     this.flatMaterial = new MeshBasicNodeMaterial();
     this.flatMaterial.colorNode = Fn(() => {
       const p = uv();
-      const sampleUv = vec2(p.x, float(1.0).sub(p.y));
-      const picture = texture(frame, sampleUv).rgb.mul(wakeLevel);
-      // The crisp frame has no border, so its glow stays close to the edge.
-      return picture.add(rimLight(edgeDistance(p, 0.0), float(0.5)));
+      return texture(frame, vec2(p.x, float(1.0).sub(p.y))).rgb;
     })();
 
     const crtAmount = this.amount;
@@ -746,17 +748,27 @@ export class AgiStage {
 
   /**
    * Show whether the game has the keyboard: `focused` lights the glass edge,
-   * `standby` dims the picture. Both fade unless reduced motion is preferred.
+   * `standby` dims the picture. Both fade under the CRT unless reduced motion
+   * is preferred; CRT Off snaps them silently so turning CRT back on shows the
+   * current state immediately without running an idle fade loop on the flat pass.
    */
   setAttention(focused: boolean, standby: boolean): void {
     if (this.disposed) return;
     const target = { focus: focused ? 1 : 0, wake: standby ? ATTENTION.standby : 1 };
+    this.attentionTarget = target;
+    if (this.attentionRaf !== null) cancelAnimationFrame(this.attentionRaf);
+    this.attentionRaf = null;
+    if (this.amount.value <= 0) {
+      this.attention = { ...target };
+      this.focusLevel.value = target.focus;
+      this.wakeLevel.value = target.wake;
+      return;
+    }
+    const from = { ...this.attention };
+    if (from.focus === target.focus && from.wake === target.wake) return;
     const instant =
       typeof requestAnimationFrame === "undefined" ||
       (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
-    if (this.attentionRaf !== null) cancelAnimationFrame(this.attentionRaf);
-    this.attentionRaf = null;
-    const from = { ...this.attention };
     const start = performance.now();
     const step = (now: number) => {
       const t = instant ? 1 : Math.min(1, (now - start) / ATTENTION.fade);
@@ -782,6 +794,13 @@ export class AgiStage {
     if (this.disposed) return;
     this.amount.value = Number.isFinite(amount) ? Math.min(1, Math.max(0, amount)) : 0;
     this.quad.material = this.amount.value > 0 ? this.crtMaterial : this.flatMaterial;
+    if (this.amount.value <= 0 && this.attentionRaf !== null) {
+      cancelAnimationFrame(this.attentionRaf);
+      this.attentionRaf = null;
+      this.attention = { ...this.attentionTarget };
+      this.focusLevel.value = this.attention.focus;
+      this.wakeLevel.value = this.attention.wake;
+    }
     if (this.amount.value > CRT_STAGES.light[0]) this.updateGlow();
     // Static rooms and paused games may not emit another frame. Apply the
     // display setting immediately using the texture already on the GPU.

@@ -249,6 +249,8 @@ watch(layoutDragging, (dragging) => {
   const el = stageEl.value;
   if (!dragging && el) stageBox.value = { width: el.clientWidth, height: el.clientHeight };
 });
+/** Flat presentation (CRT Off or 2D fallback) outlines `.screen` instead of lighting CRT glass. */
+const flatScreen = computed(() => !gpuBackend.value || props.crtAmount <= 0);
 const stageStyle = computed(() => {
   const box = stageBox.value;
   if (props.touchControls || !box || box.width <= 0 || box.height <= 0) return undefined;
@@ -1098,6 +1100,7 @@ defineExpose({
           active: state.phase === 'running',
           'gpu-stage': !!gpuBackend,
           tube: !!gpuBackend && crtAmount > 0,
+          'flat-keys': flatScreen && gameFocused,
           shaking: shakeSurfaceStyle !== undefined,
           remixing: state.powerUp.open && state.powerUp.mode !== 'ask',
         }"
@@ -1545,9 +1548,10 @@ defineExpose({
 .input-row input {
   font-size: var(--text-lg);
 }
-/* The GPU stage lights its own glass while the game has the keyboard
-   (AgiStage setAttention); the 2D fallback keeps an outline. */
-.screen:not(.gpu-stage):has(.input-row input:focus) {
+/* The CRT lights its own glass while the game has the keyboard (AgiStage
+   setAttention). Flat screens (CRT Off and the 2D fallback) outline the
+   screen outside the picture instead. */
+.screen.flat-keys {
   outline: 2px solid var(--action-line);
   outline-offset: 3px;
 }
