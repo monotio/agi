@@ -86,12 +86,16 @@ type CompletedScreenGesture =
       readonly pointerId: number;
       readonly pointerType: string;
       readonly button: number;
+      readonly clientX: number;
+      readonly clientY: number;
     }
   | {
       readonly kind: "suppress-click";
       readonly pointerId: number;
       readonly pointerType: string;
       readonly button: number;
+      readonly clientX: number;
+      readonly clientY: number;
     };
 
 interface SuppressedClickEntry {
@@ -99,10 +103,17 @@ interface SuppressedClickEntry {
   readonly button: number;
 }
 
+interface ConcurrentMouseEntry {
+  readonly pointerId: number;
+  readonly button: number;
+  readonly released: boolean;
+}
+
 interface ScreenPointerState {
   readonly active: ActiveScreenGesture | null;
   readonly completed: CompletedScreenGesture | null;
   readonly suppressedClicks: readonly SuppressedClickEntry[];
+  readonly concurrentMice: readonly ConcurrentMouseEntry[];
   readonly rightButtonOwner: RightButtonOwner | null;
   readonly nextTimerId: number;
 }
@@ -139,6 +150,7 @@ export function createScreenPointerState(): ScreenPointerState {
     active: null,
     completed: null,
     suppressedClicks: [],
+    concurrentMice: [],
     rightButtonOwner: null,
     nextTimerId: 1,
   };
@@ -182,9 +194,20 @@ export function screenPointerDown(
     state.active.pointerType === "mouse";
 
   // Isolate secondary pointers while an initiating touch/pen or captured menu
-  // drag owns the screen.
+  // drag owns the screen, while noting a concurrent hardware mouse press so its
+  // subsequent click is never mistaken for a WebKit synthetic touch click.
   if (state.active !== null && state.active.pointerId !== ev.pointerId && !staleUncapturedMouse) {
-    return { state, effects: [] };
+    if (ev.pointerType !== "mouse") return { state, effects: [] };
+    return {
+      state: {
+        ...state,
+        concurrentMice: [
+          ...state.concurrentMice.filter((entry) => entry.pointerId !== ev.pointerId),
+          { pointerId: ev.pointerId, button: ev.button, released: false },
+        ],
+      },
+      effects: [],
+    };
   }
 
   // Same pointer pressing again without a prior release cleanly retires its stale gesture.
@@ -192,6 +215,7 @@ export function screenPointerDown(
   const suppressedClicks = state.suppressedClicks.filter(
     (entry) => entry.pointerId !== ev.pointerId,
   );
+  const concurrentMice: readonly ConcurrentMouseEntry[] = [];
   const rightButtonOwner =
     ev.button === 2 ? resolveRightButtonOwner(ctx, false) : state.rightButtonOwner;
 
@@ -209,6 +233,7 @@ export function screenPointerDown(
           active: null,
           completed: null,
           suppressedClicks,
+          concurrentMice,
           rightButtonOwner,
         },
       };
@@ -230,6 +255,7 @@ export function screenPointerDown(
         },
         completed: null,
         suppressedClicks,
+        concurrentMice,
         rightButtonOwner,
       },
     };
@@ -260,6 +286,7 @@ export function screenPointerDown(
         },
         completed: null,
         suppressedClicks,
+        concurrentMice,
         rightButtonOwner,
         nextTimerId: timerId + 1,
       },
@@ -278,6 +305,7 @@ export function screenPointerDown(
       },
       completed: null,
       suppressedClicks,
+      concurrentMice,
       rightButtonOwner,
     },
   };
@@ -364,7 +392,25 @@ export function screenPointerUp(
 ): ScreenPointerTransition {
   const active = state.active;
   if (active === null || active.pointerId !== ev.pointerId) {
-    return { state, effects: [] };
+    if (
+      !state.concurrentMice.some(
+        (entry) =>
+          entry.pointerId === ev.pointerId && entry.button === ev.button && !entry.released,
+      )
+    ) {
+      return { state, effects: [] };
+    }
+    return {
+      effects: [],
+      state: {
+        ...state,
+        concurrentMice: state.concurrentMice.map((entry) =>
+          entry.pointerId === ev.pointerId && entry.button === ev.button
+            ? { ...entry, released: true }
+            : entry,
+        ),
+      },
+    };
   }
 
   if (active.kind === "menu-drag") {
@@ -407,6 +453,8 @@ export function screenPointerUp(
                 pointerId: active.pointerId,
                 pointerType: active.pointerType,
                 button: active.button,
+                clientX: ev.clientX,
+                clientY: ev.clientY,
               }
             : null,
       },
@@ -425,6 +473,8 @@ export function screenPointerUp(
               pointerId: active.pointerId,
               pointerType: active.pointerType,
               button: active.button,
+              clientX: ev.clientX,
+              clientY: ev.clientY,
             }
           : null,
     },
@@ -456,9 +506,15 @@ export function screenPointerCancel(
 ): ScreenPointerTransition {
   if (pointerId !== undefined) {
     const nextSuppressed = state.suppressedClicks.filter((entry) => entry.pointerId !== pointerId);
+    const nextConcurrentMice = state.concurrentMice.filter(
+      (entry) => entry.pointerId !== pointerId,
+    );
     const activeMatches = state.active !== null && state.active.pointerId === pointerId;
     if (!activeMatches) {
-      if (nextSuppressed.length === state.suppressedClicks.length) {
+      if (
+        nextSuppressed.length === state.suppressedClicks.length &&
+        nextConcurrentMice.length === state.concurrentMice.length
+      ) {
         return { state, effects: [] };
       }
       return {
@@ -466,6 +522,7 @@ export function screenPointerCancel(
         state: {
           ...state,
           suppressedClicks: nextSuppressed,
+          concurrentMice: nextConcurrentMice,
           completed: state.completed?.pointerId === pointerId ? null : state.completed,
         },
       };
@@ -477,11 +534,17 @@ export function screenPointerCancel(
         active: null,
         completed: null,
         suppressedClicks: nextSuppressed,
+        concurrentMice: nextConcurrentMice,
       },
     };
   }
   const effects = cancelActiveEffects(state.active);
-  if (state.active === null && state.completed === null && state.suppressedClicks.length === 0) {
+  if (
+    state.active === null &&
+    state.completed === null &&
+    state.suppressedClicks.length === 0 &&
+    state.concurrentMice.length === 0
+  ) {
     return { state, effects: [] };
   }
   return {
@@ -491,6 +554,7 @@ export function screenPointerCancel(
       active: null,
       completed: null,
       suppressedClicks: [],
+      concurrentMice: [],
     },
   };
 }
@@ -512,6 +576,7 @@ export function screenPointerModeChange(
       active: null,
       completed: null,
       suppressedClicks: [],
+      concurrentMice: [],
       rightButtonOwner,
     },
   };
@@ -607,16 +672,40 @@ export function screenPointerClick(
       };
     }
 
+    const concurrentMouseIndex = state.concurrentMice.findIndex(
+      (entry) => entry.pointerId === ev.pointerId && entry.button === ev.button && entry.released,
+    );
+    if (concurrentMouseIndex !== -1) {
+      return {
+        state: {
+          ...state,
+          concurrentMice: state.concurrentMice.filter((_, i) => i !== concurrentMouseIndex),
+        },
+        effects: [
+          {
+            type: "tap",
+            pointerType: "mouse",
+            button: ev.button,
+            clientX: ev.clientX,
+            clientY: ev.clientY,
+          },
+        ],
+      };
+    }
+
     // WebKit synthesizes click after touchend as a default mouse PointerEvent
-    // (pointerId 1, pointerType "mouse") even though touch pointerdown/pointerup
-    // ran under pointerId 0 without any mouse pointerdown. Match that pending
-    // non-mouse completion while leaving secondary touch/pen pointers isolated.
+    // (pointerId 1, pointerType "mouse") at the touch release coordinates even
+    // though touch pointerdown/pointerup ran under pointerId 0 without any mouse
+    // pointerdown. Match that pending non-mouse completion at its release spot
+    // while keeping concurrent mouse presses and secondary touch/pen isolated.
     if (
       state.active === null &&
       state.completed !== null &&
       state.completed.button === ev.button &&
       state.completed.pointerType !== "mouse" &&
-      (!ev.pointerType || ev.pointerType === "mouse")
+      (!ev.pointerType || ev.pointerType === "mouse") &&
+      Math.abs(ev.clientX - state.completed.clientX) <= 2 &&
+      Math.abs(ev.clientY - state.completed.clientY) <= 2
     ) {
       const completed = state.completed;
       if (completed.kind === "suppress-click") {

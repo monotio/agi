@@ -736,19 +736,23 @@ function handleScreenTap(tap: {
       if (amigaDialogOpen.value) sendScreenClick(tap.clientX, tap.clientY);
       else if (props.touchControls && state.modal !== "save" && state.modal !== "restore")
         dismissModal(screenFramePoint(tap.clientX, tap.clientY) ?? undefined);
-      else if (!props.touchControls) sendScreenClick(tap.clientX, tap.clientY);
+      if (!props.touchControls) inputEl.value?.focus({ preventScroll: true });
       return;
     }
     if (
       screenClickMove.value !== "none" &&
-      (!props.touchControls ||
-        (state.inputEnabled && !state.waitingForKey && !state.textMode && !hasKeyPrompt.value))
+      state.inputEnabled &&
+      !state.waitingForKey &&
+      !state.textMode &&
+      !hasKeyPrompt.value
     ) {
       sendScreenClick(tap.clientX, tap.clientY);
+      if (!props.touchControls) inputEl.value?.focus({ preventScroll: true });
       return;
     }
     if (screenClickWalks()) {
       sendScreenWalkClick(tap.clientX, tap.clientY);
+      if (!props.touchControls) inputEl.value?.focus({ preventScroll: true });
       return;
     }
     if (props.touchControls) {
@@ -756,7 +760,9 @@ function handleScreenTap(tap: {
       // or, on a "press any key" screen whose script maps Enter, the key the
       // hint names instead.
       sendKey(hasKeyPrompt.value ? (keyPromptKeys.value[0]?.[0] ?? AGI_KEY.ENTER) : AGI_KEY.ENTER);
+      return;
     }
+    inputEl.value?.focus({ preventScroll: true });
     return;
   }
   // A mouse click is also pointer input on Amiga and IIgs profiles, and walks

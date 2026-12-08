@@ -41,7 +41,7 @@ function clickGame(repeatPlayerControl = false, acceptInput = false, pacing = 0)
          animate.obj(o0); load.view(0); set.view(o0, 0); position(o0, 20, 100);
          assignn(v251, 1); step.size(o0, v251); step.time(o0, v251); draw(o0);
          set.key(1, 4, 1);
-         ${acceptInput ? "accept.input();" : ""}
+         ${acceptInput ? "accept.input();" : "prevent.input();"}
        }
        if (controller(c1)) { print("Hello"); }
        ${repeatPlayerControl ? "player.control();" : ""}
@@ -360,6 +360,27 @@ test.describe("by touch", () => {
     const settled = await textHook(page);
     expect([settled.egoX, settled.egoY]).toEqual([78, 100]);
   });
+
+  for (const profile of ["amiga-2.316", "iigs-1.014"] as const) {
+    test(`hiding On-screen controls does not let a touch tap walk ego during prevent.input on ${profile} @phone`, async ({
+      page,
+    }) => {
+      await isolateStorage(page);
+      await page.addInitScript(() => {
+        localStorage.setItem("monotio_agi.crtAmount", "0");
+        localStorage.setItem("monotio_agi.touchControls", "off");
+      });
+      await page.goto("/");
+      await bootClickGame(page, `tap-cutscene-${profile}`, profile, false, false);
+      await expect(page.getByTestId("touch-controls")).toBeHidden();
+
+      await tapFramePixel(page, 161, 108);
+      await observe(page);
+      await waitForCycles(page, 4);
+      const cutscene = await textHook(page);
+      expect([cutscene.egoX, cutscene.egoY]).toEqual([20, 100]);
+    });
+  }
 });
 
 for (const target of [

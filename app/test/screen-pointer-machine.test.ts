@@ -638,3 +638,102 @@ test("WebKit synthetic mouse-typed click (pointerId 1, pointerType mouse) after 
   assert.equal(suppressed.state.completed, null);
   assert.deepEqual(suppressed.state.suppressedClicks, []);
 });
+
+test("hybrid mouse press during a touch title-bar long press emits the real mouse click and still suppresses the long-press click", () => {
+  const c = ctx({ presentation: "amiga", amigaMenuReady: true });
+
+  // Finger 0 long-presses Amiga title bar -> opens sticky menu.
+  let base = createScreenPointerState();
+  base = screenPointerDown(
+    base,
+    down({
+      pointerId: 0,
+      pointerType: "touch",
+      button: 0,
+      isPrimary: true,
+      clientX: 100,
+      clientY: 4,
+      titleBarPoint: { x: 100, y: 4 },
+    }),
+    c,
+  ).state;
+  base = screenPointerLongPressTimeout(base, 1, true).state;
+
+  // Real mouse button 0 presses elsewhere while finger 0 is still held down.
+  base = screenPointerDown(
+    base,
+    down({ pointerId: 1, pointerType: "mouse", button: 0, clientX: 140, clientY: 28 }),
+    c,
+  ).state;
+
+  // Lift finger 0, then release mouse 1.
+  base = screenPointerUp(base, { pointerId: 0, button: 0, clientX: 100, clientY: 4 }).state;
+  base = screenPointerUp(base, { pointerId: 1, button: 0, clientX: 140, clientY: 28 }).state;
+
+  // 1. Hardware mouse click arrives first: must NOT be swallowed by finger 0's suppression.
+  const afterMouseClick = screenPointerClick(base, {
+    pointerId: 1,
+    pointerType: "mouse",
+    button: 0,
+    clientX: 140,
+    clientY: 28,
+  });
+  assert.deepEqual(afterMouseClick.effects, [
+    { type: "tap", pointerType: "mouse", button: 0, clientX: 140, clientY: 28 },
+  ]);
+
+  // Delayed synthetic click from finger 0's long press is STILL suppressed
+  // (both when tagged with touch pointerId 0 and when synthesized as WebKit pointerId 1 at (100, 4)).
+  const chromiumDelayed = screenPointerClick(afterMouseClick.state, {
+    pointerId: 0,
+    pointerType: "touch",
+    button: 0,
+    clientX: 100,
+    clientY: 4,
+  });
+  assert.deepEqual(chromiumDelayed.effects, []);
+
+  const webkitDelayed = screenPointerClick(afterMouseClick.state, {
+    pointerId: 1,
+    pointerType: "mouse",
+    button: 0,
+    clientX: 100,
+    clientY: 4,
+  });
+  assert.deepEqual(webkitDelayed.effects, []);
+
+  // 2. Even if the real mouse click was pressed and released at the exact same coordinates (100, 4),
+  // its observed mouse pointerdown + pointerup distinguishes it from WebKit's synthetic touch click.
+  let sameSpot = createScreenPointerState();
+  sameSpot = screenPointerDown(
+    sameSpot,
+    down({
+      pointerId: 0,
+      pointerType: "touch",
+      button: 0,
+      isPrimary: true,
+      clientX: 100,
+      clientY: 4,
+      titleBarPoint: { x: 100, y: 4 },
+    }),
+    c,
+  ).state;
+  sameSpot = screenPointerLongPressTimeout(sameSpot, 1, true).state;
+  sameSpot = screenPointerDown(
+    sameSpot,
+    down({ pointerId: 1, pointerType: "mouse", button: 0, clientX: 100, clientY: 4 }),
+    c,
+  ).state;
+  sameSpot = screenPointerUp(sameSpot, { pointerId: 0, button: 0, clientX: 100, clientY: 4 }).state;
+  sameSpot = screenPointerUp(sameSpot, { pointerId: 1, button: 0, clientX: 100, clientY: 4 }).state;
+  const sameSpotMouseClick = screenPointerClick(sameSpot, {
+    pointerId: 1,
+    pointerType: "mouse",
+    button: 0,
+    clientX: 100,
+    clientY: 4,
+  });
+  assert.deepEqual(sameSpotMouseClick.effects, [
+    { type: "tap", pointerType: "mouse", button: 0, clientX: 100, clientY: 4 },
+  ]);
+});
