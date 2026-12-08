@@ -133,6 +133,25 @@ The public site at [agi.monotio.com](https://agi.monotio.com/) deploys from
 4. Delete `release/X.Y` after its `vX.Y.0` tag. Tags are permanent; the branch
    is temporary.
 
+#### Release cut checklist
+
+Before opening the final `release/X.Y` → `main` pull request:
+
+- [ ] Complete a whole-change cross-vendor review covering failure paths,
+      second-tab concurrency and closing before writes commit.
+- [ ] Sync public docs and in-app help with shipped behavior:
+      [README.md](../README.md), [docs/features.md](features.md),
+      `app/src/shell/helpContent.ts` and `docs/media/`.
+- [ ] Update [CHANGELOG.md](../CHANGELOG.md) with the release date (`YYYY-MM-DD`)
+      and contributor credits.
+- [ ] Bump `version` in both `package.json` and `app/package.json` to `X.Y.0`.
+- [ ] Run the full Linux WebKit suite (`npm run e2e:webkit:linux`),
+      `npm --prefix app run e2e:walkthrough-full`, and an original/fan game
+      playtest audit.
+- [ ] Open and merge the release pull request into `main`, verify the deployed
+      site (`scripts/verify-deploy.ts` and `e2e:production`), tag `vX.Y.0`,
+      publish the GitHub Release, and delete `release/X.Y`.
+
 A patch release is a hotfix. It branches from the latest `main`, sets both
 package versions to `X.Y.Z`, and merges into `main` through its own fully
 checked pull request, with the same full walkthrough run before it is

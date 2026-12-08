@@ -152,6 +152,13 @@ Steps 3 and 4 apply to implementation lanes.
 ## Every lane
 
 - Every wait loop has a deadline.
+- Pass `--test-timeout=60000` on lane `node --test` invocations so an unclosed
+  timer or unresolved promise fails fast instead of hanging the lane.
+- Assign a distinct `AGI_E2E_PORT` per lane (`5231`, `5232`, …) when running
+  Playwright in parallel so lanes never collide on the default port `5199`.
+- In Codex `--read-only` review lanes, run probes through `node --test` or plain
+  script files and heredocs rather than piping `python3 -c '...' | node --input-type=...`,
+  which can trigger server-side safety filter false positives.
 - In zsh, an unquoted `$var` does not word-split. Pass multiple arguments with an
   array, such as `specs=(a b)` followed by `command "${specs[@]}"`.
 - The headed `split-wipe.spec.ts` run needs the full Chromium build. Install it
@@ -218,8 +225,9 @@ checkout (`AGI_LANE_NOTES_DIR` overrides the root). For each lane `<name>`:
 Without `--wait` the command continues in the background under `nohup`. An
 existing log is refused; after inspecting a stopped run, `--rerun` archives its
 files with a UTC timestamp and starts again. A live lane is never archived.
-`lane:status` shows each lane's PID, state (running, exited N, stale) and last log
-line. Wait by the recorded PID, never by a `pgrep` command pattern; the exit file
+`lane:status` shows each lane's PID, state (running, exited N, stale), last log
+line and, for running lanes, the deepest active child process with its elapsed
+time (or `idle`). Wait by the recorded PID, never by a `pgrep` command pattern; the exit file
 and line record command completion, and the report and verification evidence
 determine whether the task succeeded.
 
@@ -264,6 +272,25 @@ determine whether the task succeeded.
 - Open the report as [Working together](../AGENTS.md#working-together) specifies,
   followed by file changes, fail-first evidence, test replacements, screenshot
   evidence, failures and uncertainties. Keep private reports out of git.
+
+### Adversarial storage and state-machine probe checklist
+
+When reviewing or testing storage, persistence, lock handoff, worker lifecycle
+or state-machine changes, probe these failure modes explicitly:
+
+- **Two-tab lock contention:** open a second writer on the same storage and
+  verify stale-tab fencing, read-only fallback and ownership handoff.
+- **Quota failure mid-handoff:** reject an IndexedDB or browser-storage write
+  mid-commit and verify drafts, journals and recovery state stay intact.
+- **Crash between dual writes:** interrupt between journal write and durable
+  commit (or between metadata and body writes) and verify recovery replays
+  idempotently without data loss or duplicate commits.
+- **`dispose()` inside callbacks:** tear down the controller, session or lock
+  owner synchronously from inside a listener, timer or async continuation and
+  verify no post-dispose writes or dangling callbacks fire.
+- **Previous-release compatibility replay:** inspect or replay the previous
+  release tag's format/schema (for example `git show v1.2.x:<path>`) to verify
+  released saves, archives and browser data still load cleanly.
 
 ## Orchestrate
 

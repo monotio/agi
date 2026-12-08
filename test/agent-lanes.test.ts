@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, test } from "node:test";
+import { activeChild, formatElapsed, laneStatus } from "../scripts/agent-lanes/status.mjs";
 import { DEADLINES } from "./deadlines.ts";
 
 const scripts =
@@ -627,6 +628,72 @@ test("lane:status shows pid, state and last log line for running, exited and sta
     assert.deepEqual(rows["gone"], { pid: "pid 999999", state: "stale", last: "Working on it" });
   } finally {
     rmSync(hold);
+  }
+});
+
+test("lane:status reports deepest active leaf child command and elapsed time, or idle", () => {
+  assert.equal(formatElapsed("00:05"), "5s");
+  assert.equal(formatElapsed("00:00"), "0s");
+  assert.equal(formatElapsed("24:16"), "24m16s");
+  assert.equal(formatElapsed("01:02:03"), "1h02m03s");
+  assert.equal(formatElapsed("2-03:04:05"), "2d03h04m05s");
+
+  const table = [
+    { pid: 100, ppid: 1, stat: "S", etime: "30:00", command: "sh -c lane-agent" },
+    { pid: 101, ppid: 100, stat: "S", etime: "29:59", command: "node session.mjs" },
+    { pid: 102, ppid: 101, stat: "S", etime: "29:58", command: "agy -p brief" },
+    { pid: 103, ppid: 102, stat: "S", etime: "24:20", command: "sh -c npm test" },
+    { pid: 104, ppid: 103, stat: "R", etime: "24:16", command: "node --test test/foo.test.ts" },
+    { pid: 105, ppid: 103, stat: "S", etime: "00:08", command: "node --test test/bar.test.ts" },
+    { pid: 106, ppid: 104, stat: "Z", etime: "00:01", command: "<defunct>" },
+    { pid: 200, ppid: 1, stat: "S", etime: "05:00", command: "sh -c lone-lane" },
+  ];
+  // Picks deepest non-zombie leaf (depth 4), breaking ties by longest elapsed time.
+  assert.equal(activeChild(100, table), "child: node --test test/foo.test.ts (24m16s)");
+  // A running lane with no non-zombie descendants reports idle.
+  assert.equal(activeChild(200, table), "idle");
+
+  // laneStatus stays resilient if reading the process table throws.
+  const pids = join(notes(), "pids");
+  mkdirSync(pids, { recursive: true });
+  writeFileSync(join(pids, "live.pid"), "100\n");
+  const rows = laneStatus({
+    notes: notes(),
+    inspect: () => "Mon Jan  1 00:00:00 2026 sh",
+    readTable: () => {
+      throw new Error("ps unavailable");
+    },
+  });
+  assert.equal(rows[0]?.state, "running");
+  assert.equal(rows[0]?.child, "idle");
+
+  // Live CLI check: a running lane with a spawned sleep 60 child surfaces it in column 5.
+  const childPidFile = join(sandbox, "status-child.pid");
+  writeFileSync(hold, "");
+  assert.equal(
+    runLane(["with-child", "sol-high", brief(), repo], { FAKE_CHILD_PID_FILE: childPidFile })
+      .status,
+    0,
+  );
+  try {
+    for (let i = 0; i < 100 && !existsSync(childPidFile); i++) spawnSync("sleep", ["0.05"]);
+    const output = execFileSync("node", [join(scripts, "status.mjs")], {
+      cwd: repo,
+      encoding: "utf8",
+      env: env(),
+    });
+    const line = output
+      .trim()
+      .split("\n")
+      .find((row) => row.startsWith("with-child\t"));
+    assert.ok(line, output);
+    const cols = line.split("\t");
+    assert.equal(cols.length, 5, line);
+    assert.equal(cols[2], "running");
+    assert.match(cols[4] ?? "", /^child: sleep 60 \(\d+(?:s|m\d{2}s)\)$/);
+  } finally {
+    rmSync(hold);
+    stopLaneCli(["with-child"], { AGI_LANE_STOP_GRACE_MS: "2000" });
   }
 });
 
