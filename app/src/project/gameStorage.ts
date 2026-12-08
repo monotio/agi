@@ -1550,10 +1550,36 @@ async function recoverProjectJournal(
       ...(base.baseData === undefined ? {} : { baseData: base.baseData }),
     };
   const { rebuildProjectJournal } = await import("./projectSessionCore.ts");
-  const rebuilt = await rebuildProjectJournal(base.data!, capture, {
-    commit: commitProject,
-    fingerprint: authoringFingerprint,
-  });
+  let rebuilt: ProjectCommitRequest;
+  try {
+    rebuilt = await rebuildProjectJournal(base.data!, capture, {
+      commit: commitProject,
+      fingerprint: authoringFingerprint,
+    });
+  } catch (error) {
+    if (
+      capture.editorIntent === true ||
+      !(error instanceof Error) ||
+      error instanceof DOMException ||
+      error.name !== "ProjectJournalRefusalError"
+    )
+      throw error;
+    // Compact journals created before typed binding expansion recorded untyped
+    // buildIds (v1.2.x). Retry strictly under the released untyped expansion and
+    // require exact reproduction of base buildId, final buildId and document image.
+    const [{ withUntypedWorkingImage }, { withUntypedProjectEditReplay }] = await Promise.all([
+      import("./projectWorkingImage.ts"),
+      import("../../../src/authoring/projectEdit.ts"),
+    ]);
+    rebuilt = await withUntypedWorkingImage(capture.base.buildId, () =>
+      withUntypedProjectEditReplay(() =>
+        rebuildProjectJournal(base.data!, capture, {
+          commit: commitProject,
+          fingerprint: authoringFingerprint,
+        }),
+      ),
+    );
+  }
   const written = await writeProjectCommit(rebuilt, capture.hash, automatic, stage);
   return written === undefined ? undefined : { receipt: written.receipt, baseData: base.data! };
 }

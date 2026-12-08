@@ -6,6 +6,25 @@ import { sha256Hex } from "../../../src/crypto.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
 
+let untypedWorkingImage: { readonly expectedBaseBuildId?: string } | undefined;
+
+/**
+ * Scope released v1.2.x untyped expansion for one synchronous journal-recovery open.
+ * Cleared immediately before any async replay awaits so concurrent opens stay isolated.
+ */
+export function withUntypedWorkingImage<T>(
+  expectedBaseBuildId: string | undefined,
+  run: () => T,
+): T {
+  const previous = untypedWorkingImage;
+  untypedWorkingImage = expectedBaseBuildId === undefined ? {} : { expectedBaseBuildId };
+  try {
+    return run();
+  } finally {
+    untypedWorkingImage = previous;
+  }
+}
+
 export function compileWorkingProjectImage(input: {
   readonly files: Readonly<Record<string, Uint8Array>>;
   readonly profileId: ProfileId;
@@ -14,6 +33,7 @@ export function compileWorkingProjectImage(input: {
   readonly history?: ProjectHistoryState;
   readonly documentId?: string;
 }) {
+  const untyped = untypedWorkingImage;
   const revision = computeResourceRevision(input.files);
   const candidates = [input.documents];
   const history = input.history;
@@ -53,8 +73,16 @@ export function compileWorkingProjectImage(input: {
         files: input.files,
         profileId: input.profileId,
         documents,
+        ...(untyped !== undefined
+          ? { bindingExpansion: "untyped" as const }
+          : { base: { documents, profileId: input.profileId } }),
       });
-      if (compiled.build.identity.revision === revision) return compiled;
+      if (
+        compiled.build.identity.revision === revision &&
+        (untyped?.expectedBaseBuildId === undefined ||
+          compiled.build.identity.buildId === untyped.expectedBaseBuildId)
+      )
+        return compiled;
     } catch {
       /* Incomplete source remains current; another commit may describe the running bytes. */
     }
@@ -68,11 +96,22 @@ export function compileWorkingProjectImage(input: {
       { name: "ProjectJournalRefusalError" },
     );
   try {
-    return compileProjectDocuments({
+    const compiled = compileProjectDocuments({
       files: input.files,
       profileId: input.profileId,
       documents: input.fallback,
+      ...(untyped !== undefined
+        ? { bindingExpansion: "untyped" as const }
+        : { base: { documents: input.fallback, profileId: input.profileId } }),
     });
+    if (
+      untyped?.expectedBaseBuildId !== undefined &&
+      compiled.build.identity.buildId !== untyped.expectedBaseBuildId
+    )
+      throw Object.assign(new Error("The pending project's base build identity does not match."), {
+        name: "ProjectJournalRefusalError",
+      });
+    return compiled;
   } catch (error) {
     // The compiler is synchronous and uses only the supplied source and bytes.
     // A refused recovery image will fail again with the same inputs.

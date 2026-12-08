@@ -13,6 +13,8 @@ import {
   readMusicDocument,
   readWordsDocument,
   projectDocumentErrorRow,
+  untouchedLegacyLogicKeys,
+  untypedLogicBindings,
   type ProjectDocumentsCompile,
 } from "./projectDocuments.ts";
 import type { ProjectApplication, ProjectModel, ProjectProposal } from "./projectModel.ts";
@@ -67,6 +69,24 @@ export interface PreparedProjectEdit {
   readonly removedResources: readonly string[];
 }
 
+let capturingUntypedReplay = false;
+const untypedReplayModels = new WeakSet<ProjectModel>();
+
+/**
+ * Scope released v1.2.x untyped binding expansion to one journal recovery model.
+ * Only the synchronous session setup registers its model; subsequent async replay
+ * steps consult the per-model set so concurrent sessions stay isolated.
+ */
+export function withUntypedProjectEditReplay<T>(run: () => T): T {
+  const previous = capturingUntypedReplay;
+  capturingUntypedReplay = true;
+  try {
+    return run();
+  } finally {
+    capturingUntypedReplay = previous;
+  }
+}
+
 export function prepareProjectEdit(input: {
   readonly model: ProjectModel;
   readonly proposal: ProjectProposal;
@@ -77,6 +97,8 @@ export function prepareProjectEdit(input: {
 }): PreparedProjectEdit {
   // Check ownership and freshness before any compilation or diagnostics.
   const sourceApplication = input.model.issueApplication(input.proposal);
+  if (capturingUntypedReplay) untypedReplayModels.add(input.model);
+  const untypedReplay = untypedReplayModels.has(input.model);
   const profile = PROFILES[input.profileId];
   if (!profile) throw new Error(`Unknown build profile: ${input.profileId}`);
   const base = input.proposal.base.lastAdmissibleBuild;
@@ -143,13 +165,32 @@ export function prepareProjectEdit(input: {
         throw new ProjectDocumentCompileError("words", error);
       }
     }
+    const compileBase =
+      base === undefined ? undefined : { documents: before, profileId: base.identity.profileId };
+    const untouchedLegacy =
+      !untypedReplay && compileBase !== undefined
+        ? untouchedLegacyLogicKeys({
+            files,
+            profileId: input.profileId,
+            documents,
+            bindings,
+            dictionary,
+            base: compileBase,
+          })
+        : undefined;
+    const untypedBindings =
+      untypedReplay || (untouchedLegacy !== undefined && untouchedLegacy.size > 0)
+        ? untypedLogicBindings(bindings)
+        : undefined;
     for (const [document, source] of Object.entries(documents)) {
       if (!document.startsWith("logic:") || typeof source !== "string") continue;
+      const logicBindings =
+        untypedReplay || untouchedLegacy?.has(document) ? untypedBindings! : bindings;
       for (const entry of createProjectLogicLanguageSnapshot({
         source,
         profile,
         dictionary,
-        bindings,
+        bindings: logicBindings,
       }).diagnostics)
         diagnostics.push({
           document,
@@ -161,9 +202,23 @@ export function prepareProjectEdit(input: {
           preExisting: false,
         });
     }
-    const sourceRange = projectDiagnosticRanges(documents, { profile, dictionary, bindings });
+    const typedSourceRange = projectDiagnosticRanges(documents, { profile, dictionary, bindings });
+    const legacySourceRange =
+      untypedBindings === undefined
+        ? undefined
+        : projectDiagnosticRanges(documents, { profile, dictionary, bindings: untypedBindings });
+    const sourceRange = (origin: { document: string; pc?: number; operand?: number }) =>
+      untypedReplay || untouchedLegacy?.has(origin.document)
+        ? legacySourceRange!(origin)
+        : typedSourceRange(origin);
     // Strict compilation remains the authority for the complete working image.
-    compiled = compileProjectDocuments({ files, profileId: input.profileId, documents });
+    compiled = compileProjectDocuments({
+      files,
+      profileId: input.profileId,
+      documents,
+      ...(compileBase === undefined ? {} : { base: compileBase }),
+      ...(untypedReplay ? { bindingExpansion: "untyped" as const } : {}),
+    });
     const selectedLaunch = input.policy.launch;
     const launchWorld = documents["world"];
     if (selectedLaunch && typeof launchWorld === "string") {

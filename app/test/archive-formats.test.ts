@@ -34,6 +34,24 @@ import { replayHistorySegment } from "./worker-ctx.ts";
 import { testProjectId } from "./identity.ts";
 import type { ProjectContent } from "../../src/authoring/projectContent.ts";
 import { gameRevision } from "../src/project/gameMetadata.ts";
+import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { installWebLocksFixture } from "./webLocksFixture.ts";
+import {
+  decodeJournalValue,
+  encodeJournalValue,
+  type ProjectJournalCapture,
+} from "../src/project/projectJournalCapture.ts";
+import {
+  authoringFingerprint,
+  commitProject,
+  loadAuthoredGame,
+  loadAuthoredGameWithHistoryLifetime,
+} from "../src/project/gameStorage.ts";
+import { restoreProjectEdits } from "../src/project/projectEditsRestore.ts";
+import { openProjectSession } from "../src/project/projectSession.ts";
+import { openContainer } from "../../src/container/container.ts";
+import type { CachedGameData } from "../src/project/gameTypes.ts";
+import type { ProjectId } from "../../src/gameIdentity.ts";
 
 /**
  * The first released archive formats, as the 1.0 app wrote them: a Game and
@@ -260,4 +278,290 @@ test("version 1 optional chats, notes, images, native art and History round trip
     readProjectHistory(opened.project!.projectHistory, sha256Hex).commits[0]?.messageId,
     "reply",
   );
+});
+
+interface CompactJournalFixture {
+  readonly release: string;
+  readonly projectId: ProjectId;
+  readonly lifetime: string;
+  readonly base: unknown;
+  readonly journalKey: string;
+  readonly journal: string;
+  readonly expected: {
+    readonly baseBuildId: string;
+    readonly buildId: string;
+    readonly revision: string;
+    readonly documentId: string;
+    readonly logic0: string;
+    readonly logic1: string;
+    readonly bindings: Record<string, { readonly kind: string; readonly num: number }>;
+  };
+}
+
+function loadCompactJournalV126(): CompactJournalFixture {
+  return JSON.parse(
+    new TextDecoder().decode(fixture("compact-journal-v1.2.6.json")),
+  ) as CompactJournalFixture;
+}
+
+// Shared in-memory browser storage for compact-journal recovery tests because
+// gameStorage caches its opened IDBDatabase connection across tests.
+let sharedRecords: Map<IDBValidKey, unknown> | undefined;
+const sharedStorageValues = new Map<string, string>();
+const sharedStorage = {
+  get length() {
+    return sharedStorageValues.size;
+  },
+  key: (index: number) => [...sharedStorageValues.keys()][index] ?? null,
+  getItem: (key: string) => sharedStorageValues.get(key) ?? null,
+  setItem: (key: string, value: string) => {
+    sharedStorageValues.set(key, value);
+  },
+  removeItem: (key: string) => {
+    sharedStorageValues.delete(key);
+  },
+} as Storage;
+
+function installCompactJournalEnvironment() {
+  if (sharedRecords === undefined) {
+    sharedRecords = installIndexedDbFixture();
+    installWebLocksFixture();
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: sharedStorage });
+  }
+  sharedRecords.clear();
+  sharedStorageValues.clear();
+  return { records: sharedRecords, values: sharedStorageValues, storage: sharedStorage };
+}
+
+function seedV126Base(records: Map<IDBValidKey, unknown>, sample: CompactJournalFixture) {
+  const baseData = decodeJournalValue(sample.base) as CachedGameData;
+  records.set(sample.projectId, {
+    ...structuredClone(baseData),
+    format: "monotio.agi.stored-project",
+    version: 1,
+  });
+  records.set(`lifetime/${sample.projectId}`, {
+    projectId: `lifetime/${sample.projectId}`,
+    epoch: sample.lifetime,
+    deleted: false,
+  });
+  return baseData;
+}
+
+function tamperJournal(
+  raw: string,
+  mutate: (capture: ProjectJournalCapture) => ProjectJournalCapture,
+  rehash: boolean,
+): string {
+  const envelope = JSON.parse(raw) as { version: number; entries: unknown };
+  const entries = decodeJournalValue(envelope.entries) as {
+    attempted: boolean;
+    capture: ProjectJournalCapture;
+  }[];
+  let next = mutate(structuredClone(entries[0]!.capture));
+  if (rehash) {
+    const { hash: _oldHash, ...intent } = next;
+    next = {
+      ...next,
+      hash: sha256Hex(new TextEncoder().encode(JSON.stringify(encodeJournalValue(intent)))),
+    };
+  }
+  entries[0]!.capture = next;
+  return JSON.stringify({ version: envelope.version, entries: encodeJournalValue(entries) });
+}
+
+test("a real v1.2.6 compact journal with named bindings recovers cleanly across loadAuthoredGame and restoreProjectEdits", async (t) => {
+  const sample = loadCompactJournalV126();
+  assert.equal(sample.release, "1.2.6");
+  const { records, values } = installCompactJournalEnvironment();
+
+  // 1. Automatic pending-journal recovery on loadAuthoredGame.
+  seedV126Base(records, sample);
+  values.set(sample.journalKey, sample.journal);
+
+  const recovered = (await loadAuthoredGame(sample.projectId))!;
+  assert.ok(recovered);
+  assert.equal(recovered.generation, 2);
+  assert.equal(recovered.library?.revision, sample.expected.revision);
+  assert.equal(values.has(sample.journalKey), false, "recovered journal is cleared");
+
+  const recoveredDocs = readProjectWorkspace(recovered.workspace!);
+  assert.equal(recoveredDocs["logic:0"], sample.expected.logic0);
+  assert.equal(recoveredDocs["logic:1"], sample.expected.logic1);
+  assert.deepEqual(JSON.parse(recoveredDocs["bindings"] as string), sample.expected.bindings);
+
+  // The stored commit receipt preserves the exact v1.2.6 buildId, commitId, and journalHash.
+  const envelope = JSON.parse(sample.journal) as { entries: unknown };
+  const originalCapture = (
+    decodeJournalValue(envelope.entries) as { capture: ProjectJournalCapture }[]
+  )[0]!.capture;
+  const receiptRecord = records.get(
+    `commit/${sample.projectId}/${originalCapture.identity.commitId}`,
+  ) as { receipt: { journalHash?: string; saved: { buildId: string; lifetime: string } } };
+  assert.ok(receiptRecord);
+  assert.equal(receiptRecord.receipt.journalHash, originalCapture.hash);
+  assert.equal(receiptRecord.receipt.saved.buildId, sample.expected.buildId);
+  assert.equal(receiptRecord.receipt.saved.lifetime, sample.lifetime);
+
+  // Reopening the recovered project in v1.3.0 preserves untouched v1.2.6 logic:1 bytes
+  // across an unrelated PICTURE edit, save, and Undo.
+  const loaded = (await loadAuthoredGameWithHistoryLifetime(sample.projectId))!;
+  const beforeLogic1 = openContainer(new Map(Object.entries(loaded.data.files))).getResource(
+    "logic",
+    1,
+  )!;
+  const session = openProjectSession({
+    data: loaded.data,
+    lifetime: loaded.lifetime!,
+    admission: {
+      runToken: "after-v126-recovery",
+      admit: async () => ({
+        status: "committed",
+        expected: null,
+        current: null,
+        patchGeneration: 1,
+      }),
+    },
+  });
+  t.after(() => session.dispose());
+  await session.ready;
+  assert.deepEqual(session.capture().diagnostics, []);
+  const picEdit = await session.submit({
+    proposal: session.model.propose(session.model.capture(), "Draw picture", [
+      { key: "picture:1", content: Uint8Array.of(240, 3, 255) },
+    ]),
+    label: "Draw picture",
+    origin: "picture",
+    author: "creator",
+  });
+  assert.equal(picEdit.status, "committed");
+  await session.flush();
+  const undoEdit = await session.undo();
+  assert.equal(undoEdit?.status, "committed");
+  await session.flush();
+  session.dispose();
+  const afterUndo = (await loadAuthoredGame(sample.projectId))!;
+  assert.deepEqual(
+    [...openContainer(new Map(Object.entries(afterUndo.files))).getResource("logic", 1)!],
+    [...beforeLogic1],
+  );
+
+  // 2. Pending-edits download restore (restoreProjectEdits) against a fresh v1.2.6 base.
+  records.clear();
+  values.clear();
+  seedV126Base(records, sample);
+  const restoredId = await restoreProjectEdits(
+    new Map([["RECOVERY-DATA/JOURNAL-1.JSON", new TextEncoder().encode(sample.journal)]]),
+  );
+  assert.equal(restoredId, sample.projectId);
+  const restored = (await loadAuthoredGame(sample.projectId))!;
+  assert.equal(restored.generation, 2);
+  assert.equal(restored.library?.revision, sample.expected.revision);
+  const restoredDocs = readProjectWorkspace(restored.workspace!);
+  assert.equal(restoredDocs["logic:0"], sample.expected.logic0);
+  assert.equal(restoredDocs["logic:1"], sample.expected.logic1);
+  assert.deepEqual(JSON.parse(restoredDocs["bindings"] as string), sample.expected.bindings);
+});
+
+test("tampering with a v1.2.6 compact journal image, hash, or buildId is rejected without modifying the stored project", async () => {
+  const sample = loadCompactJournalV126();
+  const { records, values } = installCompactJournalEnvironment();
+  const badHex = "f".repeat(64);
+
+  const tamperedCases: readonly {
+    readonly name: string;
+    readonly journal: string;
+    readonly pattern: RegExp;
+  }[] = [
+    {
+      name: "hash mismatch",
+      journal: tamperJournal(
+        sample.journal,
+        (c) => ({ ...c, identity: { ...c.identity, buildId: badHex } }),
+        false,
+      ),
+      pattern: /unreadable data/,
+    },
+    {
+      name: "mismatched final buildId",
+      journal: tamperJournal(
+        sample.journal,
+        (c) => ({ ...c, identity: { ...c.identity, buildId: badHex } }),
+        true,
+      ),
+      pattern: /could not be rebuilt/,
+    },
+    {
+      name: "mismatched final document image",
+      journal: tamperJournal(sample.journal, (c) => ({ ...c, image: badHex }), true),
+      pattern: /could not be rebuilt/,
+    },
+    {
+      name: "mismatched base document image",
+      journal: tamperJournal(sample.journal, (c) => ({ ...c, baseImage: badHex }), true),
+      pattern: /could not be rebuilt/,
+    },
+    {
+      name: "mismatched base buildId",
+      journal: tamperJournal(
+        sample.journal,
+        (c) => ({
+          ...c,
+          base: { ...c.base, buildId: badHex },
+          identity: {
+            ...c.identity,
+            expected: c.identity.expected ? { ...c.identity.expected, buildId: badHex } : null,
+          },
+        }),
+        true,
+      ),
+      pattern: /could not be rebuilt/,
+    },
+  ];
+
+  for (const testCase of tamperedCases) {
+    records.clear();
+    values.clear();
+    const baseData = seedV126Base(records, sample);
+    await assert.rejects(
+      restoreProjectEdits(
+        new Map([["RECOVERY-DATA/JOURNAL-1.JSON", new TextEncoder().encode(testCase.journal)]]),
+      ),
+      testCase.pattern,
+      testCase.name,
+    );
+    const untouched = (await loadAuthoredGame(sample.projectId))!;
+    assert.equal(untouched.generation, 1, testCase.name);
+    assert.equal(untouched.library?.revision, baseData.library?.revision, testCase.name);
+  }
+
+  // Conflict check stays intact when the stored project advanced past the v1.2.6 base.
+  records.clear();
+  values.clear();
+  const baseData = seedV126Base(records, sample);
+  await commitProject({
+    projectId: sample.projectId,
+    workspaceId: "other-window",
+    commitId: "other-window",
+    expected: {
+      projectId: sample.projectId,
+      generation: baseData.generation!,
+      lifetime: sample.lifetime,
+      revision: baseData.library!.revision,
+      authoring: authoringFingerprint(baseData.authoringState, baseData.workspace),
+      buildId: sample.expected.baseBuildId,
+    },
+    buildId: sample.expected.baseBuildId,
+    documents: [],
+    data: { ...baseData, title: "Changed in another window" },
+  });
+  await assert.rejects(
+    restoreProjectEdits(
+      new Map([["RECOVERY-DATA/JOURNAL-1.JSON", new TextEncoder().encode(sample.journal)]]),
+    ),
+    /changed after these edits were made/,
+  );
+  const current = (await loadAuthoredGame(sample.projectId))!;
+  assert.equal(current.title, "Changed in another window");
+  assert.equal(current.generation, 2);
 });

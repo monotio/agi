@@ -78,6 +78,14 @@ export function captureProjectBuild(input: ProjectBuildInput) {
           : { kind: binding.kind, num: binding.num },
       ]),
   );
+  const hasTypedBindings = Object.values(bindings).some(
+    (binding) => binding.kind === "flag" || binding.kind === "variable",
+  );
+  const untypedBindings = hasTypedBindings
+    ? Object.fromEntries(
+        Object.entries(bindings).map(([name, binding]) => [name, { num: binding.num }]),
+      )
+    : bindings;
   for (const key of Object.keys(input.sources)) {
     const num = Number(key);
     if (!Number.isInteger(num) || num < 0 || num > 255 || String(num) !== key) {
@@ -108,16 +116,36 @@ export function captureProjectBuild(input: ProjectBuildInput) {
       logics.push(Object.freeze({ num, payloadHash }));
       continue;
     }
-    const compiled = compileProjectLogic(source, {
-      profile,
-      dictionary,
-      bindings,
-      sourceMap: true,
-    });
-    if (
-      compiled.assembly.payload.length !== payload.length ||
-      !payload.every((byte, index) => byte === compiled.assembly.payload[index])
-    ) {
+    const matchesPayload = (bytes: Uint8Array): boolean =>
+      bytes.length === payload.length && payload.every((byte, index) => byte === bytes[index]);
+    let compiled: ReturnType<typeof compileProjectLogic> | undefined;
+    let typedError: unknown;
+    try {
+      const candidate = compileProjectLogic(source, {
+        profile,
+        dictionary,
+        bindings,
+        sourceMap: true,
+      });
+      if (matchesPayload(candidate.assembly.payload)) compiled = candidate;
+    } catch (error) {
+      typedError = error;
+    }
+    if (compiled === undefined && hasTypedBindings) {
+      try {
+        const legacy = compileProjectLogic(source, {
+          profile,
+          dictionary,
+          bindings: untypedBindings,
+          sourceMap: true,
+        });
+        if (matchesPayload(legacy.assembly.payload)) compiled = legacy;
+      } catch {
+        /* Report the typed failure when released untyped expansion cannot reproduce the payload. */
+      }
+    }
+    if (compiled === undefined) {
+      if (typedError !== undefined) throw typedError;
       throw new Error(`Source does not reproduce LOGIC ${num}`);
     }
     const map = compiled.assembly.sourceMap!;
