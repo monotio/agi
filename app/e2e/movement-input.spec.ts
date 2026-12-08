@@ -350,17 +350,54 @@ test("Settings → Advanced… → Arrow diagonals persists across reload and co
 
   const input = page.getByTestId("input-line");
   await input.focus();
-  await page.keyboard.down("ArrowUp");
-  await page.keyboard.down("ArrowRight");
+  const pressArrowChord = async (first: string, second: string) => {
+    await input.evaluate(
+      (element, [a, b]) => {
+        element.dispatchEvent(
+          new KeyboardEvent("keydown", { key: a, code: a, bubbles: true, cancelable: true }),
+        );
+        element.dispatchEvent(
+          new KeyboardEvent("keydown", { key: b, code: b, bubbles: true, cancelable: true }),
+        );
+      },
+      [first, second] as const,
+    );
+  };
+  const releaseArrowChord = async (first: string, second: string) => {
+    await input.evaluate(
+      (element, [a, b]) => {
+        element.dispatchEvent(
+          new KeyboardEvent("keyup", { key: a, code: a, bubbles: true, cancelable: true }),
+        );
+        element.dispatchEvent(
+          new KeyboardEvent("keyup", { key: b, code: b, bubbles: true, cancelable: true }),
+        );
+      },
+      [first, second] as const,
+    );
+  };
+
+  await pressArrowChord("ArrowUp", "ArrowRight");
   await expect
     .poll(() => egoDirection(page), {
       message: "ArrowUp + ArrowRight walks ego diagonally up-right (direction 2)",
     })
     .toBe(2);
-  await page.keyboard.up("ArrowRight");
-  await page.keyboard.up("ArrowUp");
+  await releaseArrowChord("ArrowRight", "ArrowUp");
   await waitForCycles(page, 2);
   expect(await egoDirection(page)).toBe(2);
+
+  // Repeating the same diagonal chord stops ego, distinguishing a single diagonal
+  // press from a cardinal press followed by a diagonal press.
+  await pressArrowChord("ArrowUp", "ArrowRight");
+  await expect
+    .poll(() => egoDirection(page), {
+      message: "repeating ArrowUp + ArrowRight stops ego (direction 0)",
+    })
+    .toBe(0);
+  await releaseArrowChord("ArrowRight", "ArrowUp");
+  await waitForCycles(page, 2);
+  expect(await egoDirection(page)).toBe(0);
 
   // Turning Arrow diagonals back off sends single arrows immediately without chording.
   const offToggle = await openArrowDiagonalsToggle(page);

@@ -5,7 +5,9 @@ import {
   createMovementDriver,
   type MovementKeyEvent,
 } from "../src/play/movementChordMachine.ts";
+import { useGameKeys, type KeyTarget } from "../src/play/useGameKeys.ts";
 import { ARROW_DIAGONALS_KEY } from "../src/settings/arrowDiagonals.ts";
+import type * as ArrowDiagonalsModule from "../src/settings/arrowDiagonals.ts";
 import { createSwitchSetting, readSwitch } from "../src/settings/switchSetting.ts";
 
 // Player-visible rule: with Settings → Advanced… → Arrow diagonals on (the
@@ -269,4 +271,145 @@ test("Arrow diagonals is on by default, survives a reload when turned off, and r
   shared.setItem(ARROW_DIAGONALS_KEY, "on");
   for (const run of listeners) run({ key: ARROW_DIAGONALS_KEY } as StorageEvent);
   assert.equal(tab.enabled.value, true);
+});
+
+test("useArrowDiagonals falls back cleanly to in-memory default when localStorage throws or is absent", async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const loadFresh = (tag: string) =>
+    import(
+      new URL(`../src/settings/arrowDiagonals.ts?case=${tag}`, import.meta.url).href
+    ) as Promise<typeof ArrowDiagonalsModule>;
+  try {
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        throw new DOMException("Storage denied", "SecurityError");
+      },
+    });
+    const modDenied = await loadFresh("security-error");
+    const denied = modDenied.useArrowDiagonals();
+    assert.equal(denied.enabled.value, true);
+    denied.setEnabled(false);
+    assert.equal(denied.enabled.value, false);
+
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: undefined,
+      writable: true,
+    });
+    const modAbsent = await loadFresh("absent-storage");
+    const absent = modAbsent.useArrowDiagonals();
+    assert.equal(absent.enabled.value, true);
+    absent.setEnabled(false);
+    assert.equal(absent.enabled.value, false);
+  } finally {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete (globalThis as { localStorage?: Storage }).localStorage;
+  }
+});
+
+test("Scroll Lock flushes a waiting arrow before sending 0x4600, matching F1", () => {
+  const events: string[] = [];
+  const timers = new Map<number, () => void>();
+  let nextHandle = 1;
+  const driver = createMovementDriver({
+    isRunActive: () => true,
+    isRunning: () => true,
+    isHoldToMove: () => false,
+    chordWindowMs: () => CHORD_WINDOW_MS,
+    sendDirection: (dir) => events.push(`dir:${dir}`),
+    setTimer: (fn) => {
+      const id = nextHandle++;
+      timers.set(id, fn);
+      return id;
+    },
+    clearTimer: (id) => {
+      timers.delete(id);
+    },
+  });
+
+  const engine = {
+    state: {
+      phase: "running",
+      inputReady: true,
+      otherTab: false,
+      powerUp: { open: false, busy: false, mode: "ask" },
+      paused: false,
+      walkthrough: { active: false, paused: false },
+      historyView: { active: false, loading: false, parked: false },
+      prompt: null,
+      modal: null,
+      textMode: false,
+      waitingForKey: false,
+      controls: [],
+      profile: "2.936",
+      inputEnabled: true,
+    },
+    resumeAudio: () => Promise.resolve(),
+    closePowerUp: () => {},
+    toggleWalkthroughPause: () => {},
+    resumeWalkthrough: () => {},
+    advanceDialog: () => {},
+    sendKey: (code: number) => events.push(`key:0x${code.toString(16)}`),
+  } as unknown as Parameters<typeof useGameKeys>[0]["engine"];
+
+  const target: KeyTarget = {
+    inputEl: null,
+    submit: () => {},
+    onPromptKey: () => {},
+    onModalKey: () => {},
+    triggerKey: (code: number) => {
+      driver.flushPending();
+      engine.sendKey(code);
+    },
+    flushPendingMovement: () => driver.flushPending(),
+    movementKeyDown: (ev: KeyboardEvent) => {
+      if (!driver.keyDown(ev)) {
+        driver.flushPending();
+        return false;
+      }
+      return true;
+    },
+    movementKeyUp: (ev: KeyboardEvent) => {
+      driver.keyUp(ev);
+    },
+    mirrorPrintableChar: () => {},
+    focusInput: () => {},
+  };
+
+  const { onKeydown } = useGameKeys({
+    engine,
+    playArea: () => target,
+    creating: () => false,
+    intercept: () => false,
+  });
+
+  const keyboardEvent = (keyName: string, code = keyName): KeyboardEvent =>
+    ({
+      key: keyName,
+      code,
+      location: 0,
+      repeat: false,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      isComposing: false,
+      target: null,
+      preventDefault: () => {},
+    }) as unknown as KeyboardEvent;
+
+  const hadElement = "Element" in globalThis;
+  const previousElement = (globalThis as { Element?: unknown }).Element;
+  if (!hadElement) (globalThis as { Element?: unknown }).Element = class {};
+  try {
+    onKeydown(keyboardEvent("ArrowUp"));
+    assert.deepEqual(events, []);
+    onKeydown(keyboardEvent("ScrollLock"));
+    assert.deepEqual(events, ["dir:1", "key:0x4600"]);
+    assert.equal(timers.size, 0);
+  } finally {
+    if (!hadElement) delete (globalThis as { Element?: unknown }).Element;
+    else (globalThis as { Element?: unknown }).Element = previousElement;
+  }
 });

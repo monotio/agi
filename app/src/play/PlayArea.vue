@@ -1111,6 +1111,10 @@ function releaseMovement(): void {
   movementDriver.loseOwnership();
 }
 
+function flushPendingMovement(): void {
+  movementDriver.flushPending();
+}
+
 /**
  * A printable keystroke that arrived outside the input line mirrors into it
  * exactly like the focused path does: through the edit message only. The
@@ -1199,6 +1203,7 @@ defineExpose({
   inputEl,
   focusInput,
   triggerKey,
+  flushPendingMovement,
   onPromptKey,
   onModalKey,
   movementKeyDown,

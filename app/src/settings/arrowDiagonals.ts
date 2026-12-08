@@ -8,9 +8,9 @@ let setting: ReturnType<typeof createSwitchSetting> | undefined;
 /** On for players; off in the browser suites (`vite --mode test`), which keep exact key timing. */
 export function useArrowDiagonals() {
   setting ??= createSwitchSetting(
-    localStorage,
+    undefined,
     ARROW_DIAGONALS_KEY,
-    import.meta.env.MODE !== "test",
+    import.meta.env?.MODE !== "test",
     globalThis,
   );
   return setting;

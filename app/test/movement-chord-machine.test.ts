@@ -681,7 +681,7 @@ test("ownership loss cancels a pending arrow chord and still releases earlier de
 
 test("movementFlushPending cancels the chord timer, emits the pending arrow once, and fences stale runs", () => {
   assert.equal(CHORD_WINDOW_MS, 40);
-  const c = ctx({ holdToMove: true, runId: 3, chordWindowMs: CHORD_WINDOW_MS });
+  const c = ctx({ holdToMove: true, runId: 3, chordWindowMs: CHORD_WINDOW_MS, cycle: 10 });
   let state = createMovementChordState();
 
   // No-op when nothing is pending
@@ -700,15 +700,138 @@ test("movementFlushPending cancels the chord timer, emits the pending arrow once
   // Stale chord timeout after flush does nothing
   assert.deepEqual(movementChordTimeout(state, 1, c).effects, []);
 
-  // Releasing the flushed arrow in holdToMove releases once
-  const released = movementKeyUp(state, key("ArrowUp"), c);
-  assert.deepEqual(released.effects, [{ type: "release", runId: 3 }]);
+  // Releasing the flushed arrow on the SAME cycle defers release across one engine cycle
+  const sameCycleRelease = movementKeyUp(state, key("ArrowUp"), c);
+  assert.deepEqual(sameCycleRelease.effects, [
+    { type: "scheduleTapRelease", timerId: 2, delayMs: QUICK_TAP_RELEASE_MS },
+  ]);
+  assert.deepEqual(movementEngineCycle(sameCycleRelease.state, 10, c).effects, []);
+  const afterOneCycle = movementEngineCycle(sameCycleRelease.state, 11, c);
+  assert.deepEqual(afterOneCycle.effects, [
+    { type: "cancelTapRelease", timerId: 2 },
+    { type: "release", runId: 3 },
+  ]);
+
+  // Releasing a flushed arrow AFTER a cycle has already advanced releases immediately
+  let laterState = movementKeyDown(createMovementChordState(), key("ArrowUp"), c).state;
+  laterState = movementFlushPending(laterState, c).state;
+  const laterRelease = movementKeyUp(laterState, key("ArrowUp"), { ...c, cycle: 11 });
+  assert.deepEqual(laterRelease.effects, [{ type: "release", runId: 3 }]);
 
   // Stale runId fences direction emission while still cancelling the timer
   const pendingOtherRun = movementKeyDown(createMovementChordState(), key("ArrowLeft"), c).state;
   const fenced = movementFlushPending(pendingOtherRun, { ...c, runId: 4 });
   assert.equal(fenced.handled, false);
   assert.deepEqual(fenced.effects, [{ type: "cancelChord", timerId: 1 }]);
+});
+
+test("flushed hold.key quick tap survives a 100ms AGI cycle (v10=2) and stops after one step", () => {
+  const { ctx: worker } = workerHarness(
+    gameContainer(
+      [
+        `if (!isset(f200)) {
+          set(f200); assignn(v10, 2); load.view(0); animate.obj(0); set.view(0, 0);
+          position(0, 80, 120); draw(0); assignn(v99, 1); step.size(0, v99); hold.key();
+        } return;`,
+      ],
+      (game) =>
+        game.putResource(
+          "view",
+          0,
+          buildView({ loops: [{ cels: [{ width: 1, height: 1, pixels: [1] }] }] }),
+        ),
+    ),
+  );
+  let now = 0;
+  worker.ports.now = () => now;
+  worker.run.clocks.cycle.reset(now);
+  worker.fns.hostTick();
+  assert.equal(worker.run.engine!.vars[10], 2);
+  assert.equal(worker.run.cycle.cycleCount, 1);
+
+  let nextHandle = 1;
+  const timers = new Map<number, { due: number; fn: () => void }>();
+  const advanceTo = (target: number) => {
+    now = target;
+    for (const [id, entry] of [...timers]) {
+      if (entry.due <= now) {
+        timers.delete(id);
+        entry.fn();
+      }
+    }
+    worker.fns.hostTick();
+  };
+
+  const driver = createMovementDriver({
+    isRunActive: () => true,
+    isRunning: () => true,
+    isHoldToMove: () => true,
+    chordWindowMs: () => CHORD_WINDOW_MS,
+    getCycle: () => worker.run.cycle.cycleCount,
+    sendDirection: (dir) =>
+      worker.fns.onDirection({ type: "direction", dir, releaseEligible: true }),
+    setTimer: (fn, delayMs) => {
+      const id = nextHandle++;
+      timers.set(id, { due: now + delayMs, fn });
+      return id;
+    },
+    clearTimer: (id) => {
+      timers.delete(id);
+    },
+  });
+
+  // Press ArrowDown, flush it for F1 at 10ms, and release ArrowDown at 15ms (same 100ms cycle).
+  driver.keyDown(key("ArrowDown"));
+  advanceTo(10);
+  driver.flushPending();
+  worker.fns.onKey({ type: "key", code: 0x3b00 });
+  advanceTo(15);
+  driver.keyUp(key("ArrowDown"));
+
+  // At 60ms (still cycle 1), release stays deferred so ego can take its step.
+  advanceTo(60);
+  assert.equal(worker.run.cycle.cycleCount, 1);
+  assert.equal(timers.size, 1);
+
+  // At 100ms, cycle 2 runs and ego steps south from y=120 to y=121.
+  advanceTo(100);
+  assert.equal(worker.run.cycle.cycleCount, 2);
+  const ego = worker.run.engine!.screenObjects[0]!;
+  assert.equal(ego.y, 121, "flushed quick tap still steps one cycle before stopping");
+
+  // Cycle advance cancels fallback timer and releases movement.
+  driver.notifyCycle(worker.run.cycle.cycleCount);
+  assert.equal(timers.size, 0);
+
+  advanceTo(200);
+  advanceTo(300);
+  assert.equal(ego.y, 121, "ego stays stopped after the single stepped cycle");
+  assert.equal(worker.run.engine!.vars[6], 0, "ego direction cleared to 0");
+});
+
+test("toggle mode direct keypad press inside chordWindowMs flushes pending arrow first", () => {
+  const c = ctx({ holdToMove: false, chordWindowMs: CHORD_WINDOW_MS });
+
+  // From rest: physical ArrowUp followed by Numpad8 inside 40ms delivers [1, 1] (start then stop)
+  let state = createMovementChordState();
+  state = movementKeyDown(state, key("ArrowUp"), c).state;
+  const sameDir = movementKeyDown(state, key("8", { code: "Numpad8", location: 3 }), c);
+  assert.equal(sameDir.handled, true);
+  assert.deepEqual(sameDir.effects, [
+    { type: "cancelChord", timerId: 1 },
+    { type: "direction", dir: 1, runId: 1 },
+    { type: "direction", dir: 1, runId: 1 },
+  ]);
+
+  // Physical ArrowUp followed by Numpad9 inside 40ms delivers [1, 2]
+  let state2 = createMovementChordState();
+  state2 = movementKeyDown(state2, key("ArrowUp"), c).state;
+  const otherDir = movementKeyDown(state2, key("9", { code: "Numpad9", location: 3 }), c);
+  assert.deepEqual(otherDir.effects, [
+    { type: "cancelChord", timerId: 1 },
+    { type: "direction", dir: 1, runId: 1 },
+    { type: "direction", dir: 2, runId: 1 },
+  ]);
 });
 
 test("toggle mode flushes a pending arrow before starting a chord window for an opposite arrow", () => {
