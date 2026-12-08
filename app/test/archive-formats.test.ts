@@ -49,9 +49,10 @@ import {
 } from "../src/project/gameStorage.ts";
 import { restoreProjectEdits } from "../src/project/projectEditsRestore.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
-import { openContainer } from "../../src/container/container.ts";
+import { createContainer, openContainer } from "../../src/container/container.ts";
+import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
-import type { ProjectId } from "../../src/gameIdentity.ts";
+import { requireProjectId, type ProjectId } from "../../src/gameIdentity.ts";
 
 /**
  * The first released archive formats, as the 1.0 app wrote them: a Game and
@@ -564,4 +565,279 @@ test("tampering with a v1.2.6 compact journal image, hash, or buildId is rejecte
   const current = (await loadAuthoredGame(sample.projectId))!;
   assert.equal(current.title, "Changed in another window");
   assert.equal(current.generation, 2);
+});
+
+test("legacy v1.2.6 journal replay keeps typed language rejection of a follow-up flag assignment", async (t) => {
+  // Captured directly from the tagged v1.2.6 writer: valid edit 1 followed by
+  // `game_won = 1; return;` (rejected by typed language diagnostics in v1.2.6,
+  // leaving edit 1 as the runnable image and edit 2 as a draft).
+  const projectId = requireProjectId("local-v126-rejected-draft");
+  const lifetime = "00000000-0000-4000-8000-000000000001";
+  const baseDocs = {
+    bindings: JSON.stringify({ game_won: { kind: "flag", num: 50 } }),
+    "logic:0": "set(game_won); return;",
+    "picture:1": Uint8Array.of(255),
+  };
+  const baseCompiled = compileProjectDocuments({
+    files: Object.fromEntries(createContainer().files),
+    profileId: "2.936",
+    documents: baseDocs,
+    bindingExpansion: "untyped",
+  });
+  const expectedRevision = "6c96169d6e13c8725e4c336b9a99be6a44bfce1cbd640f42f448ce34c449c6b7";
+  const expectedBuildId = "e638a0def2cde38ab1655a177fc51446126e1cb6a7d093db48f4c7e22580efa5";
+  const journalKey = "monotio_agi.project-writes.local-v126-rejected-draft.v126draft";
+  const journal =
+    '{"version":2,"entries":["array",[["record",[["attempted",false],["capture",["record",[["base",["record",[["authoring","2e0323f0c5be38289de56ead27f7c3ea916e0d7b52dd5915d354ad3802ec27dc"],["buildId","dc233debd25f5f4123f7aeacaa467694a77ad6722c4994bd72883d35cb005f91"],["generation",1],["lifetime","00000000-0000-4000-8000-000000000001"],["projectId","local-v126-rejected-draft"],["revision","b2cae4ab4d3ce072ef638984a929da625372b00ea4519d4fa7007c782c526c50"]]]],["baseImage","5fed528554d1a1b486c744f4c2f1f6e302f8c0e2b14de5c78790a0d7698d1f7f"],["hash","a1f5dd44724d4dcb7ce3bf05057f48fce9ba7cb354a8fb2cd6385b32f90191b2"],["identity",["record",[["buildId","e638a0def2cde38ab1655a177fc51446126e1cb6a7d093db48f4c7e22580efa5"],["commitId","edit-v126draft-1"],["expected",["record",[["authoring","2e0323f0c5be38289de56ead27f7c3ea916e0d7b52dd5915d354ad3802ec27dc"],["buildId","dc233debd25f5f4123f7aeacaa467694a77ad6722c4994bd72883d35cb005f91"],["generation",1],["lifetime","00000000-0000-4000-8000-000000000001"],["projectId","local-v126-rejected-draft"],["revision","b2cae4ab4d3ce072ef638984a929da625372b00ea4519d4fa7007c782c526c50"]]]],["projectId","local-v126-rejected-draft"],["workspaceId","session-00000000-0000-4000-8000-000000000001"]]]],["image","b46f574a742a51ede02b0a8dacf76b4fdcfd0e01714c6ec4d2e2018a87bbf1f5"],["metadata",["record",[["fields",["record",[["authoredAt",["record",[["value","2023-11-14T22:13:20.000Z"]]]],["chats",["record",[["value",["record",[["active",null],["chats",["array",[]]],["format","monotio.agi.chats"],["version",1]]]]]]],["generation",["record",[["value",1]]]],["library",["record",[["fields",["record",[["revision",["record",[["value","6c96169d6e13c8725e4c336b9a99be6a44bfce1cbd640f42f448ce34c449c6b7"]]]],["validation",["record",[["fields",["record",[["message",["record",[["value","Resources changed. Check the opening again to refresh its preview."]]]]]]],["keys",["array",["message","status"]]]]]]]]],["keys",["array",["revision","source","validation","version"]]]]]],["projectId",["record",[["value","local-v126-rejected-draft"]]]]]]],["keys",["array",["authoredAt","authoringConventions","chats","generation","library","projectId","title"]]]]]],["openedAt",1700000000000],["operations",["array",[["record",[["changes",["array",[["record",[["content","set(game_won); print(\\"ok\\"); return;"],["key","logic:0"],["version",2]]]]]],["kind","edit"],["metadata",["record",[["author","creator"],["label","Valid edit"],["origin","logic"],["time",1700000000000]]]]]],["record",[["changes",["array",[["record",[["content","game_won = 1; return;"],["key","logic:0"],["version",3]]]]]],["kind","edit"],["metadata",["record",[["author","creator"],["label","Rejected flag assign"],["origin","logic"],["time",1700000000000]]]]]]]]],["versions",["array",[["record",[["key","logic:0"],["version",3]]]]]]]]]]]]]}';
+
+  const seed = (records: Map<IDBValidKey, unknown>) => {
+    records.set(projectId, {
+      projectId,
+      title: "v1.2.6 Rejected Draft",
+      authoredAt: "2023-11-14T22:13:20.000Z",
+      generation: 1,
+      files: Object.fromEntries(baseCompiled.files()),
+      words: [],
+      workspace: writeProjectWorkspace(baseDocs),
+      authoringConventions: { version: 1 },
+      library: {
+        version: 1,
+        revision: baseCompiled.build.identity.revision,
+        source: "authored",
+        validation: { status: "unverified", message: "Ready to check." },
+      },
+      format: "monotio.agi.stored-project",
+      version: 1,
+    });
+    records.set(`lifetime/${projectId}`, {
+      projectId: `lifetime/${projectId}`,
+      epoch: lifetime,
+      deleted: false,
+    });
+  };
+
+  // 1. Pending-edits restore succeeds and keeps edit 2 as draft while retaining edit 1 bytes.
+  const { records, values } = installCompactJournalEnvironment();
+  seed(records);
+  const restoredId = await restoreProjectEdits(
+    new Map([["RECOVERY-DATA/JOURNAL-1.JSON", new TextEncoder().encode(journal)]]),
+  );
+  assert.equal(restoredId, projectId);
+  const restored = (await loadAuthoredGameWithHistoryLifetime(projectId))!;
+  assert.equal(restored.data.generation, 2);
+  assert.equal(restored.data.library?.revision, expectedRevision);
+  assert.equal(readProjectWorkspace(restored.data.workspace!)["logic:0"], "game_won = 1; return;");
+  const receipt = records.get(`commit/${projectId}/edit-v126draft-1`) as {
+    receipt: { saved: { buildId: string } };
+  };
+  assert.equal(receipt.receipt.saved.buildId, expectedBuildId);
+
+  const reopened = openProjectSession({
+    data: restored.data,
+    lifetime: restored.lifetime!,
+    admission: {
+      runToken: "reopen-v126-draft",
+      admit: async () => ({
+        status: "committed",
+        expected: null,
+        current: null,
+        patchGeneration: 1,
+      }),
+    },
+  });
+  t.after(() => reopened.dispose());
+  await reopened.ready;
+  assert.ok(
+    reopened
+      .capture()
+      .diagnostics.some(
+        (d) => d.document === "logic:0" && d.severity === "error" && /game_won/.test(d.message),
+      ),
+  );
+  assert.equal(
+    reopened.model.capture().lastAdmissibleBuild!.documents()["logic:0"],
+    'set(game_won); print("ok"); return;',
+  );
+  reopened.dispose();
+
+  // 2. Automatic recovery from localStorage recovers identically.
+  records.clear();
+  values.clear();
+  seed(records);
+  values.set(journalKey, journal);
+  const recovered = (await loadAuthoredGame(projectId))!;
+  assert.equal(recovered.generation, 2);
+  assert.equal(recovered.library?.revision, expectedRevision);
+  assert.equal(values.has(journalKey), false);
+});
+
+test("recovery rejects tampered or missing base buildId in both typed and untyped modes", async (t) => {
+  const { records, values } = installCompactJournalEnvironment();
+  const badHex = "f".repeat(64);
+
+  // 1. Typed PICTURE-only journal with tampered base.buildId + identity.expected.buildId.
+  const typedId = testProjectId("typed-tampered-base-build");
+  const typedDocs = {
+    "logic:0": "return;",
+    "picture:1": Uint8Array.of(255),
+  };
+  const typedCompiled = compileProjectDocuments({
+    files: Object.fromEntries(createContainer().files),
+    profileId: "2.936",
+    documents: typedDocs,
+  });
+  await commitProject({
+    projectId: typedId,
+    workspaceId: "seed",
+    commitId: "seed",
+    expected: null,
+    buildId: typedCompiled.build.identity.buildId,
+    documents: [],
+    data: {
+      title: "Typed Picture Base",
+      files: Object.fromEntries(typedCompiled.files()),
+      words: [],
+      workspace: writeProjectWorkspace(typedDocs),
+      authoringConventions: { version: 1 },
+    },
+  });
+  const savedTyped = (await loadAuthoredGameWithHistoryLifetime(typedId))!;
+  const savedBodySnapshot = structuredClone(records.get(typedId));
+  const savedLifetimeSnapshot = structuredClone(records.get(`lifetime/${typedId}`));
+  const frames = new Map<number, FrameRequestCallback>();
+  let frameSeq = 0;
+  const rafDesc = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame");
+  const cafDesc = Object.getOwnPropertyDescriptor(globalThis, "cancelAnimationFrame");
+  Object.defineProperty(globalThis, "requestAnimationFrame", {
+    configurable: true,
+    value: (cb: FrameRequestCallback) => {
+      frames.set(++frameSeq, cb);
+      return frameSeq;
+    },
+  });
+  Object.defineProperty(globalThis, "cancelAnimationFrame", {
+    configurable: true,
+    value: (id: number) => frames.delete(id),
+  });
+  t.after(() => {
+    if (rafDesc) Object.defineProperty(globalThis, "requestAnimationFrame", rafDesc);
+    else Reflect.deleteProperty(globalThis, "requestAnimationFrame");
+    if (cafDesc) Object.defineProperty(globalThis, "cancelAnimationFrame", cafDesc);
+    else Reflect.deleteProperty(globalThis, "cancelAnimationFrame");
+  });
+
+  const session = openProjectSession({
+    data: savedTyped.data,
+    lifetime: savedTyped.lifetime!,
+    admission: {
+      runToken: "typedpic",
+      admit: async () => ({
+        status: "committed",
+        expected: null,
+        current: null,
+        patchGeneration: 1,
+      }),
+    },
+  });
+  await session.ready;
+  await session.submit({
+    proposal: session.model.propose(session.model.capture(), "Draw picture", [
+      { key: "picture:1", content: Uint8Array.of(240, 3, 255) },
+    ]),
+    label: "Draw picture",
+    origin: "picture",
+    author: "creator",
+  });
+  for (const cb of [...frames.values()]) cb(0);
+  frames.clear();
+  const [typedKey, typedRaw] = [...values.entries()].find(([k]) =>
+    k.startsWith(`monotio_agi.project-writes.${typedId}.`),
+  )!;
+  session.dispose();
+
+  const tamperedTypedRaw = tamperJournal(
+    typedRaw,
+    (c) => ({
+      ...c,
+      base: { ...c.base, buildId: badHex },
+      identity: {
+        ...c.identity,
+        expected: c.identity.expected ? { ...c.identity.expected, buildId: badHex } : null,
+      },
+    }),
+    true,
+  );
+
+  // Typed restoreProjectEdits must refuse the tampered base buildId.
+  records.clear();
+  values.clear();
+  records.set(typedId, structuredClone(savedBodySnapshot));
+  records.set(`lifetime/${typedId}`, structuredClone(savedLifetimeSnapshot));
+  await assert.rejects(
+    restoreProjectEdits(
+      new Map([["RECOVERY-DATA/JOURNAL-1.JSON", new TextEncoder().encode(tamperedTypedRaw)]]),
+    ),
+    /could not be rebuilt/,
+  );
+  assert.equal((await loadAuthoredGame(typedId))!.generation, 1);
+
+  // Typed automatic recovery must also refuse the tampered base buildId.
+  records.clear();
+  values.clear();
+  records.set(typedId, structuredClone(savedBodySnapshot));
+  records.set(`lifetime/${typedId}`, structuredClone(savedLifetimeSnapshot));
+  values.set(typedKey, tamperedTypedRaw);
+  assert.equal((await loadAuthoredGame(typedId))!.generation, 1);
+
+  // 2. Checked-in v1.2.6 fixture with both base.buildId and identity.expected.buildId omitted.
+  const sample = loadCompactJournalV126();
+  const omittedBaseBuildIdRaw = tamperJournal(
+    sample.journal,
+    (c) => {
+      const nextBase = { ...c.base } as Record<string, unknown>;
+      delete nextBase["buildId"];
+      const nextExpected = c.identity.expected
+        ? ({ ...c.identity.expected } as Record<string, unknown>)
+        : null;
+      if (nextExpected) delete nextExpected["buildId"];
+      return {
+        ...c,
+        base: nextBase as unknown as ProjectJournalCapture["base"],
+        identity: {
+          ...c.identity,
+          expected: nextExpected as unknown as ProjectJournalCapture["identity"]["expected"],
+        },
+      };
+    },
+    true,
+  );
+  records.clear();
+  values.clear();
+  seedV126Base(records, sample);
+  values.set(sample.journalKey, omittedBaseBuildIdRaw);
+  assert.equal(
+    (await loadAuthoredGame(sample.projectId))!.generation,
+    1,
+    "automatic recovery must refuse a journal with omitted base buildId",
+  );
+
+  // 3. Omitting baseImage with recomputed hash must also be refused on automatic recovery.
+  const omittedBaseImageRaw = tamperJournal(
+    sample.journal,
+    (c) => {
+      const next = { ...c } as Record<string, unknown>;
+      delete next["baseImage"];
+      return next as unknown as ProjectJournalCapture;
+    },
+    true,
+  );
+  records.clear();
+  values.clear();
+  seedV126Base(records, sample);
+  values.set(sample.journalKey, omittedBaseImageRaw);
+  assert.equal(
+    (await loadAuthoredGame(sample.projectId))!.generation,
+    1,
+    "automatic recovery must refuse a journal with omitted baseImage",
+  );
 });

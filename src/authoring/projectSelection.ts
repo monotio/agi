@@ -118,7 +118,11 @@ export function compileProjectSelection(input: {
 
     let compiled: ReturnType<typeof compileProjectDocuments>;
     try {
-      compiled = compileProjectDocuments({ ...input, documents });
+      compiled = compileProjectDocuments({
+        ...input,
+        documents,
+        base: { documents: savedDocuments, profileId: input.profileId },
+      });
     } catch (error) {
       // New vocabulary/bindings may make a kept source invalid. Include its
       // available draft repair, without compiling every unrelated draft first.

@@ -1549,13 +1549,36 @@ async function recoverProjectJournal(
       receipt: base.receipt!,
       ...(base.baseData === undefined ? {} : { baseData: base.baseData }),
     };
-  const { rebuildProjectJournal } = await import("./projectSessionCore.ts");
+  if (
+    capture.editorIntent !== true &&
+    (typeof capture.baseImage !== "string" ||
+      capture.baseImage === "" ||
+      typeof capture.base.buildId !== "string" ||
+      capture.base.buildId === "" ||
+      (capture.identity.expected !== null &&
+        capture.identity.expected.buildId !== capture.base.buildId))
+  )
+    throw Object.assign(
+      new Error("The pending project's base image or build identity is missing or invalid."),
+      { name: "ProjectJournalRefusalError" },
+    );
+  const [{ rebuildProjectJournal }, { withRecoveryWorkingImage }] = await Promise.all([
+    import("./projectSessionCore.ts"),
+    import("./projectWorkingImage.ts"),
+  ]);
   let rebuilt: ProjectCommitRequest;
   try {
-    rebuilt = await rebuildProjectJournal(base.data!, capture, {
-      commit: commitProject,
-      fingerprint: authoringFingerprint,
-    });
+    const replayTyped = () =>
+      rebuildProjectJournal(base.data!, capture, {
+        commit: commitProject,
+        fingerprint: authoringFingerprint,
+      });
+    rebuilt = await (capture.editorIntent === true
+      ? replayTyped()
+      : withRecoveryWorkingImage(
+          { mode: "typed", expectedBaseBuildId: capture.base.buildId },
+          replayTyped,
+        ));
   } catch (error) {
     if (
       capture.editorIntent === true ||
@@ -1567,17 +1590,16 @@ async function recoverProjectJournal(
     // Compact journals created before typed binding expansion recorded untyped
     // buildIds (v1.2.x). Retry strictly under the released untyped expansion and
     // require exact reproduction of base buildId, final buildId and document image.
-    const [{ withUntypedWorkingImage }, { withUntypedProjectEditReplay }] = await Promise.all([
-      import("./projectWorkingImage.ts"),
-      import("../../../src/authoring/projectEdit.ts"),
-    ]);
-    rebuilt = await withUntypedWorkingImage(capture.base.buildId, () =>
-      withUntypedProjectEditReplay(() =>
-        rebuildProjectJournal(base.data!, capture, {
-          commit: commitProject,
-          fingerprint: authoringFingerprint,
-        }),
-      ),
+    const { withUntypedProjectEditReplay } = await import("../../../src/authoring/projectEdit.ts");
+    rebuilt = await withRecoveryWorkingImage(
+      { mode: "untyped", expectedBaseBuildId: capture.base.buildId },
+      () =>
+        withUntypedProjectEditReplay(() =>
+          rebuildProjectJournal(base.data!, capture, {
+            commit: commitProject,
+            fingerprint: authoringFingerprint,
+          }),
+        ),
     );
   }
   const written = await writeProjectCommit(rebuilt, capture.hash, automatic, stage);

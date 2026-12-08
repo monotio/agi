@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
@@ -10,7 +11,13 @@ import {
 } from "../../src/container/container.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { compileProjectLogic } from "../../src/authoring/projectLogic.ts";
-import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
+import { ProjectDraft } from "../../src/authoring/projectDraft.ts";
+import { ProjectModel } from "../../src/authoring/projectModel.ts";
+import { captureAgentWorkspace } from "../../src/authoring/projectAgentCandidate.ts";
+import {
+  readProjectWorkspace,
+  writeProjectWorkspace,
+} from "../../src/authoring/projectWorkspace.ts";
 import { projectDocumentId } from "../../src/authoring/projectContent.ts";
 import { buildWordsTok } from "../../src/logic/words.ts";
 import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
@@ -18,6 +25,9 @@ import { sha256Hex } from "../../src/crypto.ts";
 import { commitProject, loadAuthoredGameWithHistoryLifetime } from "../src/project/gameStorage.ts";
 import { openEditableProject } from "../src/project/editableProject.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
+import { inspectPartDraftRemovals } from "../src/project/projectPartDrafts.ts";
+import { decodeJournalValue } from "../src/project/projectJournalCapture.ts";
+import type { CachedGameData } from "../src/project/gameTypes.ts";
 import { createWorkerContext } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
@@ -448,4 +458,364 @@ test("an unrelated PICTURE edit preserves untouched v1.2.x LOGIC bytes across wo
     ),
     JSON.stringify(bindingsEdit.diagnostics),
   );
+});
+
+test("selective buildSelected on picture:1 preserves unselected v1.2.x LOGIC bytes across commit and reopen", async () => {
+  records.clear();
+  storageValues.clear();
+
+  const sample = JSON.parse(
+    readFileSync(new URL("./formats/compact-journal-v1.2.6.json", import.meta.url), "utf8"),
+  ) as { projectId: CachedGameData["projectId"]; lifetime: string; base: unknown };
+  const baseData = decodeJournalValue(sample.base) as CachedGameData;
+  const originalLogic1 = openContainer(new Map(Object.entries(baseData.files))).getResource(
+    "logic",
+    1,
+  )!;
+  assert.equal(originalLogic1[2], 0x03, "v1.2.6 fixture LOGIC 1 uses assignn (opcode 0x03)");
+
+  records.set(sample.projectId, {
+    ...structuredClone(baseData),
+    format: "monotio.agi.stored-project",
+    version: 1,
+  });
+  records.set(`lifetime/${sample.projectId}`, {
+    projectId: `lifetime/${sample.projectId}`,
+    epoch: sample.lifetime,
+    deleted: false,
+  });
+
+  const editable = await openEditableProject(sample.projectId);
+  const editedPic = Uint8Array.of(240, 3, 255);
+  editable.draft.edit("picture:1", editedPic, editable.draft.capture().version("picture:1"));
+  const picCandidate = editable.buildSelected(["picture:1"]);
+  assert.deepEqual(
+    [...openContainer(new Map(Object.entries(picCandidate.files()))).getResource("logic", 1)!],
+    [...originalLogic1],
+    "selective picture build must not recompile unselected LOGIC 1",
+  );
+  await editable.commitCandidate(picCandidate);
+
+  const reopened = await openEditableProject(sample.projectId);
+  const savedLogic1 = openContainer(
+    new Map(Object.entries(reopened.storedData().files)),
+  ).getResource("logic", 1)!;
+  assert.deepEqual([...savedLogic1], [...originalLogic1]);
+
+  // Editing LOGIC 1 directly must still compile freshly with typed variable semantics (assignv).
+  reopened.draft.edit(
+    "logic:1",
+    "v10 = score_var; // touched\nreturn;",
+    reopened.draft.capture().version("logic:1"),
+  );
+  const logicCandidate = reopened.buildSelected(["logic:1"]);
+  const rebuiltLogic1 = openContainer(new Map(Object.entries(logicCandidate.files()))).getResource(
+    "logic",
+    1,
+  )!;
+  assert.equal(rebuiltLogic1[2], 0x04, "edited LOGIC 1 must compile to assignv (opcode 0x04)");
+});
+
+test("reopening a session after a rejected flag assignment keeps the diagnostic and refuses to promote the draft", async (t) => {
+  records.clear();
+  storageValues.clear();
+
+  const bindings = {
+    game_won: { kind: "flag" as const, num: 50 },
+  };
+  const initialLogic0 = "v50 = 1;\nreturn;";
+  const rejectedLogic0 = "game_won = 1;\nreturn;";
+  const baseDocuments = {
+    bindings: JSON.stringify(bindings),
+    "logic:0": initialLogic0,
+    "picture:1": Uint8Array.of(255),
+    words: buildWordsTok([]),
+  };
+  const compiled = compileProjectDocuments({
+    files: Object.fromEntries(createContainer().files),
+    profileId: "2.936",
+    documents: baseDocuments,
+  });
+  const projectId = testProjectId("reopen-rejected-flag");
+  await commitProject({
+    projectId,
+    workspaceId: "seed",
+    commitId: "seed",
+    expected: null,
+    buildId: compiled.build.identity.buildId,
+    documents: [],
+    data: {
+      title: "Rejected Flag Draft",
+      files: Object.fromEntries(compiled.files()),
+      words: [],
+      workspace: writeProjectWorkspace(baseDocuments),
+      authoringConventions: { version: 1 },
+    },
+  });
+
+  const opened = (await loadAuthoredGameWithHistoryLifetime(projectId))!;
+  const session = openProjectSession({
+    data: opened.data,
+    lifetime: opened.lifetime!,
+    admission: {
+      runToken: "reject-first",
+      admit: async () => ({
+        status: "committed",
+        expected: null,
+        current: null,
+        patchGeneration: 1,
+      }),
+    },
+  });
+  t.after(() => session.dispose());
+  await session.ready;
+
+  const rejected = await session.submit({
+    proposal: session.model.propose(session.model.capture(), "Assign flag", [
+      { key: "logic:0", content: rejectedLogic0 },
+    ]),
+    label: "Assign flag",
+    origin: "logic",
+    author: "creator",
+  });
+  assert.equal(rejected.status, "diagnostics");
+  assert.ok(
+    rejected.diagnostics.some(
+      (d) => d.document === "logic:0" && d.severity === "error" && /game_won/.test(d.message),
+    ),
+  );
+  await session.flush();
+  session.dispose();
+
+  const reloaded = (await loadAuthoredGameWithHistoryLifetime(projectId))!;
+  const reopened = openProjectSession({
+    data: reloaded.data,
+    lifetime: reloaded.lifetime!,
+    admission: {
+      runToken: "reopen-after-reject",
+      admit: async () => ({
+        status: "committed",
+        expected: null,
+        current: null,
+        patchGeneration: 1,
+      }),
+    },
+  });
+  t.after(() => reopened.dispose());
+  await reopened.ready;
+
+  assert.ok(
+    reopened
+      .capture()
+      .diagnostics.some(
+        (d) => d.document === "logic:0" && d.severity === "error" && /game_won/.test(d.message),
+      ),
+    `expected rejected flag diagnostic on reopen, got ${JSON.stringify(reopened.capture().diagnostics)}`,
+  );
+  assert.equal(
+    reopened.model.capture().lastAdmissibleBuild!.documents()["logic:0"],
+    initialLogic0,
+    "reopen must keep the last accepted source image, not promote the rejected draft",
+  );
+  const blockedPic = await reopened.submit({
+    proposal: reopened.model.propose(reopened.model.capture(), "Edit pic while broken", [
+      { key: "picture:1", content: Uint8Array.of(240, 3, 255) },
+    ]),
+    label: "Edit pic while broken",
+    origin: "picture",
+    author: "creator",
+  });
+  assert.equal(blockedPic.status, "diagnostics");
+  reopened.dispose();
+
+  // Also verify a v1.2.6 legacy base (`v10 = score_var;`) followed by a rejected flag
+  // assignment (`v10 = door_open;`, same slot 50) keeps the diagnostic across reopen.
+  const legacyBindings = {
+    door_open: { kind: "flag" as const, num: 50 },
+    score_var: { kind: "variable" as const, num: 50 },
+  };
+  const legacyLogic0 = "v10 = score_var;\nreturn;";
+  const rejectedLegacyEdit = "v10 = door_open;\nreturn;";
+  const legacyPayload = compileProjectLogic(legacyLogic0, {
+    profile: DEFAULT_V2_PROFILE,
+    dictionary: new Map(),
+    bindings: { door_open: { num: 50 }, score_var: { num: 50 } },
+  }).assembly.payload;
+  const legacyContainer = containerFromResources({
+    logic: new Map([[0, legacyPayload]]),
+    picture: new Map([[1, Uint8Array.of(255)]]),
+  });
+  legacyContainer.putFile("WORDS.TOK", buildWordsTok([]));
+  const legacyDocs = {
+    bindings: JSON.stringify(legacyBindings),
+    "logic:0": legacyLogic0,
+    "picture:1": Uint8Array.of(255),
+    words: buildWordsTok([]),
+  };
+  const legacyId = testProjectId("reopen-rejected-on-legacy");
+  await commitProject({
+    projectId: legacyId,
+    workspaceId: "legacy-seed",
+    commitId: "legacy-seed",
+    expected: null,
+    buildId: "0".repeat(64),
+    documents: [],
+    data: {
+      title: "Legacy Base Rejected Draft",
+      files: Object.fromEntries(legacyContainer.files),
+      words: [],
+      workspace: writeProjectWorkspace(legacyDocs),
+      authoringConventions: { version: 1 },
+    },
+  });
+  const openedLegacy = (await loadAuthoredGameWithHistoryLifetime(legacyId))!;
+  const legacySession = openProjectSession({
+    data: openedLegacy.data,
+    lifetime: openedLegacy.lifetime!,
+    admission: {
+      runToken: "legacy-reject",
+      admit: async () => ({
+        status: "committed",
+        expected: null,
+        current: null,
+        patchGeneration: 1,
+      }),
+    },
+  });
+  t.after(() => legacySession.dispose());
+  await legacySession.ready;
+  const legacyRejected = await legacySession.submit({
+    proposal: legacySession.model.propose(legacySession.model.capture(), "Assign flag to var", [
+      { key: "logic:0", content: rejectedLegacyEdit },
+    ]),
+    label: "Assign flag to var",
+    origin: "logic",
+    author: "creator",
+  });
+  assert.equal(legacyRejected.status, "diagnostics");
+  await legacySession.flush();
+  legacySession.dispose();
+
+  const reloadedLegacy = (await loadAuthoredGameWithHistoryLifetime(legacyId))!;
+  const reopenedLegacy = openProjectSession({
+    data: reloadedLegacy.data,
+    lifetime: reloadedLegacy.lifetime!,
+    admission: {
+      runToken: "legacy-reopen",
+      admit: async () => ({
+        status: "committed",
+        expected: null,
+        current: null,
+        patchGeneration: 1,
+      }),
+    },
+  });
+  t.after(() => reopenedLegacy.dispose());
+  await reopenedLegacy.ready;
+  assert.ok(
+    reopenedLegacy
+      .capture()
+      .diagnostics.some(
+        (d) =>
+          d.document === "logic:0" && d.severity === "error" && /cannot assign f/.test(d.message),
+      ),
+    JSON.stringify(reopenedLegacy.capture().diagnostics),
+  );
+  assert.equal(
+    reopenedLegacy.model.capture().lastAdmissibleBuild!.documents()["logic:0"],
+    legacyLogic0,
+  );
+});
+
+test("captureAgentWorkspace and inspectPartDraftRemovals preserve untouched v1.2.x LOGIC bytes and avoid spurious LOGIC errors", () => {
+  const sample = JSON.parse(
+    readFileSync(new URL("./formats/compact-journal-v1.2.6.json", import.meta.url), "utf8"),
+  ) as { base: unknown };
+  const baseData = decodeJournalValue(sample.base) as CachedGameData;
+  const baseDocs = readProjectWorkspace(baseData.workspace!);
+  const originalLogic1 = openContainer(new Map(Object.entries(baseData.files))).getResource(
+    "logic",
+    1,
+  )!;
+  assert.equal(originalLogic1[2], 0x03);
+
+  // 1. Agent workspace on v1.2.6 fixture must stage the exact saved opcode (0x03), not 0x04.
+  const ws = captureAgentWorkspace({
+    draft: new ProjectDraft(baseDocs),
+    files: baseData.files,
+    profileId: "2.936",
+  });
+  assert.equal(ws.compilable, true, JSON.stringify(ws.diagnostics));
+  const stagedLogic1 = ws.openToolState().state.container.getResource("logic", 1)!;
+  assert.deepEqual([...stagedLogic1], [...originalLogic1]);
+
+  // 2. Agent proposal and Studio removal preview on untouched legacy flag assignment.
+  const bindings = { door_open: { kind: "flag" as const, num: 51 } };
+  const legacyLogic1 = "door_open = 1;\nreturn;";
+  const legacyPayload = compileProjectLogic(legacyLogic1, {
+    profile: DEFAULT_V2_PROFILE,
+    dictionary: new Map(),
+    bindings: { door_open: { num: 51 } },
+  }).assembly.payload;
+  const legacyContainer = containerFromResources({
+    logic: new Map([
+      [
+        0,
+        compileProjectLogic("return;", {
+          profile: DEFAULT_V2_PROFILE,
+          dictionary: new Map(),
+          bindings,
+        }).assembly.payload,
+      ],
+      [1, legacyPayload],
+    ]),
+    picture: new Map([[1, Uint8Array.of(255)]]),
+  });
+  legacyContainer.putFile("WORDS.TOK", buildWordsTok([]));
+  const legacyFiles = Object.fromEntries(legacyContainer.files);
+  const legacyDocs = {
+    bindings: JSON.stringify(bindings),
+    "logic:0": "return;",
+    "logic:1": legacyLogic1,
+    "picture:1": Uint8Array.of(255),
+    words: buildWordsTok([]),
+  };
+
+  const legacyAgent = captureAgentWorkspace({
+    draft: new ProjectDraft(legacyDocs),
+    files: legacyFiles,
+    profileId: "2.936",
+  });
+  assert.equal(legacyAgent.compilable, true, JSON.stringify(legacyAgent.diagnostics));
+  assert.doesNotThrow(() =>
+    legacyAgent.propose("Edit picture only", [
+      { key: "picture:1", content: Uint8Array.of(240, 3, 255) },
+    ]),
+  );
+  assert.throws(
+    () =>
+      legacyAgent.propose("Edit legacy logic", [
+        { key: "logic:1", content: "door_open = 1; // touched\nreturn;" },
+      ]),
+    /does not build/,
+  );
+
+  // Studio removal preview of unreferenced picture:1 must not report a LOGIC 1 compile error.
+  const legacyBuild = compileProjectDocuments({
+    files: legacyFiles,
+    profileId: "2.936",
+    documents: legacyDocs,
+    base: { documents: legacyDocs, profileId: "2.936" },
+  });
+  const model = new ProjectModel({
+    documents: legacyDocs,
+    digest: sha256Hex,
+    build: legacyBuild,
+  });
+  const removalProblems = inspectPartDraftRemovals(
+    model.capture(),
+    ["picture:1"],
+    DEFAULT_V2_PROFILE,
+  );
+  assert.deepEqual(removalProblems, []);
 });

@@ -184,8 +184,9 @@ export function prepareProjectEdit(input: {
         : undefined;
     for (const [document, source] of Object.entries(documents)) {
       if (!document.startsWith("logic:") || typeof source !== "string") continue;
-      const logicBindings =
-        untypedReplay || untouchedLegacy?.has(document) ? untypedBindings! : bindings;
+      // v1.2.6 ran typed language diagnostics alongside untyped bytecode compilation;
+      // legacy journal replay keeps typed diagnostics so rejected edits stay drafts.
+      const logicBindings = untouchedLegacy?.has(document) ? untypedBindings! : bindings;
       for (const entry of createProjectLogicLanguageSnapshot({
         source,
         profile,

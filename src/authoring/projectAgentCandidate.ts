@@ -412,6 +412,7 @@ export function captureAgentWorkspace(input: {
   }
   const files: Record<string, Uint8Array> = Object.create(null);
   for (const [name, bytes] of Object.entries(input.files)) files[name] = new Uint8Array(bytes);
+  const compileBase = { documents: draft.select([]).documents(), profileId };
 
   // Indexed slots the base image cannot read. They have no document, no
   // claim can name them, and packing keeps their entry and bytes exactly.
@@ -443,7 +444,7 @@ export function captureAgentWorkspace(input: {
   const diagnostics: AgentCandidateDiagnostic[] = [];
   let compiled: ProjectDocumentsCompile | undefined;
   try {
-    compiled = compileProjectDocuments({ files, profileId, documents });
+    compiled = compileProjectDocuments({ files, profileId, documents, base: compileBase });
     const bindings = readBindingsDocument(
       typeof documents["bindings"] === "string" ? documents["bindings"] : "{}",
     );
@@ -485,7 +486,7 @@ export function captureAgentWorkspace(input: {
   const validateDocuments = (docs: Record<string, DocumentContent>): void => {
     let image: ProjectDocumentsCompile;
     try {
-      image = compileProjectDocuments({ files, profileId, documents: docs });
+      image = compileProjectDocuments({ files, profileId, documents: docs, base: compileBase });
     } catch (error) {
       throw new AgentCandidateError(
         "The change does not build. Fix the part named below, then try again.",

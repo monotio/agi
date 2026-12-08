@@ -6,22 +6,24 @@ import { sha256Hex } from "../../../src/crypto.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
 
-let untypedWorkingImage: { readonly expectedBaseBuildId?: string } | undefined;
+export interface WorkingImageRecovery {
+  readonly mode: "typed" | "untyped";
+  readonly expectedBaseBuildId: string;
+}
+
+let recoveryWorkingImage: WorkingImageRecovery | undefined;
 
 /**
- * Scope released v1.2.x untyped expansion for one synchronous journal-recovery open.
+ * Scope journal-recovery base verification for one synchronous open.
  * Cleared immediately before any async replay awaits so concurrent opens stay isolated.
  */
-export function withUntypedWorkingImage<T>(
-  expectedBaseBuildId: string | undefined,
-  run: () => T,
-): T {
-  const previous = untypedWorkingImage;
-  untypedWorkingImage = expectedBaseBuildId === undefined ? {} : { expectedBaseBuildId };
+export function withRecoveryWorkingImage<T>(recovery: WorkingImageRecovery, run: () => T): T {
+  const previous = recoveryWorkingImage;
+  recoveryWorkingImage = recovery;
   try {
     return run();
   } finally {
-    untypedWorkingImage = previous;
+    recoveryWorkingImage = previous;
   }
 }
 
@@ -33,9 +35,10 @@ export function compileWorkingProjectImage(input: {
   readonly history?: ProjectHistoryState;
   readonly documentId?: string;
 }) {
-  const untyped = untypedWorkingImage;
+  const recovery = recoveryWorkingImage;
   const revision = computeResourceRevision(input.files);
-  const candidates = [input.documents];
+  const activeChain: Readonly<Record<string, ProjectContent>>[] = [];
+  const extraCommits: Readonly<Record<string, ProjectContent>>[] = [];
   const history = input.history;
   if (history !== undefined) {
     const commits = Object.fromEntries(history.commits.map((commit) => [commit.id, commit]));
@@ -43,7 +46,7 @@ export function compileWorkingProjectImage(input: {
     for (let n = 0; cursor !== null && n < history.commits.length; n++) {
       const commit = commits[cursor];
       if (commit === undefined) break;
-      candidates.push(
+      activeChain.push(
         Object.fromEntries(
           Object.entries(commit.documents)
             .filter((entry): entry is [string, string] => entry[1] !== null)
@@ -54,7 +57,7 @@ export function compileWorkingProjectImage(input: {
     }
     if (input.documentId !== undefined)
       for (const commit of [...history.commits].reverse())
-        candidates.push(
+        extraCommits.push(
           Object.fromEntries(
             Object.entries(commit.documents)
               .filter((entry): entry is [string, string] => entry[1] !== null)
@@ -62,52 +65,140 @@ export function compileWorkingProjectImage(input: {
           ),
         );
   }
-  for (const documents of candidates) {
+  const candidates = [input.documents, ...activeChain, ...extraCommits];
+  const matchesBuild = (compiled: ReturnType<typeof compileProjectDocuments>): boolean =>
+    compiled.build.identity.revision === revision &&
+    (recovery === undefined || compiled.build.identity.buildId === recovery.expectedBaseBuildId);
+  const matchesDocumentId = (documents: Readonly<Record<string, ProjectContent>>): boolean =>
+    input.documentId === undefined || projectDocumentId(documents, sha256Hex) === input.documentId;
+
+  if (recovery?.mode === "untyped") {
+    for (const documents of candidates) {
+      try {
+        if (!matchesDocumentId(documents)) continue;
+        const compiled = compileProjectDocuments({
+          files: input.files,
+          profileId: input.profileId,
+          documents,
+          bindingExpansion: "untyped",
+        });
+        if (matchesBuild(compiled)) return compiled;
+      } catch {
+        /* Incomplete source remains current; another commit may describe the running bytes. */
+      }
+    }
+    if (!matchesDocumentId(input.fallback))
+      throw Object.assign(
+        new Error("The pending project's working documents are missing from History."),
+        { name: "ProjectJournalRefusalError" },
+      );
     try {
+      const compiled = compileProjectDocuments({
+        files: input.files,
+        profileId: input.profileId,
+        documents: input.fallback,
+        bindingExpansion: "untyped",
+      });
+      if (!matchesBuild(compiled))
+        throw Object.assign(
+          new Error("The pending project's base build identity does not match."),
+          {
+            name: "ProjectJournalRefusalError",
+          },
+        );
+      return compiled;
+    } catch (error) {
       if (
         input.documentId !== undefined &&
-        projectDocumentId(documents, sha256Hex) !== input.documentId
+        error instanceof Error &&
+        !(error instanceof DOMException)
       )
-        continue;
+        throw Object.assign(new Error(error.message), { name: "ProjectJournalRefusalError" });
+      throw error;
+    }
+  }
+
+  // Pass 1: strict typed compilation finds the newest genuinely typed-valid image first,
+  // preventing a rejected draft whose untyped bytes happen to match from promoting itself.
+  for (const documents of candidates) {
+    try {
+      if (!matchesDocumentId(documents)) continue;
       const compiled = compileProjectDocuments({
         files: input.files,
         profileId: input.profileId,
         documents,
-        ...(untyped !== undefined
-          ? { bindingExpansion: "untyped" as const }
-          : { base: { documents, profileId: input.profileId } }),
       });
-      if (
-        compiled.build.identity.revision === revision &&
-        (untyped?.expectedBaseBuildId === undefined ||
-          compiled.build.identity.buildId === untyped.expectedBaseBuildId)
-      )
-        return compiled;
+      if (matchesBuild(compiled)) return compiled;
     } catch {
       /* Incomplete source remains current; another commit may describe the running bytes. */
     }
   }
-  if (
-    input.documentId !== undefined &&
-    projectDocumentId(input.fallback, sha256Hex) !== input.documentId
-  )
+
+  // Pass 2: only when the stored bytes require untouched v1.2.x untyped LOGIC preservation.
+  if (input.documentId !== undefined) {
+    for (const documents of candidates) {
+      try {
+        if (!matchesDocumentId(documents)) continue;
+        const compiled = compileProjectDocuments({
+          files: input.files,
+          profileId: input.profileId,
+          documents,
+          base: { documents, profileId: input.profileId },
+        });
+        if (matchesBuild(compiled)) return compiled;
+      } catch {
+        /* Try remaining history candidates before refusing. */
+      }
+    }
+  } else {
+    // Walk chronologically from the earliest verified anchor so later edits to LOGIC or
+    // bindings must pass fresh typed validation rather than becoming their own baseline.
+    const chronological = [...[...activeChain].reverse(), input.documents];
+    let best: ReturnType<typeof compileProjectDocuments> | undefined;
+    for (const documents of chronological) {
+      try {
+        const compiled = compileProjectDocuments({
+          files: input.files,
+          profileId: input.profileId,
+          documents,
+          base: {
+            documents: best === undefined ? documents : best.documents(),
+            profileId: input.profileId,
+          },
+        });
+        if (compiled.build.identity.revision === revision) best = compiled;
+      } catch {
+        /* Keep the last verified admissible build across rejected drafts. */
+      }
+    }
+    if (best !== undefined) return best;
+  }
+
+  if (!matchesDocumentId(input.fallback))
     throw Object.assign(
       new Error("The pending project's working documents are missing from History."),
       { name: "ProjectJournalRefusalError" },
     );
   try {
-    const compiled = compileProjectDocuments({
+    let compiled: ReturnType<typeof compileProjectDocuments> | undefined;
+    try {
+      const typed = compileProjectDocuments({
+        files: input.files,
+        profileId: input.profileId,
+        documents: input.fallback,
+      });
+      if (recovery === undefined || typed.build.identity.buildId === recovery.expectedBaseBuildId)
+        compiled = typed;
+    } catch {
+      /* Fall back to verified untouched legacy preservation below. */
+    }
+    compiled ??= compileProjectDocuments({
       files: input.files,
       profileId: input.profileId,
       documents: input.fallback,
-      ...(untyped !== undefined
-        ? { bindingExpansion: "untyped" as const }
-        : { base: { documents: input.fallback, profileId: input.profileId } }),
+      base: { documents: input.fallback, profileId: input.profileId },
     });
-    if (
-      untyped?.expectedBaseBuildId !== undefined &&
-      compiled.build.identity.buildId !== untyped.expectedBaseBuildId
-    )
+    if (recovery !== undefined && !matchesBuild(compiled))
       throw Object.assign(new Error("The pending project's base build identity does not match."), {
         name: "ProjectJournalRefusalError",
       });
