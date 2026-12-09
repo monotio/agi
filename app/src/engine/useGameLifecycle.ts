@@ -134,6 +134,8 @@ export interface GameLifecycleOptions {
   readonly setActiveLlmConfig: (config: LlmConfig) => void;
   /** The config the running or failed boot settled on; Open starter boots under it. */
   readonly getActiveLlmConfig: () => LlmConfig;
+  /** Optional Vue markRaw wrapper so reactive state never proxies binary buffers. */
+  readonly wrapBinary?: <T extends object>(value: T) => T;
   /** Test seams; production composes the real loader and controller. */
   readonly loadAuthoring?: AuthoringLoader;
   readonly genesisStarterRecovery?: GenesisStarterRecovery;
@@ -183,6 +185,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     options.audio?.stop();
     booted = null;
     state.phase = "error";
+    state.genesisShowreel = null;
     state.error = message;
   }
 
@@ -273,6 +276,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
    */
   function shutdownEngine(): void {
     retireGenesisStarter();
+    state.genesisShowreel = null;
     options.stopHistoryWriter();
     link.terminateWorker();
     options.audio?.stop();
@@ -384,6 +388,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     if (!(options.devFixtures ?? import.meta.env?.DEV))
       throw new Error("Installed fixtures are development-only");
     state.loading = { title: "", generating: false };
+    state.genesisShowreel = null;
     state.phase = "loading";
     state.error = "";
     retireGenesisStarter();
@@ -519,6 +524,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     } catch (e) {
       if (!isCurrent()) return;
       state.phase = "error";
+      state.genesisShowreel = null;
       state.error = String(e);
       if (resumeCarrier?.isCurrent()) throw e;
     }
@@ -641,6 +647,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       } satisfies WorkerInbound);
     } catch (e) {
       state.phase = "error";
+      state.genesisShowreel = null;
       state.error = String(e);
       throw e;
     }
@@ -782,6 +789,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       error: "",
     };
     state.phase = "idle";
+    state.genesisShowreel = null;
     state.error = "";
     state.status = "";
     retireGenesisStarter();
@@ -1044,6 +1052,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       title: bootOptions?.title || (resumed ? (getCachedGameMeta(resumed)?.title ?? "") : ""),
       generating: !bootOptions?.useCached,
     };
+    state.genesisShowreel = null;
     state.phase = "loading";
     state.error = "";
     retireGenesisStarter();
@@ -1290,7 +1299,12 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
         if (!isCurrent() || recovery.superseded(run)) return;
         genesisRun = { recovery, run };
       }
-      const resources = await genesisSession.startGenesis(templateMarkdown);
+      state.genesisShowreel = stack.createGenesisShowreelState?.() ?? null;
+      const wrapBinary = options.wrapBinary ?? (<T extends object>(value: T) => value);
+      const resources = await genesisSession.startGenesis(templateMarkdown, (event) => {
+        if (!isCurrent() || state.genesisShowreel === null) return;
+        stack.applyGenesisShowreelEvent?.(state.genesisShowreel, event, wrapBinary);
+      });
       if (!isCurrent()) return;
       if (genesisRun !== null) {
         // A run superseded while its request was in flight owns nothing: its
@@ -1328,6 +1342,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       )
         return;
       state.phase = "error";
+      state.genesisShowreel = null;
       state.error = String(e);
       if (resumeCarrier?.isCurrent()) throw e;
       if (genesisRun !== null) {

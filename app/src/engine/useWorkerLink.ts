@@ -570,6 +570,7 @@ export function useWorkerLink(options: WorkerLinkOptions) {
           }
         }
         state.phase = "running";
+        state.genesisShowreel = null;
         state.error = "";
         // The worker reports the profile it detected from the shipped files.
         const profile = typeof msg.profile === "string" ? msg.profile : null;
@@ -586,6 +587,7 @@ export function useWorkerLink(options: WorkerLinkOptions) {
       error: (msg) => {
         if (deps.handleRecoveryError?.(msg.message)) return;
         state.phase = "error";
+        state.genesisShowreel = null;
         state.error = msg.message;
       },
     };
@@ -595,6 +597,7 @@ export function useWorkerLink(options: WorkerLinkOptions) {
       const message = event.message || "The game worker stopped.";
       if (deps.handleRecoveryError?.(message)) return;
       state.phase = "error";
+      state.genesisShowreel = null;
       state.error = message;
     };
     // The replacement boundary: the previous run's sound-pause holds die

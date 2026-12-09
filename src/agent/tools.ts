@@ -1600,6 +1600,17 @@ export function withImageGen(list: readonly string[], enabled: boolean): readonl
   return enabled ? list : list.filter((name) => !IMAGE_GEN_TOOL_NAMES.includes(name));
 }
 
+/**
+ * Filter an advertised tool catalog to expose image generation schemas only
+ * when an Images provider and API key are configured.
+ */
+export function toolCatalogWithImageGen(
+  catalog: readonly ToolDefinition[],
+  enabled: boolean,
+): readonly ToolDefinition[] {
+  return enabled ? catalog : catalog.filter((tool) => !IMAGE_GEN_TOOL_NAMES.includes(tool.name));
+}
+
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
   const n = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
   if (!Number.isFinite(n)) return fallback;

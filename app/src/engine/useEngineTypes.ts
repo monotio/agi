@@ -5,6 +5,7 @@
  * import cycle.
  */
 import type { AgentRunState } from "../agent/agentRun.ts";
+import type { GenesisShowreelState } from "../authoring/genesisShowreel.ts";
 import type { AgentLogEntry } from "../agent/agentLog.ts";
 import type {
   GameControlBinding,
@@ -162,6 +163,8 @@ export interface HistoryViewUiState {
 export interface EngineState {
   roomGeneration: RoomGenerationUiState | null;
   agentTask: AgentRunState | null;
+  /** Ephemeral live build previews surfaced during Create with AI Genesis. */
+  genesisShowreel: GenesisShowreelState | null;
   /**
    * The game the loading phase is opening. `generating` marks an agent
    * writing a new adventure; a plain boot is quick, so its splash stays out

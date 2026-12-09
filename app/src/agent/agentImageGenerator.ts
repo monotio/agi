@@ -5,7 +5,11 @@
  * transports so Play boot and Create shell stay off the image-transport path.
  */
 import { loadAiSettings, resolveImageSettings, type AiSettings } from "../settings/aiSettings.ts";
-import { DEFAULT_MODELS, type ImageModelProvider } from "../../../src/agent/modelEffort.ts";
+import {
+  DEFAULT_MODELS,
+  IMAGE_MODEL_OPTIONS,
+  type ImageModelProvider,
+} from "../../../src/agent/modelEffort.ts";
 import { AgentCancelledError, type AgentRun } from "./agentRun.ts";
 import type {
   AgentImageGenerateOutcome,
@@ -57,6 +61,14 @@ export function readStoredAiSettings(): AiSettings {
 export function hasConfiguredImageGenerator(settings: AiSettings): boolean {
   const image = resolveImageSettings(settings);
   return settings.profiles[image.provider].apiKey.trim().length > 0;
+}
+
+/** Friendly label for the active Images model when configured, or null when no Images key is set. */
+export function configuredImageModelLabel(settings: AiSettings): string | null {
+  if (!hasConfiguredImageGenerator(settings)) return null;
+  const image = resolveImageSettings(settings);
+  const option = IMAGE_MODEL_OPTIONS[image.provider].find((entry) => entry.id === image.model);
+  return option?.label ?? image.model;
 }
 
 function supportsNativeTransparency(provider: ImageModelProvider, model: string): boolean {

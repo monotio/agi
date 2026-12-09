@@ -19,10 +19,12 @@ import {
   type AgentRunState,
 } from "./agentRun.ts";
 import {
+  configuredImageModelLabel,
   createAgentImageGenerator,
   hasConfiguredImageGenerator,
   readStoredAiSettings,
 } from "./agentImageGenerator.ts";
+import { imageGenerationPromptNote } from "../../../src/agent/prompt.ts";
 import {
   createAnthropicConversation,
   createGeminiConversation,
@@ -39,6 +41,7 @@ import {
   finishAfterFailures,
   validateAgentHandover,
   validateAgentGameHandover,
+  toolCatalogWithImageGen,
   withImageGen,
   withReferences,
   executeAgentToolAsync,
@@ -1127,9 +1130,14 @@ export function createWorkspaceAgent(options: Options) {
           initial = [syntheticUserEntry(config.provider, `Task summary:\n${chat.summary}`)];
         }
         chat.sessionId ??= crypto.randomUUID();
-        provider = make(config, initial, run, WORKSPACE_AGENT_TOOLS, chat.sessionId);
         const runtime = (turnContext.runtime ?? options.runtime)?.() ?? {};
         capturedRuntime = runtime;
+        const imageGenerator = readOnly ? undefined : resolveImageGenerator(runtime);
+        const sessionCatalog = toolCatalogWithImageGen(
+          WORKSPACE_AGENT_TOOLS,
+          Boolean(imageGenerator),
+        );
+        provider = make(config, initial, run, sessionCatalog, chat.sessionId);
         if (readOnly) {
           const nativeFiles = await runtime.nativeFiles?.();
           assertLive();
@@ -1155,10 +1163,9 @@ export function createWorkspaceAgent(options: Options) {
           reference &&
           (references!.art.some((art) => art.attached) ||
             !JSON.stringify(initial).includes(JSON.stringify(reference.text).slice(1, -1)));
-        const imageGenerator = readOnly ? undefined : resolveImageGenerator(runtime);
         const allowedTools = withImageGen(
           withReferences(
-            readOnly ? ASK_TOOLS : WORKSPACE_AGENT_TOOLS.map((tool) => tool.name),
+            readOnly ? ASK_TOOLS : sessionCatalog.map((tool) => tool.name),
             references,
           ),
           Boolean(imageGenerator),
@@ -1171,7 +1178,11 @@ export function createWorkspaceAgent(options: Options) {
           review?.chatId === chat.id
             ? `\nPrevious changes for revision:\n${JSON.stringify(review.changes())}`
             : "";
-        const prompt = `${readOnly ? "Answer questions about this game using read-only tools and concise hints." : "You are the game's agent. Answer questions directly; edit when the user requests a change. Attached context identifies the current focus and does not restrict the resources you may inspect or change. Edit any resource through one coordinated change set. Read exact documents, retain existing ids and references, and use propose_changes for the final complete set. Whole-game tools stage edits. Call finish when the task is complete; repair a rejected handover before finishing. A successful finish ends the tool batch and hands the validated changes to the creator. Include concise progress notes with your next tool call while work remains. Finish testReasons give each red test, and each existing test you changed or deleted, a reason. Never weaken or delete a test on your own to make it pass: fix the game, or leave it red and say why. When the creator asks to change or delete a test, make that change; review shows it on its own line and the creator's Apply approves it."} Write concise progress notes between tools. Game notes:\n${typeof currentNotes === "string" ? currentNotes : ""}\nAttached context:\n${context}\n${sendReference ? reference.text : ""}${revised}\nRequest:\n${instruction}`;
+        const imageModelLabel = imageGenerator
+          ? (configuredImageModelLabel(readStoredAiSettings()) ?? "configured image model")
+          : null;
+        const imageNote = imageGenerationPromptNote(imageModelLabel);
+        const prompt = `${readOnly ? "Answer questions about this game using read-only tools and concise hints." : "You are the game's agent. Answer questions directly; edit when the user requests a change. Attached context identifies the current focus and does not restrict the resources you may inspect or change. Edit any resource through one coordinated change set. Read exact documents, retain existing ids and references, and use propose_changes for the final complete set. Whole-game tools stage edits. Call finish when the task is complete; repair a rejected handover before finishing. A successful finish ends the tool batch and hands the validated changes to the creator. Include concise progress notes with your next tool call while work remains. Finish testReasons give each red test, and each existing test you changed or deleted, a reason. Never weaken or delete a test on your own to make it pass: fix the game, or leave it red and say why. When the creator asks to change or delete a test, make that change; review shows it on its own line and the creator's Apply approves it."}${imageNote ? ` ${imageNote}` : ""} Write concise progress notes between tools. Game notes:\n${typeof currentNotes === "string" ? currentNotes : ""}\nAttached context:\n${context}\n${sendReference ? reference.text : ""}${revised}\nRequest:\n${instruction}`;
         let turn = await provider.sendUserMessage(
           prompt,
           sendReference ? [reference.image] : undefined,

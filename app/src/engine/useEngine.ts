@@ -15,6 +15,7 @@ import {
   computed,
   effectScope,
   getCurrentScope,
+  markRaw,
   onScopeDispose,
   reactive,
   watch,
@@ -153,6 +154,7 @@ export function useEngine(
 
   const state = reactive<EngineState>({
     agentTask: null,
+    genesisShowreel: null,
     roomGeneration: null,
     loading: null,
     leaving: false,
@@ -1051,6 +1053,7 @@ export function useEngine(
   const lifecycle = useGameLifecycle({
     getAmigaRegion: () => amigaSettings.region.value,
     getPcDisplay: () => pcDisplaySettings.display.value,
+    wrapBinary: markRaw,
     state,
     hook,
     get audio() {

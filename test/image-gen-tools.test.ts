@@ -7,10 +7,13 @@ import {
   AUTHORING_TOOL_NAMES,
   executeAgentToolAsync,
   IMAGE_GEN_TOOL_NAMES,
+  toolCatalogWithImageGen,
   withImageGen,
   type AgentImageGenerateRequest,
   type AgentImageGenerator,
 } from "../src/agent/tools.ts";
+import { createGenesisPrompt, imageGenerationPromptNote } from "../src/agent/prompt.ts";
+import { installBoilerplateSeed } from "../src/agent/baseTemplate.ts";
 import { parseView } from "../src/view/view.ts";
 
 function solidRgba(width: number, height: number, r: number, g: number, b: number, a = 255) {
@@ -295,4 +298,27 @@ test("image generation tools refuse in Ask mode and when no imageGenerator is co
   );
   assert.equal(missingRes.success, false);
   assert.match(missingRes.error ?? "", /not configured/i);
+});
+
+test("toolCatalogWithImageGen and Genesis prompt expose image generation only when configured", () => {
+  const withoutImg = toolCatalogWithImageGen(AGENT_TOOLS, false);
+  const withImg = toolCatalogWithImageGen(AGENT_TOOLS, true);
+  for (const name of IMAGE_GEN_TOOL_NAMES) {
+    assert.equal(
+      withoutImg.some((t) => t.name === name),
+      false,
+    );
+    assert.equal(
+      withImg.some((t) => t.name === name),
+      true,
+    );
+  }
+  const seed = installBoilerplateSeed(createAgentSessionState());
+  const promptOff = createGenesisPrompt("A forest adventure", seed, null);
+  const promptOn = createGenesisPrompt("A forest adventure", seed, "Nano Banana 3");
+  assert.equal(imageGenerationPromptNote(null), "");
+  assert.doesNotMatch(promptOff, /Image generation is configured/);
+  assert.match(promptOn, /Image generation is configured for this session \(Nano Banana 3\)/);
+  assert.match(promptOn, /generate_picture_art/);
+  assert.match(promptOn, /generate_view_art/);
 });

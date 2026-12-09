@@ -66,6 +66,12 @@ export interface RenderPictureOptions {
    * opcode offset and the number of payload bytes consumed so far.
    */
   onCellWrite?: (index: number, opcode: number, consumed: number) => void;
+  /**
+   * Optional visual-channel write trace for live build replay.
+   * Called only when the visual channel is enabled and writes an in-surface cell.
+   * `kind` distinguishes direct vector strokes/plots ("stroke") from seed fills ("fill").
+   */
+  onVisualWrite?: (index: number, color: number, kind: "stroke" | "fill") => void;
 }
 
 /** Row-major 160x168 owner buffers; -1 marks a cell no command wrote. */
@@ -99,6 +105,7 @@ export function renderPicture(
   const profile = opts?.profile ?? DEFAULT_V2_PROFILE;
   const owner = opts?.owner;
   const onCellWrite = opts?.onCellWrite;
+  const onVisualWrite = opts?.onVisualWrite;
   if (
     owner &&
     (owner.visual.length !== SCREEN_WIDTH * SCREEN_HEIGHT ||
@@ -120,16 +127,19 @@ export function renderPicture(
   let visualColor = 0;
   let priorityValue = 0;
   let patternMode = 0;
+  let inFill = false;
 
   /**
    * Ownership and trace for authoring tools, resolved once per render; the
    * default render skips it with one predictable branch per cell.
    */
   const record =
-    owner || onCellWrite
+    owner || onCellWrite || onVisualWrite
       ? (index: number): void => {
           if (!visualEnabled && !priorityEnabled) return;
           onCellWrite?.(index, opcode, pos);
+          if (visualEnabled && onVisualWrite)
+            onVisualWrite(index, visualColor, inFill ? "fill" : "stroke");
           if (!owner) return;
           if (visualEnabled) owner.visual[index] = opcode;
           if (priorityEnabled) owner.priority[index] = opcode;
@@ -243,16 +253,21 @@ export function renderPicture(
     // the visited set.
     const stack: number[] = [start];
     let filledCells = 0;
-    while (stack.length > 0) {
-      const idx = stack.pop()!;
-      if (channel[idx] !== target) continue;
-      writeCell(idx);
-      filledCells++;
-      const x = idx % SCREEN_WIDTH;
-      if (x > 0) stack.push(idx - 1);
-      if (x < SCREEN_WIDTH - 1) stack.push(idx + 1);
-      if (idx >= SCREEN_WIDTH) stack.push(idx - SCREEN_WIDTH);
-      if (idx < SCREEN_WIDTH * (SCREEN_HEIGHT - 1)) stack.push(idx + SCREEN_WIDTH);
+    inFill = true;
+    try {
+      while (stack.length > 0) {
+        const idx = stack.pop()!;
+        if (channel[idx] !== target) continue;
+        writeCell(idx);
+        filledCells++;
+        const x = idx % SCREEN_WIDTH;
+        if (x > 0) stack.push(idx - 1);
+        if (x < SCREEN_WIDTH - 1) stack.push(idx + 1);
+        if (idx >= SCREEN_WIDTH) stack.push(idx - SCREEN_WIDTH);
+        if (idx < SCREEN_WIDTH * (SCREEN_HEIGHT - 1)) stack.push(idx + SCREEN_WIDTH);
+      }
+    } finally {
+      inFill = false;
     }
     opts?.fillDiagnostics?.push({
       channel: channelName,

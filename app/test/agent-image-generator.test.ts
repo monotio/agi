@@ -5,6 +5,7 @@ import { DEFAULT_MODELS } from "../../src/agent/modelEffort.ts";
 import { AgentCancelledError, AgentRun } from "../src/agent/agentRun.ts";
 import { beginProviderTask } from "../src/agent/providerBudget.ts";
 import {
+  configuredImageModelLabel,
   createAgentImageGenerator,
   hasConfiguredImageGenerator,
 } from "../src/agent/agentImageGenerator.ts";
@@ -23,6 +24,7 @@ function samplePngBytes(): Uint8Array {
 test("hasConfiguredImageGenerator checks the active Images provider key", () => {
   const empty = makeSettings();
   assert.equal(hasConfiguredImageGenerator(empty), false);
+  assert.equal(configuredImageModelLabel(empty), null);
 
   const anthropicOnly = makeSettings({
     provider: "anthropic",
@@ -32,6 +34,7 @@ test("hasConfiguredImageGenerator checks the active Images provider key", () => 
     },
   });
   assert.equal(hasConfiguredImageGenerator(anthropicOnly), false);
+  assert.equal(configuredImageModelLabel(anthropicOnly), null);
 
   const withGemini = makeSettings({
     provider: "anthropic",
@@ -42,6 +45,16 @@ test("hasConfiguredImageGenerator checks the active Images provider key", () => 
     },
   });
   assert.equal(hasConfiguredImageGenerator(withGemini), true);
+  assert.equal(configuredImageModelLabel(withGemini), "Gemini Nano Banana 3");
+
+  const withOpenAi = makeSettings({
+    provider: "openai",
+    profiles: {
+      ...empty.profiles,
+      openai: { ...empty.profiles.openai, apiKey: "sk-test" },
+    },
+  });
+  assert.equal(configuredImageModelLabel(withOpenAi), "GPT Image 2.6 Sunburst");
 });
 
 test("createAgentImageGenerator sends Gemini Nano Banana 3 requests, tracks spend without double-counting, and scrubs secrets", async () => {
