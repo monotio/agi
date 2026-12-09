@@ -2090,15 +2090,15 @@ export function useEngine(
       }
       const flush = await autosaveController.flushAutosaveDetailed(3_000);
       const durable = flush.status === "saved";
+      const storageWarning =
+        reply.warning ??
+        (!durable
+          ? "The save loaded in this tab, but browser storage could not save it. Save inside the game or export a backup before leaving."
+          : undefined);
       return {
         ok: true,
         ...(reply.room !== undefined ? { room: reply.room } : {}),
-        ...(!durable
-          ? {
-              storageWarning:
-                "The save loaded in this tab, but browser storage could not save it. Save inside the game or export a backup before leaving.",
-            }
-          : {}),
+        ...(storageWarning ? { storageWarning } : {}),
       };
     },
     recoverHistory: () => link.query("historyRecover"),

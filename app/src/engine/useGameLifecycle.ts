@@ -1,5 +1,5 @@
 import type { PcDisplay } from "../../../src/runtime/display.ts";
-import type { UnbuiltRoomExit } from "../../../src/agent/roomFlow.ts";
+import type { UnbuiltRoomExitScan } from "../../../src/agent/roomFlow.ts";
 import { connectedGamepad } from "../play/useGameKeys.ts";
 import { migrateAgentChats } from "../../../src/agent/chats.ts";
 /**
@@ -1544,13 +1544,13 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
    * Scan the live booted game's compiled LOGIC bytecode for exits targeting
    * rooms that do not exist yet. Loaded lazily so Home/Play startup stays lean.
    */
-  async function inspectUnbuiltExits(): Promise<UnbuiltRoomExit[]> {
+  async function inspectUnbuiltExits(): Promise<UnbuiltRoomExitScan> {
     const game = booted;
-    if (!game) return [];
+    if (!game) return { status: "complete", exits: [], unresolvedCount: 0 };
     const files = await link.query("exportFiles");
-    if (!files || booted !== game) return [];
-    const { findUnbuiltExitsInFiles } = await import("../world/unbuiltExits.ts");
-    return findUnbuiltExitsInFiles(files, game.authoredGame?.library?.profile);
+    if (!files || booted !== game) return { status: "complete", exits: [], unresolvedCount: 0 };
+    const { inspectUnbuiltExitsInFiles } = await import("../world/unbuiltExits.ts");
+    return inspectUnbuiltExitsInFiles(files, game.authoredGame?.library?.profile);
   }
 
   return {

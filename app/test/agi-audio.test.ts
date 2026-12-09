@@ -580,4 +580,36 @@ describe("bounded stream retirement and old-host fencing", () => {
 
     await audio.close();
   });
+
+  it("L08: setVolume(0) releases the audio session claim and raising volume re-acquires it", async () => {
+    const mock = mockAudioContext({ initialState: "running" });
+    const activeOwners = new Set<string>();
+    const audioSession = {
+      acquire(owner: string) {
+        activeOwners.add(owner);
+      },
+      release(owner: string) {
+        activeOwners.delete(owner);
+      },
+    };
+    const audio = new AgiAudio({
+      contextFactory: () => mock.ctx as unknown as AudioContext,
+      audioSession,
+    });
+    audio.outputTick({
+      stream: "s:1",
+      tick: 0,
+      outputs: [{ kind: "speaker", divisor: 2000 }],
+      complete: false,
+    });
+    assert.equal(activeOwners.size, 1, "audible playback claims the audio session");
+
+    audio.setVolume(0);
+    assert.equal(activeOwners.size, 0, "zero volume releases the audio session");
+
+    audio.setVolume(0.5);
+    assert.equal(activeOwners.size, 1, "restoring audible volume re-acquires the audio session");
+
+    await audio.close();
+  });
 });

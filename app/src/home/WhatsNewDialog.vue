@@ -73,6 +73,36 @@ function runAction(kind: ReleaseActionKind): void {
         <p class="whats-new__intro">{{ currentRelease.intro }}</p>
       </header>
 
+      <section
+        v-if="currentRelease.spotlight"
+        class="whats-new__spotlight"
+        aria-labelledby="whats-new-spotlight-heading"
+        data-testid="whats-new-spotlight"
+      >
+        <h3 id="whats-new-spotlight-heading">{{ currentRelease.spotlight.title }}</h3>
+        <p>{{ currentRelease.spotlight.body }}</p>
+        <div class="whats-new__spotlight-actions">
+          <UiButton
+            variant="primary"
+            size="sm"
+            data-testid="whats-new-spotlight-action"
+            @click="runAction(currentRelease.spotlight.action.kind)"
+          >
+            {{ currentRelease.spotlight.action.label }}
+          </UiButton>
+          <a
+            :href="currentRelease.spotlight.linkUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="whats-new__github"
+            data-testid="whats-new-spotlight-link"
+          >
+            <span>{{ currentRelease.spotlight.linkLabel }}</span>
+            <UiIcon name="external-link" :size="14" />
+          </a>
+        </div>
+      </section>
+
       <ol class="whats-new__list">
         <li
           v-for="item in currentRelease.items"
@@ -181,6 +211,37 @@ function runAction(kind: ReleaseActionKind): void {
   color: var(--ink-2);
   font-size: var(--text-md);
   line-height: var(--leading);
+}
+
+.whats-new__spotlight {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--action-line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+}
+
+.whats-new__spotlight h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+
+.whats-new__spotlight p {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading);
+}
+
+.whats-new__spotlight-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
 }
 
 .whats-new__list {

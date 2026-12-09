@@ -351,7 +351,7 @@ export function stepSessionMode<TSession extends DisposableProjectSession, TGame
           effects,
         };
       }
-      if (event.session !== activeProjectSession(state) && !event.session.closed)
+      if (event.session !== activeProjectSession(state))
         effects.push({ type: "disposeSession", session: event.session });
       return { state, effects };
     }

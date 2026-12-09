@@ -206,6 +206,26 @@ const GROUP_LABELS: Record<Group, string> = {
 
 const STUDIO_WORKERS = [/(^|\/)(route|tests)\.worker-[^/]*\.js$/];
 
+/** Collect the strict static import closure for `roots`, rejecting missing chunk records. */
+export function collectStaticClosure(
+  roots: readonly string[],
+  byFile: ReadonlyMap<string, GraphChunk>,
+  into: GraphChunk[] = [],
+): GraphChunk[] {
+  const seen = new Set(into.map((chunk) => chunk.file));
+  const pending = [...roots];
+  while (pending.length > 0) {
+    const file = pending.pop()!;
+    if (seen.has(file)) continue;
+    const chunk = byFile.get(file);
+    if (!chunk) throw new Error(`Bundle graph is missing referenced chunk ${file}.`);
+    seen.add(file);
+    into.push(chunk);
+    pending.push(...chunk.imports);
+  }
+  return into;
+}
+
 function main(): void {
   const dist = join(import.meta.dirname, "..", "app", "dist");
   const graphPath = BUNDLE_GRAPH_PATH;
@@ -230,16 +250,9 @@ function main(): void {
     throw new Error(`Home entry chunk is missing ${HOME_ENTRY}; update the shared Home entry.`);
   }
 
-  // Home and Play are measured separately; every root contributes its static closure.
+  // Home and Play are measured separately; every root contributes its strict static closure.
   const staticClosure = (roots: readonly string[], into: GraphChunk[]): void => {
-    const pending = [...roots];
-    while (pending.length > 0) {
-      const file = pending.pop()!;
-      const chunk = byFile.get(file);
-      if (!chunk || into.includes(chunk)) continue;
-      into.push(chunk);
-      pending.push(...chunk.imports);
-    }
+    collectStaticClosure(roots, byFile, into);
   };
   const home: GraphChunk[] = [];
   staticClosure([entry.file], home);

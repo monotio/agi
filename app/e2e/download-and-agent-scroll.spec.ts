@@ -85,11 +85,11 @@ test("Download dialog suppresses false warnings on complete games and offers Sea
   await expect(warnDialog.getByTestId("export-work-in-progress")).toContainText("Room 4");
   await page.screenshot({ path: testInfo.outputPath("download-dialog-warning.png") });
 
-  // Clicking "Seal unbuilt exits with Agent" closes Download and prefills Agent in Create mode.
+  // Clicking "Ask Agent to seal unfinished exits" closes Download and prefills Agent in Create mode.
   await warnDialog.getByTestId("seal-unbuilt-exits").click();
   await expect(warnDialog).toBeHidden();
   await expect(page.getByTestId("agent-message")).toBeVisible();
-  await expect(page.getByTestId("agent-message")).toHaveValue(/Room 1 to Room 4/);
+  await expect(page.getByTestId("agent-message")).toHaveValue(/LOGIC 1 -> Room 4/);
 });
 
 test("Agent activity feed scrolls inside a bounded container without pushing Stop off screen @webkit-desktop", async ({

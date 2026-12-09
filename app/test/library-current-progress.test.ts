@@ -1583,3 +1583,31 @@ test("a revision refusal during opening falls back to starting fresh with a noti
   );
   assert.equal(localStorage.getItem(autosaveKey(target.locator)), raw);
 });
+
+test("F01: a generic same-revision restore error stays an error and does not silently start fresh", async (t) => {
+  const cleanup = cleanupAfter(t);
+  installLocalStorage(t);
+  const engine = fakeEngine();
+  const id = testProjectId("generic-restore-error");
+  await saveAuthoredGame(id, savedProjectBody({ "dir.vol": new Uint8Array([1, 2]) }));
+  const target = (await bindSavedProgressTarget(id))!;
+  cleanup.later(() => removeProjectWithProgress(target, []));
+  const raw = JSON.stringify(autosaveFor(target, 4));
+  localStorage.setItem(autosaveKey(target.locator), raw);
+  engine.api.resumeFromRecord = async () => {
+    engine.api.state.phase = "error";
+    engine.api.state.error = "Browser storage could not read the saved state.";
+    return false;
+  };
+  engine.api.currentGame = () => ({ installed: false, projectId: id }) as never;
+  engine.api.bootAuthoredGame = async () => {
+    engine.calls.bootAuthoredGame++;
+  };
+  const lib = library(engine.api);
+  await flush();
+  await lib.onPlayLibraryGame(lib.savedGames.value.find((game) => game.projectId === id)!);
+  assert.equal(engine.calls.bootAuthoredGame, 0);
+  assert.equal(engine.api.state.phase, "error");
+  assert.equal(lib.freshStartNotice.value, undefined);
+  assert.equal(localStorage.getItem(autosaveKey(target.locator)), raw);
+});

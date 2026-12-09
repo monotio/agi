@@ -93,7 +93,7 @@ export function discardProjectSaveRecoveries(
   observed: readonly { key: string; raw: string }[],
 ): void {
   for (const { key, raw } of observed) {
-    if (!belongsToProject(key, project)) continue;
+    if (!journalTargetsProject(storage, key, project)) continue;
     const recovered = readRecoveryMarker(storage, key);
     if (recovered === undefined || recovered.raw !== raw) continue;
     storage.removeItem(key);
@@ -153,7 +153,7 @@ export function readProjectSaveRecoveries(
   const found: { key: string; raw: string; reason: string }[] = [];
   for (let index = 0; index < storage.length; index++) {
     const key = storage.key(index);
-    if (!belongsToProject(key, project)) continue;
+    if (key === null || !journalTargetsProject(storage, key, project)) continue;
     const recovered = readRecoveryMarker(storage, key);
     if (recovered !== undefined)
       found.push({ key, raw: recovered.raw, reason: recovered.marker.reason });

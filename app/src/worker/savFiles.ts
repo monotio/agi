@@ -135,8 +135,19 @@ export function handleImportSav(
   }
   try {
     importOriginalSav(engine, rawBytes);
-    // Post-import state reconciliation runs only after importOriginalSav succeeds,
-    // so any validation refusal leaves the running game and history untouched.
+  } catch (error) {
+    ctx.ports.control({
+      type: "savImported",
+      id: msg.id,
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return;
+  }
+  // Post-import state reconciliation runs only after importOriginalSav succeeds,
+  // so a bookkeeping failure never reports the already-applied restore as failed.
+  let warning: string | undefined;
+  try {
     ctx.fns.historyEnd("resume");
     ctx.history.pendingSound = 0;
     ctx.history.pendingSpill = 0;
@@ -164,18 +175,14 @@ export function handleImportSav(
     ctx.run.presentation.lastVisual = null;
     ctx.fns.postFrame(true);
     ctx.fns.autosave(true);
-    ctx.ports.control({
-      type: "savImported",
-      id: msg.id,
-      ok: true,
-      room: engine.vars[0] ?? 0,
-    });
   } catch (error) {
-    ctx.ports.control({
-      type: "savImported",
-      id: msg.id,
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    });
+    warning = `The save loaded, but post-restore housekeeping failed: ${error instanceof Error ? error.message : String(error)}`;
   }
+  ctx.ports.control({
+    type: "savImported",
+    id: msg.id,
+    ok: true,
+    room: engine.vars[0] ?? 0,
+    ...(warning ? { warning } : {}),
+  });
 }

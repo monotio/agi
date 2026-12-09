@@ -16,6 +16,13 @@ test("What's new visual release guide opens from Home pill and #whats-new deep l
   const dialog = page.getByTestId("whats-new-dialog");
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("heading", { name: "What's new", exact: true })).toBeVisible();
+  await expect(dialog.getByTestId("whats-new-spotlight")).toContainText(
+    "Built for Gemini 4 and Nano Banana 3",
+  );
+  await expect(dialog.getByTestId("whats-new-spotlight-link")).toHaveAttribute(
+    "href",
+    "https://ai.google.dev/gemini-api/docs/models",
+  );
 
   // Every visual highlight card renders and its screenshot loads cleanly.
   const expectedItems = [

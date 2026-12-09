@@ -28,6 +28,14 @@ interface ReleaseContributor {
   readonly summary: string;
 }
 
+interface ReleaseSpotlight {
+  readonly title: string;
+  readonly body: string;
+  readonly action: ReleaseAction;
+  readonly linkLabel: string;
+  readonly linkUrl: string;
+}
+
 interface ReleaseHighlight {
   readonly version: string;
   readonly tag: string;
@@ -35,6 +43,7 @@ interface ReleaseHighlight {
   readonly title: string;
   readonly intro: string;
   readonly releaseUrl: string;
+  readonly spotlight?: ReleaseSpotlight;
   readonly items: readonly ReleaseHighlightItem[];
   readonly contributors?: readonly ReleaseContributor[];
 }
@@ -48,6 +57,13 @@ export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlight[] = [
     intro:
       "Live world-building previews, autonomous AI art, original Sierra save files and smoother play across desktop and phone.",
     releaseUrl: "https://github.com/monotio/agi/releases/tag/v1.3.0",
+    spotlight: {
+      title: "Built for Gemini 4 and Nano Banana 3",
+      body: "Release 1.3 launches with direct browser support for Google's Gemini 4 models and Nano Banana 3, alongside OpenAI and Anthropic. Gemini 4 writes complete rooms, puzzles, logic and four-voice music, while Nano Banana 3 creates clean transparent character sheets and room art that trace straight into authentic 16-color AGI resources.",
+      action: { kind: "ai-settings", label: "Open AI settings" },
+      linkLabel: "Explore Gemini models",
+      linkUrl: "https://ai.google.dev/gemini-api/docs/models",
+    },
     items: [
       {
         id: "genesis-showreel",

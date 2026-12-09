@@ -10,6 +10,7 @@ import {
   IMAGE_MODEL_OPTIONS,
   type ImageModelProvider,
 } from "../../../src/agent/modelEffort.ts";
+import { createLazySingleton } from "../engine/lazySingleton.ts";
 import { AgentCancelledError, type AgentRun } from "./agentRun.ts";
 import type {
   AgentImageGenerateOutcome,
@@ -90,27 +91,25 @@ function scrubSecret(message: string, secret: string): string {
 export function createAgentImageGenerator(
   options: AgentImageGeneratorOptions,
 ): AgentImageGenerator {
-  let providerPromise: Promise<OpenAiImageProvider> | undefined;
+  const openaiLoader = createLazySingleton(async (): Promise<OpenAiImageProvider> => {
+    const openaiMod = await import("../studio/creative/openaiImageProvider.ts");
+    return openaiMod.createOpenAiImageProvider({
+      credentials: () => options.settings().profiles.openai.apiKey.trim(),
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+    });
+  });
+  const geminiLoader = createLazySingleton(async (): Promise<OpenAiImageProvider> => {
+    const geminiMod = await import("../studio/creative/geminiImageProvider.ts");
+    return geminiMod.createGeminiImageProvider({
+      credentials: () => options.settings().profiles.gemini.apiKey.trim(),
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+    });
+  });
+  const spendLoader = createLazySingleton(() => import("../studio/creative/imageSpend.ts"));
   let requestSeq = 0;
 
-  async function loadProvider(): Promise<OpenAiImageProvider> {
-    if (!providerPromise) {
-      providerPromise = Promise.all([
-        import("../studio/creative/openaiImageProvider.ts"),
-        import("../studio/creative/geminiImageProvider.ts"),
-      ]).then(([openaiMod, geminiMod]) => {
-        const openai = openaiMod.createOpenAiImageProvider({
-          credentials: () => options.settings().profiles.openai.apiKey.trim(),
-          ...(options.fetch ? { fetch: options.fetch } : {}),
-        });
-        const gemini = geminiMod.createGeminiImageProvider({
-          credentials: () => options.settings().profiles.gemini.apiKey.trim(),
-          ...(options.fetch ? { fetch: options.fetch } : {}),
-        });
-        return geminiMod.createMultiImageProvider([openai, gemini]);
-      });
-    }
-    return providerPromise;
+  function loadProvider(kind: ImageModelProvider): Promise<OpenAiImageProvider> {
+    return kind === "gemini" ? geminiLoader.load() : openaiLoader.load();
   }
 
   async function decode(bytes: Uint8Array, mime: string): Promise<DecodedImageData> {
@@ -147,53 +146,59 @@ export function createAgentImageGenerator(
         };
       }
 
-      const [provider, spendMod] = await Promise.all([
-        loadProvider(),
-        import("../studio/creative/imageSpend.ts"),
-      ]);
-
-      const modelRecord = provider.models[image.model];
-      const canBeTransparent =
-        request.transparent && (modelRecord?.backgrounds.includes("transparent") ?? false);
-      const allowedQualities = modelRecord?.qualities ?? ["low", "medium", "high"];
-      const quality = allowedQualities.includes(request.quality)
-        ? request.quality
-        : allowedQualities.includes("medium")
-          ? "medium"
-          : allowedQualities[0]!;
-
-      const providerReq: OpenAiImageRequest = {
-        kind: request.kind,
-        role: request.role,
-        model: image.model,
-        prompt: request.prompt,
-        size: request.size,
-        quality,
-        background: canBeTransparent ? "transparent" : "opaque",
-        ...(request.sourceImage
-          ? {
-              asset: {
-                identity: { id: `agent-src-${++requestSeq}`, incarnation: "agent", revision: 0 },
-                roles: ["exact-source"],
-                bytes: request.sourceImage.bytes,
-              },
-            }
-          : {}),
-      };
-
-      const execute = async (signal?: AbortSignal) => {
-        const prepared = await provider.prepare(providerReq);
-        return provider.submit(prepared, signal ? { signal } : undefined);
-      };
-
       const activeRun = options.run?.() ?? undefined;
+      let submitted = false;
+      let settled = false;
+      let spendMod: Awaited<ReturnType<typeof spendLoader.load>> | undefined;
       try {
+        const [provider, loadedSpend] = await Promise.all([
+          loadProvider(image.provider),
+          spendLoader.load(),
+        ]);
+        spendMod = loadedSpend;
+
+        const modelRecord = provider.models[image.model];
+        const canBeTransparent =
+          request.transparent && (modelRecord?.backgrounds.includes("transparent") ?? false);
+        const allowedQualities = modelRecord?.qualities ?? ["low", "medium", "high"];
+        const quality = allowedQualities.includes(request.quality)
+          ? request.quality
+          : allowedQualities.includes("medium")
+            ? "medium"
+            : allowedQualities[0]!;
+
+        const providerReq: OpenAiImageRequest = {
+          kind: request.kind,
+          role: request.role,
+          model: image.model,
+          prompt: request.prompt,
+          size: request.size,
+          quality,
+          background: canBeTransparent ? "transparent" : "opaque",
+          ...(request.sourceImage
+            ? {
+                asset: {
+                  identity: { id: `agent-src-${++requestSeq}`, incarnation: "agent", revision: 0 },
+                  roles: ["exact-source"],
+                  bytes: request.sourceImage.bytes,
+                },
+              }
+            : {}),
+        };
+
+        const execute = async (signal?: AbortSignal) => {
+          const prepared = await provider.prepare(providerReq);
+          submitted = true;
+          return provider.submit(prepared, signal ? { signal } : undefined);
+        };
+
         const offer = activeRun
           ? await activeRun.runToolRequest(request.toolName, (signal) => execute(signal))
           : await execute();
 
         const spend = spendMod.imageReportedSpend(offer.summary.model, offer.usage);
         activeRun?.recordImageSpend(spend);
+        settled = true;
 
         const mime =
           offer.format === "jpeg"
@@ -202,6 +207,7 @@ export function createAgentImageGenerator(
               ? "image/webp"
               : "image/png";
         const decoded = await decode(offer.encodedBytes, mime);
+        activeRun?.assertActive();
         return {
           ok: true,
           image: {
@@ -213,20 +219,25 @@ export function createAgentImageGenerator(
           },
         };
       } catch (error) {
-        if (error instanceof AgentCancelledError) throw error;
-        // Record any provider-reported usage attached to an output error (e.g. blocked output).
-        if (
-          error &&
-          typeof error === "object" &&
-          "usage" in error &&
-          (error as { usage?: unknown }).usage !== undefined
-        ) {
-          const spend = spendMod.imageReportedSpend(
-            image.model,
-            (error as { usage?: Parameters<typeof spendMod.imageReportedSpend>[1] }).usage,
-          );
-          activeRun?.recordImageSpend(spend);
+        if (!settled && submitted) {
+          if (
+            spendMod &&
+            error &&
+            typeof error === "object" &&
+            "usage" in error &&
+            (error as { usage?: unknown }).usage !== undefined
+          ) {
+            const spend = spendMod.imageReportedSpend(
+              image.model,
+              (error as { usage?: Parameters<typeof spendMod.imageReportedSpend>[1] }).usage,
+            );
+            activeRun?.recordImageSpend(spend);
+          } else {
+            activeRun?.recordImageSpend({ amount: 0, priceKnown: true, incomplete: true });
+          }
+          settled = true;
         }
+        if (error instanceof AgentCancelledError) throw error;
         const rawMessage = error instanceof Error ? error.message : String(error);
         return { ok: false, error: scrubSecret(rawMessage, apiKey) };
       }

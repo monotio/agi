@@ -34,6 +34,7 @@ import {
   createAudioContextMachineState,
   isAudioLocked,
   isAudioPaused,
+  isAudioSessionEligible,
   normalizeAudioContextState,
   shouldSilenceMasterGain,
   stepAudioContextMachine,
@@ -352,6 +353,7 @@ export class AgiAudio {
   setVolume(vol: number): void {
     this.volume = Math.max(0, Math.min(1, vol));
     this.applyMasterGain();
+    this.syncAudioSession();
   }
 
   setMuted(mute: boolean): void {
@@ -526,18 +528,23 @@ export class AgiAudio {
     }
   }
 
+  private syncAudioSession(eligible = isAudioSessionEligible(this.machine)): void {
+    const audible = eligible && this.volume > 0;
+    if (this.isOfflineContext()) {
+      if (!audible) this.audioSession.release(this.sessionOwner);
+      return;
+    }
+    if (audible) this.audioSession.acquire(this.sessionOwner);
+    else this.audioSession.release(this.sessionOwner);
+  }
+
   private applyEffect(effect: AudioContextMachineEffect): void {
     if (effect.type === "syncGain") {
       this.applyMasterGain(effect.silent);
       return;
     }
     if (effect.type === "syncAudioSession") {
-      if (this.isOfflineContext()) {
-        if (!effect.eligible) this.audioSession.release(this.sessionOwner);
-        return;
-      }
-      if (effect.eligible) this.audioSession.acquire(this.sessionOwner);
-      else this.audioSession.release(this.sessionOwner);
+      this.syncAudioSession(effect.eligible);
       return;
     }
     const ctx = this.ctx;

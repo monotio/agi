@@ -158,6 +158,7 @@ export function createGameLibrary(
 
   // Game and LLM state
   const initialGames = listCachedGames();
+  let renderedGamesJson = JSON.stringify(initialGames);
   // lastGameKey is the resume pointer at the storage edge — an installed
   // game's hash or an authored project's id — so it is validated here, not
   // trusted.
@@ -693,10 +694,18 @@ export function createGameLibrary(
       refreshPendingAutosave();
       return;
     }
-    if (!(await resumeFromRecord(record, llmConfig(), target.locator)) && state.phase === "error") {
-      if (target.kind === "project") {
+    const resumeContext = selectionContext;
+    if (!(await resumeFromRecord(record, llmConfig(), target.locator))) {
+      if (target.kind === "project" && selectionContext === resumeContext) {
         const live = await bindSaved(target.project).catch(() => null);
-        if (live !== null) await startFreshAfterChanges(live);
+        if (
+          live !== null &&
+          selectionContext === resumeContext &&
+          (live.identity.revision !== record.game.identity.revision ||
+            (state.phase === "error" && isIncompatibleProgressError(state.error)))
+        ) {
+          await startFreshAfterChanges(live, resumeContext);
+        }
       }
     }
     refreshPendingAutosave();
@@ -771,9 +780,15 @@ export function createGameLibrary(
       return started ? "resumed" : "refused";
     }
     const resumed = await resumeFromRecord(offer.record, llmConfig(), offer.target.locator);
-    if (!resumed && state.phase === "error" && offer.target.kind === "project") {
+    if (!resumed && offer.target.kind === "project") {
       const live = await bindSaved(offer.target.project).catch(() => null);
-      if (live !== null && (await startFreshAfterChanges(live))) return "resumed";
+      if (
+        live !== null &&
+        (live.identity.revision !== offer.record.game.identity.revision ||
+          (state.phase === "error" && isIncompatibleProgressError(state.error))) &&
+        (await startFreshAfterChanges(live))
+      )
+        return "resumed";
     }
     return resumed ? "resumed" : "refused";
   }
@@ -954,7 +969,9 @@ export function createGameLibrary(
   }
 
   function refreshLibrary(projectId?: ProjectId): void {
-    savedGames.value = listCachedGames();
+    const games = listCachedGames();
+    renderedGamesJson = JSON.stringify(games);
+    savedGames.value = games;
     void refreshUnsupportedProjects();
     if (projectId) {
       selectedProjectId.value = projectId;
@@ -964,10 +981,18 @@ export function createGameLibrary(
     resolveSavedTargets();
   }
 
+  /** Refresh only when another tab updated the cached index since our last render. */
+  function refreshLibraryIfChanged(): void {
+    const freshJson = JSON.stringify(listCachedGames());
+    if (freshJson !== renderedGamesJson) refreshLibrary();
+  }
+
   /** The idle/error phase re-reads the shelf and the resume pointer. */
   function syncMenuPhase(): void {
     refreshPendingAutosave();
-    savedGames.value = listCachedGames();
+    const games = listCachedGames();
+    renderedGamesJson = JSON.stringify(games);
+    savedGames.value = games;
     void refreshUnsupportedProjects();
     cachedMeta.value = selectedProjectId.value ? getCachedGameMeta(selectedProjectId.value) : null;
     resolveSavedTargets();
@@ -994,6 +1019,11 @@ export function createGameLibrary(
       if (phase === "idle") freshStartNotice.value = undefined;
     },
   );
+  function isIncompatibleProgressError(message: string): boolean {
+    return /earlier version of the game|another interpreter profile|no longer matches/i.test(
+      message,
+    );
+  }
   async function startFreshAfterChanges(
     target: ProjectProgressTarget,
     context?: number,
@@ -1077,10 +1107,12 @@ export function createGameLibrary(
           () => selectionContext === context && (isCurrent?.() ?? true),
         ))
       ) {
-        if (state.phase === "error" && selectionContext === context && (isCurrent?.() ?? true)) {
+        if (selectionContext === context && (isCurrent?.() ?? true)) {
           const live = await bindSaved(selected).catch(() => null);
           if (
             live !== null &&
+            (live.identity.revision !== autosave.game.identity.revision ||
+              (state.phase === "error" && isIncompatibleProgressError(state.error))) &&
             selectionContext === context &&
             (isCurrent?.() ?? true) &&
             (expected === undefined || bindsTarget(live, expected))
@@ -1878,6 +1910,7 @@ export function createGameLibrary(
     identityTitle,
     refreshPendingAutosave,
     refreshLibrary,
+    refreshLibraryIfChanged,
     syncMenuPhase,
     onStartOver,
     onResumeAutosave,

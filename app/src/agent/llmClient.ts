@@ -1452,13 +1452,17 @@ export function createGeminiConversation(
         if (candidate?.finishReason) finishReason = candidate.finishReason;
       };
 
+      let streamDone = false;
       try {
         while (true) {
           if (activeTimeout?.signal.aborted) {
             throw activeTimeout.signal.reason ?? new DOMException("Aborted", "AbortError");
           }
           const { done, value } = await reader.read();
-          if (done) break;
+          if (done) {
+            streamDone = true;
+            break;
+          }
           buffer += decoder.decode(value, { stream: true });
           const lines = buffer.split(/\r?\n/);
           buffer = lines.pop() ?? "";
@@ -1508,6 +1512,10 @@ export function createGeminiConversation(
         );
       } finally {
         activeTimeout?.signal.removeEventListener("abort", cancelOnAbort);
+        if (!streamDone) {
+          void reader.cancel().catch(() => undefined);
+          activeTimeout?.abort();
+        }
         clearActiveAbort();
         reader.releaseLock();
       }

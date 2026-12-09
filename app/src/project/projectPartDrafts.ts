@@ -545,6 +545,13 @@ export function openProjectDrafts(input: {
         settledReady = true;
         return;
       }
+      // Drain rebases that arrived while awaiting snapshotForTransfer(): local drafts
+      // were already rebased synchronously in rebase(), whereas transferred entries still
+      // carry pre-await base images.
+      if (pendingRebases.length > 0) {
+        transferRebases.push(...pendingRebases);
+        pendingRebases.length = 0;
+      }
       const rebasedEntries = transferred.entries.map((entry) => {
         let baseImage = entry.baseImage;
         let content = entry.content;

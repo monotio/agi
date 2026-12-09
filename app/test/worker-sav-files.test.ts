@@ -411,3 +411,30 @@ test("savExported returns authentic slot-1 filename for DOS and Amiga (including
     assert.equal(exported.filename, expectedName, `${profile} (${gameId})`);
   }
 });
+
+test("L03: post-restore housekeeping failure still reports ok: true with a warning after state is restored", async (t) => {
+  const { ctx, send, tick, waitForReply } = makeHarness(t);
+  const game = makeGame("2.936", "DEMO");
+  send({ type: "boot", files: Object.fromEntries(game.files), words: [], profile: "2.936" });
+  await ctx.projectLoader.loading;
+  ctx.fns.stopTimers();
+  for (let step = 0; step < 5; step++) tick();
+
+  send({ type: "exportSav", id: 90 });
+  const valid = (await waitForReply("savExported", 90)).bytes!;
+  ctx.run.engine!.vars[100] = 99;
+
+  const originalAutosave = ctx.fns.autosave;
+  ctx.fns.autosave = () => {
+    throw new Error("Simulated post-restore autosave error");
+  };
+  try {
+    send({ type: "importSav", id: 91, bytes: valid });
+    const reply = await waitForReply("savImported", 91);
+    assert.equal(reply.ok, true);
+    assert.equal(ctx.run.engine!.vars[100], 37, "engine state was restored");
+    assert.match(reply.warning ?? "", /Simulated post-restore autosave error/);
+  } finally {
+    ctx.fns.autosave = originalAutosave;
+  }
+});

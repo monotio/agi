@@ -615,6 +615,7 @@ async function mountApplication(): Promise<void> {
   try {
     const indexChanged = await reconcileGameIndex();
     if (indexChanged) lib.refreshLibrary();
+    else lib.refreshLibraryIfChanged();
     await lib.refreshUnsupportedProjects();
   } catch (error) {
     lib.libraryActionError.value = `Your saved game library could not be refreshed: ${String(error).replace(/^Error: /, "")}`;

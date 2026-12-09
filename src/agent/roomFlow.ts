@@ -673,8 +673,76 @@ export function createRoomFlow(
 }
 
 export interface UnbuiltRoomExit {
+  /** LOGIC resource that owns the transition instruction. */
   readonly from: number;
   readonly to: number;
+  /** Bytecode offset of the transition instruction within LOGIC `from`. */
+  readonly offset?: number;
+  /** True for literal `new.room(N)`; false for constant-propagated `new.room.v(vX)`. */
+  readonly direct?: boolean;
+}
+
+export interface UnbuiltRoomExitScan {
+  readonly status: "complete" | "incomplete";
+  readonly exits: readonly UnbuiltRoomExit[];
+  readonly unresolvedCount: number;
+}
+
+/**
+ * Scan compiled LOGIC resources for `new.room` / `new.room.v` transitions whose
+ * destination LOGIC N is absent. Deduplicates by owning LOGIC + target and
+ * preserves uncertainty when dynamic targets, unresolved calls, or decode
+ * errors prevented a complete check.
+ */
+export function scanUnbuiltRoomExits(
+  logics: ReadonlyMap<number, Uint8Array>,
+  profile?: AgiProfile,
+  unreadableCount = 0,
+): UnbuiltRoomExitScan {
+  if (logics.size === 0) {
+    return {
+      status: unreadableCount > 0 ? "incomplete" : "complete",
+      exits: [],
+      unresolvedCount: unreadableCount,
+    };
+  }
+  const flow = createRoomFlow(logics, profile, { admission: true });
+  let unresolvedCount = unreadableCount;
+  // Detect decode failures directly: createRoomFlow maps failed decodes to [].
+  for (const [num, bytes] of logics) {
+    if (bytes.length > 0 && (flow.instructions.get(num)?.length ?? 0) === 0) {
+      try {
+        decodeLogicInsns(bytes, profile);
+      } catch {
+        unresolvedCount++;
+      }
+    }
+  }
+  const seen = new Map<string, UnbuiltRoomExit>();
+  for (const root of logics.keys()) {
+    const scanned = flow.scan(root);
+    if (scanned.variableTarget || scanned.unresolvedCall) unresolvedCount++;
+    for (const use of scanned.resourceUses) {
+      if (use.kind !== "logic" || (use.command !== "new.room" && use.command !== "new.room.v"))
+        continue;
+      if (use.unknown) unresolvedCount++;
+      const direct = use.command === "new.room";
+      for (const to of use.targets) {
+        if (to <= 0 || logics.has(to)) continue;
+        const key = `${use.logic}->${to}`;
+        const existing = seen.get(key);
+        if (!existing || (!existing.direct && direct)) {
+          seen.set(key, { from: use.logic, to, offset: use.offset, direct });
+        }
+      }
+    }
+  }
+  const exits = [...seen.values()].sort((a, b) => a.to - b.to || a.from - b.from);
+  return {
+    status: unresolvedCount > 0 ? "incomplete" : "complete",
+    exits,
+    unresolvedCount,
+  };
 }
 
 /**
@@ -685,20 +753,5 @@ export function findUnbuiltRoomExits(
   logics: ReadonlyMap<number, Uint8Array>,
   profile?: AgiProfile,
 ): UnbuiltRoomExit[] {
-  if (logics.size === 0) return [];
-  const flow = createRoomFlow(logics, profile);
-  const seen = new Set<string>();
-  const missing: UnbuiltRoomExit[] = [];
-  for (const from of logics.keys()) {
-    const scanned = flow.scan(from);
-    for (const target of scanned.targets) {
-      if (target.to <= 0 || logics.has(target.to)) continue;
-      const key = `${from}->${target.to}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      missing.push({ from, to: target.to });
-    }
-  }
-  missing.sort((a, b) => a.to - b.to || a.from - b.from);
-  return missing;
+  return [...scanUnbuiltRoomExits(logics, profile).exits];
 }

@@ -49,6 +49,7 @@ const {
   catalogEntries,
   savedProgress,
   libraryActionBusy,
+  libraryActionError,
   importBusy,
   exportBusy,
   selectLibraryGame,
@@ -186,20 +187,28 @@ const confirmRemove = ref(false);
 /** Download… asks which file: the project or the playable game. */
 const confirmDownload = ref(false);
 const cardUnbuiltExits = ref<UnbuiltRoomExit[]>([]);
+const cardScanStatus = ref<"pending" | "complete" | "incomplete" | "failed">("pending");
 let downloadScanSeq = 0;
 
 watch(confirmDownload, (opened) => {
   const seq = ++downloadScanSeq;
   if (!opened) return;
   cardUnbuiltExits.value = [];
+  cardScanStatus.value = "pending";
   void import("../world/unbuiltExits.ts")
-    .then(async ({ findUnbuiltExitsInFiles }) => {
+    .then(async ({ inspectUnbuiltExitsInFiles }) => {
       const data = await loadAuthoredGame(game.projectId);
-      if (seq !== downloadScanSeq || !confirmDownload.value || !data) return;
-      cardUnbuiltExits.value = findUnbuiltExitsInFiles(data.files, data.library?.profile);
+      if (seq !== downloadScanSeq || !confirmDownload.value) return;
+      if (!data) {
+        cardScanStatus.value = "failed";
+        return;
+      }
+      const scan = inspectUnbuiltExitsInFiles(data.files, data.library?.profile);
+      cardUnbuiltExits.value = [...scan.exits];
+      cardScanStatus.value = scan.status;
     })
     .catch(() => {
-      /* Leave unbuiltExits empty when inspection is unavailable. */
+      if (seq === downloadScanSeq && confirmDownload.value) cardScanStatus.value = "failed";
     });
 });
 
@@ -365,6 +374,8 @@ function openDetails(): void {
         :title
         :busy="exportBusy"
         :unbuilt-exits="cardUnbuiltExits"
+        :scan-status="cardScanStatus"
+        :error="libraryActionError"
         @choose="(project) => onExportLibraryGame(game, project)"
         @closed="onDialogClosed"
       />

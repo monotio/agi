@@ -12,6 +12,7 @@
  * download ships until Refresh explicitly re-reads it.
  */
 import { onScopeDispose, ref, shallowRef, watch, type WatchSource } from "vue";
+import { createLazySingleton } from "../engine/lazySingleton.ts";
 import {
   legacyProgressPrefix,
   type CapturedRecord,
@@ -44,27 +45,12 @@ export interface EarlierProgressHooks {
   exportEarlierProgress?: (read: EarlierRead) => EarlierExport;
 }
 
-interface EarlierProgressAdapters {
-  listEarlierProgress: NonNullable<EarlierProgressHooks["listEarlierProgress"]>;
-  readEarlierProgress: NonNullable<EarlierProgressHooks["readEarlierProgress"]>;
-  exportEarlierProgress: NonNullable<EarlierProgressHooks["exportEarlierProgress"]>;
-}
-
-let realExport: Promise<NonNullable<EarlierProgressHooks["exportEarlierProgress"]>> | undefined;
+const exportAdapterLoader = createLazySingleton(() =>
+  import("../project/earlierProgressExport.ts").then((exporter) => exporter.exportEarlierProgress),
+);
 
 function loadExportAdapter(): Promise<NonNullable<EarlierProgressHooks["exportEarlierProgress"]>> {
-  realExport ??= import("../project/earlierProgressExport.ts").then(
-    (exporter) => exporter.exportEarlierProgress,
-  );
-  return realExport;
-}
-
-async function resolveAdapters(hooks?: EarlierProgressHooks): Promise<EarlierProgressAdapters> {
-  return {
-    listEarlierProgress: hooks?.listEarlierProgress ?? listEarlierProgress,
-    readEarlierProgress: hooks?.readEarlierProgress ?? readEarlierProgress,
-    exportEarlierProgress: hooks?.exportEarlierProgress ?? (await loadExportAdapter()),
-  };
+  return exportAdapterLoader.load();
 }
 
 function describe(error: unknown): string {
@@ -333,9 +319,8 @@ export function useEarlierProgress(
     listing.value = true;
     listError.value = "";
     try {
-      const api = await resolveAdapters(options?.hooks);
-      if (!owns(gen)) return;
-      const page = await api.listEarlierProgress({
+      const list = options?.hooks?.listEarlierProgress ?? listEarlierProgress;
+      const page = await list({
         ...baseQuery,
         limit: options?.pageSize ?? 50,
         ...(resume === undefined ? {} : { cursor: resume }),
@@ -376,11 +361,12 @@ export function useEarlierProgress(
 
   async function runRead(gen: number, source: EarlierSource): Promise<void> {
     try {
-      const api = await resolveAdapters(options?.hooks);
+      const readFn = options?.hooks?.readEarlierProgress ?? readEarlierProgress;
+      const read = await readFn(source, localOption());
       if (!ownsRead(gen)) return;
-      const read = await api.readEarlierProgress(source, localOption());
+      const exportFn = options?.hooks?.exportEarlierProgress ?? (await loadExportAdapter());
       if (!ownsRead(gen)) return;
-      const exportResult = api.exportEarlierProgress(read);
+      const exportResult = exportFn(read);
       if (!ownsRead(gen)) return;
       selected.value = { source, state: "ready", read, exportResult };
     } catch (error) {

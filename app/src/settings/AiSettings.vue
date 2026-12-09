@@ -202,7 +202,7 @@ defineExpose({ show, close });
         <section class="ai-section" aria-labelledby="ai-images-heading">
           <div class="section-head">
             <h3 id="ai-images-heading">Images</h3>
-            <p class="section-note">Generates reference art and cel sheets in Create.</p>
+            <p class="section-note">Creates room art, characters and reference images.</p>
           </div>
           <label for="ai-image-provider">Provider</label>
           <UiSelect
@@ -270,7 +270,10 @@ defineExpose({ show, close });
             required
             data-testid="task-budget"
           />
-          <p class="budget-note">One budget covers agent requests and image generation.</p>
+          <p class="budget-note">
+            Pauses before the next request when spent reaches this limit. A running request can
+            finish above it.
+          </p>
           <p v-if="error" class="dialog-error" role="alert">{{ error }}</p>
         </section>
       </div>

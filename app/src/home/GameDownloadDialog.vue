@@ -14,6 +14,8 @@ const {
   title,
   busy,
   unbuiltExits = [],
+  scanStatus = "complete",
+  error = "",
   canSealExits = false,
   testId = "game-download-dialog",
 } = defineProps<{
@@ -21,8 +23,12 @@ const {
   title: string;
   /** A download is running: both choices disable until it finishes. */
   busy: boolean;
-  /** Compiled LOGIC `new.room(N)` exits targeting absent rooms. */
+  /** Compiled LOGIC `new.room` exits targeting absent rooms. */
   unbuiltExits?: readonly UnbuiltRoomExit[];
+  /** Status of the asynchronous unbuilt-exit inspection. */
+  scanStatus?: "pending" | "complete" | "incomplete" | "failed";
+  /** Export failure message; keeps the dialog open when non-empty. */
+  error?: string;
   /** True when the dialog can hand the unbuilt exits straight to the Agent. */
   canSealExits?: boolean;
   /** The sheet's dialog takes its own test id so card and sheet never collide. */
@@ -49,14 +55,14 @@ const unbuiltHeading = computed(() => {
     rooms.length <= 3 ? rooms.join(", ") : `${rooms.slice(0, 3).join(", ")} +${rooms.length - 3}`;
   const exitLabel = count === 1 ? "1 exit leads" : `${count} exits lead`;
   const roomNoun = rooms.length === 1 ? "an unbuilt room" : "unbuilt rooms";
-  return `This game is a work in progress: ${exitLabel} to ${roomNoun} (${listed}).`;
+  return `Some exits may need attention: ${exitLabel} to ${roomNoun} (${listed}).`;
 });
 
-// A started download closes the dialog when it finishes.
+// A started download closes the dialog only when it succeeds without an error.
 watch(
   () => busy,
   (now, before) => {
-    if (before && !now) open.value = false;
+    if (before && !now && !error) open.value = false;
   },
 );
 </script>
@@ -127,9 +133,20 @@ watch(
         :disabled="busy"
         @click="emit('sealExits')"
       >
-        Seal unbuilt exits with Agent
+        Ask Agent to seal unfinished exits
       </UiButton>
     </div>
+    <p
+      v-else-if="scanStatus === 'incomplete' || scanStatus === 'failed'"
+      class="download-scan-note"
+      role="status"
+      data-testid="export-scan-incomplete"
+    >
+      Could not check every exit automatically.
+    </p>
+    <p v-if="error" role="alert" class="download-error" data-testid="download-error">
+      {{ error }}
+    </p>
     <p v-if="busy" role="status" class="download-progress">Preparing the download…</p>
     <template #footer>
       <UiButton data-testid="download-cancel" @click="open = false">Cancel</UiButton>
@@ -239,6 +256,18 @@ watch(
 }
 .download-warning__action {
   margin-top: var(--space-3);
+}
+.download-scan-note {
+  margin: var(--space-3) 0 0;
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+  line-height: var(--leading);
+}
+.download-error {
+  margin: var(--space-3) 0 0;
+  color: var(--danger);
+  font-size: var(--text-xs);
+  line-height: var(--leading);
 }
 .download-progress {
   margin: var(--space-3) 0 0;

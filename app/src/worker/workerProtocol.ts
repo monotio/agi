@@ -683,7 +683,14 @@ export type WorkerControl =
       filename?: string;
       error?: string;
     }
-  | { type: "savImported"; id: number; ok: boolean; room?: number; error?: string }
+  | {
+      type: "savImported";
+      id: number;
+      ok: boolean;
+      room?: number;
+      warning?: string;
+      error?: string;
+    }
   | {
       type: "restored";
       ok: boolean;
