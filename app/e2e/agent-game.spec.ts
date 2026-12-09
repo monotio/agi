@@ -181,9 +181,9 @@ test("in-game ZIP exports the live game after a patch and reload", async ({ page
   await page.getByTestId("btn-download-game").click();
   const downloadDialog = page.getByTestId("settings-download-dialog");
   await expect(downloadDialog).toBeVisible();
-  // A growing world says what a published copy of it is before it is exported.
+  // A growing world names its unbuilt exits before export.
   await expect(downloadDialog.getByTestId("export-work-in-progress")).toContainText(
-    "work in progress",
+    "unbuilt room (Room 3)",
   );
   await downloadDialog.getByTestId("export-library-game").click();
   const download = await downloadPromise;
