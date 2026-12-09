@@ -46,6 +46,8 @@ export interface ShellBridge {
   readonly fullscreen: Ref<boolean>;
   /** Enter or exit Play full screen on the shell root (registered by App.vue). */
   toggleFullscreen(): void;
+  /** Open the Developer activity dialog (registered by App.vue). */
+  openDeveloperActivity(): void;
 }
 
 /** Inject it with a null default where the shell may be absent (the Studio harness). */
@@ -68,6 +70,7 @@ export function createShellBridge(): ShellBridge {
     fullscreenSupported: false,
     fullscreen: ref(false),
     toggleFullscreen: () => {},
+    openDeveloperActivity: () => {},
   };
 }
 

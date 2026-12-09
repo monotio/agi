@@ -532,6 +532,8 @@ export function createWorkspaceAgent(options: Options) {
     if (!background) {
       store.active = chat.id;
       review = null;
+      error = "";
+      notify();
     }
     void save()
       .then(() => session.flush())
@@ -1904,6 +1906,8 @@ export function createWorkspaceAgent(options: Options) {
       if (!store.chats.some((chat) => chat.id === chatId)) throw new Error("Chat is missing.");
       store.active = chatId;
       review = reviews.get(chatId) ?? null;
+      error = "";
+      notify();
       void save().catch((cause) => {
         error = String(cause);
         notify();
@@ -1912,11 +1916,14 @@ export function createWorkspaceAgent(options: Options) {
     deleteChat(chatId: string) {
       if (busy || applying) throw new Error("Finish the current task before deleting a chat.");
       store.chats = store.chats.filter((chat) => chat.id !== chatId);
-      if (store.active === chatId)
+      if (store.active === chatId) {
         store.active = store.chats.find((chat) => !chat.background)?.id ?? null;
+        error = "";
+      }
       if (store.active === null) newChat();
       reviews.delete(chatId);
       review = store.active === null ? null : (reviews.get(store.active) ?? null);
+      notify();
       void save().catch((cause) => {
         error = String(cause);
         notify();

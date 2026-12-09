@@ -536,9 +536,11 @@ test("Gemini sends x-goog-api-key header, echoes thoughtSignature verbatim, and 
   );
   assert.deepEqual(seenKeys, ["gm-secret-key", "gm-secret-key"]);
   assert.deepEqual(requests[0]?.["tools"], requests[1]?.["tools"], "tool catalog stays constant");
-  assert.deepEqual(requests[0]?.["toolConfig"], {
-    functionCallingConfig: { mode: "VALIDATED", allowedFunctionNames: ["read_room"] },
-  });
+  assert.equal(
+    requests[0]?.["toolConfig"],
+    undefined,
+    "non-empty allowed tools omit toolConfig so Gemini uses AUTO without hitting VALIDATED grammar limits",
+  );
   assert.deepEqual(requests[1]?.["toolConfig"], {
     functionCallingConfig: { mode: "NONE" },
   });
@@ -745,4 +747,44 @@ test("Gemini rejects premature SSE EOF without persisting partial calls, aborts 
     fakeRun as never,
   );
   await assert.rejects(abortConv.sendUserMessage("stream"), /Stopped|Abort/i);
+});
+
+test("createGeminiConversation preserves fieldViolations in ProviderRequestError.raw without leaking the key", async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        error: {
+          code: 400,
+          message: "Request contains an invalid argument.",
+          status: "INVALID_ARGUMENT",
+          details: [
+            {
+              fieldViolations: [
+                { field: "toolConfig", description: "Too many schemas for gm-secret-detail-key" },
+              ],
+            },
+          ],
+        },
+      }),
+      { status: 400, headers: { "content-type": "application/json" } },
+    );
+
+  await assert.rejects(
+    createGeminiConversation({
+      provider: "gemini",
+      model: "gemini-4-neon",
+      apiKey: "gm-secret-detail-key",
+    }).sendUserMessage("hi"),
+    (err: unknown) => {
+      assert.ok(err instanceof ProviderRequestError);
+      assert.equal(err.kind, "general");
+      assert.match(err.raw, /toolConfig: Too many schemas for \[key\]/);
+      assert.ok(!err.raw.includes("gm-secret-detail-key"));
+      return true;
+    },
+  );
 });

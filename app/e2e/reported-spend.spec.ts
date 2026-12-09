@@ -210,10 +210,19 @@ test("a failed task keeps its already reported spend visible", async ({ page }) 
   await page.getByTestId("agent-message").fill("Inspect the room");
   await page.getByTestId("agent-send").click();
   await expect(page.getByTestId("agent-error")).toHaveText(
-    "OpenAI could not complete the request. Try again, and open Activity for details if it keeps failing.",
+    "OpenAI could not complete the request. Try again, and open Settings → Advanced → Developer activity for details if it keeps failing.",
   );
   await expect(page.getByTestId("agent-stop")).toHaveCount(0);
   await expect(page.getByTestId("agent-spent")).toHaveText("$0.07+ / $5 spent");
+  // The error banner offers a direct shortcut to Developer activity, and New chat clears it.
+  await page.getByTestId("agent-error-activity").click();
+  await expect(page.getByTestId("developer-activity-sheet")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("developer-activity-sheet")).toBeHidden();
+  await page.getByRole("button", { name: "Chats", exact: true }).click();
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await expect(page.getByTestId("agent-error")).toBeHidden();
+  await expect(page.getByTestId("agent-error-activity")).toBeHidden();
 });
 
 test("final conversation save keeps a single spend while task controls are visible @phone", async ({

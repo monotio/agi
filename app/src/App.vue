@@ -317,6 +317,7 @@ const activitySheetOpen = ref(false);
 function openDeveloperActivity(): void {
   activitySheetOpen.value = true;
 }
+shellBridge.openDeveloperActivity = openDeveloperActivity;
 async function restartPlay(): Promise<void> {
   if (await engine.setProjectMode("play", true)) shell.setMode("play");
 }

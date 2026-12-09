@@ -1085,6 +1085,14 @@ onBeforeUnmount(() => {
     >
       {{ recoveryError || error || agent?.error }}
     </p>
+    <UiButton
+      v-if="error || agent?.error || recoveryError"
+      size="sm"
+      variant="ghost"
+      data-testid="agent-error-activity"
+      @click="bridge.openDeveloperActivity()"
+      >Open Developer activity</UiButton
+    >
     <p
       v-if="agent?.notice.length"
       class="agent-panel__notice"

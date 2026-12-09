@@ -4421,3 +4421,46 @@ for (const path of ["answer", "untouched plan", "read tests", "echo tests", "fin
       session.dispose();
     }
   });
+
+test("newChat, resume, and deleteChat clear a previous turn's error", async () => {
+  const { session } = fixture();
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "stub", model: "offline-stub", apiKey: "" }),
+    conversation: () => ({
+      setAvailableTools() {},
+      getTranscript: () => [],
+      async sendUserMessage() {
+        throw new Error("Simulated provider failure.");
+      },
+      appendToolResults() {},
+      async complete() {
+        return { text: "", toolCalls: [] };
+      },
+    }),
+  });
+  try {
+    const firstId = agent.current().id;
+    await assert.rejects(agent.send("Trigger failure"), /Simulated provider failure/);
+    assert.equal(agent.error, "Simulated provider failure.");
+
+    agent.newChat();
+    assert.equal(agent.error, "", "newChat clears the error from the prior chat");
+
+    await assert.rejects(agent.send("Trigger second failure"), /Simulated provider failure/);
+    assert.equal(agent.error, "Simulated provider failure.");
+
+    agent.resume(firstId);
+    assert.equal(agent.error, "", "resume clears the error from the prior chat");
+
+    await assert.rejects(agent.send("Trigger third failure"), /Simulated provider failure/);
+    assert.equal(agent.error, "Simulated provider failure.");
+
+    agent.deleteChat(firstId);
+    assert.notEqual(agent.current().id, firstId);
+    assert.equal(agent.error, "", "deleteChat clears the error when removing the active chat");
+  } finally {
+    session.dispose();
+  }
+});

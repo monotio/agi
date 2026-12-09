@@ -96,7 +96,7 @@ export function providerFailureMessage(kind: ProviderFailureKind, provider: Prov
     case "timeout":
       return `${name} took too long to answer. Try again.`;
     case "general":
-      return `${name} could not complete the request. Try again, and open Activity for details if it keeps failing.`;
+      return `${name} could not complete the request. Try again, and open Settings → Advanced → Developer activity for details if it keeps failing.`;
   }
 }
 

@@ -1051,6 +1051,11 @@ interface GeminiUsageMetadata {
   cachedContentTokenCount?: number;
 }
 
+interface GeminiErrorDetail {
+  reason?: string;
+  fieldViolations?: { field?: string; description?: string }[];
+}
+
 interface GeminiChunk {
   responseId?: string;
   modelVersion?: string;
@@ -1064,7 +1069,7 @@ interface GeminiChunk {
     code?: number;
     message?: string;
     status?: string;
-    details?: { reason?: string }[];
+    details?: GeminiErrorDetail[];
   };
 }
 
@@ -1088,6 +1093,25 @@ function scrubGeminiSecret(text: string, secret: string): string {
   return trimmed ? text.split(trimmed).join("[key]") : text;
 }
 
+function formatGeminiErrorDetails(details: readonly GeminiErrorDetail[] | undefined): string {
+  if (!Array.isArray(details) || details.length === 0) return "";
+  const items: string[] = [];
+  for (const detail of details) {
+    if (Array.isArray(detail?.fieldViolations)) {
+      for (const violation of detail.fieldViolations) {
+        const field = typeof violation?.field === "string" ? violation.field.trim() : "";
+        const desc = typeof violation?.description === "string" ? violation.description.trim() : "";
+        if (field && desc) items.push(`${field}: ${desc}`);
+        else if (desc) items.push(desc);
+        else if (field) items.push(field);
+      }
+    }
+    if (typeof detail?.reason === "string" && detail.reason.trim())
+      items.push(detail.reason.trim());
+  }
+  return items.join("; ");
+}
+
 function classifyGeminiHttpError(
   status: number,
   bodyText: string,
@@ -1105,6 +1129,8 @@ function classifyGeminiHttpError(
       message = errObj.message || message;
       type = errObj.status;
       code = errObj.details?.find((detail) => typeof detail?.reason === "string")?.reason;
+      const detailsText = formatGeminiErrorDetails(errObj.details);
+      if (detailsText && !message.includes(detailsText)) message = `${message} (${detailsText})`;
     }
   } catch {
     // Non-JSON proxy or gateway error; classify by HTTP status.
@@ -1231,12 +1257,16 @@ export function createGeminiConversation(
         systemInstruction: { parts: [{ text: config.systemPrompt ?? AGI_SYSTEM_PROMPT }] },
         contents,
         ...(declarations.length ? { tools: [{ functionDeclarations: declarations }] } : {}),
-        ...(allowedNames !== undefined
+        // Gemini's VALIDATED mode compiles constrained decoding across all allowed
+        // tool schemas and returns 400 INVALID_ARGUMENT on our full workspace
+        // catalog, while AUTO rejects allowedFunctionNames. Keep the advertised
+        // catalog constant for implicit prefix caching (like Anthropic), let our
+        // deny-by-default host dispatcher enforce per-turn subsets, and send
+        // mode: NONE when tools are disabled completely.
+        ...(allowedNames !== undefined && allowedNames.length === 0
           ? {
               toolConfig: {
-                functionCallingConfig: allowedNames.length
-                  ? { mode: "VALIDATED", allowedFunctionNames: [...allowedNames] }
-                  : { mode: "NONE" },
+                functionCallingConfig: { mode: "NONE" },
               },
             }
           : {}),
