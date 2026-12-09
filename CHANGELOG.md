@@ -5,8 +5,19 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-09
+
 ### Added
 
+- Google Gemini 4 models (`Gemini 4 Neon`, `Gemini 4 Carbon`, `Gemini 4 Hydrogen`)
+  for the in-app agent, plus Gemini image generation (`Gemini Nano Banana 3`
+  with native alpha transparency, `Gemini 3.1 Flash Image (Nano Banana 2)`,
+  `Gemini 3 Pro Image (Nano Banana Pro)`) for reference art and cel sheets,
+  connected straight from the browser.
+- Original `.SAV` import and export under **Settings → This game → Save files…**
+  for every supported DOS, Amiga and Apple IIgs build (all profiles except PC
+  booter `2.001`), accepting original Sierra filenames such as `KQ1SG.1`,
+  `SG.1`, and `SQ2sg.1`.
 - Diagonal walking when two arrow keys are pressed together, with
   **Settings → Advanced… → Arrow diagonals** to turn it off
   ([#124](https://github.com/monotio/agi/pull/124),
@@ -24,17 +35,27 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
   ([Hosting](docs/hosting.md))
   ([#117](https://github.com/monotio/agi/pull/117),
   [@zephyern](https://github.com/zephyern)).
-- Contributor and release playbooks, `npm run e2e:webkit:linux`, and agent-lane
-  read-only reviews, session replies, stop controls and child-process status
+- A concise [feature list](docs/features.md) covering play, interpreter
+  compatibility, editors and the AI co-author, plus contributor and release
+  playbooks, `npm run e2e:webkit:linux`, and agent-lane read-only reviews,
+  session replies, stop controls and child-process status
   ([CONTRIBUTING.md](CONTRIBUTING.md), [Hosting](docs/hosting.md),
   [Parallel agent lanes](docs/agent-lanes.md)).
 
 ### Changed
 
+- Refreshed the OpenAI, Anthropic and OpenAI image generation model pickers to
+  current frontier releases (`GPT-6.2 Sol`, `GPT-6.2 Astra`, `GPT-6.1 Terra`,
+  `GPT-6 Luna`, `Claude Opus 5.5`, `Claude Sonnet 5.5`, `Claude Fable 5.2`,
+  `Claude Haiku 5.5`, `GPT Image 2.6 Sunburst`, `GPT Image 2.6 Flare`,
+  `GPT Image 2`), and updated dependencies across the root workspace, `app/`
+  and `evals/`.
 - **CRT: Off** presents the game's exact 320 × 200 pixels with no inner keyboard
   glow or unfocused dimming, using a flat outline outside the frame when the
   game holds keyboard focus ([#122](https://github.com/monotio/agi/pull/122),
   [@zephyern](https://github.com/zephyern)).
+- Grouped **Settings → Advanced…** into **Machine**, **Controls** and
+  **Diagnostics** sub-groups, and eliminated Vite dynamic-import build warnings.
 - Extracted explicit state machines and lifecycle coordinators across Play
   movement chords and screen pointers, Web Audio context and gesture unlock,
   catalog-fork journal handoff and draft writers, creative generation and Agent
@@ -59,40 +80,15 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
   keeping untouched released LOGIC resources byte-identical
   ([#123](https://github.com/monotio/agi/pull/123),
   [@zephyern](https://github.com/zephyern)).
-- Batched Google Gemini tool calls without explicit call IDs match their results
-  in FIFO order during Agent handoff.
-- Project transactions retry once when another tab or background metadata write
-  bumps storage generation on the same base revision, and Windows test script
-  globs are quoted.
-
-## [1.3.0-rc.1] - 2026-11-27
-
-### Added
-
-- Google Gemini 4 models (`Gemini 4 Neon`, `Gemini 4 Carbon`, `Gemini 4 Hydrogen`)
-  for the in-app agent, plus Gemini image generation (`Gemini Nano Banana 3`
-  with native alpha transparency, `Gemini 3.1 Flash Image (Nano Banana 2)`,
-  `Gemini 3 Pro Image (Nano Banana Pro)`) for reference art and cel sheets,
-  connected straight from the browser.
-- Original `.SAV` import and export under **Settings → This game → Save files…**
-  for every supported DOS, Amiga and Apple IIgs build (all profiles except PC
-  booter `2.001`), accepting original Sierra filenames such as `KQ1SG.1`.
-- A concise [feature list](docs/features.md) covering play, interpreter
-  compatibility, editors and the AI co-author.
-
-### Changed
-
-- Refreshed the OpenAI, Anthropic and OpenAI image generation model pickers to
-  current frontier releases (`GPT-6.2 Sol`, `GPT-6.2 Astra`, `GPT-6.1 Terra`,
-  `GPT-6 Luna`, `Claude Opus 5.5`, `Claude Sonnet 5.5`, `Claude Fable 5.2`,
-  `Claude Haiku 5.5`, `GPT Image 2.6 Sunburst`, `GPT Image 2.6 Flare`,
-  `GPT Image 2`).
-- Updated dependencies across the root workspace, `app/` and `evals/`.
-
-### Fixed
-
 - Importing an original `.SAV` file in an Amiga PAL game preserves PAL timing
   instead of resetting to NTSC.
+- Batched Google Gemini tool calls without explicit call IDs match their results
+  in FIFO order during Agent handoff.
+- Multi-tab conversation saves, retries, in-place resource edits, and installed
+  edition authoring writes preserve another tab's newer conversation instead of
+  overwriting it; rejected or interrupted image responses still settle reported
+  spend; mobile fullscreen exit handles duplicate and multi-step chrome resizes
+  cleanly; and Windows test script globs are quoted.
 
 ## [1.2.6] - 2026-10-29
 
@@ -430,6 +426,7 @@ See the [1.1.0 release notes](https://github.com/monotio/agi/releases/tag/v1.1.0
 
 See the [1.0.0 release notes](https://github.com/monotio/agi/releases/tag/v1.0.0).
 
+[1.3.0]: https://github.com/monotio/agi/releases/tag/v1.3.0
 [1.2.3]: https://github.com/monotio/agi/releases/tag/v1.2.3
 [1.2.2]: https://github.com/monotio/agi/releases/tag/v1.2.2
 [1.2.1]: https://github.com/monotio/agi/releases/tag/v1.2.1
