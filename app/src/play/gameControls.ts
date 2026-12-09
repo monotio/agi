@@ -172,6 +172,43 @@ export function movementDirection(event: MovementKeyInput): number | undefined {
   return classifyMovementKey(event)?.direction;
 }
 
+/** Letters and digits only, lowercased: "<Ctrl R>" and "Ctrl+R" compare equal. */
+const keyNameForm = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * A menu item's text without the shortcut the game wrote after it, whether
+ * plain ("Save F5") or bracketed as in the Sierra template ("Save  <F5>").
+ */
+function withoutKeySuffix(text: string, keyLabel: string): string {
+  const match = /^(.*?)\s+(?:<([^<>]*)>|\[([^[\]]*)\]|(\S+))$/.exec(text);
+  if (!keyLabel || !match) return text;
+  const suffix = match[2] ?? match[3] ?? match[4] ?? "";
+  return keyNameForm(suffix) === keyNameForm(keyLabel) ? match[1]!.trim() : text;
+}
+
+/** Joystick button words (F-IN-17): machine buttons, not keys on the touch key panel. */
+const JOYSTICK_WORDS = new Set([0x0101, 0x0201, 0x0301, 0x0401]);
+
+/**
+ * Captions for the touch key panel: what this game does with each key, from
+ * the game's own menu text for the key's controller, or the interpreter's own
+ * label (the trace key). Esc reads "Menu" when it opens the game's menu. A key
+ * the game never names gets no caption rather than a guessed one; a game that
+ * wants one adds a menu item for that controller.
+ */
+export function touchKeyLabels(
+  bindings: GameControlBinding[],
+  { escOpensMenu }: { escOpensMenu: boolean },
+): Record<number, string> {
+  const labels: Record<number, string> = {};
+  for (const shortcut of gameShortcuts(bindings)) {
+    if (JOYSTICK_WORDS.has(shortcut.key) || labels[shortcut.key] !== undefined) continue;
+    if (shortcut.hasLabel) labels[shortcut.key] = shortcut.label.split(" / ")[0]!;
+    else if (shortcut.key === AGI_KEY.ESCAPE && escOpensMenu) labels[shortcut.key] = "Menu";
+  }
+  return labels;
+}
+
 export function gameShortcuts(bindings: GameControlBinding[]) {
   return bindings.map((binding) => {
     const key = binding.key;
@@ -185,11 +222,8 @@ export function gameShortcuts(bindings: GameControlBinding[]) {
     if (!keyLabel && key >= 33 && key <= 126) keyLabel = String.fromCharCode(key);
     const labels = binding.menuItems
       .map((item) => {
-        let text = item.text.trim().replace(/\s+/g, " ");
         // Remove only the matching shortcut suffix supplied by the game itself.
-        if (keyLabel && text.toLowerCase().endsWith(` ${keyLabel.toLowerCase()}`))
-          text = text.slice(0, -keyLabel.length).trim();
-        return text;
+        return withoutKeySuffix(item.text.trim().replace(/\s+/g, " "), keyLabel);
       })
       .filter(Boolean);
     if (binding.label) labels.unshift(binding.label);
