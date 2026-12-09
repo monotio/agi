@@ -1,4 +1,5 @@
 import { AUTHORING_CONVENTIONS_VERSION } from "../../../src/authoring/projectConventions.ts";
+import { readProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts";
 /**
  * The durable resource transaction behind every commit — a staged reference
  * view, a PICTURE editor picture, a VIEW editor view: the edited bytes, the source that describes
@@ -32,8 +33,10 @@ import {
 } from "./gameStorage.ts";
 import {
   advanceAuthoring,
+  advanceConversation,
   authoringBaseOf,
   hydrateAuthoring,
+  hydrateConversation,
   installPatch,
   markBehindStorage,
   needsReload,
@@ -433,8 +436,26 @@ export function createResourceCommit(
         },
       });
       let data: CachedGameData | null = null;
+      let commitAuthoringState: Record<string, unknown> = candidate.authoringState;
+      let wroteOwnConversation = false;
+      const preserveStoredChat = (
+        storedAuthoringState: Record<string, unknown> | undefined,
+      ): Record<string, unknown> => {
+        const { chat: _staleChat, ...rest } = candidate.authoringState;
+        return storedAuthoringState && "chat" in storedAuthoringState
+          ? { ...rest, chat: storedAuthoringState["chat"] }
+          : rest;
+      };
       if (stored) {
         const references = resolved.references ?? stored.references;
+        // Preserve another tab's newer conversation on an in-place resource
+        // edit: spreading a stale live session over `stored` would erase turns
+        // saved elsewhere while this tab edited a picture or label.
+        const conversationFresh = forkCatalog || hydrateConversation(game, stored);
+        wroteOwnConversation = forkCatalog || (author !== null && conversationFresh);
+        commitAuthoringState = conversationFresh
+          ? candidate.authoringState
+          : preserveStoredChat(stored.authoringState);
         // The workspace rides the same conditional write as the changed
         // resources: every admitted patch — byte-changing or source-only —
         // is projected from the saved files and claims, and every unrelated
@@ -450,20 +471,14 @@ export function createResourceCommit(
                 files,
                 profileId: detectProfile(new Map(Object.entries(files)), stored.library?.profile)
                   .id,
-                authoringState: candidate.authoringState,
+                authoringState: commitAuthoringState,
                 changedDocuments: resolved.patches.map(({ kind, num }) => `${kind}:${num}`),
               });
         let projectHistory = stored.projectHistory;
         if (projectHistory !== undefined && workspace !== undefined) {
-          const [
-            { ProjectHistory },
-            { readProjectHistory },
-            { readProjectWorkspace },
-            { sha256Hex },
-          ] = await Promise.all([
+          const [{ ProjectHistory }, { readProjectHistory }, { sha256Hex }] = await Promise.all([
             import("../../../src/authoring/projectHistory.ts"),
             import("../../../src/authoring/projectHistoryCodec.ts"),
-            import("../../../src/authoring/projectWorkspace.ts"),
             import("../../../src/crypto.ts"),
           ]);
           const history = new ProjectHistory(
@@ -484,7 +499,7 @@ export function createResourceCommit(
           files,
           words,
           references,
-          authoringState: candidate.authoringState,
+          authoringState: commitAuthoringState,
           ...(workspace === undefined ? {} : { workspace }),
           ...(forkCatalog
             ? {
@@ -500,9 +515,10 @@ export function createResourceCommit(
                 })),
               }
             : {}),
-          ...(author ? context : {}),
+          ...(author && conversationFresh ? context : {}),
         };
       } else if (forkInstalled) {
+        wroteOwnConversation = true;
         data = {
           projectId: targetId!,
           authoredAt: new Date().toISOString(),
@@ -543,10 +559,24 @@ export function createResourceCommit(
           );
         }
       } else {
+        const installedConversationFresh = !author || hydrateConversation(game, conversation);
+        const installedContext =
+          installedConversationFresh || !conversation
+            ? context
+            : {
+                provider: conversation.provider,
+                model: conversation.model,
+                transcript: conversation.transcript,
+                sessionId: conversation.sessionId,
+                ...(conversation.chats ? { chats: conversation.chats } : {}),
+              };
+        commitAuthoringState = installedConversationFresh
+          ? candidate.authoringState
+          : preserveStoredChat(conversation?.authoringState);
         try {
           await saveGameConversation(
             installedEditionLocator(game, what),
-            { ...context, authoringState: candidate.authoringState },
+            { ...installedContext, authoringState: commitAuthoringState },
             { fingerprint: authoringBaseOf(game)! },
           );
         } catch (error) {
@@ -627,8 +657,11 @@ export function createResourceCommit(
       // same address under the committed revision. The original's progress
       // records — physical or legacy — are never cleared by a fork.
       bindProgressTarget(adoptedGame);
-      advanceAuthoring(adoptedGame, candidate.authoringState, data?.workspace ?? null);
-      if (data) adoptedGame.authoredGame = data;
+      advanceAuthoring(adoptedGame, commitAuthoringState, data?.workspace ?? null);
+      if (data) {
+        adoptedGame.authoredGame = data;
+        if (wroteOwnConversation) advanceConversation(adoptedGame, data);
+      }
       if (adoptedGame !== game) {
         setBootedGame(adoptedGame);
         onRemixCreated?.(targetId!);

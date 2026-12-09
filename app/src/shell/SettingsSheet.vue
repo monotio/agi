@@ -9,11 +9,20 @@
  * close it. Keys pressed inside never reach the game (App.vue skips events
  * from dialogs).
  */
-import { computed, nextTick, onBeforeUnmount, ref, useId, useTemplateRef } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  ref,
+  useId,
+  useTemplateRef,
+} from "vue";
 import GameDownloadDialog from "../home/GameDownloadDialog.vue";
 import { useLogicFormatSettings } from "../settings/logicFormat.ts";
 import { useAmigaRegion } from "../settings/amigaRegion.ts";
 import { usePcDisplay } from "../settings/pcDisplay.ts";
+import { useArrowDiagonals } from "../settings/arrowDiagonals.ts";
 import { pcDisplaysFor } from "../../../src/runtime/display.ts";
 import { PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
 import { CRT_STEPS } from "../settings/crtPreference.ts";
@@ -21,6 +30,8 @@ import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 import UiSelect from "../ui/UiSelect.vue";
 import UiSwitch from "../ui/UiSwitch.vue";
+import { useClickWalk } from "../settings/clickWalk.ts";
+import type { UnbuiltRoomExit } from "../../../src/agent/roomFlow.ts";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { useAiSettings } from "../settings/useAiSettings.ts";
 import { useShellBridge } from "./shellBridge.ts";
@@ -47,7 +58,14 @@ const emit = defineEmits<{
   "developer-activity": [];
 }>();
 
-const { state, resumeAudio, toggleMute, setAudioMode, currentGame } = useEngineApi();
+const SaveFilesDialog = defineAsyncComponent(() => import("../saves/SaveFilesDialog.vue"));
+
+const { state, resumeAudio, toggleMute, setAudioMode, currentGame, inspectUnbuiltExits } =
+  useEngineApi();
+
+function onSoundToggle(): void {
+  if (!toggleMute()) void resumeAudio();
+}
 const { aiModelLabel, aiSettingsUnavailable, openAiSettings } = useAiSettings();
 const bridge = useShellBridge();
 const { formatOnLeaving, setFormatOnLeaving } = useLogicFormatSettings();
@@ -57,6 +75,7 @@ const crtId = useId();
 const amigaRegionId = useId();
 const { region: amigaRegion, setRegion: setAmigaRegion } = useAmigaRegion();
 const pcDisplayId = useId();
+const { enabled: arrowDiagonals, setEnabled: setArrowDiagonals } = useArrowDiagonals();
 const { display: pcDisplay, setDisplay: setPcDisplay } = usePcDisplay();
 /** The displays the running game's build verifies; the choice shows when there are two. */
 const pcDisplays = computed(() =>
@@ -64,8 +83,9 @@ const pcDisplays = computed(() =>
     ? pcDisplaysFor(PROFILES[state.profile as ProfileId])
     : [],
 );
+const { enabled: clickWalk, setEnabled: setClickWalk } = useClickWalk();
 const open = ref(false);
-/** Advanced disclosure: sound-chip emulation and diagnostics live under it. */
+/** Advanced disclosure: machine, control and diagnostic settings live under it. */
 const advanced = ref(false);
 let trigger: HTMLElement | null = null;
 
@@ -173,12 +193,59 @@ function act(run: () => void): void {
 
 /** Download… asks which file before the sheet's export-zip goes out. */
 const downloadOpen = ref(false);
+const downloadUnbuiltExits = ref<UnbuiltRoomExit[]>([]);
+const downloadScanStatus = ref<"pending" | "complete" | "incomplete" | "failed">("pending");
+let downloadScanSeq = 0;
 function openDownload(): void {
   close("stay");
+  downloadUnbuiltExits.value = [];
+  downloadScanStatus.value = "pending";
   downloadOpen.value = true;
+  const seq = ++downloadScanSeq;
+  void inspectUnbuiltExits()
+    .then((scan) => {
+      if (seq !== downloadScanSeq || !downloadOpen.value) return;
+      downloadUnbuiltExits.value = [...scan.exits];
+      downloadScanStatus.value = scan.status;
+    })
+    .catch(() => {
+      if (seq === downloadScanSeq && downloadOpen.value) downloadScanStatus.value = "failed";
+    });
 }
 /** The dialog replaced the sheet; its close returns focus to the gear. */
 function onDownloadClosed(): void {
+  downloadScanSeq++;
+  trigger?.focus({ preventScroll: true });
+}
+async function onSealUnbuiltExits(): Promise<void> {
+  const exits = downloadUnbuiltExits.value.slice();
+  downloadOpen.value = false;
+  if (exits.length === 0) return;
+  const { buildSealExitsPrompt } = await import("../world/unbuiltExits.ts");
+  bridge.openAgentPrompt(buildSealExitsPrompt(exits));
+}
+
+const saveFilesRequested = ref(false);
+const saveFilesOpen = ref(false);
+const saveFilesDisabledReason = computed(() => {
+  if (state.profile === "2.001")
+    return "PC booter 2.001 saves to floppy disk sectors; it has no standalone .SAV file.";
+  if (state.powerUp.busy) return "Wait for the active agent task to finish.";
+  if (state.historyView.active) return "Return to live play before using save files.";
+  if (state.walkthrough.active) return "Stop the walkthrough before using save files.";
+  return "";
+});
+function openSaveFiles(): void {
+  if (saveFilesDisabledReason.value) return;
+  close("stay");
+  saveFilesRequested.value = true;
+  saveFilesOpen.value = true;
+}
+function onSaveFilesClosed(reason: "done" | "imported"): void {
+  if (reason === "imported" && state.phase === "running") {
+    bridge.focusGameInput();
+    return;
+  }
   trigger?.focus({ preventScroll: true });
 }
 
@@ -210,12 +277,10 @@ defineExpose({ toggle, close, open });
         <UiSwitch
           class="settings-row"
           data-sheet-item
+          data-audio-mute-control
           data-testid="toggle-mute"
           :model-value="!state.soundMuted"
-          @update:model-value="
-            resumeAudio();
-            toggleMute();
-          "
+          @update:model-value="onSoundToggle"
         >
           Sound<small>Linked to the game’s own sound setting</small>
         </UiSwitch>
@@ -302,6 +367,16 @@ defineExpose({ toggle, close, open });
         </button>
         <button
           type="button"
+          class="settings-row"
+          data-testid="btn-save-files"
+          :disabled="saveFilesDisabledReason !== ''"
+          :title="saveFilesDisabledReason"
+          @click="openSaveFiles"
+        >
+          <span>Save files…<small>Import or export an original .SAV file</small></span>
+        </button>
+        <button
+          type="button"
           class="settings-row settings-row--danger"
           data-testid="btn-start-over"
           @click="act(() => emit('start-over'))"
@@ -318,83 +393,124 @@ defineExpose({ toggle, close, open });
           :aria-expanded="advanced"
           @click="advanced = !advanced"
         >
-          <span>Advanced…<small>Sound chip, screen and diagnostics</small></span>
+          <span>Advanced…<small>Sound chip, screen, controls and diagnostics</small></span>
           <UiIcon
             class="settings-row__chevron"
             :name="advanced ? 'chevron-up' : 'chevron-down'"
             :size="16"
           />
         </button>
-        <template v-if="advanced">
-          <button
-            type="button"
-            class="settings-row"
-            data-testid="toggle-sound-mode"
-            :disabled="soundFamily(state.profile) !== 'pc'"
-            @click="
-              resumeAudio();
-              setAudioMode(nextAudioMode(state.soundMode));
-            "
-          >
-            <span
-              >Sound chip<small>{{
-                soundChipLabel(soundFamily(state.profile), state.soundMode)
-              }}</small></span
-            >
-            <span v-if="soundFamily(state.profile) === 'pc'" class="setting-value">Change</span>
-          </button>
+        <div v-if="advanced" class="settings-sheet__advanced">
           <div
-            v-if="state.phase === 'running' && soundFamily(state.profile) === 'amiga'"
-            class="settings-row"
+            class="settings-sheet__subgroup"
+            role="group"
+            aria-labelledby="settings-advanced-machine"
           >
-            <label :for="amigaRegionId">Amiga timing<small>Applies on the next start</small></label>
-            <span class="setting-value">
-              <UiSelect
-                :id="amigaRegionId"
-                size="sm"
-                :model-value="amigaRegion"
-                @update:model-value="setAmigaRegion"
+            <p id="settings-advanced-machine" class="settings-sheet__subheading">Machine</p>
+            <button
+              type="button"
+              class="settings-row"
+              data-testid="toggle-sound-mode"
+              :disabled="soundFamily(state.profile) !== 'pc'"
+              @click="
+                resumeAudio();
+                setAudioMode(nextAudioMode(state.soundMode));
+              "
+            >
+              <span
+                >Sound chip<small>{{
+                  soundChipLabel(soundFamily(state.profile), state.soundMode)
+                }}</small></span
               >
-                <option value="ntsc">NTSC (US)</option>
-                <option value="pal">PAL (Europe)</option>
-              </UiSelect>
-            </span>
-          </div>
-          <div v-if="state.phase === 'running' && pcDisplays.length > 1" class="settings-row">
-            <label :for="pcDisplayId">Screen<small>Applies on the next start</small></label>
-            <span class="setting-value">
-              <UiSelect
-                :id="pcDisplayId"
-                size="sm"
-                :model-value="pcDisplay"
-                @update:model-value="setPcDisplay"
+              <span v-if="soundFamily(state.profile) === 'pc'" class="setting-value">Change</span>
+            </button>
+            <div
+              v-if="state.phase === 'running' && soundFamily(state.profile) === 'amiga'"
+              class="settings-row"
+            >
+              <label :for="amigaRegionId"
+                >Amiga timing<small>Applies on the next start</small></label
               >
-                <option value="ega">EGA (16 colours)</option>
-                <option value="cga-rgb">CGA (4 colours)</option>
-              </UiSelect>
-            </span>
+              <span class="setting-value">
+                <UiSelect
+                  :id="amigaRegionId"
+                  size="sm"
+                  :model-value="amigaRegion"
+                  @update:model-value="setAmigaRegion"
+                >
+                  <option value="ntsc">NTSC (US)</option>
+                  <option value="pal">PAL (Europe)</option>
+                </UiSelect>
+              </span>
+            </div>
+            <div v-if="state.phase === 'running' && pcDisplays.length > 1" class="settings-row">
+              <label :for="pcDisplayId">Screen<small>Applies on the next start</small></label>
+              <span class="setting-value">
+                <UiSelect
+                  :id="pcDisplayId"
+                  size="sm"
+                  :model-value="pcDisplay"
+                  @update:model-value="setPcDisplay"
+                >
+                  <option value="ega">EGA (16 colours)</option>
+                  <option value="cga-rgb">CGA (4 colours)</option>
+                </UiSelect>
+              </span>
+            </div>
           </div>
-          <UiSwitch
-            v-if="state.phase === 'running'"
-            class="settings-row"
-            data-testid="settings-inspect"
-            :model-value="debugOpen"
-            @update:model-value="emit('update:debugOpen', $event)"
+
+          <div
+            class="settings-sheet__subgroup"
+            role="group"
+            aria-labelledby="settings-advanced-controls"
           >
-            Inspector<small>Priority layers, state and trace</small>
-          </UiSwitch>
-          <button
-            type="button"
-            class="settings-row"
-            data-testid="settings-developer-activity"
-            @click="
-              close('trigger');
-              emit('developer-activity');
-            "
+            <p id="settings-advanced-controls" class="settings-sheet__subheading">Controls</p>
+            <UiSwitch
+              class="settings-row"
+              data-testid="toggle-arrow-diagonals"
+              :model-value="arrowDiagonals"
+              @update:model-value="setArrowDiagonals"
+            >
+              Arrow diagonals<small>Two arrows pressed together walk the diagonal</small>
+            </UiSwitch>
+            <UiSwitch
+              class="settings-row"
+              data-testid="toggle-click-walk"
+              :model-value="clickWalk"
+              @update:model-value="setClickWalk"
+            >
+              Click to walk<small>In a PC game, a click or tap on the picture walks there</small>
+            </UiSwitch>
+          </div>
+
+          <div
+            class="settings-sheet__subgroup"
+            role="group"
+            aria-labelledby="settings-advanced-diagnostics"
           >
-            <span>Developer activity<small>Agent log, debug bundle and renderer</small></span>
-          </button>
-        </template>
+            <p id="settings-advanced-diagnostics" class="settings-sheet__subheading">Diagnostics</p>
+            <UiSwitch
+              v-if="state.phase === 'running'"
+              class="settings-row"
+              data-testid="settings-inspect"
+              :model-value="debugOpen"
+              @update:model-value="emit('update:debugOpen', $event)"
+            >
+              Inspector<small>Priority layers, state and trace</small>
+            </UiSwitch>
+            <button
+              type="button"
+              class="settings-row"
+              data-testid="settings-developer-activity"
+              @click="
+                close('trigger');
+                emit('developer-activity');
+              "
+            >
+              <span>Developer activity<small>Agent log, debug bundle and renderer</small></span>
+            </button>
+          </div>
+        </div>
       </section>
     </template>
   </dialog>
@@ -402,10 +518,19 @@ defineExpose({ toggle, close, open });
     v-model:open="downloadOpen"
     :title="currentGame()?.title ?? 'This game'"
     :busy="exportBusy"
-    :work-in-progress="currentGame()?.workInProgress === true"
+    :unbuilt-exits="downloadUnbuiltExits"
+    :scan-status="downloadScanStatus"
+    :can-seal-exits="currentGame()?.installed === false"
     test-id="settings-download-dialog"
     @choose="(project) => emit('export-zip', project)"
+    @seal-exits="onSealUnbuiltExits"
     @closed="onDownloadClosed"
+  />
+  <SaveFilesDialog
+    v-if="saveFilesRequested"
+    v-model:open="saveFilesOpen"
+    :title="currentGame()?.title ?? 'This game'"
+    @closed="onSaveFilesClosed"
   />
 </template>
 
@@ -439,11 +564,16 @@ defineExpose({ toggle, close, open });
 .settings-sheet__head {
   position: sticky;
   top: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: var(--space-3) var(--space-3) var(--space-2) var(--space-5);
+  border-bottom: 1px solid var(--hairline);
   background: var(--surface-1);
+}
+.settings-sheet__head + .settings-sheet__group {
+  border-top: 0;
 }
 .settings-sheet__head h2 {
   margin: 0;
@@ -459,6 +589,22 @@ defineExpose({ toggle, close, open });
   margin: var(--space-2) var(--space-3) var(--space-1);
   color: var(--ink-3);
   font: var(--weight-bold) var(--text-2xs) / 1 var(--font-sans);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+}
+.settings-sheet__advanced {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-1);
+}
+.settings-sheet__subgroup {
+  display: grid;
+  gap: var(--space-0);
+}
+.settings-sheet__subheading {
+  margin: var(--space-2) var(--space-3) var(--space-0);
+  color: var(--ink-3);
+  font: var(--weight-medium) var(--text-2xs) / 1 var(--font-sans);
   letter-spacing: var(--tracking-caps);
   text-transform: uppercase;
 }

@@ -55,14 +55,20 @@ const KEY_NAMES: Record<number, string> = {
   [AGI_KEY.DELETE]: "Delete",
 };
 
-const MOVEMENT_KEYS: Record<string, number> = {
+export type PhysicalArrowKey = "ArrowUp" | "ArrowRight" | "ArrowDown" | "ArrowLeft";
+
+export const ARROW_DIRECTIONS: Record<PhysicalArrowKey, number> = {
   ArrowUp: 1,
-  PageUp: 2,
   ArrowRight: 3,
-  PageDown: 4,
   ArrowDown: 5,
-  End: 6,
   ArrowLeft: 7,
+};
+
+const MOVEMENT_KEYS: Record<string, number> = {
+  ...ARROW_DIRECTIONS,
+  PageUp: 2,
+  PageDown: 4,
+  End: 6,
   Home: 8,
 };
 
@@ -88,17 +94,119 @@ const NUMPAD_MOVEMENT_DIGITS: Record<string, number> = {
   "7": 8,
 };
 
-/** Translate an unmodified navigation or numeric-keypad event to an AGI direction. */
-export function movementDirection(event: KeyboardEvent): number | undefined {
+export interface MovementKeyInput {
+  readonly key: string;
+  readonly code: string;
+  readonly location: number;
+  readonly altKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly shiftKey: boolean;
+  readonly isComposing: boolean;
+}
+
+type ClassifiedMovementKey =
+  | { readonly kind: "arrow"; readonly arrow: PhysicalArrowKey; readonly direction: number }
+  | { readonly kind: "direct"; readonly id: string; readonly direction: number };
+
+export function isPhysicalArrowKey(value: string): value is PhysicalArrowKey {
+  return Object.hasOwn(ARROW_DIRECTIONS, value);
+}
+
+/**
+ * Classify an unmodified movement keydown into either a physical arrow key
+ * (eligible for optional arrow chording) or a direct numpad/navigation key.
+ */
+export function classifyMovementKey(event: MovementKeyInput): ClassifiedMovementKey | undefined {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing)
     return undefined;
   const keypadDirection = NUMPAD_MOVEMENT_CODES[event.code];
-  if (keypadDirection !== undefined) return keypadDirection;
+  if (keypadDirection !== undefined) {
+    return { kind: "direct", id: event.code, direction: keypadDirection };
+  }
+  if (event.location === 3) {
+    if (!event.code || event.code === "Unidentified") {
+      const fallbackDir = NUMPAD_MOVEMENT_DIGITS[event.key] ?? MOVEMENT_KEYS[event.key];
+      if (fallbackDir !== undefined) {
+        return { kind: "direct", id: `Numpad:${fallbackDir}`, direction: fallbackDir };
+      }
+      return undefined;
+    }
+    const navDir = MOVEMENT_KEYS[event.key];
+    if (navDir !== undefined) {
+      return { kind: "direct", id: event.code, direction: navDir };
+    }
+    return undefined;
+  }
+  if (isPhysicalArrowKey(event.code)) {
+    return { kind: "arrow", arrow: event.code, direction: ARROW_DIRECTIONS[event.code] };
+  }
+  if ((!event.code || event.code === "Unidentified") && isPhysicalArrowKey(event.key)) {
+    return { kind: "arrow", arrow: event.key, direction: ARROW_DIRECTIONS[event.key] };
+  }
   const navigationDirection = MOVEMENT_KEYS[event.key];
-  if (navigationDirection !== undefined) return navigationDirection;
-  if (event.location === 3 && (!event.code || event.code === "Unidentified"))
-    return NUMPAD_MOVEMENT_DIGITS[event.key];
+  if (navigationDirection !== undefined) {
+    const id = event.code && event.code !== "Unidentified" ? event.code : event.key;
+    return { kind: "direct", id, direction: navigationDirection };
+  }
   return undefined;
+}
+
+/** Stable physical identifier for matching a movement keyup to its keydown. */
+export function movementKeyUpId(
+  event: Pick<MovementKeyInput, "key" | "code" | "location">,
+): string {
+  if (NUMPAD_MOVEMENT_CODES[event.code] !== undefined) return event.code;
+  if (event.location === 3 && (!event.code || event.code === "Unidentified")) {
+    const fallbackDir = NUMPAD_MOVEMENT_DIGITS[event.key] ?? MOVEMENT_KEYS[event.key];
+    if (fallbackDir !== undefined) return `Numpad:${fallbackDir}`;
+  }
+  if (isPhysicalArrowKey(event.code)) return event.code;
+  if ((!event.code || event.code === "Unidentified") && isPhysicalArrowKey(event.key))
+    return event.key;
+  return event.code && event.code !== "Unidentified" ? event.code : event.key;
+}
+
+/** Translate an unmodified navigation or numeric-keypad event to an AGI direction. */
+export function movementDirection(event: MovementKeyInput): number | undefined {
+  return classifyMovementKey(event)?.direction;
+}
+
+/** Letters and digits only, lowercased: "<Ctrl R>" and "Ctrl+R" compare equal. */
+const keyNameForm = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * A menu item's text without the shortcut the game wrote after it, whether
+ * plain ("Save F5") or bracketed as in the Sierra template ("Save  <F5>").
+ */
+function withoutKeySuffix(text: string, keyLabel: string): string {
+  const match = /^(.*?)\s+(?:<([^<>]*)>|\[([^[\]]*)\]|(\S+))$/.exec(text);
+  if (!keyLabel || !match) return text;
+  const suffix = match[2] ?? match[3] ?? match[4] ?? "";
+  return keyNameForm(suffix) === keyNameForm(keyLabel) ? match[1]!.trim() : text;
+}
+
+/** Joystick button words (F-IN-17): machine buttons, not keys on the touch key panel. */
+const JOYSTICK_WORDS = new Set([0x0101, 0x0201, 0x0301, 0x0401]);
+
+/**
+ * Captions for the touch key panel: what this game does with each key, from
+ * the game's own menu text for the key's controller, or the interpreter's own
+ * label (the trace key). Esc reads "Menu" when it opens the game's menu. A key
+ * the game never names gets no caption rather than a guessed one; a game that
+ * wants one adds a menu item for that controller.
+ */
+export function touchKeyLabels(
+  bindings: GameControlBinding[],
+  { escOpensMenu }: { escOpensMenu: boolean },
+): Record<number, string> {
+  const labels: Record<number, string> = {};
+  for (const shortcut of gameShortcuts(bindings)) {
+    if (JOYSTICK_WORDS.has(shortcut.key) || labels[shortcut.key] !== undefined) continue;
+    if (shortcut.hasLabel) labels[shortcut.key] = shortcut.label.split(" / ")[0]!;
+    else if (shortcut.key === AGI_KEY.ESCAPE && escOpensMenu) labels[shortcut.key] = "Menu";
+  }
+  return labels;
 }
 
 export function gameShortcuts(bindings: GameControlBinding[]) {
@@ -114,11 +222,8 @@ export function gameShortcuts(bindings: GameControlBinding[]) {
     if (!keyLabel && key >= 33 && key <= 126) keyLabel = String.fromCharCode(key);
     const labels = binding.menuItems
       .map((item) => {
-        let text = item.text.trim().replace(/\s+/g, " ");
         // Remove only the matching shortcut suffix supplied by the game itself.
-        if (keyLabel && text.toLowerCase().endsWith(` ${keyLabel.toLowerCase()}`))
-          text = text.slice(0, -keyLabel.length).trim();
-        return text;
+        return withoutKeySuffix(item.text.trim().replace(/\s+/g, " "), keyLabel);
       })
       .filter(Boolean);
     if (binding.label) labels.unshift(binding.label);

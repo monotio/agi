@@ -39,9 +39,9 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "walking",
         title: "Walking and talking",
         body: [
-          "Arrow keys or the numpad walk your hero; press the same direction again to stop. On a phone, the on-screen pad does the same.",
+          "Arrow keys or the numpad walk your hero; press the same direction again to stop. Two arrows pressed together walk the diagonal; Settings → Advanced… → Arrow diagonals turns that off. On a phone, the on-screen pad does the same.",
           "Everything else is typed, the way it was in the eighties: LOOK, GET LAMP, OPEN DOOR, TALK TO GUARD. Press Enter to send.",
-          "On the Amiga and Apple IIgs editions, a click on the screen walks the hero there.",
+          "A click or tap on the picture walks the hero there on the Amiga, Apple IIgs and PC. Settings → Advanced… → Click to walk turns that off for PC games.",
         ],
         action: { kind: "controls", label: "Show this game's controls" },
       },
@@ -69,6 +69,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         body: [
           "Most Sierra games save with F5 and restore with F7. In Create, click the game to use its keys. Click the editor to use F5 for the top run action, or Continue while paused. Create runs pause at breakpoints; Disable breakpoints lets them pass. The app also autosaves, so Resume picks up where you stopped.",
           "Every session records itself. Open History under the game to look back, then Resume from here to play on from that moment. Undo rewind takes you back if you went too far.",
+          "Settings → This game → Save files… imports and exports original Sierra .SAV files (including DOS KQ1SG.1, Amiga and Apple IIgs saves) for every build except the 2.001 booter.",
           "Start over keeps your earlier sessions: Undo start over, offered just after, returns to where you left off, and after that the timeline's mark where you started over is the way back.",
         ],
       },
@@ -76,7 +77,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "screen",
         title: "The screen",
         body: [
-          "AGI games draw 320 × 200 pixels. Original proportions in Settings gives each pixel the shape the original monitor showed. Turn it off for square pixels. The game itself stays the same.",
+          "AGI games draw 320 × 200 pixels. CRT in Settings adds scanlines and curved glass in Play, or turns Off for the crisp original pixels. Original proportions gives each pixel the shape the original monitor showed; turn it off for square pixels. Full screen under the game fills the monitor in browsers that support it.",
           "PC and Amiga text use this project's own 8 × 8 recreations of the original typefaces. They draw English text and the box drawing the Sierra games use; other characters, such as the accented letters of some fan translations, show blank. IIgs text uses the game's AGIFONT when your copy has one, otherwise the project's own font, which draws accented letters and Mac Roman symbols.",
         ],
       },
@@ -84,7 +85,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "sound",
         title: "Sound",
         body: [
-          "PC games play through the Tandy sound chip or the PC speaker: Settings, then Advanced, then Sound chip. Amiga and Apple IIgs games play their own hardware's sound, emulated.",
+          "PC games play through the Tandy sound chip or the PC speaker: Settings → Advanced… → Sound chip. Amiga and Apple IIgs games play their own hardware's sound, emulated. On a phone, tapping the game or pressing a key unlocks sound.",
         ],
       },
     ],
@@ -108,7 +109,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         title: "Start an adventure",
         body: [
           "Starter includes a hero, original art, menus and saving. Boilerplate includes start-up LOGIC, menus and death handling. Blank starts an empty project.",
-          "Create with AI starts from a template or your own premise. Choose a model in Settings; the agent records a plan and builds the opening room.",
+          "Create with AI starts from a template or your own premise. Connect an OpenAI, Anthropic or Google Gemini key in AI settings; the agent records a plan and builds the opening room.",
         ],
         action: { kind: "create", label: "Make a new game" },
       },
@@ -117,7 +118,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         title: "Rooms appear as you walk",
         body: [
           "Walk into a room that is still unbuilt and play pauses while the agent writes it. Everything it makes is real AGI: pictures, views, logic and sound that you can inspect, download and play again.",
-          "Download… offers both files. The playable game is a ZIP of the rooms you have built; an unfinished room stops play there. The project file carries the editable project so you can keep building after importing it.",
+          "Download… offers both files. The playable game is a ZIP of standard Sierra AGI files for original Sierra interpreters or modern engines; if any exit leads to an unbuilt room, Download names those rooms and offers one button to seal them with the agent. The project file carries the editable project so you can keep building after importing it.",
         ],
       },
       {
@@ -295,7 +296,8 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "keys",
         title: "Keys and budget",
         body: [
-          "Your key is saved in this browser and sent to your provider, and only to your provider, with each request. Requests are billed to your provider account. Agent tasks and pictures share the budget you set.",
+          "Connect an OpenAI, Anthropic or Google Gemini key (including Gemini 4) for the agent, and OpenAI or Google Gemini image models to generate reference images and cel sheets.",
+          "Your key is saved in this browser and sent to your provider, and only to your provider, with each request. Requests are billed to your provider account. Agent tasks and generated images share the budget you set.",
           "What the agent writes comes from your provider's model. Play through the game to review it before sharing, especially with children.",
         ],
         action: { kind: "ai-settings", label: "AI settings" },

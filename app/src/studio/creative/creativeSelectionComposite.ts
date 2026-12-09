@@ -20,6 +20,7 @@
  * issuer stage and private archive admission recompute the exact bytes a
  * composite record claims.
  */
+import { encodePngGrayscale1 } from "../../../../src/picture/png.ts";
 import type { Rect } from "../../../../src/creative/catalog.ts";
 import {
   checkCompositeSelection,
@@ -180,4 +181,28 @@ export function buildSelectionMaskPng(width: number, height: number, selection: 
     }
   }
   return encodePngRgba(width, height, rgba);
+}
+
+/**
+ * Binary selection mask for Gemini Nano Banana 3 hard mask-based editing: a
+ * 1-bit lossless grayscale PNG (`colorType = 0`) the size of the edited asset
+ * with white pixels (`1`) marking the editable selection and black pixels (`0`)
+ * preserving everything outside. Keeps 2K masks around 514 KB, well inside the
+ * 8 MiB per-image upload ceiling.
+ */
+export function buildBinarySelectionMaskPng(
+  width: number,
+  height: number,
+  selection: Rect,
+): Uint8Array {
+  const rect = normalizeSelection(selection, width, height);
+  checkCompositeSelection(rect, width, height);
+  const bits = new Uint8Array(width * height);
+  for (let y = rect.y; y < rect.y + rect.height; y++) {
+    const row = y * width;
+    for (let x = rect.x; x < rect.x + rect.width; x++) {
+      bits[row + x] = 1;
+    }
+  }
+  return encodePngGrayscale1(width, height, bits);
 }

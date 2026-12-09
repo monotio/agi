@@ -1,6 +1,6 @@
 {
   "name": "agi-is-here",
-  "version": "1.2.6",
+  "version": "1.3.0",
   "description": "Create, play and remix authentic AGI adventures with AI. Open-source TypeScript engine and browser authoring tools by Monotio.",
   "private": true,
   "workspaces": [
@@ -36,19 +36,26 @@
     "build": "tsc -p tsconfig.json && npm --prefix app run build && npm run check:bundle -- --warn",
     "check:bundle": "node --experimental-strip-types scripts/check-bundle-budget.ts",
     "verify:deploy": "node --experimental-strip-types scripts/verify-deploy.ts",
-    "test": "node --test --experimental-strip-types 'test/*.test.ts'",
+    "test": "node --import ./test/no-network.ts --test --experimental-strip-types \"test/*.test.ts\"",
     "lane:new": "scripts/agent-lanes/new-lane.sh",
     "lane:run": "scripts/agent-lanes/run-lane.sh",
+    "lane:reply": "scripts/agent-lanes/reply-lane.sh",
+    "lane:stop": "node scripts/agent-lanes/stop.mjs",
     "lane:status": "node scripts/agent-lanes/status.mjs",
-    "test:app": "node --test --experimental-strip-types 'app/test/*.test.ts'",
+    "skills:sync": "node scripts/sync-skills.mjs",
+    "skills:check": "node scripts/sync-skills.mjs --check",
+    "skills:extract-context": "node .claude/skills/ask-expert/scripts/extract-context.mjs",
+    "test:skills": "node --import ./test/no-network.ts --test \".claude/skills/**/scripts/*.test.mjs\"",
+    "test:app": "node --import ./test/no-network.ts --test --experimental-strip-types \"app/test/*.test.ts\"",
     "test:e2e": "npm --prefix app run e2e",
+    "e2e:webkit:linux": "scripts/e2e-webkit-linux.sh",
     "prove:walkthrough": "node --experimental-strip-types scripts/walkthrough.ts",
     "walkthrough:generate": "node --experimental-strip-types scripts/generate-walkthroughs.ts",
     "media:capture": "node --experimental-strip-types scripts/capture-media.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p evals/tsconfig.json --noEmit",
     "typecheck:app": "npm --prefix app run typecheck",
     "check:dependencies": "npm ls --depth=0 && node --experimental-strip-types scripts/check-engine-dependencies.ts",
-    "check": "run-p -c --aggregate-output check:dependencies typecheck typecheck:app lint lint:ast lint:dead lint:deps lint:tokens format:check test test:app eval:replay",
+    "check": "run-p -c --aggregate-output check:dependencies skills:check typecheck typecheck:app lint lint:ast lint:dead lint:deps lint:tokens format:check test test:skills test:app eval:replay",
     "eval:genesis": "node --experimental-strip-types evals/genesis-cli.ts",
     "eval:image-style": "node --experimental-strip-types evals/image-style.ts",
     "eval:picture": "node --experimental-strip-types evals/picture-fidelity.ts",
@@ -59,14 +66,14 @@
     "eval:snapshot": "node --experimental-strip-types evals/snapshot-genesis.ts",
     "fixtures:audit": "node --experimental-strip-types scripts/audit-fixtures.ts",
     "conformance": "node --experimental-strip-types scripts/conformance.ts",
-    "eval:replay": "node --test --experimental-strip-types 'evals/tests/**/*.test.ts'",
+    "eval:replay": "node --import ./test/no-network.ts --test --experimental-strip-types \"evals/tests/**/*.test.ts\"",
     "eval": "npm --prefix evals run eval --",
     "language-server": "node --experimental-strip-types scripts/agi-language-server.ts",
     "lint": "eslint . --max-warnings 0 --cache --cache-strategy content --cache-location node_modules/.cache/eslint/",
     "lint:dead": "knip",
     "lint:deps": "node scripts/lint-deps.mjs",
     "mutation": "stryker run",
-    "mutation:test": "node --test --experimental-strip-types 'test/picture*.test.ts' 'test/studio*.test.ts'",
+    "mutation:test": "node --import ./test/no-network.ts --test --experimental-strip-types \"test/picture*.test.ts\" \"test/studio*.test.ts\"",
     "lint:fix": "eslint . --fix",
     "lint:tokens": "node scripts/check-design-tokens.mjs",
     "lint:ast": "node scripts/check-ast-grep-suppressions.mjs && ast-grep scan -c .ast-grep/sgconfig.yml --error && ast-grep test -c .ast-grep/sgconfig.yml",
@@ -74,33 +81,32 @@
     "format:check": "prettier --check --cache --cache-strategy content ."
   },
   "overrides": {
-    "monaco-editor": {
-      "dompurify": "3.4.17"
-    },
     "typed-rest-client": {
       "qs": "6.17.1"
     },
-    "minimatch": "11.0.3"
+    "cross-spawn": "7.1.2",
+    "dompurify": "3.5.1",
+    "minimatch": "11.0.11"
   },
   "devDependencies": {
-    "@ast-grep/cli": "0.51.0",
+    "@ast-grep/cli": "0.51.3",
     "@eslint/js": "^10.0.1",
     "@stryker-mutator/core": "^10.1.1",
-    "@types/node": "^26.6.6",
-    "dependency-cruiser": "^18.7.0",
-    "eslint": "^10.14.0",
-    "eslint-plugin-vue": "^10.12.0",
-    "globals": "^17.14.0",
-    "knip": "^6.44.1",
-    "npm-run-all2": "^9.0.4",
-    "prettier": "^3.9.10",
+    "@types/node": "^26.6.11",
+    "dependency-cruiser": "^18.9.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-vue": "^10.13.0",
+    "globals": "^17.15.0",
+    "knip": "^6.53.0",
+    "npm-run-all2": "^9.1.0",
+    "prettier": "^3.10.2",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.72.1",
-    "vscode-languageserver": "11.0.0",
-    "vscode-languageserver-protocol": "3.18.5",
-    "vue-eslint-parser": "^10.4.1"
+    "typescript-eslint": "^8.75.0",
+    "vscode-languageserver": "11.0.2",
+    "vscode-languageserver-protocol": "3.18.7",
+    "vue-eslint-parser": "^10.5.1"
   },
   "allowScripts": {
-    "@ast-grep/cli@0.51.0": true
+    "@ast-grep/cli@0.51.3": true
   }
 }

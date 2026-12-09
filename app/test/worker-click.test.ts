@@ -5,11 +5,10 @@ await Promise.all(
 );
 
 /**
- * Pointer clicks: admitted only on click-to-walk profiles and only while the
- * interpreter could consume them — an open modal, a parked key wait or a
- * suspended host answer owns the screen — recorded as history causes, then
- * drained by the engine's input phase (test/click-move.test.ts owns the
- * movement semantics).
+ * Pointer clicks: admitted only while the interpreter could consume them —
+ * an open modal, a parked key wait or a suspended host answer owns the
+ * screen — recorded as history causes, then drained by the engine's input
+ * phase (test/click-move.test.ts owns the movement semantics).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -20,7 +19,11 @@ import { gameContainer, replayHistorySegment } from "./worker-ctx.ts";
 import { createWorkerContext, type WorkerContext } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
-import type { WorkerControl, WorkerInbound } from "../src/worker/workerProtocol.ts";
+import type {
+  WorkerControl,
+  WorkerInbound,
+  WorkerPresentation,
+} from "../src/worker/workerProtocol.ts";
 
 /** 1 loop, 1 cel: a solid width x height block of color 5. */
 function solidView(width: number, height: number): Uint8Array {
@@ -36,6 +39,7 @@ const EGO_SETUP = `
     load.pic(v250); overlay.pic(v250); show.pic();
     animate.obj(o0); load.view(0); set.view(o0, 0); position(o0, 20, 100);
     assignn(v251, 1); step.size(o0, v251); step.time(o0, v251); draw(o0);
+    accept.input();
   }
   return;
 `;
@@ -46,10 +50,13 @@ function clickSession(profile: ProfileId, logic = EGO_SETUP) {
     c.putResource("view", 0, solidView(4, 10));
   });
   const control: WorkerControl[] = [];
+  const frames: Extract<WorkerPresentation, { type: "frame" }>[] = [];
   let now = 0;
   const ctx: WorkerContext = createWorkerContext({
     control: (message) => control.push(message),
-    presentation: () => {},
+    presentation: (message) => {
+      if (message.type === "frame") frames.push(message);
+    },
     now: () => now,
   });
   ctx.host = createEngineHost(ctx);
@@ -68,7 +75,7 @@ function clickSession(profile: ProfileId, logic = EGO_SETUP) {
   const passes = (n = 1): void => tick(n * framesPerPass);
   const clickCauses = () =>
     ctx.history.open.events.filter((e) => e.cause.kind === "click").map((e) => e.cause);
-  return { ctx, control, send, tick, passes, clickCauses };
+  return { ctx, control, frames, send, tick, passes, clickCauses };
 }
 
 test("a click message records the cause and the engine walks ego to it", () => {
@@ -116,14 +123,164 @@ test("a click under an open modal is dropped, not queued or recorded", () => {
   assert.deepEqual(clickCauses(), []);
 });
 
-test("a click on a PC profile is dropped, not queued or recorded", () => {
+// README "Click to walk": the app sends a PC click only while that setting is
+// on, so the worker admits it like an Amiga click and the engine walks it.
+test("a click on a PC profile records the cause and the engine walks ego there", () => {
   const { ctx, send, tick, clickCauses } = clickSession("2.936");
   tick(2);
   send({ type: "click", x: 161, y: 108 });
+  assert.deepEqual(ctx.run.input.clickQueue, [[161, 108]]);
+  assert.deepEqual(clickCauses(), [{ kind: "click", x: 161, y: 108 }]);
+  tick(80);
+  const ego = ctx.run.engine!.screenObjects[0]!;
+  assert.deepEqual([ego.x, ego.y], [78, 100]);
+  assert.equal(ego.motionMode, 0, "arrival ends the walk");
+});
+
+test("a PC click under an open message window is dropped, not queued or recorded", () => {
+  const { ctx, send, tick, clickCauses } = clickSession(
+    "2.936",
+    `if (!isset(f201)) { set(f201); print("Hello"); } return;`,
+  );
+  tick(1);
+  assert.notEqual(ctx.run.engine!.modalKind, null, "the print window is open");
+  send({ type: "click", x: 161, y: 108 });
   assert.deepEqual(ctx.run.input.clickQueue, []);
   assert.deepEqual(clickCauses(), []);
-  tick(3);
-  assert.equal(ctx.run.engine!.screenObjects[0]!.x, 20, "ego never moved");
+});
+
+test("a PC click on the status bar or prompt rows is dropped, not queued or recorded", () => {
+  const { ctx, send, tick, clickCauses } = clickSession("2.936");
+  tick(2);
+  for (const y of [0, 2, 7, 176, 180, 199]) {
+    send({ type: "click", x: 161, y });
+    assert.deepEqual(ctx.run.input.clickQueue, [], `y=${y} not queued`);
+    assert.deepEqual(clickCauses(), [], `y=${y} not recorded in history`);
+  }
+  tick(5);
+  const ego = ctx.run.engine!.screenObjects[0]!;
+  assert.deepEqual([ego.x, ego.y], [20, 100]);
+});
+
+test("a PC click blocked by prevent.input, program.control, a persistent f15 window or an inactive ego is dropped", () => {
+  for (const [label, extra] of [
+    ["prevent.input", "prevent.input();"],
+    ["program.control", "program.control();"],
+    ["persistent f15 window", 'set(f15); print.at("Banner", 2, 2, 20);'],
+    ["erased ego", "erase(o0);"],
+    ["stopped ego", "stop.update(o0);"],
+  ] as const) {
+    const { ctx, send, tick, clickCauses } = clickSession(
+      "2.936",
+      `if (!isset(f200)) {
+         set(f200);
+         configure.screen(1, 22, 0);
+         load.pic(v250); overlay.pic(v250); show.pic();
+         animate.obj(o0); load.view(0); set.view(o0, 0); position(o0, 20, 100);
+         assignn(v251, 1); step.size(o0, v251); step.time(o0, v251); draw(o0);
+         accept.input();
+         ${extra}
+       }
+       return;`,
+    );
+    tick(2);
+    send({ type: "click", x: 161, y: 108 });
+    assert.deepEqual(ctx.run.input.clickQueue, [], `${label}: not queued`);
+    assert.deepEqual(clickCauses(), [], `${label}: not recorded`);
+    tick(5);
+    assert.equal(ctx.run.engine!.screenObjects[0]!.x, 20, `${label}: ego stays at 20`);
+  }
+});
+
+test("a stale PC click arriving after prevent.input is dropped and frames publish pcClickWalkReady", () => {
+  const { ctx, frames, send, tick, clickCauses } = clickSession(
+    "2.936",
+    `if (!isset(f200)) {
+       set(f200);
+       configure.screen(1, 22, 0);
+       load.pic(v250); overlay.pic(v250); show.pic();
+       animate.obj(o0); load.view(0); set.view(o0, 0); position(o0, 20, 100);
+       assignn(v251, 1); step.size(o0, v251); step.time(o0, v251);
+       accept.input();
+     }
+     if (isset(f210)) { reset(f210); draw(o0); }
+     if (isset(f211)) { reset(f211); prevent.input(); }
+     return;`,
+  );
+  tick(2);
+  assert.equal(
+    frames.at(-1)?.pcClickWalkReady,
+    false,
+    "undrawn ego on accept.input title screen reports pcClickWalkReady: false",
+  );
+
+  ctx.run.engine!.flags[210] = 1;
+  tick(1);
+  assert.equal(
+    frames.at(-1)?.pcClickWalkReady,
+    true,
+    "drawn ego under accept.input + player.control reports pcClickWalkReady: true",
+  );
+
+  // Script calls prevent.input() while ego remains drawn and under player.control().
+  ctx.run.engine!.flags[211] = 1;
+  tick(1);
+  assert.equal(frames.at(-1)?.pcClickWalkReady, false, "prevent.input withdraws pcClickWalkReady");
+
+  // Stale click from the preceding UI frame arrives now and must be dropped.
+  send({ type: "click", x: 161, y: 108 });
+  assert.deepEqual(ctx.run.input.clickQueue, []);
+  assert.deepEqual(clickCauses(), []);
+  tick(10);
+  assert.equal(ctx.run.engine!.screenObjects[0]!.x, 20);
+});
+
+test("a valid PC play-area click records and replays identically through the history drive", () => {
+  const { ctx, control, send, tick } = clickSession("2.936");
+  tick(2);
+  // Outside clicks beforehand leave no trace in history or replay.
+  send({ type: "click", x: 161, y: 2 });
+  send({ type: "click", x: 161, y: 180 });
+  send({ type: "click", x: 161, y: 108 });
+  tick(80);
+  const ego = ctx.run.engine!.screenObjects[0]!;
+  assert.deepEqual([ego.x, ego.y], [78, 100]);
+  assert.equal(ego.motionMode, 0);
+  send({ type: "pause", paused: true });
+
+  let boot: HistoryBoot | undefined;
+  const segment: HistorySegment = {
+    id: "pc-click",
+    boot: undefined as unknown as HistoryBoot,
+    anchors: [],
+    events: [],
+    marks: [],
+    sync: [],
+  };
+  for (const message of control) {
+    if (message.type !== "historyBatch") continue;
+    const batch: HistoryBatch = message.batch;
+    if (batch.boot !== undefined) boot = batch.boot;
+    segment.events.push(...batch.events);
+    segment.marks.push(...batch.marks);
+    segment.sync.push(...batch.sync);
+    if (batch.clock !== undefined) (segment.clock ??= []).push(...batch.clock);
+    if (batch.anchor !== undefined) segment.anchors.push(batch.anchor);
+    if (batch.end !== undefined) segment.end = batch.end;
+  }
+  assert.ok(boot);
+  segment.boot = boot;
+  assert.deepEqual(
+    segment.events.filter((e) => e.cause.kind === "click").map((e) => e.cause),
+    [{ kind: "click", x: 161, y: 108 }],
+  );
+
+  const outcome = replayHistorySegment(segment);
+  assert.equal(outcome.error, null);
+  assert.equal(outcome.diverged, null);
+  const replayedEgo = outcome.ctx.run.engine!.screenObjects[0]!;
+  assert.deepEqual([replayedEgo.x, replayedEgo.y], [78, 100]);
+  assert.equal(replayedEgo.motionMode, 0);
 });
 
 test("a queued click rides the retained boot and lands on the restored session", () => {

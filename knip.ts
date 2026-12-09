@@ -23,11 +23,11 @@ const config: KnipConfig = {
         "scripts/serve-production.ts",
         // Loaded by scripts/lint-deps.mjs as a `plugin:` reporter URL.
         "scripts/dependency-report.mjs",
+        // Invoked by scripts/agent-lanes/run-lane.sh from the shell.
+        "scripts/agent-lanes/session.mjs",
+        "scripts/agent-lanes/reply.mjs",
       ],
       project: ["src/**/*.ts", "scripts/**/*.{ts,mjs}", "test/**/*.ts", "games/**/*.ts"],
-      // The built-in command runner plugin resolves to this specifier inside
-      // @stryker-mutator/core, not a separately installed package.
-      ignoreDependencies: ["@stryker-mutator/command-runner"],
     },
     app: {
       entry: [

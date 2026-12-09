@@ -50,10 +50,17 @@ export function compileProjectSelection(input: {
    * other missing-resource diagnostic stays an error.
    */
   readonly allowMissingRooms?: boolean;
+  /**
+   * Verified admissible documents matching `files` under `profileId`.
+   * Defaults to the draft's saved documents; pass `null` when no verified
+   * baseline exists so untrusted claims cannot preserve legacy LOGIC bytes.
+   */
+  readonly baseDocuments?: Readonly<Record<string, string | Uint8Array>> | null;
 }) {
   const profile = PROFILES[input.profileId];
   if (!profile) throw new Error(`Unknown build profile: ${input.profileId}`);
   const savedDocuments = input.draft.select([]).documents();
+  const baseDocuments = input.baseDocuments === undefined ? savedDocuments : input.baseDocuments;
   const baselineContainer = openContainer(new Map(Object.entries(input.files)), { profile });
   const savedBindings = savedDocuments["bindings"];
   if (savedBindings !== undefined && typeof savedBindings !== "string")
@@ -118,7 +125,13 @@ export function compileProjectSelection(input: {
 
     let compiled: ReturnType<typeof compileProjectDocuments>;
     try {
-      compiled = compileProjectDocuments({ ...input, documents });
+      compiled = compileProjectDocuments({
+        ...input,
+        documents,
+        ...(baseDocuments === null
+          ? {}
+          : { base: { documents: baseDocuments, profileId: input.profileId } }),
+      });
     } catch (error) {
       // New vocabulary/bindings may make a kept source invalid. Include its
       // available draft repair, without compiling every unrelated draft first.

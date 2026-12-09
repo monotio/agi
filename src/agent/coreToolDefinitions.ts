@@ -270,7 +270,7 @@ export const CORE_AGENT_TOOLS: readonly ToolDefinition[] = [
     name: "write_words",
     description: toolDescription(
       "write_words",
-      'Compile parser WORDS into WORDS.TOK. A word starts with a letter and uses only a-z, 0-9, apostrophes and spaces (a phrase): write break in, not break-in. Slash-separated words share an ID; `groups` preserves explicit synonyms and multiword phrases. `ignored` lists words the parser drops before matching (AGI word group 0), such as a, an and the, so LOOK AT THE NOTICE can match said("look", "notice") when at and the are ignored. Register words before using them in said(). Standard navigation words are added automatically. Failure stores nothing.',
+      'Compile parser WORDS into WORDS.TOK. A word starts with a letter and uses only a-z, 0-9, apostrophes and spaces (a phrase): write break in, not break-in. Slash-separated words share an ID; `groups` preserves explicit synonyms and multiword phrases. `ignored` lists words the parser drops before matching (AGI word group 0), such as a, an and the, so LOOK AT THE NOTICE can match said("look", "notice") when at and the are ignored. A word in `ignored` cannot also appear in `groups` or `words`. Register words before using them in said(). Standard navigation words are added automatically. Failure stores nothing.',
     ),
     parameters: parameterDescriptions("write_words", {
       type: "object",
@@ -303,7 +303,7 @@ export const CORE_AGENT_TOOLS: readonly ToolDefinition[] = [
     name: "write_logic",
     description: toolDescription(
       "write_logic",
-      "Compile and replace AGI logic `room` from complete `source`, including #message directives. Failure returns assembler diagnostics and stores nothing; said() words must already be registered.",
+      "Compile and replace AGI logic `room` from complete `source`, including #message directives. Use bare `return;` without parentheses. Failure returns assembler diagnostics and stores nothing; said() words must already be registered.",
     ),
     parameters: parameterDescriptions("write_logic", {
       type: "object",

@@ -22,13 +22,13 @@ const BUILTIN_TEMPLATE_TEXTS: Record<string, string> = {
 
 const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
   "knights-trial":
-    "A squire errant must recover three impossible treasures before the last candle burns out.",
-  // Adventure story synopsis: the weapon's reliability is part of the premise.
+    "A young knight-errant crosses Thornwall's moat to recover three lost relics and save the realm.",
   "badge-of-millhaven":
-    // ast-grep-ignore: plain-copy-literal
-    "A rookie patrol officer learns that procedure is the only weapon that never jams.",
-  "mop-jockey": "Sanitation technician Pip Scrubb meets the universe's least competent invasion.",
-  "polyester-nights": "Dale Dorsey, one good suit and no good plans, steps into Neon Gulch.",
+    "A coastal patrol officer works a midnight hit-and-run by the book, where procedure keeps the case alive.",
+  "mop-jockey":
+    "A napping spaceship janitor wakes to red klaxons, alien raiders, and a fifteen-minute self-destruct.",
+  "polyester-nights":
+    "Dale Dorsey hits Mirage City in a white leisure suit with forty dollars and blind optimism.",
 };
 
 export const BUILTIN_TEMPLATES: GameTemplate[] = Object.entries(BUILTIN_TEMPLATE_TEXTS).map(

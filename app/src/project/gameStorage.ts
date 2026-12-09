@@ -18,11 +18,8 @@ export {
   bodyTransaction,
   updateBodyRecords,
   readBodyRecords,
-  readBodyRecordSet,
-  liveLifetime,
   lifetimeHolds,
   historyLifetimeGuard,
-  type HistoryLifetime,
 } from "./gameBodyStorage.ts";
 import {
   readAgentChats,
@@ -156,8 +153,9 @@ const CONVERSATION_RECORD = {
 /**
  * Local discussions of installed games, without copying game resources into
  * a project. `expected` makes it an authoring write: it lands only while the
- * stored record still holds the authoring content it was made from, and
- * refuses with a `StaleAuthoringError` otherwise.
+ * stored record still holds the authoring content it was made from, refuses
+ * with a `StaleAuthoringError` otherwise, and preserves any conversation turns
+ * already stored inside the same transaction.
  */
 export async function saveGameConversation(
   storageKey: string,
@@ -168,6 +166,18 @@ export async function saveGameConversation(
   await putVersionedRecord(key, CONVERSATION_RECORD, (stored: GameConversation | undefined) => {
     if (expected && authoringFingerprint(stored?.authoringState) !== expected.fingerprint)
       throw new StaleAuthoringError("This game's authoring was changed elsewhere.");
+    if (expected && stored) {
+      const { chat: _callerChat, ...authoring } = context.authoringState ?? {};
+      const preservedChat =
+        stored.authoringState && "chat" in stored.authoringState
+          ? { chat: stored.authoringState["chat"] }
+          : {};
+      return {
+        ...stored,
+        authoringState: { ...authoring, ...preservedChat },
+        projectId: key,
+      };
+    }
     return { ...context, projectId: key };
   });
 }
@@ -391,6 +401,42 @@ export function authoringFingerprint(
             .sort((a, b) => compareCodePoints(a.key, b.key)),
         })}]`;
   return sha256Hex(new TextEncoder().encode(canonical)) as AuthoringFingerprint;
+}
+
+/** A digest of a stored project's conversation state; see `conversationFingerprint`. */
+export type ConversationFingerprint = string & { readonly __conversationFingerprint: true };
+
+export type ConversationFields = Pick<
+  CachedGameData,
+  | "provider"
+  | "model"
+  | "sessionId"
+  | "transcript"
+  | "conversationHistory"
+  | "chats"
+  | "authoringState"
+>;
+
+/**
+ * The conversation fingerprint of a stored project: SHA-256 of its provider,
+ * model, session id, transcript, archived conversation history and chat
+ * messages. Missing and empty message lists produce the same empty digest so
+ * an authoring-only save with no turns leaves the conversation base intact.
+ */
+export function conversationFingerprint(
+  data: ConversationFields | undefined,
+): ConversationFingerprint {
+  const chat = data?.authoringState?.["chat"];
+  const canonical = canonicalJson({
+    provider: data?.provider,
+    model: data?.model,
+    sessionId: data?.sessionId,
+    transcript: data?.transcript?.length ? data.transcript : undefined,
+    conversationHistory: data?.conversationHistory?.length ? data.conversationHistory : undefined,
+    chats: data?.chats,
+    chat: Array.isArray(chat) && chat.length > 0 ? chat : undefined,
+  });
+  return sha256Hex(new TextEncoder().encode(canonical)) as ConversationFingerprint;
 }
 
 /** A boot captures this before its worker starts; deletion invalidates it permanently. */
@@ -1206,6 +1252,10 @@ async function writeProjectCommit(
           const expected = request.expected;
           if (expected === null) {
             if (current !== undefined) throw new ProjectExistsError("This project already exists.");
+            if (journalHash !== undefined && previousLifetime?.deleted === true)
+              throw new ProjectDeletedError(
+                "This project was removed or replaced by another window.",
+              );
           } else {
             if (current === undefined || lifetime !== expected.lifetime)
               throw new ProjectDeletedError(
@@ -1438,7 +1488,7 @@ async function recoverProjectJournal(
   capture: ProjectJournalCapture,
   automatic?: AutomaticProjectWrite,
   stage?: ProjectRestoreStage,
-): Promise<{ receipt: ProjectCommitReceipt } | undefined> {
+): Promise<{ receipt: ProjectCommitReceipt; baseData?: CachedGameData } | undefined> {
   const { hash, ...intent } = capture;
   if (sha256Hex(new TextEncoder().encode(JSON.stringify(encodeJournalValue(intent)))) !== hash)
     throw Object.assign(new Error("Invalid pending project write identity."), {
@@ -1471,8 +1521,42 @@ async function recoverProjectJournal(
         throw Object.assign(new Error("This commit ID was reused for a different change set."), {
           name: "ProjectJournalDecodeError",
         });
-      return { receipt: committed.receipt };
+      let baseData: CachedGameData | undefined;
+      if (capture.base.projectId !== capture.identity.projectId) {
+        try {
+          let baseLifetime: string | null = null;
+          let candidate: CachedGameData | null = null;
+          if (stage !== undefined) {
+            baseLifetime = liveLifetime(
+              stage.rows.get(`lifetime/${capture.base.projectId}`) as HistoryLifetime | undefined,
+            );
+            const body = stage.rows.get(capture.base.projectId) as StoredGameBody | undefined;
+            candidate = body === undefined ? null : readStoredBody(body, capture.base.projectId);
+          } else {
+            candidate = await readBody(
+              capture.base.projectId,
+              (value) => {
+                baseLifetime = value;
+              },
+              false,
+            );
+          }
+          if (
+            candidate !== null &&
+            baseLifetime === capture.base.lifetime &&
+            (candidate.generation ?? 0) === capture.base.generation
+          )
+            baseData = candidate;
+        } catch {
+          /* An already-committed receipt does not depend on reading its source catalog. */
+        }
+      }
+      return { receipt: committed.receipt, ...(baseData === undefined ? {} : { baseData }) };
     }
+    const destLifetime = rows.get(`lifetime/${capture.identity.projectId}`) as
+      HistoryLifetime | undefined;
+    if (capture.identity.expected === null && destLifetime?.deleted === true)
+      throw new ProjectDeletedError("This project was removed or replaced by another window.");
     let lifetime: string | null = null;
     let data: CachedGameData | null;
     if (stage !== undefined) {
@@ -1509,13 +1593,66 @@ async function recoverProjectJournal(
   const base = await (stage === undefined
     ? serializeWrite(capture.base.projectId, inspect)
     : inspect());
-  if ("receipt" in base) return { receipt: base.receipt! };
-  const { rebuildProjectJournal } = await import("./projectSessionCore.ts");
-  const rebuilt = await rebuildProjectJournal(base.data!, capture, {
-    commit: commitProject,
-    fingerprint: authoringFingerprint,
-  });
-  return writeProjectCommit(rebuilt, capture.hash, automatic, stage);
+  if ("receipt" in base)
+    return {
+      receipt: base.receipt!,
+      ...(base.baseData === undefined ? {} : { baseData: base.baseData }),
+    };
+  if (
+    capture.editorIntent !== true &&
+    (typeof capture.baseImage !== "string" ||
+      capture.baseImage === "" ||
+      typeof capture.base.buildId !== "string" ||
+      capture.base.buildId === "" ||
+      (capture.identity.expected !== null &&
+        capture.identity.expected.buildId !== capture.base.buildId))
+  )
+    throw Object.assign(
+      new Error("The pending project's base image or build identity is missing or invalid."),
+      { name: "ProjectJournalRefusalError" },
+    );
+  const [{ rebuildProjectJournal }, { withRecoveryWorkingImage }] = await Promise.all([
+    import("./projectSessionCore.ts"),
+    import("./projectWorkingImage.ts"),
+  ]);
+  let rebuilt: ProjectCommitRequest;
+  try {
+    const replayTyped = () =>
+      rebuildProjectJournal(base.data!, capture, {
+        commit: commitProject,
+        fingerprint: authoringFingerprint,
+      });
+    rebuilt = await (capture.editorIntent === true
+      ? replayTyped()
+      : withRecoveryWorkingImage(
+          { mode: "typed", expectedBaseBuildId: capture.base.buildId },
+          replayTyped,
+        ));
+  } catch (error) {
+    if (
+      capture.editorIntent === true ||
+      !(error instanceof Error) ||
+      error instanceof DOMException ||
+      error.name !== "ProjectJournalRefusalError"
+    )
+      throw error;
+    // Compact journals created before typed binding expansion recorded untyped
+    // buildIds (v1.2.x). Retry strictly under the released untyped expansion and
+    // require exact reproduction of base buildId, final buildId and document image.
+    const { withUntypedProjectEditReplay } = await import("../../../src/authoring/projectEdit.ts");
+    rebuilt = await withRecoveryWorkingImage(
+      { mode: "untyped", expectedBaseBuildId: capture.base.buildId },
+      () =>
+        withUntypedProjectEditReplay(() =>
+          rebuildProjectJournal(base.data!, capture, {
+            commit: commitProject,
+            fingerprint: authoringFingerprint,
+          }),
+        ),
+    );
+  }
+  const written = await writeProjectCommit(rebuilt, capture.hash, automatic, stage);
+  return written === undefined ? undefined : { receipt: written.receipt, baseData: base.data! };
 }
 
 export async function loadAuthoredGame(projectId: ProjectId): Promise<CachedGameData | null> {
@@ -1773,6 +1910,35 @@ function applyConversation(
   if (model) data.model = model;
 }
 
+/** Project the stored conversation fields after a conversation or session write. */
+export function applyConversationSnapshot(
+  previous: ConversationFields | undefined,
+  update: {
+    provider?: string | undefined;
+    model?: string | undefined;
+    sessionId?: string | undefined;
+    transcript: unknown[];
+    chat?: unknown;
+    chats?: AgentChats | undefined;
+    backgroundChats?: readonly AgentChat[] | undefined;
+  },
+): ConversationFields {
+  const next = {
+    provider: previous?.provider,
+    model: previous?.model,
+    sessionId: previous?.sessionId,
+    transcript: previous?.transcript,
+    conversationHistory: previous?.conversationHistory,
+    chats: previous?.chats,
+    authoringState: previous?.authoringState,
+  } as CachedGameData;
+  if (update.backgroundChats?.length) next.chats = appendAgentTasks(next, update.backgroundChats);
+  else if (update.chats !== undefined) next.chats = readAgentChats(update.chats);
+  applyConversation(next, update.transcript, update.sessionId, update.provider, update.model);
+  if ("chat" in update) next.authoringState = { ...previous?.authoringState, chat: update.chat };
+  return next;
+}
+
 /**
  * Store a project's conversation (see `ConversationUpdate`) under the
  * generation check every project write shares, beside the files and
@@ -1787,6 +1953,7 @@ export function updateProjectConversation(
     try {
       const data = await readBody(projectId, undefined, false);
       if (!data) return false;
+      if (update.chats !== undefined) data.chats = readAgentChats(update.chats);
       applyConversation(data, update.transcript, update.sessionId, update.provider, update.model);
       data.authoringState = { ...data.authoringState, chat: update.chat };
       await writeBody(data, { expectedGeneration });
@@ -2547,7 +2714,8 @@ export async function listStoredProjects(): Promise<CachedGameMeta[]> {
 }
 
 /** Rebuild the disposable index from committed IndexedDB bodies after an interrupted write. */
-export async function reconcileGameIndex(): Promise<void> {
+export async function reconcileGameIndex(): Promise<boolean> {
+  let changed = false;
   for (const { key } of await storedProjectRecords()) {
     const id = projectId(key);
     if (id === null) continue;
@@ -2568,7 +2736,11 @@ export async function reconcileGameIndex(): Promise<void> {
           return;
         }
       }
-      localStorage.setItem(getStorageKey(data.projectId), JSON.stringify(storedIndex(data)));
+      const next = JSON.stringify(storedIndex(data));
+      if (current !== next) {
+        localStorage.setItem(getStorageKey(data.projectId), next);
+        changed = true;
+      }
     });
   }
   for (const key of Object.keys(localStorage).filter((key) => key.startsWith(STORAGE_PREFIX))) {
@@ -2593,9 +2765,13 @@ export async function reconcileGameIndex(): Promise<void> {
       const data = await bodyTransaction<StoredGameBody | undefined>("readonly", (store) =>
         store.get(id),
       );
-      if (data === undefined) localStorage.removeItem(key);
+      if (data === undefined) {
+        localStorage.removeItem(key);
+        changed = true;
+      }
     });
   }
+  return changed;
 }
 
 interface ProjectRestoreStage {
@@ -2686,23 +2862,59 @@ export function restoreProjectJournals(
         ),
       ),
     ];
+    const baseIds = [
+      ...new Set(
+        captures.flatMap((entries) =>
+          entries.flatMap((entry) =>
+            entry.capture !== undefined && entry.capture.base.projectId !== id
+              ? [entry.capture.base.projectId]
+              : [],
+          ),
+        ),
+      ),
+    ];
     const snapshot = await readBodyRecords(id, (raw) => [
       `lifetime/${id}`,
       ...receiptKeys,
       ...historyBlobKeys(id, (raw as StoredGameBody).editHistory),
     ]);
-    if (snapshot.head === undefined)
+    if (snapshot.head === undefined && baseIds.length === 0)
       throw new ProjectDeletedError("The original project is missing.");
-    const originalBody = readStoredBody(snapshot.head, id);
-    readLibrary(originalBody);
     const original = new Map(snapshot.records);
-    original.set(id, snapshot.head);
-    for (const key of [
-      `lifetime/${id}`,
-      ...receiptKeys,
-      ...historyBlobKeys(id, (snapshot.head as StoredGameBody).editHistory),
-    ])
-      if (!original.has(key)) original.set(key, undefined);
+    if (snapshot.head !== undefined) {
+      const originalBody = readStoredBody(snapshot.head, id);
+      readLibrary(originalBody);
+      original.set(id, snapshot.head);
+      for (const key of [
+        `lifetime/${id}`,
+        ...receiptKeys,
+        ...historyBlobKeys(id, (snapshot.head as StoredGameBody).editHistory),
+      ])
+        if (!original.has(key)) original.set(key, undefined);
+    } else {
+      original.set(id, undefined);
+      const missingMeta = await readBodyRecordSet([`lifetime/${id}`, ...receiptKeys]);
+      for (const key of [`lifetime/${id}`, ...receiptKeys]) original.set(key, missingMeta.get(key));
+    }
+    for (const baseId of baseIds) {
+      const baseSnapshot = await readBodyRecords(baseId, (raw) => [
+        `lifetime/${baseId}`,
+        ...historyBlobKeys(baseId, (raw as StoredGameBody).editHistory),
+      ]);
+      if (baseSnapshot.head !== undefined) {
+        original.set(baseId, baseSnapshot.head);
+        for (const [key, value] of baseSnapshot.records) original.set(key, value);
+        for (const key of [
+          `lifetime/${baseId}`,
+          ...historyBlobKeys(baseId, (baseSnapshot.head as StoredGameBody).editHistory),
+        ])
+          if (!original.has(key)) original.set(key, undefined);
+      } else {
+        original.set(baseId, undefined);
+        const baseMeta = await readBodyRecordSet([`lifetime/${baseId}`]);
+        original.set(`lifetime/${baseId}`, baseMeta.get(`lifetime/${baseId}`));
+      }
+    }
     const stage = projectRestoreStage(original);
     let saved: ProjectCommitReceipt["saved"] | undefined;
     for (const entries of captures) {
@@ -2715,12 +2927,18 @@ export function restoreProjectJournals(
         if (result === undefined) throw new Error("Project recovery did not produce a receipt.");
         if (saved === undefined || result.receipt.saved.generation > saved.generation)
           saved = result.receipt.saved;
-        rebaseProjectJournalSuccessor(entry, entries[index + 1], result.receipt);
+        rebaseProjectJournalSuccessor(
+          entry,
+          entries[index + 1],
+          result.receipt,
+          "baseData" in result ? result.baseData : undefined,
+        );
       }
     }
     const restored = stage.rows.get(id) as StoredGameBody;
     if (
       saved === undefined ||
+      restored === undefined ||
       generationOf(restored) !== saved.generation ||
       restored.library?.revision !== saved.revision ||
       authoringFingerprint(restored.authoringState, restored.workspace) !== saved.authoring ||
@@ -2737,7 +2955,8 @@ export function restoreProjectJournals(
     );
     const final = await updateBodyRecords(id, (raw) => {
       const current = raw as StoredGameBody | undefined;
-      if (current === undefined) throw new ProjectDeletedError("The original project was removed.");
+      if (snapshot.head !== undefined && current === undefined)
+        throw new ProjectDeletedError("The original project was removed.");
       if (JSON.stringify(encodeJournalValue(current)) !== expectedRows.get(id))
         throw new ConcurrencyConflictError(
           "The original project changed during recovery.",
@@ -2749,7 +2968,7 @@ export function restoreProjectJournals(
           for (const [key, expected] of expectedRows) {
             if (key === id || JSON.stringify(encodeJournalValue(rows.get(key))) === expected)
               continue;
-            if (key === `lifetime/${id}`)
+            if (key === `lifetime/${id}` || baseIds.some((baseId) => key === `lifetime/${baseId}`))
               throw new ProjectDeletedError("The original project was reimported.");
             throw new ConcurrencyConflictError("The project changed during recovery.", current);
           }

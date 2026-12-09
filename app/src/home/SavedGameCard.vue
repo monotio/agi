@@ -9,14 +9,14 @@ import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
  * catalog release's only card on the shelf (the tutorial): it keeps the
  * catalog card's test ids and badge.
  */
-import { computed, ref, useSlots, useTemplateRef } from "vue";
+import { computed, ref, useSlots, useTemplateRef, watch } from "vue";
+import type { UnbuiltRoomExit } from "../../../src/agent/roomFlow.ts";
 import ActionMenu from "../ui/ActionMenu.vue";
 import UiButton from "../ui/UiButton.vue";
 import GameCard, { type CardImage } from "./GameCard.vue";
 import GameDownloadDialog from "./GameDownloadDialog.vue";
 import RemoveGameDialog from "./RemoveGameDialog.vue";
 import ProjectJournalRecovery from "./ProjectJournalRecovery.vue";
-import OlderPositionChoice from "./OlderPositionChoice.vue";
 import StartFresh from "./StartFresh.vue";
 import { libraryDetails, showDetails } from "./cardDetails.ts";
 import { shelfTitle } from "./shelfIdentity.ts";
@@ -27,7 +27,7 @@ import { useGameLibrary } from "../library/useGameLibrary.ts";
 import { readMapSidecar } from "../world/roomMapStore.ts";
 import { useShellBridge } from "../shell/shellBridge.ts";
 import { hasWalkthrough } from "../walkthrough/walkthrough.ts";
-import type { CachedGameMeta } from "../project/gameStorage.ts";
+import { loadAuthoredGame, type CachedGameMeta } from "../project/gameStorage.ts";
 import type { GameCatalogEntry } from "../library/gameCatalog.ts";
 
 const {
@@ -49,6 +49,7 @@ const {
   catalogEntries,
   savedProgress,
   libraryActionBusy,
+  libraryActionError,
   importBusy,
   exportBusy,
   selectLibraryGame,
@@ -72,9 +73,21 @@ const now = useNow();
  * never borrows another game's progress through a shared id or spelling.
  */
 const progress = computed(() => savedProgress(game.projectId));
-const autosave = computed(() =>
+const rawAutosave = computed(() =>
   progress.value.status === "ready" ? (progress.value.autosave ?? undefined) : undefined,
 );
+const autosave = computed(() => {
+  const current = progress.value;
+  if (current.status !== "ready" || !current.autosave) return undefined;
+  return current.autosave.game.identity.revision === current.target.identity.revision
+    ? current.autosave
+    : undefined;
+});
+const olderAutosave = computed(() => {
+  const current = progress.value;
+  if (current.status !== "ready" || !current.autosave) return false;
+  return current.autosave.game.identity.revision !== current.target.identity.revision;
+});
 const editing = computed(() => renaming.value && selectedProjectId.value === game.projectId);
 
 /** A copy of a release the catalog no longer carries is titled with its release. */
@@ -88,9 +101,14 @@ const image = computed<CardImage | undefined>(() => {
       kind: "progress",
     };
   const opening = game.library?.preview;
-  return opening
-    ? { src: opening, alt: `${title.value} opening room`, kind: "opening" }
-    : undefined;
+  if (opening) return { src: opening, alt: `${title.value} opening room`, kind: "opening" };
+  if (rawAutosave.value?.preview)
+    return {
+      src: rawAutosave.value.preview,
+      alt: `${title.value} preview`,
+      kind: "opening",
+    };
+  return undefined;
 });
 
 /**
@@ -113,6 +131,7 @@ function lastJournalRoom(): number | undefined {
 const meta = computed(() => {
   if (autosave.value)
     return `${numberedLabel("room", autosave.value.room)} · played ${formatRelativeTime(autosave.value.savedAt, now.value)}`;
+  if (olderAutosave.value) return "Updated · starts fresh";
   const provenance = (featured ? undefined : libraryProvenance(game)) ?? featuredMeta;
   if (provenance) return provenance;
   const room = lastJournalRoom();
@@ -167,6 +186,31 @@ const confirmRemove = ref(false);
 
 /** Download… asks which file: the project or the playable game. */
 const confirmDownload = ref(false);
+const cardUnbuiltExits = ref<UnbuiltRoomExit[]>([]);
+const cardScanStatus = ref<"pending" | "complete" | "incomplete" | "failed">("pending");
+let downloadScanSeq = 0;
+
+watch(confirmDownload, (opened) => {
+  const seq = ++downloadScanSeq;
+  if (!opened) return;
+  cardUnbuiltExits.value = [];
+  cardScanStatus.value = "pending";
+  void import("../world/unbuiltExits.ts")
+    .then(async ({ inspectUnbuiltExitsInFiles }) => {
+      const data = await loadAuthoredGame(game.projectId);
+      if (seq !== downloadScanSeq || !confirmDownload.value) return;
+      if (!data) {
+        cardScanStatus.value = "failed";
+        return;
+      }
+      const scan = inspectUnbuiltExitsInFiles(data.files, data.library?.profile);
+      cardUnbuiltExits.value = [...scan.exits];
+      cardScanStatus.value = scan.status;
+    })
+    .catch(() => {
+      if (seq === downloadScanSeq && confirmDownload.value) cardScanStatus.value = "failed";
+    });
+});
 
 const card = useTemplateRef("card");
 
@@ -232,7 +276,6 @@ function openDetails(): void {
       </div>
       <p v-if="renameError" role="alert" class="game-card__alert">{{ renameError }}</p>
     </form>
-    <OlderPositionChoice :project-id="game.projectId" />
     <ProjectJournalRecovery :project-id="game.projectId" />
     <StartFresh v-if="isUnreadable(game.projectId)" :project-id="game.projectId" :title />
     <template v-if="!isUnreadable(game.projectId)" #actions>
@@ -330,7 +373,9 @@ function openDetails(): void {
         v-model:open="confirmDownload"
         :title
         :busy="exportBusy"
-        :work-in-progress="game.library?.workInProgress === true"
+        :unbuilt-exits="cardUnbuiltExits"
+        :scan-status="cardScanStatus"
+        :error="libraryActionError"
         @choose="(project) => onExportLibraryGame(game, project)"
         @closed="onDialogClosed"
       />

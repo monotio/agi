@@ -30,6 +30,7 @@ const {
   unsupportedProject?: UnsupportedStoredProject | undefined;
 }>();
 const AgentTaskControls = defineAsyncComponent(() => import("../authoring/AgentTaskControls.vue"));
+const GenesisShowreel = defineAsyncComponent(() => import("../authoring/GenesisShowreel.vue"));
 const EmptyProjectStage = defineAsyncComponent(
   () => import("../studio/workspace/EmptyWorkspace.vue"),
 );
@@ -48,8 +49,8 @@ async function openStarter(): Promise<void> {
   const projectId = currentGame()?.projectId;
   if (projectId) shell.expectCreate(projectId);
 }
-const { activeTemplate, onGameDrop, latestVersion } = useGameLibrary();
-const createOpen = ref(false);
+const { activeTemplate, onGameDrop } = useGameLibrary();
+const createOpen = ref(typeof location !== "undefined" && location.hash === "#create-adventure");
 watch(emptyProject, (project) => {
   if (project) createOpen.value = false;
 });
@@ -91,7 +92,7 @@ function onDrop(event: DragEvent): void {
     <EmptyProjectStage v-if="emptyProject" :project="emptyProject" />
     <HomeIntro v-if="!emptyProject" v-show="!createOpen" :create-open="createOpen" />
     <div
-      v-if="state.phase === 'error' && !emptyProject && !latestVersion"
+      v-if="state.phase === 'error' && !emptyProject"
       class="error-banner"
       data-testid="error-panel"
       role="alert"
@@ -117,30 +118,44 @@ function onDrop(event: DragEvent): void {
   <div
     v-if="state.phase === 'loading'"
     class="loading-panel"
-    :class="{ quiet: state.loading?.generating === false }"
+    :class="{
+      quiet: state.loading?.generating === false,
+      generating: state.loading?.generating !== false,
+    }"
     data-testid="splash-screen"
   >
-    <div class="splash-card">
+    <GenesisShowreel
+      v-if="state.loading?.generating !== false"
+      :title="state.loading?.title || activeTemplate.title"
+      :fallback-description="activeTemplate.description"
+      :showreel="state.genesisShowreel"
+      :paused="state.agentTask?.status === 'paused'"
+    >
+      <div
+        class="spinner-box"
+        v-if="state.agentTask?.status !== 'paused' && !state.agentTask?.progress"
+      >
+        <span class="pulsing-dot" />
+        <span>Preparing your adventure…</span>
+      </div>
+      <AgentTaskControls
+        v-if="state.agentTask"
+        :task="state.agentTask"
+        @stop="stopAgent"
+        @resume="continueAgent"
+        @discard="discardAgent"
+      />
+    </GenesisShowreel>
+    <div v-else class="splash-card">
       <BootCard bare class="splash-boot" />
-      <h2 class="splash-title">
-        {{
-          state.loading?.generating === false
-            ? state.loading.title
-            : state.loading?.title || activeTemplate.title
-        }}
-      </h2>
-      <p v-if="state.loading?.generating !== false" class="splash-desc">
-        {{ activeTemplate.description }}
-      </p>
+      <h2 class="splash-title">{{ state.loading.title }}</h2>
       <div class="splash-progress">
         <div
           class="spinner-box"
           v-if="state.agentTask?.status !== 'paused' && !state.agentTask?.progress"
         >
           <span class="pulsing-dot" />
-          <span>{{
-            state.loading?.generating === false ? "Loading…" : "Preparing your adventure…"
-          }}</span>
+          <span>Loading…</span>
         </div>
         <AgentTaskControls
           v-if="state.agentTask"
@@ -301,6 +316,19 @@ function onDrop(event: DragEvent): void {
   justify-content: center;
   padding: 1.5rem;
   box-sizing: border-box;
+}
+.loading-panel.generating {
+  width: min(860px, 96vw);
+  aspect-ratio: auto;
+  min-height: min(540px, 78svh);
+  padding: 0;
+  border-width: 1px;
+  border-color: var(--hairline-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-stage);
+  overflow: hidden;
+  align-items: stretch;
+  justify-content: stretch;
 }
 @media (max-width: 600px) {
   .setup-panel {

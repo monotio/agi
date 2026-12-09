@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { DEADLINES } from "./deadlines.ts";
 import { homeBoundaryLeaks } from "../scripts/lint-deps.mjs";
 import { HOME_ENTRY, HOME_START } from "../scripts/deferred-modules.mjs";
 
@@ -72,7 +73,7 @@ test("the dependency reporter checks real Vue imports, re-exports and erased typ
         "--output-type",
         `plugin:${new URL("../scripts/lint-deps.mjs", import.meta.url).href}`,
       ],
-      { cwd: directory, encoding: "utf8", timeout: 20000 },
+      { cwd: directory, encoding: "utf8", timeout: DEADLINES.childProcess },
     );
   }
   try {

@@ -390,15 +390,14 @@ test("a progress entry cannot resume against changed game resources and remains 
     return { projectId, key, raw, original };
   });
   await page.reload();
-  // The reload happened from the menu, so the app stays on the menu; the card's Resume runs the checkpoint validation.
-  await page
-    .getByTestId(`saved-game-card-${checkpoint.projectId}`)
-    .getByRole("button", { name: "Resume", exact: true })
-    .click();
-  await expect(page.getByTestId("older-position-choice")).toContainText("earlier version");
+  // The card shows Play (Updated · starts fresh) when the game bytes changed, while preserving
+  // the stored checkpoint bytes untouched until a new run saves.
+  const updatedCard = page.getByTestId(`saved-game-card-${checkpoint.projectId}`);
+  await expect(updatedCard).toContainText("Updated · starts fresh");
+  await expect(updatedCard.getByRole("button", { name: "Play", exact: true })).toBeVisible();
   expect(
     await page.evaluate(({ key, raw }) => localStorage.getItem(key) === raw, checkpoint),
-    "Rejected resume preserves the progress entry bytes",
+    "Reloading Home preserves the earlier progress entry bytes",
   ).toBe(true);
   await page.evaluate(async ({ projectId, original }) => {
     const path = "/src/project/gameStorage.ts";

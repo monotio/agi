@@ -14,7 +14,8 @@ export function createProgressOwnership(ports: OwnershipPorts) {
   let generation: number | undefined;
   let epoch = 0;
   let lastGeneration = 0;
-  async function acquire(next: ProgressTarget): Promise<void> {
+  async function acquire(next: ProgressTarget, current?: () => boolean): Promise<void> {
+    if (current && !current()) return;
     const request = ++epoch;
     const previous = target;
     const previousGeneration = generation;
@@ -26,6 +27,7 @@ export function createProgressOwnership(ports: OwnershipPorts) {
       await ports.lock(previous.locator, () => {
         if (
           epoch === request &&
+          (!current || current()) &&
           previousGeneration !== undefined &&
           progressWriterMatches(ports.storage, previous.locator, previousGeneration)
         )
@@ -33,7 +35,10 @@ export function createProgressOwnership(ports: OwnershipPorts) {
       });
     }
     await ports.lock(next.locator, () => {
-      if (epoch !== request) return;
+      if (epoch !== request || (current && !current())) {
+        if (epoch === request && target === next) target = null;
+        return;
+      }
       generation = claimProgressWriter(ports.storage, next, ports.owner).generation;
       lastGeneration = generation;
       ports.changed(false);

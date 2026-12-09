@@ -9,7 +9,7 @@ This AGI is Sierra's
 behind King's Quest, Space Quest and Leisure Suit Larry, rebuilt from scratch. Play the classics
 from your own copies, build a game by hand, or describe an adventure and play it while an AI agent
 builds the world around you. Everything you make is a real AGI game that you can inspect, download
-and play again.
+and play again. The [feature list](docs/features.md) shows what's built, on one page.
 
 ![The same Knight's Trial brief drawn by five models, from Claude Opus 5.5 to GPT-6 Luna, with what each cost](docs/media/genesis-castles.png)
 
@@ -60,12 +60,21 @@ interpreters.
 | Sierra AGI demo pack 4     |   Yes    |       |            |                      |
 
 Sound follows the machine: emulated Paula on the Amiga, Ensoniq wavetable on the IIgs, and the Tandy
-chip or PC speaker on a PC. **Settings → Advanced… → Sound chip** picks the PC one. The picture
-fills the frame its original monitor showed: 4:3 for a PC, IIgs or NTSC Amiga game, a little wider
-for a PAL Amiga. Turn off **Settings → Original proportions** for square pixels. Mouse clicks walk the
-hero on the Amiga and IIgs. Connected gamepads follow the game's own joystick controls, and on a
-phone, **Keys** offers function, modified letter and fire-button keys. Amiga and IIgs games use
-their own palettes, fonts and status line. PC text uses this project's own 8 × 8 font, a
+chip or PC speaker on a PC. **Settings → Advanced… → Sound chip** picks the PC one. On a phone, the
+first tap or key unlocks sound and plays past the iPhone silent switch. **Settings → CRT** adjusts
+scanlines and curved glass down to **Off** for exact 320 × 200 pixels. The picture fills the frame
+its original monitor showed: 4:3 for a PC, IIgs or NTSC Amiga game, a little wider for a PAL Amiga.
+Turn off **Settings → Original proportions** for square pixels, and choose **Full screen** under the
+game to fill the monitor in browsers that allow full screen.
+
+Two arrows pressed together walk the diagonal, as Home, Page Up, Page Down and End do; **Settings →
+Advanced… → Arrow diagonals** turns that off. Mouse clicks walk the hero on the Amiga and IIgs, as
+the originals did. PC games get the same: a click or tap on the picture walks the hero to that spot
+and stops there, and an arrow key stops it sooner. The PC interpreters had no pointer, so
+**Settings → Advanced… → Click to walk** turns this off. Connected gamepads follow the game's own
+joystick controls, and on a phone, **Keys** offers function, modified letter and fire-button keys.
+Amiga and IIgs games use their own palettes, fonts and status line. PC text uses this project's own
+8 × 8 font, a
 [pixel-for-pixel recreation of the original BIOS typeface](docs/fidelity.md#text-beyond-ascii). A
 game's own AGIFONT file is used when the player's copy has one. Native IIgs menus and the Standard
 File dialog, and the Hercules and composite displays, are not built yet. Fan-made games run too.
@@ -101,28 +110,31 @@ _PICTURE, LOGIC with Problems, Agent review, and VIEW with cels from an image. T
 
 ## Build with AI
 
-Connect an OpenAI or Anthropic API key and the agent becomes a co-author. **Create with AI** plans a
-world from a themed brief or your own idea and builds the opening room. When you walk into a room
-that does not exist yet, play pauses while the agent writes it.
+Connect an OpenAI, Anthropic or Google Gemini API key (including Gemini 4) and the agent becomes a
+co-author. **Create with AI** plans a world from a themed brief or your own idea and builds the
+opening room while a live showreel paints the room, characters and soundtrack in real time. When you
+walk into a room that does not exist yet, play pauses while the agent writes it.
 
 ![Typing EAST pauses Play while the agent writes the next room, then the hero walks in](docs/media/clip-room-generation.gif)
 
 In Play the agent gives hints and answers questions. In Create it changes any part of the game with
-you, shows previews of each change, and applies them as one History step. Requests go from your
-browser straight to your provider and are billed to your account; each task has a budget you can
-change. [Building with AI](docs/ai.md) covers templates, reviews, budgets and privacy.
+you, shows previews of each change, and applies them as one History step. When an OpenAI or Google
+Gemini key is configured under **Images** in **AI settings**, the agent can also generate and trace
+real AGI pictures with 2.5D depth priority and slice VIEW cels automatically, alongside reference art
+and cel-sheet tools in the editors. Requests go from your browser straight to your provider and are
+billed to your account; each task has a budget you can change. [Building with AI](docs/ai.md) covers
+templates, reviews, budgets and privacy.
 
 ## Save and share
 
 Games, saves and history live in your browser. The game's own Save and Restore keep their files in the app.
-The engine reads and writes original `.SAV` files for every build except the 2.001 booter;
-importing them in the app is planned. The app also saves as you play, so **Resume** picks up
+**Settings → This game → Save files…** imports and exports original `.SAV` files for every build except the 2.001 booter, including DOS `KQ1SG.1`, Amiga and Apple IIgs saves. The app also saves as you play, so **Resume** picks up
 where you left off.
 
 | Settings → This game → **Download…** | What you get                                                                                                                                                                                                                       |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Project file**                     | A ZIP of the project with available conversation, images, source descriptions, world notes, tests, map, history, saved games and autosave. A backup reports limitations, including omitted pending edits and unavailable progress. |
-| **Playable game**                    | A ZIP of the playable resources and public metadata: description, author, license and remix provenance.                                                                                                                            |
+| **Playable game**                    | A ZIP of standard Sierra AGI files to share or play in original Sierra interpreters or modern engines, with automatic detection and one-click Agent sealing if any exit leads to an unbuilt room.                                  |
 
 Either ZIP opens again with **Add game**, in any browser.
 
@@ -190,9 +202,11 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:5199/`. The site needs a connection to load; exported games play offline in
-any compatible interpreter. The [documentation index](docs/README.md) lists the guides, including
-[self-hosting](docs/hosting.md).
+Open `http://localhost:5199/`. `AGI_DEV_KEYS=1 npm run dev` pre-fills AI settings on `localhost`
+from `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` in your environment. The site needs
+a connection to load; exported games play offline in any compatible interpreter. The
+[documentation index](docs/README.md) lists the guides, including [self-hosting](docs/hosting.md)
+with your own game catalog and optional cover images.
 
 ## License
 

@@ -9,7 +9,8 @@ copy.
 Run `npm ci` at the root, then `npm run build`, and serve `app/dist` over HTTPS. Copy the security and cache
 headers from [app/staticwebapp.config.json](../app/staticwebapp.config.json):
 CSP, HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` and
-`Cache-Control`. Keep `https://api.openai.com` and `https://api.anthropic.com` in
+`Cache-Control`. Keep `https://api.openai.com`, `https://api.anthropic.com` and
+`https://generativelanguage.googleapis.com` in
 CSP `connect-src` so browser provider requests can reach them. The CSP permits
 local workers, blob media and image previews, and restricts scripts to the app's
 origin. Configure the `/assets/*` immutable cache rule alongside the default
@@ -49,6 +50,7 @@ deployed `index.html`.
       "author": "Your studio",
       "license": "MIT",
       "path": "games/garden/",
+      "preview": "cover.png",
       "files": [
         "LOGDIR",
         "PICDIR",
@@ -72,10 +74,13 @@ deployed `index.html`.
   authoring conversations.
 - Paths are relative to the manifest on the same origin, including when the app
   is hosted under a subpath.
+- `preview` is optional: the file name of a PNG cover in the game's directory,
+  outside `files`. The card shows it before play.
 
-Each entry appears in **Your games** with a checked opening screenshot and
-**Play**. The opening check runs when its card comes into view and reports
-missing or broken resources before play. Playing stores that release in the
+Each entry appears in **Your games** with **Play**, and with its cover when it
+has one. Nothing else loads before play: **Play** fetches the declared files and
+checks the opening, reporting missing or broken resources before the game
+starts. Playing stores that release in the
 browser; later visits use the saved copy and checkpoint. Change the entry's
 version when you publish changed resources, so an existing player's saved
 release stays intact.
@@ -127,6 +132,28 @@ The public site at [agi.monotio.com](https://agi.monotio.com/) deploys from
    its notes.
 4. Delete `release/X.Y` after its `vX.Y.0` tag. Tags are permanent; the branch
    is temporary.
+
+#### Release cut checklist
+
+Before opening the final `release/X.Y` → `main` pull request:
+
+- [ ] Complete a whole-change cross-vendor review covering failure paths,
+      second-tab concurrency and closing before writes commit, and prepare
+      bounded multi-angle outside-expert consultations with
+      [candidate-expert-review](../.claude/skills/candidate-expert-review/SKILL.md)
+      when requested by the maintainer.
+- [ ] Sync public docs and in-app help with shipped behavior:
+      [README.md](../README.md), [docs/features.md](features.md),
+      `app/src/shell/helpContent.ts` and `docs/media/`.
+- [ ] Update [CHANGELOG.md](../CHANGELOG.md) with the release date (`YYYY-MM-DD`)
+      and contributor credits.
+- [ ] Bump `version` in both `package.json` and `app/package.json` to `X.Y.0`.
+- [ ] Run the full Linux WebKit suite (`npm run e2e:webkit:linux`),
+      `npm --prefix app run e2e:walkthrough-full`, and an original/fan game
+      playtest audit.
+- [ ] Open and merge the release pull request into `main`, verify the deployed
+      site (`scripts/verify-deploy.ts` and `e2e:production`), tag `vX.Y.0`,
+      publish the GitHub Release, and delete `release/X.Y`.
 
 A patch release is a hotfix. It branches from the latest `main`, sets both
 package versions to `X.Y.Z`, and merges into `main` through its own fully

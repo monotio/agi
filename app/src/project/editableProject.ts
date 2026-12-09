@@ -44,7 +44,10 @@ import {
 } from "../../../src/authoring/projectRecovery.ts";
 import { inspectProjectRemoval } from "../../../src/authoring/projectRemoval.ts";
 import { compileProjectSelection } from "../../../src/authoring/projectSelection.ts";
-import { writeProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts";
+import {
+  readProjectWorkspace,
+  writeProjectWorkspace,
+} from "../../../src/authoring/projectWorkspace.ts";
 import { parseWordsTok } from "../../../src/logic/words.ts";
 import type { ProjectId, ResourceRevision } from "../../../src/gameIdentity.ts";
 import { detectProfile, PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
@@ -59,6 +62,7 @@ import {
 } from "./gameStorage.ts";
 import type { CachedGameData } from "./gameTypes.ts";
 import { listProjectDrafts, type DraftReceipt } from "./projectDrafts.ts";
+import { compileWorkingProjectImage } from "./projectWorkingImage.ts";
 import {
   inspectEditableProject,
   type EditableProjectInspection,
@@ -248,11 +252,47 @@ function baseBuildId(
       profileId: inspection.profileId,
       sources,
       bindings: Object.fromEntries(
-        Object.entries(bindings).map(([name, binding]) => [name, { num: binding.num }]),
+        Object.entries(bindings).map(([name, binding]) => [
+          name,
+          { kind: binding.kind, num: binding.num },
+        ]),
       ),
     }).identity.buildId;
   } catch {
     return "";
+  }
+}
+
+/**
+ * Resolve the verified admissible document image for a stored project, using
+ * History when present so a rejected workspace draft is never promoted into
+ * the selective-save baseline. Returns undefined when stored files are too
+ * damaged to compile as-is.
+ */
+function resolveWorkingBuild(
+  stored: CachedGameData,
+  inspection: EditableProjectInspection,
+): ReturnType<typeof compileWorkingProjectImage> | undefined {
+  try {
+    const history =
+      stored.projectHistory === undefined
+        ? undefined
+        : readProjectHistory(stored.projectHistory, sha256Hex);
+    const openedDocuments =
+      stored.workspace === undefined
+        ? inspection.documents
+        : stored.projectHistory === undefined
+          ? { ...inspection.documents, ...readProjectWorkspace(stored.workspace) }
+          : readProjectWorkspace(stored.workspace);
+    return compileWorkingProjectImage({
+      files: stored.files,
+      documents: openedDocuments,
+      fallback: inspection.documents,
+      ...(history === undefined ? {} : { history }),
+      profileId: inspection.profileId,
+    });
+  } catch {
+    return undefined;
   }
 }
 
@@ -267,6 +307,8 @@ class EditableProjectService implements EditableProject {
   private saved: EditableSavedIdentity;
   /** The kept file image the next build compiles over. */
   private files: Readonly<Record<string, Uint8Array>>;
+  /** Verified runnable documents matching `files`, or null when files could not compile as-is. */
+  private baselineDocuments: Readonly<Record<string, EditableDocumentContent>> | null;
   private readonly allowMissingRooms: boolean;
   private readonly candidates = new WeakMap<EditableCandidate, CandidateState>();
   /** Serializes this workspace's commit admissions without blocking typing. */
@@ -283,6 +325,7 @@ class EditableProjectService implements EditableProject {
     stored: CachedGameData,
     lifetime: string,
     inspection: EditableProjectInspection,
+    workingBuild: ReturnType<typeof compileWorkingProjectImage> | undefined,
     restored?:
       | {
           readonly draft: ProjectDraft;
@@ -290,19 +333,21 @@ class EditableProjectService implements EditableProject {
         }
       | undefined,
   ) {
+    const baselineDocuments = workingBuild?.documents() ?? inspection.documents;
     this.projectId = projectId;
     this.stored = stored;
     this.keptHistory = stored.projectHistory;
     this.inspection = inspection;
     this.profileId = inspection.profileId;
     this.workspaceId = crypto.randomUUID();
-    this.draft = restored?.draft ?? new ProjectDraft(inspection.documents);
+    this.draft = restored?.draft ?? new ProjectDraft(baselineDocuments);
+    this.baselineDocuments = workingBuild === undefined ? null : workingBuild.documents();
     this.restoredRecovery = restored?.recovery;
     this.files = stored.files;
     this.allowMissingRooms = stored.roomGeneration === true;
     this.metadataBase = {
-      tests: copyContent(inspection.documents["tests"]),
-      references: copyContent(inspection.documents["references"]),
+      tests: copyContent(baselineDocuments["tests"]),
+      references: copyContent(baselineDocuments["references"]),
     };
     const revision = stored.library?.revision;
     if (revision === undefined) throw new Error("The saved project has invalid library metadata.");
@@ -312,7 +357,7 @@ class EditableProjectService implements EditableProject {
       lifetime,
       revision,
       authoring: authoringFingerprint(stored.authoringState, stored.workspace),
-      buildId: baseBuildId(inspection, stored.files),
+      buildId: workingBuild?.build.identity.buildId ?? baseBuildId(inspection, stored.files),
     });
   }
 
@@ -335,6 +380,7 @@ class EditableProjectService implements EditableProject {
       keys,
       ...(dependencies === undefined ? {} : { dependencies }),
       allowMissingRooms: this.allowMissingRooms,
+      baseDocuments: this.baselineDocuments,
     });
     const savedBindings = this.draft.select([]).documents()["bindings"];
     const state: CandidateState = {
@@ -678,6 +724,7 @@ class EditableProjectService implements EditableProject {
       if (this.draft.acknowledgeAdmittedCommit(admission)) {
         this.saved = saved;
         this.files = state.files;
+        this.baselineDocuments = state.documents;
         this.keptHistory = state.request!.data.projectHistory;
       }
       return Object.freeze({
@@ -765,20 +812,33 @@ export async function openEditableProject(
   if (captured.lifetime === null)
     throw new Error(`Project "${id}" was removed; reopen the library entry.`);
   const inspection = inspectEditableProject(captured.data);
+  const workingBuild = resolveWorkingBuild(captured.data, inspection);
+  const baselineDocuments = workingBuild?.documents() ?? inspection.documents;
   const restore = options?.restore;
   if (restore === undefined)
-    return new EditableProjectService(id, captured.data, captured.lifetime, inspection);
+    return new EditableProjectService(
+      id,
+      captured.data,
+      captured.lifetime,
+      inspection,
+      workingBuild,
+    );
 
   const base = recoveryBaseOf(captured.data);
   if ("portable" in restore) {
     const draft = restoreProjectRecovery({
-      documents: inspection.documents,
+      documents: baselineDocuments,
       base,
       recovery: restore.portable,
     });
-    return new EditableProjectService(id, captured.data, captured.lifetime, inspection, {
-      draft,
-    });
+    return new EditableProjectService(
+      id,
+      captured.data,
+      captured.lifetime,
+      inspection,
+      workingBuild,
+      { draft },
+    );
   }
   // Re-read the draft records beside the current body; the receipt the user
   // reviewed must still be the stored one, and the stored draft's base must
@@ -798,12 +858,19 @@ export async function openEditableProject(
   )
     throw new Error("This recovery changed; review the latest draft before restoring it.");
   const draft = restoreProjectRecovery({
-    documents: inspection.documents,
+    documents: baselineDocuments,
     base,
     recovery: entry.recovery,
   });
-  return new EditableProjectService(id, captured.data, captured.lifetime, inspection, {
-    draft,
-    recovery: { workspaceId: entry.workspaceId, receipt: entry.receipt },
-  });
+  return new EditableProjectService(
+    id,
+    captured.data,
+    captured.lifetime,
+    inspection,
+    workingBuild,
+    {
+      draft,
+      recovery: { workspaceId: entry.workspaceId, receipt: entry.receipt },
+    },
+  );
 }

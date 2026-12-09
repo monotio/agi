@@ -5,9 +5,11 @@ import type {
   ProjectCommitRequest,
   ProjectCommitReceipt,
 } from "./gameStorage.ts";
+import type { CachedGameData } from "./gameTypes.ts";
 import {
   encodeJournalValue,
   decodeJournalValue,
+  rebaseMetadataPatch,
   type ProjectJournalCapture,
 } from "./projectJournalCapture.ts";
 import { sha256Hex } from "../../../src/crypto.ts";
@@ -21,6 +23,9 @@ export interface JournalEntry {
 }
 function entryIdentity(entry: JournalEntry): string {
   return entry.capture?.identity.commitId ?? entry.request!.commitId;
+}
+function entryProjectId(entry: JournalEntry): ProjectId {
+  return entry.capture?.identity.projectId ?? entry.request!.projectId;
 }
 function readEntries(storage: Storage, key: string): JournalEntry[] {
   const raw = storage.getItem(key);
@@ -53,10 +58,22 @@ export function decodeProjectSaveJournal(raw: string): JournalEntry[] {
 const PREFIX = "monotio_agi.project-writes.";
 const RECOVERY_PREFIX = "monotio_agi.project-recovery.";
 export const PROJECT_SAVE_JOURNAL_EVENT = "project-save-journal";
-function belongsToProject(key: string | null, project: ProjectId, prefix = PREFIX): key is string {
-  if (key === null || !key.startsWith(prefix)) return false;
+function keyProject(key: string, prefix = PREFIX): ProjectId | undefined {
+  if (!key.startsWith(prefix)) return undefined;
   // Worker owner tokens contain no dots; project IDs may contain them.
-  return key.slice(prefix.length, key.lastIndexOf(".")) === project;
+  const dot = key.lastIndexOf(".");
+  if (dot <= prefix.length) return undefined;
+  return key.slice(prefix.length, dot) as ProjectId;
+}
+function keyOwner(key: string, prefix = PREFIX): string | undefined {
+  if (!key.startsWith(prefix)) return undefined;
+  const dot = key.lastIndexOf(".");
+  if (dot <= prefix.length || dot === key.length - 1) return undefined;
+  return key.slice(dot + 1);
+}
+function belongsToProject(key: string | null, project: ProjectId, prefix = PREFIX): key is string {
+  if (key === null) return false;
+  return keyProject(key, prefix) === project;
 }
 function changed(): void {
   if (typeof dispatchEvent !== "undefined") dispatchEvent(new Event(PROJECT_SAVE_JOURNAL_EVENT));
@@ -76,7 +93,9 @@ export function discardProjectSaveRecoveries(
   observed: readonly { key: string; raw: string }[],
 ): void {
   for (const { key, raw } of observed) {
-    if (!belongsToProject(key, project) || storage.getItem(key) !== raw) continue;
+    if (!journalTargetsProject(storage, key, project)) continue;
+    const recovered = readRecoveryMarker(storage, key);
+    if (recovered === undefined || recovered.raw !== raw) continue;
     storage.removeItem(key);
     storage.removeItem(`${RECOVERY_PREFIX}${key.slice(PREFIX.length)}`);
     delete terminal[key];
@@ -88,6 +107,43 @@ interface RecoveryMarker {
   reason: string;
 }
 const terminal: Record<string, RecoveryMarker> = {};
+function readRecoveryMarker(
+  storage: Storage,
+  key: string,
+): { marker: RecoveryMarker; raw: string } | undefined {
+  try {
+    const stored = storage.getItem(`${RECOVERY_PREFIX}${key.slice(PREFIX.length)}`);
+    const marker = stored === null ? terminal[key] : (JSON.parse(stored) as RecoveryMarker);
+    if (marker === undefined || marker.version !== 1 || typeof marker.hash !== "string")
+      return undefined;
+    const raw = storage.getItem(key);
+    if (raw === null || marker.hash !== sha256Hex(new TextEncoder().encode(raw))) return undefined;
+    return { marker, raw };
+  } catch {
+    // An unreadable marker grants no authority to suppress recovery.
+    return undefined;
+  }
+}
+function journalTargetsProject(storage: Storage, key: string, project: ProjectId): boolean {
+  if (!key.startsWith(PREFIX)) return false;
+  if (belongsToProject(key, project)) return true;
+  const raw = storage.getItem(key);
+  if (raw === null || !raw.includes(project)) return false;
+  try {
+    return decodeProjectSaveJournal(raw).some((entry) => entryProjectId(entry) === project);
+  } catch {
+    return false;
+  }
+}
+function journalTargetProjects(storage: Storage, key: string): ProjectId[] {
+  const raw = storage.getItem(key);
+  if (raw === null) return [];
+  try {
+    return [...new Set(decodeProjectSaveJournal(raw).map(entryProjectId))];
+  } catch {
+    return [];
+  }
+}
 
 /** Retained journals that could not be recovered automatically. */
 export function readProjectSaveRecoveries(
@@ -97,22 +153,10 @@ export function readProjectSaveRecoveries(
   const found: { key: string; raw: string; reason: string }[] = [];
   for (let index = 0; index < storage.length; index++) {
     const key = storage.key(index);
-    if (!belongsToProject(key, project)) continue;
-    try {
-      const stored = storage.getItem(`${RECOVERY_PREFIX}${key.slice(PREFIX.length)}`);
-      const marker = stored === null ? terminal[key] : (JSON.parse(stored) as RecoveryMarker);
-      if (marker === undefined) continue;
-      const source = key;
-      const raw = storage.getItem(source);
-      if (
-        marker.version === 1 &&
-        raw !== null &&
-        marker.hash === sha256Hex(new TextEncoder().encode(raw))
-      )
-        found.push({ key: source, raw, reason: marker.reason });
-    } catch {
-      // An unreadable marker grants no authority to suppress recovery.
-    }
+    if (key === null || !journalTargetsProject(storage, key, project)) continue;
+    const recovered = readRecoveryMarker(storage, key);
+    if (recovered !== undefined)
+      found.push({ key, raw: recovered.raw, reason: recovered.marker.reason });
   }
   return found;
 }
@@ -123,10 +167,16 @@ export function hasUnresolvedProjectSaveJournal(
   project: ProjectId,
   ownKey?: string,
 ): boolean {
-  const retired = new Set(readProjectSaveRecoveries(storage, project).map(({ key }) => key));
   for (let index = 0; index < storage.length; index++) {
     const key = storage.key(index);
-    if (key !== ownKey && belongsToProject(key, project) && !retired.has(key)) return true;
+    if (
+      key !== null &&
+      key !== ownKey &&
+      key.startsWith(PREFIX) &&
+      readRecoveryMarker(storage, key) === undefined &&
+      journalTargetsProject(storage, key, project)
+    )
+      return true;
   }
   return false;
 }
@@ -141,6 +191,7 @@ function lastingFailure(error: unknown): boolean {
 }
 
 const recovering = new Map<string, Promise<void>>();
+const recoveringKeys = new Map<string, Promise<void>>();
 const live = new Set<string>();
 const releasing = new Map<string, Promise<void>>();
 
@@ -151,6 +202,7 @@ export function claimProjectSaveJournal(key: string): { ready: Promise<boolean>;
   });
   let release!: () => void;
   let released = false;
+  let acquired = false;
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
@@ -162,6 +214,7 @@ export function claimProjectSaveJournal(key: string): { ready: Promise<boolean>;
         settle(false);
         return;
       }
+      acquired = true;
       live.add(key);
       settle(true);
       return held;
@@ -172,15 +225,19 @@ export function claimProjectSaveJournal(key: string): { ready: Promise<boolean>;
   return {
     ready,
     release() {
+      if (released) return;
       released = true;
-      live.delete(key);
       settle(false);
       release();
-      if (ownership) {
-        releasing.set(key, ownership);
-        void ownership.finally(() => {
-          if (releasing.get(key) === ownership) releasing.delete(key);
-        });
+      if (acquired) {
+        acquired = false;
+        live.delete(key);
+        if (ownership) {
+          releasing.set(key, ownership);
+          void ownership.finally(() => {
+            if (releasing.get(key) === ownership) releasing.delete(key);
+          });
+        }
       }
     },
   };
@@ -218,9 +275,14 @@ export function writeProjectSaveJournal(
 }
 
 /** Surface accepted captures that could not be stored against their base. */
-export function markProjectSaveRecovery(storage: Storage, key: string, reason: string): void {
+export function markProjectSaveRecovery(
+  storage: Storage,
+  key: string,
+  reason: string,
+  expectedRaw?: string,
+): void {
   const raw = storage.getItem(key);
-  if (raw === null) return;
+  if (raw === null || (expectedRaw !== undefined && raw !== expectedRaw)) return;
   const marker: RecoveryMarker = {
     version: 1,
     hash: sha256Hex(new TextEncoder().encode(raw)),
@@ -240,6 +302,7 @@ export function rebaseProjectJournalSuccessor(
   entry: JournalEntry,
   successor: JournalEntry | undefined,
   previous: ProjectCommitReceipt | undefined,
+  baseData?: CachedGameData,
 ): void {
   if (successor && !successor.attempted && previous !== undefined) {
     if (successor.capture !== undefined && entry.capture !== undefined) {
@@ -249,7 +312,9 @@ export function rebaseProjectJournalSuccessor(
         base: previous.saved,
         baseImage: entry.capture.image,
         identity: { ...capture.identity, expected: previous.saved },
+        metadata: rebaseMetadataPatch(entry.capture.metadata, capture.metadata, baseData),
         operations:
+          capture.base.projectId === entry.capture.base.projectId &&
           capture.base.generation === entry.capture.base.generation &&
           capture.base.lifetime === entry.capture.base.lifetime
             ? capture.operations.slice(entry.capture.operations.length)
@@ -260,6 +325,36 @@ export function rebaseProjectJournalSuccessor(
         hash: sha256Hex(new TextEncoder().encode(JSON.stringify(encodeJournalValue(next)))),
       };
     } else successor.request = { ...successor.request!, expected: previous.saved };
+  }
+}
+
+async function retireSupersededSourceJournals(
+  storage: Storage,
+  targetProject: ProjectId,
+  ownerToken: string,
+  destKey: string,
+): Promise<void> {
+  const candidates: string[] = [];
+  for (let index = 0; index < storage.length; index++) {
+    const key = storage.key(index);
+    if (
+      key !== null &&
+      key !== destKey &&
+      key.startsWith(PREFIX) &&
+      !belongsToProject(key, targetProject) &&
+      keyOwner(key) === ownerToken &&
+      !live.has(key) &&
+      readRecoveryMarker(storage, key) === undefined
+    )
+      candidates.push(key);
+  }
+  for (const sourceKey of candidates) {
+    await withUnownedJournal(sourceKey, () => {
+      const entries = readEntries(storage, sourceKey);
+      const remaining = entries.filter((entry) => entryProjectId(entry) !== targetProject);
+      if (remaining.length !== entries.length)
+        writeProjectSaveJournal(storage, sourceKey, remaining);
+    });
   }
 }
 
@@ -275,26 +370,73 @@ export function resumeProjectSaveJournals(
   rebuild?: (
     capture: ProjectJournalCapture,
     automatic?: AutomaticProjectWrite,
-  ) => Promise<{ receipt: ProjectCommitReceipt } | undefined>,
+  ) => Promise<{ receipt: ProjectCommitReceipt; baseData?: CachedGameData } | undefined>,
 ): Promise<void> | undefined {
   const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
   if (!locks) return undefined;
   const active = recovering.get(project);
   if (active) return active;
-  const retired = new Set(readProjectSaveRecoveries(storage, project).map(({ key }) => key));
-  const keys: string[] = [];
-  for (let index = 0; index < storage.length; index++) {
-    const key = storage.key(index);
-    if (belongsToProject(key, project) && !live.has(key) && !retired.has(key)) keys.push(key);
+  const directKeys = new Set<string>();
+  const crossProjectKeys = new Set<string>();
+  const crossTargets = new Set<ProjectId>();
+  try {
+    for (let index = 0; index < storage.length; index++) {
+      const key = storage.key(index);
+      if (
+        key === null ||
+        !key.startsWith(PREFIX) ||
+        live.has(key) ||
+        readRecoveryMarker(storage, key) !== undefined ||
+        !journalTargetsProject(storage, key, project)
+      )
+        continue;
+      const own = keyProject(key);
+      const targets = journalTargetProjects(storage, key);
+      const foreignTargets = targets.filter((target) => target !== own);
+      if (foreignTargets.length > 0) {
+        crossProjectKeys.add(key);
+        for (const target of foreignTargets) crossTargets.add(target);
+      } else {
+        directKeys.add(key);
+      }
+    }
+    if (crossTargets.size > 0) {
+      for (let index = 0; index < storage.length; index++) {
+        const key = storage.key(index);
+        if (
+          key === null ||
+          !key.startsWith(PREFIX) ||
+          live.has(key) ||
+          crossProjectKeys.has(key) ||
+          readRecoveryMarker(storage, key) !== undefined
+        )
+          continue;
+        const own = keyProject(key);
+        if (own !== undefined && crossTargets.has(own)) directKeys.add(key);
+      }
+    }
+  } catch (error) {
+    return Promise.reject(error);
   }
-  if (keys.length === 0) return undefined;
+  const orderedKeys = [...[...directKeys].sort(), ...[...crossProjectKeys].sort()];
+  if (orderedKeys.length === 0) return undefined;
   const run = (async () => {
-    for (const key of keys.sort()) {
+    for (const key of orderedKeys) {
+      const pendingKey = recoveringKeys.get(key);
+      if (pendingKey !== undefined) {
+        await pendingKey;
+        continue;
+      }
+      const isDirect = directKeys.has(key);
+      const ownProject = keyProject(key);
+      const ownToken = keyOwner(key);
       const recover = async () => {
         let entries = readEntries(storage, key);
         const observed = new Set(entries.map(entryIdentity));
         let previous: ProjectCommitReceipt | undefined;
+        let committedTarget: ProjectId | undefined;
         while (entries.length > 0) {
+          let previousBase: CachedGameData | undefined;
           const entry = entries[0]!;
           const beforeAttempt = structuredClone(entry);
           if (!entry.attempted && previous !== undefined && entry.request !== undefined)
@@ -313,10 +455,13 @@ export function resumeProjectSaveJournals(
                 throw Object.assign(new Error("Project journal recovery is unavailable."), {
                   name: "ProjectJournalRefusalError",
                 });
-              previous = (
-                await rebuild(entry.capture, entry.automatic ? { ownJournalKey: key } : undefined)
-              )?.receipt;
-            } else
+              const rebuilt = await rebuild(
+                entry.capture,
+                entry.automatic ? { ownJournalKey: key } : undefined,
+              );
+              previous = rebuilt?.receipt;
+              previousBase = rebuilt?.baseData;
+            } else {
               previous = (
                 await write(
                   entry.request!,
@@ -324,6 +469,8 @@ export function resumeProjectSaveJournals(
                   entry.automatic ? { ownJournalKey: key } : undefined,
                 )
               )?.receipt;
+            }
+            if (previous !== undefined) committedTarget = previous.saved.projectId;
           } catch (error) {
             if (
               error instanceof Error &&
@@ -333,14 +480,32 @@ export function resumeProjectSaveJournals(
               // Another journal may have recovered first. An obsolete automatic
               // update is recomputed on open, never a creator recovery conflict.
               previous = undefined;
+              const deletedProject =
+                error.name === "ProjectDeletedError" ? entryProjectId(entry) : undefined;
               const current = readEntries(storage, key);
               const index = current.findIndex(
                 (candidate) => entryIdentity(candidate) === entryIdentity(entry),
               );
               if (index < 0) break;
-              current.splice(index, 1);
-              writeProjectSaveJournal(storage, key, current);
-              entries = current.filter((candidate) => observed.has(entryIdentity(candidate)));
+              if (deletedProject !== undefined) {
+                // A deleted destination lifetime invalidates its observed dependent
+                // chain while preserving any unobserved entries appended concurrently.
+                const remaining = current.filter(
+                  (candidate, candidateIndex) =>
+                    candidateIndex !== index &&
+                    !(
+                      candidateIndex > index &&
+                      observed.has(entryIdentity(candidate)) &&
+                      entryProjectId(candidate) === deletedProject
+                    ),
+                );
+                writeProjectSaveJournal(storage, key, remaining);
+                entries = remaining.filter((candidate) => observed.has(entryIdentity(candidate)));
+              } else {
+                current.splice(index, 1);
+                writeProjectSaveJournal(storage, key, current);
+                entries = current.filter((candidate) => observed.has(entryIdentity(candidate)));
+              }
               continue;
             }
             // Keep failed work exactly as it was before this attempt, including
@@ -373,12 +538,23 @@ export function resumeProjectSaveJournals(
           current.splice(index, 1);
           // Keep the successor's resolved base durable before dropping its predecessor.
           const successor = current[index];
-          rebaseProjectJournalSuccessor(entry, successor, previous);
+          rebaseProjectJournalSuccessor(entry, successor, previous, previousBase);
+          if (
+            current.length === 0 &&
+            isDirect &&
+            committedTarget !== undefined &&
+            committedTarget === ownProject &&
+            ownToken !== undefined
+          ) {
+            // Retire superseded same-owner source journals before removing the
+            // destination journal so a crash between the two replays safely.
+            await retireSupersededSourceJournals(storage, committedTarget, ownToken, key);
+          }
           writeProjectSaveJournal(storage, key, current);
           entries = current.filter((candidate) => observed.has(entryIdentity(candidate)));
         }
       };
-      await withUnownedJournal(key, async () => {
+      const keyRun = withUnownedJournal(key, async () => {
         try {
           await recover();
         } catch (error) {
@@ -395,7 +571,11 @@ export function resumeProjectSaveJournals(
             // Storage itself may be unreadable; leave its bytes untouched.
           }
         }
+      }).finally(() => {
+        if (recoveringKeys.get(key) === keyRun) recoveringKeys.delete(key);
       });
+      recoveringKeys.set(key, keyRun);
+      await keyRun;
     }
   })().finally(() => recovering.delete(project));
   recovering.set(project, run);

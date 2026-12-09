@@ -251,6 +251,8 @@ export function useWorkerLink(options: WorkerLinkOptions) {
       frames: (msg) => workerQueries.resolveQuery(msg.id, msg.frames),
       checkpoint: (msg) => workerQueries.resolveQuery(msg.id, msg.image),
       exportFiles: (msg) => workerQueries.resolveQuery(msg.id, msg.files),
+      savExported: (msg) => workerQueries.resolveQuery(msg.id, msg),
+      savImported: (msg) => workerQueries.resolveQuery(msg.id, msg),
       debugWritten: (msg) => workerQueries.resolveQuery(msg.id, msg),
       playedHere: (msg) => workerQueries.resolveQuery(msg.id, msg),
       debugEvents: (msg) => workerQueries.resolveQuery(msg.id, msg),
@@ -364,6 +366,7 @@ export function useWorkerLink(options: WorkerLinkOptions) {
         state.inputReady = msg.inputReady;
         state.holdToMove = msg.holdToMove;
         state.menuAvailable = msg.menuAvailable === true;
+        state.pcClickWalkReady = msg.pcClickWalkReady === true;
         publishText(msg.text, (msg.modal as ModalKind | null) ?? null, msg.textMode);
         latestFrame = {
           visual: msg.visual,
@@ -567,6 +570,7 @@ export function useWorkerLink(options: WorkerLinkOptions) {
           }
         }
         state.phase = "running";
+        state.genesisShowreel = null;
         state.error = "";
         // The worker reports the profile it detected from the shipped files.
         const profile = typeof msg.profile === "string" ? msg.profile : null;
@@ -583,6 +587,7 @@ export function useWorkerLink(options: WorkerLinkOptions) {
       error: (msg) => {
         if (deps.handleRecoveryError?.(msg.message)) return;
         state.phase = "error";
+        state.genesisShowreel = null;
         state.error = msg.message;
       },
     };
@@ -592,6 +597,7 @@ export function useWorkerLink(options: WorkerLinkOptions) {
       const message = event.message || "The game worker stopped.";
       if (deps.handleRecoveryError?.(message)) return;
       state.phase = "error";
+      state.genesisShowreel = null;
       state.error = message;
     };
     // The replacement boundary: the previous run's sound-pause holds die

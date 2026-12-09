@@ -115,25 +115,25 @@ describe("parseAdventureTemplate", () => {
       {
         id: "knights-trial",
         title: "Knight's Trial",
-        max: 230,
+        max: 160,
         protoLead: "Wenna",
       },
       {
         id: "badge-of-millhaven",
         title: "Badge of Millhaven",
-        max: 215,
+        max: 185,
         protoLead: "Dana",
       },
       {
         id: "mop-jockey",
         title: "Mop Jockey",
-        max: 250,
+        max: 175,
         protoLead: "Pip",
       },
       {
         id: "polyester-nights",
         title: "Polyester Nights",
-        max: 200,
+        max: 150,
         protoLead: "Dale",
       },
     ];

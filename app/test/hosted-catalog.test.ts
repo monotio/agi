@@ -76,6 +76,77 @@ test("hosted catalog rejects future versions, unsafe paths, and private files", 
   );
 });
 
+test("a hosted cover is a PNG in the game's directory that the catalog never fetches", async () => {
+  const entry = {
+    id: "garden",
+    version: "1.0.0",
+    title: "Garden",
+    license: "CC0-1.0",
+    path: "games/garden/",
+    files: ["LOGDIR", "VOL.0", "WORDS.TOK"],
+  };
+  for (const preview of [
+    "../cover.png",
+    "/games/garden/cover.png",
+    "https://other.example/cover.png",
+    "//other.example/cover.png",
+    "art/cover.png",
+    "%2e%2e/cover.png",
+    "cover.png?x=1",
+    "cover.png#x",
+    "cover.svg",
+    "cover",
+    ".png",
+    " cover.png",
+    "",
+    7,
+  ])
+    assert.throws(
+      () => readHostedCatalogManifest(manifest([{ ...entry, preview }]), base),
+      /preview/,
+      String(preview),
+    );
+  const requests: string[] = [];
+  const catalog = await loadHostedCatalog(base, async (input) => {
+    requests.push(String(input));
+    return new Response(
+      JSON.stringify(
+        manifest([
+          { ...entry, preview: "Cover.PNG" },
+          { ...entry, id: "plain" },
+        ]),
+      ),
+    );
+  });
+  assert.equal(catalog[0]?.preview, "https://games.example/sub/games/garden/Cover.PNG");
+  assert.equal(catalog[1]?.preview, undefined);
+  assert.ok(!("preview" in catalog[1]!));
+  assert.deepEqual(requests, [base.href]);
+});
+
+test("hosted cover rejects preview file names over 240 characters", () => {
+  const entry = {
+    id: "garden",
+    version: "1.0.0",
+    title: "Garden",
+    license: "CC0-1.0",
+    path: "games/garden/",
+    files: ["LOGDIR", "VOL.0", "WORDS.TOK"],
+  };
+  const maxLength = `${"a".repeat(236)}.png`;
+  const overLength = `${"a".repeat(237)}.png`;
+  assert.equal(maxLength.length, 240);
+  assert.equal(overLength.length, 241);
+  assert.equal(
+    readHostedCatalogManifest(manifest([{ ...entry, preview: maxLength }]), base)[0]?.preview,
+    maxLength,
+  );
+  assert.throws(
+    () => readHostedCatalogManifest(manifest([{ ...entry, preview: overLength }]), base),
+    /preview/,
+  );
+});
+
 test("loader is lazy, requests exact declared files, and applies manifest provenance", async () => {
   const container = createContainer();
   container.putResource("logic", 0, assembleLogic("return;", { dictionary: new Map() }).payload);

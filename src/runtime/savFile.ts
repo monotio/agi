@@ -228,7 +228,9 @@ export function importOriginalSav(engine: Engine, bytes: Uint8Array): void {
     )
   )
     throw new RangeError("Original save inventory differs from this game");
+  const amigaRegion = engine.amigaRegion;
   engine.restoreImage(encodeSave(state, engine.profile));
+  engine.amigaRegion = amigaRegion;
 }
 
 /** Export a running game at a boundary representable by an original interpreter. */
@@ -244,4 +246,25 @@ export function exportOriginalSav(engine: Engine, description?: string): Uint8Ar
   state.objects = decodeSave(engine.serialize(), engine.profile).objects;
   if (description !== undefined) state.description = description;
   return encodeOriginalSav(state, engine.profile);
+}
+
+/**
+ * Slot save filename scanned by the original interpreter's Restore Game dialog
+ * (docs/fidelity.md, "Game signature across restore" and "Amiga save and
+ * restore dialogs"): `"%ssg.%d"` on PC (DOS 8.3 uppercase, e.g. `GRSG.1`, or
+ * `SG.1` when empty) and Amiga (`SQ2sg.1`, or `sg.1` when empty). Undefined on
+ * Apple IIgs (GS/OS file dialog), booter 2.001, or when `signature` has no safe
+ * 0–6 character filename stem.
+ */
+export function originalSavFilename(
+  profile: AgiProfile,
+  signature: string,
+  slot = 1,
+): string | undefined {
+  if (profile.id === "2.001" || !Number.isInteger(slot) || slot < 1 || slot > 12) return undefined;
+  if (!/^[A-Za-z0-9_-]{0,6}$/.test(signature)) return undefined;
+  const kind = block1Layout(profile).kind;
+  if (kind === "pc") return `${signature.toUpperCase()}SG.${slot}`;
+  if (kind === "amiga") return `${signature}sg.${slot}`;
+  return undefined;
 }

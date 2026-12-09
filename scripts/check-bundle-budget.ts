@@ -187,7 +187,12 @@ const BUDGETS: Record<Group, { readonly gzip: number; readonly brotli: number }>
   // tables and cel provenance. Measured 217.2 kB gzip, 180.0 kB brotli; the
   // authored script buffer floor brings it to 220.4 kB gzip, 182.6 kB
   // brotli. The warning recurred on every lane of that release.
-  workers: { gzip: 223_000, brotli: 185_000 },
+  // 1.2.6 and 1.3 add synchronous Engine runtime behavior: authentic
+  // restart.game and restore.game state transitions, Engine .SAV capture and
+  // restore hooks (savFiles.ts itself loads on demand), and PC click-to-walk
+  // cycle stepping (pcWalkTarget, pcClickWalkReady). Measured 226.7 kB gzip,
+  // 187.7 kB brotli; the warning recurred across 1.3 lanes.
+  workers: { gzip: 230_000, brotli: 190_000 },
 };
 
 const GROUP_LABELS: Record<Group, string> = {
@@ -200,6 +205,26 @@ const GROUP_LABELS: Record<Group, string> = {
 };
 
 const STUDIO_WORKERS = [/(^|\/)(route|tests)\.worker-[^/]*\.js$/];
+
+/** Collect the strict static import closure for `roots`, rejecting missing chunk records. */
+export function collectStaticClosure(
+  roots: readonly string[],
+  byFile: ReadonlyMap<string, GraphChunk>,
+  into: GraphChunk[] = [],
+): GraphChunk[] {
+  const seen = new Set(into.map((chunk) => chunk.file));
+  const pending = [...roots];
+  while (pending.length > 0) {
+    const file = pending.pop()!;
+    if (seen.has(file)) continue;
+    const chunk = byFile.get(file);
+    if (!chunk) throw new Error(`Bundle graph is missing referenced chunk ${file}.`);
+    seen.add(file);
+    into.push(chunk);
+    pending.push(...chunk.imports);
+  }
+  return into;
+}
 
 function main(): void {
   const dist = join(import.meta.dirname, "..", "app", "dist");
@@ -225,16 +250,9 @@ function main(): void {
     throw new Error(`Home entry chunk is missing ${HOME_ENTRY}; update the shared Home entry.`);
   }
 
-  // Home and Play are measured separately; every root contributes its static closure.
+  // Home and Play are measured separately; every root contributes its strict static closure.
   const staticClosure = (roots: readonly string[], into: GraphChunk[]): void => {
-    const pending = [...roots];
-    while (pending.length > 0) {
-      const file = pending.pop()!;
-      const chunk = byFile.get(file);
-      if (!chunk || into.includes(chunk)) continue;
-      into.push(chunk);
-      pending.push(...chunk.imports);
-    }
+    collectStaticClosure(roots, byFile, into);
   };
   const home: GraphChunk[] = [];
   staticClosure([entry.file], home);

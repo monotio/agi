@@ -13,11 +13,16 @@ import {
   anthropicToolContent,
   anthropicToolDefinitions,
   anthropicToolResult,
+  geminiToolDefinitions,
+  geminiToolResponse,
+  geminiUserParts,
   projectToolResult,
   PROVIDER_IMAGE_BYTES,
   PROVIDER_IMAGE_EDGE,
   serializeAgentLog,
 } from "../src/agent/toolTransport.ts";
+import { validateTranscript } from "../src/agent/transcript.ts";
+import { migrateAgentChats } from "../src/agent/chats.ts";
 import { assembleLogic } from "../src/logic/assembler.ts";
 import { buildWordsTok } from "../src/logic/words.ts";
 import { compilePictureSource } from "../src/picture/source.ts";
@@ -516,6 +521,46 @@ test("every catalog tool produces bounded binary-free transport on real success 
     good: { id: "art-0123456789", size: "small", region: null, grid: true },
     bad: { id: "art-0000000000", size: "small", region: null, grid: null },
   };
+  cases["generate_picture_art"] = {
+    good: {
+      room: 9,
+      prompt: "A sunny meadow with a cottage",
+      includePriority: false,
+      quality: "low",
+      priorityBase: null,
+    },
+    bad: {
+      room: -1,
+      prompt: "A sunny meadow",
+      includePriority: false,
+      quality: "low",
+      priorityBase: null,
+    },
+  };
+  cases["generate_view_art"] = {
+    good: {
+      num: 9,
+      prompt: "A small glowing lantern",
+      cels: 1,
+      height: 16,
+      loop: 0,
+      replace: true,
+      mirrorOppositeLoop: false,
+      transparent: true,
+      quality: "low",
+    },
+    bad: {
+      num: -1,
+      prompt: "A small glowing lantern",
+      cels: 1,
+      height: 16,
+      loop: 0,
+      replace: true,
+      mirrorOppositeLoop: false,
+      transparent: true,
+      quality: "low",
+    },
+  };
   cases["edit_selection"] = {
     good: proposal(draftRevision({ kind: "picture", source: BRIDGE_SOURCE })),
     bad: proposal("picture-1-00000000"),
@@ -561,6 +606,26 @@ test("every catalog tool produces bounded binary-free transport on real success 
         },
       ],
     },
+    imageGenerator: {
+      provider: "gemini" as const,
+      model: "gemini-nano-banana-3",
+      supportsTransparency: true,
+      generate: async () => {
+        const rgba = new Uint8Array(16 * 16 * 4);
+        for (let y = 4; y < 12; y++)
+          for (let x = 4; x < 12; x++) rgba.set([0, 170, 0, 255], (y * 16 + x) * 4);
+        return {
+          ok: true as const,
+          image: {
+            width: 16,
+            height: 16,
+            rgba,
+            encodedBytes: new Uint8Array(8),
+            mime: "image/png",
+          },
+        };
+      },
+    },
     frames: {
       read: async () => [
         {
@@ -592,6 +657,8 @@ test("every catalog tool produces bounded binary-free transport on real success 
     "configure_launch",
     "edit_source",
     "finish",
+    "generate_picture_art",
+    "generate_view_art",
     "read_plan",
     "edit_cels",
     "playtest_room",
@@ -924,4 +991,99 @@ test("diagnostic reads return a complete ordinary diagnostic", () => {
   assert.equal(read.success, true, read.error ?? "");
   assert.equal(read.details?.["nextOffset"], null);
   assert.ok(read.message?.includes(detail));
+});
+
+test("Gemini tool transport encodes multimodal functionResponse parts with $ref and validates transcripts", () => {
+  const declarations = geminiToolDefinitions(AGENT_TOOLS);
+  assert.equal(declarations.length, AGENT_TOOLS.length);
+  assert.ok(declarations.every((d) => typeof d.name === "string" && d.parametersJsonSchema));
+
+  const png = new Uint8Array([137, 80, 78, 71]);
+  const response = geminiToolResponse(
+    "read_room",
+    {
+      success: true,
+      message: "Rendered",
+      images: [{ png, caption: "Room 1" }],
+    },
+    "call-1",
+  );
+  assert.deepEqual(response, {
+    functionResponse: {
+      id: "call-1",
+      name: "read_room",
+      response: {
+        success: true,
+        message: "Rendered",
+        renderedImages: [{ caption: "Room 1", image: { $ref: "read_room-image-1.png" } }],
+      },
+      parts: [
+        {
+          inlineData: {
+            mimeType: "image/png",
+            displayName: "read_room-image-1.png",
+            data: "iVBORw==",
+          },
+        },
+      ],
+    },
+  });
+
+  const userParts = geminiUserParts({ text: "Look here", images: [{ png, caption: "Sketch" }] });
+  assert.deepEqual(userParts, [
+    { text: "Look here" },
+    { text: "Sketch" },
+    { inlineData: { mimeType: "image/png", data: "iVBORw==" } },
+  ]);
+
+  const valid = [
+    { role: "user", parts: userParts },
+    {
+      role: "model",
+      parts: [
+        { text: "Internal reasoning", thought: true },
+        {
+          functionCall: { id: "call-1", name: "read_room", args: { room: 1 } },
+          thoughtSignature: "sig-abc",
+        },
+      ],
+    },
+    { role: "user", parts: [response] },
+    { role: "model", parts: [{ text: "All set." }] },
+  ];
+  assert.equal(validateTranscript(valid, "gemini").length, 4);
+  const migrated = migrateAgentChats({
+    provider: "gemini",
+    model: "gemini-4-neon",
+    transcript: valid,
+  });
+  assert.deepEqual(
+    migrated.chats[0]?.messages.map(({ role, text }) => ({ role, text })),
+    [
+      { role: "user", text: "Look here\nSketch" },
+      { role: "assistant", text: "All set." },
+    ],
+  );
+
+  // Rejects unpaired functionResponse, forbidden systemInstruction, and invalid roles.
+  assert.throws(
+    () =>
+      validateTranscript(
+        [{ role: "user", parts: [{ functionResponse: { name: "read_room", response: {} } }] }],
+        "gemini",
+      ),
+    /no matching call/i,
+  );
+  assert.throws(
+    () =>
+      validateTranscript(
+        [{ role: "user", parts: [{ text: "hi" }], systemInstruction: {} }],
+        "gemini",
+      ),
+    /Invalid conversation field/i,
+  );
+  assert.throws(
+    () => validateTranscript([{ role: "assistant", parts: [{ text: "wrong role" }] }], "gemini"),
+    /user and model/i,
+  );
 });

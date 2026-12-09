@@ -33,6 +33,8 @@ export default defineConfig([
     "app/playwright-report/",
     ".captures/",
     ".local/",
+    // Verified byte-for-byte mirror of .claude/skills/ (`npm run skills:check`).
+    ".agents/skills/",
     // Stryker mutation sandboxes and reports are generated output, not source.
     ".stryker-tmp/",
     "reports/",
@@ -129,6 +131,7 @@ export default defineConfig([
       "test/**/*.ts",
       "scripts/**/*.ts",
       "scripts/**/*.mjs",
+      ".claude/skills/**/*.mjs",
       "app/e2e/**/*.ts",
       "app/test/**/*.ts",
       "app/vite.config.ts",

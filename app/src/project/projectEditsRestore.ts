@@ -48,6 +48,12 @@ export async function restoreProjectEdits(
           throw new Error(INVALID);
         const identity = entry.capture?.identity ?? entry.request!;
         const base = entry.capture?.base ?? identity.expected;
+        const catalogFork =
+          entry.capture !== undefined &&
+          identity.expected === null &&
+          base !== null &&
+          projectId(base.projectId) !== null &&
+          base.projectId !== identity.projectId;
         if (
           !identity ||
           !base ||
@@ -55,7 +61,7 @@ export async function restoreProjectEdits(
           projectId(identity.commitId) === null ||
           projectId(identity.workspaceId) === null ||
           resourceRevision(identity.buildId) === null ||
-          base.projectId !== identity.projectId ||
+          (!catalogFork && base.projectId !== identity.projectId) ||
           typeof base.lifetime !== "string" ||
           !base.lifetime ||
           !Number.isSafeInteger(base.generation) ||
@@ -63,9 +69,10 @@ export async function restoreProjectEdits(
           resourceRevision(base.revision) === null ||
           typeof base.authoring !== "string" ||
           resourceRevision(base.buildId) === null ||
-          !identity.expected ||
-          JSON.stringify(encodeJournalValue(base)) !==
-            JSON.stringify(encodeJournalValue(identity.expected))
+          (!catalogFork &&
+            (!identity.expected ||
+              JSON.stringify(encodeJournalValue(base)) !==
+                JSON.stringify(encodeJournalValue(identity.expected))))
         )
           throw new Error(INVALID);
         if (entry.capture !== undefined) {
@@ -133,10 +140,22 @@ export async function restoreProjectEdits(
   try {
     await restoreProjectJournals(id, groups);
     try {
-      const observed = readProjectSaveRecoveries(localStorage, id).filter(({ raw }) =>
-        rawJournals.has(raw),
-      );
-      discardProjectSaveRecoveries(localStorage, id, observed);
+      const recoveryProjects = new Set<ProjectId>([
+        id,
+        ...groups.flatMap((entries) =>
+          entries.flatMap((entry) =>
+            entry.capture !== undefined && entry.capture.base.projectId !== id
+              ? [entry.capture.base.projectId]
+              : [],
+          ),
+        ),
+      ]);
+      for (const project of recoveryProjects) {
+        const observed = readProjectSaveRecoveries(localStorage, project).filter(({ raw }) =>
+          rawJournals.has(raw),
+        );
+        discardProjectSaveRecoveries(localStorage, project, observed);
+      }
       if (typeof dispatchEvent !== "undefined")
         dispatchEvent(new Event(PROJECT_SAVE_JOURNAL_EVENT));
     } catch {

@@ -4,6 +4,7 @@
  * and game resume / start-over lifecycle.
  */
 import { progressWriterMatches } from "./progressWriter.ts";
+import { adoptEarlierProjectProgress } from "../project/earlierProgressAdoption.ts";
 import type { HostRngState } from "../../../src/runtime/rng.ts";
 import type { AgentLogEntry } from "../agent/agentLog.ts";
 import type { LlmConfig } from "../agent/llmClient.ts";
@@ -1102,9 +1103,7 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
       pending.record.game.identity.revision !== revision ||
       (pending.target !== undefined && pending.target.identity.revision !== revision)
     )
-      return fail(
-        "This play position belongs to an earlier version of the game. Your project is safe. Start the latest version? The old position is replaced when the new run saves.",
-      );
+      return fail("This play position belongs to an earlier version of the game.");
     const profile = detectProfile(new Map(Object.entries(boot.files)), boot.profile).id;
     if (pending.profile !== undefined && pending.profile !== profile)
       return fail("The destination's interpreter changed during opening.");
@@ -1238,8 +1237,6 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
       const bound = await bindSavedProgressTarget(legacyProject).catch(() => null);
       if (operation !== resumeGeneration || bound === null) return false;
       try {
-        const { adoptEarlierProjectProgress } =
-          await import("../project/earlierProgressAdoption.ts");
         await adoptEarlierProjectProgress(localStorage, bound);
       } catch {
         /* Unreadable progress or refused storage stays available for inspection. */

@@ -3,6 +3,125 @@
 Changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Released notes are also available on [GitHub Releases](https://github.com/monotio/agi/releases).
 
+## [Unreleased]
+
+## [1.3.0] - 2026-12-09
+
+Special thanks to [@zephyern](https://github.com/zephyern), AGI IS HERE's first outside contributor, for ten pull requests spanning captioned phone touch keys, play controls, full screen, exact-pixel rendering, mobile audio unlock, project compiler fidelity, hosted catalog covers and test reliability.
+
+### Added
+
+- Google Gemini 4 models (`Gemini 4 Neon`, `Gemini 4 Carbon`, `Gemini 4 Hydrogen`)
+  for the in-app agent, plus Gemini image generation (`Gemini Nano Banana 3`
+  with native alpha transparency and hard-mask editing, `Gemini 3.1 Flash Image (Nano Banana 2)`,
+  `Gemini 3 Pro Image (Nano Banana Pro)`) configured in separate **Agent** and
+  **Images** sections of **AI settings** and connected straight from the browser.
+- Autonomous in-app agent art tools (`generate_picture_art` and `generate_view_art`)
+  when an **Images** key is configured: generates raster scenes and sprite sheets,
+  vectorizes pictures into authentic AGI drawing commands with 2.5D depth-to-priority
+  bands, and slices character cels into VIEW resources.
+- Live **Genesis Showreel** while **Create with AI** builds a new world: replays
+  authored room art stroke by stroke in EGA, displays planned rooms and animated
+  VIEW characters, streams LOGIC previews and offers an opt-in 4-channel SOUND
+  preview.
+- Reusable in-app **What's new** visual release guide accessible from the Home
+  screen (`#whats-new`) with real screenshots and contributor thanks.
+- Real bytecode unbuilt-exit detection in the **Download** dialog, with a
+  conditional alert naming missing `new.room(N)` targets (and flagging
+  variable-dispatch or unreadable LOGIC files honestly) plus a one-click
+  **Ask Agent to seal unfinished exits** action.
+- Original `.SAV` import and export under **Settings → This game → Save files…**
+  for every supported DOS, Amiga and Apple IIgs build (all profiles except PC
+  booter `2.001`), accepting original Sierra filenames such as `KQ1SG.1`,
+  `SG.1`, and `SQ2sg.1`.
+- Captioned phone touch keys (`F1`–`F10`, `Tab`, `Esc`) reading each key's
+  action straight from the game's own menus, leaving unbound keys blank and
+  dropping bracketed shortcut suffixes such as `Save <F5>` in both touch keys
+  and the keyboard shortcut list
+  ([#126](https://github.com/monotio/agi/pull/126),
+  [@zephyern](https://github.com/zephyern)).
+- Diagonal walking when two arrow keys are pressed together, with
+  **Settings → Advanced… → Arrow diagonals** to turn it off
+  ([#124](https://github.com/monotio/agi/pull/124),
+  [@zephyern](https://github.com/zephyern)).
+- Optional click-or-tap-to-walk for PC games under **Settings → Advanced… →
+  Click to walk**, steering through a host walk target that keeps PC object
+  records and exported `.SAV` files authentic
+  ([#121](https://github.com/monotio/agi/pull/121),
+  [@zephyern](https://github.com/zephyern)).
+- A **Full screen** button under the game in browsers that support it, owned by
+  the shell root so the Agent drawer and dialogs stay reachable
+  ([#120](https://github.com/monotio/agi/pull/120),
+  [@zephyern](https://github.com/zephyern)).
+- Optional `preview` cover images for self-hosted game catalog entries
+  ([Hosting](docs/hosting.md))
+  ([#117](https://github.com/monotio/agi/pull/117),
+  [@zephyern](https://github.com/zephyern)).
+- A concise [feature list](docs/features.md) covering play, interpreter
+  compatibility, editors and the AI co-author, plus contributor and release
+  playbooks, `npm run e2e:webkit:linux`, and agent-lane read-only reviews,
+  session replies, stop controls and child-process status
+  ([CONTRIBUTING.md](CONTRIBUTING.md), [Hosting](docs/hosting.md),
+  [Parallel agent lanes](docs/agent-lanes.md)).
+
+### Changed
+
+- Refreshed the OpenAI, Anthropic and OpenAI image generation model pickers to
+  current frontier releases (`GPT-6.2 Sol`, `GPT-6.2 Astra`, `GPT-6.1 Terra`,
+  `GPT-6 Luna`, `Claude Opus 5.5`, `Claude Sonnet 5.5`, `Claude Fable 5.2`,
+  `Claude Haiku 5.5`, `GPT Image 2.6 Sunburst`, `GPT Image 2.6 Flare`,
+  `GPT Image 2`), and updated dependencies across the root workspace, `app/`
+  and `evals/`.
+- **CRT: Off** presents the game's exact 320 × 200 pixels with no inner keyboard
+  glow or unfocused dimming, using a flat outline outside the frame when the
+  game holds keyboard focus ([#122](https://github.com/monotio/agi/pull/122),
+  [@zephyern](https://github.com/zephyern)).
+- Grouped **Settings → Advanced…** into **Machine**, **Controls** and
+  **Diagnostics** sub-groups, eliminated Vite dynamic-import build warnings, and
+  started updated projects directly with a calm notice instead of a blocking
+  earlier-position confirmation modal.
+- Aligned the Agent panel on shared UI primitives with a bounded, scrollable
+  activity stream that keeps **Stop** visible on long runs, and overhauled the
+  **Download** dialog with direct ZIP actions and vendor-neutral Playable game
+  copy.
+- Extracted explicit state machines and lifecycle coordinators across Play
+  movement chords and screen pointers, Web Audio context and gesture unlock,
+  catalog-fork journal handoff and draft writers, creative generation and Agent
+  runs, and engine session modes.
+- Centralized shared test hang deadlines and a ready-gated child-process
+  watchdog so slow or loaded machines do not fail on import overhead
+  ([#116](https://github.com/monotio/agi/pull/116),
+  [@zephyern](https://github.com/zephyern)).
+- Preloaded an outbound network and DNS lookup guard across offline unit and
+  eval test suites ([#118](https://github.com/monotio/agi/pull/118),
+  [@zephyern](https://github.com/zephyern)).
+
+### Fixed
+
+- iPhone and phone audio unlocks synchronously on the first tap or key press,
+  recovers after app-switch interruptions, plays past the iOS silent switch
+  through the Audio Session API, and shows a **Tap for sound** cue while locked
+  ([#119](https://github.com/monotio/agi/pull/119),
+  [@zephyern](https://github.com/zephyern)).
+- The project compiler preserves each named binding's flag or variable kind
+  across build capture, editable projects, debugger and preview admission while
+  keeping untouched released LOGIC resources byte-identical
+  ([#123](https://github.com/monotio/agi/pull/123),
+  [@zephyern](https://github.com/zephyern)).
+- Importing an original `.SAV` file in an Amiga PAL game preserves PAL timing
+  instead of resetting to NTSC.
+- Batched Google Gemini tool calls without explicit call IDs match their results
+  in FIFO order during Agent handoff, and Gemini requests omit strict nested
+  schema validation mode on large tool catalogs where the API returns HTTP 400.
+- Opening `/#create-adventure` renders the Create panel on the first frame
+  without flickering through the library gallery, and omits redundant library
+  refreshes when cached metadata already matches IndexedDB.
+- Multi-tab conversation saves, retries, in-place resource edits, and installed
+  edition authoring writes preserve another tab's newer conversation instead of
+  overwriting it; rejected or interrupted image responses still settle reported
+  spend; mobile fullscreen exit handles duplicate and multi-step chrome resizes
+  cleanly; and Windows test script globs are quoted.
+
 ## [1.2.6] - 2026-10-29
 
 ### Fixed
@@ -339,6 +458,7 @@ See the [1.1.0 release notes](https://github.com/monotio/agi/releases/tag/v1.1.0
 
 See the [1.0.0 release notes](https://github.com/monotio/agi/releases/tag/v1.0.0).
 
+[1.3.0]: https://github.com/monotio/agi/releases/tag/v1.3.0
 [1.2.3]: https://github.com/monotio/agi/releases/tag/v1.2.3
 [1.2.2]: https://github.com/monotio/agi/releases/tag/v1.2.2
 [1.2.1]: https://github.com/monotio/agi/releases/tag/v1.2.1

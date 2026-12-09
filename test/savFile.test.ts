@@ -54,7 +54,11 @@ import { Engine } from "../src/runtime/engine.ts";
 import { createContainer } from "../src/container/container.ts";
 import { assembleLogic } from "../src/logic/assembler.ts";
 import { decodeSave, newSaveState, newObjectRecord } from "../src/runtime/persistence.ts";
-import { importOriginalSav, exportOriginalSav } from "../src/runtime/savFile.ts";
+import {
+  importOriginalSav,
+  exportOriginalSav,
+  originalSavFilename,
+} from "../src/runtime/savFile.ts";
 import type { AgiProfile } from "../src/runtime/profile.ts";
 
 function game(profile: AgiProfile, suffix = "", effects?: string[]): Engine {
@@ -332,4 +336,29 @@ test("a broken resource replay is rejected before live state or host output chan
     assert.deepEqual(engine.readState(), report);
     assert.deepEqual(effects, beforeEffects);
   }
+});
+
+test("Amiga PAL import preserves the engine's PAL timing region", () => {
+  const engine = game(PROFILES["amiga-2.202"]);
+  engine.amigaRegion = "pal";
+  engine.tick();
+  const bytes = exportOriginalSav(engine, "PAL room");
+  engine.vars[100] = 99;
+  importOriginalSav(engine, bytes);
+  assert.equal(engine.vars[100], 37);
+  assert.equal(engine.amigaRegion, "pal");
+});
+
+test("originalSavFilename formats slot-1 names for DOS and Amiga and rejects unsafe or non-slot profiles", () => {
+  assert.equal(originalSavFilename(PROFILES["3.002.149"], "GR"), "GRSG.1");
+  assert.equal(originalSavFilename(PROFILES["2.936"], "kq1", 12), "KQ1SG.12");
+  assert.equal(originalSavFilename(PROFILES["amiga-2.202"], "SQ2"), "SQ2sg.1");
+  assert.equal(originalSavFilename(PROFILES["iigs-1.014"], "KQ1"), undefined);
+  assert.equal(originalSavFilename(PROFILES["2.001"], "KQ1"), undefined);
+  assert.equal(originalSavFilename(PROFILES["2.936"], ""), "SG.1");
+  assert.equal(originalSavFilename(PROFILES["amiga-2.202"], ""), "sg.1");
+  assert.equal(originalSavFilename(PROFILES["2.936"], "TOO_LONG"), undefined);
+  assert.equal(originalSavFilename(PROFILES["2.936"], "../GR"), undefined);
+  assert.equal(originalSavFilename(PROFILES["2.936"], "GR", 0), undefined);
+  assert.equal(originalSavFilename(PROFILES["2.936"], "GR", 13), undefined);
 });

@@ -23,7 +23,7 @@ async function openGame(page: Page, mode: "Play" | "Create") {
   await page.goto("/");
   await configureAi(page, {
     provider: "openai",
-    model: "gpt-6-sol",
+    model: "gpt-6.2-sol",
     key: "test-placeholder",
     budget: 5,
   });
@@ -249,7 +249,7 @@ test("room errors offer Retry and Stop with the drawer closed", async ({ page })
   await expect(page.getByTestId("room-generation-error")).toBeVisible();
   // A provider refusal reads in plain words; the raw provider text stays in Activity.
   await expect(page.getByTestId("room-generation-error")).toHaveText(
-    "OpenAI could not complete the request. Try again, and open Activity for details if it keeps failing.",
+    "OpenAI could not complete the request. Try again, and open Settings → Advanced → Developer activity for details if it keeps failing.",
   );
   await expect(page.getByTestId("room-generation-stop")).toBeVisible();
   await page.getByTestId("room-generation-retry").click();

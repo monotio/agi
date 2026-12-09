@@ -12,7 +12,7 @@ import {
 import UiIconButton from "../ui/UiIconButton.vue";
 import UiButton from "../ui/UiButton.vue";
 import AdventureOutline from "./AdventureOutline.vue";
-import { BUILTIN_TEMPLATES } from "../library/gameTemplates.ts";
+import { BUILTIN_TEMPLATES, completeAdventureOutline } from "../library/gameTemplates.ts";
 import { useAiSettings } from "../settings/useAiSettings.ts";
 import { useGameLibrary } from "../library/useGameLibrary.ts";
 import { useShellBridge } from "../shell/shellBridge.ts";
@@ -94,7 +94,9 @@ const form = useTemplateRef("form");
 watch(
   form,
   (value) => {
-    if (open.value) value?.focus();
+    if (!open.value || !value) return;
+    if (selectedTemplateId.value) value.select("ai");
+    value.focus();
   },
   { flush: "post" },
 );
@@ -103,6 +105,7 @@ const HASH = "#create-adventure";
 let returnFocus: HTMLElement | null = null;
 
 async function openCreateSection(updateHash = true): Promise<void> {
+  if (open.value && !updateHash) return;
   if (!open.value)
     returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   open.value = true;
@@ -178,7 +181,6 @@ async function onAiCreated(title: string): Promise<void> {
   loadFailure.value = undefined;
   try {
     adventureDraft.value.title = title;
-    const { completeAdventureOutline } = await import("../library/gameTemplates.ts");
     if (intent !== opening) return;
     adventureDraft.value.brief = completeAdventureOutline(adventureDraft.value.brief, title).trim();
     adventureDraft.value.frontmatter = "";
@@ -236,8 +238,7 @@ async function onAiCreated(title: string): Promise<void> {
               :data-testid="`template-${template.id}`"
               @click="selectedTemplateId = template.id"
             >
-              <strong>{{ template.title }}</strong
-              ><span>{{ template.description }}</span>
+              <strong>{{ template.title }}</strong><span>{{ template.description }}</span>
             </button>
             <button
               type="button"

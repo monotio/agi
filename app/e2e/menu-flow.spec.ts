@@ -18,9 +18,11 @@ test.beforeEach(async ({ page }) => {
 test("first visit has one route per action and aligned sections @phone", async ({ page }) => {
   const hero = page.locator(".intro");
   await expect(hero).toBeVisible();
-  await expect(hero.getByRole("button").nth(0)).toBeVisible();
-  await expect(hero.getByRole("button").nth(1)).toBeVisible();
-  await expect(hero.getByRole("button")).toHaveText(["Play the tutorial", "Make a new game"]);
+  const ctas = hero.locator(".intro-ctas");
+  await expect(ctas.getByRole("button").nth(0)).toBeVisible();
+  await expect(ctas.getByRole("button").nth(1)).toBeVisible();
+  await expect(ctas.getByRole("button")).toHaveText(["Play the tutorial", "Make a new game"]);
+  await expect(hero.getByTestId("whats-new-trigger")).toBeVisible();
   await expect(hero.locator(".intro-line")).toBeVisible();
   await expect(hero.locator(".intro-line")).toHaveText(
     "Play Sierra-style adventures and build your own.",
@@ -78,10 +80,36 @@ test("the featured opening image does not move the controls below it @phone", as
     await page.setViewportSize({ width, height: 844 });
     await page.reload({ waitUntil: "domcontentloaded" });
     const card = page.getByTestId("catalog-adventure-department");
-    await expect(card.getByRole("img")).toBeVisible();
+    const cardImg = card.getByRole("img");
+    const heroImg = page.getByTestId("home-continue").getByRole("img");
+    await expect(cardImg).toBeVisible();
+    // Wait for web fonts before the baseline so font-display: swap cannot mask
+    // or mimic a shift from the opening image itself. Load the faces explicitly
+    // rather than awaiting document.fonts.ready, which waits for the held image
+    // to finish in WebKit.
+    await page.evaluate(async () => {
+      await Promise.all([
+        document.fonts.load('400 16px "AGI Geist"'),
+        document.fonts.load('600 16px "AGI Geist"'),
+        document.fonts.load('400 16px "Geist Mono"'),
+      ]);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
     const before = await page.getByTestId("catalog-play-adventure-department").boundingBox();
     release();
-    await expect(card.getByRole("img")).toBeVisible();
+    await expect
+      .poll(async () => {
+        const [heroDone, cardDone] = await Promise.all([
+          heroImg.evaluate(
+            (el) => el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0,
+          ),
+          cardImg.evaluate(
+            (el) => el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0,
+          ),
+        ]);
+        return heroDone && cardDone;
+      })
+      .toBe(true);
     const after = await page.getByTestId("catalog-play-adventure-department").boundingBox();
     expect(after!.y - before!.y, `${width}px`).toBe(0);
     // Only this hold: the empty fixture list from beforeEach stays in place.

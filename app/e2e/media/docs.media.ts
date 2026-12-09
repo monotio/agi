@@ -2,11 +2,18 @@ import { expect, test } from "../test.ts";
 import type { Page } from "@playwright/test";
 import type { ProjectSession } from "../../src/project/projectSession.ts";
 import { createStarterProject } from "../../../src/authoring/starterProject.ts";
+import { createContainer } from "../../../src/container/container.ts";
+import { assembleLogic } from "../../../src/logic/assembler.ts";
+import { compilePictureSource } from "../../../src/picture/source.ts";
 import { encodePngRgba } from "../../../src/creative/composite.ts";
 import { EGA_RGB } from "../../../scripts/png.ts";
+import { buildZip } from "../../src/archive/zip.ts";
+import { providerReply } from "../../../test/provider-stream.ts";
 import {
   configureAi,
   isolateStorage,
+  openAiSettings,
+  openGameOptions,
   openWorkspaceAgent,
   settled,
   textHook,
@@ -413,4 +420,330 @@ test("room-generation-1.2", async ({ page }) => {
   await expect(page.getByTestId("room-generation-step")).toHaveText("Building the next room…");
   await shot(page, "room-generation-1.2");
   room.release();
+});
+
+const SHOWREEL_COURTYARD_PIC = [
+  // Deep indigo twilight sky
+  "vis 1",
+  "rect 0,0 159,86",
+  "fill 10,10",
+  // Distant horizon hill
+  "vis 2",
+  "line 0,86 35,72 72,82 115,68 159,84 159,86 0,86",
+  "fill 20,82",
+  "fill 120,80",
+  // Flagstone courtyard floor
+  "vis 7",
+  "rect 0,87 159,167",
+  "fill 80,130",
+  "vis 8",
+  "line 0,104 159,104",
+  "line 0,126 159,126",
+  "line 0,150 159,150",
+  "line 54,87 28,167",
+  "line 106,87 132,167",
+  // Castle keep and twin towers
+  "vis 7",
+  "rect 44,34 116,96",
+  "fill 80,60",
+  "rect 32,20 50,96",
+  "fill 40,40",
+  "rect 110,20 128,96",
+  "fill 118,40",
+  // Pennant roofs
+  "vis 4",
+  "polygon 30,20 41,6 52,20",
+  "fill 41,15",
+  "polygon 108,20 119,6 130,20",
+  "fill 119,15",
+  // Lit arched gate and windows
+  "vis 0",
+  "rect 70,64 90,96",
+  "fill 80,80",
+  "vis 14",
+  "rect 37,32 45,42",
+  "fill 41,36",
+  "rect 115,32 123,42",
+  "fill 119,36",
+  "rect 76,42 84,52",
+  "fill 80,46",
+  // Glowing cyan moat trim
+  "vis 11",
+  "line 0,96 70,96",
+  "line 90,96 159,96",
+  "vis off",
+  "pri 10",
+  "rect 44,34 116,96",
+  "fill 80,60",
+  "end",
+].join("\n");
+
+const SHOWREEL_KNIGHT_VIEW = [
+  "view",
+  'description "Courtyard explorer"',
+  "cel r0 8 12 0",
+  "...EE...",
+  "..EEEE..",
+  "..BBBB..",
+  ".BBBBBB.",
+  ".B9999B.",
+  "..9999..",
+  "..9999..",
+  "..9..9..",
+  ".99..99.",
+  ".9....9.",
+  "77....77",
+  "77....77",
+  "endcel",
+  "cel r1 copy r0",
+  "row 9 ..9..9..",
+  "row 10 ..7777..",
+  "row 11 ..7..7..",
+  "endcel",
+  "loop 0 r0 r1",
+  "loop 1 mirror 0",
+  "loop 2 r0 r1",
+  "loop 3 r0 r1",
+  "endview",
+].join("\n");
+
+const SHOWREEL_LOGIC = [
+  '#message 1 "Lantern light flickers across the castle courtyard."',
+  "if (isset(new_room)) {",
+  "  assignn(v40, 1);",
+  "  load.pic(v40);",
+  "  draw.pic(v40);",
+  "  discard.pic(v40);",
+  "  load.view(0);",
+  "  animate.obj(o0);",
+  "  set.view(o0, 0);",
+  "  position(o0, 76, 134);",
+  "  draw(o0);",
+  "  show.pic();",
+  "  accept.input();",
+  "  print(m1);",
+  "}",
+  "return;",
+].join("\n");
+
+test("genesis-showreel-1.3", async ({ page }) => {
+  let requests = 0;
+  let releaseFinish!: () => void;
+  const holdBeforeFinish = new Promise<void>((resolve) => {
+    releaseFinish = resolve;
+  });
+
+  await page.route("**/api/openai/v1/responses", async (route) => {
+    const reqNum = ++requests;
+    if (reqNum === 2) await holdBeforeFinish;
+    try {
+      await route.fulfill(
+        providerReply("openai", {
+          id: `media-showreel-${reqNum}`,
+          usage: { input_tokens: 1400, output_tokens: 420 },
+          output:
+            reqNum === 1
+              ? [
+                  {
+                    type: "message",
+                    role: "assistant",
+                    content: [{ type: "output_text", text: "Drawing Castle Courtyard." }],
+                  },
+                  {
+                    type: "function_call",
+                    call_id: "plan-1",
+                    name: "update_plan",
+                    arguments: JSON.stringify({
+                      rooms: [
+                        {
+                          num: 1,
+                          title: "Castle Courtyard",
+                          description: "Flagstone courtyard before the keep",
+                          exits: [{ name: "north", room: 2 }],
+                        },
+                        {
+                          num: 2,
+                          title: "Moat Bridge",
+                          description: "Timber bridge over glowing water",
+                          exits: [{ name: "south", room: 1 }],
+                        },
+                        {
+                          num: 3,
+                          title: "Tower Archive",
+                          description: "Shelves of dusty scrolls",
+                          exits: [],
+                        },
+                      ],
+                      facts: [],
+                      quests: [],
+                    }),
+                  },
+                  {
+                    type: "function_call",
+                    call_id: "pic-1",
+                    name: "write_picture",
+                    arguments: JSON.stringify({ room: 1, source: SHOWREEL_COURTYARD_PIC }),
+                  },
+                  {
+                    type: "function_call",
+                    call_id: "view-0",
+                    name: "write_view",
+                    arguments: JSON.stringify({ num: 0, source: SHOWREEL_KNIGHT_VIEW }),
+                  },
+                  {
+                    type: "function_call",
+                    call_id: "logic-1",
+                    name: "write_logic",
+                    arguments: JSON.stringify({ room: 1, source: SHOWREEL_LOGIC }),
+                  },
+                  {
+                    type: "function_call",
+                    call_id: "music-1",
+                    name: "write_music",
+                    arguments: JSON.stringify({
+                      num: 1,
+                      tempo: 132,
+                      tracks: [
+                        {
+                          channel: "melody",
+                          volume: 13,
+                          events: [
+                            { note: "C5", beats: 0.5, repeat: 1 },
+                            { note: "E5", beats: 0.5, repeat: 1 },
+                            { note: "G5", beats: 1, repeat: 1 },
+                          ],
+                        },
+                      ],
+                    }),
+                  },
+                ]
+              : [
+                  {
+                    type: "function_call",
+                    call_id: "fin-1",
+                    name: "finish",
+                    arguments: JSON.stringify({ summary: "Castle Courtyard ready." }),
+                  },
+                ],
+        }),
+      );
+    } catch {
+      // Closed when test ends.
+    }
+  });
+
+  await page.goto("/");
+  await configureAi(page, { provider: "openai", key: "sk-test-media-key" });
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-ai").click();
+  await page.getByTestId("template-custom").click();
+  await page.getByTestId("local-create-title").fill("Castle Courtyard");
+  await page.getByTestId("custom-adventure-input").fill("A lantern-lit castle courtyard");
+  await page.getByRole("button", { name: "Create with AI", exact: true }).click();
+
+  const showreel = page.getByTestId("genesis-showreel");
+  await expect(showreel).toBeVisible();
+  await expect(page.getByTestId("genesis-cast-view-0")).toBeVisible();
+  await expect(page.getByTestId("genesis-sound-toggle")).toBeVisible();
+  // Let the live stroke/fill replay draw the courtyard before capturing.
+  await page.waitForTimeout(2600);
+  await shot(page, "genesis-showreel-1.3");
+  releaseFinish();
+});
+
+test("ai-settings-1.3", async ({ page }) => {
+  await page.goto("/");
+  await openAiSettings(page);
+  const dialog = page.getByTestId("ai-settings-dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByTestId("provider-select").selectOption("gemini");
+  await dialog.getByTestId("image-provider-select").selectOption("gemini");
+  await shot(page, "ai-settings-1.3");
+});
+
+test("save-files-1.3", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("catalog-play-adventure-department").click();
+  await expect.poll(async () => (await textHook(page)).room).toBe(1);
+  await settled(page);
+  await openGameOptions(page, "settings-menu");
+  await page.getByTestId("btn-save-files").click();
+  const dialog = page.getByTestId("save-files-dialog");
+  await expect(dialog).toBeVisible();
+  await page.getByTestId("sav-description").fill("Department lobby");
+  await shot(page, "save-files-1.3");
+});
+
+test("play-fullscreen-1.3", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("monotio_agi.crtAmount", "0");
+    Object.defineProperty(document, "fullscreenEnabled", { configurable: true, get: () => true });
+  });
+  await page.goto("/");
+  await page.getByTestId("catalog-play-adventure-department").click();
+  await expect.poll(async () => (await textHook(page)).room).toBe(1);
+  await settled(page);
+  await expect(page.getByTestId("fullscreen")).toBeVisible();
+  await shot(page, "play-fullscreen-1.3");
+});
+
+test("download-exits-1.3", async ({ page }) => {
+  const game = createContainer();
+  game.putResource("picture", 1, compilePictureSource(SHOWREEL_COURTYARD_PIC).bytes);
+  game.putResource(
+    "logic",
+    0,
+    assembleLogic("if (equaln(v0, 0)) { new.room(1); } call.v(v0); return;", {
+      dictionary: new Map(),
+    }).payload,
+  );
+  game.putResource(
+    "logic",
+    1,
+    assembleLogic(
+      "if (isset(f5)) { assignn(v40, 1); load.pic(v40); draw.pic(v40); discard.pic(v40); show.pic(); accept.input(); } if (equaln(v2, 2)) { new.room(4); } return;",
+      { dictionary: new Map() },
+    ).payload,
+  );
+  const unfinishedZip = Buffer.from(
+    buildZip(
+      [...game.files]
+        .map(([name, data]) => ({ name, data }))
+        .concat([{ name: "WORDS.TOK", data: new Uint8Array(52) }]),
+    ),
+  );
+  await page.goto("/");
+  await page.getByTestId("game-zip-input").setInputFiles({
+    name: "Castle Courtyard.zip",
+    mimeType: "application/zip",
+    buffer: unfinishedZip,
+  });
+  await page.getByTestId("btn-resume-cached").click();
+  await expect(page.getByTestId("settings-menu")).toBeVisible();
+  await expect.poll(async () => (await textHook(page)).room).toBe(1);
+  await settled(page);
+  await openGameOptions(page, "settings-menu");
+  await page.getByTestId("btn-download-game").click();
+  const dialog = page.getByTestId("settings-download-dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByTestId("export-work-in-progress")).toContainText("Room 4");
+  await shot(page, "download-exits-1.3");
+});
+
+test.describe("phone-touch-keys-1.3", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("phone-touch-keys-1.3", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("catalog-play-adventure-department").tap();
+    await expect.poll(async () => (await textHook(page)).room).toBe(1);
+    await settled(page);
+    const pad = page.getByTestId("touch-controls");
+    await expect(pad).toBeVisible();
+    await pad.getByText("Keys", { exact: true }).tap();
+    await expect(
+      pad.getByRole("button", { name: "F1", exact: true }).locator(".key-caption"),
+    ).toBeVisible();
+    await shot(page, "phone-touch-keys-1.3", "keep");
+  });
 });

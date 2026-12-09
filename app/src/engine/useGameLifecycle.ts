@@ -1,4 +1,5 @@
 import type { PcDisplay } from "../../../src/runtime/display.ts";
+import type { UnbuiltRoomExitScan } from "../../../src/agent/roomFlow.ts";
 import { connectedGamepad } from "../play/useGameKeys.ts";
 import { migrateAgentChats } from "../../../src/agent/chats.ts";
 /**
@@ -43,7 +44,9 @@ import { bindProgressTarget } from "../project/progressBinding.ts";
 import type { ProgressTarget } from "../project/progressTarget.ts";
 import {
   advanceAuthoring,
+  advanceConversation,
   hydrateAuthoring,
+  hydrateConversation,
   needsReload,
   ResourceCommitError,
 } from "../project/projectTransaction.ts";
@@ -132,6 +135,8 @@ export interface GameLifecycleOptions {
   readonly setActiveLlmConfig: (config: LlmConfig) => void;
   /** The config the running or failed boot settled on; Open starter boots under it. */
   readonly getActiveLlmConfig: () => LlmConfig;
+  /** Optional Vue markRaw wrapper so reactive state never proxies binary buffers. */
+  readonly wrapBinary?: <T extends object>(value: T) => T;
   /** Test seams; production composes the real loader and controller. */
   readonly loadAuthoring?: AuthoringLoader;
   readonly genesisStarterRecovery?: GenesisStarterRecovery;
@@ -181,6 +186,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     options.audio?.stop();
     booted = null;
     state.phase = "error";
+    state.genesisShowreel = null;
     state.error = message;
   }
 
@@ -242,6 +248,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     state.inputReady = false;
     state.holdToMove = false;
     state.menuAvailable = false;
+    state.pcClickWalkReady = false;
     state.waitingForKey = false;
     state.gameEdit = null;
     state.rows = [];
@@ -270,6 +277,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
    */
   function shutdownEngine(): void {
     retireGenesisStarter();
+    state.genesisShowreel = null;
     options.stopHistoryWriter();
     link.terminateWorker();
     options.audio?.stop();
@@ -381,6 +389,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     if (!(options.devFixtures ?? import.meta.env?.DEV))
       throw new Error("Installed fixtures are development-only");
     state.loading = { title: "", generating: false };
+    state.genesisShowreel = null;
     state.phase = "loading";
     state.error = "";
     retireGenesisStarter();
@@ -516,6 +525,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     } catch (e) {
       if (!isCurrent()) return;
       state.phase = "error";
+      state.genesisShowreel = null;
       state.error = String(e);
       if (resumeCarrier?.isCurrent()) throw e;
     }
@@ -638,6 +648,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       } satisfies WorkerInbound);
     } catch (e) {
       state.phase = "error";
+      state.genesisShowreel = null;
       state.error = String(e);
       throw e;
     }
@@ -779,6 +790,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       error: "",
     };
     state.phase = "idle";
+    state.genesisShowreel = null;
     state.error = "";
     state.status = "";
     retireGenesisStarter();
@@ -943,8 +955,9 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       throw error;
     }
     if (!isCurrent()) return;
-    // The world's first record is this tab's own authoring content.
+    // The world's first record is this tab's own authoring content and conversation.
     advanceAuthoring(game, authoringState);
+    advanceConversation(game, authoredGame);
     let authoring = options.authoring;
     if (!authoring) {
       try {
@@ -1040,6 +1053,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       title: bootOptions?.title || (resumed ? (getCachedGameMeta(resumed)?.title ?? "") : ""),
       generating: !bootOptions?.useCached,
     };
+    state.genesisShowreel = null;
     state.phase = "loading";
     state.error = "";
     retireGenesisStarter();
@@ -1187,6 +1201,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
           slotWorker = link.getWorker?.();
           // The authoring content this boot read is the tab's base for it.
           hydrateAuthoring(game, cached.authoringState);
+          if (cachedSession) hydrateConversation(game, cached);
           booted = game;
           slotGame = game;
           if (cachedSession) {
@@ -1285,7 +1300,12 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
         if (!isCurrent() || recovery.superseded(run)) return;
         genesisRun = { recovery, run };
       }
-      const resources = await genesisSession.startGenesis(templateMarkdown);
+      state.genesisShowreel = stack.createGenesisShowreelState?.() ?? null;
+      const wrapBinary = options.wrapBinary ?? (<T extends object>(value: T) => value);
+      const resources = await genesisSession.startGenesis(templateMarkdown, (event) => {
+        if (!isCurrent() || state.genesisShowreel === null) return;
+        stack.applyGenesisShowreelEvent?.(state.genesisShowreel, event, wrapBinary);
+      });
       if (!isCurrent()) return;
       if (genesisRun !== null) {
         // A run superseded while its request was in flight owns nothing: its
@@ -1323,6 +1343,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       )
         return;
       state.phase = "error";
+      state.genesisShowreel = null;
       state.error = String(e);
       if (resumeCarrier?.isCurrent()) throw e;
       if (genesisRun !== null) {
@@ -1519,6 +1540,19 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     return { data: assembled, progressKey, progressTarget, notes };
   }
 
+  /**
+   * Scan the live booted game's compiled LOGIC bytecode for exits targeting
+   * rooms that do not exist yet. Loaded lazily so Home/Play startup stays lean.
+   */
+  async function inspectUnbuiltExits(): Promise<UnbuiltRoomExitScan> {
+    const game = booted;
+    if (!game) return { status: "complete", exits: [], unresolvedCount: 0 };
+    const files = await link.query("exportFiles");
+    if (!files || booted !== game) return { status: "complete", exits: [], unresolvedCount: 0 };
+    const { inspectUnbuiltExitsInFiles } = await import("../world/unbuiltExits.ts");
+    return inspectUnbuiltExitsInFiles(files, game.authoredGame?.library?.profile);
+  }
+
   return {
     getBootedGame,
     setBootedGame,
@@ -1537,6 +1571,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     isInstalledGame,
     currentGame,
     exportCurrentGame,
+    inspectUnbuiltExits,
     retireFailedRecovery,
   };
 }

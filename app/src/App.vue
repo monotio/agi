@@ -23,7 +23,7 @@ import {
 } from "vue";
 import { useEngine, type AutosaveRecord } from "./engine/useEngine.ts";
 import { MODEL_OPTIONS } from "../../src/agent/modelEffort.ts";
-import { reconcileGameIndex } from "./project/gameStorage.ts";
+import { loadAuthoredGame, reconcileGameIndex } from "./project/gameStorage.ts";
 import type { ProjectId } from "./project/gameTypes.ts";
 import { useGameKeys } from "./play/useGameKeys.ts";
 
@@ -36,7 +36,14 @@ import { readCrtAmount } from "./settings/crtPreference.ts";
 import SetupPanel from "./home/SetupPanel.vue";
 import { followEmptyProjectRoute } from "./home/emptyProjectRoute.ts";
 import StartOverNote from "./play/StartOverNote.vue";
-import { displayAspect, gameAspectStyle, nextViewportLayout } from "./play/viewportLayout.ts";
+import { createFullscreenController } from "./play/fullscreen.ts";
+import {
+  displayAspect,
+  fullscreenViewportLayout,
+  gameAspectStyle,
+  nextViewportLayout,
+  type ViewportLayout,
+} from "./play/viewportLayout.ts";
 import { createShell, provideShell } from "./shell/useShell.ts";
 import { isGameRoute, parseGameHash } from "./shell/shellRoute.ts";
 import { createCreateWorkspace, provideCreateWorkspace } from "./shell/useCreateWorkspace.ts";
@@ -66,9 +73,15 @@ const touchControls = ref(
 const viewport = ref(
   nextViewportLayout(null, window.innerWidth, window.visualViewport?.height ?? window.innerHeight),
 );
-watch(touchControls, (enabled) =>
-  localStorage.setItem("monotio_agi.touchControls", enabled ? "on" : "off"),
-);
+watch(touchControls, (enabled) => {
+  localStorage.setItem("monotio_agi.touchControls", enabled ? "on" : "off");
+  viewport.value = nextViewportLayout(
+    null,
+    window.innerWidth,
+    window.visualViewport?.height ?? window.innerHeight,
+    { virtualKeyboard: enabled },
+  );
+});
 // Display fixtures start crisp; an explicit preference also exercises CRT.
 const crtAmount = ref(readCrtAmount(localStorage, testMode ? 0 : 1));
 
@@ -87,6 +100,7 @@ watch(originalAspect, (on) =>
 const presentation = createPresentation();
 providePresentation(presentation);
 const { gpuBackend, debugOpen } = presentation;
+const appRootEl = useTemplateRef("appRootEl");
 const playArea = useTemplateRef("playArea");
 
 watch(crtAmount, (amount) => localStorage.setItem("monotio_agi.crtAmount", String(amount)));
@@ -198,11 +212,58 @@ const shell = createShell({
   librarySource: (projectId) =>
     lib.savedGames.value.find((game) => game.projectId === projectId)?.library?.source,
   initialMode: parseGameHash(location.hash)?.mode ?? "play",
-  awaitingLatest: () => lib.latestVersion.value !== undefined,
 });
 provideShell(shell);
+shellBridge.openAgentPrompt = (prompt) => {
+  workspaceEditor.agentPrefill.value = { text: prompt, readOnly: false };
+  shell.openRemix();
+  workspace.showPanel("agent");
+};
 engine.setProjectMode(shell.mode.value);
 const creating = computed(() => state.phase === "running" && shell.mode.value === "create");
+// Full screen hides `.play-bar` intentionally for immersion (players exit via
+// Esc or the strip button to reach top-bar tools) while keeping dialogs inside
+// `.app-container`. Reconcile post-exit resizes when browser chrome returns.
+let beforeFullscreen: ViewportLayout | null = null;
+const fullscreen = createFullscreenController({
+  doc: document,
+  getTarget: () => appRootEl.value,
+  isAllowed: () => state.phase === "running" && !creating.value,
+  onChange: (active) => {
+    shellBridge.fullscreen.value = active;
+    const base =
+      active && beforeFullscreen !== null && beforeFullscreen.width === viewport.value.width
+        ? beforeFullscreen
+        : viewport.value;
+    beforeFullscreen = null;
+    viewport.value = fullscreenViewportLayout(
+      base,
+      active,
+      window.innerWidth,
+      window.visualViewport?.height ?? window.innerHeight,
+    );
+  },
+});
+shellBridge.fullscreenSupported = fullscreen.supported;
+shellBridge.toggleFullscreen = () => {
+  if (!fullscreen.active) beforeFullscreen = viewport.value;
+  void fullscreen.toggle().finally(() => {
+    beforeFullscreen = null;
+  });
+};
+watch(
+  () => state.phase === "running" && !creating.value,
+  () => {
+    void fullscreen.reconcile();
+  },
+  { flush: "sync" },
+);
+const playAreaShown = computed(
+  () =>
+    !creating.value ||
+    !workspaceEditor.selected.value ||
+    (workspacePhone.value ? workspaceEditor.phonePlaytest.value : !workspaceEditor.focus.value),
+);
 watch(
   () => state.phase,
   (phase) => {
@@ -260,6 +321,7 @@ const activitySheetOpen = ref(false);
 function openDeveloperActivity(): void {
   activitySheetOpen.value = true;
 }
+shellBridge.openDeveloperActivity = openDeveloperActivity;
 async function restartPlay(): Promise<void> {
   if (await engine.setProjectMode("play", true)) shell.setMode("play");
 }
@@ -345,7 +407,6 @@ async function openLogicProject(projectId: ProjectId): Promise<void> {
     await lib.onPlayLibraryGame(stored);
     shell.expectCreate(projectId);
   } else shell.setMode("create");
-  const { loadAuthoredGame } = await import("./project/gameStorage.ts");
   const data = await loadAuthoredGame(projectId);
   const { inspectEditableProject } = await import("./project/projectWorkspaceSource.ts");
   const keys = data
@@ -445,6 +506,7 @@ function resizeViewport(): void {
     viewport.value,
     window.innerWidth,
     window.visualViewport?.height ?? window.innerHeight,
+    { virtualKeyboard: touchControls.value },
   );
   // Typing on a phone: bring the whole game screen, with the command line it
   // draws, to the top of what the keyboard leaves visible.
@@ -468,6 +530,35 @@ function onPageHidden(): void {
 function onPageHide(): void {
   flushWatchHash();
   void flushAutosave();
+}
+
+/**
+ * Phone browsers start sound only inside a gesture, and iOS stops it when the
+ * player switches apps. Every tap or key press while a game runs turns it back
+ * on; typing a command is often the only gesture a phone player makes. These
+ * events are the ones WebKit counts as activation (a press start is not).
+ */
+const AUDIO_UNLOCK_EVENTS = ["pointerup", "touchend", "keydown"] as const;
+function unlockAudioFromGesture(event: Event): void {
+  if (state.phase !== "running" || state.paused || state.soundMuted) return;
+  if (document.querySelector("dialog[open]") !== null) return;
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest("[data-audio-mute-control], dialog, [role='dialog'], [role='alertdialog']"))
+    return;
+  const playRoot = playArea.value?.rootEl;
+  if (!playRoot) return;
+  if (creating.value) {
+    // In Create mode, only intentional interaction with the visible playtest
+    // surface unlocks gameplay audio; typing or clicking in editors never does.
+    if (!playAreaShown.value || !target || !playRoot.contains(target)) return;
+  } else if (target !== null && !playRoot.contains(target)) {
+    if (
+      event.type !== "keydown" ||
+      (target !== document.body && target !== document.documentElement)
+    )
+      return;
+  }
+  resumeAudio().catch(() => {});
 }
 
 /**
@@ -509,6 +600,7 @@ async function mountApplication(): Promise<void> {
   const initialHash = location.hash;
   // An unreadable game route can never resume: drop it before anything waits.
   if (isGameRoute(location.hash) && !parseGameHash(location.hash)) clearPlayHash();
+  fullscreen.mount();
   window.addEventListener("blur", releaseMovement);
   window.visualViewport?.addEventListener("resize", resizeViewport);
   window.addEventListener("resize", resizeViewport);
@@ -518,9 +610,12 @@ async function mountApplication(): Promise<void> {
   window.addEventListener("popstate", onPopState);
   document.addEventListener("visibilitychange", onPageHidden);
   window.addEventListener("pagehide", onPageHide);
+  for (const type of AUDIO_UNLOCK_EVENTS)
+    window.addEventListener(type, unlockAudioFromGesture, { capture: true, passive: true });
   try {
-    await reconcileGameIndex();
-    lib.refreshLibrary();
+    const indexChanged = await reconcileGameIndex();
+    if (indexChanged) lib.refreshLibrary();
+    else lib.refreshLibraryIfChanged();
     await lib.refreshUnsupportedProjects();
   } catch (error) {
     lib.libraryActionError.value = `Your saved game library could not be refreshed: ${String(error).replace(/^Error: /, "")}`;
@@ -621,6 +716,7 @@ async function openRoutedGame(key: string): Promise<void> {
 }
 
 onUnmounted(() => {
+  fullscreen.dispose();
   lib.unmountCatalog();
   cancelWatchHash();
   releaseMovement();
@@ -634,6 +730,8 @@ onUnmounted(() => {
   window.removeEventListener("popstate", onPopState);
   document.removeEventListener("visibilitychange", onPageHidden);
   window.removeEventListener("pagehide", onPageHide);
+  for (const type of AUDIO_UNLOCK_EVENTS)
+    window.removeEventListener(type, unlockAudioFromGesture, { capture: true });
   releaseAgentAudioPreviews();
   // Development only: this instance is being replaced by a hot update, and its
   // worker would otherwise keep ticking (and autosaving) behind the new one.
@@ -664,7 +762,7 @@ watch(
       return;
     }
     if (phase === "idle" || phase === "error") {
-      if (phase !== "error" || lib.latestVersion.value === undefined) shell.reset();
+      shell.reset();
       clearPlayHash();
       lib.syncMenuPhase();
     }
@@ -674,10 +772,12 @@ watch(
 
 <template>
   <div
+    ref="appRootEl"
     class="app-container"
     :class="{
       'at-menu': state.phase === 'idle' || state.phase === 'error',
       'in-game': state.phase === 'running',
+      'is-fullscreen': shellBridge.fullscreen.value && state.phase === 'running' && !creating,
       'touch-layout': touchControls,
       'layout-portrait': viewport.height >= viewport.width,
       'layout-landscape-short': viewport.width > viewport.height && viewport.height <= 600,
@@ -766,11 +866,7 @@ watch(
         />
         <PlayArea
           v-if="state.phase === 'running'"
-          v-show="
-            !creating ||
-            !workspaceEditor.selected.value ||
-            (workspacePhone ? workspaceEditor.phonePlaytest.value : !workspaceEditor.focus.value)
-          "
+          v-show="playAreaShown"
           ref="playArea"
           :touch-controls="touchControls"
           :crt-amount="crtShown"
@@ -824,6 +920,16 @@ watch(
             >
               {{ numberedLabel("room", state.returnNote, labels) }} started fresh with your changes.
             </UiToast>
+            <UiToast
+              v-if="lib.freshStartNotice.value"
+              :key="lib.freshStartNotice.value.id"
+              dismissible
+              timed
+              data-testid="fresh-start-notice"
+              @dismiss="lib.dismissFreshStartNotice()"
+            >
+              {{ lib.freshStartNotice.value.message }}
+            </UiToast>
             <UiToast v-if="state.returnProblem" tone="warn" data-testid="return-notice">
               <span>{{ state.returnProblem }}</span>
               <UiButton size="sm" @click="restartPlay">Restart</UiButton>
@@ -837,6 +943,7 @@ watch(
               class="agent-button"
               :class="{ 'agent-button--away': state.powerUp.open }"
               data-testid="menu-agent"
+              :aria-label="VOCABULARY.agent.label"
               :aria-expanded="state.powerUp.open"
               title="Ask questions or get hints about this game."
               :disabled="

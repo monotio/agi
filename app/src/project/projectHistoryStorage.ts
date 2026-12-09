@@ -15,7 +15,7 @@ import {
 import { readProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts";
 import type { CachedGameData } from "./gameTypes.ts";
 
-export { historyBlobKeys, projectHistoryBlobKey } from "./projectHistoryStorageHeader.ts";
+export { projectHistoryBlobKey } from "./projectHistoryStorageHeader.ts";
 export type { StoredProjectHistory } from "./projectHistoryStorageHeader.ts";
 import {
   historyBlobKeys,

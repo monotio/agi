@@ -32,7 +32,7 @@ npm ci                                        # install root and app workspace
 npm run dev                                   # dev server on http://localhost:5199
 AGI_DEV_KEYS=1 npm run dev                    # same, AI settings filled from OPENAI_API_KEY / ANTHROPIC_API_KEY (paid QA)
 npm run check                                 # the gate: types, lint, structure, engine + app tests, eval replay
-node --test --experimental-strip-types test/<file>.test.ts   # one engine test file
+node --import ./test/no-network.ts --test --experimental-strip-types test/<file>.test.ts   # one engine test file
 npm run test:app                              # app unit tests
 npm run test:e2e                              # Playwright on its own `vite --mode test` server
 npm --prefix app run e2e -- e2e/<file>.spec.ts               # one browser spec
@@ -69,7 +69,10 @@ paid model or image APIs, or taking actions outside the repository that change o
 
 Before a release candidate is accepted, answer every automated review thread against the code. Then
 review the whole change once for failure paths, a second tab, and closing before a write commits;
-reviews of one push at a time miss properties of the whole system. Audit the play experience with
+reviews of one push at a time miss properties of the whole system. For minor release candidates,
+prepare bounded multi-angle outside-expert consultations with the `candidate-expert-review` and
+`ask-expert` skills (`.claude/skills/`, mirrored to `.agents/skills/` via `npm run skills:sync`)
+and keep generated packets local under `.local/expert-review/`. Audit the play experience with
 original and fan games before release.
 
 ## Authenticity

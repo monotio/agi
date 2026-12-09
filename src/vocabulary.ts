@@ -809,6 +809,18 @@ export const VOCABULARY_ACTIONS = {
     id: "make_cels_from_an_image",
     tool: "make_cels_from_an_image",
   },
+  generate_picture_art: {
+    ...VOCABULARY.picture,
+    id: "generate_picture_art",
+    label: "Generate picture art",
+    tool: "generate_picture_art",
+  },
+  generate_view_art: {
+    ...VOCABULARY.view,
+    id: "generate_view_art",
+    label: "Generate view art",
+    tool: "generate_view_art",
+  },
   read_room: { ...VOCABULARY.room, id: "read_room", label: "Read room", tool: "read_room" },
   read_logic: { ...VOCABULARY.logic, id: "read_logic", label: "Read logic", tool: "read_logic" },
   write_logic: {

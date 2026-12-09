@@ -11,7 +11,7 @@
 
 import type { BuildCelInput, BuildLoopInput, BuildViewInput } from "./view.ts";
 
-export const VIEW_SOURCE_DOC = `View source: one command per line, between \`view\` and \`endview\`.
+export const VIEW_SOURCE_DOC = `View source: one command per line, between \`view\` and \`endview\`; \`#\` or \`//\` starts a comment line.
 - \`cel NAME WIDTH HEIGHT T\` then exactly HEIGHT rows of exactly WIDTH symbols, then \`endcel\`. Symbols \`0\`-\`F\` are EGA colours; \`.\` is the cel's transparent colour T (one hex digit). WIDTH 1-160, HEIGHT 1-168 logical pixels.
 - \`cel NAME copy EARLIER\` copies an earlier cel (size and transparency included); \`row Y SYMBOLS\` lines replace whole rows (Y counts from 0), then \`endcel\`. Draw a frame once and copy it for the next.
 - \`loop N NAME NAME...\` lists a loop's cels in order; loops are numbered from 0 without gaps, and a cel may appear more than once. \`loop N mirror M\` shows loop M flipped left to right.
@@ -93,7 +93,7 @@ export function compileViewSource(source: string): BuildViewInput {
     while (index < lines.length) {
       const text = lines[index]!.trim();
       index++;
-      if (text) return { text, line: index };
+      if (text && !text.startsWith("#") && !text.startsWith("//")) return { text, line: index };
     }
     return null;
   };

@@ -44,8 +44,9 @@ test("unsupported nested History stays recoverable beside a readable project", a
   );
   assert.ok((await storage.listStoredProjects()).some((entry) => entry.projectId === valid));
   assert.ok((await storage.listStoredProjects()).every((entry) => entry.projectId !== id));
-  await storage.reconcileGameIndex();
+  assert.equal(await storage.reconcileGameIndex(), true);
   assert.ok(cache.get(storage.getStorageKey(valid)));
+  assert.equal(await storage.reconcileGameIndex(), false);
   const downloaded = JSON.parse(await storage.downloadUnsupportedStoredProject(id));
   assert.deepEqual(decodeJournalValue(downloaded.record), before);
   assert.deepEqual(decodeJournalValue(downloaded.records), [{ key: siblingKey, value: sibling }]);

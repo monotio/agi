@@ -28,6 +28,7 @@ test("public documentation local links resolve", () => {
   const files = [
     ...markdownFiles(join(ROOT, "docs")),
     ...markdownFiles(join(ROOT, ".github")),
+    ...markdownFiles(join(ROOT, ".claude", "skills")),
     ...[
       "README.md",
       "CONTRIBUTING.md",

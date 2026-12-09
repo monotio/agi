@@ -1,20 +1,21 @@
 import type { PcDisplay } from "../../../src/runtime/display.ts";
 import { requireProjectId } from "../../../src/gameIdentity.ts";
 import type { createExecutionDebugLink } from "./executionDebugLink.ts";
-import type * as PlayerSentenceTools from "../project/playerSentences.ts";
 import type { PlayerSentence } from "../project/playerSentences.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
-import type { ProjectChange } from "../../../src/authoring/projectContent.ts";
+import { diffProjectDocuments, type ProjectChange } from "../../../src/authoring/projectContent.ts";
+import { readProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts";
 import type { ProjectCommitMetadata } from "../../../src/authoring/projectHistoryData.ts";
 import type { ProjectSession, PendingProjectRestart } from "../project/projectSession.ts";
 import type { HistoryBoot } from "../../../src/agent/history.ts";
 import { base64ToBytes } from "../project/bytes.ts";
-import type { ProfileId } from "../../../src/runtime/profile.ts";
+import { detectProfile, type ProfileId } from "../../../src/runtime/profile.ts";
 import type { AgentHandler, LlmRequest } from "../agent/hostRequests.ts";
 import {
   computed,
   effectScope,
   getCurrentScope,
+  markRaw,
   onScopeDispose,
   reactive,
   watch,
@@ -35,6 +36,7 @@ import type { LlmConfig } from "../agent/llmClient.ts";
 import { useAmigaRegion } from "../settings/amigaRegion.ts";
 import { usePcDisplay } from "../settings/pcDisplay.ts";
 import type { AgiAudio, AudioMode } from "../audio/AgiAudio.ts";
+import { gameplayAudioGesture } from "../audio/audioGesture.ts";
 import {
   autosaveKey,
   clearAutosave,
@@ -43,7 +45,11 @@ import {
   useAutosaveController,
   writeAutosave,
 } from "../saves/useAutosaveController.ts";
-import { clearCachedGame } from "../project/gameStorage.ts";
+import {
+  clearCachedGame,
+  loadAuthoredGame,
+  setStoredRoomGeneration,
+} from "../project/gameStorage.ts";
 import { resolveProgressTarget } from "../project/progressBinding.ts";
 import { createProjectPublication } from "./projectPublication.ts";
 import {
@@ -76,6 +82,23 @@ import { createPauseHolds } from "./pauseHolds.ts";
 import { createRuntimePauseLeaseAcquire } from "./runtimePauseLease.ts";
 import { createStartOver } from "./startOver.ts";
 import { createAiConfigUpdater } from "./aiConfigUpdate.ts";
+import { createLazySingleton } from "./lazySingleton.ts";
+import {
+  activeProjectSession,
+  createSessionModeState,
+  isConversationTransitionSatisfied,
+  isModeEpochCurrent,
+  isSessionEpochCurrent,
+  liveProjectSession,
+  matchConversationProjectOpening,
+  matchConversationTransition,
+  mountedProjectSession,
+  sessionRunScope,
+  stepSessionMode,
+  type ProjectMode,
+  type SessionModeState,
+  type SessionModeStep,
+} from "./sessionModeMachine.ts";
 import type { useEngineDebug } from "./useEngineDebug.ts";
 import type { useRoomMap } from "../world/useRoomMap.ts";
 import type { WorkerInbound, WorkerQueryPayload, WorkerControl } from "../worker/workerProtocol.ts";
@@ -121,26 +144,17 @@ export function useEngine(
     ) => void;
   },
 ) {
-  let projectMode: "create" | "play" = "play";
-  let projectModeChange = 0;
-  let projectSession: ProjectSession | null = null;
-  let projectSessionOpening: string | undefined;
-  let projectSessionOpeningTask: Promise<void> | undefined;
-  let projectSessionOpeningError: unknown;
-  let conversationTransition:
-    { game: BootedGame; worker: Worker | null; task: Promise<boolean>; retire(): void } | undefined;
-  let conversationProjectOpening:
-    { game: BootedGame; worker: Worker | null; task: Promise<ProjectSession | null> } | undefined;
+  let sessionMode: SessionModeState<ProjectSession, BootedGame, Worker> = createSessionModeState();
   const pendingProjectRestart = shallowRef<PendingProjectRestart | null>(null);
-  let projectOpenEpoch = 0;
   let audio: AgiAudio | null = null;
+  let detachAudioGesture: (() => void) | null = null;
+  let engineDisposed = false;
   const amigaSettings = useAmigaRegion();
   const pcDisplaySettings = usePcDisplay();
 
-  let audioLoading: Promise<AgiAudio> | undefined;
-
   const state = reactive<EngineState>({
     agentTask: null,
+    genesisShowreel: null,
     roomGeneration: null,
     loading: null,
     leaving: false,
@@ -149,6 +163,7 @@ export function useEngine(
     inputReady: false,
     holdToMove: false,
     menuAvailable: false,
+    pcClickWalkReady: false,
     waitingForKey: false,
     gameEdit: null,
     phase: "idle",
@@ -169,6 +184,7 @@ export function useEngine(
     prompt: null,
     soundPlaying: false,
     soundMuted: false,
+    soundLocked: false,
     soundMode: "tandy",
     paused: false,
     powerUp: {
@@ -219,34 +235,74 @@ export function useEngine(
     },
   });
 
+  const CONVERSATION_TRANSFER_STATUS = "Finishing the current conversation before opening Create…";
+
+  function applySessionMode(step: SessionModeStep<ProjectSession, BootedGame, Worker>): void {
+    sessionMode = step.state;
+    state.conversationTransitioning = sessionMode.conversationTransition !== undefined;
+    let firstError: unknown;
+    let hasError = false;
+    for (const effect of step.effects) {
+      try {
+        if (effect.type === "disposeSession") {
+          effect.session.dispose();
+        } else {
+          if (state.status === CONVERSATION_TRANSFER_STATUS) state.status = "";
+          effect.transition.retire();
+        }
+      } catch (error) {
+        if (!hasError) {
+          firstError = error;
+          hasError = true;
+        }
+      }
+    }
+    if (hasError) throw firstError;
+  }
+
   let activeWalkthroughSession = 0;
   let walkthroughAbort: () => void = () => {};
   let activeLlmConfig: LlmConfig = { provider: "stub", apiKey: "", model: "offline-stub" };
   const urlReplaySeedText =
-    import.meta.env.MODE === "test" ? new URLSearchParams(location.search).get("replaySeed") : null;
+    import.meta.env?.MODE === "test"
+      ? new URLSearchParams(location.search).get("replaySeed")
+      : null;
   const urlReplaySeed = urlReplaySeedText === null ? null : Number(urlReplaySeedText);
   let activeReplaySeed: number | null =
     urlReplaySeed !== null && Number.isInteger(urlReplaySeed) ? urlReplaySeed : null;
   let activeReplayRngVersion: 1 | 2 = 1;
   const observationListeners = new Set<(obs: ReplayObservation) => void>();
 
-  let logger: ReturnType<typeof createAgentLogger> | undefined;
-  let loggerLoading: Promise<void> | undefined;
   const pendingLog: Parameters<ReturnType<typeof createAgentLogger>["logAgent"]>[] = [];
+  const loggerLoader = createLazySingleton(async () => {
+    const { createAgentLogger } = await import("../agent/agentLog.ts");
+    return createAgentLogger(state);
+  });
+  function drainPendingLog(instance: ReturnType<typeof createAgentLogger>): void {
+    while (pendingLog.length > 0) {
+      const queued = pendingLog.shift()!;
+      try {
+        instance.logAgent(...queued);
+      } catch {
+        // A malformed queued payload must not drop later entries or discard the logger.
+      }
+    }
+  }
   const logAgent: ReturnType<typeof createAgentLogger>["logAgent"] = (...entry) => {
-    if (logger) return logger.logAgent(...entry);
+    const loaded = loggerLoader.peek();
+    if (loaded) {
+      drainPendingLog(loaded);
+      return loaded.logAgent(...entry);
+    }
     pendingLog.push(entry);
-    loggerLoading ??= import("../agent/agentLog.ts").then(({ createAgentLogger }) => {
-      logger = createAgentLogger(state);
-      for (const entry of pendingLog.splice(0)) logger.logAgent(...entry);
-    });
+    void loggerLoader.load().then(drainPendingLog, () => {});
   };
   function clearAgentLog(): void {
     pendingLog.length = 0;
-    logger?.clearAgentLog();
+    loggerLoader.peek()?.clearAgentLog();
   }
   function releaseAgentAudioPreviews(): void {
-    logger?.releaseAgentAudioPreviews();
+    loggerLoader.peek()?.releaseAgentAudioPreviews();
   }
   const promptController = usePromptController({ state, logAgent });
   watch(
@@ -323,6 +379,24 @@ export function useEngine(
   window.addEventListener("storage", observeOwner);
   if (getCurrentScope())
     onScopeDispose(() => {
+      engineDisposed = true;
+      audioLoader.reset();
+      runPreparationLoader.reset();
+      detachAudioGesture?.();
+      detachAudioGesture = null;
+      if (audio !== null) {
+        void audio.close();
+        audio = null;
+      } else {
+        const staged = gameplayAudioGesture.take();
+        if (
+          staged &&
+          staged.context.state !== "closed" &&
+          typeof staged.context.close === "function"
+        )
+          void Promise.resolve(staged.context.close()).catch(() => {});
+      }
+      state.soundLocked = false;
       window.removeEventListener("storage", observeOwner);
       progressOwnership.close();
     });
@@ -343,25 +417,21 @@ export function useEngine(
   const { sendInput, sendEdit, sendDirection, sendKey, sendClick, sendMenu, sendJoystick } = input;
   const startOverNote = useStartOverNote(state);
 
-  let executionDebug: ReturnType<typeof createExecutionDebugLink> | undefined;
-  let executionDebugLoading: Promise<ReturnType<typeof createExecutionDebugLink>> | undefined;
+  const executionDebugLoader = createLazySingleton(async () => {
+    const { createExecutionDebugLink } = await import("./executionDebugLink.ts");
+    const instance = createExecutionDebugLink(link.query);
+    link.deps.handleDebugEvent = instance.handle;
+    return instance;
+  });
   function loadExecutionDebug(): Promise<ReturnType<typeof createExecutionDebugLink>> {
-    executionDebugLoading ??= import("./executionDebugLink.ts").then(
-      ({ createExecutionDebugLink }) => {
-        executionDebug = createExecutionDebugLink(link.query);
-        link.deps.handleDebugEvent = executionDebug.handle;
-        return executionDebug;
-      },
-    );
-    return executionDebugLoading;
+    return executionDebugLoader.load();
   }
-  let debug: ReturnType<typeof useEngineDebug> | undefined;
-  async function loadEngineDebug(): Promise<ReturnType<typeof useEngineDebug>> {
-    if (!debug) {
-      const { useEngineDebug } = await import("./useEngineDebug.ts");
-      debug ??= useEngineDebug({ state, link });
-    }
-    return debug;
+  const engineDebugLoader = createLazySingleton(async () => {
+    const { useEngineDebug } = await import("./useEngineDebug.ts");
+    return useEngineDebug({ state, link });
+  });
+  function loadEngineDebug(): Promise<ReturnType<typeof useEngineDebug>> {
+    return engineDebugLoader.load();
   }
 
   const replayDriver = createReplayDriver({
@@ -382,7 +452,7 @@ export function useEngine(
     (window as unknown as { __AGI_STATE__: EngineState }).__AGI_STATE__ = state;
     window.__AGI_FRAME__ = link.getLatestFrame;
     (window as unknown as { __AGI_PROJECT__: unknown }).__AGI_PROJECT__ = {
-      getSession: () => projectSession,
+      getSession: () => mountedProjectSession(sessionMode),
       getWorker: link.getWorker,
       query: link.query,
     };
@@ -395,7 +465,7 @@ export function useEngine(
    */
   function tellBehindStorage(): void {
     state.checkpointProblem = "";
-    projectSession?.stopWrites();
+    activeProjectSession(sessionMode)?.stopWrites();
     autosaveController.handleRecoveryError(STALE_SAVE_MESSAGE);
     logAgent("error", STALE_SAVE_MESSAGE);
     state.powerUp.error = STALE_SAVE_MESSAGE;
@@ -412,7 +482,7 @@ export function useEngine(
    */
   function tellRemoved(): void {
     state.checkpointProblem = "";
-    projectSession?.stopWrites("removed");
+    activeProjectSession(sessionMode)?.stopWrites("removed");
     autosaveController.handleRecoveryError(PROJECT_REMOVED_MESSAGE);
     logAgent("error", PROJECT_REMOVED_MESSAGE);
     state.powerUp.error = PROJECT_REMOVED_MESSAGE;
@@ -426,18 +496,18 @@ export function useEngine(
     state,
     // The worker grants the run before the editor modules finish loading.
     // Checkpoints keep that owner while its project session opens.
-    getRunScope: () => projectSessionOpening ?? projectSession?.runToken,
+    getRunScope: () => sessionRunScope(sessionMode),
     getWriterGeneration: () => progressOwnership.generation(),
     getBootedGame: () => lifecycle.getBootedGame(),
     getWorker: link.getWorker,
     async prepareCheckpoint(game, files, checkpointRevision) {
-      const session = projectSession;
+      const session = activeProjectSession(sessionMode);
       if (session === null) return "legacy";
       if ((await session.prepareCheckpoint(checkpointRevision)) === "not_ready") return "not_ready";
       const revision = session.model.capture().lastAdmissibleBuild!.identity.revision;
       if (checkpointRevision !== undefined && checkpointRevision !== revision) return "refused";
       if (files !== undefined && computeResourceRevision(files) !== revision) return "refused";
-      return session === projectSession &&
+      return session === activeProjectSession(sessionMode) &&
         lifecycle.getBootedGame() === game &&
         session.model.capture().lastAdmissibleBuild!.identity.revision === revision
         ? "owned"
@@ -469,13 +539,9 @@ export function useEngine(
   });
 
   link.deps.projectClosed = (preservePlayOwnership) => {
-    projectModeChange++;
-    retireConversationTransition();
+    applySessionMode(stepSessionMode(sessionMode, { type: "closeProject" }));
     if (!preservePlayOwnership) progressOwnership.close();
-    executionDebug?.reset();
-    projectOpenEpoch++;
-    projectSession?.dispose();
-    projectSession = null;
+    executionDebugLoader.peek()?.reset();
     pendingProjectRestart.value = null;
   };
   link.deps.playOwnershipRetained = () => {
@@ -491,161 +557,292 @@ export function useEngine(
       epoch: progressOwnership.epoch(),
     } satisfies WorkerInbound);
   };
+  type OpenSessionResult =
+    | { readonly status: "open"; readonly session: ProjectSession }
+    | { readonly status: "failed"; readonly error: unknown }
+    | { readonly status: "stale" }
+    | { readonly status: "noop" };
+
+  const currentSessionState = () => sessionMode.session;
+
   async function openSession(
     grant: Extract<WorkerControl, { type: "booted" }>["projectAdmission"],
-  ): Promise<void> {
+  ): Promise<OpenSessionResult> {
     const openedGame = lifecycle.getBootedGame();
     const worker = link.getWorker();
-    if (grant !== undefined && projectSessionOpening === grant.runToken) {
-      await projectSessionOpeningTask;
-      return;
+    if (grant === undefined) return { status: "noop" };
+    const initial = currentSessionState();
+    if (initial.phase === "opening" && initial.runToken === grant.runToken) {
+      const { epoch, task } = initial;
+      await task;
+      const settled = currentSessionState();
+      if (settled.epoch !== epoch) return { status: "stale" };
+      if (settled.phase === "failed") return { status: "failed", error: settled.error };
+      if (
+        settled.phase === "open" &&
+        settled.session.runToken === grant.runToken &&
+        !settled.session.closed
+      )
+        return { status: "open", session: settled.session };
+      return { status: "stale" };
     }
-    if (grant === undefined || projectSession?.runToken === grant.runToken) return;
-    const epoch = ++projectOpenEpoch;
     if (
-      grant === undefined ||
+      initial.phase === "open" &&
+      initial.session.runToken === grant.runToken &&
+      !initial.session.closed
+    ) {
+      const { epoch, session } = initial;
+      await session.ready;
+      const settled = currentSessionState();
+      if (settled.epoch !== epoch) return { status: "stale" };
+      if (settled.phase === "failed") return { status: "failed", error: settled.error };
+      if (
+        settled.phase === "open" &&
+        settled.session === session &&
+        settled.session.runToken === grant.runToken &&
+        !settled.session.closed
+      )
+        return { status: "open", session };
+      return { status: "stale" };
+    }
+    if (
       openedGame?.authoredGame === undefined ||
       openedGame.projectId === undefined ||
       openedGame.historyLifetime == null
-    )
-      return;
+    ) {
+      if (sessionMode.session.phase !== "idle")
+        applySessionMode(stepSessionMode(sessionMode, { type: "resetSession" }));
+      return { status: "noop" };
+    }
     let game: BootedGame = openedGame;
+    const settled = Promise.withResolvers<void>();
+    applySessionMode(
+      stepSessionMode(sessionMode, {
+        type: "beginSessionOpen",
+        runToken: grant.runToken,
+        task: settled.promise,
+      }),
+    );
+    const epoch = sessionMode.session.epoch;
     const current = () =>
-      projectOpenEpoch === epoch &&
+      isSessionEpochCurrent(sessionMode, epoch) &&
       lifecycle.getBootedGame() === game &&
       link.getWorker() === worker &&
       !game.removed &&
       !game.behindStorage;
-    projectSessionOpening = grant.runToken;
-    projectSessionOpeningError = undefined;
-    const opening = Promise.all([
-      import("../project/projectSession.ts"),
-      import("./mainProjectAdmission.ts"),
-    ])
-      .then(async ([{ openProjectSession }, { createMainProjectAdmission }]) => {
-        if (!current()) return;
-        // A room can finish while these modules load. Open the confirmed
-        // stored body, including its files, source claims and generation. A
-        // session already open for this game opened on it and checks each
-        // write's generation, so a publish may still be saving: storage is
-        // not asked again.
-        if (!game.installed && !(projectSession && !projectSession.closed)) {
-          await adoptStoredProject(game, STALE_SAVE_MESSAGE);
-          if (!current()) return;
+    try {
+      const [{ openProjectSession }, { createMainProjectAdmission }] = await Promise.all([
+        import("../project/projectSession.ts"),
+        import("./mainProjectAdmission.ts"),
+      ]);
+      if (!current()) {
+        applySessionMode(stepSessionMode(sessionMode, { type: "abortSessionOpen", epoch }));
+        return { status: "stale" };
+      }
+      // A room can finish while these modules load. Open the confirmed
+      // stored body, including its files, source claims and generation. A
+      // session already open for this game opened on it and checks each
+      // write's generation, so a publish may still be saving: storage is
+      // not asked again.
+      const existing = activeProjectSession(sessionMode);
+      if (!game.installed && !(existing && !existing.closed)) {
+        await adoptStoredProject(game, STALE_SAVE_MESSAGE);
+        if (!current()) {
+          applySessionMode(stepSessionMode(sessionMode, { type: "abortSessionOpen", epoch }));
+          return { status: "stale" };
         }
-        const admission = createMainProjectAdmission({
-          ...grant,
-          query: link.query,
-          current,
-          waitForContinue: () => executionDebug?.waitForContinue(),
-          acceptedImage: () => projectSession?.model.capture().lastAdmissibleBuild,
-        });
-        projectSession = openProjectSession({
-          data: game.authoredGame!,
-          lifetime: game.historyLifetime!,
-          ...(game.installed && game.progressTarget
-            ? { forkParent: game.progressTarget.identity }
-            : {}),
-          admission,
-          current,
-          ...createProjectPublication({
-            getGame: () => game,
-            setGame(next) {
-              game = next;
-              lifecycle.setBootedGame(game);
-            },
-            state,
-            current,
-            progressOwnership,
-            autosaveController,
-            hook,
-            publishHook: link.publishHook,
-            useGameFiles: (files) => audio?.useGameFiles(files),
-            admitted(outcome) {
-              roomMap.value?.projectImageAdmitted(outcome.patchGeneration);
-              const frame = link.getLatestFrame();
-              if (frame !== null) roomMap.value?.observeFrame(frame);
-            },
-          }),
-          saved(data, _lifetime, generation) {
-            if (current()) {
-              advanceAuthoring(game, data.authoringState, data.workspace);
-              if (game.authoredGame) game.authoredGame.generation = generation;
-            }
-          },
-          checkpointReady() {
-            if (current() && !game.installed) void autosaveController.flushAutosave();
-          },
-          roomGenerationChanged(enabled) {
-            if (!current()) return;
-            link.getWorker()?.postMessage({ type: "authorRooms", enabled } satisfies WorkerInbound);
-            state.patchTick++;
-          },
-          changed() {
-            if (current()) {
-              state.status = projectSession?.saveStatus().message ?? "";
-              pendingProjectRestart.value = projectSession?.pendingRestart ?? null;
-            }
-          },
-        });
-        state.patchTick++;
-        if ((await projectSession.ready) && current()) void autosaveController.flushAutosave();
-      })
-      .catch((error: unknown) => {
-        if (
-          projectOpenEpoch !== epoch ||
-          lifecycle.getBootedGame() !== game ||
-          link.getWorker() !== worker
-        )
-          return;
-        projectSessionOpeningError = error;
-        if (error instanceof ResourceCommitError && error.behindStorage) {
-          if (error.removed) tellRemoved();
-          else tellBehindStorage();
-        } else state.status = String(error instanceof Error ? error.message : error);
-      })
-      .finally(() => {
-        if (projectSessionOpening === grant.runToken) projectSessionOpening = undefined;
+      }
+      const admission = createMainProjectAdmission({
+        ...grant,
+        query: link.query,
+        current,
+        waitForContinue: () => executionDebugLoader.peek()?.waitForContinue(),
+        acceptedImage: () => activeProjectSession(sessionMode)?.model.capture().lastAdmissibleBuild,
       });
-    projectSessionOpeningTask = opening;
-    await opening;
+      // Release any previous session once under sessionModeMachine ownership before
+      // constructing the replacement so projectSessionCore's owner map never disposes it again.
+      applySessionMode(stepSessionMode(sessionMode, { type: "releasePreviousSession", epoch }));
+      if (!current()) {
+        applySessionMode(stepSessionMode(sessionMode, { type: "abortSessionOpen", epoch }));
+        return { status: "stale" };
+      }
+      const opened = openProjectSession({
+        data: game.authoredGame!,
+        lifetime: game.historyLifetime!,
+        ...(game.installed && game.progressTarget
+          ? { forkParent: game.progressTarget.identity }
+          : {}),
+        admission,
+        current,
+        ...createProjectPublication({
+          getGame: () => game,
+          setGame(next) {
+            game = next;
+            lifecycle.setBootedGame(game);
+          },
+          state,
+          current,
+          progressOwnership,
+          autosaveController,
+          hook,
+          publishHook: link.publishHook,
+          useGameFiles: (files) => audio?.useGameFiles(files),
+          admitted(outcome) {
+            roomMap.value?.projectImageAdmitted(outcome.patchGeneration);
+            const frame = link.getLatestFrame();
+            if (frame !== null) roomMap.value?.observeFrame(frame);
+          },
+        }),
+        saved(data, _lifetime, generation) {
+          if (current()) {
+            advanceAuthoring(game, data.authoringState, data.workspace);
+            if (game.authoredGame) game.authoredGame.generation = generation;
+          }
+        },
+        checkpointReady() {
+          if (current() && !game.installed) void autosaveController.flushAutosave();
+        },
+        roomGenerationChanged(enabled) {
+          if (!current()) return;
+          link.getWorker()?.postMessage({ type: "authorRooms", enabled } satisfies WorkerInbound);
+          state.patchTick++;
+        },
+        changed() {
+          if (current()) {
+            const active = activeProjectSession(sessionMode);
+            state.status = active?.saveStatus().message ?? "";
+            pendingProjectRestart.value = active?.pendingRestart ?? null;
+          }
+        },
+      });
+      if (!current()) {
+        opened.dispose();
+        applySessionMode(stepSessionMode(sessionMode, { type: "abortSessionOpen", epoch }));
+        return { status: "stale" };
+      }
+      applySessionMode(
+        stepSessionMode(sessionMode, { type: "resolveSessionOpen", epoch, session: opened }),
+      );
+      if (!isSessionEpochCurrent(sessionMode, epoch) || sessionMode.session.phase !== "open")
+        return { status: "stale" };
+      state.patchTick++;
+      if ((await opened.ready) && current()) void autosaveController.flushAutosave();
+      const afterReady = currentSessionState();
+      if (
+        afterReady.epoch !== epoch ||
+        afterReady.phase !== "open" ||
+        afterReady.session !== opened ||
+        opened.closed
+      )
+        return { status: "stale" };
+      return { status: "open", session: opened };
+    } catch (error: unknown) {
+      if (
+        !isSessionEpochCurrent(sessionMode, epoch) ||
+        lifecycle.getBootedGame() !== game ||
+        link.getWorker() !== worker
+      ) {
+        applySessionMode(stepSessionMode(sessionMode, { type: "abortSessionOpen", epoch }));
+        return { status: "stale" };
+      }
+      applySessionMode(stepSessionMode(sessionMode, { type: "failSessionOpen", epoch, error }));
+      if (error instanceof ResourceCommitError && error.behindStorage) {
+        if (error.removed) tellRemoved();
+        else tellBehindStorage();
+      } else state.status = String(error instanceof Error ? error.message : error);
+      return { status: "failed", error };
+    } finally {
+      settled.resolve();
+    }
   }
 
   async function ensureConversationProject(): Promise<ProjectSession | null> {
     const game = lifecycle.getBootedGame();
     const worker = link.getWorker();
     if (!game || game.installed) return null;
-    if (conversationProjectOpening?.game === game && conversationProjectOpening.worker === worker)
-      return conversationProjectOpening.task;
-    if (projectSession) {
-      await projectSession.ready;
-      return projectSession;
+    const existingOpening = matchConversationProjectOpening(sessionMode, game, worker);
+    if (existingOpening) return existingOpening;
+    const currentState = currentSessionState();
+    if (currentState.phase === "opening") {
+      const { epoch, task } = currentState;
+      await task;
+      if (lifecycle.getBootedGame() !== game || link.getWorker() !== worker) return null;
+      const settled = currentSessionState();
+      if (settled.epoch !== epoch) return null;
+      if (settled.phase === "failed") throw settled.error;
+      if (settled.phase !== "open" || settled.session.closed) return null;
+      const liveSession = settled.session;
+      await liveSession.ready;
+      const after = currentSessionState();
+      return lifecycle.getBootedGame() === game &&
+        link.getWorker() === worker &&
+        after.phase === "open" &&
+        after.epoch === epoch &&
+        after.session === liveSession &&
+        !liveSession.closed
+        ? liveSession
+        : null;
     }
-    const opening = { game, worker, task: acquireConversationProject(game, worker) };
-    conversationProjectOpening = opening;
+    if (currentState.phase === "open" && !currentState.session.closed) {
+      const liveSession = currentState.session;
+      const liveEpoch = currentState.epoch;
+      await liveSession.ready;
+      const after = currentSessionState();
+      return lifecycle.getBootedGame() === game &&
+        link.getWorker() === worker &&
+        after.phase === "open" &&
+        after.epoch === liveEpoch &&
+        after.session === liveSession &&
+        !liveSession.closed
+        ? liveSession
+        : null;
+    }
+    const openingTask: Promise<ProjectSession | null> = acquireConversationProject(
+      game,
+      worker,
+      () =>
+        matchConversationProjectOpening(sessionMode, game, worker) === openingTask &&
+        lifecycle.getBootedGame() === game &&
+        link.getWorker() === worker,
+    );
+    applySessionMode(
+      stepSessionMode(sessionMode, {
+        type: "startConversationProjectOpening",
+        game,
+        worker,
+        task: openingTask,
+      }),
+    );
     try {
-      return await opening.task;
+      return await openingTask;
     } finally {
-      if (conversationProjectOpening === opening) conversationProjectOpening = undefined;
+      applySessionMode(
+        stepSessionMode(sessionMode, {
+          type: "finishConversationProjectOpening",
+          task: openingTask,
+        }),
+      );
     }
   }
 
   async function acquireConversationProject(
     game: BootedGame,
     worker: Worker | null,
+    isCurrentOpening: () => boolean,
   ): Promise<ProjectSession | null> {
     if (!game.authoredGame)
       throw new Error("The project is unavailable. Reopen the game to continue.");
+    const liveSession = activeProjectSession(sessionMode);
     if (
       !game.installed &&
       game.authoredGame.projectHistory === undefined &&
-      !(projectSession && !projectSession.closed)
+      !(liveSession && !liveSession.closed)
     ) {
       try {
         await adoptStoredProject(game, STALE_SAVE_MESSAGE);
-        if (lifecycle.getBootedGame() !== game || link.getWorker() !== worker) return null;
+        if (!isCurrentOpening()) return null;
       } catch (error) {
-        if (lifecycle.getBootedGame() !== game || link.getWorker() !== worker) return null;
+        if (!isCurrentOpening()) return null;
         if (error instanceof ResourceCommitError && error.behindStorage) {
           if (error.removed) tellRemoved();
           else tellBehindStorage();
@@ -659,17 +856,17 @@ export function useEngine(
       ...(data.workspace ? { documents: data.workspace } : {}),
       ...(data.projectHistory ? { history: data.projectHistory } : {}),
     });
-    if (lifecycle.getBootedGame() !== game || link.getWorker() !== worker) return null;
+    if (!isCurrentOpening()) return null;
     if (!reply.grant) throw new Error(reply.reason ?? "The project conversation could not open.");
-    await openSession(reply.grant);
-    if (lifecycle.getBootedGame() !== game || link.getWorker() !== worker) return null;
-    if (projectSessionOpeningError !== undefined) throw projectSessionOpeningError;
-    return projectSession;
+    const opened = await openSession(reply.grant);
+    if (!isCurrentOpening()) return null;
+    if (opened.status === "failed") throw opened.error;
+    const live = currentSessionState();
+    return live.phase === "open" && !live.session.closed ? live.session : null;
   }
   async function adoptHistorySession(game: BootedGame, boot: HistoryBoot, snapshot: unknown) {
     const worker = link.getWorker();
-    const editable = projectSession !== null || projectMode === "create";
-    const { loadAuthoredGame } = await import("../project/gameStorage.ts");
+    const editable = activeProjectSession(sessionMode) !== null || sessionMode.mode === "create";
     if (lifecycle.getBootedGame() !== game || link.getWorker() !== worker) return;
     if (!editable || game.installed || !game.projectId) {
       const controller = await loadAuthoringController();
@@ -679,25 +876,14 @@ export function useEngine(
         game.authoredGame = (await loadAuthoredGame(game.projectId)) ?? game.authoredGame;
       return;
     }
-    projectOpenEpoch++;
-    projectSession?.dispose();
-    projectSession = null;
+    applySessionMode(stepSessionMode(sessionMode, { type: "resetSession" }));
     pendingProjectRestart.value = null;
     const data = await loadAuthoredGame(game.projectId);
     if (lifecycle.getBootedGame() !== game || link.getWorker() !== worker) return;
     if (data === null) throw new Error("The saved project is missing. Reopen the game.");
-    const [
-      { readProjectWorkspace },
-      { historyProjectDocuments },
-      { readProjectDocuments },
-      { diffProjectDocuments },
-      { detectProfile },
-    ] = await Promise.all([
-      import("../../../src/authoring/projectWorkspace.ts"),
+    const [{ historyProjectDocuments }, { readProjectDocuments }] = await Promise.all([
       import("../history/historyProject.ts"),
       import("../../../src/authoring/projectDocuments.ts"),
-      import("../../../src/authoring/projectContent.ts"),
-      import("../../../src/runtime/profile.ts"),
     ]);
     const files = Object.fromEntries(
       Object.entries(boot.files).map(([name, bytes]) => [name, base64ToBytes(bytes)]),
@@ -713,13 +899,13 @@ export function useEngine(
       data.workspace ? readProjectWorkspace(data.workspace) : {},
     );
     if (lifecycle.getBootedGame() !== game || link.getWorker() !== worker) return;
-    const reply = await link.query("projectCreate", { progressMode: projectMode });
+    const reply = await link.query("projectCreate", { progressMode: sessionMode.mode });
     if (lifecycle.getBootedGame() !== game || link.getWorker() !== worker) return;
     if (!reply.grant) throw new Error(reply.reason ?? "Open this game in Create to edit it.");
     game.authoredGame = data;
     await openSession(reply.grant);
     if (lifecycle.getBootedGame() !== game || link.getWorker() !== worker) return;
-    const session = projectSession as ProjectSession | null;
+    const session = activeProjectSession(sessionMode);
     if (session === null)
       throw new Error("The adopted project could not be opened. Reopen the game.");
     const changes = diffProjectDocuments(session.model.capture().documents(), documents);
@@ -736,43 +922,45 @@ export function useEngine(
     }
   }
   const playerSentences = shallowRef<readonly PlayerSentence[]>([]);
-  let sentenceTools: typeof PlayerSentenceTools | undefined;
+  const sentenceToolsLoader = createLazySingleton(() => import("../project/playerSentences.ts"));
   let triedProject = "";
   const pendingSentences: Omit<PlayerSentence, "count">[] = [];
   function loadTried(): void {
-    if (!sentenceTools) return;
+    const tools = sentenceToolsLoader.peek();
+    if (!tools) return;
     const project = lifecycle.getBootedGame()?.projectId ?? "";
     if (project === triedProject) return;
     triedProject = project;
-    playerSentences.value = project ? sentenceTools.readPlayerSentences(project) : [];
+    playerSentences.value = project ? tools.readPlayerSentences(project) : [];
   }
   async function loadPlayerSentences(): Promise<void> {
-    sentenceTools ??= await import("../project/playerSentences.ts");
+    const tools = await sentenceToolsLoader.load();
     loadTried();
     for (const entry of pendingSentences.splice(0))
-      playerSentences.value = sentenceTools.recordPlayerSentence(playerSentences.value, entry);
-    if (triedProject) sentenceTools.savePlayerSentences(triedProject, playerSentences.value);
+      playerSentences.value = tools.recordPlayerSentence(playerSentences.value, entry);
+    if (triedProject) tools.savePlayerSentences(triedProject, playerSentences.value);
   }
   link.deps.missedSentence = (msg) => {
-    if (projectMode !== "create") return;
-    if (!sentenceTools) {
+    if (sessionMode.mode !== "create") return;
+    const tools = sentenceToolsLoader.peek();
+    if (!tools) {
       pendingSentences.push({ text: msg.text, room: msg.room, unknown: msg.unknown });
-      void loadPlayerSentences();
+      void loadPlayerSentences().catch(() => {});
       return;
     }
     loadTried();
-    playerSentences.value = sentenceTools.recordPlayerSentence(playerSentences.value, msg);
-    if (triedProject) sentenceTools.savePlayerSentences(triedProject, playerSentences.value);
+    playerSentences.value = tools.recordPlayerSentence(playerSentences.value, msg);
+    if (triedProject) tools.savePlayerSentences(triedProject, playerSentences.value);
   };
   link.deps.projectBooted = (msg) => {
-    openSession(msg.projectAdmission);
+    void openSession(msg.projectAdmission);
     playerSentences.value = [];
     pendingSentences.length = 0;
     triedProject = "";
     loadTried();
     link.getWorker()?.postMessage({
       type: "observeSentences",
-      enabled: projectMode === "create",
+      enabled: sessionMode.mode === "create",
     } satisfies WorkerInbound);
   };
 
@@ -788,52 +976,63 @@ export function useEngine(
 
   let historyController: ReturnType<typeof useHistoryController> | undefined;
 
-  let authoringController: ReturnType<typeof useAuthoringController> | null = null;
-  let authoringLoading: Promise<ReturnType<typeof useAuthoringController>> | undefined;
-  function loadAuthoringController(): Promise<ReturnType<typeof useAuthoringController>> {
-    authoringLoading ??= import("../authoring/useAuthoringController.ts").then(
-      ({ useAuthoringController }) => {
-        authoringController = useAuthoringController({
-          state,
-          getProjectSession: () => projectSession,
-          ensureProjectSession: ensureConversationProject,
-          getConversationMode: () => projectMode,
-          getWorker: link.getWorker,
-          query: link.query,
-          awaitPatched: link.awaitPatched,
-          logAgent,
-          readFrames: async (req) => (await loadEngineDebug()).readFrames(req),
-          pauseEngine,
-          resumeEngine,
-          getBootedGame: () => lifecycle.getBootedGame(),
-          setBootedGame: (game) => lifecycle.setBootedGame(game),
-          flushAutosave: () => autosaveController.flushAutosave(),
-          getAutosaveWrite: () => autosaveController.getAutosaveWrite(),
-          clearAutosave,
-          onRemixCreated: (remixProjectId) => {
-            // The remix boot already installed and bound the saved body's physical
-            // target; the resume pointer names that exact locator — but only while
-            // the slot still holds the project this callback reports. A completion
-            // for a world that was replaced since writes nothing and resets nothing.
-            const booted = lifecycle.getBootedGame();
-            const target =
-              booted !== null && !booted.installed && booted.projectId === remixProjectId
-                ? resolveProgressTarget(booted)
-                : null;
-            if (target?.kind !== "project" || target.project !== remixProjectId) return;
-            writeResumePointer(localStorage, target.locator);
-            autosaveController.reset();
-            hook.autosave = -1;
-          },
-          configForGame: (projectId, config) => lifecycle.configForGame(projectId, config),
-          getLlmConfig: () => activeLlmConfig,
-          getRoomNotes: (room) => roomMap.value?.noteIntentFor(room) ?? [],
-          onBehindStorage: tellBehindStorage,
-        });
-        return authoringController;
+  const authoringLoader = createLazySingleton(async () => {
+    const { useAuthoringController } = await import("../authoring/useAuthoringController.ts");
+    return useAuthoringController({
+      state,
+      getProjectSession: () => mountedProjectSession(sessionMode),
+      ensureProjectSession: ensureConversationProject,
+      getConversationMode: () => sessionMode.mode,
+      getWorker: link.getWorker,
+      query: link.query,
+      awaitPatched: link.awaitPatched,
+      logAgent,
+      readFrames: async (req) => (await loadEngineDebug()).readFrames(req),
+      pauseEngine,
+      resumeEngine,
+      getBootedGame: () => lifecycle.getBootedGame(),
+      setBootedGame: (next) => {
+        const previous = lifecycle.getBootedGame();
+        lifecycle.setBootedGame(next);
+        if (previous !== null && next !== null && previous !== next) {
+          applySessionMode(
+            stepSessionMode(sessionMode, {
+              type: "rebindConversationTransitionGame",
+              fromGame: previous,
+              toGame: next,
+              worker: link.getWorker(),
+            }),
+          );
+        }
       },
-    );
-    return authoringLoading;
+      flushAutosave: () => autosaveController.flushAutosave(),
+      getAutosaveWrite: () => autosaveController.getAutosaveWrite(),
+      clearAutosave,
+      onRemixCreated: (remixProjectId) => {
+        // The remix boot already installed and bound the saved body's physical
+        // target; the resume pointer names that exact locator — but only while
+        // the slot still holds the project this callback reports. A completion
+        // for a world that was replaced since writes nothing and resets nothing.
+        const booted = lifecycle.getBootedGame();
+        const target =
+          booted !== null && !booted.installed && booted.projectId === remixProjectId
+            ? resolveProgressTarget(booted)
+            : null;
+        if (target?.kind !== "project" || target.project !== remixProjectId) return;
+        writeResumePointer(localStorage, target.locator);
+        autosaveController.reset();
+        hook.autosave = -1;
+      },
+      configForGame: (projectId, config) => lifecycle.configForGame(projectId, config),
+      getLlmConfig: () => activeLlmConfig,
+      getRoomNotes: (room) => roomMap.value?.noteIntentFor(room) ?? [],
+      onBehindStorage: tellBehindStorage,
+    });
+  });
+  let authoringRequested = false;
+  function loadAuthoringController(): Promise<ReturnType<typeof useAuthoringController>> {
+    authoringRequested = true;
+    return authoringLoader.load();
   }
 
   const testRecorder = useTestRecorder({
@@ -842,7 +1041,7 @@ export function useEngine(
     query: link.query,
     logAgent,
     getBootedGame: () => lifecycle.getBootedGame(),
-    getProjectSession: () => projectSession,
+    getProjectSession: () => mountedProjectSession(sessionMode),
     flushAutosave: () => autosaveController.flushAutosave(),
   });
 
@@ -854,6 +1053,7 @@ export function useEngine(
   const lifecycle = useGameLifecycle({
     getAmigaRegion: () => amigaSettings.region.value,
     getPcDisplay: () => pcDisplaySettings.display.value,
+    wrapBinary: markRaw,
     state,
     hook,
     get audio() {
@@ -863,7 +1063,7 @@ export function useEngine(
     link,
     autosave: autosaveController,
     get authoring() {
-      return authoringController;
+      return authoringLoader.peek() ?? null;
     },
     ensureAuthoring: loadAuthoringController,
     prepareRun,
@@ -883,16 +1083,16 @@ export function useEngine(
     stopHistoryWriter: () => historyController?.stopWriterRenewal(),
     pendingEditorChanges: () =>
       (engineOptions?.pendingEditorChanges?.() ?? false) ||
-      (projectSession?.pendingChanges ?? false),
+      (activeProjectSession(sessionMode)?.pendingChanges ?? false),
     flushProject: async () => {
-      if (projectSession?.saveStatus().state === "conflict") return;
+      if (activeProjectSession(sessionMode)?.saveStatus().state === "conflict") return;
       await engineOptions?.flushWorkspace?.();
-      const session = projectSession;
+      const session = activeProjectSession(sessionMode);
       if (session === null) return;
       await session.flush();
       if (session.saveStatus().state !== "saved") throw new Error(session.saveStatus().message);
     },
-    getProjectMode: () => projectMode,
+    getProjectMode: () => sessionMode.mode,
     getSessionId: () => activeWalkthroughSession,
     nextSessionId: () => ++activeWalkthroughSession,
     acquirePlayOwnership: async (game) => {
@@ -939,9 +1139,9 @@ export function useEngine(
     // the tape records the state after the cause that produced it — and
     // the saved room's install confirmation reads the game back after it.
     hostAnswered: (req: LlmRequest) => {
-      if (req.op === "room") authoringController?.roomAnswered();
+      if (req.op === "room") authoringLoader.peek()?.roomAnswered();
     },
-    getAgentSession: () => authoringController?.getSession() ?? null,
+    getAgentSession: () => authoringLoader.peek()?.getSession() ?? null,
     getReplayDriver: () => replayDriver,
     gameQuit: () => void lifecycle.gameQuit(),
     observeCycle: startOverNote.observeCycle,
@@ -1016,7 +1216,7 @@ export function useEngine(
    */
   function holdAgentPause(): void {
     const held = pauseOwners().includes("powerUp");
-    const wanted = projectMode === "play" && state.powerUp.open;
+    const wanted = sessionMode.mode === "play" && state.powerUp.open;
     if (wanted && !held) pauseEngine("powerUp");
     else if (!wanted && held) resumeEngine("powerUp");
   }
@@ -1029,7 +1229,7 @@ export function useEngine(
     const generation = ++powerUpVisibilityGeneration;
     const game = lifecycle.getBootedGame();
     const worker = link.getWorker();
-    const mode = projectMode;
+    const mode = sessionMode.mode;
     state.powerUp.open = true;
     try {
       const controller = await loadAuthoringController();
@@ -1037,7 +1237,7 @@ export function useEngine(
         generation !== powerUpVisibilityGeneration ||
         lifecycle.getBootedGame() !== game ||
         link.getWorker() !== worker ||
-        projectMode !== mode
+        sessionMode.mode !== mode
       )
         return;
       await controller.openPowerUp(...args);
@@ -1046,7 +1246,7 @@ export function useEngine(
         generation === powerUpVisibilityGeneration &&
         lifecycle.getBootedGame() === game &&
         link.getWorker() === worker &&
-        projectMode === mode
+        sessionMode.mode === mode
       )
         state.powerUp.error = "Agent could not load. Reload the page and try again.";
     }
@@ -1054,7 +1254,7 @@ export function useEngine(
   function closePowerUp(): void {
     powerUpVisibilityGeneration++;
     state.powerUp.open = false;
-    authoringController?.closePowerUp();
+    authoringLoader.peek()?.closePowerUp();
     // A hold taken before the authoring controller loaded ends here.
     if (pauseOwners().includes("powerUp")) resumeEngine("powerUp");
   }
@@ -1103,14 +1303,19 @@ export function useEngine(
   }
 
   const updateAiConfig = createAiConfigUpdater({
-    getController: () => authoringController,
-    getLoading: () => authoringLoading,
+    getController: () => authoringLoader.peek() ?? null,
+    getLoading: () =>
+      authoringLoader.pending() ??
+      (lifecycle.getBootedGame() !== null &&
+      (authoringRequested || activeProjectSession(sessionMode) !== null || state.powerUp.open)
+        ? loadAuthoringController()
+        : undefined),
     getOwner: () => ({
       game: lifecycle.getBootedGame(),
       worker: link.getWorker(),
-      mode: projectMode,
-      modeGeneration: projectModeChange,
-      project: projectSession,
+      mode: sessionMode.mode,
+      modeGeneration: sessionMode.modeEpoch,
+      project: mountedProjectSession(sessionMode),
       sessionId: activeWalkthroughSession,
     }),
     publish(config, commit) {
@@ -1122,24 +1327,36 @@ export function useEngine(
   const { startTestRecording, stopTestRecording, cancelTestRecording, saveRecordedTest, runTests } =
     testRecorder;
 
+  const audioLoader = createLazySingleton(async () => {
+    const { AgiAudio } = await import("../audio/AgiAudio.ts");
+    if (engineDisposed) throw new Error("Engine disposed while loading audio.");
+    const instance = new AgiAudio({
+      mode: state.soundMode,
+      muted: state.soundMuted,
+      paused: state.paused,
+      amigaRegion: amigaSettings.region.value,
+      prewarmed: gameplayAudioGesture.take(),
+      onSoundLockChange: (locked) => {
+        if (!engineDisposed) state.soundLocked = locked;
+      },
+    });
+    if (engineDisposed) {
+      void instance.close();
+      throw new Error("Engine disposed while initializing audio.");
+    }
+    audio = instance;
+    state.soundLocked = instance.isLocked;
+    detachAudioGesture?.();
+    detachAudioGesture = gameplayAudioGesture.attach(() => {
+      if (!state.paused && !state.soundMuted) instance.unlockFromGesture();
+    });
+    audio.setPaused(state.paused);
+    if (import.meta.env?.DEV)
+      (window as unknown as { __AGI_AUDIO__: AgiAudio }).__AGI_AUDIO__ = audio;
+    return audio;
+  });
   function loadAudio(): Promise<AgiAudio> {
-    audioLoading ??= import("../audio/AgiAudio.ts")
-      .then(({ AgiAudio }) => {
-        audio = new AgiAudio({
-          mode: state.soundMode,
-          muted: state.soundMuted,
-          amigaRegion: amigaSettings.region.value,
-        });
-        audio.setPaused(state.paused);
-        if (import.meta.env?.DEV)
-          (window as unknown as { __AGI_AUDIO__: AgiAudio }).__AGI_AUDIO__ = audio;
-        return audio;
-      })
-      .catch((error: unknown) => {
-        audioLoading = undefined;
-        throw error;
-      });
-    return audioLoading;
+    return audioLoader.load();
   }
   function toggleMute(): boolean {
     state.soundMuted = !state.soundMuted;
@@ -1157,8 +1374,22 @@ export function useEngine(
       device: mode === "pc-speaker" ? 0 : 1,
     } satisfies WorkerInbound);
   }
-  async function resumeAudio(): Promise<void> {
-    await (await loadAudio()).resume();
+  function resumeAudio(): Promise<void> {
+    // Create and unlock synchronously inside the gesture before any await,
+    // and never block game boot on a pending, rejected, or missing AudioContext.
+    if (engineDisposed || state.soundMuted) return Promise.resolve();
+    if (audio !== null) {
+      audio.unlockFromGesture();
+      return Promise.resolve();
+    }
+    if (!state.paused) gameplayAudioGesture.unlock();
+    return loadAudio().then(
+      () => undefined,
+      (error: unknown) => {
+        if (engineDisposed) return undefined;
+        throw error;
+      },
+    );
   }
 
   const walkthrough = useWalkthroughController({
@@ -1205,89 +1436,130 @@ export function useEngine(
   const roomMap = shallowRef<ReturnType<typeof useRoomMap> | null>(null);
   const mapScope = effectScope();
   let historyView: ReturnType<typeof useHistoryView> | undefined;
-  let mapLoading: Promise<void> | undefined;
-  function prepareRun(): Promise<void> {
-    mapLoading ??= Promise.all([
+  const runPreparationLoader = createLazySingleton<void>(async () => {
+    const [{ useRoomMap }, { useHistoryController }, { useHistoryView }] = await Promise.all([
       import("../world/useRoomMap.ts"),
       import("../history/useHistoryController.ts"),
       import("../history/useHistoryView.ts"),
       loadAudio(),
-    ]).then(([{ useRoomMap }, { useHistoryController }, { useHistoryView }]) => {
-      historyController = useHistoryController({
-        state,
-        getBootedGame: () => lifecycle.getBootedGame(),
-        getProfile: () => state.profile,
-        scheduleRenewal: (callback, delay) => {
-          const timer = setTimeout(callback, delay);
-          return () => clearTimeout(timer);
-        },
-        logAgent,
-        retryWorker: () =>
-          link.getWorker()?.postMessage({ type: "historyRetry" } satisfies WorkerInbound),
-      });
-      historyView = useHistoryView({
-        state,
-        getWorker: link.getWorker,
-        query: link.query,
-        getBootedGame: () => lifecycle.getBootedGame(),
-        pauseEngine,
-        resumeEngine,
-        drainHistoryCommits: async () => {
-          await projectSession?.flush();
-          await historyController?.drainHistoryCommits();
-        },
-        highlightRoom: (room) => roomMap.value?.select(room),
-        getSession: () => authoringController?.getSession() ?? null,
-        adoptSession: adoptHistorySession,
-        logAgent,
-        closeAgent: closePowerUp,
-      });
-      link.deps.handleHistoryView = historyView.applyReport;
-      roomMap.value =
-        mapScope.run(() =>
-          useRoomMap({
-            state,
-            hook,
-            getBootedGame: () => lifecycle.getBootedGame(),
-            getSession: () => authoringController?.getSession() ?? null,
-            pauseEngine,
-            resumeEngine,
-            pauseWalkthrough: walkthrough.pauseWalkthrough,
-            resumeWalkthrough: walkthrough.resumeWalkthrough,
-            onWorldEdited: () =>
-              loadAuthoringController().then((controller) => controller.persistSessionState()),
-            buildRoomFromMap: (room, from, notes, exitName) =>
-              loadAuthoringController().then((controller) =>
-                controller.buildRoomFromMap(room, from, notes, exitName),
-              ),
-          }),
-        ) ?? null;
+    ]);
+    if (engineDisposed) throw new Error("Engine disposed while preparing run.");
+    const nextHistoryController = useHistoryController({
+      state,
+      getBootedGame: () => lifecycle.getBootedGame(),
+      getProfile: () => state.profile,
+      scheduleRenewal: (callback, delay) => {
+        const timer = setTimeout(callback, delay);
+        return () => clearTimeout(timer);
+      },
+      logAgent,
+      retryWorker: () =>
+        link.getWorker()?.postMessage({ type: "historyRetry" } satisfies WorkerInbound),
     });
-    return mapLoading;
+    const nextHistoryView = useHistoryView({
+      state,
+      getWorker: link.getWorker,
+      query: link.query,
+      getBootedGame: () => lifecycle.getBootedGame(),
+      pauseEngine,
+      resumeEngine,
+      drainHistoryCommits: async () => {
+        await activeProjectSession(sessionMode)?.flush();
+        await historyController?.drainHistoryCommits();
+      },
+      highlightRoom: (room) => roomMap.value?.select(room),
+      getSession: () => authoringLoader.peek()?.getSession() ?? null,
+      adoptSession: adoptHistorySession,
+      logAgent,
+      closeAgent: closePowerUp,
+    });
+    const attemptScope = mapScope.run(() => effectScope());
+    if (engineDisposed || !attemptScope) {
+      nextHistoryController.stopWriterRenewal();
+      throw new Error("Engine disposed while preparing room map.");
+    }
+    let nextRoomMap: ReturnType<typeof useRoomMap> | undefined;
+    try {
+      nextRoomMap = attemptScope.run(() =>
+        useRoomMap({
+          state,
+          hook,
+          getBootedGame: () => lifecycle.getBootedGame(),
+          getSession: () => authoringLoader.peek()?.getSession() ?? null,
+          pauseEngine,
+          resumeEngine,
+          pauseWalkthrough: walkthrough.pauseWalkthrough,
+          resumeWalkthrough: walkthrough.resumeWalkthrough,
+          onWorldEdited: () =>
+            loadAuthoringController().then((controller) => controller.persistSessionState()),
+          buildRoomFromMap: (room, from, notes, exitName) =>
+            loadAuthoringController().then((controller) =>
+              controller.buildRoomFromMap(room, from, notes, exitName),
+            ),
+        }),
+      );
+      if (engineDisposed || !nextRoomMap)
+        throw new Error("Engine disposed while constructing room map.");
+    } catch (error) {
+      attemptScope.stop();
+      nextHistoryController.stopWriterRenewal();
+      throw error;
+    }
+    historyController = nextHistoryController;
+    historyView = nextHistoryView;
+    link.deps.handleHistoryView = nextHistoryView.applyReport;
+    roomMap.value = nextRoomMap;
+  });
+  function prepareRun(): Promise<void> {
+    return runPreparationLoader.load();
   }
 
   async function transitionProjectMode(
-    mode: "create" | "play",
+    mode: ProjectMode,
     restart: boolean,
     change: number,
   ): Promise<boolean> {
-    const prior = projectMode;
+    const prior = sessionMode.mode;
     if (mode === "create") {
       state.checkpointProblem = "";
       state.entryProblem = "";
       state.returnNote = null;
     }
     if (mode === "play" && state.phase === "running") {
-      const reply = await link.query("projectPlay", restart ? { restart: true } : {});
-      if (change !== projectModeChange) return false;
+      const playGame = lifecycle.getBootedGame();
+      const playWorker = link.getWorker();
+      let reply: WorkerQueryPayload["projectPlay"];
+      try {
+        reply = await link.query("projectPlay", restart ? { restart: true } : {});
+      } catch (cause: unknown) {
+        if (
+          !isModeEpochCurrent(sessionMode, change) ||
+          lifecycle.getBootedGame() !== playGame ||
+          link.getWorker() !== playWorker
+        )
+          return false;
+        state.returnProblem =
+          cause instanceof Error && cause.message ? cause.message : "Your game needs a restart.";
+        return false;
+      }
+      if (
+        !isModeEpochCurrent(sessionMode, change) ||
+        lifecycle.getBootedGame() !== playGame ||
+        link.getWorker() !== playWorker
+      )
+        return false;
       if (!reply.ok) {
         state.returnProblem = reply.reason ?? "Your game needs a restart.";
         return false;
       }
       state.returnNote = reply.restartedRoom ?? null;
     }
-    if (mode === "play") state.returnProblem = "";
-    projectMode = mode;
+    if (mode === "play") {
+      state.returnProblem = "";
+      if (state.status === CONVERSATION_TRANSFER_STATUS) state.status = "";
+    }
+    applySessionMode(stepSessionMode(sessionMode, { type: "commitMode", modeEpoch: change, mode }));
+    if (!isModeEpochCurrent(sessionMode, change, mode)) return false;
     holdAgentPause();
     loadTried();
     link.getWorker()?.postMessage({
@@ -1296,6 +1568,16 @@ export function useEngine(
     } satisfies WorkerInbound);
     let game = lifecycle.getBootedGame();
     const worker = link.getWorker();
+    function currentGameBelongsToTransition(): boolean {
+      const currentBooted = lifecycle.getBootedGame();
+      if (currentBooted === game) return true;
+      return (
+        currentBooted !== null &&
+        sessionMode.conversationTransition?.modeEpoch === change &&
+        sessionMode.conversationTransition.worker === worker &&
+        sessionMode.conversationTransition.game === currentBooted
+      );
+    }
     function retainGameOwner(owner: ProjectSession | null, epoch: number): boolean {
       const current = lifecycle.getBootedGame();
       if (current === game) return true;
@@ -1304,9 +1586,9 @@ export function useEngine(
       if (
         !current ||
         !owner ||
-        owner !== projectSession ||
+        owner !== activeProjectSession(sessionMode) ||
         owner.closed ||
-        epoch !== projectOpenEpoch ||
+        !isSessionEpochCurrent(sessionMode, epoch) ||
         link.getWorker() !== worker
       )
         return false;
@@ -1315,8 +1597,8 @@ export function useEngine(
     }
     function refuseOpening(cause: unknown): false {
       if (
-        change === projectModeChange &&
-        lifecycle.getBootedGame() === game &&
+        isModeEpochCurrent(sessionMode, change) &&
+        currentGameBelongsToTransition() &&
         link.getWorker() === worker
       ) {
         state.status = String(cause);
@@ -1326,106 +1608,132 @@ export function useEngine(
               ? PROJECT_REMOVED_MESSAGE
               : STALE_SAVE_MESSAGE
             : "Could not open Create. Reload and try again.";
-        projectMode = prior;
+        applySessionMode(
+          stepSessionMode(sessionMode, { type: "rollbackMode", modeEpoch: change, mode: prior }),
+        );
         holdAgentPause();
       }
       return false;
     }
     if (mode === "create" && game?.installed && !game.authoredGame && game.historyLifetime) {
       const original = game;
-      state.status = "Finishing the current conversation before opening Create…";
-      const chats = await (await loadAuthoringController()).prepareConversationTransfer();
+      state.status = CONVERSATION_TRANSFER_STATUS;
+      let chats: Awaited<
+        ReturnType<ReturnType<typeof useAuthoringController>["prepareConversationTransfer"]>
+      >;
+      try {
+        chats = await (await loadAuthoringController()).prepareConversationTransfer();
+      } catch (cause: unknown) {
+        return refuseOpening(cause);
+      }
+      const currentBooted = lifecycle.getBootedGame();
       if (
-        lifecycle.getBootedGame() !== original ||
         link.getWorker() !== worker ||
-        change !== projectModeChange ||
-        projectMode !== mode
+        !isModeEpochCurrent(sessionMode, change, mode) ||
+        currentBooted === null
       )
         return false;
-      const id = requireProjectId(`edition-${crypto.randomUUID()}`);
-      game = {
-        ...game,
-        projectId: id,
-        authoredGame: {
+      if (currentBooted !== original) {
+        // A Play conversation finishing inside prepareConversationTransfer() may fork
+        // the catalog game into a remix on the same worker via setBootedGame.
+        const reboundToCurrent =
+          sessionMode.conversationTransition?.modeEpoch === change &&
+          sessionMode.conversationTransition.worker === worker &&
+          sessionMode.conversationTransition.game === currentBooted;
+        if (!reboundToCurrent || !currentBooted.authoredGame) return false;
+        game = currentBooted;
+        state.status = "";
+      } else {
+        const id = requireProjectId(`edition-${crypto.randomUUID()}`);
+        game = {
+          ...game,
           projectId: id,
-          title: game.title,
-          authoredAt: new Date().toISOString(),
-          files: game.files,
-          words: game.words,
-          imported: true,
-          roomGeneration: false,
-          ...(chats ? { chats } : {}),
-          library: {
-            version: 1,
-            revision: game.revision,
-            source: "folder",
-            profile: roomMap.value?.resources.value.profile?.id ?? "2.936",
-            validation: { status: "ready", message: "Ready to edit" },
+          authoredGame: {
+            projectId: id,
+            title: game.title,
+            authoredAt: new Date().toISOString(),
+            files: game.files,
+            words: game.words,
+            imported: true,
+            roomGeneration: false,
+            ...(chats ? { chats } : {}),
+            library: {
+              version: 1,
+              revision: game.revision,
+              source: "folder",
+              profile: roomMap.value?.resources.value.profile?.id ?? "2.936",
+              validation: { status: "ready", message: "Ready to edit" },
+            },
           },
-        },
-      };
-      lifecycle.setBootedGame(game);
-      if (conversationTransition?.game === original && conversationTransition.worker === worker)
-        conversationTransition.game = game;
+        };
+        lifecycle.setBootedGame(game);
+        applySessionMode(
+          stepSessionMode(sessionMode, {
+            type: "rebindConversationTransitionGame",
+            fromGame: original,
+            toGame: game,
+            worker,
+          }),
+        );
+        state.status = "";
+      }
     }
     if (mode !== "create" || !game?.authoredGame || state.phase !== "running") return true;
-    const acquisition = conversationProjectOpening;
-    if (acquisition?.game === game && acquisition.worker === worker) {
+    const acquisition = matchConversationProjectOpening(sessionMode, game, worker);
+    if (acquisition) {
       let openingFailure: unknown;
-      const acquired = await acquisition.task.catch((cause: unknown) => {
+      const acquired = await acquisition.catch((cause: unknown) => {
         openingFailure = cause;
         return null;
       });
       if (
-        change !== projectModeChange ||
-        projectMode !== mode ||
-        !retainGameOwner(acquired, projectOpenEpoch) ||
+        !isModeEpochCurrent(sessionMode, change, mode) ||
+        !retainGameOwner(acquired, sessionMode.session.epoch) ||
         link.getWorker() !== worker ||
         state.phase !== "running"
       )
         return false;
       if (openingFailure !== undefined) return refuseOpening(openingFailure);
-      if (!acquired || projectSession !== acquired) return false;
+      if (!acquired || activeProjectSession(sessionMode) !== acquired) return false;
     }
-    if (projectSessionOpening !== undefined) {
-      const openingRun = projectSessionOpening;
-      const openingEpoch = projectOpenEpoch;
-      await projectSessionOpeningTask;
+    const opening = currentSessionState();
+    if (opening.phase === "opening") {
+      const { runToken: openingRun, epoch: openingEpoch, task } = opening;
+      await task;
+      const settled = currentSessionState();
       if (
-        change !== projectModeChange ||
-        projectMode !== mode ||
-        !retainGameOwner(projectSession, openingEpoch) ||
+        !isModeEpochCurrent(sessionMode, change, mode) ||
+        !retainGameOwner(activeProjectSession(sessionMode), openingEpoch) ||
         link.getWorker() !== worker ||
-        projectOpenEpoch !== openingEpoch
+        settled.epoch !== openingEpoch
       )
         return false;
-      if (projectSessionOpeningError !== undefined)
-        return refuseOpening(projectSessionOpeningError);
-      if (projectSession?.runToken !== openingRun) return false;
+      if (settled.phase === "failed") return refuseOpening(settled.error);
+      if (settled.phase !== "open" || settled.session.runToken !== openingRun) return false;
     }
     // The worker needs the saved cursor before granting a Play-booted game's
     // first editing lane; opening the main-thread session happens afterwards.
     // A session already open for this game opened from a confirmed record,
     // and its writes are generation-checked: its first commit may still be
     // saving, so storage is not asked again.
+    const currentSession = activeProjectSession(sessionMode);
     if (
       !game.installed &&
       game.authoredGame.projectHistory === undefined &&
-      !(projectSession && !projectSession.closed)
+      !(currentSession && !currentSession.closed)
     ) {
       try {
         await adoptStoredProject(game, STALE_SAVE_MESSAGE);
         if (
-          change !== projectModeChange ||
-          projectMode !== mode ||
-          !retainGameOwner(projectSession, projectOpenEpoch) ||
+          !isModeEpochCurrent(sessionMode, change, mode) ||
+          !retainGameOwner(activeProjectSession(sessionMode), sessionMode.session.epoch) ||
           link.getWorker() !== worker ||
           state.phase !== "running"
         )
           return false;
       } catch (cause) {
         if (
-          change === projectModeChange &&
+          isModeEpochCurrent(sessionMode, change) &&
           lifecycle.getBootedGame() === game &&
           link.getWorker() === worker &&
           cause instanceof ResourceCommitError &&
@@ -1440,37 +1748,37 @@ export function useEngine(
     // A Play conversation can open the admission lane without entering Create.
     // Complete the requested worker transition even when that lane already exists.
     const data = game.authoredGame;
-    const owner = projectSession;
-    const ownerEpoch = projectOpenEpoch;
+    const owner = activeProjectSession(sessionMode);
+    const ownerEpoch = sessionMode.session.epoch;
     return link
       .query("projectCreate", {
-        progressMode: projectMode,
+        progressMode: sessionMode.mode,
         ...(data.workspace ? { documents: data.workspace } : {}),
         ...(data.projectHistory ? { history: data.projectHistory } : {}),
       })
       .then(async (reply) => {
         if (
-          change !== projectModeChange ||
-          projectMode !== "create" ||
+          !isModeEpochCurrent(sessionMode, change, "create") ||
           !retainGameOwner(owner, ownerEpoch) ||
           !game ||
           link.getWorker() !== worker
         )
           return false;
         if (!reply.grant) {
-          projectMode = prior;
+          applySessionMode(
+            stepSessionMode(sessionMode, { type: "rollbackMode", modeEpoch: change, mode: prior }),
+          );
           holdAgentPause();
           state.entryProblem = reply.reason ?? "Open this game in Create to edit it.";
           state.status = state.entryProblem;
           return false;
         }
-        if (projectSession && projectSession.runToken !== reply.grant.runToken) {
-          await projectSession.flush();
-          const { loadAuthoredGame } = await import("../project/gameStorage.ts");
+        const existingSession = activeProjectSession(sessionMode);
+        if (existingSession && existingSession.runToken !== reply.grant.runToken) {
+          await existingSession.flush();
           const saved = await loadAuthoredGame(data.projectId);
           if (
-            change !== projectModeChange ||
-            projectMode !== "create" ||
+            !isModeEpochCurrent(sessionMode, change, "create") ||
             lifecycle.getBootedGame() !== game ||
             link.getWorker() !== worker
           )
@@ -1478,48 +1786,38 @@ export function useEngine(
           if (saved === null) throw new Error("The saved project is missing. Reopen the game.");
           game.authoredGame = saved;
         }
-        await openSession(reply.grant);
+        const opened = await openSession(reply.grant);
         if (
-          change !== projectModeChange ||
-          projectMode !== mode ||
+          !isModeEpochCurrent(sessionMode, change, mode) ||
           link.getWorker() !== worker ||
-          !retainGameOwner(projectSession, projectOpenEpoch)
+          !retainGameOwner(activeProjectSession(sessionMode), sessionMode.session.epoch)
         )
           return false;
-        if (projectSessionOpeningError !== undefined) throw projectSessionOpeningError;
-        if (
-          !projectSession ||
-          projectSession.closed ||
-          projectSession.runToken !== reply.grant.runToken
-        )
+        if (opened.status === "failed") throw opened.error;
+        const liveSession = activeProjectSession(sessionMode);
+        if (!liveSession || liveSession.closed || liveSession.runToken !== reply.grant.runToken)
           throw new Error("The project session could not open.");
         return true;
       })
       .catch(refuseOpening);
   }
 
-  function retireConversationTransition(): void {
-    const moving = conversationTransition;
-    conversationTransition = undefined;
-    state.conversationTransitioning = false;
-    moving?.retire();
-  }
-
   async function conversationTransitionReady(): Promise<boolean> {
-    const moving = conversationTransition;
+    const moving = sessionMode.conversationTransition;
     if (!moving) return true;
     if (moving.game !== lifecycle.getBootedGame() || moving.worker !== link.getWorker()) {
-      retireConversationTransition();
+      applySessionMode(stepSessionMode(sessionMode, { type: "retireConversationTransition" }));
       return true;
     }
-    const mode = projectMode;
+    const mode = sessionMode.mode;
     const completed = await moving.task;
-    return (
-      completed &&
-      projectMode === mode &&
-      link.getWorker() === moving.worker &&
-      lifecycle.getBootedGame() === moving.game
-    );
+    return isConversationTransitionSatisfied(sessionMode, {
+      modeEpoch: moving.modeEpoch,
+      expectedMode: mode,
+      completed,
+      currentGame: lifecycle.getBootedGame(),
+      currentWorker: link.getWorker(),
+    });
   }
 
   return {
@@ -1530,40 +1828,41 @@ export function useEngine(
     playerSentences,
     loadPlayerSentences,
     resolvePlayerSentence(entry: PlayerSentence) {
-      if (!sentenceTools) return;
-      playerSentences.value = sentenceTools.resolvePlayerSentence(playerSentences.value, entry);
-      if (triedProject) sentenceTools.savePlayerSentences(triedProject, playerSentences.value);
+      const tools = sentenceToolsLoader.peek();
+      if (!tools) return;
+      playerSentences.value = tools.resolvePlayerSentence(playerSentences.value, entry);
+      if (triedProject) tools.savePlayerSentences(triedProject, playerSentences.value);
     },
-    async setProjectMode(mode: "create" | "play", restart = false): Promise<boolean> {
+    async setProjectMode(mode: ProjectMode, restart = false): Promise<boolean> {
       const game = lifecycle.getBootedGame();
       const worker = link.getWorker();
-      if (
-        mode === "create" &&
-        projectMode === mode &&
-        conversationTransition?.game === game &&
-        conversationTransition.worker === worker
-      )
-        return conversationTransition.task;
-      const change = ++projectModeChange;
-      retireConversationTransition();
-      if (mode !== "create" || !game?.installed || projectSession)
+      const existing = matchConversationTransition(sessionMode, mode, game, worker);
+      if (existing) return existing;
+      applySessionMode(stepSessionMode(sessionMode, { type: "beginModeChange" }));
+      const change = sessionMode.modeEpoch;
+      if (mode !== "create" || !game?.installed || activeProjectSession(sessionMode))
         return transitionProjectMode(mode, restart, change);
       const retired = Promise.withResolvers<boolean>();
-      const moving = {
-        game,
-        worker,
-        task: Promise.race([transitionProjectMode(mode, restart, change), retired.promise]),
-        retire: () => retired.resolve(false),
-      };
-      conversationTransition = moving;
-      state.conversationTransitioning = true;
+      const task = Promise.race([transitionProjectMode(mode, restart, change), retired.promise]);
+      applySessionMode(
+        stepSessionMode(sessionMode, {
+          type: "startConversationTransition",
+          game,
+          worker,
+          modeEpoch: change,
+          task,
+          retire: () => retired.resolve(false),
+        }),
+      );
       try {
-        return await moving.task;
+        return await task;
       } finally {
-        if (conversationTransition === moving) {
-          conversationTransition = undefined;
-          state.conversationTransitioning = false;
-        }
+        applySessionMode(
+          stepSessionMode(sessionMode, {
+            type: "finishConversationTransition",
+            modeEpoch: change,
+          }),
+        );
       }
     },
     takePlayBack: () => {
@@ -1577,47 +1876,47 @@ export function useEngine(
         const game = lifecycle.getBootedGame();
         const worker = link.getWorker();
         const agent = await controller.getConversationAgent();
-        if (conversationTransition) continue;
+        if (sessionMode.conversationTransition !== undefined) continue;
         if (lifecycle.getBootedGame() !== game || link.getWorker() !== worker) return null;
         return agent;
       }
     },
-    getProjectSession: () => projectSession,
+    getProjectSession: () => mountedProjectSession(sessionMode),
     async setRoomGeneration(
       projectId: ProjectId,
       enabled: boolean,
       expectedGeneration?: number,
     ): Promise<void> {
-      const session = projectSession;
+      const session = liveProjectSession(sessionMode);
       const game = lifecycle.getBootedGame();
-      if (session && !session.closed && game?.projectId === projectId) {
+      if (session && game?.projectId === projectId) {
         await session.setRoomGeneration(enabled);
         await session.flush();
         return;
       }
-      const { setStoredRoomGeneration } = await import("../project/gameStorage.ts");
       await setStoredRoomGeneration(projectId, enabled, expectedGeneration);
     },
     previewImageCels(bytes: Uint8Array | null, loops?: readonly number[]): void {
-      if (projectSession)
+      const session = mountedProjectSession(sessionMode);
+      if (session)
         link.getWorker()?.postMessage({
           type: "imageEgoPreview",
-          runToken: projectSession.runToken,
+          runToken: session.runToken,
           bytes,
           ...(loops ? { loops } : {}),
         } satisfies WorkerInbound);
     },
     pendingProjectRestart,
     restartWithChanges() {
-      return projectSession?.restartWithChanges();
+      return mountedProjectSession(sessionMode)?.restartWithChanges();
     },
     reenterRoom() {
-      return projectSession?.reenterRoom();
+      return mountedProjectSession(sessionMode)?.reenterRoom();
     },
     submitProjectEdit(
       edit: { changes: readonly ProjectChange[] } & Omit<ProjectCommitMetadata, "time">,
     ) {
-      const session = projectSession;
+      const session = mountedProjectSession(sessionMode);
       if (session === null) throw new Error("Open this game in Create to edit it.");
       if (edit.author === "creator") return session.stage(edit.changes);
       const proposal = session.model.propose(session.model.capture(), edit.label, edit.changes);
@@ -1628,11 +1927,11 @@ export function useEngine(
         author: edit.author,
       });
     },
-    stopRoomGeneration: () => authoringController?.stopRoomGeneration(),
-    retryRoomGeneration: () => authoringController?.retryRoomGeneration(),
-    stopAgent: () => authoringController?.stopAgent(),
-    continueAgent: (requestLimit?: number) => authoringController?.continueAgent(requestLimit),
-    discardAgent: () => authoringController?.discardAgent(),
+    stopRoomGeneration: () => authoringLoader.peek()?.stopRoomGeneration(),
+    retryRoomGeneration: () => authoringLoader.peek()?.retryRoomGeneration(),
+    stopAgent: () => authoringLoader.peek()?.stopAgent(),
+    continueAgent: (requestLimit?: number) => authoringLoader.peek()?.continueAgent(requestLimit),
+    discardAgent: () => authoringLoader.peek()?.discardAgent(),
     state,
     get audio() {
       return audio!;
@@ -1725,13 +2024,13 @@ export function useEngine(
     observeMapFrame: (frame: Frame) => roomMap.value?.observeFrame(frame),
     readFrames: async (req: Parameters<ReturnType<typeof useEngineDebug>["readFrames"]>[0]) =>
       (await loadEngineDebug()).readFrames(req),
-    getAuthoringSession: () => authoringController?.getSession() ?? null,
+    getAuthoringSession: () => authoringLoader.peek()?.getSession() ?? null,
     getAgentRuntime: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["getAgentRuntime"]>
     ) => (await loadAuthoringController()).getAgentRuntime(...args),
     updateAiConfig,
     openPowerUp(config: LlmConfig) {
-      if (projectMode !== "create") return openPowerUp(config);
+      if (sessionMode.mode !== "create") return openPowerUp(config);
       closePowerUp();
       state.powerUp.open = true;
       state.powerUp.mode = "remix";
@@ -1771,6 +2070,37 @@ export function useEngine(
     currentGame: lifecycle.currentGame,
     getBootedGame: lifecycle.getBootedGame,
     exportCurrentGame: lifecycle.exportCurrentGame,
+    inspectUnbuiltExits: lifecycle.inspectUnbuiltExits,
+    exportOriginalSavFile: (description?: string) =>
+      link.query("exportSav", description === undefined ? {} : { description }, 10_000),
+    importOriginalSavFile: async (
+      bytes: Uint8Array,
+    ): Promise<{
+      ok: boolean;
+      room?: number;
+      error?: string;
+      storageWarning?: string;
+    }> => {
+      const reply = await link.query("importSav", { bytes }, 10_000);
+      if (!reply.ok) {
+        return {
+          ok: false,
+          ...(reply.error ? { error: reply.error } : {}),
+        };
+      }
+      const flush = await autosaveController.flushAutosaveDetailed(3_000);
+      const durable = flush.status === "saved";
+      const storageWarning =
+        reply.warning ??
+        (!durable
+          ? "The save loaded in this tab, but browser storage could not save it. Save inside the game or export a backup before leaving."
+          : undefined);
+      return {
+        ok: true,
+        ...(reply.room !== undefined ? { room: reply.room } : {}),
+        ...(storageWarning ? { storageWarning } : {}),
+      };
+    },
     recoverHistory: () => link.query("historyRecover"),
     startTestRecording,
     stopTestRecording,
@@ -1793,9 +2123,11 @@ export function useEngine(
     /** Boot the running project again from storage under its own AI settings. */
     reloadFromStorage: () => autosaveController.reloadFromStorage(activeLlmConfig),
     flushAutosave: async (timeoutMs?: number) => {
-      const documents = projectSession?.flush().catch((cause: unknown) => {
-        logAgent("error", `Could not save project documents: ${String(cause)}`);
-      });
+      const documents = activeProjectSession(sessionMode)
+        ?.flush()
+        .catch((cause: unknown) => {
+          logAgent("error", `Could not save project documents: ${String(cause)}`);
+        });
       const [progress] = await Promise.all([
         autosaveController.flushAutosave(timeoutMs),
         documents,
@@ -1806,7 +2138,7 @@ export function useEngine(
     lastAutosaveRecord: autosaveController.lastAutosaveRecord,
     loadExecutionDebug,
     get executionDebug() {
-      return executionDebug!;
+      return executionDebugLoader.peek()!;
     },
     setDebugConsumer: async (
       ...args: Parameters<ReturnType<typeof useEngineDebug>["setDebugConsumer"]>

@@ -1,0 +1,122 @@
+/**
+ * Visual release highlights shown in the in-app What's New guide
+ * (WhatsNewDialog.vue). Prepend new visual releases at the top of
+ * RELEASE_HIGHLIGHTS so players who open the site directly can see what
+ * changed without leaving the app.
+ */
+
+export type ReleaseActionKind = "create" | "ai-settings";
+
+interface ReleaseAction {
+  readonly kind: ReleaseActionKind;
+  readonly label: string;
+}
+
+interface ReleaseHighlightItem {
+  readonly id: string;
+  readonly title: string;
+  readonly body: string;
+  /** Path relative to `import.meta.env.BASE_URL` (served from `app/public/`). */
+  readonly image: string;
+  readonly alt: string;
+  readonly action?: ReleaseAction;
+}
+
+interface ReleaseContributor {
+  readonly handle: string;
+  readonly url: string;
+  readonly summary: string;
+}
+
+interface ReleaseSpotlight {
+  readonly title: string;
+  readonly body: string;
+  readonly action: ReleaseAction;
+  readonly linkLabel: string;
+  readonly linkUrl: string;
+}
+
+interface ReleaseHighlight {
+  readonly version: string;
+  readonly tag: string;
+  readonly date: string;
+  readonly title: string;
+  readonly intro: string;
+  readonly releaseUrl: string;
+  readonly spotlight?: ReleaseSpotlight;
+  readonly items: readonly ReleaseHighlightItem[];
+  readonly contributors?: readonly ReleaseContributor[];
+}
+
+export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlight[] = [
+  {
+    version: "1.3",
+    tag: "v1.3.0",
+    date: "2026-12-09",
+    title: "Release 1.3",
+    intro:
+      "Live world-building previews, autonomous AI art, original Sierra save files and smoother play across desktop and phone.",
+    releaseUrl: "https://github.com/monotio/agi/releases/tag/v1.3.0",
+    spotlight: {
+      title: "Built for Gemini 4 and Nano Banana 3",
+      body: "Release 1.3 launches with direct browser support for Google's Gemini 4 models and Nano Banana 3, alongside OpenAI and Anthropic. Gemini 4 writes complete rooms, puzzles, logic and four-voice music, while Nano Banana 3 creates clean transparent character sheets and room art that trace straight into authentic 16-color AGI resources.",
+      action: { kind: "ai-settings", label: "Open AI settings" },
+      linkLabel: "Explore Gemini models",
+      linkUrl: "https://ai.google.dev/gemini-api/docs/models",
+    },
+    items: [
+      {
+        id: "genesis-showreel",
+        title: "Watch your adventure build live",
+        body: "When you start a game with Create with AI, the new live showreel paints each room stroke by stroke in EGA, shows planned rooms, animates new characters and lets you preview the soundtrack while you wait.",
+        image: "releases/1.3/genesis-showreel.png",
+        alt: "Live Genesis showreel painting Castle Courtyard in EGA with room pills, animated hero preview and sound preview button",
+        action: { kind: "create", label: "Make a new game" },
+      },
+      {
+        id: "ai-settings",
+        title: "Separate Agent and Images settings with autonomous AI art",
+        body: "Choose your text model and image generator independently, with Google Gemini 4, Nano Banana 3 native transparency and updated frontier models. With an image key connected, the agent can generate and trace room pictures, priority layers and character cels automatically.",
+        image: "releases/1.3/ai-settings.png",
+        alt: "AI settings dialog with separate Agent and Images sections showing Gemini 4 Neon and Gemini Nano Banana 3",
+        action: { kind: "ai-settings", label: "Open AI settings" },
+      },
+      {
+        id: "save-files",
+        title: "Original Sierra .SAV import and export",
+        body: "Open Settings → This game → Save files… to export or load real DOS, Amiga and Apple IIgs .SAV files (including classic names like KQ1SG.1 and SG.1), preserving Amiga PAL timing.",
+        image: "releases/1.3/save-files.png",
+        alt: "Save files dialog over Adventure Department with Export .SAV and Choose save file controls",
+      },
+      {
+        id: "play-controls",
+        title: "Full screen, exact pixels and effortless controls",
+        body: "Fill your monitor with Full screen under the game, switch CRT to Off for crisp 320 × 200 pixels, press two arrows together to walk diagonally, click or tap to walk in PC games, and unlock sound on the first tap on iPhone.",
+        image: "releases/1.3/play-fullscreen.png",
+        alt: "Adventure Department running with crisp 320 by 200 exact pixels and the Full screen button in the bar underneath",
+      },
+      {
+        id: "phone-touch-keys",
+        title: "Captioned touch keys on phones",
+        body: "The phone Keys panel reads each key's name straight from the game's own menus (such as Save, Restore, Inventory and Esc Menu), keeping unbound keys clean with no guesswork.",
+        image: "releases/1.3/phone-touch-keys.png",
+        alt: "Phone touch controls over Adventure Department with Keys expanded showing menu captions under Esc, F1, F5, F7, F9 and Tab",
+      },
+      {
+        id: "download-exits",
+        title: "Smarter downloads and one-click exit sealing",
+        body: "Download separates private project backups from standard Sierra AGI ZIPs. When a game has exits leading to unbuilt rooms, a clear alert names them and offers one button to ask the agent to seal them cleanly.",
+        image: "releases/1.3/download-exits.png",
+        alt: "Download dialog showing Project file and Playable game ZIP options with an unbuilt room alert and Ask Agent to seal unfinished exits button",
+      },
+    ],
+    contributors: [
+      {
+        handle: "@zephyern",
+        url: "https://github.com/zephyern",
+        summary:
+          "Our first outside contributor, with ten pull requests adding captioned phone touch keys, diagonal arrow walking, PC click-to-walk, Full screen, exact-pixel CRT Off, iPhone audio unlock, compiler binding kinds, catalog cover images and test reliability.",
+      },
+    ],
+  },
+];

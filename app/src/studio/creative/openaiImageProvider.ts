@@ -91,21 +91,27 @@ export type OpenAiImageFailure =
 
 export class OpenAiImageError extends Error {
   readonly reason: OpenAiImageFailure;
+  /** Which image provider raised this error. */
+  readonly provider?: "openai" | "gemini";
   /** Local sub-reason ("oversize", "mask-alpha", ...) or the provider's error.code. */
   readonly code?: string;
   /** HTTP status when a response arrived. */
   readonly status?: number;
   /** `x-request-id` when the provider answered; useful for support. */
   readonly requestId?: string;
+  /** Provider-reported token usage when a billed response was rejected locally. */
+  readonly usage?: OpenAiImageUsage;
   /** A fetch-class failure a browser CORS block can also produce. */
   readonly possiblyCors: boolean;
   constructor(
     reason: OpenAiImageFailure,
     message: string,
     options?: {
+      provider?: "openai" | "gemini";
       code?: string;
       status?: number;
       requestId?: string;
+      usage?: OpenAiImageUsage;
       possiblyCors?: boolean;
       cause?: unknown;
     },
@@ -114,9 +120,11 @@ export class OpenAiImageError extends Error {
     this.name = "OpenAiImageError";
     this.reason = reason;
     this.possiblyCors = options?.possiblyCors ?? false;
+    if (options?.provider !== undefined) this.provider = options.provider;
     if (options?.code !== undefined) this.code = options.code;
     if (options?.status !== undefined) this.status = options.status;
     if (options?.requestId !== undefined) this.requestId = options.requestId;
+    if (options?.usage !== undefined) this.usage = options.usage;
     if (options?.cause !== undefined) this.cause = options.cause;
   }
 }
@@ -142,7 +150,9 @@ function isMinted(error: unknown): error is OpenAiImageError {
 export interface OpenAiImageModel {
   readonly id: string;
   readonly label: string;
-  /** Accepts image inputs on `/v1/images/edits`. */
+  /** Which BYOK provider serves this model; omitted defaults to "openai". */
+  readonly provider?: "openai" | "gemini";
+  /** Accepts image inputs on `/v1/images/edits` or multimodal generation. */
   readonly edits: boolean;
   /** Documented Image API partial-image events. */
   readonly streaming?: boolean;
@@ -166,32 +176,33 @@ const BACKGROUNDS_2: readonly OpenAiImageBackground[] = ["opaque"];
 
 /**
  * The shipped capability table. Sunburst is the precise-editing model and
- * Flare the fast-draft model; both take the xhigh/max quality tiers.
+ * Flare the fast-draft model; both take the xhigh/max quality tiers and handle
+ * reference fidelity automatically (omitting `input_fidelity`).
  * gpt-image-2 stays selectable as the legacy model: quality tops out at
  * high, it rejects `input_fidelity`, and this table admits opaque only —
  * a deployment can widen its own records, the shipped one stays safe.
  * https://developers.openai.com/api/docs/guides/image-generation
  */
 export const OPENAI_IMAGE_MODELS: Readonly<Record<string, OpenAiImageModel>> = Object.freeze({
-  "gpt-image-2.5-sunburst": Object.freeze({
-    id: "gpt-image-2.5-sunburst",
-    label: "GPT Image 2.5 Sunburst",
+  "gpt-image-2.6-sunburst": Object.freeze({
+    id: "gpt-image-2.6-sunburst",
+    label: "GPT Image 2.6 Sunburst",
     edits: true,
     streaming: true,
     mask: true,
-    inputFidelity: true,
+    inputFidelity: false,
     qualities: QUALITIES_25,
     customSizes: true,
     sizes: STANDARD_SIZES,
     backgrounds: BACKGROUNDS_25,
   }),
-  "gpt-image-2.5-flare": Object.freeze({
-    id: "gpt-image-2.5-flare",
-    label: "GPT Image 2.5 Flare",
+  "gpt-image-2.6-flare": Object.freeze({
+    id: "gpt-image-2.6-flare",
+    label: "GPT Image 2.6 Flare",
     edits: true,
     streaming: true,
     mask: true,
-    inputFidelity: true,
+    inputFidelity: false,
     qualities: QUALITIES_25,
     customSizes: true,
     sizes: STANDARD_SIZES,
@@ -213,25 +224,34 @@ export const OPENAI_IMAGE_MODELS: Readonly<Record<string, OpenAiImageModel>> = O
 /** Conservative starting options a caller can present; every request still names its own.
  * @public */
 export const OPENAI_IMAGE_DEFAULTS = Object.freeze({
-  model: "gpt-image-2.5-sunburst",
+  model: "gpt-image-2.6-sunburst",
   quality: "low" as OpenAiImageQuality,
   size: "1024x1024",
   background: "opaque" as OpenAiImageBackground,
 });
 
-/** Engineering admission bounds — a policy ceiling, not a promised dollar cost. */
-export const OPENAI_IMAGE_LIMITS = Object.freeze({
+export interface OpenAiImageLimits {
   /** Selected image inputs on one request: the asset plus approved references. */
-  maxInputImages: 16,
+  readonly maxInputImages: number;
   /** Encoded bytes per input image, mask or returned original. */
-  maxEncodedBytes: CREATIVE_LIMITS.maxFileBytes,
+  readonly maxEncodedBytes: number;
   /** Total encoded input bytes, mask included. */
-  maxInputBytesTotal: 16 * 1024 * 1024,
+  readonly maxInputBytesTotal: number;
   /** Prompt length in UTF-16 code units. */
-  maxPromptLength: 32000,
+  readonly maxPromptLength: number;
   /** Whole-body response ceiling; covers the 4/3 base64 expansion of the output cap. */
-  maxResponseBytes: 12 * 1024 * 1024,
+  readonly maxResponseBytes: number;
   /** Baseline whole-job timeout; quality and pixel count extend it. */
+  readonly timeoutMs: number;
+}
+
+/** Engineering admission bounds — a policy ceiling, not a promised dollar cost. */
+export const OPENAI_IMAGE_LIMITS: OpenAiImageLimits = Object.freeze({
+  maxInputImages: 16,
+  maxEncodedBytes: CREATIVE_LIMITS.maxFileBytes,
+  maxInputBytesTotal: 16 * 1024 * 1024,
+  maxPromptLength: 32000,
+  maxResponseBytes: 12 * 1024 * 1024,
   timeoutMs: 180_000,
 });
 
@@ -283,11 +303,12 @@ interface OpenAiImageMaterialSummary {
  * wire sees.
  */
 export interface OpenAiImageSummary {
-  readonly provider: "openai";
+  readonly provider: "openai" | "gemini";
   readonly kind: OpenAiImageKind;
   readonly role: OpenAiImageRole;
   readonly model: string;
-  readonly endpoint: "/v1/images/generations" | "/v1/images/edits";
+  readonly endpoint:
+    "/v1/images/generations" | "/v1/images/edits" | `/v1beta/models/${string}:generateContent`;
   readonly transport: "json" | "multipart";
   readonly prompt: string;
   readonly promptCodeUnits: number;
@@ -295,7 +316,7 @@ export interface OpenAiImageSummary {
   readonly size: string;
   readonly quality: OpenAiImageQuality;
   readonly background: OpenAiImageBackground;
-  readonly outputFormat: "png";
+  readonly outputFormat: "png" | "image";
   readonly inputFidelity?: "low" | "high";
   /** The asset first (mask order), then the approved references. */
   readonly images: readonly OpenAiImageMaterialSummary[];
@@ -326,6 +347,8 @@ export interface OpenAiImageUsage {
   /** Cached image input, included in inputImageTokens by the provider. */
   readonly inputCachedTokens?: number;
   readonly outputImageTokens?: number;
+  /** Text and thinking output tokens billed separately from image output (Gemini). */
+  readonly outputTextTokens?: number;
 }
 
 /**
@@ -337,11 +360,11 @@ export interface OpenAiImageOffer {
   readonly summary: OpenAiImageSummary;
   /** Descriptor for `encodedBytes`. */
   readonly encoded: BlobRef;
-  /** The exact encoded PNG the provider returned, owned by this offer. */
+  /** The exact encoded image the provider returned, owned by this offer. */
   readonly encodedBytes: Uint8Array;
   readonly width: number;
   readonly height: number;
-  readonly format: "png";
+  readonly format: CreativeImageFormat;
   /** `background: "transparent"` was requested and sent; the PNG may carry alpha. */
   readonly transparent: boolean;
   /** Provider-reported usage, only when actually returned. */
@@ -900,48 +923,54 @@ function parseOffer(
     throw invalidOutput("The provider's response is not JSON.", "json");
   }
   if (!isRecord(parsed)) throw invalidOutput("The provider's response is not an object.", "json");
+  const requestId = boundedMessage(headers.get("x-request-id"), 120, secret);
+  const created = typeof parsed["created"] === "number" ? parsed["created"] : undefined;
+  const usage = readUsage(parsed["usage"]);
+  const failOutput = (message: string, code: string): OpenAiImageError =>
+    new MintedImageError("invalid-output", message, {
+      code,
+      ...(requestId ? { requestId } : {}),
+      ...(usage ? { usage } : {}),
+    });
   const data = parsed["data"];
   if (!Array.isArray(data) || data.length !== 1)
-    throw invalidOutput(
+    throw failOutput(
       `The provider returned ${Array.isArray(data) ? data.length : 0} images; exactly one was requested.`,
       "count",
     );
   const item = data[0];
   if (!isRecord(item) || typeof item["b64_json"] !== "string")
-    throw invalidOutput(
+    throw failOutput(
       isRecord(item) && typeof item["url"] === "string"
         ? "The provider returned a URL; byte output was requested."
         : "The provider returned no image bytes.",
       "missing-image",
     );
   if (parsed["output_format"] !== undefined && parsed["output_format"] !== "png")
-    throw invalidOutput(
+    throw failOutput(
       `The provider answered in '${String(parsed["output_format"])}' format; PNG was requested.`,
       "format",
     );
-  const bytes = decodeBase64Strict(item["b64_json"], OPENAI_IMAGE_LIMITS.maxEncodedBytes);
+  let bytes: Uint8Array;
+  try {
+    bytes = decodeBase64Strict(item["b64_json"], OPENAI_IMAGE_LIMITS.maxEncodedBytes);
+  } catch (error) {
+    if (error instanceof MintedImageError) throw failOutput(error.message, error.code ?? "base64");
+    throw error;
+  }
   const verdict = inspectCreativeImageHeader(bytes);
   if (!verdict.ok)
-    throw invalidOutput(
-      `The provider's image is not a valid PNG: ${verdict.message}`,
-      verdict.reason,
-    );
+    throw failOutput(`The provider's image is not a valid PNG: ${verdict.message}`, verdict.reason);
   const header = verdict.header;
   if (header.format !== "png")
-    throw invalidOutput(
-      `The provider returned ${header.format} bytes; PNG was requested.`,
-      "format",
-    );
-  if (header.animated) throw invalidOutput("The provider returned an animated image.", "animated");
+    throw failOutput(`The provider returned ${header.format} bytes; PNG was requested.`, "format");
+  if (header.animated) throw failOutput("The provider returned an animated image.", "animated");
   const size = parseSize(captured.size);
   if (header.width !== size.width || header.height !== size.height)
-    throw invalidOutput(
+    throw failOutput(
       `The provider returned ${header.width}x${header.height}; ${size.width}x${size.height} was requested.`,
       "dimensions",
     );
-  const requestId = boundedMessage(headers.get("x-request-id"), 120, secret);
-  const created = typeof parsed["created"] === "number" ? parsed["created"] : undefined;
-  const usage = readUsage(parsed["usage"]);
   return {
     summary: captured.summary,
     encoded: { hash: sha256Hex(bytes), byteLength: bytes.length, mime: OUTPUT_MIME },
@@ -963,6 +992,7 @@ async function readStreamedOffer(
   secret: string,
   signal: AbortSignal,
   onPartial?: (bytes: Uint8Array) => void,
+  onCompleted?: (offer: OpenAiImageOffer) => void,
 ): Promise<OpenAiImageOffer> {
   if (!response.body) throw invalidOutput("The image stream is empty.", "missing-image");
   const reader = response.body.getReader();
@@ -1019,6 +1049,7 @@ async function readStreamedOffer(
         response.headers,
         secret,
       );
+      onCompleted?.(completed);
     } else if (event["type"] === "error" || event["error"] !== undefined) {
       throw classifyHttpError(
         400,
@@ -1188,6 +1219,22 @@ export function createOpenAiImageProvider(
     // header of this one request. Declared outside the try so error
     // scrubbing can reach it.
     let key: string | null | undefined;
+    let observedUsage: OpenAiImageUsage | undefined;
+    let observedRequestId: string | undefined;
+    const withObserved = (error: OpenAiImageError): OpenAiImageError => {
+      const requestId = error.requestId ?? observedRequestId;
+      const usage = error.usage ?? observedUsage;
+      if (requestId === error.requestId && usage === error.usage) return error;
+      return new MintedImageError(error.reason, error.message, {
+        ...(error.provider !== undefined ? { provider: error.provider } : {}),
+        ...(error.code !== undefined ? { code: error.code } : {}),
+        ...(error.status !== undefined ? { status: error.status } : {}),
+        ...(requestId !== undefined ? { requestId } : {}),
+        ...(usage !== undefined ? { usage } : {}),
+        possiblyCors: error.possiblyCors,
+        ...(error.cause !== undefined ? { cause: error.cause } : {}),
+      });
+    };
     try {
       try {
         key = await Promise.race([options.credentials(), halt]);
@@ -1211,7 +1258,10 @@ export function createOpenAiImageProvider(
       checkAborted();
       if (response.ok && response.headers.get("content-type")?.includes("text/event-stream")) {
         const offer = await Promise.race([
-          readStreamedOffer(response, captured, key, controller.signal, onPartial),
+          readStreamedOffer(response, captured, key, controller.signal, onPartial, (done) => {
+            if (done.usage !== undefined) observedUsage = done.usage;
+            if (done.requestId !== undefined) observedRequestId = done.requestId;
+          }),
           halt,
         ]);
         checkAborted();
@@ -1230,8 +1280,13 @@ export function createOpenAiImageProvider(
       checkAborted();
       return offer;
     } catch (error) {
-      if (isMinted(error)) throw error;
-      checkAborted();
+      if (isMinted(error)) throw withObserved(error);
+      try {
+        checkAborted();
+      } catch (abortError) {
+        if (isMinted(abortError)) throw withObserved(abortError);
+        throw abortError;
+      }
       // External material is rebuilt, never rethrown: a same-class error's
       // message, cause and stack could all carry the key. Bounded detached
       // scalar fields are kept; the cause becomes a scrubbed message.
@@ -1240,6 +1295,7 @@ export function createOpenAiImageProvider(
         code?: string;
         status?: number;
         requestId?: string;
+        usage?: OpenAiImageUsage;
         possiblyCors: boolean;
         cause?: string;
       } = { possiblyCors: error instanceof TypeError };
@@ -1263,6 +1319,9 @@ export function createOpenAiImageProvider(
         const requestId = boundedMessage(error.requestId, 120, secret);
         if (requestId !== undefined) detail.requestId = requestId;
       }
+      if (detail.requestId === undefined && observedRequestId !== undefined)
+        detail.requestId = observedRequestId;
+      if (observedUsage !== undefined) detail.usage = observedUsage;
       throw new MintedImageError(
         "transport",
         "The provider could not be reached: offline, DNS or a browser network block.",

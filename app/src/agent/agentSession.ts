@@ -3,7 +3,7 @@ import { mergeAgentTestChanges } from "../../../src/authoring/projectTestsMerge.
 import { beginProviderTask } from "./providerBudget.ts";
 import type { AgentChat } from "../../../src/agent/chats.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
-import { AgentRun } from "./agentRun.ts";
+import { AgentCancelledError, AgentRun } from "./agentRun.ts";
 /**
  * Agent Session: Manages the ever-growing, append-only frontier LLM session
  * starting from Genesis (the adventure template) and continuing through runtime turns
@@ -18,6 +18,7 @@ import {
   type AgentToolResult,
 } from "../../../src/agent/agentState.ts";
 import {
+  AGENT_TOOLS,
   ASK_TOOLS,
   finishAfterFailures,
   validateAgentHandover,
@@ -28,10 +29,19 @@ import {
   GENESIS_TOOLS,
   REMIX_TOOLS,
   ROOM_AUTHORING_TOOLS,
+  toolCatalogWithImageGen,
+  withImageGen,
   withReferences,
+  type AgentImageGenerator,
   type AgentRuntimeDeps,
   type AgentToolDeps,
 } from "../../../src/agent/tools.ts";
+import {
+  configuredImageModelLabel,
+  createAgentImageGenerator,
+  hasConfiguredImageGenerator,
+  readStoredAiSettings,
+} from "./agentImageGenerator.ts";
 import { withFinishReport } from "../../../src/agent/finishReport.ts";
 import {
   createReferenceWatch,
@@ -66,6 +76,7 @@ import {
   createOrientationPrompt,
   createRuntimeRoomPrompt,
   createRoomBrief,
+  imageGenerationPromptNote,
   type OrientationInput,
 } from "../../../src/agent/prompt.ts";
 import {
@@ -78,6 +89,7 @@ import {
 } from "../../../src/agent/worldPlan.ts";
 import {
   createAnthropicConversation,
+  createGeminiConversation,
   LlmResponseError,
   createOpenAiConversation,
   type LlmConfig,
@@ -85,6 +97,7 @@ import {
   type LlmTurnResult,
 } from "./llmClient.ts";
 import { GAME_DICTIONARY, StubAgent } from "./stubAgent.ts";
+import type { GenesisShowreelEvent } from "../authoring/genesisShowreel.ts";
 import { createReferenceStub } from "./referenceStub.ts";
 import { projectToolResult } from "../../../src/agent/toolTransport.ts";
 import type { AgentEventSink, AgentHandler, LlmRequest } from "./hostRequests.ts";
@@ -277,6 +290,8 @@ export class AgentSession implements AgentHandler {
   private readonly config: LlmConfig;
   private readonly onEvent: AgentEventSink;
   private conversation: UnifiedConversation | null;
+  /** Whether the active conversation's advertised catalog includes image-generation schemas. */
+  private conversationImageGen = false;
   private backgroundChats: AgentChat[] = [];
   private readonly stubFallback: StubAgent | null;
   /** Conversation data retained while a non-stub provider has no connected key. */
@@ -284,6 +299,8 @@ export class AgentSession implements AgentHandler {
   private readonly retainedSessionId: string | undefined;
   /** Live-game sources for read_room. */
   private runtime: AgentRuntimeDeps = {};
+  /** Per-session image generator backed by AI settings -> Images. */
+  private defaultImageGenerator: AgentImageGenerator | undefined;
   /** Local tool-execution ms since the last provider request, for telemetry. */
   private pendingToolMs = 0;
   private diagnosticSeq = 0;
@@ -311,32 +328,77 @@ export class AgentSession implements AgentHandler {
     this.retainedTranscript = initialTranscript ? structuredClone(initialTranscript) : [];
     this.retainedSessionId = sessionId;
 
-    if (config.provider === "anthropic" && config.apiKey.trim()) {
-      this.conversation = createAnthropicConversation(
-        this.config,
-        this.retainedTranscript,
-        this.task,
-        undefined,
-        sessionId,
-      );
-      this.stubFallback = null;
-    } else if (config.provider === "openai" && config.apiKey.trim()) {
-      this.conversation = createOpenAiConversation(
-        this.config,
-        this.retainedTranscript,
-        sessionId,
-        this.task,
-      );
+    const hasImageGen = hasConfiguredImageGenerator(readStoredAiSettings());
+    this.conversationImageGen = hasImageGen;
+    this.conversation = this.createProviderConversation(
+      this.retainedTranscript,
+      sessionId,
+      hasImageGen,
+    );
+    if (this.conversation) {
       this.stubFallback = null;
     } else if (config.provider === "stub" && config.stubScript) {
       this.conversation = createReferenceStub(config.stubScript);
       this.stubFallback = null;
     } else if (config.provider === "stub") {
-      this.conversation = null;
       this.stubFallback = new StubAgent(onEvent);
     } else {
-      this.conversation = null;
       this.stubFallback = null;
+    }
+  }
+
+  private createProviderConversation(
+    transcript: unknown[],
+    sessionId: string | undefined,
+    hasImageGen: boolean,
+  ): UnifiedConversation | null {
+    const sessionCatalog = toolCatalogWithImageGen(AGENT_TOOLS, hasImageGen);
+    if (this.config.provider === "anthropic" && this.config.apiKey.trim()) {
+      return createAnthropicConversation(
+        this.config,
+        transcript,
+        this.task,
+        sessionCatalog,
+        sessionId,
+      );
+    }
+    if (this.config.provider === "openai" && this.config.apiKey.trim()) {
+      return createOpenAiConversation(
+        this.config,
+        transcript,
+        sessionId,
+        this.task,
+        sessionCatalog,
+      );
+    }
+    if (this.config.provider === "gemini" && this.config.apiKey.trim()) {
+      return createGeminiConversation(
+        this.config,
+        transcript,
+        this.task,
+        sessionCatalog,
+        sessionId,
+      );
+    }
+    return null;
+  }
+
+  /**
+   * Ensure the live conversation's advertised tool catalog matches current
+   * image-generation availability (e.g. after AI Settings saves a new Images
+   * key or a host injects `runtime.imageGenerator` via `setRuntime`).
+   */
+  private syncConversationImageCatalog(hasImageGen: boolean): void {
+    if (!this.conversation || this.config.provider === "stub") return;
+    if (this.conversationImageGen === hasImageGen) return;
+    const rebuilt = this.createProviderConversation(
+      this.conversation.getTranscript(),
+      this.conversation.getSessionId?.() ?? this.retainedSessionId,
+      hasImageGen,
+    );
+    if (rebuilt) {
+      this.conversation = rebuilt;
+      this.conversationImageGen = hasImageGen;
     }
   }
 
@@ -440,6 +502,21 @@ Answer the player's question using evidence from inspection when needed. For hin
       );
       throw error;
     }
+  }
+
+  private activeImageModelLabel(imageGenerator: AgentImageGenerator | undefined): string | null {
+    if (!imageGenerator) return null;
+    return configuredImageModelLabel(readStoredAiSettings()) ?? "configured image model";
+  }
+
+  private resolveImageGenerator(): AgentImageGenerator | undefined {
+    if (this.runtime.imageGenerator) return this.runtime.imageGenerator;
+    if (!hasConfiguredImageGenerator(readStoredAiSettings())) return undefined;
+    this.defaultImageGenerator ??= createAgentImageGenerator({
+      settings: readStoredAiSettings,
+      run: () => this.task,
+    });
+    return this.defaultImageGenerator;
   }
 
   private async executeTool(
@@ -602,10 +679,20 @@ Answer the player's question using evidence from inspection when needed. For hin
     if (!this.conversation) throw new Error("No conversation provider configured");
 
     const art = await this.referenceTurn(attachments);
-    const tools = withReferences(REMIX_TOOLS, art.references);
+    const imageGenerator = this.resolveImageGenerator();
+    this.syncConversationImageCatalog(Boolean(imageGenerator));
+    const tools = withImageGen(
+      withReferences(REMIX_TOOLS, art.references),
+      Boolean(imageGenerator),
+    );
     this.conversation.setAvailableTools(tools);
     const watch = createReferenceWatch(art.references);
-    const prompt = orientation + art.text + createPowerUpPrompt(instruction, room);
+    const imageNote = imageGenerationPromptNote(this.activeImageModelLabel(imageGenerator));
+    const prompt =
+      orientation +
+      art.text +
+      (imageNote ? `${imageNote}\n\n` : "") +
+      createPowerUpPrompt(instruction, room);
 
     const staged = forkAgentState(this.state);
     if (staged.finishTestsBase === undefined)
@@ -684,6 +771,7 @@ Answer the player's question using evidence from inspection when needed. For hin
                 ...this.runtime,
                 allowedTools: tools,
                 references: art.references,
+                imageGenerator,
               }),
             );
           }
@@ -1107,9 +1195,12 @@ Answer the player's question using evidence from inspection when needed. For hin
    * same run. There is no separate plan approval: the map stays editable
    * afterwards and later rooms build when entered or from Build this room.
    */
-  startGenesis(templateMarkdown: string): Promise<BootResources> {
+  startGenesis(
+    templateMarkdown: string,
+    onGenesisEvent?: (event: GenesisShowreelEvent) => void,
+  ): Promise<BootResources> {
     if (this.task.snapshot().status === "idle") beginProviderTask(this.task.snapshot().allowance);
-    return this.task.run(() => this.buildTurn(templateMarkdown));
+    return this.task.run(() => this.buildTurn(templateMarkdown, onGenesisEvent));
   }
 
   /**
@@ -1139,7 +1230,83 @@ Answer the player's question using evidence from inspection when needed. For hin
     this.state.authoring = result.authoring;
   }
 
-  private async buildTurn(templateMarkdown: string): Promise<BootResources> {
+  private emitGenesisToolArtifacts(
+    tool: string,
+    args: Record<string, unknown>,
+    res: AgentToolResult,
+    onGenesisEvent: (event: GenesisShowreelEvent) => void,
+  ): void {
+    const emitPlan = () => {
+      const rooms = Object.entries(this.state.authoring.world.rooms)
+        .map(([key, room]) => ({
+          num: Number.parseInt(key, 10),
+          title: room.title,
+          description: room.description,
+        }))
+        .filter((room) => Number.isInteger(room.num) && room.num > 0);
+      if (rooms.length > 0) onGenesisEvent({ kind: "plan", rooms });
+    };
+    if (tool === "update_plan") {
+      emitPlan();
+      return;
+    }
+    const written = res.details?.["writtenResources"];
+    if (Array.isArray(written)) {
+      for (const entry of written) {
+        if (!entry || typeof entry !== "object") continue;
+        const kind = (entry as { kind?: unknown }).kind;
+        const num = (entry as { num?: unknown }).num;
+        if (typeof num !== "number" || !Number.isInteger(num)) continue;
+        if (kind === "picture") {
+          const payload = this.state.container.getResource("picture", num);
+          if (payload) {
+            onGenesisEvent({
+              kind: "picture",
+              num,
+              payload: payload.slice(),
+              source: tool === "generate_picture_art" ? "generated" : "vector",
+            });
+          }
+        } else if (kind === "view") {
+          const payload = this.state.container.getResource("view", num);
+          if (payload) onGenesisEvent({ kind: "view", num, payload: payload.slice() });
+        } else if (kind === "sound") {
+          const payload = this.state.container.getResource("sound", num);
+          if (payload) onGenesisEvent({ kind: "sound", num, payload: payload.slice() });
+        } else if (kind === "logic") {
+          const source = this.state.sources.logics.get(num);
+          if (source) onGenesisEvent({ kind: "logic", num, source });
+        }
+      }
+    }
+    if (tool === "write_words" || tool === "write_objects") {
+      onGenesisEvent({
+        kind: "counts",
+        words: this.state.sources.words.size,
+        ...(this.state.sources.objects ? { objects: this.state.sources.objects.length } : {}),
+      });
+    }
+    if (tool === "playtest_room" && res.success) {
+      const room = typeof args["room"] === "number" ? args["room"] : undefined;
+      onGenesisEvent({
+        kind: "test",
+        ...(room !== undefined ? { room } : {}),
+        passed: 1,
+        total: 1,
+      });
+    } else if (tool === "run_game_tests") {
+      const passed = typeof res.details?.["passed"] === "number" ? res.details["passed"] : 0;
+      const failed = typeof res.details?.["failed"] === "number" ? res.details["failed"] : 0;
+      if (passed + failed > 0) {
+        onGenesisEvent({ kind: "test", passed, total: passed + failed });
+      }
+    }
+  }
+
+  private async buildTurn(
+    templateMarkdown: string,
+    onGenesisEvent?: (event: GenesisShowreelEvent) => void,
+  ): Promise<BootResources> {
     this.task.assertActive();
     this.assertAdoptable();
     if (!this.conversation && !this.stubFallback)
@@ -1153,7 +1320,12 @@ Answer the player's question using evidence from inspection when needed. For hin
       this.state.finishTestsBase = this.state.testsPayload ?? null;
     const seed = installBoilerplateSeed(this.state);
     // Genesis carries no reference art yet, so read_reference_image stays off its list.
-    const genesisTools = withReferences(GENESIS_TOOLS, undefined);
+    const imageGenerator = this.resolveImageGenerator();
+    this.syncConversationImageCatalog(Boolean(imageGenerator));
+    const genesisTools = withImageGen(
+      withReferences(GENESIS_TOOLS, undefined),
+      Boolean(imageGenerator),
+    );
     this.conversation?.setAvailableTools(genesisTools);
     if (this.stubFallback) {
       this.onEvent("request", "Starting Genesis using offline StubAgent");
@@ -1161,15 +1333,37 @@ Answer the player's question using evidence from inspection when needed. For hin
       // The stub records its world plan through the same update_plan tool —
       // the map's planned nodes land in the same turn the room does.
       this.stubFallback.plan(this.state);
+      if (onGenesisEvent) {
+        const rooms = Object.entries(this.state.authoring.world.rooms)
+          .map(([key, room]) => ({
+            num: Number.parseInt(key, 10),
+            title: room.title,
+            description: room.description,
+          }))
+          .filter((room) => Number.isInteger(room.num) && room.num > 0);
+        if (rooms.length > 0) onGenesisEvent({ kind: "plan", rooms });
+      }
       const resources = this.stubFallback.initialResources();
       for (const res of resources) {
         this.state.container.putResource(res.kind, res.num, res.payload);
         // Stub-authored bytes carry no recorded source: the seed's claim
         // over a number the stub replaced would read as a false source.
         if (res.kind === "logic") this.state.sources.logics.delete(res.num);
-        else if (res.kind === "picture") this.state.sources.pictures.delete(res.num);
-        else if (res.kind === "view") this.state.sources.views.delete(res.num);
-        else this.state.sources.sounds.delete(res.num);
+        else if (res.kind === "picture") {
+          this.state.sources.pictures.delete(res.num);
+          onGenesisEvent?.({
+            kind: "picture",
+            num: res.num,
+            payload: res.payload.slice(),
+            source: "vector",
+          });
+        } else if (res.kind === "view") {
+          this.state.sources.views.delete(res.num);
+          onGenesisEvent?.({ kind: "view", num: res.num, payload: res.payload.slice() });
+        } else {
+          this.state.sources.sounds.delete(res.num);
+          onGenesisEvent?.({ kind: "sound", num: res.num, payload: res.payload.slice() });
+        }
       }
       this.state.genesisComplete = true;
       const stubWords: [string, number][] = [...GAME_DICTIONARY];
@@ -1191,17 +1385,23 @@ Answer the player's question using evidence from inspection when needed. For hin
       `Beginning Genesis authoring with ${this.config.provider} (${this.config.model})`,
     );
 
-    const genesisPrompt = createGenesisPrompt(templateMarkdown, seed);
+    const genesisPrompt = createGenesisPrompt(
+      templateMarkdown,
+      seed,
+      this.activeImageModelLabel(imageGenerator),
+    );
     let turn = await this.observeTurn(this.conversation.sendUserMessage(genesisPrompt), "genesis");
 
     while (!this.state.genesisComplete) {
       await this.task.checkpoint(false);
+      if (turn.text?.trim()) onGenesisEvent?.({ kind: "note", text: turn.text });
       if (turn.toolCalls.length > 0) {
         const results: { toolCallId: string; result: ReturnType<typeof executeAgentTool> }[] = [];
         const failed: string[] = [];
         for (const tc of turn.toolCalls) {
           await this.task.checkpoint(false);
           this.onEvent("request", `[Genesis] ${tc.name}`, { tool: tc.name, args: tc.input });
+          onGenesisEvent?.({ kind: "tool_start", tool: tc.name, args: tc.input });
           this.task.assertActive();
           this.assertAdoptable();
           const toolStart = performance.now();
@@ -1218,6 +1418,7 @@ Answer the player's question using evidence from inspection when needed. For hin
               ? { success: false, error: waiting }
               : await this.executeTool(this.state, tc.name, tc.input, {
                   allowedTools: genesisTools,
+                  imageGenerator,
                 });
           if (!res.success && !res.details?.["gameTestsFailed"]) failed.push(tc.name);
           this.pendingToolMs += performance.now() - toolStart;
@@ -1228,6 +1429,9 @@ Answer the player's question using evidence from inspection when needed. For hin
               : `[Genesis] ${tc.name} failed: ${res.error}`,
             { tool: tc.name, args: tc.input, result: { ...res, images: undefined } },
           );
+          if (onGenesisEvent && (res.success || res.details?.["writtenResources"])) {
+            this.emitGenesisToolArtifacts(tc.name, tc.input, res, onGenesisEvent);
+          }
           this.task.recordTool(
             tc.name,
             tc.input,
@@ -1286,10 +1490,22 @@ Answer the player's question using evidence from inspection when needed. For hin
       const previous = this.conversation;
       const previousMessages = this.messages;
       this.messages = [];
+      const roomCatalog = toolCatalogWithImageGen(
+        AGENT_TOOLS,
+        Boolean(this.resolveImageGenerator()),
+      );
       if (this.config.provider === "openai" && this.config.apiKey.trim())
-        this.conversation = createOpenAiConversation(this.config, [], undefined, this.task);
+        this.conversation = createOpenAiConversation(
+          this.config,
+          [],
+          undefined,
+          this.task,
+          roomCatalog,
+        );
       else if (this.config.provider === "anthropic" && this.config.apiKey.trim())
-        this.conversation = createAnthropicConversation(this.config, [], this.task);
+        this.conversation = createAnthropicConversation(this.config, [], this.task, roomCatalog);
+      else if (this.config.provider === "gemini" && this.config.apiKey.trim())
+        this.conversation = createGeminiConversation(this.config, [], this.task, roomCatalog);
       try {
         return await this.prepareRoom(req, beforeAdopt, attachments);
       } finally {
@@ -1358,12 +1574,17 @@ Answer the player's question using evidence from inspection when needed. For hin
       attachments,
       (candidate) => candidate.target.kind === "room" && candidate.target.num === room,
     );
-    const tools = withReferences(ROOM_AUTHORING_TOOLS, art.references);
+    const imageGenerator = this.resolveImageGenerator();
+    const tools = withImageGen(
+      withReferences(ROOM_AUTHORING_TOOLS, art.references),
+      Boolean(imageGenerator),
+    );
     this.conversation.setAvailableTools(tools);
     const watch = createReferenceWatch(art.references);
     const snapshot: AgentToolDeps = {
       allowedTools: tools,
       references: art.references,
+      imageGenerator,
       engine: {
         state: () => req.context["state"] ?? null,
         objects: () => req.context["objects"] ?? [],
@@ -1397,7 +1618,13 @@ Answer the player's question using evidence from inspection when needed. For hin
       let turn = await this.observeTurn(
         this.conversation.sendUserMessage(
           art.text +
-            createRuntimeRoomPrompt(room, from, playerNotes, plannedExit) +
+            createRuntimeRoomPrompt(
+              room,
+              from,
+              playerNotes,
+              plannedExit,
+              this.activeImageModelLabel(imageGenerator),
+            ) +
             (typeof req.context["gameNotes"] === "string"
               ? `\nGame notes:\n${req.context["gameNotes"]}`
               : "") +
@@ -1491,6 +1718,7 @@ Answer the player's question using evidence from inspection when needed. For hin
               }
             }
           } catch (error) {
+            if (error instanceof AgentCancelledError) throw error;
             result = { success: false, error: String(error) };
           }
           if (!result.success && !result.details?.["gameTestsFailed"]) failed.push(tc.name);

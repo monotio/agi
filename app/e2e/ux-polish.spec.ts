@@ -426,3 +426,50 @@ for (const part of ["logic:1", "words", "inventory"]) {
     await expect(page.getByTestId("workspace-editor")).not.toContainText("Loading part…");
   });
 }
+
+test("reloading #create-adventure opens Make a new game directly without flashing the Home gallery @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.addInitScript(() => {
+    let sawVisibleHome = false;
+    const check = () => {
+      for (const selector of [".intro", ".library-panel"]) {
+        const el = document.querySelector(selector) as HTMLElement | null;
+        if (
+          el &&
+          getComputedStyle(el).display !== "none" &&
+          el.getBoundingClientRect().height > 0
+        ) {
+          sawVisibleHome = true;
+        }
+      }
+    };
+    const observer = new MutationObserver(check);
+    document.addEventListener("DOMContentLoaded", () => {
+      check();
+      observer.observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["style", "class"],
+      });
+    });
+    (window as unknown as { __sawVisibleHome: () => boolean }).__sawVisibleHome = () => {
+      check();
+      return sawVisibleHome;
+    };
+  });
+  await page.goto("/#create-adventure");
+  const dialog = page.getByRole("dialog", { name: "Make a new game" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("textbox", { name: "Name" })).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      (window as unknown as { __sawVisibleHome: () => boolean }).__sawVisibleHome(),
+    ),
+  ).toBe(false);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator(".intro")).toBeVisible();
+});

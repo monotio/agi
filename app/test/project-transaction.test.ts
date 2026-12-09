@@ -19,9 +19,11 @@ import {
 } from "../src/authoring/useAuthoringController.ts";
 import {
   adoptStoredProject,
+  hydrateConversation,
   openDraft,
   ResourceCommitError,
   watchProjectWrites,
+  writeOverSaved,
 } from "../src/project/projectTransaction.ts";
 import { PROJECT_CHANNEL, type NoticeChannel } from "../src/project/projectBroadcast.ts";
 import { gameRevision } from "../src/project/gameMetadata.ts";
@@ -29,9 +31,12 @@ import {
   authoringFingerprint,
   clearCachedGame,
   loadAuthoredGame,
+  loadGameConversation,
   readHistoryLifetime,
   saveAuthoredGame,
+  saveGameConversationUpdate,
 } from "../src/project/gameStorage.ts";
+import { bindProgressTarget } from "../src/project/progressBinding.ts";
 import type { BootedGame, ProjectId } from "../src/project/gameTypes.ts";
 import type { AwaitPatchedFn } from "../src/engine/workerQueries.ts";
 import type { LlmConfig } from "../src/agent/llmClient.ts";
@@ -439,4 +444,328 @@ test("entering Create after another tab saved the starter reports it and keeps t
   );
   assert.equal(game.behindStorage, true, "the tab says 'Changed in another tab'");
   assert.equal(game.authoredGame, booted);
+});
+
+test("writeOverSaved retries once when a same-base write bumps storage generation in flight", async (t) => {
+  const { projectId, files } = await storeProject(t, "same-base-generation-race");
+  const game = await bootForPlay(projectId, files);
+  const attempts: number[] = [];
+
+  const saved = await writeOverSaved(
+    game,
+    { authoring: true, message: STALE_SAVE_MESSAGE },
+    async (snapshot) => {
+      attempts.push(snapshot.generation);
+      if (attempts.length === 1) {
+        // Another tab writes metadata at the exact same revision and authoring base.
+        await saveAuthoredGame(projectId, {
+          ...snapshot.data,
+          model: "concurrent-metadata",
+        });
+        return false;
+      }
+      return true;
+    },
+  );
+  assert.equal(saved, true);
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[1], attempts[0]! + 1);
+
+  // A genuine storage failure (unchanged generation) still returns false without retrying.
+  let failureCalls = 0;
+  const failed = await writeOverSaved(
+    game,
+    { authoring: true, message: STALE_SAVE_MESSAGE },
+    async () => {
+      failureCalls += 1;
+      return false;
+    },
+  );
+  assert.equal(failed, false);
+  assert.equal(failureCalls, 1);
+
+  // A concurrent write that changes files still refuses as stale instead of retrying.
+  await assert.rejects(
+    writeOverSaved(game, { authoring: true, message: STALE_SAVE_MESSAGE }, async (snapshot) => {
+      await saveAuthoredGame(projectId, { ...snapshot.data, files: roomFiles("return;") });
+      return false;
+    }),
+    (error) =>
+      error instanceof ResourceCommitError && error.code === "stale" && error.behindStorage,
+  );
+});
+
+test("concurrent conversation saves on the same revision never overwrite another tab's saved turn", async (t) => {
+  const { projectId, files } = await storeProject(t, "concurrent-conversation-turn");
+  const a = await openTab(projectId, files);
+  const b = await openTab(projectId, files);
+  const c = await openTab(projectId, files);
+
+  a.ui.powerUp.mode = "ask";
+  b.ui.powerUp.mode = "ask";
+  c.ui.powerUp.mode = "ask";
+
+  b.controller.getSession()!.getTranscript = () => [
+    { role: "user", content: "Question from tab B" },
+    { role: "assistant", content: "Answer for tab B" },
+  ];
+  a.controller.getSession()!.getTranscript = () => [
+    { role: "user", content: "Question from tab A" },
+    { role: "assistant", content: "Answer for tab A" },
+  ];
+  c.controller.getSession()!.getTranscript = () => [
+    { role: "user", content: "Question from tab C" },
+    { role: "assistant", content: "Answer for tab C" },
+  ];
+
+  // Tab B and Tab A both hydrated at generation 1 with the same provider and model,
+  // and finish their Ask turns together so the second writer hits a generation 1 vs 2
+  // conflict and enters writeOverSaved's retry path.
+  await Promise.all([
+    b.controller.submitPowerUp("Question from tab B"),
+    a.controller.submitPowerUp("Question from tab A"),
+  ]);
+
+  const participants = [
+    { tab: b, question: "Question from tab B" },
+    { tab: a, question: "Question from tab A" },
+  ];
+  const winners = participants.filter((p) => p.tab.ui.powerUp.error === "");
+  const losers = participants.filter((p) => p.tab.ui.powerUp.error !== "");
+  assert.equal(winners.length, 1, "exactly one racing tab commits cleanly");
+  assert.equal(losers.length, 1, "the other racing tab refuses to overwrite it");
+  const winner = winners[0]!;
+  const loser = losers[0]!;
+  assert.equal(loser.tab.ui.powerUp.error, STALE_SAVE_MESSAGE);
+  assert.equal(loser.tab.ui.powerUp.offerReload, true);
+  assert.match(loser.tab.ui.powerUp.chatSaveError ?? "", /Retry save/);
+
+  const afterRace = (await loadAuthoredGame(projectId))!;
+  const chatAfterRace = (afterRace.authoringState?.["chat"] ?? []) as {
+    role: string;
+    text: string;
+  }[];
+  assert.ok(
+    chatAfterRace.some((msg) => msg.text === winner.question),
+    "the winning tab's saved chat turn must survive the racing tab's retried save",
+  );
+  assert.ok(
+    !chatAfterRace.some((msg) => msg.text === loser.question),
+    "the losing tab's conflicting turn must not replace the winning tab's chat",
+  );
+  assert.ok(
+    JSON.stringify(afterRace.transcript ?? []).includes(winner.question),
+    "the winning tab's saved transcript must survive the racing tab's retried save",
+  );
+
+  // A third tab that also hydrated at generation 1 and saves afterwards must not
+  // overwrite Tab B's generation-2 conversation either.
+  await c.controller.submitPowerUp("Question from tab C");
+  assert.equal(c.ui.powerUp.error, STALE_SAVE_MESSAGE);
+  assert.equal(c.ui.powerUp.offerReload, true);
+  const afterThird = (await loadAuthoredGame(projectId))!;
+  assert.deepEqual(afterThird.transcript, afterRace.transcript);
+  assert.deepEqual(afterThird.authoringState?.["chat"], afterRace.authoringState?.["chat"]);
+});
+
+test("a resource label commit in tab A never erases tab B's saved conversation, and a fresh project detects B's first turn", async (t) => {
+  const { projectId, files, revision } = await storeProject(t, "resource-commit-preserves-chat");
+  const a = await openTab(projectId, files);
+  const b = await openTab(projectId, files);
+
+  b.ui.powerUp.mode = "ask";
+  b.controller.getSession()!.getTranscript = () => [
+    { role: "user", content: "Saved question from tab B" },
+    { role: "assistant", content: "Saved answer for tab B" },
+  ];
+  await b.controller.submitPowerUp("Saved question from tab B");
+  assert.equal(b.ui.powerUp.error, "");
+
+  // Tab A has its agent session open with empty local chat, then commits a picture label edit.
+  const kept = await EDITS.label.keep(a, revision);
+  assert.equal(kept.status, "committed");
+
+  const storedAfterLabel = (await loadAuthoredGame(projectId))!;
+  assert.ok(
+    JSON.stringify(storedAfterLabel.transcript ?? []).includes("Saved question from tab B"),
+    "Tab A's picture label commit must preserve Tab B's stored transcript",
+  );
+  const chatAfterLabel = (storedAfterLabel.authoringState?.["chat"] ?? []) as {
+    role: string;
+    text: string;
+  }[];
+  assert.ok(
+    chatAfterLabel.some((msg) => msg.text === "Saved question from tab B"),
+    "Tab A's picture label commit must preserve Tab B's stored chat",
+  );
+
+  // Freshly created project: Tab A has authoredGame with empty conversation, never hydrated yet.
+  // If Tab B saves a conversation first, Tab A's first conversation save must refuse instead of overwriting B.
+  const freshTab: BootedGame = {
+    installed: false,
+    projectId,
+    title: "Fresh project",
+    revision,
+    files,
+    words: [],
+    authoredGame: {
+      projectId,
+      authoredAt: new Date().toISOString(),
+      title: "Fresh project",
+      files,
+      words: [],
+      transcript: [],
+      authoringState: {},
+    },
+    historyLifetime: a.game.historyLifetime ?? null,
+  };
+  assert.equal(
+    hydrateConversation(freshTab, storedAfterLabel),
+    false,
+    "a freshly created tab must detect that storage moved past its initial empty conversation",
+  );
+});
+
+test("a source-only edit on an installed edition preserves conversations saved before and during the edit", async () => {
+  const files = projectFiles();
+  const revision = await gameRevision(files);
+  const alias = `installed-conv-${crypto.randomUUID()}`;
+  const makeInstalledTab = async (onExportFiles?: () => Promise<void>) => {
+    const game: BootedGame = {
+      installed: true,
+      folder: alias,
+      alias,
+      title: "Installed Edition",
+      revision,
+      files,
+      words: [],
+    };
+    bindProgressTarget(game);
+    const ui = {
+      phase: "running" as const,
+      powerUp: powerUp(),
+      agentTask: null,
+      agentLog: [],
+      profile: "2.936",
+      worldTick: 0,
+      planDurableRev: "",
+    };
+    const worker = { postMessage() {} } as unknown as Worker;
+    const controller = useAuthoringController({
+      state: ui,
+      getWorker: () => worker,
+      query: async <T>(type: string) => {
+        if (type === "exportFiles") {
+          await onExportFiles?.();
+          return files as T;
+        }
+        return (type === "state" ? { room: 1, profile: "2.936" } : null) as T;
+      },
+      awaitPatched: ackPatch,
+      logAgent: () => {},
+      readFrames: async () => [],
+      pauseEngine: () => {},
+      resumeEngine: () => {},
+      getBootedGame: () => game,
+      setBootedGame: () => {},
+      flushAutosave: async () => true,
+      getAutosaveWrite: async () => true,
+      clearAutosave: () => {},
+    });
+    await controller.openPowerUp(STUB);
+    controller.closePowerUp();
+    return { game, ui, controller };
+  };
+
+  let midEditSaved = false;
+  const a = await makeInstalledTab(async () => {
+    if (midEditSaved) return;
+    midEditSaved = true;
+    const locator = a.game.progressTarget!.locator;
+    await saveGameConversationUpdate(locator, {
+      provider: "stub",
+      model: "offline-stub",
+      transcript: [
+        { role: "user", content: "Before edit from tab B" },
+        { role: "user", content: "During edit from tab B" },
+      ],
+      sessionId: "sess-b-2",
+      chat: [
+        { role: "user", text: "Before edit from tab B" },
+        { role: "user", text: "During edit from tab B" },
+      ],
+      chats: {
+        format: "monotio.agi.chats",
+        version: 1,
+        active: "chat-b",
+        chats: [
+          {
+            id: "chat-b",
+            title: "Tab B chat",
+            provider: "stub",
+            model: "offline-stub",
+            transcript: [
+              { role: "user", content: "Before edit from tab B" },
+              { role: "user", content: "During edit from tab B" },
+            ],
+            messages: [
+              { id: "m-1", role: "user", text: "Before edit from tab B" },
+              { id: "m-2", role: "user", text: "During edit from tab B" },
+            ],
+          },
+        ],
+      },
+    });
+  });
+
+  // Tab B saves a conversation turn before Tab A starts its source-only label edit.
+  const locator = a.game.progressTarget!.locator;
+  await saveGameConversationUpdate(locator, {
+    provider: "stub",
+    model: "offline-stub",
+    transcript: [{ role: "user", content: "Before edit from tab B" }],
+    sessionId: "sess-b-1",
+    chat: [{ role: "user", text: "Before edit from tab B" }],
+    chats: {
+      format: "monotio.agi.chats",
+      version: 1,
+      active: "chat-b",
+      chats: [
+        {
+          id: "chat-b",
+          title: "Tab B chat",
+          provider: "stub",
+          model: "offline-stub",
+          transcript: [{ role: "user", content: "Before edit from tab B" }],
+          messages: [{ id: "m-1", role: "user", text: "Before edit from tab B" }],
+        },
+      ],
+    },
+  });
+
+  const kept = await a.controller.commitPictureEdit({
+    pictureNumber: 1,
+    bytes: PICTURE,
+    source: sky("Dawn sky"),
+    baseRevision: revision,
+    baseAuthoring: openDraft(a.game),
+  });
+  assert.equal(kept.status, "committed");
+
+  const stored = await loadGameConversation(locator);
+  assert.ok(stored, "installed edition conversation record must exist");
+  assert.ok(
+    JSON.stringify(stored.transcript ?? []).includes("During edit from tab B"),
+    "mid-edit conversation turn must survive source-only label commit",
+  );
+  assert.equal(stored.chats?.chats.length, 1, "saved chats must survive source-only label commit");
+  const chat = (stored.authoringState?.["chat"] ?? []) as { text: string }[];
+  assert.ok(
+    chat.some((msg) => msg.text === "During edit from tab B"),
+    "authoringState.chat must survive source-only label commit",
+  );
+  assert.ok(
+    JSON.stringify(stored.authoringState ?? {}).includes("Dawn sky"),
+    "Tab A's source-only label edit must also land",
+  );
 });

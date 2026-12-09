@@ -12,9 +12,22 @@ import { agentHandoffContext } from "./agentHandoff.ts";
 import type { ProjectContent } from "../../../src/authoring/projectContent.ts";
 import { beginProviderTask } from "./providerBudget.ts";
 /** One task-chat adapter; ProjectSession remains the sole project writer. */
-import { DEFAULT_TASK_BUDGET_USD, AgentRun, type AgentRunState } from "./agentRun.ts";
+import {
+  DEFAULT_TASK_BUDGET_USD,
+  AgentCancelledError,
+  AgentRun,
+  type AgentRunState,
+} from "./agentRun.ts";
+import {
+  configuredImageModelLabel,
+  createAgentImageGenerator,
+  hasConfiguredImageGenerator,
+  readStoredAiSettings,
+} from "./agentImageGenerator.ts";
+import { imageGenerationPromptNote } from "../../../src/agent/prompt.ts";
 import {
   createAnthropicConversation,
+  createGeminiConversation,
   createOpenAiConversation,
   LlmResponseError,
   LlmRefusalError,
@@ -28,8 +41,11 @@ import {
   finishAfterFailures,
   validateAgentHandover,
   validateAgentGameHandover,
+  toolCatalogWithImageGen,
+  withImageGen,
   withReferences,
   executeAgentToolAsync,
+  type AgentImageGenerator,
   type AgentRuntimeDeps,
 } from "../../../src/agent/tools.ts";
 import { referenceManifest } from "../../../src/agent/referenceTools.ts";
@@ -73,6 +89,7 @@ import {
 } from "../../../src/agent/chats.ts";
 import type { AgentToolResult } from "../../../src/agent/agentState.ts";
 import { VOCABULARY_ACTIONS } from "../../../src/vocabulary.ts";
+import { formatToolProgressLabel } from "../authoring/agentActivityFeed.ts";
 import { WORKSPACE_AGENT_TOOLS } from "./workspaceAgentTools.ts";
 import type { ToolDefinition } from "../../../src/agent/tools.ts";
 
@@ -187,6 +204,8 @@ function conversation(
     return createOpenAiConversation(config, transcript, sessionId, run, catalog);
   if (config.provider === "anthropic")
     return createAnthropicConversation(config, transcript, run, catalog, sessionId);
+  if (config.provider === "gemini")
+    return createGeminiConversation(config, transcript, run, catalog, sessionId);
   return stubConversation(transcript);
 }
 /** Offline authoring uses real validation and admission, with a deterministic resource edit. */
@@ -405,6 +424,10 @@ export function createWorkspaceAgent(options: Options) {
     if (!pending) continue;
     const currentImage = session.model.capture().lastAdmissibleBuild!;
     const files = Object.fromEntries(currentImage.files());
+    const currentBase = {
+      documents: currentImage.documents(),
+      profileId: currentImage.identity.profileId,
+    };
     let invalidBase = false;
     let build;
     try {
@@ -412,6 +435,7 @@ export function createWorkspaceAgent(options: Options) {
         files,
         documents: readProjectWorkspace(pending.baseImage ?? pending.base),
         profileId: options.profileId,
+        base: currentBase,
       });
     } catch {
       invalidBase = true;
@@ -419,6 +443,7 @@ export function createWorkspaceAgent(options: Options) {
         files,
         documents: currentImage.documents(),
         profileId: options.profileId,
+        base: currentBase,
       });
     }
     const model = new ProjectModel({
@@ -483,6 +508,11 @@ export function createWorkspaceAgent(options: Options) {
     await session.saveChats(store);
     notify();
   };
+  function syntheticUserEntry(provider: string, text: string) {
+    if (provider === "stub") return { role: "user", text };
+    if (provider === "gemini") return { role: "user", parts: [{ text }] };
+    return { role: "user", content: text };
+  }
   function action(chat: AgentChat, decision: string, details: Record<string, unknown> = {}) {
     const snapshot = session.model.capture();
     const text = JSON.stringify({
@@ -497,11 +527,7 @@ export function createWorkspaceAgent(options: Options) {
       ...details,
     });
     if (actionQueue !== null && busy && chat.id === actionChat) actionQueue.push(text);
-    else
-      chat.transcript.push({
-        role: "user",
-        ...(chat.provider === "stub" ? { text } : { content: text }),
-      });
+    else chat.transcript.push(syntheticUserEntry(chat.provider, text));
   }
   function newChat(title = "New chat", background = false): AgentChat {
     if ((busy || applying) && !background)
@@ -522,6 +548,8 @@ export function createWorkspaceAgent(options: Options) {
     if (!background) {
       store.active = chat.id;
       review = null;
+      error = "";
+      notify();
     }
     void save()
       .then(() => session.flush())
@@ -541,6 +569,17 @@ export function createWorkspaceAgent(options: Options) {
   function current(): AgentChat {
     return structuredClone(store.chats.find((chat) => chat.id === store.active)!);
   }
+  let defaultImageGenerator: AgentImageGenerator | undefined;
+  function resolveImageGenerator(runtime: AgentRuntimeDeps): AgentImageGenerator | undefined {
+    if (runtime.imageGenerator) return runtime.imageGenerator;
+    if (!hasConfiguredImageGenerator(readStoredAiSettings())) return undefined;
+    defaultImageGenerator ??= createAgentImageGenerator({
+      settings: readStoredAiSettings,
+      run: () => activeRun,
+    });
+    return defaultImageGenerator;
+  }
+
   function assertLive() {
     activeRun?.assertActive();
     if (session.closed) throw new Error("The project session was closed.");
@@ -649,6 +688,8 @@ export function createWorkspaceAgent(options: Options) {
             draft: new ProjectDraft(proposal.documents()),
             files: Object.fromEntries(current.lastAdmissibleBuild!.files()),
             profileId: options.profileId,
+            baseDocuments: current.lastAdmissibleBuild!.documents(),
+            baseProfileId: current.lastAdmissibleBuild!.identity.profileId,
             allowMissingRooms: session.allowMissingRooms,
           });
           ws.propose("Validate selection", []);
@@ -768,6 +809,8 @@ export function createWorkspaceAgent(options: Options) {
           draft: new ProjectDraft(base.documents()),
           files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
           profileId,
+          baseDocuments: base.lastAdmissibleBuild!.documents(),
+          baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
           allowMissingRooms: session.allowMissingRooms,
         });
     if (workspace) notice = describeWorkspaceDefects(workspace.defects);
@@ -854,6 +897,8 @@ export function createWorkspaceAgent(options: Options) {
         draft: new ProjectDraft(stagedDocuments()),
         files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
         profileId,
+        baseDocuments: base.lastAdmissibleBuild!.documents(),
+        baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
         allowMissingRooms: session.allowMissingRooms,
       }).openToolState().state;
       candidate.readCommittedTests = () => session.model.capture().read("tests")?.content;
@@ -877,6 +922,8 @@ export function createWorkspaceAgent(options: Options) {
         draft: new ProjectDraft(checked.documents()),
         files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
         profileId,
+        baseDocuments: base.lastAdmissibleBuild!.documents(),
+        baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
         allowMissingRooms: session.allowMissingRooms,
       });
       const nextSelection = workspaceSelection(
@@ -1049,6 +1096,8 @@ export function createWorkspaceAgent(options: Options) {
           draft: new ProjectDraft(base.documents()),
           files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
           profileId,
+          baseDocuments: base.lastAdmissibleBuild!.documents(),
+          baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
           allowMissingRooms: session.allowMissingRooms,
         });
         driver = projectDriver();
@@ -1079,12 +1128,17 @@ export function createWorkspaceAgent(options: Options) {
           store.chats.push(archived);
           knownChats.add(archived.id);
           chat.summary = handoff.text;
-          initial = [{ role: "user", content: `Task summary:\n${chat.summary}` }];
+          initial = [syntheticUserEntry(config.provider, `Task summary:\n${chat.summary}`)];
         }
         chat.sessionId ??= crypto.randomUUID();
-        provider = make(config, initial, run, WORKSPACE_AGENT_TOOLS, chat.sessionId);
         const runtime = (turnContext.runtime ?? options.runtime)?.() ?? {};
         capturedRuntime = runtime;
+        const imageGenerator = readOnly ? undefined : resolveImageGenerator(runtime);
+        const sessionCatalog = toolCatalogWithImageGen(
+          WORKSPACE_AGENT_TOOLS,
+          Boolean(imageGenerator),
+        );
+        provider = make(config, initial, run, sessionCatalog, chat.sessionId);
         if (readOnly) {
           const nativeFiles = await runtime.nativeFiles?.();
           assertLive();
@@ -1110,9 +1164,12 @@ export function createWorkspaceAgent(options: Options) {
           reference &&
           (references!.art.some((art) => art.attached) ||
             !JSON.stringify(initial).includes(JSON.stringify(reference.text).slice(1, -1)));
-        const allowedTools = withReferences(
-          readOnly ? ASK_TOOLS : WORKSPACE_AGENT_TOOLS.map((tool) => tool.name),
-          references,
+        const allowedTools = withImageGen(
+          withReferences(
+            readOnly ? ASK_TOOLS : sessionCatalog.map((tool) => tool.name),
+            references,
+          ),
+          Boolean(imageGenerator),
         );
         provider.setAvailableTools(allowedTools);
         chat.provider = config.provider;
@@ -1122,7 +1179,11 @@ export function createWorkspaceAgent(options: Options) {
           review?.chatId === chat.id
             ? `\nPrevious changes for revision:\n${JSON.stringify(review.changes())}`
             : "";
-        const prompt = `${readOnly ? "Answer questions about this game using read-only tools and concise hints." : "You are the game's agent. Answer questions directly; edit when the user requests a change. Attached context identifies the current focus and does not restrict the resources you may inspect or change. Edit any resource through one coordinated change set. Read exact documents, retain existing ids and references, and use propose_changes for the final complete set. Whole-game tools stage edits. Call finish when the task is complete; repair a rejected handover before finishing. A successful finish ends the tool batch and hands the validated changes to the creator. Include concise progress notes with your next tool call while work remains. Finish testReasons give each red test, and each existing test you changed or deleted, a reason. Never weaken or delete a test on your own to make it pass: fix the game, or leave it red and say why. When the creator asks to change or delete a test, make that change; review shows it on its own line and the creator's Apply approves it."} Write concise progress notes between tools. Game notes:\n${typeof currentNotes === "string" ? currentNotes : ""}\nAttached context:\n${context}\n${sendReference ? reference.text : ""}${revised}\nRequest:\n${instruction}`;
+        const imageModelLabel = imageGenerator
+          ? (configuredImageModelLabel(readStoredAiSettings()) ?? "configured image model")
+          : null;
+        const imageNote = imageGenerationPromptNote(imageModelLabel);
+        const prompt = `${readOnly ? "Answer questions about this game using read-only tools and concise hints." : "You are the game's agent. Answer questions directly; edit when the user requests a change. Attached context identifies the current focus and does not restrict the resources you may inspect or change. Edit any resource through one coordinated change set. Read exact documents, retain existing ids and references, and use propose_changes for the final complete set. Whole-game tools stage edits. Call finish when the task is complete; repair a rejected handover before finishing. A successful finish ends the tool batch and hands the validated changes to the creator. Include concise progress notes with your next tool call while work remains. Finish testReasons give each red test, and each existing test you changed or deleted, a reason. Never weaken or delete a test on your own to make it pass: fix the game, or leave it red and say why. When the creator asks to change or delete a test, make that change; review shows it on its own line and the creator's Apply approves it."}${imageNote ? ` ${imageNote}` : ""} Write concise progress notes between tools. Game notes:\n${typeof currentNotes === "string" ? currentNotes : ""}\nAttached context:\n${context}\n${sendReference ? reference.text : ""}${revised}\nRequest:\n${instruction}`;
         let turn = await provider.sendUserMessage(
           prompt,
           sendReference ? [reference.image] : undefined,
@@ -1152,9 +1213,9 @@ export function createWorkspaceAgent(options: Options) {
           const failed: string[] = [];
           let batchFailed = false;
           for (const call of turn.toolCalls) {
-            progress.push(
-              VOCABULARY_ACTIONS[call.name as keyof typeof VOCABULARY_ACTIONS]?.label ?? call.name,
-            );
+            const baseLabel =
+              VOCABULARY_ACTIONS[call.name as keyof typeof VOCABULARY_ACTIONS]?.label ?? call.name;
+            progress.push(formatToolProgressLabel(baseLabel, call.input));
             notify();
             await run.checkpoint(false);
             assertLive();
@@ -1341,6 +1402,8 @@ export function createWorkspaceAgent(options: Options) {
                   draft: new ProjectDraft(checked.documents()),
                   files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
                   profileId,
+                  baseDocuments: base.lastAdmissibleBuild!.documents(),
+                  baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
                   allowMissingRooms: session.allowMissingRooms,
                 });
                 prepared.clear();
@@ -1373,6 +1436,7 @@ export function createWorkspaceAgent(options: Options) {
                 result = await executeAgentToolAsync(staged.state, call.name, call.input, {
                   ...runtime,
                   references,
+                  imageGenerator,
                   readOnly,
                   allowedTools,
                 });
@@ -1398,6 +1462,8 @@ export function createWorkspaceAgent(options: Options) {
                   draft: new ProjectDraft(base.documents()),
                   files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
                   profileId,
+                  baseDocuments: base.lastAdmissibleBuild!.documents(),
+                  baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
                   allowMissingRooms: session.allowMissingRooms,
                 });
                 driver = projectDriver();
@@ -1432,6 +1498,7 @@ export function createWorkspaceAgent(options: Options) {
                 };
               }
             } catch (cause) {
+              if (cause instanceof AgentCancelledError) throw cause;
               result = {
                 success: false,
                 error: cause instanceof Error ? cause.message : String(cause),
@@ -1880,6 +1947,8 @@ export function createWorkspaceAgent(options: Options) {
       if (!store.chats.some((chat) => chat.id === chatId)) throw new Error("Chat is missing.");
       store.active = chatId;
       review = reviews.get(chatId) ?? null;
+      error = "";
+      notify();
       void save().catch((cause) => {
         error = String(cause);
         notify();
@@ -1888,11 +1957,14 @@ export function createWorkspaceAgent(options: Options) {
     deleteChat(chatId: string) {
       if (busy || applying) throw new Error("Finish the current task before deleting a chat.");
       store.chats = store.chats.filter((chat) => chat.id !== chatId);
-      if (store.active === chatId)
+      if (store.active === chatId) {
         store.active = store.chats.find((chat) => !chat.background)?.id ?? null;
+        error = "";
+      }
       if (store.active === null) newChat();
       reviews.delete(chatId);
       review = store.active === null ? null : (reviews.get(store.active) ?? null);
+      notify();
       void save().catch((cause) => {
         error = String(cause);
         notify();

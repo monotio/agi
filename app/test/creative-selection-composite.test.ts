@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  buildBinarySelectionMaskPng,
   buildSelectionMaskPng,
   compositeSelection,
   CreativeSelectionError,
@@ -179,6 +180,28 @@ test("the provider mask is a same-size RGBA PNG with alpha 0 only inside the sel
     0, 255, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 255, 255, 255, 255, 255, 255,
   ];
   assert.deepEqual([...raw], expected);
+});
+
+test("the binary selection mask is a 1-bit grayscale PNG with white inside the selection and black outside", () => {
+  const png = buildBinarySelectionMaskPng(2, 2, { x: 0, y: 0, width: 1, height: 1 });
+  const verdict = inspectCreativeImageHeader(png);
+  assert.ok(verdict.ok, `the built binary mask parses: ${verdict.ok ? "" : verdict.message}`);
+  assert.equal(verdict.header.format, "png");
+  assert.equal(verdict.header.width, 2);
+  assert.equal(verdict.header.height, 2);
+
+  const chunks = parsePng(png);
+  const ihdr = chunks.find((chunk) => chunk.type === "IHDR")!;
+  assert.equal(ihdr.data[8], 1, "1-bit depth");
+  assert.equal(ihdr.data[9], 0, "grayscale colour type");
+  const idat = chunks.find((chunk) => chunk.type === "IDAT")!;
+  const raw = unzlibStored(idat.data);
+  // 2 rows of filter byte + 1 packed MSB-first byte: bit 7 set at (0,0), all other pixels 0.
+  assert.deepEqual([...raw], [0, 0x80, 0, 0x00]);
+
+  // A 2K mask stays well under the 8 MiB per-image upload ceiling (~514 KB).
+  const mask2k = buildBinarySelectionMaskPng(2048, 2048, { x: 10, y: 10, width: 1, height: 1 });
+  assert.ok(mask2k.byteLength < 600_000, `expected <600 KB 2K mask, got ${mask2k.byteLength}`);
 });
 
 test("mapSelection is the identity on equal dimensions and floors the origin", () => {

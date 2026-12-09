@@ -5,6 +5,7 @@
  * import cycle.
  */
 import type { AgentRunState } from "../agent/agentRun.ts";
+import type { GenesisShowreelState } from "../authoring/genesisShowreel.ts";
 import type { AgentLogEntry } from "../agent/agentLog.ts";
 import type {
   GameControlBinding,
@@ -162,6 +163,8 @@ export interface HistoryViewUiState {
 export interface EngineState {
   roomGeneration: RoomGenerationUiState | null;
   agentTask: AgentRunState | null;
+  /** Ephemeral live build previews surfaced during Create with AI Genesis. */
+  genesisShowreel: GenesisShowreelState | null;
   /**
    * The game the loading phase is opening. `generating` marks an agent
    * writing a new adventure; a plain boot is quick, so its splash stays out
@@ -176,6 +179,8 @@ export interface EngineState {
   holdToMove: boolean;
   /** The Amiga menu strip can open now; the play UI offers its touch and help access. */
   menuAvailable: boolean;
+  /** A play-area click or tap on a PC profile can walk ego right now. */
+  pcClickWalkReady: boolean;
   waitingForKey: boolean;
   gameEdit: { text: string } | null;
   phase: "idle" | "loading" | "running" | "error";
@@ -216,6 +221,8 @@ export interface EngineState {
   /** Active sound playback state */
   soundPlaying: boolean;
   soundMuted: boolean;
+  /** Sound stays off until the player taps or presses a key (phone browsers). */
+  soundLocked: boolean;
   soundMode: AudioMode;
   /** The interpreter is parked between cycles (remix mode). */
   paused: boolean;

@@ -232,4 +232,24 @@ describe("view source", () => {
     );
     assert.deepEqual([...input.loops[0]!.cels![0]!.pixels], [5, 5, 10]);
   });
+
+  it("ignores # and // comment lines throughout view source", () => {
+    const input = compileViewSource(
+      [
+        "# Header comment",
+        "view",
+        "// Transparent color 6",
+        'description "Commented prop"',
+        "# One cel",
+        "cel a 3 1 6",
+        ".6B",
+        "endcel",
+        "// Loop binding",
+        "loop 0 a",
+        "endview",
+      ].join("\n"),
+    );
+    assert.equal(input.description, "Commented prop");
+    assert.deepEqual([...input.loops[0]!.cels![0]!.pixels], [6, 6, 11]);
+  });
 });

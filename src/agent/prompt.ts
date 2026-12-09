@@ -51,6 +51,7 @@ ${PICTURE_SOURCE_DOC}
 ## Art and interaction
 
 - Compose economical pictures from broad enclosed fills and recognizable silhouettes. Work far to near. Use texture as a sparse accent. Keep a continuous readable walking floor, visible boundaries and enough quiet contrast to identify each interactive object at native resolution.
+- When generate_picture_art and generate_view_art are available, prefer them for rich illustrated rooms and multi-cel VIEW strips: pass includePriority: true on rooms with standing foreground items to compile automatic Sierra Priority bands and walls, then refine triggers, water or exits with edit_source; use cels: 4 with mirrorOppositeLoop: true for side-walking screen objects (with replace: false when updating one loop of an existing VIEW), then polish only concrete defects with edit_cels.
 - Establish proportional world scale with the real ego in a composed frame. Human screen objects are typically 6-10 logical pixels wide and 28-36 tall; doors and passages on the same baseline must fit their full footprint. Four-facing screen objects use loops right, left, front and back. Keep feet aligned.
 - Tune animation and movement independently: cycle.time controls cel pace and step.time controls travel pace. cycle_speed sets the global cycle delay. Initialize the cycle interval variable and call cycle.time once on room entry; its second operand is a variable, and resetting it each cycle can stall animation. Judge multiple cel changes in composed frames, not only a contact sheet.
 - Use PICTURE for architecture, terrain, backgrounds and broad static fills. Anything the player manipulates, picks up or sees animate is a VIEW-backed screen object. Give operable props visible states and persistent flags/variables; commit state when the action commits and restore appearance or absence on room re-entry.
@@ -125,12 +126,23 @@ function describeSeedInventory(seed: StarterProject): string {
  * complete Boilerplate already installed in the session: the prompt describes
  * exactly what was installed, so the wording can never claim a missing room.
  */
-export function createGenesisPrompt(templateText: string, seed: StarterProject): string {
+/** Active image-generation note appended to turn prompts when an Images model is configured. */
+export function imageGenerationPromptNote(modelLabel?: string | null): string {
+  if (!modelLabel) return "";
+  return `Image generation is configured for this session (${modelLabel}). Prefer generate_picture_art (with includePriority: true for rooms with foreground items) for illustrated rooms and generate_view_art for multi-cel VIEW screen objects; use write_picture and write_view for geometric layouts or small pixel edits.`;
+}
+
+export function createGenesisPrompt(
+  templateText: string,
+  seed: StarterProject,
+  imageModelLabel?: string | null,
+): string {
+  const imageNote = imageGenerationPromptNote(imageModelLabel);
   return `### GENESIS: Plan the world, then build its opening room
 
 First design a small connected world (3 to 6 rooms) and record the whole plan through update_plan: each room's number, a short title, a one-line brief of what happens there, and its named exits to other room numbers. Room 1 is the opening room unless the brief says otherwise. Record the facts and quests the brief implies too. The plan tells every later room-authoring turn what to build. The player sees this plan on the map as it lands and can edit it; keep the planned room numbers, titles and exits unless the map says otherwise. read_plan shows what is already recorded; read_authoring_guide has reference material if you need it.
 
-Then author the opening room: adapt or replace the seeded room 1 (picture 1 and logic 1 unless the brief specifies an intro/cutscene) and its required views, screen objects and WORDS. Author subsequent rooms when the player enters them. When the player walks through an exit into an unbuilt room, the engine pauses gameplay and prompts you to author that specific room just-in-time.
+Then author the opening room: adapt or replace the seeded room 1 (picture 1 and logic 1 unless the brief specifies an intro/cutscene) and its required views, screen objects and WORDS. Author subsequent rooms when the player enters them. When the player walks through an exit into an unbuilt room, the engine pauses gameplay and prompts you to author that specific room just-in-time.${imageNote ? `\n\n${imageNote}` : ""}
 
 The session already holds the complete '${seed.seed.templateId}' seed (revision ${seed.seed.templateRevision}). This is the same playable ${seed.profileId} project a new Boilerplate produces: ${describeSeedInventory(seed)}. It boots into a black PICTURE 1 with the message "Your game starts here." and accepts typed commands. Author the opening picture, ego VIEW 0, screen objects and WORDS for the brief; extend or replace this starting point to serve the brief. Its logic 0 builds the menu bar, binds the classic keys, dispatches call.v(current_room) to the current room each cycle and answers unhandled input; logic 255 and sound 255 supply a death sequence reached with call(255). Read the seeded sources with the read_* tools before changing them and coordinate affected room calls, state and keys. If you keep the parser fallback, set input_handled after your own response to a parsed line without a said() match.
 
@@ -261,7 +273,9 @@ export function createRuntimeRoomPrompt(
   from: number,
   playerNotes?: readonly string[],
   plannedExit?: string,
+  imageModelLabel?: string | null,
 ): string {
+  const imageNote = imageGenerationPromptNote(imageModelLabel);
   return JSON.stringify({
     op: "room",
     room,
@@ -269,6 +283,8 @@ export function createRuntimeRoomPrompt(
     ...(playerNotes?.length ? { playerNotes } : {}),
     ...(plannedExit ? { plannedExit } : {}),
     instruction: `Author exactly room ${room} (picture and standard AGI logic).${
+      imageNote ? ` ${imageNote}` : ""
+    }${
       playerNotes?.length
         ? " The playerNotes field lists intent the player pinned on the map for this room. provenance, not resources and not observed behavior; honor it where it fits the plan."
         : ""

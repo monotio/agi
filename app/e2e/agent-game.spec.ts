@@ -181,9 +181,9 @@ test("in-game ZIP exports the live game after a patch and reload", async ({ page
   await page.getByTestId("btn-download-game").click();
   const downloadDialog = page.getByTestId("settings-download-dialog");
   await expect(downloadDialog).toBeVisible();
-  // A growing world says what a published copy of it is before it is exported.
+  // A growing world names its unbuilt exits before export.
   await expect(downloadDialog.getByTestId("export-work-in-progress")).toContainText(
-    "work in progress",
+    "unbuilt room (Room 3)",
   );
   await downloadDialog.getByTestId("export-library-game").click();
   const download = await downloadPromise;
@@ -376,12 +376,17 @@ test("provider and model configuration adapts options and persists choices", asy
 
   await providerSelect.selectOption("openai");
   const modelSelect = dialog.getByTestId("model-select");
-  await expect(modelSelect).toContainText("GPT-6 Sol");
+  await expect(modelSelect).toContainText("GPT-6.2 Sol");
   await expect(modelSelect).toContainText("GPT-6 Luna");
+
+  await providerSelect.selectOption("gemini");
+  await expect(modelSelect).toContainText("Gemini 4 Neon");
+  await expect(modelSelect).toContainText("Gemini 4 Carbon");
+  await expect(modelSelect).toContainText("Gemini 4 Hydrogen");
 
   await providerSelect.selectOption("anthropic");
   await expect(modelSelect).toContainText("Claude Opus 5.5");
-  await expect(modelSelect).toContainText("Claude Fable 5.1");
+  await expect(modelSelect).toContainText("Claude Fable 5.2");
   await expect(modelSelect).toContainText("Claude Haiku 5.5");
   await dialog.getByTestId("ai-settings-save").click();
   await openAiSettings(page);

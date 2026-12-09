@@ -120,6 +120,7 @@ export interface KeyTarget {
   onPromptKey(ev: KeyboardEvent): void;
   onModalKey(ev: KeyboardEvent): void;
   triggerKey(code: number): void;
+  flushPendingMovement(): void;
   movementKeyDown(ev: KeyboardEvent): boolean;
   movementKeyUp(ev: KeyboardEvent): void;
   mirrorPrintableChar(char: string): void;
@@ -159,7 +160,6 @@ export function useGameKeys(deps: {
    * the print modal first, then submits.
    */
   function onKeydown(ev: KeyboardEvent): void {
-    resumeAudio();
     // The shell's own keys (Create's dock keys, Studio over the paused
     // game) are taken before the game sees anything.
     if (deps.intercept(ev)) return;
@@ -190,6 +190,7 @@ export function useGameKeys(deps: {
     ) {
       return;
     }
+    if (!state.paused) void resumeAudio();
     // Tab belongs to the game while it has the keyboard (Sierra games open the
     // inventory with it); Shift+Tab, above, is the documented way out.
     if (ev.key === "Tab" && target === area()?.inputEl) ev.preventDefault();
@@ -247,6 +248,7 @@ export function useGameKeys(deps: {
     }
     if (ev.key === "ScrollLock") {
       ev.preventDefault();
+      area()?.flushPendingMovement();
       sendKey(0x4600);
       return;
     }

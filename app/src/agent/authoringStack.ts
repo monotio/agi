@@ -13,3 +13,7 @@ export { executeAgentTool } from "../../../src/agent/tools.ts";
 export { forkAgentState } from "./sessionState.ts";
 export { prepareRoomPatch } from "../../../src/agent/roomPatch.ts";
 export { referenceSource } from "../references/referenceHandles.ts";
+export {
+  applyGenesisShowreelEvent,
+  createGenesisShowreelState,
+} from "../authoring/genesisShowreel.ts";
