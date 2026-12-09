@@ -325,7 +325,7 @@ const removed = computed(() =>
   image-rendering: pixelated;
 }
 .agent-art-review figcaption {
-  color: var(--muted);
+  color: var(--ink-2);
   font-size: var(--text-xs);
   margin-bottom: var(--space-2);
 }
@@ -334,7 +334,7 @@ const removed = computed(() =>
   font-size: var(--text-xs);
 }
 .agent-entry-review__added {
-  color: var(--accent);
+  color: var(--ok);
 }
 .agent-entry-review__removed {
   color: var(--danger);
@@ -393,7 +393,7 @@ const removed = computed(() =>
   font-size: var(--text-xs);
 }
 .agent-view-review figcaption {
-  color: var(--muted);
+  color: var(--ink-2);
   font-size: var(--text-xs);
 }
 </style>

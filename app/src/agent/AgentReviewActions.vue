@@ -13,10 +13,11 @@ defineEmits<{ apply: []; reject: []; create: [] }>();
       v-if="creating"
       size="sm"
       variant="primary"
+      shortcut="⌘↵"
       :disabled="disabled || stale"
       data-testid="agent-approve"
       @click="$emit('apply')"
-      >Apply <kbd>⌘↵</kbd></UiButton
+      >Apply</UiButton
     >
     <UiButton v-else size="sm" variant="primary" @click="$emit('create')"
       >Continue in Create</UiButton

@@ -53,7 +53,9 @@ import type { AgentChat } from "../../../src/agent/chats.ts";
 import UiChip from "../ui/UiChip.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
+import UiKbd from "../ui/UiKbd.vue";
 import UiSegmented from "../ui/UiSegmented.vue";
+import UiSelect from "../ui/UiSelect.vue";
 import AgentTaskControls from "../authoring/AgentTaskControls.vue";
 import "./agentPanel.css";
 import { ProviderRequestError, providerFailureDetail } from "./providerFailure.ts";
@@ -149,7 +151,14 @@ const error = ref("");
 const chatList = ref(false);
 const settingsOpen = ref(false);
 const addContext = ref(false);
+const pendingContext = ref("");
 const contexts = ref<string[]>([]);
+function appendSelectedContext(): void {
+  const value = pendingContext.value;
+  pendingContext.value = "";
+  addContext.value = false;
+  if (value && !contexts.value.includes(value)) contexts.value.push(value);
+}
 const selected = ref<string[]>([]);
 const resultMessageId = ref<string>();
 const resultResource = ref<string>();
@@ -889,12 +898,17 @@ onBeforeUnmount(() => {
       >
         Agent
       </h2>
-      <button class="agent-panel__chat-title" @click="chatList = !chatList" aria-label="Chats">
-        <UiIcon name="history" :size="16" /></button
-      ><UiIconButton
+      <UiIconButton
+        icon="history"
+        label="Chats"
+        size="sm"
+        :aria-expanded="chatList"
+        @click="chatList = !chatList"
+      /><UiIconButton
         icon="settings"
         label="Agent settings"
         size="sm"
+        :aria-expanded="settingsOpen"
         @click="settingsOpen = !settingsOpen"
       />
       <UiIconButton
@@ -942,12 +956,24 @@ onBeforeUnmount(() => {
       >
     </div>
     <nav v-if="chatList" class="agent-panel__chats" aria-label="Chats">
-      <UiButton size="sm" variant="ghost" :disabled="busy" @click="newChat" title="New chat (⌘N)"
+      <UiButton
+        size="sm"
+        variant="secondary"
+        block
+        :disabled="busy"
+        title="New chat (⌘N)"
+        @click="newChat"
         >New chat</UiButton
       >
-      <div v-for="chat in chats" :key="chat.id">
+      <div
+        v-for="chat in chats"
+        :key="chat.id"
+        class="agent-panel__chat-row"
+        :class="{ 'agent-panel__chat-row--active': chat.id === current?.id }"
+      >
         <button
           :disabled="busy"
+          :aria-current="chat.id === current?.id ? 'true' : undefined"
           @click="
             action(() => agent?.resume(chat.id));
             chatList = false;
@@ -956,14 +982,13 @@ onBeforeUnmount(() => {
           {{ chat.title === "New chat" ? "Untitled chat" : chat.title
           }}<span v-if="chat.background"> · Background</span
           ><span v-if="chat.archived"> · Archived</span></button
-        ><UiButton
+        ><UiIconButton
+          icon="x"
           size="sm"
-          variant="ghost"
           :disabled="busy"
-          :aria-label="`Delete ${chat.title}`"
+          :label="`Delete ${chat.title}`"
           @click="action(() => agent?.deleteChat(chat.id))"
-          ><UiIcon name="x" :size="16"
-        /></UiButton>
+        />
       </div>
     </nav>
     <AgentReviewActions
@@ -984,25 +1009,16 @@ onBeforeUnmount(() => {
       aria-live="polite"
       @scroll.passive="readPosition"
     >
-      <div ref="feedContent">
+      <div ref="feedContent" class="agent-panel__messages">
         <article
           v-for="message in visibleMessages"
           :key="message.id"
           class="agent-panel__message"
           :class="{ 'agent-panel__message--user': message.role === 'user' }"
         >
-          <strong>{{ message.role === "user" ? "You" : "Agent" }}</strong>
+          <strong class="agent-panel__role">{{ message.role === "user" ? "You" : "Agent" }}</strong>
           <p v-if="message.role === 'user'">{{ message.text }}</p>
           <AgentReply v-else :text="message.text" />
-          <span
-            v-if="
-              message.spend &&
-              (!taskControlsVisible || !message.taskId || message.taskId !== taskRequestId)
-            "
-            class="agent-panel__spend"
-            data-testid="agent-spent"
-            >{{ formatSpent(message.spend, "compact") }}</span
-          >
           <p v-if="message.delivery" class="agent-panel__receipt" data-testid="agent-delivery">
             {{
               message.delivery === "queued"
@@ -1012,6 +1028,34 @@ onBeforeUnmount(() => {
                   : "Not sent"
             }}
           </p>
+          <details v-if="message.context" class="agent-panel__task-context">
+            <summary>Request details</summary>
+            <pre>{{ message.context }}</pre>
+          </details>
+          <div
+            v-if="
+              agent?.reviewOutcome(message.id) ||
+              (message.spend &&
+                (!taskControlsVisible || !message.taskId || message.taskId !== taskRequestId))
+            "
+            class="agent-panel__meta"
+          >
+            <UiChip
+              v-if="agent?.reviewOutcome(message.id)"
+              :tone="message.commit ? 'ok' : 'neutral'"
+              data-testid="agent-review-outcome"
+              >{{ agent.reviewOutcome(message.id) }}</UiChip
+            >
+            <span
+              v-if="
+                message.spend &&
+                (!taskControlsVisible || !message.taskId || message.taskId !== taskRequestId)
+              "
+              class="agent-panel__spend"
+              data-testid="agent-spent"
+              >{{ formatSpent(message.spend, "compact") }}</span
+            >
+          </div>
           <AgentResult
             v-if="message.result"
             :result="message.result"
@@ -1021,16 +1065,6 @@ onBeforeUnmount(() => {
             @resource="openResult(message, $event)"
             @review="openResult(message)"
           />
-          <details v-if="message.context" class="agent-panel__task-context">
-            <summary>Request details</summary>
-            <pre>{{ message.context }}</pre>
-          </details>
-          <UiChip
-            v-if="agent?.reviewOutcome(message.id)"
-            :tone="message.commit ? 'ok' : 'neutral'"
-            data-testid="agent-review-outcome"
-            >{{ agent.reviewOutcome(message.id) }}</UiChip
-          >
           <div
             v-if="message.commit && message.beforeCommit !== message.commit && creating"
             class="agent-panel__checkpoints"
@@ -1038,12 +1072,14 @@ onBeforeUnmount(() => {
             <UiButton
               size="sm"
               variant="ghost"
+              class="agent-panel__checkpoint-btn"
               :disabled="!creating || busy || editor.readOnly.value"
               @click="action(() => agent?.undoMessage(message.id))"
               >Undo this</UiButton
             ><UiButton
               size="sm"
               variant="ghost"
+              class="agent-panel__checkpoint-btn"
               :disabled="!creating || busy || editor.readOnly.value"
               @click="action(() => agent?.restoreBefore(message.id))"
               >Restore to before this</UiButton
@@ -1077,22 +1113,19 @@ onBeforeUnmount(() => {
         >Connect AI</UiButton
       >
     </p>
-    <p
-      v-if="error || agent?.error || recoveryError"
-      class="agent-panel__error"
-      data-testid="agent-error"
-      role="alert"
-    >
-      {{ recoveryError || error || agent?.error }}
-    </p>
-    <UiButton
-      v-if="error || agent?.error || recoveryError"
-      size="sm"
-      variant="ghost"
-      data-testid="agent-error-activity"
-      @click="bridge.openDeveloperActivity()"
-      >Open Developer activity</UiButton
-    >
+    <div v-if="error || agent?.error || recoveryError" class="agent-panel__error-box">
+      <p class="agent-panel__error" data-testid="agent-error" role="alert">
+        {{ recoveryError || error || agent?.error }}
+      </p>
+      <UiButton
+        size="sm"
+        variant="ghost"
+        class="agent-panel__error-action"
+        data-testid="agent-error-activity"
+        @click="bridge.openDeveloperActivity()"
+        >Open Developer activity</UiButton
+      >
+    </div>
     <p
       v-if="agent?.notice.length"
       class="agent-panel__notice"
@@ -1158,20 +1191,22 @@ onBeforeUnmount(() => {
           {{ contextName(context) }} <UiIcon name="x" :size="16" /></button
         ><button type="button" @click="addContext = !addContext">+ Add context</button>
       </div>
-      <select
+      <UiSelect
         v-if="addContext"
+        v-model="pendingContext"
+        size="sm"
+        block
+        class="agent-panel__context-picker"
         aria-label="Add context"
-        @change="
-          contexts.push(($event.target as HTMLSelectElement).value);
-          addContext = false;
-        "
+        @change="appendSelectedContext"
       >
         <option value="">Choose a part</option>
         <option v-for="part in editor.parts.value" :key="part.id" :value="part.id">
           {{ part.title }}
         </option>
-        <option value="Current problems">Current problems</option></select
-      ><textarea
+        <option value="Current problems">Current problems</option>
+      </UiSelect>
+      <textarea
         ref="composer"
         v-model="input"
         aria-label="Agent message"
@@ -1180,14 +1215,14 @@ onBeforeUnmount(() => {
         :rows="review ? 1 : 3"
         :disabled="!agent && !engine.state.conversationTransitioning"
       ></textarea>
-      <div>
+      <div class="agent-panel__composer-footer">
         <UiButton
           type="submit"
           size="sm"
           variant="primary"
           :disabled="!canSend || !input.trim() || !settings.aiConfigured.value"
           data-testid="agent-send"
-          >{{ busy ? "Send next step" : "Send" }}</UiButton><span>⌘↵</span>
+          >{{ busy ? "Send next step" : "Send" }}</UiButton><UiKbd>⌘↵</UiKbd>
       </div>
     </form>
     <section

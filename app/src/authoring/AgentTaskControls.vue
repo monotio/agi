@@ -87,19 +87,28 @@ const quiet = computed(() =>
     </div>
     <template v-if="task.status === 'paused'">
       <p role="status" data-testid="agent-pause-reason">{{ task.reason }}</p>
-      <UiButton data-testid="agent-paused-stop" @click="$emit('stop')">Stop</UiButton>
-      <UiButton variant="danger" data-testid="agent-discard" @click="$emit('discard')">
-        Discard this attempt
-      </UiButton>
+      <div class="task-paused-actions">
+        <UiButton size="sm" data-testid="agent-paused-stop" @click="$emit('stop')">Stop</UiButton>
+        <UiButton size="sm" variant="danger" data-testid="agent-discard" @click="$emit('discard')">
+          Discard this attempt
+        </UiButton>
+      </div>
     </template>
   </div>
 </template>
 
 <style scoped>
 .task-controls {
-  padding: 10px 12px;
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-2);
   color: var(--ink-2);
   font: var(--text-xs) / var(--leading) var(--font-sans);
+}
+.task-paused-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 .task-spent,
 .task-row {

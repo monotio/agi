@@ -88,20 +88,24 @@ watchEffect(async (onCleanup) => {
         >{{ documentLabel(resource, labels) }}</UiButton
       >
     </div>
-    <template v-else-if="result.kind === 'changes'">
-      <UiButton size="sm" variant="ghost" data-testid="agent-view-result" @click="$emit('review')"
+    <div v-else-if="result.kind === 'changes'" class="agent-result__actions">
+      <UiButton
+        size="sm"
+        variant="secondary"
+        data-testid="agent-view-result"
+        @click="$emit('review')"
         >View changes</UiButton
       >
       <UiButton
         v-for="room in elsewhere"
         :key="room"
         size="sm"
-        variant="ghost"
+        variant="secondary"
         data-testid="agent-show-room"
         @click="$emit('room', room)"
         >Show {{ numberedLabel("room", room, labels) }}</UiButton
       >
-    </template>
+    </div>
   </div>
 </template>
 <style scoped>
@@ -110,27 +114,39 @@ watchEffect(async (onCleanup) => {
   overflow-x: auto;
 }
 .agent-result__commands {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   list-style: none;
+  margin: 0;
   padding: 0;
 }
 .agent-result__commands li {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-3);
 }
 .agent-result__command {
-  padding: 0;
-  border: 1px solid transparent;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-sm);
-  background: none;
-  color: inherit;
+  background: var(--surface-2);
+  color: var(--ink);
   font: inherit;
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
 }
 .agent-result__command:hover,
 .agent-result__command:focus-visible {
-  border-color: var(--focus);
+  border-color: var(--action-line);
+  background: var(--surface-3);
   outline: none;
+}
+.agent-result__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 .agent-result table {
   width: 100%;
