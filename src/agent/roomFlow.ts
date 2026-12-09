@@ -712,7 +712,7 @@ export function scanUnbuiltRoomExits(
   for (const [num, bytes] of logics) {
     if (bytes.length > 0 && (flow.instructions.get(num)?.length ?? 0) === 0) {
       try {
-        decodeLogicInsns(bytes, profile);
+        decodeLogicInsns(bytes, profile ? { profile } : undefined);
       } catch {
         unresolvedCount++;
       }
@@ -743,15 +743,4 @@ export function scanUnbuiltRoomExits(
     exits,
     unresolvedCount,
   };
-}
-
-/**
- * Find every constant or constant-propagated `new.room(N)` transition in
- * `logics` whose destination LOGIC N is absent. Sorted by `(to, from)`.
- */
-export function findUnbuiltRoomExits(
-  logics: ReadonlyMap<number, Uint8Array>,
-  profile?: AgiProfile,
-): UnbuiltRoomExit[] {
-  return [...scanUnbuiltRoomExits(logics, profile).exits];
 }

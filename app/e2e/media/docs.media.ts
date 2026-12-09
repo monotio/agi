@@ -720,6 +720,7 @@ test("download-exits-1.3", async ({ page }) => {
   });
   await page.getByTestId("btn-resume-cached").click();
   await expect(page.getByTestId("settings-menu")).toBeVisible();
+  await expect.poll(async () => (await textHook(page)).room).toBe(1);
   await settled(page);
   await openGameOptions(page, "settings-menu");
   await page.getByTestId("btn-download-game").click();
@@ -727,4 +728,22 @@ test("download-exits-1.3", async ({ page }) => {
   await expect(dialog).toBeVisible();
   await expect(dialog.getByTestId("export-work-in-progress")).toContainText("Room 4");
   await shot(page, "download-exits-1.3");
+});
+
+test.describe("phone-touch-keys-1.3", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("phone-touch-keys-1.3", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("catalog-play-adventure-department").tap();
+    await expect.poll(async () => (await textHook(page)).room).toBe(1);
+    await settled(page);
+    const pad = page.getByTestId("touch-controls");
+    await expect(pad).toBeVisible();
+    await pad.getByText("Keys", { exact: true }).tap();
+    await expect(
+      pad.getByRole("button", { name: "F1", exact: true }).locator(".key-caption"),
+    ).toBeVisible();
+    await shot(page, "phone-touch-keys-1.3", "keep");
+  });
 });

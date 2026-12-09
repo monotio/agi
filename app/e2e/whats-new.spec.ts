@@ -30,6 +30,7 @@ test("What's new visual release guide opens from Home pill and #whats-new deep l
     "ai-settings",
     "save-files",
     "play-controls",
+    "phone-touch-keys",
     "download-exits",
   ];
   for (const id of expectedItems) {
@@ -50,7 +51,7 @@ test("What's new visual release guide opens from Home pill and #whats-new deep l
   );
 
   // Capture the visual guide scrolled back to top for visual review.
-  await dialog.getByTestId("whats-new-item-genesis-showreel").scrollIntoViewIfNeeded();
+  await dialog.getByTestId("whats-new-spotlight").scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("whats-new-dialog.png") });
 
   // Jump action closes the guide and opens AI settings.

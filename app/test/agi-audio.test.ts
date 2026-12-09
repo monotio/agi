@@ -585,6 +585,9 @@ describe("bounded stream retirement and old-host fencing", () => {
     const mock = mockAudioContext({ initialState: "running" });
     const activeOwners = new Set<string>();
     const audioSession = {
+      get activeCount() {
+        return activeOwners.size;
+      },
       acquire(owner: string) {
         activeOwners.add(owner);
       },

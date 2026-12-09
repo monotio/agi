@@ -11,6 +11,7 @@ repository. They are covered by the project's [MIT license](../../LICENSE).
 | [AI settings](ai-settings-1.3.png)                 | Separate Agent and Images sections with Gemini 4 and Nano Banana 3                |
 | [Original .SAV files](save-files-1.3.png)          | Export and import authentic DOS, Amiga and Apple IIgs `.SAV` files                |
 | [Full screen & CRT Off](play-fullscreen-1.3.png)   | Exact 320 × 200 pixels with the Full screen button under the game                 |
+| [Captioned touch keys](phone-touch-keys-1.3.png)   | Phone Keys panel reading each key's label directly from the game's menus          |
 | [Download & unbuilt exits](download-exits-1.3.png) | Project file and Playable game ZIPs with unbuilt-exit alert and Agent seal action |
 
 ![Live Genesis showreel painting Castle Courtyard](genesis-showreel-1.3.png)
@@ -21,7 +22,9 @@ repository. They are covered by the project's [MIT license](../../LICENSE).
 
 ![Play screen with exact 320 by 200 pixels and Full screen button](play-fullscreen-1.3.png)
 
-![Download dialog with unbuilt room exit alert and Seal unbuilt exits button](download-exits-1.3.png)
+![Phone touch keys captioned from the game's own menus](phone-touch-keys-1.3.png)
+
+![Download dialog with unbuilt room exit alert and Ask Agent to seal unfinished exits button](download-exits-1.3.png)
 
 ## In the browser
 

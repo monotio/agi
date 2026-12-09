@@ -275,7 +275,9 @@ function runAction(kind: ReleaseActionKind): void {
 .whats-new__figure img {
   display: block;
   width: 100%;
+  max-height: 360px;
   height: auto;
+  object-fit: contain;
 }
 
 .whats-new__copy {

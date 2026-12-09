@@ -7,7 +7,7 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 ## [1.3.0] - 2026-12-09
 
-Special thanks to [@zephyern](https://github.com/zephyern), AGI IS HERE's first outside contributor, for nine pull requests spanning play controls, full screen, exact-pixel rendering, mobile audio unlock, project compiler fidelity, hosted catalog covers and test reliability.
+Special thanks to [@zephyern](https://github.com/zephyern), AGI IS HERE's first outside contributor, for ten pull requests spanning captioned phone touch keys, play controls, full screen, exact-pixel rendering, mobile audio unlock, project compiler fidelity, hosted catalog covers and test reliability.
 
 ### Added
 
@@ -27,12 +27,19 @@ Special thanks to [@zephyern](https://github.com/zephyern), AGI IS HERE's first 
 - Reusable in-app **What's new** visual release guide accessible from the Home
   screen (`#whats-new`) with real screenshots and contributor thanks.
 - Real bytecode unbuilt-exit detection in the **Download** dialog, with a
-  conditional alert naming missing `new.room(N)` targets and a one-click
-  **Seal unbuilt exits with Agent** action.
+  conditional alert naming missing `new.room(N)` targets (and flagging
+  variable-dispatch or unreadable LOGIC files honestly) plus a one-click
+  **Ask Agent to seal unfinished exits** action.
 - Original `.SAV` import and export under **Settings → This game → Save files…**
   for every supported DOS, Amiga and Apple IIgs build (all profiles except PC
   booter `2.001`), accepting original Sierra filenames such as `KQ1SG.1`,
   `SG.1`, and `SQ2sg.1`.
+- Captioned phone touch keys (`F1`–`F10`, `Tab`, `Esc`) reading each key's
+  action straight from the game's own menus, leaving unbound keys blank and
+  dropping bracketed shortcut suffixes such as `Save <F5>` in both touch keys
+  and the keyboard shortcut list
+  ([#126](https://github.com/monotio/agi/pull/126),
+  [@zephyern](https://github.com/zephyern)).
 - Diagonal walking when two arrow keys are pressed together, with
   **Settings → Advanced… → Arrow diagonals** to turn it off
   ([#124](https://github.com/monotio/agi/pull/124),

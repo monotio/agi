@@ -235,7 +235,6 @@ export function createAgentImageGenerator(
           } else {
             activeRun?.recordImageSpend({ amount: 0, priceKnown: true, incomplete: true });
           }
-          settled = true;
         }
         if (error instanceof AgentCancelledError) throw error;
         const rawMessage = error instanceof Error ? error.message : String(error);

@@ -42,6 +42,7 @@ const RELEASE_PUBLIC_OUT: Record<string, string> = {
   "ai-settings-1.3.png": join(APP, "public/releases/1.3/ai-settings.png"),
   "save-files-1.3.png": join(APP, "public/releases/1.3/save-files.png"),
   "play-fullscreen-1.3.png": join(APP, "public/releases/1.3/play-fullscreen.png"),
+  "phone-touch-keys-1.3.png": join(APP, "public/releases/1.3/phone-touch-keys.png"),
   "download-exits-1.3.png": join(APP, "public/releases/1.3/download-exits.png"),
 };
 /** A README image should load quickly: ~350 KB per PNG. */
@@ -80,6 +81,7 @@ const SHOT_TESTS: Record<string, string> = {
   "ai-settings-1.3": "ai-settings-1.3",
   "save-files-1.3": "save-files-1.3",
   "play-fullscreen-1.3": "play-fullscreen-1.3",
+  "phone-touch-keys-1.3": "phone-touch-keys-1.3",
   "download-exits-1.3": "download-exits-1.3",
 };
 /** Clips from app/e2e/media/clips.media.ts; the test and the GIF share the name. */

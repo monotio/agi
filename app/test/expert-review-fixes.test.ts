@@ -5,12 +5,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAgentImageGenerator } from "../src/agent/agentImageGenerator.ts";
-import { AgentCancelledError, AgentRun } from "../src/agent/agentRun.ts";
+import { AgentCancelledError, AgentRun, type AgentRunState } from "../src/agent/agentRun.ts";
 import { createGeminiConversation } from "../src/agent/llmClient.ts";
 import {
   createSessionModeState,
   stepSessionMode,
-  type ManagedProjectSession,
+  type DisposableProjectSession,
 } from "../src/engine/sessionModeMachine.ts";
 import {
   discardProjectSaveRecoveries,
@@ -55,7 +55,14 @@ function makeGeminiSettings(apiKey: string) {
 }
 
 test("F02: submitted image failure without usage marks usageIncomplete while missing-key refusal does not", async () => {
-  const run = new AgentRun("gemini-4-neon", () => {}, 5);
+  let latest: AgentRunState | undefined;
+  const run = new AgentRun(
+    "gemini-4-neon",
+    (next) => {
+      latest = next;
+    },
+    5,
+  );
   const noKeyGen = createAgentImageGenerator({
     settings: () => makeGeminiSettings(""),
     run: () => run,
@@ -70,7 +77,7 @@ test("F02: submitted image failure without usage marks usageIncomplete while mis
     transparent: false,
   });
   assert.equal(missingKeyOutcome.ok, false);
-  assert.equal(run.state.usageIncomplete, false);
+  assert.equal(latest?.usageIncomplete ?? false, false);
 
   const failingGen = createAgentImageGenerator({
     settings: () => makeGeminiSettings("test-gemini-key"),
@@ -91,11 +98,18 @@ test("F02: submitted image failure without usage marks usageIncomplete while mis
     }),
   );
   assert.equal(failedOutcome.ok, false);
-  assert.equal(run.state.usageIncomplete, true);
+  assert.equal(latest?.usageIncomplete, true);
 });
 
 test("L07: cancelling an active AgentRun during image decode throws AgentCancelledError and retains recorded spend", async () => {
-  const run = new AgentRun("gemini-4-neon", () => {}, 5);
+  let latest: AgentRunState | undefined;
+  const run = new AgentRun(
+    "gemini-4-neon",
+    (next) => {
+      latest = next;
+    },
+    5,
+  );
   let releaseDecode!: () => void;
   const decodeStarted = new Promise<void>((resolve) => {
     releaseDecode = resolve;
@@ -151,7 +165,7 @@ test("L07: cancelling an active AgentRun during image decode throws AgentCancell
     finishDecode();
     await assert.rejects(() => promise, AgentCancelledError);
   });
-  assert.ok(run.state.reportedSpent > 0, "already-received image receipt must be retained");
+  assert.ok((latest?.reportedSpent ?? 0) > 0, "already-received image receipt must be retained");
 });
 
 test("F06: Gemini SSE mid-stream parser error cancels the unfinished reader before releasing lock", async () => {
@@ -174,12 +188,17 @@ test("F06: Gemini SSE mid-stream parser error cancels the unfinished reader befo
   }) as typeof fetch;
 
   try {
-    const session = createGeminiConversation({
-      apiKey: "test-key",
-      model: "gemini-4-neon",
-      systemPrompt: "Test",
-      tools: [],
-    });
+    const session = createGeminiConversation(
+      {
+        provider: "gemini",
+        apiKey: "test-key",
+        model: "gemini-4-neon",
+        systemPrompt: "Test",
+      },
+      undefined,
+      undefined,
+      [],
+    );
     await assert.rejects(
       () => session.sendUserMessage("hello"),
       /The provider stream ended before completing/,
@@ -199,6 +218,7 @@ test("F07: collectStaticClosure rejects missing referenced chunks and deduplicat
         isEntry: true,
         imports: ["assets/shared.js", "assets/a.js"],
         dynamicImports: [],
+        css: [],
         modules: [],
       },
     ],
@@ -209,6 +229,7 @@ test("F07: collectStaticClosure rejects missing referenced chunks and deduplicat
         isEntry: false,
         imports: ["assets/shared.js"],
         dynamicImports: [],
+        css: [],
         modules: [],
       },
     ],
@@ -219,6 +240,7 @@ test("F07: collectStaticClosure rejects missing referenced chunks and deduplicat
         isEntry: false,
         imports: [],
         dynamicImports: [],
+        css: [],
         modules: [],
       },
     ],
@@ -235,8 +257,12 @@ test("F07: collectStaticClosure rejects missing referenced chunks and deduplicat
 });
 
 test("L01: resolveSessionOpen still disposes an obsolete session even if epoch invalidation flipped closed", () => {
-  const staleHandle: ManagedProjectSession = { closed: true, runToken: "run-1" };
-  let state = createSessionModeState<ManagedProjectSession, unknown, unknown>();
+  const staleHandle: DisposableProjectSession = {
+    closed: true,
+    runToken: "run-1",
+    dispose() {},
+  };
+  let state = createSessionModeState<DisposableProjectSession, unknown, unknown>();
   const started1 = stepSessionMode(state, {
     type: "beginSessionOpen",
     runToken: "run-1",

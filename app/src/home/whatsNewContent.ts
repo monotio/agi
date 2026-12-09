@@ -76,7 +76,7 @@ export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlight[] = [
       {
         id: "ai-settings",
         title: "Separate Agent and Images settings with autonomous AI art",
-        body: "Choose your text model and image generator independently, with Google Gemini 4, Nano Banana 3 native transparency and updated frontier models. With an image key connected, the agent can generate and trace room pictures, depth layers and character cels automatically.",
+        body: "Choose your text model and image generator independently, with Google Gemini 4, Nano Banana 3 native transparency and updated frontier models. With an image key connected, the agent can generate and trace room pictures, priority layers and character cels automatically.",
         image: "releases/1.3/ai-settings.png",
         alt: "AI settings dialog with separate Agent and Images sections showing Gemini 4 Neon and Gemini Nano Banana 3",
         action: { kind: "ai-settings", label: "Open AI settings" },
@@ -96,11 +96,18 @@ export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlight[] = [
         alt: "Adventure Department running with crisp 320 by 200 exact pixels and the Full screen button in the bar underneath",
       },
       {
+        id: "phone-touch-keys",
+        title: "Captioned touch keys on phones",
+        body: "The phone Keys panel reads each key's name straight from the game's own menus (such as Save, Restore, Inventory and Esc Menu), keeping unbound keys clean with no guesswork.",
+        image: "releases/1.3/phone-touch-keys.png",
+        alt: "Phone touch controls over Adventure Department with Keys expanded showing menu captions under Esc, F1, F5, F7, F9 and Tab",
+      },
+      {
         id: "download-exits",
         title: "Smarter downloads and one-click exit sealing",
         body: "Download separates private project backups from standard Sierra AGI ZIPs. When a game has exits leading to unbuilt rooms, a clear alert names them and offers one button to ask the agent to seal them cleanly.",
         image: "releases/1.3/download-exits.png",
-        alt: "Download dialog showing Project file and Playable game ZIP options with an unbuilt room alert and Seal unbuilt exits with Agent button",
+        alt: "Download dialog showing Project file and Playable game ZIP options with an unbuilt room alert and Ask Agent to seal unfinished exits button",
       },
     ],
     contributors: [
@@ -108,7 +115,7 @@ export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlight[] = [
         handle: "@zephyern",
         url: "https://github.com/zephyern",
         summary:
-          "Our first outside contributor, with nine pull requests adding diagonal arrow walking, PC click-to-walk, Full screen, exact-pixel CRT Off, iPhone audio unlock, compiler binding kinds, catalog cover images and test reliability.",
+          "Our first outside contributor, with ten pull requests adding captioned phone touch keys, diagonal arrow walking, PC click-to-walk, Full screen, exact-pixel CRT Off, iPhone audio unlock, compiler binding kinds, catalog cover images and test reliability.",
       },
     ],
   },
