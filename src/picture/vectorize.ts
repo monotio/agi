@@ -239,7 +239,7 @@ export function derivePriorityFromDepth(
     }
   }
   if (samples.length < 4) {
-    // No recognizable walkable ground gradient (e.g., flat backdrop or pure sky).
+    // No recognizable walkable ground gradient (e.g., flat background or pure sky).
     return { priority: pri, occluders: [] };
   }
   let sumY = 0;
