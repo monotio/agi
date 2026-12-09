@@ -3,7 +3,7 @@ import { mergeAgentTestChanges } from "../../../src/authoring/projectTestsMerge.
 import { beginProviderTask } from "./providerBudget.ts";
 import type { AgentChat } from "../../../src/agent/chats.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
-import { AgentRun } from "./agentRun.ts";
+import { AgentCancelledError, AgentRun } from "./agentRun.ts";
 /**
  * Agent Session: Manages the ever-growing, append-only frontier LLM session
  * starting from Genesis (the adventure template) and continuing through runtime turns
@@ -28,10 +28,17 @@ import {
   GENESIS_TOOLS,
   REMIX_TOOLS,
   ROOM_AUTHORING_TOOLS,
+  withImageGen,
   withReferences,
+  type AgentImageGenerator,
   type AgentRuntimeDeps,
   type AgentToolDeps,
 } from "../../../src/agent/tools.ts";
+import {
+  createAgentImageGenerator,
+  hasConfiguredImageGenerator,
+  readStoredAiSettings,
+} from "./agentImageGenerator.ts";
 import { withFinishReport } from "../../../src/agent/finishReport.ts";
 import {
   createReferenceWatch,
@@ -285,6 +292,8 @@ export class AgentSession implements AgentHandler {
   private readonly retainedSessionId: string | undefined;
   /** Live-game sources for read_room. */
   private runtime: AgentRuntimeDeps = {};
+  /** Per-session image generator backed by AI settings -> Images. */
+  private defaultImageGenerator: AgentImageGenerator | undefined;
   /** Local tool-execution ms since the last provider request, for telemetry. */
   private pendingToolMs = 0;
   private diagnosticSeq = 0;
@@ -452,6 +461,16 @@ Answer the player's question using evidence from inspection when needed. For hin
     }
   }
 
+  private resolveImageGenerator(): AgentImageGenerator | undefined {
+    if (this.runtime.imageGenerator) return this.runtime.imageGenerator;
+    if (!hasConfiguredImageGenerator(readStoredAiSettings())) return undefined;
+    this.defaultImageGenerator ??= createAgentImageGenerator({
+      settings: readStoredAiSettings,
+      run: () => this.task,
+    });
+    return this.defaultImageGenerator;
+  }
+
   private async executeTool(
     ...args: Parameters<typeof executeAgentToolAsync>
   ): ReturnType<typeof executeAgentToolAsync> {
@@ -612,7 +631,11 @@ Answer the player's question using evidence from inspection when needed. For hin
     if (!this.conversation) throw new Error("No conversation provider configured");
 
     const art = await this.referenceTurn(attachments);
-    const tools = withReferences(REMIX_TOOLS, art.references);
+    const imageGenerator = this.resolveImageGenerator();
+    const tools = withImageGen(
+      withReferences(REMIX_TOOLS, art.references),
+      Boolean(imageGenerator),
+    );
     this.conversation.setAvailableTools(tools);
     const watch = createReferenceWatch(art.references);
     const prompt = orientation + art.text + createPowerUpPrompt(instruction, room);
@@ -694,6 +717,7 @@ Answer the player's question using evidence from inspection when needed. For hin
                 ...this.runtime,
                 allowedTools: tools,
                 references: art.references,
+                imageGenerator,
               }),
             );
           }
@@ -1163,7 +1187,11 @@ Answer the player's question using evidence from inspection when needed. For hin
       this.state.finishTestsBase = this.state.testsPayload ?? null;
     const seed = installBoilerplateSeed(this.state);
     // Genesis carries no reference art yet, so read_reference_image stays off its list.
-    const genesisTools = withReferences(GENESIS_TOOLS, undefined);
+    const imageGenerator = this.resolveImageGenerator();
+    const genesisTools = withImageGen(
+      withReferences(GENESIS_TOOLS, undefined),
+      Boolean(imageGenerator),
+    );
     this.conversation?.setAvailableTools(genesisTools);
     if (this.stubFallback) {
       this.onEvent("request", "Starting Genesis using offline StubAgent");
@@ -1228,6 +1256,7 @@ Answer the player's question using evidence from inspection when needed. For hin
               ? { success: false, error: waiting }
               : await this.executeTool(this.state, tc.name, tc.input, {
                   allowedTools: genesisTools,
+                  imageGenerator,
                 });
           if (!res.success && !res.details?.["gameTestsFailed"]) failed.push(tc.name);
           this.pendingToolMs += performance.now() - toolStart;
@@ -1370,12 +1399,17 @@ Answer the player's question using evidence from inspection when needed. For hin
       attachments,
       (candidate) => candidate.target.kind === "room" && candidate.target.num === room,
     );
-    const tools = withReferences(ROOM_AUTHORING_TOOLS, art.references);
+    const imageGenerator = this.resolveImageGenerator();
+    const tools = withImageGen(
+      withReferences(ROOM_AUTHORING_TOOLS, art.references),
+      Boolean(imageGenerator),
+    );
     this.conversation.setAvailableTools(tools);
     const watch = createReferenceWatch(art.references);
     const snapshot: AgentToolDeps = {
       allowedTools: tools,
       references: art.references,
+      imageGenerator,
       engine: {
         state: () => req.context["state"] ?? null,
         objects: () => req.context["objects"] ?? [],
@@ -1503,6 +1537,7 @@ Answer the player's question using evidence from inspection when needed. For hin
               }
             }
           } catch (error) {
+            if (error instanceof AgentCancelledError) throw error;
             result = { success: false, error: String(error) };
           }
           if (!result.success && !result.details?.["gameTestsFailed"]) failed.push(tc.name);

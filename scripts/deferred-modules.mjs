@@ -91,9 +91,10 @@ export const DEBUGGER_MODULES = [
  * agent tools drive. A player who never uses AI never downloads it.
  */
 export const AUTHORING_MODULES = [
-  /^app\/src\/agent\/(authoringStack|agentSession|llmClient|stubAgent|selectionStub|referenceStub|workspaceAgent|workspaceAgentTools|workspaceSelection)\.ts$/,
+  /^app\/src\/agent\/(authoringStack|agentSession|agentImageGenerator|llmClient|stubAgent|selectionStub|referenceStub|workspaceAgent|workspaceAgentTools|workspaceSelection)\.ts$/,
   /^app\/src\/references\/referenceHandles\.ts$/,
-  /^src\/agent\/(tools|selectionTools|namingTools|authoringTools|roomTools|pictureTools|referenceTools|prompt|playtest)\.ts$/,
+  /^src\/agent\/(tools|selectionTools|namingTools|authoringTools|roomTools|pictureTools|imageGenTools|referenceTools|prompt|playtest)\.ts$/,
+  /^src\/picture\/vectorize\.ts$/,
   /^src\/studio\/(editOperations|editValidation|pictureDocument|probe|lensRules|agentScope)\.ts$/,
   /^src\/studio\/view\/(viewOperations|viewCels)\.ts$/,
   /^(?:app\/)?node_modules\/(openai|@anthropic-ai\/sdk)\//,

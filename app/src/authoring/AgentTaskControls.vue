@@ -19,7 +19,9 @@ onMounted(() => {
 onUnmounted(() => clearInterval(clock));
 const TOOL_SUBJECTS: Record<string, string> = {
   write_picture: "pictures",
+  generate_picture_art: "generated picture art",
   write_view: "views",
+  generate_view_art: "generated view art",
   write_logic: "room behavior",
   write_words: "WORDS",
   write_objects: "inventory",

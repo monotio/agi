@@ -521,6 +521,46 @@ test("every catalog tool produces bounded binary-free transport on real success 
     good: { id: "art-0123456789", size: "small", region: null, grid: true },
     bad: { id: "art-0000000000", size: "small", region: null, grid: null },
   };
+  cases["generate_picture_art"] = {
+    good: {
+      room: 9,
+      prompt: "A sunny meadow with a cottage",
+      includePriority: false,
+      quality: "low",
+      priorityBase: null,
+    },
+    bad: {
+      room: -1,
+      prompt: "A sunny meadow",
+      includePriority: false,
+      quality: "low",
+      priorityBase: null,
+    },
+  };
+  cases["generate_view_art"] = {
+    good: {
+      num: 9,
+      prompt: "A small glowing lantern",
+      cels: 1,
+      height: 16,
+      loop: 0,
+      replace: true,
+      mirrorOppositeLoop: false,
+      transparent: true,
+      quality: "low",
+    },
+    bad: {
+      num: -1,
+      prompt: "A small glowing lantern",
+      cels: 1,
+      height: 16,
+      loop: 0,
+      replace: true,
+      mirrorOppositeLoop: false,
+      transparent: true,
+      quality: "low",
+    },
+  };
   cases["edit_selection"] = {
     good: proposal(draftRevision({ kind: "picture", source: BRIDGE_SOURCE })),
     bad: proposal("picture-1-00000000"),
@@ -566,6 +606,26 @@ test("every catalog tool produces bounded binary-free transport on real success 
         },
       ],
     },
+    imageGenerator: {
+      provider: "gemini" as const,
+      model: "gemini-nano-banana-3",
+      supportsTransparency: true,
+      generate: async () => {
+        const rgba = new Uint8Array(16 * 16 * 4);
+        for (let y = 4; y < 12; y++)
+          for (let x = 4; x < 12; x++) rgba.set([0, 170, 0, 255], (y * 16 + x) * 4);
+        return {
+          ok: true as const,
+          image: {
+            width: 16,
+            height: 16,
+            rgba,
+            encodedBytes: new Uint8Array(8),
+            mime: "image/png",
+          },
+        };
+      },
+    },
     frames: {
       read: async () => [
         {
@@ -597,6 +657,8 @@ test("every catalog tool produces bounded binary-free transport on real success 
     "configure_launch",
     "edit_source",
     "finish",
+    "generate_picture_art",
+    "generate_view_art",
     "read_plan",
     "edit_cels",
     "playtest_room",

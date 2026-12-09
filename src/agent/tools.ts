@@ -51,6 +51,12 @@ import { compileViewSource, viewSourceWarnings } from "../view/viewSource.ts";
 import { SOUND_TOOLS, executeSoundTool } from "./soundTools.ts";
 import { PICTURE_TOOLS, executePictureTool } from "./pictureTools.ts";
 import {
+  IMAGE_GEN_TOOL_NAMES,
+  IMAGE_GEN_TOOLS,
+  executeImageGenTool,
+  type AgentImageGenerator,
+} from "./imageGenTools.ts";
+import {
   COMMAND_REFERENCE_TOOL,
   readCommandReference,
   relatedCommands,
@@ -124,6 +130,14 @@ export interface ToolDefinition {
 
 export type { SoundNoteInput, SoundTrackInput } from "./soundBuilder.ts";
 export { buildSound, midiToAgiDivisor, parseNoteToMidi } from "./soundBuilder.ts";
+export {
+  IMAGE_GEN_TOOL_NAMES,
+  IMAGE_GEN_TOOLS,
+  type AgentImageGenerator,
+  type AgentImageGenerateRequest,
+  type AgentImageGenerateOutcome,
+  type GeneratedImageBitmap,
+} from "./imageGenTools.ts";
 
 /** Shared JSON Schemas: OpenAI uses strict mode; Anthropic uses non-strict transport. */
 export const AGENT_TOOLS: readonly ToolDefinition[] = [
@@ -131,6 +145,7 @@ export const AGENT_TOOLS: readonly ToolDefinition[] = [
   ...CEL_TOOLS,
   ...SOUND_TOOLS,
   ...PICTURE_TOOLS,
+  ...IMAGE_GEN_TOOLS,
   ...ROOM_TOOLS,
   COMMAND_REFERENCE_TOOL,
   AUTHORING_GUIDE_TOOL,
@@ -1466,6 +1481,12 @@ export interface AgentRuntimeDeps {
    */
   readonly referenceArt?:
     ((attached: readonly string[]) => Promise<ReferenceSource | undefined>) | undefined;
+  /**
+   * Optional configured image generator (Nano Banana 3 / GPT Image). Without
+   * it, generate_picture_art and generate_view_art refuse and withImageGen
+   * leaves them off the task's allowed list.
+   */
+  readonly imageGenerator?: AgentImageGenerator | undefined;
 }
 
 /**
@@ -1569,6 +1590,14 @@ export function withReferences(
   references: ReferenceSource | undefined,
 ): readonly string[] {
   return references?.art.length ? list : list.filter((name) => name !== "read_reference_image");
+}
+
+/**
+ * A task's list for one turn: image generation tools only when an Images
+ * provider and API key are configured. Every other name is unchanged.
+ */
+export function withImageGen(list: readonly string[], enabled: boolean): readonly string[] {
+  return enabled ? list : list.filter((name) => !IMAGE_GEN_TOOL_NAMES.includes(name));
 }
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
@@ -1686,6 +1715,18 @@ export async function executeAgentToolAsync(
       ? executeSelectionEditTool(session, deps.selection, name, args)!
       : { success: false, error: `'${name}' ${SELECTION_REQUIRED}` };
   if (name === "read_reference_image") return viewReference(deps.references, args);
+  if (IMAGE_GEN_TOOL_NAMES.includes(name)) {
+    const result = withEvidenceOrigin(
+      session,
+      name,
+      await executeImageGenTool(session, name, args, deps.imageGenerator),
+    );
+    if (result.success) {
+      const touched = touchedResources(result);
+      if (touched.length) return withGameTestVerdict(session, result, touched);
+    }
+    return result;
+  }
   if (name === "read_room") {
     const stateArg = args["state"] as Record<string, unknown> | null | undefined;
     const framesArg = args["frames"] as Record<string, unknown> | null | undefined;

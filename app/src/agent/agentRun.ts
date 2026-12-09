@@ -6,7 +6,16 @@ import {
   extendProviderBudget,
   type ProviderBudget,
 } from "./providerBudget.ts";
+import type { ReportedSpend } from "./reportedSpend.ts";
 import type { LlmUsage } from "./llmClient.ts";
+
+/** Thrown when a running agent task is cancelled so tool catch blocks rethrow it. */
+export class AgentCancelledError extends Error {
+  constructor(message = "Agent task cancelled. Unapplied changes were discarded.") {
+    super(message);
+    this.name = "AgentCancelledError";
+  }
+}
 import type { AgentToolResult } from "../../../src/agent/agentState.ts";
 import { sha256Hex } from "../../../src/crypto.ts";
 import {
@@ -21,7 +30,7 @@ export interface AgentRunState {
   status: "idle" | "running" | "paused";
   reason: string;
   spent: number;
-  /** Provider-reported charges in this task, excluding shared image activity. */
+  /** Provider-reported charges for this agent task, including autonomous image calls. */
   reportedSpent: number;
   budget: number;
   allowance: number;
@@ -183,6 +192,7 @@ export class AgentRun {
       budget: this.allowance,
       requests: 0,
       usageIncomplete: false,
+      priceKnown: !!MODEL_CAPABILITIES[this.model]?.price,
       cacheHitShare: null,
     };
     this.account = beginProviderBudget(this.allowance);
@@ -244,8 +254,7 @@ export class AgentRun {
     }
   }
   assertActive(): void {
-    if (this.lifecycle.kind === "cancelled")
-      throw new Error("Agent task cancelled. Unapplied changes were discarded.");
+    if (this.lifecycle.kind === "cancelled") throw new AgentCancelledError();
   }
   cancel(): void {
     if (this.lifecycle.kind === "idle" || this.lifecycle.kind === "cancelled") return;
@@ -318,6 +327,64 @@ export class AgentRun {
     if (this.account) recordProviderSpend(this.account, charge);
     this.publish();
   }
+  /** Record spend reported by an autonomous tool request (e.g. image generation). */
+  recordImageSpend(spend: ReportedSpend): void {
+    if (!spend.priceKnown) this.state.priceKnown = false;
+    if (spend.incomplete) this.state.usageIncomplete = true;
+    this.state.reportedSpent += spend.amount;
+    this.state.spent += spend.amount;
+    if (this.account) recordProviderSpend(this.account, spend.amount, spend.incomplete);
+    else this.publish();
+  }
+  /**
+   * Run a single paid tool request (e.g. image generation) under the task's
+   * budget checkpoint and AbortSignal without automatically retrying on Stop,
+   * so a stopped image request is never silently re-billed on Continue.
+   */
+  async runToolRequest<T>(toolName: string, send: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const admittedRunId = this.lifecycle.kind === "idle" ? null : this.lifecycle.runId;
+    await this.checkpointForRun(admittedRunId, true);
+    const beforeSend = this.lifecycle as RunLifecycle;
+    if (admittedRunId !== null) {
+      if (
+        beforeSend.kind === "idle" ||
+        beforeSend.runId !== admittedRunId ||
+        beforeSend.kind === "cancelled"
+      )
+        throw new AgentCancelledError();
+      if (beforeSend.kind === "stopping" || beforeSend.kind === "paused")
+        throw new Error("Stopped before image generation started.");
+    } else if (beforeSend.kind !== "idle") {
+      throw new AgentCancelledError();
+    }
+    const controller = new AbortController();
+    this.activeControllers.add(controller);
+    this.state.progress = {
+      phase: "tool",
+      tool: toolName,
+      text: "",
+      startedAt: Date.now(),
+      lastEventAt: Date.now(),
+    };
+    this.publish();
+    try {
+      return await send(controller.signal);
+    } catch (error) {
+      if (!this.ownsRun(admittedRunId)) throw new AgentCancelledError();
+      if (controller.signal.aborted) this.state.usageIncomplete = true;
+      const afterError = this.lifecycle as RunLifecycle;
+      if (afterError.kind === "cancelled" || (admittedRunId !== null && afterError.kind === "idle"))
+        throw new AgentCancelledError();
+      throw error;
+    } finally {
+      this.activeControllers.delete(controller);
+      if (this.ownsRun(admittedRunId)) {
+        this.clearProgressTimer();
+        this.state.progress = null;
+        this.publish();
+      }
+    }
+  }
   recordTool(
     name: string,
     args: Record<string, unknown>,
@@ -346,8 +413,7 @@ export class AgentRun {
   private async checkpointForRun(admittedRunId: number | null, billable: boolean): Promise<void> {
     for (;;) {
       const current = this.lifecycle as RunLifecycle;
-      if (current.kind === "cancelled")
-        throw new Error("Agent task cancelled. Unapplied changes were discarded.");
+      if (current.kind === "cancelled") throw new AgentCancelledError();
       if (current.kind === "idle") return;
       if (admittedRunId !== null && current.runId !== admittedRunId) return;
       if (billable && this.account && providerBudgetReached(this.account)) {
@@ -398,10 +464,10 @@ export class AgentRun {
           beforeSend.runId !== admittedRunId ||
           beforeSend.kind === "cancelled"
         )
-          throw new Error("Agent task cancelled. Unapplied changes were discarded.");
+          throw new AgentCancelledError();
         if (beforeSend.kind === "stopping" || beforeSend.kind === "paused") continue;
       } else if (beforeSend.kind !== "idle") {
-        throw new Error("Agent task cancelled. Unapplied changes were discarded.");
+        throw new AgentCancelledError();
       }
       // No wall-clock cut: a long turn at high effort is normal, and the SDKs
       // swallow keep-alive pings, so silence cannot be told from a stall.
@@ -432,7 +498,7 @@ export class AgentRun {
             this.state.progress = null;
             this.publish();
           }
-          throw new Error("Agent task cancelled. Unapplied changes were discarded.");
+          throw new AgentCancelledError();
         }
         if (afterPublish.kind === "stopping" || afterPublish.kind === "paused") {
           this.activeControllers.delete(controller);

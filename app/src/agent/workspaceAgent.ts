@@ -12,7 +12,17 @@ import { agentHandoffContext } from "./agentHandoff.ts";
 import type { ProjectContent } from "../../../src/authoring/projectContent.ts";
 import { beginProviderTask } from "./providerBudget.ts";
 /** One task-chat adapter; ProjectSession remains the sole project writer. */
-import { DEFAULT_TASK_BUDGET_USD, AgentRun, type AgentRunState } from "./agentRun.ts";
+import {
+  DEFAULT_TASK_BUDGET_USD,
+  AgentCancelledError,
+  AgentRun,
+  type AgentRunState,
+} from "./agentRun.ts";
+import {
+  createAgentImageGenerator,
+  hasConfiguredImageGenerator,
+  readStoredAiSettings,
+} from "./agentImageGenerator.ts";
 import {
   createAnthropicConversation,
   createGeminiConversation,
@@ -29,8 +39,10 @@ import {
   finishAfterFailures,
   validateAgentHandover,
   validateAgentGameHandover,
+  withImageGen,
   withReferences,
   executeAgentToolAsync,
+  type AgentImageGenerator,
   type AgentRuntimeDeps,
 } from "../../../src/agent/tools.ts";
 import { referenceManifest } from "../../../src/agent/referenceTools.ts";
@@ -553,6 +565,17 @@ export function createWorkspaceAgent(options: Options) {
   function current(): AgentChat {
     return structuredClone(store.chats.find((chat) => chat.id === store.active)!);
   }
+  let defaultImageGenerator: AgentImageGenerator | undefined;
+  function resolveImageGenerator(runtime: AgentRuntimeDeps): AgentImageGenerator | undefined {
+    if (runtime.imageGenerator) return runtime.imageGenerator;
+    if (!hasConfiguredImageGenerator(readStoredAiSettings())) return undefined;
+    defaultImageGenerator ??= createAgentImageGenerator({
+      settings: readStoredAiSettings,
+      run: () => activeRun,
+    });
+    return defaultImageGenerator;
+  }
+
   function assertLive() {
     activeRun?.assertActive();
     if (session.closed) throw new Error("The project session was closed.");
@@ -1132,9 +1155,13 @@ export function createWorkspaceAgent(options: Options) {
           reference &&
           (references!.art.some((art) => art.attached) ||
             !JSON.stringify(initial).includes(JSON.stringify(reference.text).slice(1, -1)));
-        const allowedTools = withReferences(
-          readOnly ? ASK_TOOLS : WORKSPACE_AGENT_TOOLS.map((tool) => tool.name),
-          references,
+        const imageGenerator = readOnly ? undefined : resolveImageGenerator(runtime);
+        const allowedTools = withImageGen(
+          withReferences(
+            readOnly ? ASK_TOOLS : WORKSPACE_AGENT_TOOLS.map((tool) => tool.name),
+            references,
+          ),
+          Boolean(imageGenerator),
         );
         provider.setAvailableTools(allowedTools);
         chat.provider = config.provider;
@@ -1397,6 +1424,7 @@ export function createWorkspaceAgent(options: Options) {
                 result = await executeAgentToolAsync(staged.state, call.name, call.input, {
                   ...runtime,
                   references,
+                  imageGenerator,
                   readOnly,
                   allowedTools,
                 });
@@ -1458,6 +1486,7 @@ export function createWorkspaceAgent(options: Options) {
                 };
               }
             } catch (cause) {
+              if (cause instanceof AgentCancelledError) throw cause;
               result = {
                 success: false,
                 error: cause instanceof Error ? cause.message : String(cause),
