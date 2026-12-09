@@ -138,7 +138,10 @@ The public site at [agi.monotio.com](https://agi.monotio.com/) deploys from
 Before opening the final `release/X.Y` → `main` pull request:
 
 - [ ] Complete a whole-change cross-vendor review covering failure paths,
-      second-tab concurrency and closing before writes commit.
+      second-tab concurrency and closing before writes commit, and prepare
+      bounded multi-angle outside-expert consultations with
+      [candidate-expert-review](../.claude/skills/candidate-expert-review/SKILL.md)
+      when requested by the maintainer.
 - [ ] Sync public docs and in-app help with shipped behavior:
       [README.md](../README.md), [docs/features.md](features.md),
       `app/src/shell/helpContent.ts` and `docs/media/`.

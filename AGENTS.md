@@ -69,7 +69,10 @@ paid model or image APIs, or taking actions outside the repository that change o
 
 Before a release candidate is accepted, answer every automated review thread against the code. Then
 review the whole change once for failure paths, a second tab, and closing before a write commits;
-reviews of one push at a time miss properties of the whole system. Audit the play experience with
+reviews of one push at a time miss properties of the whole system. For minor release candidates,
+prepare bounded multi-angle outside-expert consultations with the `candidate-expert-review` and
+`ask-expert` skills (`.claude/skills/`, mirrored to `.agents/skills/` via `npm run skills:sync`)
+and keep generated packets local under `.local/expert-review/`. Audit the play experience with
 original and fan games before release.
 
 ## Authenticity
