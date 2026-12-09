@@ -1103,9 +1103,7 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
       pending.record.game.identity.revision !== revision ||
       (pending.target !== undefined && pending.target.identity.revision !== revision)
     )
-      return fail(
-        "This play position belongs to an earlier version of the game. Your project is safe. Start the latest version? The old position is replaced when the new run saves.",
-      );
+      return fail("This play position belongs to an earlier version of the game.");
     const profile = detectProfile(new Map(Object.entries(boot.files)), boot.profile).id;
     if (pending.profile !== undefined && pending.profile !== profile)
       return fail("The destination's interpreter changed during opening.");

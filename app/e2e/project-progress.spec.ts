@@ -34,7 +34,7 @@ for (const size of [
   { width: 390, height: 844 },
 ]) {
   for (const destination of ["Play", "Create"] as const) {
-    test(`${destination} preserves an older progress entry and offers the latest version ${size.width}${size.width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
+    test(`${destination} starts the latest version immediately with a calm notice when progress belongs to an earlier revision ${size.width}${size.width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,
     }) => {
       await page.setViewportSize(size);
@@ -57,7 +57,7 @@ for (const size of [
         buffer: Buffer.from(archive),
       });
       await expect(savedGameCard(page, "older-position")).toBeVisible();
-      const original = await page.evaluate(async () => {
+      await page.evaluate(async () => {
         const { listCachedGames } = await import("/src/project/gameStorage.ts");
         const { bindSavedProgressTarget } = await import("/src/project/progressBinding.ts");
         const { autosaveKey } = await import("/src/saves/useAutosaveController.ts");
@@ -76,55 +76,22 @@ for (const size of [
           game: { installed: false, identity: { project, revision: "a".repeat(64) } },
         });
         localStorage.setItem(key, raw);
-        return { project, key, raw };
       });
+      await page.reload();
+      const card = savedGameCard(page, "older-position");
+      await expect(card).toContainText("Updated · starts fresh");
+      await expect(card.getByTestId("btn-resume-cached")).toHaveText("Play");
       if (destination === "Create") {
-        await openLibraryActions(page, savedGameCard(page, "older-position"));
+        await openLibraryActions(page, card);
         await page.getByTestId("edit-library-game").click();
-      } else await savedGameCard(page, "older-position").getByTestId("btn-resume-cached").click();
-      await expect(page.getByTestId("start-latest-version")).toBeVisible();
-      await expect(page.getByTestId("older-position-choice")).toContainText(
-        "The old position is replaced when the new run saves.",
-      );
-      const refusal = await page.getByTestId("older-position-choice").innerText();
-      expect(refusal.match(/Start the latest version\?/g)).toHaveLength(1);
-      expect(refusal.match(/The old position is replaced when the new run saves\./g)).toHaveLength(
-        1,
-      );
-      expect(await page.evaluate((key) => localStorage.getItem(key), original.key)).toBe(
-        original.raw,
-      );
-      await page.screenshot({
-        path: test.info().outputPath(`older-position-${destination}-${size.width}.png`),
-      });
-      const choice = page.getByTestId("older-position-choice");
-      await expect.soft(choice).not.toContainText("ERROR");
-      await expect.soft(choice).toHaveCSS("font-family", /sans/);
-      await expect
-        .soft(savedGameCard(page, "older-position").getByTestId("older-position-choice"))
-        .toBeVisible();
-      if (await choice.getByRole("button", { name: "Cancel", exact: true }).count()) {
-        await choice.getByRole("button", { name: "Cancel", exact: true }).click();
-        await expect(choice).toHaveCount(0);
-        expect(await page.evaluate((key) => localStorage.getItem(key), original.key)).toBe(
-          original.raw,
-        );
-        if (destination === "Create") {
-          await openLibraryActions(page, savedGameCard(page, "older-position"));
-          await page.getByTestId("edit-library-game").click();
-        } else await savedGameCard(page, "older-position").getByTestId("btn-resume-cached").click();
-      }
-      const choiceBox = (await choice.boundingBox())!;
-      for (const label of ["Start the latest version", "Cancel"]) {
-        const button = choice.getByRole("button", { name: label, exact: true });
-        const box = (await button.boundingBox())!;
-        expect.soft(box.x + box.width).toBeLessThanOrEqual(choiceBox.x + choiceBox.width);
-      }
-      await page.getByTestId("start-latest-version").click();
+      } else await card.getByTestId("btn-resume-cached").click();
       await expect
         .poll(async () => (await textHook(page)).rows.join(" "))
         .toContain("Latest opening");
       expect((await textHook(page)).room).toBe(0);
+      await expect(page.getByTestId("fresh-start-notice")).toContainText(
+        "Started from the beginning after your recent changes.",
+      );
       if (destination === "Create")
         await expect(page.getByRole("radio", { name: "Create", exact: true })).toHaveAttribute(
           "aria-checked",

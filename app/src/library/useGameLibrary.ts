@@ -689,11 +689,16 @@ export function createGameLibrary(
     const proof = readGameProgress(localStorage, target).autosave;
     if (proof === null || JSON.stringify(proof) !== JSON.stringify(record)) return;
     if (target.kind === "project" && record.game.identity.revision !== target.identity.revision) {
-      offerLatestVersion(target);
+      await startFreshAfterChanges(target);
+      refreshPendingAutosave();
       return;
     }
-    if (!(await resumeFromRecord(record, llmConfig(), target.locator)) && state.phase === "error")
-      offerLatestVersion(target, state.error);
+    if (!(await resumeFromRecord(record, llmConfig(), target.locator)) && state.phase === "error") {
+      if (target.kind === "project") {
+        const live = await bindSaved(target.project).catch(() => null);
+        if (live !== null) await startFreshAfterChanges(live);
+      }
+    }
     refreshPendingAutosave();
   }
 
@@ -762,11 +767,14 @@ export function createGameLibrary(
       offer.target.kind === "project" &&
       offer.record.game.identity.revision !== offer.target.identity.revision
     ) {
-      offerLatestVersion(offer.target);
-      return "refused";
+      const started = await startFreshAfterChanges(offer.target);
+      return started ? "resumed" : "refused";
     }
     const resumed = await resumeFromRecord(offer.record, llmConfig(), offer.target.locator);
-    if (!resumed && state.phase === "error") offerLatestVersion(offer.target, state.error);
+    if (!resumed && state.phase === "error" && offer.target.kind === "project") {
+      const live = await bindSaved(offer.target.project).catch(() => null);
+      if (live !== null && (await startFreshAfterChanges(live))) return "resumed";
+    }
     return resumed ? "resumed" : "refused";
   }
 
@@ -975,52 +983,40 @@ export function createGameLibrary(
     }
   }
 
-  const latestVersion = shallowRef<ProgressTarget>();
-  const latestVersionAtIntro = shallowRef(false);
-  function dismissLatestVersion(): void {
-    latestVersion.value = undefined;
-    state.error = "";
-    state.phase = "idle";
-  }
-  function offerLatestVersion(target: ProgressTarget, cause?: string): void {
-    if (target.kind !== "project") return;
-    latestVersionAtIntro.value =
-      typeof document !== "undefined" && !!document.activeElement?.closest(".intro");
-    latestVersion.value = target;
-    state.phase = "error";
-    state.error = cause?.includes("Start the latest version?")
-      ? cause
-      : `${cause ?? "This play position belongs to an earlier version of the game. Your project is safe."} Start the latest version? The old position is replaced when the new run saves.`;
+  let freshStartNoticeSeq = 0;
+  const freshStartNotice = ref<{ id: number; message: string }>();
+  function dismissFreshStartNotice(): void {
+    freshStartNotice.value = undefined;
   }
   watch(
     () => state.phase,
     (phase) => {
-      if (phase === "running" || phase === "idle") latestVersion.value = undefined;
+      if (phase === "idle") freshStartNotice.value = undefined;
     },
   );
-  async function startLatestVersion(): Promise<void> {
-    const offer = latestVersion.value;
-    if (offer?.kind !== "project" || libraryActionBusy.value) return;
+  async function startFreshAfterChanges(
+    target: ProjectProgressTarget,
+    context?: number,
+    isCurrent?: () => boolean,
+  ): Promise<boolean> {
+    if (libraryActionBusy.value) return false;
     if (!state.paused) gameplayAudioGesture.unlock();
-    const context = selectionContext;
-    let target: ProjectProgressTarget | null;
-    try {
-      target = await bindSaved(offer.project);
-    } catch (error) {
-      if (selectionContext === context && latestVersion.value === offer)
-        libraryActionError.value = String(error).replace(/^Error: /, "");
-      return;
-    }
-    if (selectionContext !== context || latestVersion.value !== offer) return;
-    const game = getCachedGameMeta(offer.project);
-    if (target === null || game === null) {
+    const game = getCachedGameMeta(target.project);
+    if (game === null) {
       refreshLibrary();
       state.error = "";
       state.phase = "idle";
-      return;
+      return false;
     }
     selectLibraryGame(game);
-    await onBootSavedGame(false, selectionContext, target);
+    const started = await onBootSavedGame(false, context ?? selectionContext, target, isCurrent);
+    if (started) {
+      freshStartNotice.value = {
+        id: ++freshStartNoticeSeq,
+        message: "Started from the beginning after your recent changes.",
+      };
+    }
+    return started;
   }
 
   async function onPlayLibraryGame(
@@ -1049,7 +1045,7 @@ export function createGameLibrary(
       target !== null &&
       autosave.game.identity.revision !== target.identity.revision
     ) {
-      offerLatestVersion(target);
+      await startFreshAfterChanges(target, context, isCurrent);
       return;
     }
     if (target === null || autosave === null) {
@@ -1059,6 +1055,7 @@ export function createGameLibrary(
     if (libraryActionBusy.value) return;
     libraryActionBusy.value = true;
     libraryActionError.value = "";
+    let fallbackTarget: ProjectProgressTarget | null = null;
     try {
       await resumeAudio();
       if (selectionContext !== context) return;
@@ -1080,8 +1077,16 @@ export function createGameLibrary(
           () => selectionContext === context && (isCurrent?.() ?? true),
         ))
       ) {
-        if (state.phase === "error" && selectionContext === context && (isCurrent?.() ?? true))
-          offerLatestVersion(target, state.error);
+        if (state.phase === "error" && selectionContext === context && (isCurrent?.() ?? true)) {
+          const live = await bindSaved(selected).catch(() => null);
+          if (
+            live !== null &&
+            selectionContext === context &&
+            (isCurrent?.() ?? true) &&
+            (expected === undefined || bindsTarget(live, expected))
+          )
+            fallbackTarget = live;
+        }
         refreshLibrary();
       }
     } catch (error) {
@@ -1089,6 +1094,7 @@ export function createGameLibrary(
     } finally {
       libraryActionBusy.value = false;
     }
+    if (fallbackTarget !== null) await startFreshAfterChanges(fallbackTarget, context, isCurrent);
   }
 
   const {
@@ -1881,10 +1887,8 @@ export function createGameLibrary(
     onBootSavedGame,
     onClearSavedGame,
     onPlayLibraryGame,
-    latestVersion,
-    latestVersionAtIntro,
-    dismissLatestVersion,
-    startLatestVersion,
+    freshStartNotice,
+    dismissFreshStartNotice,
     onStartLibraryGameOver,
     onCheckLibraryGame,
     onCopyLibraryGame,

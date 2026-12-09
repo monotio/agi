@@ -212,7 +212,6 @@ const shell = createShell({
   librarySource: (projectId) =>
     lib.savedGames.value.find((game) => game.projectId === projectId)?.library?.source,
   initialMode: parseGameHash(location.hash)?.mode ?? "play",
-  awaitingLatest: () => lib.latestVersion.value !== undefined,
 });
 provideShell(shell);
 engine.setProjectMode(shell.mode.value);
@@ -757,7 +756,7 @@ watch(
       return;
     }
     if (phase === "idle" || phase === "error") {
-      if (phase !== "error" || lib.latestVersion.value === undefined) shell.reset();
+      shell.reset();
       clearPlayHash();
       lib.syncMenuPhase();
     }
@@ -914,6 +913,16 @@ watch(
               @dismiss="state.returnNote = null"
             >
               {{ numberedLabel("room", state.returnNote, labels) }} started fresh with your changes.
+            </UiToast>
+            <UiToast
+              v-if="lib.freshStartNotice.value"
+              :key="lib.freshStartNotice.value.id"
+              dismissible
+              timed
+              data-testid="fresh-start-notice"
+              @dismiss="lib.dismissFreshStartNotice()"
+            >
+              {{ lib.freshStartNotice.value.message }}
             </UiToast>
             <UiToast v-if="state.returnProblem" tone="warn" data-testid="return-notice">
               <span>{{ state.returnProblem }}</span>

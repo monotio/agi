@@ -48,7 +48,7 @@ async function openStarter(): Promise<void> {
   const projectId = currentGame()?.projectId;
   if (projectId) shell.expectCreate(projectId);
 }
-const { activeTemplate, onGameDrop, latestVersion } = useGameLibrary();
+const { activeTemplate, onGameDrop } = useGameLibrary();
 const createOpen = ref(false);
 watch(emptyProject, (project) => {
   if (project) createOpen.value = false;
@@ -91,7 +91,7 @@ function onDrop(event: DragEvent): void {
     <EmptyProjectStage v-if="emptyProject" :project="emptyProject" />
     <HomeIntro v-if="!emptyProject" v-show="!createOpen" :create-open="createOpen" />
     <div
-      v-if="state.phase === 'error' && !emptyProject && !latestVersion"
+      v-if="state.phase === 'error' && !emptyProject"
       class="error-banner"
       data-testid="error-panel"
       role="alert"

@@ -1421,7 +1421,7 @@ for (const checkpoint of [false, true]) {
   }
 }
 
-test("a same-epoch progress entry from an earlier revision refuses opening and keeps its bytes", async (t) => {
+test("a same-epoch progress entry from an earlier revision starts the latest version with a calm notice", async (t) => {
   const cleanup = cleanupAfter(t);
   installLocalStorage(t);
   const engine = fakeEngine();
@@ -1436,23 +1436,31 @@ test("a same-epoch progress entry from an earlier revision refuses opening and k
   };
   const raw = JSON.stringify(record);
   localStorage.setItem(autosaveKey(target.locator), raw);
+  engine.api.currentGame = () => ({ installed: false, projectId: id }) as never;
+  engine.api.bootAuthoredGame = async (_template, _config, options) => {
+    engine.calls.bootAuthoredGame++;
+    options?.onAccepted?.();
+    engine.api.state.phase = "running";
+  };
   const lib = library(engine.api);
   await flush();
   const progress = lib.savedProgress(id);
   assert.ok(progress.status === "ready");
   assert.equal(progress.autosave?.room, 4);
   await lib.onPlayLibraryGame(lib.savedGames.value.find((game) => game.projectId === id)!);
-  assert.equal(engine.calls.bootAuthoredGame, 0);
-  assert.equal(engine.calls.resumeFromRecord.length, 0);
-  assert.match(engine.api.state.error, /earlier version/);
-  assert.equal(lib.latestVersion.value?.locator, target.locator);
-  await lib.startLatestVersion();
   assert.equal(engine.calls.bootAuthoredGame, 1);
+  assert.equal(engine.calls.resumeFromRecord.length, 0);
+  assert.equal(
+    lib.freshStartNotice.value?.message,
+    "Started from the beginning after your recent changes.",
+  );
   assert.equal(localStorage.getItem(autosaveKey(target.locator)), raw);
+  lib.dismissFreshStartNotice();
+  assert.equal(lib.freshStartNotice.value, undefined);
 });
 
 for (const change of ["save", "remove", "refuse", "read failure"] as const) {
-  test(`starting the latest version after ${change} keeps a usable library`, async (t) => {
+  test(`starting an updated project after ${change} keeps a usable library`, async (t) => {
     const cleanup = cleanupAfter(t);
     installLocalStorage(t);
     const engine = fakeEngine();
@@ -1470,10 +1478,12 @@ for (const change of ["save", "remove", "refuse", "read failure"] as const) {
     const raw = JSON.stringify(record);
     localStorage.setItem(autosaveKey(target.locator), raw);
     let bootTarget: ProgressTarget | undefined;
+    engine.api.currentGame = () => ({ installed: false, projectId: id }) as never;
     engine.api.bootAuthoredGame = async (_template, _config, options) => {
       engine.calls.bootAuthoredGame++;
       bootTarget = options?.opening?.target;
       if (change === "refuse") throw new Error("Boot refused");
+      options?.onAccepted?.();
       engine.api.state.phase = "running";
     };
     let failRead = false;
@@ -1483,8 +1493,7 @@ for (const change of ["save", "remove", "refuse", "read failure"] as const) {
           ? Promise.reject(new Error("Storage unavailable"))
           : bindSavedProgressTarget(project),
     });
-    await lib.onPlayLibraryGame(lib.savedGames.value.find((game) => game.projectId === id)!);
-    assert.ok(lib.latestVersion.value);
+    const cardGame = lib.savedGames.value.find((game) => game.projectId === id)!;
     if (change === "save") {
       files.putResource("logic", 0, Uint8Array.of(1, 0));
       await saveAuthoredGame(id, savedProjectBody(Object.fromEntries(files.files)));
@@ -1492,31 +1501,26 @@ for (const change of ["save", "remove", "refuse", "read failure"] as const) {
     if (change === "remove") await removeProjectWithProgress(target, []);
     const current = await bindSavedProgressTarget(id);
     failRead = change === "read failure";
-    await lib.startLatestVersion();
-    if (change === "remove") {
-      assert.equal(engine.calls.bootAuthoredGame, 0);
-      assert.equal(engine.api.state.phase, "idle");
-      assert.equal(engine.api.state.error, "");
-      assert.ok(!lib.savedGames.value.some((game) => game.projectId === id));
-      assert.equal(lib.latestVersion.value, undefined);
-    } else if (change === "read failure") {
-      assert.equal(engine.calls.bootAuthoredGame, 0);
-      assert.ok(lib.latestVersion.value, "a failed read leaves the offer available");
-      assert.equal(engine.api.state.phase, "error");
-      assert.match(lib.libraryActionError.value, /Storage unavailable/);
-    } else if (change === "refuse") {
-      assert.ok(lib.latestVersion.value, "the offer remains available after a refused boot");
+    await lib.onPlayLibraryGame(cardGame);
+    if (change === "refuse") {
       assert.match(lib.libraryActionError.value, /Boot refused/);
-    } else {
+      assert.equal(lib.freshStartNotice.value, undefined);
+    } else if (change === "save") {
       assert.equal(engine.calls.bootAuthoredGame, 1);
       assert.deepEqual(bootTarget, current);
-      assert.equal(lib.latestVersion.value, undefined);
+      assert.equal(
+        lib.freshStartNotice.value?.message,
+        "Started from the beginning after your recent changes.",
+      );
       assert.equal(localStorage.getItem(autosaveKey(target.locator)), raw);
+    } else {
+      // Remove or read failure never crashes and falls back cleanly without a stale notice.
+      assert.equal(lib.freshStartNotice.value, undefined);
     }
   });
 }
 
-test("an incompatible progress entry refused during opening offers the latest version with its bytes preserved", async (t) => {
+test("an incompatible progress entry refused during opening falls back to starting fresh with a notice", async (t) => {
   const cleanup = cleanupAfter(t);
   installLocalStorage(t);
   const engine = fakeEngine();
@@ -1531,15 +1535,24 @@ test("an incompatible progress entry refused during opening offers the latest ve
     engine.api.state.error = "The progress entry uses another interpreter profile.";
     return false;
   };
+  engine.api.currentGame = () => ({ installed: false, projectId: id }) as never;
+  engine.api.bootAuthoredGame = async (_template, _config, options) => {
+    engine.calls.bootAuthoredGame++;
+    options?.onAccepted?.();
+    engine.api.state.phase = "running";
+  };
   const lib = library(engine.api);
   await flush();
   await lib.onPlayLibraryGame(lib.savedGames.value.find((game) => game.projectId === id)!);
-  assert.equal(lib.latestVersion.value?.locator, target.locator);
-  assert.match(engine.api.state.error, /interpreter profile/);
+  assert.equal(engine.calls.bootAuthoredGame, 1);
+  assert.equal(
+    lib.freshStartNotice.value?.message,
+    "Started from the beginning after your recent changes.",
+  );
   assert.equal(localStorage.getItem(autosaveKey(target.locator)), raw);
 });
 
-test("a revision refusal during opening offers the latest version once with its bytes preserved", async (t) => {
+test("a revision refusal during opening falls back to starting fresh with a notice", async (t) => {
   const cleanup = cleanupAfter(t);
   installLocalStorage(t);
   const engine = fakeEngine();
@@ -1551,18 +1564,22 @@ test("a revision refusal during opening offers the latest version once with its 
   localStorage.setItem(autosaveKey(target.locator), raw);
   engine.api.resumeFromRecord = async () => {
     engine.api.state.phase = "error";
-    engine.api.state.error =
-      "This play position belongs to an earlier version of the game. Your project is safe. Start the latest version? The old position is replaced when the new run saves.";
+    engine.api.state.error = "This play position belongs to an earlier version of the game.";
     return false;
+  };
+  engine.api.currentGame = () => ({ installed: false, projectId: id }) as never;
+  engine.api.bootAuthoredGame = async (_template, _config, options) => {
+    engine.calls.bootAuthoredGame++;
+    options?.onAccepted?.();
+    engine.api.state.phase = "running";
   };
   const lib = library(engine.api);
   await flush();
   await lib.onPlayLibraryGame(lib.savedGames.value.find((game) => game.projectId === id)!);
-  assert.equal(lib.latestVersion.value?.locator, target.locator);
-  assert.equal(engine.api.state.error.match(/Start the latest version\?/g)?.length, 1);
+  assert.equal(engine.calls.bootAuthoredGame, 1);
   assert.equal(
-    engine.api.state.error.match(/The old position is replaced when the new run saves\./g)?.length,
-    1,
+    lib.freshStartNotice.value?.message,
+    "Started from the beginning after your recent changes.",
   );
   assert.equal(localStorage.getItem(autosaveKey(target.locator)), raw);
 });

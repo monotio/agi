@@ -16,7 +16,6 @@ import UiButton from "../ui/UiButton.vue";
 import UiChip from "../ui/UiChip.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { useAiSettings } from "../settings/useAiSettings.ts";
-import OlderPositionChoice from "./OlderPositionChoice.vue";
 import { useGameLibrary, type LibraryProgress } from "../library/useGameLibrary.ts";
 import { useShellBridge } from "../shell/shellBridge.ts";
 import { gameStorageKey, type InstalledGameDescriptor } from "../project/gameTypes.ts";
@@ -77,14 +76,18 @@ const last = computed(() => {
             installedProgressTarget(game, game.revision)?.locator === target.locator,
         )
       : undefined;
+  const older =
+    target.kind === "project" && record.game.identity.revision !== target.identity.revision;
   return {
     record,
+    older,
     title:
       (saved ? shelfTitle(saved, catalogEntries.value) : undefined) ??
       installed?.title ??
       getKnownGameByRevision(record.game.identity.revision)?.title ??
       record.game.identity.project,
-    screen: record.preview ?? saved?.library?.preview,
+    screen:
+      (older ? saved?.library?.preview : undefined) ?? record.preview ?? saved?.library?.preview,
   };
 });
 
@@ -278,7 +281,13 @@ function onPrimary(): void {
           "
           @click="onPrimary"
         >
-          {{ last ? `Continue ${last.title}` : "Play the tutorial" }}
+          {{
+            last
+              ? last.older
+                ? `Play ${last.title}`
+                : `Continue ${last.title}`
+              : "Play the tutorial"
+          }}
         </UiButton>
         <UiButton
           icon="sparkles"
@@ -294,7 +303,6 @@ function onPrimary(): void {
           Make a new game
         </UiButton>
       </div>
-      <OlderPositionChoice intro />
       <p v-if="ended" class="intro-ended" role="status" data-testid="game-ended">
         <span
           ><strong>{{ ended.title }}</strong> · The game ended.</span

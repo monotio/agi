@@ -16,7 +16,6 @@ import GameCard, { type CardImage } from "./GameCard.vue";
 import GameDownloadDialog from "./GameDownloadDialog.vue";
 import RemoveGameDialog from "./RemoveGameDialog.vue";
 import ProjectJournalRecovery from "./ProjectJournalRecovery.vue";
-import OlderPositionChoice from "./OlderPositionChoice.vue";
 import StartFresh from "./StartFresh.vue";
 import { libraryDetails, showDetails } from "./cardDetails.ts";
 import { shelfTitle } from "./shelfIdentity.ts";
@@ -72,9 +71,21 @@ const now = useNow();
  * never borrows another game's progress through a shared id or spelling.
  */
 const progress = computed(() => savedProgress(game.projectId));
-const autosave = computed(() =>
+const rawAutosave = computed(() =>
   progress.value.status === "ready" ? (progress.value.autosave ?? undefined) : undefined,
 );
+const autosave = computed(() => {
+  const current = progress.value;
+  if (current.status !== "ready" || !current.autosave) return undefined;
+  return current.autosave.game.identity.revision === current.target.identity.revision
+    ? current.autosave
+    : undefined;
+});
+const olderAutosave = computed(() => {
+  const current = progress.value;
+  if (current.status !== "ready" || !current.autosave) return false;
+  return current.autosave.game.identity.revision !== current.target.identity.revision;
+});
 const editing = computed(() => renaming.value && selectedProjectId.value === game.projectId);
 
 /** A copy of a release the catalog no longer carries is titled with its release. */
@@ -88,9 +99,14 @@ const image = computed<CardImage | undefined>(() => {
       kind: "progress",
     };
   const opening = game.library?.preview;
-  return opening
-    ? { src: opening, alt: `${title.value} opening room`, kind: "opening" }
-    : undefined;
+  if (opening) return { src: opening, alt: `${title.value} opening room`, kind: "opening" };
+  if (rawAutosave.value?.preview)
+    return {
+      src: rawAutosave.value.preview,
+      alt: `${title.value} preview`,
+      kind: "opening",
+    };
+  return undefined;
 });
 
 /**
@@ -113,6 +129,7 @@ function lastJournalRoom(): number | undefined {
 const meta = computed(() => {
   if (autosave.value)
     return `${numberedLabel("room", autosave.value.room)} · played ${formatRelativeTime(autosave.value.savedAt, now.value)}`;
+  if (olderAutosave.value) return "Updated · starts fresh";
   const provenance = (featured ? undefined : libraryProvenance(game)) ?? featuredMeta;
   if (provenance) return provenance;
   const room = lastJournalRoom();
@@ -232,7 +249,6 @@ function openDetails(): void {
       </div>
       <p v-if="renameError" role="alert" class="game-card__alert">{{ renameError }}</p>
     </form>
-    <OlderPositionChoice :project-id="game.projectId" />
     <ProjectJournalRecovery :project-id="game.projectId" />
     <StartFresh v-if="isUnreadable(game.projectId)" :project-id="game.projectId" :title />
     <template v-if="!isUnreadable(game.projectId)" #actions>
