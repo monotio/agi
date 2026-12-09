@@ -49,7 +49,7 @@ async function openStarter(): Promise<void> {
   if (projectId) shell.expectCreate(projectId);
 }
 const { activeTemplate, onGameDrop } = useGameLibrary();
-const createOpen = ref(false);
+const createOpen = ref(typeof location !== "undefined" && location.hash === "#create-adventure");
 watch(emptyProject, (project) => {
   if (project) createOpen.value = false;
 });

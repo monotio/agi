@@ -2714,7 +2714,8 @@ export async function listStoredProjects(): Promise<CachedGameMeta[]> {
 }
 
 /** Rebuild the disposable index from committed IndexedDB bodies after an interrupted write. */
-export async function reconcileGameIndex(): Promise<void> {
+export async function reconcileGameIndex(): Promise<boolean> {
+  let changed = false;
   for (const { key } of await storedProjectRecords()) {
     const id = projectId(key);
     if (id === null) continue;
@@ -2735,7 +2736,11 @@ export async function reconcileGameIndex(): Promise<void> {
           return;
         }
       }
-      localStorage.setItem(getStorageKey(data.projectId), JSON.stringify(storedIndex(data)));
+      const next = JSON.stringify(storedIndex(data));
+      if (current !== next) {
+        localStorage.setItem(getStorageKey(data.projectId), next);
+        changed = true;
+      }
     });
   }
   for (const key of Object.keys(localStorage).filter((key) => key.startsWith(STORAGE_PREFIX))) {
@@ -2760,9 +2765,13 @@ export async function reconcileGameIndex(): Promise<void> {
       const data = await bodyTransaction<StoredGameBody | undefined>("readonly", (store) =>
         store.get(id),
       );
-      if (data === undefined) localStorage.removeItem(key);
+      if (data === undefined) {
+        localStorage.removeItem(key);
+        changed = true;
+      }
     });
   }
+  return changed;
 }
 
 interface ProjectRestoreStage {

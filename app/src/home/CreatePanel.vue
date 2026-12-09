@@ -94,7 +94,9 @@ const form = useTemplateRef("form");
 watch(
   form,
   (value) => {
-    if (open.value) value?.focus();
+    if (!open.value || !value) return;
+    if (selectedTemplateId.value) value.select("ai");
+    value.focus();
   },
   { flush: "post" },
 );
@@ -103,6 +105,7 @@ const HASH = "#create-adventure";
 let returnFocus: HTMLElement | null = null;
 
 async function openCreateSection(updateHash = true): Promise<void> {
+  if (open.value && !updateHash) return;
   if (!open.value)
     returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   open.value = true;

@@ -608,8 +608,8 @@ async function mountApplication(): Promise<void> {
   for (const type of AUDIO_UNLOCK_EVENTS)
     window.addEventListener(type, unlockAudioFromGesture, { capture: true, passive: true });
   try {
-    await reconcileGameIndex();
-    lib.refreshLibrary();
+    const indexChanged = await reconcileGameIndex();
+    if (indexChanged) lib.refreshLibrary();
     await lib.refreshUnsupportedProjects();
   } catch (error) {
     lib.libraryActionError.value = `Your saved game library could not be refreshed: ${String(error).replace(/^Error: /, "")}`;
