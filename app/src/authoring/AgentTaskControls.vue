@@ -70,6 +70,7 @@ const elapsed = computed(() =>
 const quiet = computed(() =>
   Math.max(0, Math.floor((now.value - (task?.progress?.lastEventAt ?? now.value)) / 1000)),
 );
+const showQuiet = computed(() => quiet.value >= 15 && elapsed.value - quiet.value >= 5);
 const feedItems = computed(() => groupActivityFeed(notes));
 
 watch(
@@ -93,11 +94,15 @@ watch(
       @toggle="onDetailsToggle"
     >
       <summary class="stream-summary">
-        <span role="status" aria-live="polite" data-testid="agent-stream-status">{{
-          activity
-        }}</span>
+        <span
+          class="stream-status"
+          role="status"
+          aria-live="polite"
+          data-testid="agent-stream-status"
+          >{{ activity }}</span
+        >
         <span class="stream-time"
-          >{{ elapsed }}s<span v-if="quiet >= 15"> · Last update {{ quiet }}s ago</span></span
+          >{{ elapsed }}s<span v-if="showQuiet"> · Last update {{ quiet }}s ago</span></span
         >
       </summary>
       <div
@@ -161,6 +166,8 @@ watch(
 
 <style scoped>
 .task-controls {
+  box-sizing: border-box;
+  width: 100%;
   flex: none;
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--hairline);
@@ -208,7 +215,12 @@ watch(
   content: "▾ ";
   color: var(--action);
 }
+.stream-status {
+  min-width: 0;
+  text-align: left;
+}
 .stream-time {
+  flex: none;
   color: var(--ink-3);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
