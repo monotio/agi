@@ -206,10 +206,54 @@ interface Brief {
   names: string[];
   startingRoom: string;
 }
-function readBrief(caseName: string): Brief | null {
-  const p = join(REPO_ROOT, "games", caseName, "SKILL.md");
-  if (!existsSync(p)) return null;
-  const md = readFileSync(p, "utf8");
+function extractTranscriptBrief(ref: RunRef): string | null {
+  const transcriptPath = join(ref.dir, `${ref.stem}.transcript.json`);
+  if (!existsSync(transcriptPath)) return null;
+  try {
+    const raw = readJson(transcriptPath);
+    if (!Array.isArray(raw) || raw.length === 0) return null;
+    const first = raw[0] as {
+      role?: unknown;
+      content?: unknown;
+      parts?: unknown;
+    };
+    if (first?.role !== "user") return null;
+    let text = "";
+    if (typeof first.content === "string") {
+      text = first.content;
+    } else if (Array.isArray(first.content)) {
+      const part = first.content.find(
+        (item): item is { text: string } =>
+          typeof item === "object" &&
+          item !== null &&
+          typeof (item as { text?: unknown }).text === "string",
+      );
+      if (part) text = part.text;
+    } else if (Array.isArray(first.parts)) {
+      const part = first.parts.find(
+        (item): item is { text: string } =>
+          typeof item === "object" &&
+          item !== null &&
+          typeof (item as { text?: unknown }).text === "string",
+      );
+      if (part) text = part.text;
+    }
+    const start = text.indexOf("\n---\n");
+    const end = text.lastIndexOf("\n---");
+    if (start < 0 || end <= start + 5) return null;
+    return text.slice(start + 5, end).trim();
+  } catch {
+    return null;
+  }
+}
+
+function readBrief(ref: RunRef): Brief | null {
+  let md = extractTranscriptBrief(ref);
+  if (md === null) {
+    const p = join(REPO_ROOT, "games", ref.case, "SKILL.md");
+    if (!existsSync(p)) return null;
+    md = readFileSync(p, "utf8");
+  }
   const section = (title: string) => {
     const m = new RegExp(`## ${title}\\n([\\s\\S]*?)(?=\\n## |$)`).exec(md);
     return m ? m[1]!.trim() : "";
@@ -1444,7 +1488,7 @@ function main(): void {
     const caseDir = join(outDir, ref.case);
     mkdirSync(caseDir, { recursive: true });
     try {
-      const run = analyzeRun(ref, caseDir, readBrief(ref.case));
+      const run = analyzeRun(ref, caseDir, readBrief(ref));
       byCase.set(ref.case, [...(byCase.get(ref.case) ?? []), run]);
       console.log(`analyzed ${ref.stem}`);
     } catch (e) {
