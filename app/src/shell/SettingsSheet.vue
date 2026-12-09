@@ -31,6 +31,7 @@ import UiIconButton from "../ui/UiIconButton.vue";
 import UiSelect from "../ui/UiSelect.vue";
 import UiSwitch from "../ui/UiSwitch.vue";
 import { useClickWalk } from "../settings/clickWalk.ts";
+import type { UnbuiltRoomExit } from "../../../src/agent/roomFlow.ts";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { useAiSettings } from "../settings/useAiSettings.ts";
 import { useShellBridge } from "./shellBridge.ts";
@@ -59,7 +60,8 @@ const emit = defineEmits<{
 
 const SaveFilesDialog = defineAsyncComponent(() => import("../saves/SaveFilesDialog.vue"));
 
-const { state, resumeAudio, toggleMute, setAudioMode, currentGame } = useEngineApi();
+const { state, resumeAudio, toggleMute, setAudioMode, currentGame, inspectUnbuiltExits } =
+  useEngineApi();
 
 function onSoundToggle(): void {
   if (!toggleMute()) void resumeAudio();
@@ -191,13 +193,32 @@ function act(run: () => void): void {
 
 /** Download… asks which file before the sheet's export-zip goes out. */
 const downloadOpen = ref(false);
+const downloadUnbuiltExits = ref<UnbuiltRoomExit[]>([]);
+let downloadScanSeq = 0;
 function openDownload(): void {
   close("stay");
+  downloadUnbuiltExits.value = [];
   downloadOpen.value = true;
+  const seq = ++downloadScanSeq;
+  void inspectUnbuiltExits()
+    .then((found) => {
+      if (seq === downloadScanSeq && downloadOpen.value) downloadUnbuiltExits.value = found;
+    })
+    .catch(() => {
+      /* Leave unbuiltExits empty when inspection is unavailable. */
+    });
 }
 /** The dialog replaced the sheet; its close returns focus to the gear. */
 function onDownloadClosed(): void {
+  downloadScanSeq++;
   trigger?.focus({ preventScroll: true });
+}
+async function onSealUnbuiltExits(): Promise<void> {
+  const exits = downloadUnbuiltExits.value.slice();
+  downloadOpen.value = false;
+  if (exits.length === 0) return;
+  const { buildSealExitsPrompt } = await import("../world/unbuiltExits.ts");
+  bridge.openAgentPrompt(buildSealExitsPrompt(exits));
 }
 
 const saveFilesRequested = ref(false);
@@ -493,9 +514,11 @@ defineExpose({ toggle, close, open });
     v-model:open="downloadOpen"
     :title="currentGame()?.title ?? 'This game'"
     :busy="exportBusy"
-    :work-in-progress="currentGame()?.workInProgress === true"
+    :unbuilt-exits="downloadUnbuiltExits"
+    :can-seal-exits="currentGame()?.installed === false"
     test-id="settings-download-dialog"
     @choose="(project) => emit('export-zip', project)"
+    @seal-exits="onSealUnbuiltExits"
     @closed="onDownloadClosed"
   />
   <SaveFilesDialog

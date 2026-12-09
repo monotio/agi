@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from "vue";
 import UiButton from "../ui/UiButton.vue";
 import { taskSpendLabel } from "../agent/agentTaskPresentation.ts";
 import type { AgentRunState } from "../agent/agentRun.ts";
+import { groupActivityFeed } from "./agentActivityFeed.ts";
+
 const {
   task,
   showText = true,
@@ -17,6 +19,30 @@ onMounted(() => {
   }, 1000);
 });
 onUnmounted(() => clearInterval(clock));
+
+const streamBody = useTemplateRef("streamBody");
+const stickToBottom = ref(true);
+
+function onBodyScroll(): void {
+  const el = streamBody.value;
+  if (!el) return;
+  const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+  stickToBottom.value = distanceFromBottom <= 24;
+}
+
+function scrollBodyToBottom(): void {
+  const el = streamBody.value;
+  if (!el || !stickToBottom.value) return;
+  el.scrollTop = el.scrollHeight;
+}
+
+function onDetailsToggle(event: Event): void {
+  const details = event.target as HTMLDetailsElement | null;
+  if (!details?.open) return;
+  stickToBottom.value = true;
+  void nextTick(scrollBodyToBottom);
+}
+
 const TOOL_SUBJECTS: Record<string, string> = {
   write_picture: "pictures",
   generate_picture_art: "generated picture art",
@@ -44,6 +70,14 @@ const elapsed = computed(() =>
 const quiet = computed(() =>
   Math.max(0, Math.floor((now.value - (task?.progress?.lastEventAt ?? now.value)) / 1000)),
 );
+const feedItems = computed(() => groupActivityFeed(notes));
+
+watch(
+  () => [notes.length, task?.progress?.text?.length ?? 0],
+  () => {
+    void nextTick(scrollBodyToBottom);
+  },
+);
 </script>
 
 <template>
@@ -56,22 +90,48 @@ const quiet = computed(() =>
       v-if="task.status === 'running'"
       class="stream-progress"
       data-testid="agent-stream-progress"
+      @toggle="onDetailsToggle"
     >
-      <summary role="status" aria-live="polite" data-testid="agent-stream-status">
-        {{ activity }}
+      <summary class="stream-summary">
+        <span role="status" aria-live="polite" data-testid="agent-stream-status">{{
+          activity
+        }}</span>
+        <span class="stream-time"
+          >{{ elapsed }}s<span v-if="quiet >= 15"> · Last update {{ quiet }}s ago</span></span
+        >
       </summary>
-      <span class="stream-time"
-        >{{ elapsed }}s<span v-if="quiet >= 15"> · Last update {{ quiet }}s ago</span></span
+      <div
+        ref="streamBody"
+        class="stream-body"
+        data-testid="agent-stream-body"
+        @scroll.passive="onBodyScroll"
       >
-      <p v-if="showText && task.progress?.text" class="stream-text" data-testid="agent-stream-text">
-        {{ task.progress.text }}
-      </p>
-      <div data-testid="agent-activity-feed">
-        <p v-for="(note, index) in notes" :key="index">{{ note }}</p>
+        <p
+          v-if="showText && task.progress?.text"
+          class="stream-text"
+          data-testid="agent-stream-text"
+        >
+          {{ task.progress.text }}
+        </p>
+        <div v-if="feedItems.length > 0" class="activity-feed" data-testid="agent-activity-feed">
+          <p
+            v-for="(item, index) in feedItems"
+            :key="index"
+            :class="item.kind === 'note' ? 'activity-note' : 'activity-step'"
+          >
+            <span>{{ item.text }}</span>
+            <span v-if="item.count > 1" class="activity-count">×{{ item.count }}</span>
+          </p>
+        </div>
+        <div v-else class="activity-feed" data-testid="agent-activity-feed" />
+        <a
+          class="usage-link"
+          :href="task.usageUrl ?? 'https://platform.openai.com/usage'"
+          target="_blank"
+          rel="noopener"
+          >Provider usage</a
+        >
       </div>
-      <a :href="task.usageUrl ?? 'https://platform.openai.com/usage'" target="_blank" rel="noopener"
-        >Provider usage</a
-      >
     </details>
     <div class="task-row">
       <span class="task-spent" data-testid="agent-spent">{{ taskSpendLabel(task) }}</span>
@@ -101,6 +161,7 @@ const quiet = computed(() =>
 
 <style scoped>
 .task-controls {
+  flex: none;
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--hairline);
   background: var(--surface-2);
@@ -120,27 +181,93 @@ const quiet = computed(() =>
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
-.task-row a {
-  color: var(--action);
-}
 .stream-progress {
-  margin-bottom: 10px;
+  margin-bottom: var(--space-2);
+}
+.stream-summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  cursor: pointer;
+  color: var(--ink);
+  font-weight: var(--weight-medium);
+  list-style: none;
+}
+.stream-summary::-webkit-details-marker {
+  display: none;
+}
+.stream-summary > :first-child::before {
+  content: "▸ ";
+  color: var(--ink-3);
+}
+.stream-progress[open] > .stream-summary > :first-child::before {
+  content: "▾ ";
+  color: var(--action);
 }
 .stream-time {
   color: var(--ink-3);
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.stream-text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 180px;
+.stream-body {
+  margin-top: var(--space-2);
+  max-height: min(36vh, 260px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: var(--space-1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
   text-align: left;
 }
+.stream-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.activity-feed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.activity-note {
+  margin: var(--space-1) 0;
+  padding-left: var(--space-2);
+  border-left: 2px solid var(--action-line);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.activity-step {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+}
+.activity-count {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.usage-link {
+  align-self: flex-start;
+  color: var(--action);
+  text-decoration: none;
+}
+.usage-link:hover {
+  text-decoration: underline;
+}
 p {
-  margin: 8px 0;
+  margin: var(--space-2) 0;
 }
 </style>

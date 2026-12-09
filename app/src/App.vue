@@ -214,6 +214,11 @@ const shell = createShell({
   initialMode: parseGameHash(location.hash)?.mode ?? "play",
 });
 provideShell(shell);
+shellBridge.openAgentPrompt = (prompt) => {
+  workspaceEditor.agentPrefill.value = { text: prompt, readOnly: false };
+  shell.openRemix();
+  workspace.showPanel("agent");
+};
 engine.setProjectMode(shell.mode.value);
 const creating = computed(() => state.phase === "running" && shell.mode.value === "create");
 // Full screen hides `.play-bar` intentionally for immersion (players exit via

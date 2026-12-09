@@ -671,3 +671,34 @@ export function createRoomFlow(
   }
   return { scan, instructions, work };
 }
+
+export interface UnbuiltRoomExit {
+  readonly from: number;
+  readonly to: number;
+}
+
+/**
+ * Find every constant or constant-propagated `new.room(N)` transition in
+ * `logics` whose destination LOGIC N is absent. Sorted by `(to, from)`.
+ */
+export function findUnbuiltRoomExits(
+  logics: ReadonlyMap<number, Uint8Array>,
+  profile?: AgiProfile,
+): UnbuiltRoomExit[] {
+  if (logics.size === 0) return [];
+  const flow = createRoomFlow(logics, profile);
+  const seen = new Set<string>();
+  const missing: UnbuiltRoomExit[] = [];
+  for (const from of logics.keys()) {
+    const scanned = flow.scan(from);
+    for (const target of scanned.targets) {
+      if (target.to <= 0 || logics.has(target.to)) continue;
+      const key = `${from}->${target.to}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      missing.push({ from, to: target.to });
+    }
+  }
+  missing.sort((a, b) => a.to - b.to || a.from - b.from);
+  return missing;
+}

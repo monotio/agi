@@ -89,6 +89,7 @@ import {
 } from "../../../src/agent/chats.ts";
 import type { AgentToolResult } from "../../../src/agent/agentState.ts";
 import { VOCABULARY_ACTIONS } from "../../../src/vocabulary.ts";
+import { formatToolProgressLabel } from "../authoring/agentActivityFeed.ts";
 import { WORKSPACE_AGENT_TOOLS } from "./workspaceAgentTools.ts";
 import type { ToolDefinition } from "../../../src/agent/tools.ts";
 
@@ -1212,9 +1213,9 @@ export function createWorkspaceAgent(options: Options) {
           const failed: string[] = [];
           let batchFailed = false;
           for (const call of turn.toolCalls) {
-            progress.push(
-              VOCABULARY_ACTIONS[call.name as keyof typeof VOCABULARY_ACTIONS]?.label ?? call.name,
-            );
+            const baseLabel =
+              VOCABULARY_ACTIONS[call.name as keyof typeof VOCABULARY_ACTIONS]?.label ?? call.name;
+            progress.push(formatToolProgressLabel(baseLabel, call.input));
             notify();
             await run.checkpoint(false);
             assertLive();

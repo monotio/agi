@@ -228,17 +228,20 @@ test("Download… offers the project file and the playable game", async ({ page 
 
   const dialog = await openGameDownload(page, card);
   await expect(dialog).toBeVisible();
-  await expect(dialog).toHaveAttribute("aria-label", "Menu download");
+  await expect(dialog).toHaveAttribute("aria-label", "Download");
+  await expect(dialog).toContainText("Menu download");
   const projectButton = dialog.getByTestId("download-library-game");
   const gameButton = dialog.getByTestId("export-library-game");
   await expect(projectButton).toBeVisible();
   await expect(projectButton).toContainText("Project file");
   await expect(projectButton).toContainText(
-    "Your edits, saves and history. Open it here to carry on.",
+    "Full backup with your edits, saves, chats and history. Import it here to keep building.",
   );
   await expect(gameButton).toBeVisible();
   await expect(gameButton).toContainText("Playable game");
-  await expect(gameButton).toContainText("The game files, ready to share and play.");
+  await expect(gameButton).toContainText(
+    "Standard Sierra AGI files to share or play in original Sierra interpreters or modern engines.",
+  );
 
   const projectPending = page.waitForEvent("download");
   await projectButton.click();

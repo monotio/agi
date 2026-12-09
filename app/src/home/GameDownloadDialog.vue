@@ -1,35 +1,56 @@
 <script setup lang="ts">
 /**
- * The one Download… dialog, titled with the game's name: the project file
- * (edits, saves and history) first, the playable game second. Both choices
- * disable while a download runs, with the progress named; the dialog closes
- * when the download finishes. Cancel and the × dismiss without downloading.
+ * The one Download dialog: Project file (full backup) first, Playable game
+ * (standard Sierra AGI archive) second, plus a conditional alert only when
+ * compiled LOGIC exits actually target unbuilt rooms.
  */
-import { watch } from "vue";
+import { computed, watch } from "vue";
+import type { UnbuiltRoomExit } from "../../../src/agent/roomFlow.ts";
 import UiButton from "../ui/UiButton.vue";
 import UiDialog from "../ui/UiDialog.vue";
+import UiIcon from "../ui/UiIcon.vue";
 
 const {
   title,
   busy,
-  workInProgress = false,
+  unbuiltExits = [],
+  canSealExits = false,
   testId = "game-download-dialog",
 } = defineProps<{
-  /** The game's name; the dialog is titled with it. */
+  /** The game's name, shown under the Download heading. */
   title: string;
   /** A download is running: both choices disable until it finishes. */
   busy: boolean;
-  /** An unfinished game: its playable download says so. */
-  workInProgress?: boolean;
+  /** Compiled LOGIC `new.room(N)` exits targeting absent rooms. */
+  unbuiltExits?: readonly UnbuiltRoomExit[];
+  /** True when the dialog can hand the unbuilt exits straight to the Agent. */
+  canSealExits?: boolean;
   /** The sheet's dialog takes its own test id so card and sheet never collide. */
   testId?: string;
 }>();
 const emit = defineEmits<{
   /** `project` picks the project file; otherwise the playable game. */
   choose: [project: boolean];
+  /** Open the Agent with a targeted request to seal unbuilt room exits. */
+  sealExits: [];
   closed: [];
 }>();
 const open = defineModel<boolean>("open", { required: true });
+
+const missingRooms = computed(() => {
+  const unique = [...new Set(unbuiltExits.map((exit) => exit.to))].sort((a, b) => a - b);
+  return unique;
+});
+
+const unbuiltHeading = computed(() => {
+  const count = unbuiltExits.length;
+  const rooms = missingRooms.value.map((num) => `Room ${num}`);
+  const listed =
+    rooms.length <= 3 ? rooms.join(", ") : `${rooms.slice(0, 3).join(", ")} +${rooms.length - 3}`;
+  const exitLabel = count === 1 ? "1 exit leads" : `${count} exits lead`;
+  const roomNoun = rooms.length === 1 ? "an unbuilt room" : "unbuilt rooms";
+  return `This game is a work in progress: ${exitLabel} to ${roomNoun} (${listed}).`;
+});
 
 // A started download closes the dialog when it finishes.
 watch(
@@ -41,18 +62,32 @@ watch(
 </script>
 
 <template>
-  <UiDialog v-model:open="open" :title size="sm" :data-testid="testId" @closed="emit('closed')">
+  <UiDialog
+    v-model:open="open"
+    title="Download"
+    size="sm"
+    :data-testid="testId"
+    @closed="emit('closed')"
+  >
+    <p class="download-subtitle">{{ title }}</p>
     <div class="download-choices">
       <button
         type="button"
         class="download-choice download-choice--primary"
         data-testid="download-library-game"
         :disabled="busy"
-        autofocus
         @click="emit('choose', true)"
       >
-        <strong>Project file</strong>
-        <small>Your edits, saves and history. Open it here to carry on.</small>
+        <span class="download-choice__body">
+          <span class="download-choice__head">
+            <strong>Project file</strong>
+            <span class="download-choice__format">ZIP</span>
+          </span>
+          <small>
+            Full backup with your edits, saves, chats and history. Import it here to keep building.
+          </small>
+        </span>
+        <UiIcon name="download" :size="18" class="download-choice__icon" />
       </button>
       <button
         type="button"
@@ -61,12 +96,39 @@ watch(
         :disabled="busy"
         @click="emit('choose', false)"
       >
-        <strong>Playable game</strong>
-        <small v-if="workInProgress" data-testid="export-work-in-progress"
-          >ZIP, work in progress: exits to unbuilt rooms stop the game</small
-        >
-        <small v-else>The game files, ready to share and play.</small>
+        <span class="download-choice__body">
+          <span class="download-choice__head">
+            <strong>Playable game</strong>
+            <span class="download-choice__format">ZIP</span>
+          </span>
+          <small>
+            Standard Sierra AGI files to share or play in original Sierra interpreters or modern
+            engines.
+          </small>
+        </span>
+        <UiIcon name="download" :size="18" class="download-choice__icon" />
       </button>
+    </div>
+    <div
+      v-if="unbuiltExits.length > 0"
+      class="download-warning"
+      role="status"
+      data-testid="export-work-in-progress"
+    >
+      <p class="download-warning__title">{{ unbuiltHeading }}</p>
+      <p class="download-warning__body">
+        Walking through an unbuilt exit in another interpreter stops the game.
+      </p>
+      <UiButton
+        v-if="canSealExits"
+        size="sm"
+        class="download-warning__action"
+        data-testid="seal-unbuilt-exits"
+        :disabled="busy"
+        @click="emit('sealExits')"
+      >
+        Seal unbuilt exits with Agent
+      </UiButton>
     </div>
     <p v-if="busy" role="status" class="download-progress">Preparing the download…</p>
     <template #footer>
@@ -76,12 +138,21 @@ watch(
 </template>
 
 <style scoped>
+.download-subtitle {
+  margin: 0 0 var(--space-3);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
 .download-choices {
   display: grid;
   gap: var(--space-2);
 }
 .download-choice {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
   width: 100%;
   min-height: var(--control-h-touch);
   box-sizing: border-box;
@@ -89,28 +160,85 @@ watch(
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius);
   color: var(--ink);
-  background: transparent;
-  font: var(--weight-semibold) var(--text-md) / 1.4 var(--font-sans);
+  background: var(--surface-2);
+  font: var(--weight-semibold) var(--text-md) / var(--leading-tight) var(--font-sans);
   text-align: left;
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
 }
 .download-choice:hover:not(:disabled),
 .download-choice:focus-visible {
   background: var(--surface-3);
+  border-color: var(--action-line);
 }
 .download-choice--primary {
   border-color: var(--action-line);
+}
+.download-choice--primary strong {
   color: var(--action);
 }
 .download-choice:disabled {
   cursor: not-allowed;
   opacity: 0.55;
 }
+.download-choice__body {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.download-choice__head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.download-choice__format {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-sm);
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-caps);
+}
 .download-choice small {
   display: block;
-  color: var(--ink-3);
+  color: var(--ink-2);
   font-size: var(--text-xs);
   font-weight: 400;
+  line-height: var(--leading);
+}
+.download-choice__icon {
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+.download-choice:hover:not(:disabled) .download-choice__icon,
+.download-choice--primary .download-choice__icon {
+  color: var(--action);
+}
+.download-warning {
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--warn-line);
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+  color: var(--ink);
+  font-size: var(--text-xs);
+  line-height: var(--leading);
+}
+.download-warning__title {
+  margin: 0;
+  color: var(--warn);
+  font-weight: var(--weight-semibold);
+}
+.download-warning__body {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-2);
+}
+.download-warning__action {
+  margin-top: var(--space-3);
 }
 .download-progress {
   margin: var(--space-3) 0 0;

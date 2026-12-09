@@ -9,7 +9,8 @@ import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
  * catalog release's only card on the shelf (the tutorial): it keeps the
  * catalog card's test ids and badge.
  */
-import { computed, ref, useSlots, useTemplateRef } from "vue";
+import { computed, ref, useSlots, useTemplateRef, watch } from "vue";
+import type { UnbuiltRoomExit } from "../../../src/agent/roomFlow.ts";
 import ActionMenu from "../ui/ActionMenu.vue";
 import UiButton from "../ui/UiButton.vue";
 import GameCard, { type CardImage } from "./GameCard.vue";
@@ -26,7 +27,7 @@ import { useGameLibrary } from "../library/useGameLibrary.ts";
 import { readMapSidecar } from "../world/roomMapStore.ts";
 import { useShellBridge } from "../shell/shellBridge.ts";
 import { hasWalkthrough } from "../walkthrough/walkthrough.ts";
-import type { CachedGameMeta } from "../project/gameStorage.ts";
+import { loadAuthoredGame, type CachedGameMeta } from "../project/gameStorage.ts";
 import type { GameCatalogEntry } from "../library/gameCatalog.ts";
 
 const {
@@ -184,6 +185,23 @@ const confirmRemove = ref(false);
 
 /** Download… asks which file: the project or the playable game. */
 const confirmDownload = ref(false);
+const cardUnbuiltExits = ref<UnbuiltRoomExit[]>([]);
+let downloadScanSeq = 0;
+
+watch(confirmDownload, (opened) => {
+  const seq = ++downloadScanSeq;
+  if (!opened) return;
+  cardUnbuiltExits.value = [];
+  void import("../world/unbuiltExits.ts")
+    .then(async ({ findUnbuiltExitsInFiles }) => {
+      const data = await loadAuthoredGame(game.projectId);
+      if (seq !== downloadScanSeq || !confirmDownload.value || !data) return;
+      cardUnbuiltExits.value = findUnbuiltExitsInFiles(data.files, data.library?.profile);
+    })
+    .catch(() => {
+      /* Leave unbuiltExits empty when inspection is unavailable. */
+    });
+});
 
 const card = useTemplateRef("card");
 
@@ -346,7 +364,7 @@ function openDetails(): void {
         v-model:open="confirmDownload"
         :title
         :busy="exportBusy"
-        :work-in-progress="game.library?.workInProgress === true"
+        :unbuilt-exits="cardUnbuiltExits"
         @choose="(project) => onExportLibraryGame(game, project)"
         @closed="onDialogClosed"
       />

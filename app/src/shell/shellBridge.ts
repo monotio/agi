@@ -48,6 +48,8 @@ export interface ShellBridge {
   toggleFullscreen(): void;
   /** Open the Developer activity dialog (registered by App.vue). */
   openDeveloperActivity(): void;
+  /** Open the Agent drawer in Create mode with a prefilled request (registered by App.vue). */
+  openAgentPrompt(prompt: string): void;
 }
 
 /** Inject it with a null default where the shell may be absent (the Studio harness). */
@@ -71,6 +73,7 @@ export function createShellBridge(): ShellBridge {
     fullscreen: ref(false),
     toggleFullscreen: () => {},
     openDeveloperActivity: () => {},
+    openAgentPrompt: () => {},
   };
 }
 

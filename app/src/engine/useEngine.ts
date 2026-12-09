@@ -2070,6 +2070,7 @@ export function useEngine(
     currentGame: lifecycle.currentGame,
     getBootedGame: lifecycle.getBootedGame,
     exportCurrentGame: lifecycle.exportCurrentGame,
+    inspectUnbuiltExits: lifecycle.inspectUnbuiltExits,
     exportOriginalSavFile: (description?: string) =>
       link.query("exportSav", description === undefined ? {} : { description }, 10_000),
     importOriginalSavFile: async (
