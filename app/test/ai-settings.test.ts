@@ -1,17 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  DEFAULT_IMAGE_MODELS,
+  DEFAULT_MODELS,
   defaultModelEffort,
+  IMAGE_MODEL_OPTIONS,
   MODEL_CAPABILITIES,
+  MODEL_OPTIONS,
   modelEffortOptions,
 } from "../../src/agent/modelEffort.ts";
-import { DEFAULT_MODELS, MODEL_OPTIONS } from "../../src/agent/modelEffort.ts";
 import {
   AI_SETTINGS_KEY,
+  copyAiSettings,
   loadAiSettings,
+  resolveImageSettings,
   saveAiSettings,
   type AiSettings,
 } from "../src/settings/aiSettings.ts";
+import { OPENAI_IMAGE_MODELS } from "../src/studio/creative/openaiImageProvider.ts";
+import { GEMINI_IMAGE_MODELS } from "../src/studio/creative/geminiImageProvider.ts";
 
 class MemoryStorage {
   readonly values = new Map<string, string>();
@@ -281,4 +288,80 @@ test("a stored GPT-6.1 Terra at effort none stays selected; GPT-6.2 Sol refuses 
       }),
     /supported reasoning effort/i,
   );
+});
+
+test("AI settings image model catalog matches the OpenAI and Gemini image providers", () => {
+  assert.deepEqual(
+    IMAGE_MODEL_OPTIONS.openai,
+    Object.values(OPENAI_IMAGE_MODELS).map(({ id, label }) => ({ id, label })),
+  );
+  assert.deepEqual(
+    IMAGE_MODEL_OPTIONS.gemini,
+    Object.values(GEMINI_IMAGE_MODELS).map(({ id, label }) => ({ id, label })),
+  );
+  assert.equal(DEFAULT_IMAGE_MODELS.openai, "gpt-image-2.6-sunburst");
+  assert.equal(DEFAULT_IMAGE_MODELS.gemini, "gemini-nano-banana-3");
+});
+
+test("explicit image provider and model persist across reloads, isolate copies, and reject invalid ids", () => {
+  const storage = new MemoryStorage();
+  const base = loadAiSettings(storage, DEFAULT_MODELS, true);
+  base.provider = "openai";
+  base.profiles.openai.apiKey = "openai-key";
+  base.profiles.gemini.apiKey = "gemini-key";
+  base.image = { provider: "gemini", model: "gemini-nano-banana-3" };
+
+  saveAiSettings(storage, base);
+  const restored = loadAiSettings(storage, DEFAULT_MODELS, true);
+  assert.deepEqual(restored.image, { provider: "gemini", model: "gemini-nano-banana-3" });
+  assert.deepEqual(resolveImageSettings(restored), {
+    provider: "gemini",
+    model: "gemini-nano-banana-3",
+  });
+
+  const copied = copyAiSettings(restored);
+  copied.image!.model = "gemini-3-pro-image";
+  assert.equal(restored.image?.model, "gemini-nano-banana-3");
+
+  // Retired image model for a known provider falls back to that provider's default model.
+  storage.values.set(
+    AI_SETTINGS_KEY,
+    JSON.stringify({ ...restored, image: { provider: "gemini", model: "gemini-retired-image" } }),
+  );
+  const fallback = loadAiSettings(storage, DEFAULT_MODELS, true);
+  assert.deepEqual(fallback.image, { provider: "gemini", model: DEFAULT_IMAGE_MODELS.gemini });
+
+  // Saving an unsupported image model fails validation.
+  assert.throws(
+    () =>
+      saveAiSettings(storage, {
+        ...restored,
+        image: { provider: "gemini", model: "gpt-image-2.6-sunburst" },
+      }),
+    /supported image model/i,
+  );
+});
+
+test("legacy records without an image choice resolve defaults from the active provider and saved keys", () => {
+  const storage = new MemoryStorage();
+  const fresh = loadAiSettings(storage, DEFAULT_MODELS, true);
+  assert.equal(fresh.image, undefined);
+  assert.deepEqual(resolveImageSettings(fresh), {
+    provider: "openai",
+    model: "gpt-image-2.6-sunburst",
+  });
+
+  fresh.provider = "anthropic";
+  fresh.profiles.gemini.apiKey = "gemini-only";
+  assert.deepEqual(resolveImageSettings(fresh), {
+    provider: "gemini",
+    model: "gemini-nano-banana-3",
+  });
+
+  fresh.profiles.openai.apiKey = "openai-key";
+  fresh.provider = "gemini";
+  assert.deepEqual(resolveImageSettings(fresh), {
+    provider: "gemini",
+    model: "gemini-nano-banana-3",
+  });
 });

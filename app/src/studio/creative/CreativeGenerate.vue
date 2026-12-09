@@ -106,6 +106,14 @@ const referenceKeys = ref<string[]>([]);
 const selection = ref({ x: 0, y: 0, width: 1, height: 1 });
 
 const aiSettingsApi = useOptionalAiSettings();
+const savedDefaultModel = computed(() => {
+  void state.value.version;
+  void aiSettingsApi?.aiSettings.value;
+  return controller.defaultModel();
+});
+watch(savedDefaultModel, (next, prev) => {
+  if (next && next !== prev && phase.value === "compose") model.value = next;
+});
 const capability = computed(() => models[model.value]);
 const modelProvider = computed(() => capability.value?.provider ?? "openai");
 const activeLimits = computed(() =>

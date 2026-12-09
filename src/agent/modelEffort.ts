@@ -3,12 +3,20 @@ export type ModelEffort = "none" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export type ModelProvider = "anthropic" | "openai" | "gemini" | "stub";
 
+export type ImageModelProvider = "openai" | "gemini";
+
 /** The model each provider starts with, in the app and in the evaluation scripts. */
 export const DEFAULT_MODELS: Record<ModelProvider, string> = {
   anthropic: "claude-opus-5-5",
   openai: "gpt-6.2-sol",
   gemini: "gemini-4-neon",
   stub: "offline-stub",
+};
+
+/** Default image generation model for each image-capable provider. */
+export const DEFAULT_IMAGE_MODELS: Record<ImageModelProvider, string> = {
+  openai: "gpt-image-2.6-sunburst",
+  gemini: "gemini-nano-banana-3",
 };
 
 /**
@@ -35,6 +43,26 @@ export const MODEL_OPTIONS: Record<ModelProvider, { id: string; label: string }[
     { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
   ],
   stub: [{ id: "offline-stub", label: "Demo" }],
+};
+
+/**
+ * Image models the AI settings dialog offers, by provider. Lives beside
+ * {@link MODEL_OPTIONS} so AI settings stays off the Studio bundle path.
+ */
+export const IMAGE_MODEL_OPTIONS: Record<
+  ImageModelProvider,
+  readonly { id: string; label: string }[]
+> = {
+  openai: [
+    { id: "gpt-image-2.6-sunburst", label: "GPT Image 2.6 Sunburst" },
+    { id: "gpt-image-2.6-flare", label: "GPT Image 2.6 Flare" },
+    { id: "gpt-image-2", label: "GPT Image 2" },
+  ],
+  gemini: [
+    { id: "gemini-nano-banana-3", label: "Gemini Nano Banana 3" },
+    { id: "gemini-3.1-flash-image", label: "Gemini 3.1 Flash Image (Nano Banana 2)" },
+    { id: "gemini-3-pro-image", label: "Gemini 3 Pro Image (Nano Banana Pro)" },
+  ],
 };
 
 const PROVIDER_USAGE_URLS: Record<Exclude<ModelProvider, "stub">, string> = {

@@ -10,7 +10,7 @@ import {
 } from "./creativeGeneration.ts";
 import { createOpenAiImageProvider, type OpenAiImageProvider } from "./openaiImageProvider.ts";
 import { createGeminiImageProvider, createMultiImageProvider } from "./geminiImageProvider.ts";
-import { loadAiSettings } from "../../settings/aiSettings.ts";
+import { loadAiSettings, resolveImageSettings } from "../../settings/aiSettings.ts";
 import {
   beginProviderBudget,
   trackImageSpend,
@@ -44,15 +44,7 @@ export function createImageGenerationMount(input: {
     }
     return openaiCredential() !== null || geminiCredential() !== null;
   };
-  const preferredModel = (): string | undefined => {
-    const settings = readSettings();
-    const hasOpenAi = openaiCredential() !== null;
-    const hasGemini = geminiCredential() !== null;
-    if (settings.provider === "gemini" && hasGemini) return "gemini-nano-banana-3";
-    if (hasOpenAi) return "gpt-image-2.6-sunburst";
-    if (hasGemini) return "gemini-nano-banana-3";
-    return undefined;
-  };
+  const preferredModel = (): string => resolveImageSettings(readSettings()).model;
   const context = () => ({
     workspaceId: input.session.runToken,
     closed: !input.current(),

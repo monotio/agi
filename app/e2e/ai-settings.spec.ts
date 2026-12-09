@@ -534,3 +534,57 @@ test("Google Gemini settings persist and stream an agent reply via x-goog-api-ke
   expect(capturedKey).toBe("test-gemini-key");
   expect(capturedThinking).toEqual({ thinkingLevel: "XHIGH" });
 });
+
+test("AI settings lets you choose an image provider and model separately from the agent", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page
+    .getByTestId("create-adventure-disclosure")
+    .getByLabel("Name", { exact: true })
+    .fill("Mixed providers");
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await expect(page.getByTestId("create-adventure-disclosure")).toBeHidden();
+
+  await openAiSettings(page);
+  const dialog = page.getByTestId("ai-settings-dialog");
+  await dialog.getByTestId("provider-select").selectOption("openai");
+  await dialog.getByTestId("api-key-input").fill("test-openai-key");
+  // Same provider shares the agent API key instead of repeating the input.
+  await expect(dialog.getByTestId("image-provider-select")).toHaveValue("openai");
+  await expect(dialog.getByTestId("image-model-select")).toHaveValue("gpt-image-2.6-sunburst");
+  await expect(dialog.getByTestId("image-key-shared")).toContainText("Uses your OpenAI API key.");
+  await expect(dialog.getByTestId("image-api-key-input")).toHaveCount(0);
+
+  // Switching Images to Google Gemini defaults to Nano Banana 3 and reveals its API key input.
+  await dialog.getByTestId("image-provider-select").selectOption("gemini");
+  await expect(dialog.getByTestId("image-model-select")).toHaveValue("gemini-nano-banana-3");
+  await expect(dialog.getByTestId("image-api-key-link")).toHaveAttribute(
+    "href",
+    "https://aistudio.google.com/apikey",
+  );
+  await dialog.getByTestId("image-api-key-input").fill("test-gemini-image-key");
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+
+  // Create → Picture → Generate starts on Gemini Nano Banana 3 even though the agent uses OpenAI.
+  await page.getByTestId("part-room:1:picture:1").click();
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
+  await expect(page.getByTestId("generate-key")).toBeHidden();
+  await page.getByTestId("generate-options").click();
+  await expect(page.getByTestId("generate-model")).toHaveValue("gemini-nano-banana-3");
+
+  // Updating the default image model in AI settings persists and updates an open Generate panel.
+  await openAiSettings(page);
+  await expect(dialog.getByTestId("provider-select")).toHaveValue("openai");
+  await expect(dialog.getByTestId("image-provider-select")).toHaveValue("gemini");
+  await expect(dialog.getByTestId("image-model-select")).toHaveValue("gemini-nano-banana-3");
+  await expect(dialog.getByTestId("image-api-key-input")).toHaveValue("test-gemini-image-key");
+  await dialog.getByTestId("image-model-select").selectOption("gemini-3-pro-image");
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("generate-model")).toHaveValue("gemini-3-pro-image");
+});

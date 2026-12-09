@@ -1,7 +1,10 @@
 import {
+  DEFAULT_IMAGE_MODELS,
   defaultModelEffort,
+  IMAGE_MODEL_OPTIONS,
   MODEL_OPTIONS,
   modelEffortOptions,
+  type ImageModelProvider,
   type ModelEffort,
 } from "../../../src/agent/modelEffort.ts";
 
@@ -13,6 +16,11 @@ interface AiProviderSettings {
   effort: ModelEffort;
 }
 
+export interface AiImageSettings {
+  provider: ImageModelProvider;
+  model: string;
+}
+
 /** Initial spending allowance for a new AI task. */
 export const DEFAULT_TASK_BUDGET_USD = 5;
 
@@ -20,6 +28,8 @@ export interface AiSettings {
   version: 1;
   provider: AiSettingsProvider;
   profiles: Record<AiSettingsProvider, AiProviderSettings>;
+  /** Saved default provider and model for image generation; optional in older version-1 records. */
+  image?: AiImageSettings;
 }
 
 type SettingsStorage = Pick<Storage, "getItem" | "setItem">;
@@ -38,9 +48,30 @@ const KNOWN_MODEL_IDS: AllowedModels = {
   stub: MODEL_OPTIONS.stub.map((option) => option.id),
 };
 
+const KNOWN_IMAGE_MODEL_IDS: Record<ImageModelProvider, readonly string[]> = {
+  openai: IMAGE_MODEL_OPTIONS.openai.map((option) => option.id),
+  gemini: IMAGE_MODEL_OPTIONS.gemini.map((option) => option.id),
+};
+
 function provider(value: unknown, allowStub: boolean): AiSettingsProvider | null {
   if (value === "openai" || value === "anthropic" || value === "gemini") return value;
   return allowStub && value === "stub" ? value : null;
+}
+
+function imageProvider(value: unknown): ImageModelProvider | null {
+  return value === "openai" || value === "gemini" ? value : null;
+}
+
+/** Effective default image provider and model, falling back cleanly for records without an explicit choice. */
+export function resolveImageSettings(settings: AiSettings): AiImageSettings {
+  if (settings.image) return { ...settings.image };
+  const hasOpenAi = settings.profiles.openai.apiKey.trim().length > 0;
+  const hasGemini = settings.profiles.gemini.apiKey.trim().length > 0;
+  if (settings.provider === "gemini" && (hasGemini || !hasOpenAi))
+    return { provider: "gemini", model: DEFAULT_IMAGE_MODELS.gemini };
+  if (hasOpenAi) return { provider: "openai", model: DEFAULT_IMAGE_MODELS.openai };
+  if (hasGemini) return { provider: "gemini", model: DEFAULT_IMAGE_MODELS.gemini };
+  return { provider: "openai", model: DEFAULT_IMAGE_MODELS.openai };
 }
 
 function defaults(models: DefaultModels): AiSettings {
@@ -110,6 +141,17 @@ export function loadAiSettings(
     if (typeof profile?.["apiKey"] === "string") target.apiKey = profile["apiKey"];
   }
   settings.provider = provider(value["provider"], allowStub) ?? "openai";
+  const image = value["image"] as Record<string, unknown> | undefined;
+  const parsedImageProvider = imageProvider(image?.["provider"]);
+  if (parsedImageProvider) {
+    const imageModel = typeof image?.["model"] === "string" ? image["model"].trim() : "";
+    settings.image = {
+      provider: parsedImageProvider,
+      model: KNOWN_IMAGE_MODEL_IDS[parsedImageProvider].includes(imageModel)
+        ? imageModel
+        : DEFAULT_IMAGE_MODELS[parsedImageProvider],
+    };
+  }
   return settings;
 }
 
@@ -126,6 +168,12 @@ export function validateAiSettings(storage: SettingsStorage, settings: AiSetting
     if (!settings.profiles[name].model.trim()) throw new Error(`Choose a model for ${name}.`);
     if (!modelEffortOptions(settings.profiles[name].model).includes(settings.profiles[name].effort))
       throw new Error(`Choose a supported reasoning effort for ${name}.`);
+  }
+  if (settings.image !== undefined) {
+    const selectedImage = imageProvider(settings.image.provider);
+    if (!selectedImage) throw new Error("Choose an image provider.");
+    if (!KNOWN_IMAGE_MODEL_IDS[selectedImage].includes(settings.image.model.trim()))
+      throw new Error(`Choose a supported image model for ${selectedImage}.`);
   }
 }
 
@@ -144,5 +192,6 @@ export function copyAiSettings(settings: AiSettings): AiSettings {
       gemini: { ...settings.profiles.gemini },
       stub: { ...settings.profiles.stub },
     },
+    ...(settings.image ? { image: { ...settings.image } } : {}),
   };
 }
