@@ -10,10 +10,11 @@ import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
  * if it saved progress before the quit, Continue — which is the primary
  * action already when that game is the one the card shows.
  */
-import { computed } from "vue";
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from "vue";
 import BootCard from "../ui/BootCard.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiChip from "../ui/UiChip.vue";
+import UiIcon from "../ui/UiIcon.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { useAiSettings } from "../settings/useAiSettings.ts";
 import { useGameLibrary, type LibraryProgress } from "../library/useGameLibrary.ts";
@@ -253,6 +254,34 @@ const tutorialScreen = computed(
   () => catalogOpenings.value[featuredCatalog.id]?.preview ?? featuredCatalog.preview,
 );
 
+const WhatsNewDialog = defineAsyncComponent(() => import("./WhatsNewDialog.vue"));
+const whatsNewMounted = ref(false);
+const whatsNewOpen = ref(false);
+
+function openWhatsNew(): void {
+  whatsNewMounted.value = true;
+  whatsNewOpen.value = true;
+}
+
+function syncWhatsNewHash(): void {
+  if (location.hash === "#whats-new") openWhatsNew();
+}
+
+onMounted(() => {
+  syncWhatsNewHash();
+  window.addEventListener("hashchange", syncWhatsNewHash);
+});
+
+onUnmounted(() => {
+  window.removeEventListener("hashchange", syncWhatsNewHash);
+});
+
+watch(whatsNewOpen, (isOpen) => {
+  if (!isOpen && location.hash === "#whats-new") {
+    history.replaceState(null, "", `${location.pathname}${location.search}`);
+  }
+});
+
 function onPrimary(): void {
   const record = last.value?.record;
   if (record) void playGuarded(record.game.identity.project, onResumeAutosave);
@@ -303,6 +332,21 @@ function onPrimary(): void {
           Make a new game
         </UiButton>
       </div>
+      <div class="intro-release-row">
+        <button
+          type="button"
+          class="intro-release"
+          data-testid="whats-new-trigger"
+          @click="openWhatsNew"
+        >
+          <UiChip tone="action" dot>New in 1.3</UiChip>
+          <span class="intro-release__summary">
+            Live showreel, AI art, .SAV files and full screen
+          </span>
+          <UiIcon name="chevron-right" :size="15" />
+        </button>
+      </div>
+      <WhatsNewDialog v-if="whatsNewMounted" v-model:open="whatsNewOpen" />
       <p v-if="ended" class="intro-ended" role="status" data-testid="game-ended">
         <span
           ><strong>{{ ended.title }}</strong> · The game ended.</span
@@ -409,6 +453,40 @@ function onPrimary(): void {
   white-space: normal;
   text-align: left;
 }
+.intro-release-row {
+  margin-top: var(--space-4);
+}
+.intro-release {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-1);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-1);
+  color: var(--ink-2);
+  font: var(--weight-medium) var(--text-xs) / 1.4 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--t-fast),
+    color var(--t-fast),
+    background var(--t-fast);
+}
+.intro-release:hover {
+  border-color: var(--action-line);
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.intro-release:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+.intro-release__summary {
+  min-width: 0;
+}
 .intro-ended {
   display: flex;
   flex-wrap: wrap;
@@ -472,6 +550,12 @@ function onPrimary(): void {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-7);
     padding: var(--space-3) 0 0;
+  }
+}
+@media (max-width: 560px) {
+  .intro-release {
+    border-radius: var(--radius-lg);
+    padding: var(--space-2) var(--space-3);
   }
 }
 </style>

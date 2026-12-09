@@ -270,7 +270,7 @@ test("verify.mjs rejects cloud account identifiers and personal paths without pr
     );
   }
 
-  const personalPath = "/Users/exampleperson/repos/project";
+  const personalPath = ["", "Users", "exampleperson", "repos", "project"].join("/");
   const withPath = createBuiltFixture({ alphaContent: `${personalPath}\n` });
   assert.throws(
     () =>

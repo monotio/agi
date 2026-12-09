@@ -118,7 +118,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         title: "Rooms appear as you walk",
         body: [
           "Walk into a room that is still unbuilt and play pauses while the agent writes it. Everything it makes is real AGI: pictures, views, logic and sound that you can inspect, download and play again.",
-          "Download… offers both files. The playable game is a ZIP of the rooms you have built; an unfinished room stops play there. The project file carries the editable project so you can keep building after importing it.",
+          "Download… offers both files. The playable game is a ZIP of standard Sierra AGI files for original Sierra interpreters or modern engines; if any exit leads to an unbuilt room, Download names those rooms and offers one button to seal them with the agent. The project file carries the editable project so you can keep building after importing it.",
         ],
       },
       {

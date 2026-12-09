@@ -52,10 +52,10 @@ workspace and an AI co-author, running in the browser.
 
 ## AI co-author
 
+- **Live Genesis showreel.** Watch planned rooms, animated VIEW characters, LOGIC snippets, an opt-in 4-channel SOUND preview and stroke-by-stroke EGA room art as **Create with AI** builds your adventure.
 - **Rooms that appear as you walk.** Walk into an unbuilt room and play pauses while the agent writes it, then the hero walks in. The setting is per game.
 - **Change the game while you stand in it.** Ask for an alligator in the moat and the agent rewrites the game's bytecode to put it there.
-- **Real AGI resources.** The agent writes logic, vector pictures with priority and control lines, animated views, vocabulary, inventory and sound.
-- **Reference art generation.** Generate reference images and cel sheets directly in the workspace with OpenAI or Google Gemini image models, then trace or cut cels from them.
+- **Real AGI resources and autonomous AI art.** The agent writes logic, vector pictures with priority and control lines, animated views, vocabulary, inventory and sound. With an **Images** key configured in **AI settings**, it can also generate raster art with OpenAI or Google Gemini (including Nano Banana 3 native transparency), vectorize scenes with 2.5D depth priority and slice VIEW cels automatically, alongside reference-art and cel-sheet tools in the editors.
 - **Review before it lands.** Previews of pictures, frames, sounds and source differences apply as one History step. Auto-approve is available per session.
 - **Self-checking handover.** Compiler messages, rendered previews, playtests and stored game tests run before handover. A failing test needs a stated reason before the agent can finish.
 - **Bring your own key.** OpenAI, Anthropic or Google Gemini (including Gemini 4), called straight from the browser with no backend server. Each task has a budget you set and shows what the provider reports as spent. See [Building with AI](ai.md) and [Security](../SECURITY.md).
@@ -66,7 +66,7 @@ workspace and an AI co-author, running in the browser.
 
 - **Zero-dependency engine.** Runs in a browser Web Worker or Node, with host access injected.
 - **LOGIC language server.** `agi-language-server` gives any LSP editor the same code intelligence as the app, including project-wide rename. See [Editor setup](editor-setup.md).
-- **Exports.** Download a private **Project file** backup or a **Playable game** ZIP. Either opens again in any browser, and exported games play in any compatible interpreter.
+- **Exports.** Download a private **Project file** backup or a **Playable game** ZIP of standard Sierra AGI files. If compiled bytecode exits point to unbuilt rooms, the Download dialog names them and offers **Seal unbuilt exits with Agent**. Either ZIP opens again in any browser, and exported games play in original Sierra interpreters or modern engines.
 - **Self-hosting.** Host the static app and publish your own game catalog, with optional cover preview images. See [Hosting](hosting.md).
 - **Probe tools in the repo.** Scripts to inspect original interpreter routines and compare frames and audio under MAME, using game files you supply locally.
 - **Test suite.** Over 700 unit test files, over 270 browser specs in Chromium and WebKit, and 41 stored AI failure cases that replay offline.

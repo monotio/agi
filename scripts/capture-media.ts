@@ -36,6 +36,14 @@ const ROOT = resolve(import.meta.dirname, "..");
 const APP = join(ROOT, "app");
 const STAGING = join(ROOT, ".captures/media");
 const OUT = join(ROOT, "docs/media");
+/** Release spotlight stills also published into the app's lazy What's New guide. */
+const RELEASE_PUBLIC_OUT: Record<string, string> = {
+  "genesis-showreel-1.3.png": join(APP, "public/releases/1.3/genesis-showreel.png"),
+  "ai-settings-1.3.png": join(APP, "public/releases/1.3/ai-settings.png"),
+  "save-files-1.3.png": join(APP, "public/releases/1.3/save-files.png"),
+  "play-fullscreen-1.3.png": join(APP, "public/releases/1.3/play-fullscreen.png"),
+  "download-exits-1.3.png": join(APP, "public/releases/1.3/download-exits.png"),
+};
 /** A README image should load quickly: ~350 KB per PNG. */
 const BUDGET = 350 * 1024;
 // CRT beams and phosphors carry continuous color detail; retain their rendered pixels.
@@ -68,6 +76,11 @@ const SHOT_TESTS: Record<string, string> = {
   "room-setting-1.2": "room-setting-1.2",
   "room-generation-1.2": "room-generation-1.2",
   "sound-platforms": "sound-platforms",
+  "genesis-showreel-1.3": "genesis-showreel-1.3",
+  "ai-settings-1.3": "ai-settings-1.3",
+  "save-files-1.3": "save-files-1.3",
+  "play-fullscreen-1.3": "play-fullscreen-1.3",
+  "download-exits-1.3": "download-exits-1.3",
 };
 /** Clips from app/e2e/media/clips.media.ts; the test and the GIF share the name. */
 const CLIPS = [
@@ -302,6 +315,11 @@ for (const { name, bytes } of staged) {
   const before = existsSync(target) ? new Uint8Array(readFileSync(target)) : null;
   const state = !before ? "new" : Buffer.from(before).equals(bytes) ? "unchanged" : "changed";
   if (state !== "unchanged") writeFileSync(target, bytes);
+  const publicTarget = RELEASE_PUBLIC_OUT[name];
+  if (publicTarget) {
+    mkdirSync(resolve(publicTarget, ".."), { recursive: true });
+    writeFileSync(publicTarget, bytes);
+  }
   console.log(
     `${name.padEnd(26)} ${`${Math.round(bytes.length / 1024)} KB`.padStart(7)}  ${state}`,
   );

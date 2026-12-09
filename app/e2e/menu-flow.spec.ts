@@ -18,9 +18,11 @@ test.beforeEach(async ({ page }) => {
 test("first visit has one route per action and aligned sections @phone", async ({ page }) => {
   const hero = page.locator(".intro");
   await expect(hero).toBeVisible();
-  await expect(hero.getByRole("button").nth(0)).toBeVisible();
-  await expect(hero.getByRole("button").nth(1)).toBeVisible();
-  await expect(hero.getByRole("button")).toHaveText(["Play the tutorial", "Make a new game"]);
+  const ctas = hero.locator(".intro-ctas");
+  await expect(ctas.getByRole("button").nth(0)).toBeVisible();
+  await expect(ctas.getByRole("button").nth(1)).toBeVisible();
+  await expect(ctas.getByRole("button")).toHaveText(["Play the tutorial", "Make a new game"]);
+  await expect(hero.getByTestId("whats-new-trigger")).toBeVisible();
   await expect(hero.locator(".intro-line")).toBeVisible();
   await expect(hero.locator(".intro-line")).toHaveText(
     "Play Sierra-style adventures and build your own.",

@@ -112,16 +112,18 @@ _PICTURE, LOGIC with Problems, Agent review, and VIEW with cels from an image. T
 
 Connect an OpenAI, Anthropic or Google Gemini API key (including Gemini 4) and the agent becomes a
 co-author. **Create with AI** plans a world from a themed brief or your own idea and builds the
-opening room. When you walk into a room that does not exist yet, play pauses while the agent writes
-it.
+opening room while a live showreel paints the room, characters and soundtrack in real time. When you
+walk into a room that does not exist yet, play pauses while the agent writes it.
 
 ![Typing EAST pauses Play while the agent writes the next room, then the hero walks in](docs/media/clip-room-generation.gif)
 
 In Play the agent gives hints and answers questions. In Create it changes any part of the game with
-you, shows previews of each change, and applies them as one History step; OpenAI and Google Gemini
-image models can also generate reference art and cel sheets to trace or cut into VIEW cels. Requests
-go from your browser straight to your provider and are billed to your account; each task has a budget
-you can change. [Building with AI](docs/ai.md) covers templates, reviews, budgets and privacy.
+you, shows previews of each change, and applies them as one History step. When an OpenAI or Google
+Gemini key is configured under **Images** in **AI settings**, the agent can also generate and trace
+real AGI pictures with 2.5D depth priority and slice VIEW cels automatically, alongside reference art
+and cel-sheet tools in the editors. Requests go from your browser straight to your provider and are
+billed to your account; each task has a budget you can change. [Building with AI](docs/ai.md) covers
+templates, reviews, budgets and privacy.
 
 ## Save and share
 
@@ -132,7 +134,7 @@ where you left off.
 | Settings → This game → **Download…** | What you get                                                                                                                                                                                                                       |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Project file**                     | A ZIP of the project with available conversation, images, source descriptions, world notes, tests, map, history, saved games and autosave. A backup reports limitations, including omitted pending edits and unavailable progress. |
-| **Playable game**                    | A ZIP of the playable resources and public metadata: description, author, license and remix provenance.                                                                                                                            |
+| **Playable game**                    | A ZIP of standard Sierra AGI files to share or play in original Sierra interpreters or modern engines, with automatic detection and one-click Agent sealing if any exit leads to an unbuilt room.                                  |
 
 Either ZIP opens again with **Add game**, in any browser.
 

@@ -7,14 +7,28 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 ## [1.3.0] - 2026-12-09
 
+Special thanks to [@zephyern](https://github.com/zephyern), AGI IS HERE's first outside contributor, for nine pull requests spanning play controls, full screen, exact-pixel rendering, mobile audio unlock, project compiler fidelity, hosted catalog covers and test reliability.
+
 ### Added
 
 - Google Gemini 4 models (`Gemini 4 Neon`, `Gemini 4 Carbon`, `Gemini 4 Hydrogen`)
   for the in-app agent, plus Gemini image generation (`Gemini Nano Banana 3`
-  with native alpha transparency, `Gemini 3.1 Flash Image (Nano Banana 2)`,
-  `Gemini 3 Pro Image (Nano Banana Pro)`) for reference art and cel sheets,
-  configured in separate **Agent** and **Images** sections of **AI settings**
-  and connected straight from the browser.
+  with native alpha transparency and hard-mask editing, `Gemini 3.1 Flash Image (Nano Banana 2)`,
+  `Gemini 3 Pro Image (Nano Banana Pro)`) configured in separate **Agent** and
+  **Images** sections of **AI settings** and connected straight from the browser.
+- Autonomous in-app agent art tools (`generate_picture_art` and `generate_view_art`)
+  when an **Images** key is configured: generates raster scenes and sprite sheets,
+  vectorizes pictures into authentic AGI drawing commands with 2.5D depth-to-priority
+  bands, and slices character cels into VIEW resources.
+- Live **Genesis Showreel** while **Create with AI** builds a new world: replays
+  authored room art stroke by stroke in EGA, displays planned rooms and animated
+  VIEW characters, streams LOGIC previews and offers an opt-in 4-channel SOUND
+  preview.
+- Reusable in-app **What's new** visual release guide accessible from the Home
+  screen (`#whats-new`) with real screenshots and contributor thanks.
+- Real bytecode unbuilt-exit detection in the **Download** dialog, with a
+  conditional alert naming missing `new.room(N)` targets and a one-click
+  **Seal unbuilt exits with Agent** action.
 - Original `.SAV` import and export under **Settings → This game → Save files…**
   for every supported DOS, Amiga and Apple IIgs build (all profiles except PC
   booter `2.001`), accepting original Sierra filenames such as `KQ1SG.1`,
@@ -56,7 +70,13 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
   game holds keyboard focus ([#122](https://github.com/monotio/agi/pull/122),
   [@zephyern](https://github.com/zephyern)).
 - Grouped **Settings → Advanced…** into **Machine**, **Controls** and
-  **Diagnostics** sub-groups, and eliminated Vite dynamic-import build warnings.
+  **Diagnostics** sub-groups, eliminated Vite dynamic-import build warnings, and
+  started updated projects directly with a calm notice instead of a blocking
+  earlier-position confirmation modal.
+- Aligned the Agent panel on shared UI primitives with a bounded, scrollable
+  activity stream that keeps **Stop** visible on long runs, and overhauled the
+  **Download** dialog with direct ZIP actions and vendor-neutral Playable game
+  copy.
 - Extracted explicit state machines and lifecycle coordinators across Play
   movement chords and screen pointers, Web Audio context and gesture unlock,
   catalog-fork journal handoff and draft writers, creative generation and Agent
@@ -84,7 +104,11 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 - Importing an original `.SAV` file in an Amiga PAL game preserves PAL timing
   instead of resetting to NTSC.
 - Batched Google Gemini tool calls without explicit call IDs match their results
-  in FIFO order during Agent handoff.
+  in FIFO order during Agent handoff, and Gemini requests omit strict nested
+  schema validation mode on large tool catalogs where the API returns HTTP 400.
+- Opening `/#create-adventure` renders the Create panel on the first frame
+  without flickering through the library gallery, and omits redundant library
+  refreshes when cached metadata already matches IndexedDB.
 - Multi-tab conversation saves, retries, in-place resource edits, and installed
   edition authoring writes preserve another tab's newer conversation instead of
   overwriting it; rejected or interrupted image responses still settle reported
