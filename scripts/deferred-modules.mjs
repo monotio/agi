@@ -16,10 +16,13 @@ export const PLAY_START = [
   "app/src/library/gamePreview.ts",
   "app/src/library/gameLibrary.ts",
   "app/src/project/projectHistoryStorage.ts",
+  // The map and timeline controllers are synchronous Play hooks: the map
+  // drains the continuous room journal and binds frames to room landings,
+  // while the timeline observes every batch before its durable commit is
+  // acknowledged. Their tape storage implementation loads behind those hooks.
   "app/src/world/useRoomMap.ts",
   "app/src/history/useHistoryView.ts",
   "app/src/history/useHistoryController.ts",
-  "app/src/agent/agentLog.ts",
 ];
 
 const HOME_DEFERRED_MODULES = [
@@ -34,7 +37,7 @@ const HOME_DEFERRED_MODULES = [
   /^src\/sound\/.*\.ts$/,
   /^app\/src\/audio\/(AgiAudio|iigsSynth|soundAudition)\.ts$/,
   /^src\/runtime\/(engine|debugExpression|debugBreakpoints|debugStep|debugWatchpoints)\.ts$/,
-  /^app\/src\/(worker\/engine|library\/preview)\.worker\.ts$/,
+  /^app\/src\/worker\/engine\.worker\.ts$/,
   /^(?:app\/)?node_modules\/(openai|@anthropic-ai\/sdk|monaco-editor)\//,
 ];
 

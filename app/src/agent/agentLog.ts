@@ -40,7 +40,6 @@ export interface AgentLogger {
 
 const MAX_AUDIO_PREVIEWS = 8;
 const MAX_AUDIO_PREVIEW_BYTES = 8 * 1024 * 1024;
-
 const MAX_LOG_ENTRIES = 500;
 const MAX_LOG_BYTES = 2 * 1024 * 1024;
 
@@ -116,12 +115,13 @@ function takeAudio(data: unknown): { previews: AgentLogAudio[]; serializable: un
 /** Create an isolated agent activity logger and audio preview manager. */
 export function createAgentLogger(
   state: AgentLoggerState,
-  options?: { maxEntries?: number; maxBytes?: number },
+  options?: { maxEntries?: number; maxBytes?: number; initialOmittedEntries?: number },
 ): AgentLogger {
   const maxEntries = options?.maxEntries ?? MAX_LOG_ENTRIES;
   const maxBytes = options?.maxBytes ?? MAX_LOG_BYTES;
   let nextSeq = 0;
-  let omittedEntries = 0;
+  let omittedEntries = options?.initialOmittedEntries ?? 0;
+  if (omittedEntries > 0) state.omittedEntries = omittedEntries;
   let currentBytes = 0;
   const audioPreviewUrls: { entryId: string; url: string }[] = [];
 

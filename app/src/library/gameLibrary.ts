@@ -15,7 +15,6 @@ import {
   type ImportStorageReport,
 } from "../saves/gameProgress.ts";
 import { writeMapSidecar } from "../world/roomMapStore.ts";
-import { importGameHistory } from "../history/historyStorage.ts";
 import { bindSavedProgressTarget } from "../project/progressBinding.ts";
 import {
   ProjectExistsError,
@@ -244,6 +243,7 @@ export async function addLibraryGame(
   // project id, and a refused write lands in the same report.
   if (game.history) {
     report ??= { slots: [], failedSlots: [], autosave: null };
+    const { importGameHistory } = await import("../history/historyStorage.ts");
     report.history =
       target !== null && (await importGameHistory(target, game.history, target.bodyEpoch));
   }

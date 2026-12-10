@@ -1,23 +1,28 @@
-import { parseAdventureTemplate, type AdventureTemplate } from "../../../src/template/template.ts";
+import { parseAdventureTemplate } from "../../../src/template/template.ts";
 
-// Import built-in pastiche templates as raw text at compile time
-import knightsTrialRaw from "../../../games/knights-trial/SKILL.md?raw";
-import badgeOfMillhavenRaw from "../../../games/badge-of-millhaven/SKILL.md?raw";
-import mopJockeyRaw from "../../../games/mop-jockey/SKILL.md?raw";
-import polyesterNightsRaw from "../../../games/polyester-nights/SKILL.md?raw";
-
-export interface GameTemplate {
+export interface GameTemplateMetadata {
   id: string;
   title: string;
   description: string;
+}
+
+export interface GameTemplate extends GameTemplateMetadata {
   rawMarkdown: string;
 }
 
-const BUILTIN_TEMPLATE_TEXTS: Record<string, string> = {
-  "knights-trial": knightsTrialRaw,
-  "badge-of-millhaven": badgeOfMillhavenRaw,
-  "mop-jockey": mopJockeyRaw,
-  "polyester-nights": polyesterNightsRaw,
+/** Card metadata stays in the entry chunk; each full brief loads only when used. */
+const BUILTIN_TEMPLATE_LOADERS: Record<string, () => Promise<{ default: string }>> = {
+  "knights-trial": () => import("../../../games/knights-trial/SKILL.md?raw"),
+  "badge-of-millhaven": () => import("../../../games/badge-of-millhaven/SKILL.md?raw"),
+  "mop-jockey": () => import("../../../games/mop-jockey/SKILL.md?raw"),
+  "polyester-nights": () => import("../../../games/polyester-nights/SKILL.md?raw"),
+};
+
+const TEMPLATE_TITLES: Record<string, string> = {
+  "knights-trial": "Knight's Trial",
+  "badge-of-millhaven": "Badge of Millhaven",
+  "mop-jockey": "Mop Jockey",
+  "polyester-nights": "Polyester Nights",
 };
 
 const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
@@ -31,26 +36,20 @@ const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
     "Dale Dorsey hits Mirage City in a white leisure suit with forty dollars and blind optimism.",
 };
 
-export const BUILTIN_TEMPLATES: GameTemplate[] = Object.entries(BUILTIN_TEMPLATE_TEXTS).map(
-  ([id, text]) => {
-    try {
-      const parsed: AdventureTemplate = parseAdventureTemplate(text);
-      return {
-        id,
-        title: parsed.title,
-        description: TEMPLATE_DESCRIPTIONS[id] ?? parsed.description,
-        rawMarkdown: text,
-      };
-    } catch {
-      return {
-        id,
-        title: id,
-        description: "Adventure template",
-        rawMarkdown: text,
-      };
-    }
-  },
+export const BUILTIN_TEMPLATES: GameTemplateMetadata[] = Object.keys(BUILTIN_TEMPLATE_LOADERS).map(
+  (id) => ({
+    id,
+    title: TEMPLATE_TITLES[id] ?? id,
+    description: TEMPLATE_DESCRIPTIONS[id] ?? "Adventure template",
+  }),
 );
+
+/** Load one built-in brief; the browser fetches only that template's markdown chunk. */
+export async function loadTemplateMarkdown(id: string): Promise<string> {
+  const load = BUILTIN_TEMPLATE_LOADERS[id];
+  if (!load) throw new Error(`Unknown built-in adventure template: ${id}`);
+  return (await load()).default;
+}
 
 export function parseCustomTemplate(rawMarkdown: string): GameTemplate {
   const parsed = parseAdventureTemplate(rawMarkdown);

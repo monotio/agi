@@ -148,9 +148,11 @@ const BUDGETS: Record<Group, { readonly gzip: number; readonly brotli: number }>
   // Both variable Latin fonts are used on Home and preloaded: 51.6 kB WOFF2,
   // including the UI symbols. WOFF2 is already compressed; allow 55 kB.
   fonts: { gzip: 55_000, brotli: 55_000 },
-  // The entry chunk alone: measured 453.0 kB gzip, 367.3 kB brotli.
-  entry: { gzip: 500_000, brotli: 405_000 },
-  home: { gzip: 500_000, brotli: 405_000 },
+  // The entry chunk alone after built-in template markdown moved behind its
+  // loader: measured 251.5 kB gzip, 208.2 kB brotli. The rounded budget keeps
+  // about a fifth in reserve for shell copy and shared runtime growth.
+  entry: { gzip: 300_000, brotli: 250_000 },
+  home: { gzip: 300_000, brotli: 250_000 },
   // Home through cold catalog Play: 565.0 kB gzip, 472.1 kB brotli after
   // the agent, debugger, editor and preview boundaries, plus the shared dismiss
   // control, first-run tip and reported-spend line in the shell. Home's GPU
@@ -192,7 +194,10 @@ const BUDGETS: Record<Group, { readonly gzip: number; readonly brotli: number }>
   // restore hooks (savFiles.ts itself loads on demand), and PC click-to-walk
   // cycle stepping (pcWalkTarget, pcClickWalkReady). Measured 226.7 kB gzip,
   // 187.7 kB brotli; the warning recurred across 1.3 lanes.
-  workers: { gzip: 230_000, brotli: 190_000 },
+  // 1.3.1's opening inspection shares the engine worker instead of a second
+  // worker bundle duplicating it: measured 136.8 kB gzip, 112.9 kB brotli.
+  // The budget is that closure plus about fifteen percent.
+  workers: { gzip: 157_000, brotli: 130_000 },
 };
 
 const GROUP_LABELS: Record<Group, string> = {

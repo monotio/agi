@@ -30,8 +30,8 @@ const { aiConfigured, aiSettingsUnavailable, openAiSettings } = useAiSettings();
 const {
   selectedTemplateId,
   adventureDraft,
-  adventureDrafts,
   onBootSelectedTemplate,
+  prepareTemplate,
   refreshLibrary,
   onBootSavedGame,
   libraryActionError,
@@ -146,22 +146,6 @@ function chooseAi(): void {
 watch(selectedTemplateId, (id) => {
   if (id) form.value?.select("ai");
 });
-// Keep the complete source in the existing per-adventure draft store.
-watch(
-  selectedTemplateId,
-  (id) => {
-    const draft = adventureDrafts.value[id];
-    if (!draft || !draft.frontmatter || id === "custom") return;
-    const original = BUILTIN_TEMPLATES.find((template) => template.id === id);
-    const body = original?.rawMarkdown.slice(draft.frontmatter.length).trimStart();
-    draft.brief =
-      original && draft.brief === body
-        ? original.rawMarkdown
-        : `${draft.frontmatter}\n${draft.brief}`;
-    draft.frontmatter = "";
-  },
-  { immediate: true },
-);
 const editingOutline = ref(false);
 watch(selectedTemplateId, () => {
   opening++;
@@ -170,6 +154,7 @@ watch(selectedTemplateId, () => {
 const outlineInput = useTemplateRef("outlineInput");
 const outlinePreview = useTemplateRef("outlinePreview");
 async function toggleOutline(): Promise<void> {
+  await prepareTemplate(selectedTemplateId.value);
   editingOutline.value = !editingOutline.value;
   await nextTick();
   if (editingOutline.value) outlineInput.value?.focus();
@@ -180,6 +165,8 @@ async function onAiCreated(title: string): Promise<void> {
   const intent = ++opening;
   loadFailure.value = undefined;
   try {
+    await prepareTemplate(selectedTemplateId.value);
+    if (intent !== opening) return;
     adventureDraft.value.title = title;
     if (intent !== opening) return;
     adventureDraft.value.brief = completeAdventureOutline(adventureDraft.value.brief, title).trim();

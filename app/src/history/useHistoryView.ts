@@ -21,19 +21,8 @@ import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
  * storage transaction.
  */
 import { reactive } from "vue";
-import {
-  clearStagedOriginal,
-  commitStagedOriginal,
-  loadGameHistory,
-  loadHistoryBookmarks,
-  loadRetainedBranches,
-  loadTapeOutline,
-  resolveStagedSwap,
-  saveHistoryBookmark,
-  stageRetainedOriginal,
-  startsFresh,
-  type HistoryBookmark,
-} from "./historyStorage.ts";
+import type { HistoryBookmark } from "../archive/historyArchive.ts";
+import { startsFresh } from "./historyStorageContract.ts";
 import type { BootedGame } from "../project/gameTypes.ts";
 import { resolveProgressTarget, resolveProgressLifetime } from "../project/progressBinding.ts";
 import type { ProgressTarget } from "../project/progressTarget.ts";
@@ -54,6 +43,11 @@ import {
   type TransportExtras,
   type TransportSource,
 } from "./useTransport.ts";
+
+/** Tape storage loads when a batch first needs its outline or a tape action runs. */
+function loadHistoryStorage() {
+  return import("./historyStorage.ts");
+}
 
 export interface HistoryViewMark {
   /** Index into the recording's segment list (or the live outline's). */
@@ -493,6 +487,7 @@ export function useHistoryView(deps: HistoryViewDeps) {
     const session = sessionSerial;
     const game = deps.getBootedGame();
     try {
+      const { loadTapeOutline } = await loadHistoryStorage();
       const meta = await loadTapeOutline(locator);
       if (
         meta === null ||
@@ -673,7 +668,9 @@ export function useHistoryView(deps: HistoryViewDeps) {
       const worker = deps.getWorker();
       const target = resolveProgressTarget(game);
       const lifetime = resolveProgressLifetime(game);
-      const loaded = target === null ? null : await loadGameHistory(target.locator);
+      const storage = target === null ? null : await loadHistoryStorage();
+      const loaded =
+        target === null || storage === null ? null : await storage.loadGameHistory(target.locator);
       if (mine !== openSerial || deps.getBootedGame() !== game) return;
       recording = loaded;
       tapeLocator = target?.locator ?? null;
@@ -682,10 +679,10 @@ export function useHistoryView(deps: HistoryViewDeps) {
       // asking; only an unprovable one stays pending, preserved and quiet.
       // The batch stream's newest segment is the worker's live tail, which
       // settles candidates the tape alone cannot judge.
-      if (target !== null) {
-        await resolveStagedSwap(target, recording, outline.at(-1)?.id ?? null, lifetime);
+      if (target !== null && storage !== null) {
+        await storage.resolveStagedSwap(target, recording, outline.at(-1)?.id ?? null, lifetime);
         await refreshMeta(target.locator);
-        const kept = await loadHistoryBookmarks(target.locator);
+        const kept = await storage.loadHistoryBookmarks(target.locator);
         // The open's results publish only while the session that asked
         // still owns the surface — a reset or a replacement meanwhile keeps
         // its own tape's state, and this read's results are dropped.
@@ -1055,6 +1052,8 @@ export function useHistoryView(deps: HistoryViewDeps) {
     const powerUp = deps.state.powerUp;
     powerUp.busy = true;
     try {
+      const storage = await loadHistoryStorage();
+      if (!stillOwned(owner)) return false;
       const v = view();
       // An unbound game owns no tape. From an open view the departing session
       // stages under the loaded recording's own address only — a live game
@@ -1110,7 +1109,7 @@ export function useHistoryView(deps: HistoryViewDeps) {
           }
         : null;
       try {
-        if (candidate) await stageRetainedOriginal(target, candidate, lifetime);
+        if (candidate) await storage.stageRetainedOriginal(target, candidate, lifetime);
       } catch (error) {
         session?.releaseAdoption();
         throw error;
@@ -1147,7 +1146,7 @@ export function useHistoryView(deps: HistoryViewDeps) {
       if (!reply.ok) {
         session?.releaseAdoption();
         try {
-          if (candidate) await clearStagedOriginal(target, candidate.id, lifetime);
+          if (candidate) await storage.clearStagedOriginal(target, candidate.id, lifetime);
         } catch {
           await refreshMeta(target.locator);
         }
@@ -1187,7 +1186,8 @@ export function useHistoryView(deps: HistoryViewDeps) {
         return true;
       }
       try {
-        if (candidate) await commitStagedOriginal(target, candidate.id, dropBranch, lifetime);
+        if (candidate)
+          await storage.commitStagedOriginal(target, candidate.id, dropBranch, lifetime);
       } catch (error) {
         if (stillOwned(owner)) {
           closeHistory();
@@ -1305,6 +1305,7 @@ export function useHistoryView(deps: HistoryViewDeps) {
     const powerUp = deps.state.powerUp;
     powerUp.busy = true;
     try {
+      const { loadRetainedBranches } = await loadHistoryStorage();
       const branches = await loadRetainedBranches(target.locator);
       if (!stillOwned(owner)) return;
       const branch = branches[branches.length - 1];
@@ -1450,6 +1451,7 @@ export function useHistoryView(deps: HistoryViewDeps) {
     bookmarks = [...bookmarks, bookmark];
     v.marks = buildMarks(recording!, bookmarks, startedOver);
     recordingAxis = [];
+    const { saveHistoryBookmark } = await loadHistoryStorage();
     await saveHistoryBookmark(target, bookmark, lifetime);
   }
 

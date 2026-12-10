@@ -274,9 +274,12 @@ export function useEngine(
   const observationListeners = new Set<(obs: ReplayObservation) => void>();
 
   const pendingLog: Parameters<ReturnType<typeof createAgentLogger>["logAgent"]>[] = [];
+  // Mirrored from agentLog.ts's retention bound while its serializer stays lazy.
+  const PENDING_LOG_MAX_ENTRIES = 500;
+  let pendingLogDropped = 0;
   const loggerLoader = createLazySingleton(async () => {
     const { createAgentLogger } = await import("../agent/agentLog.ts");
-    return createAgentLogger(state);
+    return createAgentLogger(state, { initialOmittedEntries: pendingLogDropped });
   });
   function drainPendingLog(instance: ReturnType<typeof createAgentLogger>): void {
     while (pendingLog.length > 0) {
@@ -288,6 +291,11 @@ export function useEngine(
       }
     }
   }
+  function prepareAgentLog(): Promise<void> {
+    return loggerLoader.load().then((instance) => {
+      drainPendingLog(instance);
+    });
+  }
   const logAgent: ReturnType<typeof createAgentLogger>["logAgent"] = (...entry) => {
     const loaded = loggerLoader.peek();
     if (loaded) {
@@ -295,10 +303,20 @@ export function useEngine(
       return loaded.logAgent(...entry);
     }
     pendingLog.push(entry);
-    void loggerLoader.load().then(drainPendingLog, () => {});
+    // The deferred queue keeps the logger's entry bound before it loads;
+    // print-only play cannot grow memory without bound while the panel stays closed.
+    if (pendingLog.length > PENDING_LOG_MAX_ENTRIES) {
+      pendingLog.shift();
+      pendingLogDropped++;
+    }
+    // Ordinary play prints engine text to the activity log, but nobody can
+    // read that debug surface until it opens. Keep those entries queued;
+    // agent traffic and the panel itself pull the serializer in.
+    if (entry[0] !== "log") void prepareAgentLog().catch(() => {});
   };
   function clearAgentLog(): void {
     pendingLog.length = 0;
+    pendingLogDropped = 0;
     loggerLoader.peek()?.clearAgentLog();
   }
   function releaseAgentAudioPreviews(): void {
@@ -449,7 +467,7 @@ export function useEngine(
   // Test/debug automation surface; dev and e2e only, never in production builds.
   if (import.meta.env?.DEV) {
     window.__AGI_REPLAY__ = replayDriver;
-    (window as unknown as { __AGI_STATE__: EngineState }).__AGI_STATE__ = state;
+    window.__AGI_STATE__ = state;
     window.__AGI_FRAME__ = link.getLatestFrame;
     (window as unknown as { __AGI_PROJECT__: unknown }).__AGI_PROJECT__ = {
       getSession: () => mountedProjectSession(sessionMode),
@@ -1351,8 +1369,7 @@ export function useEngine(
       if (!state.paused && !state.soundMuted) instance.unlockFromGesture();
     });
     audio.setPaused(state.paused);
-    if (import.meta.env?.DEV)
-      (window as unknown as { __AGI_AUDIO__: AgiAudio }).__AGI_AUDIO__ = audio;
+    if (import.meta.env?.DEV) window.__AGI_AUDIO__ = instance;
     return audio;
   });
   function loadAudio(): Promise<AgiAudio> {
@@ -1986,6 +2003,7 @@ export function useEngine(
     ejectGame: lifecycle.ejectGame,
     clearAgentLog,
     logAgent,
+    prepareAgentLog,
     releaseAgentAudioPreviews,
     pauseEngine,
     resumeEngine,

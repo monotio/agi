@@ -19,8 +19,8 @@ export interface GameInspection {
   rows: string[];
 }
 
-/** The preview worker's protocol — separate from the engine worker's. */
-export interface PreviewWorkerInbound {
+/** The opening inspection input — no authoring, persistence, audio or network capability. */
+export interface GameInspectionInput {
   files: Record<string, Uint8Array>;
   words: [string, number][];
   /** Effective room-memory contract; private project context stays in the host. */
@@ -28,12 +28,19 @@ export interface PreviewWorkerInbound {
   /** The library entry's override; the opening runs under it. */
   profile?: ProfileId | undefined;
 }
-export type PreviewWorkerOutbound = { result: GameInspection } | { error: string };
+
+/** The one-shot inspection command a dedicated engine worker answers. */
+export interface PreviewWorkerInbound extends GameInspectionInput {
+  type: "inspectGame";
+}
+export type PreviewWorkerOutbound =
+  | { type: "gameInspection"; result: GameInspection }
+  | { type: "gameInspectionError"; error: string };
 
 class PreviewInput extends Error {}
 
 /** A disposable interpreter, with no authoring, persistence, audio or network capabilities. */
-export async function inspectGame(game: PreviewWorkerInbound): Promise<GameInspection> {
+export async function inspectGame(game: GameInspectionInput): Promise<GameInspection> {
   const stop = (): never => {
     throw new PreviewInput();
   };

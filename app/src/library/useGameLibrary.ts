@@ -27,7 +27,12 @@ import { findInstalledFolder, gameStorageKey } from "../project/gameTypes.ts";
 import type { EngineApi } from "../engine/engineContext.ts";
 import type { AiSettingsApi } from "../settings/useAiSettings.ts";
 import type { ShellBridge } from "../shell/shellBridge.ts";
-import { BUILTIN_TEMPLATES, parseCustomTemplate, type GameTemplate } from "./gameTemplates.ts";
+import {
+  BUILTIN_TEMPLATES,
+  loadTemplateMarkdown,
+  parseCustomTemplate,
+  type GameTemplate,
+} from "./gameTemplates.ts";
 import {
   getCachedGameMeta,
   loadAuthoredGame,
@@ -198,23 +203,50 @@ export function createGameLibrary(
     Record<string, { title: string; brief: string; frontmatter: string }>
   >({
     ...Object.fromEntries(
-      BUILTIN_TEMPLATES.map((tmpl) => {
-        const frontmatter = tmpl.rawMarkdown.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/)?.[0] ?? "";
-        return [
-          tmpl.id,
-          {
-            title: tmpl.title,
-            brief: tmpl.rawMarkdown.slice(frontmatter.length).trimStart(),
-            frontmatter,
-          },
-        ];
-      }),
+      BUILTIN_TEMPLATES.map((tmpl) => [tmpl.id, { title: tmpl.title, brief: "", frontmatter: "" }]),
     ),
     custom: { title: "", brief: "", frontmatter: "---\nname: custom\n---\n" },
   });
   const adventureDraft = computed(
     () => adventureDrafts.value[selectedTemplateId.value] ?? adventureDrafts.value["custom"]!,
   );
+
+  /**
+   * A selected built-in becomes the complete editable source exactly once.
+   * Editing and submission await this load before mutating the draft, so a
+   * late chunk can never overwrite player text. A failed load stays
+   * unprepared and the next use retries it.
+   */
+  const preparedTemplates = new Set<string>();
+  const templatePreparations = new Map<string, Promise<void>>();
+  function prepareTemplate(id: string): Promise<void> {
+    if (!BUILTIN_TEMPLATES.some((template) => template.id === id)) return Promise.resolve();
+    if (preparedTemplates.has(id)) return Promise.resolve();
+    let preparation = templatePreparations.get(id);
+    if (!preparation) {
+      preparation = loadTemplateMarkdown(id).then((markdown) => {
+        const draft = adventureDrafts.value[id];
+        if (!draft) return;
+        draft.brief = markdown;
+        draft.frontmatter = "";
+        preparedTemplates.add(id);
+      });
+      templatePreparations.set(id, preparation);
+      void preparation.then(
+        () => templatePreparations.delete(id),
+        () => templatePreparations.delete(id),
+      );
+    }
+    return preparation;
+  }
+  watch(
+    selectedTemplateId,
+    (id) => {
+      if (id) void prepareTemplate(id).catch(() => {});
+    },
+    { immediate: true },
+  );
+
   const cachedMeta = ref<CachedGameMeta | null>(getCachedGameMeta(initialProjectId));
   const renaming = ref(false);
   const expandedProjectId = ref<string>();
@@ -808,7 +840,9 @@ export function createGameLibrary(
   }
 
   async function onBootSelectedTemplate(isCurrent?: () => boolean): Promise<boolean> {
-    if (!selectedTemplateId.value || !adventureDraft.value.brief.trim()) return false;
+    if (!selectedTemplateId.value) return false;
+    await prepareTemplate(selectedTemplateId.value);
+    if (!adventureDraft.value.brief.trim()) return false;
     if (!aiConfigured.value) {
       openAiSettings(null, "create");
       return false;
@@ -1893,6 +1927,7 @@ export function createGameLibrary(
     adventureDrafts,
     adventureDraft,
     activeTemplate,
+    prepareTemplate,
     exportBusy,
     exportRefusal,
     catalogHasProgress,

@@ -30,19 +30,24 @@ test("createAgentLogger bounds entries by maxEntries and updates omittedEntries 
     omittedEntries: 0,
     powerUp: { feedStart: 2, feedStartSeq: 3 },
   };
-  const logger = createAgentLogger(state, { maxEntries: 3, maxBytes: 1_000_000 });
+  const logger = createAgentLogger(state, {
+    maxEntries: 3,
+    maxBytes: 1_000_000,
+    initialOmittedEntries: 7,
+  });
+  assert.equal(state.omittedEntries, 7);
 
   logger.logAgent("log", "Msg 1");
   logger.logAgent("log", "Msg 2");
   logger.logAgent("log", "Msg 3");
   assert.equal(state.agentLog.length, 3);
-  assert.equal(state.omittedEntries, 0);
+  assert.equal(state.omittedEntries, 7);
   assert.equal(state.powerUp?.feedStart, 2);
 
   // Appending 4th entry causes eviction of the 1st entry
   logger.logAgent("log", "Msg 4");
   assert.equal(state.agentLog.length, 3);
-  assert.equal(state.omittedEntries, 1);
+  assert.equal(state.omittedEntries, 8);
   assert.equal(state.agentLog[0]?.detail, "Msg 2");
   assert.equal(state.agentLog[2]?.detail, "Msg 4");
   // feedStart adjusted from 2 down to 1
@@ -51,7 +56,7 @@ test("createAgentLogger bounds entries by maxEntries and updates omittedEntries 
   // Appending 5th entry causes eviction of 2nd entry
   logger.logAgent("log", "Msg 5");
   assert.equal(state.agentLog.length, 3);
-  assert.equal(state.omittedEntries, 2);
+  assert.equal(state.omittedEntries, 9);
   assert.equal(state.powerUp?.feedStart, 0);
 });
 

@@ -244,6 +244,10 @@ export function useWorkerLink(options: WorkerLinkOptions) {
     // type error here, so deleting one fails `npm run check` at compile time.
     const handlers: WorkerOutboundHandlers = {
       missedSentence: (msg) => deps.missedSentence?.(msg),
+      // Opening inspection is answered only on the dedicated short-lived
+      // worker gamePreview spawns; a game session never consumes one.
+      gameInspection: () => {},
+      gameInspectionError: () => {},
       // Query replies — each settles its pending promise with the payload the
       // request asked for (see WorkerQueryReplies / WorkerQueryPayload).
       engineState: (msg) => workerQueries.resolveQuery(msg.id, msg.state),

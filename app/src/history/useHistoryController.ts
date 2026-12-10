@@ -31,20 +31,17 @@
  * reports Saving…, then Saved once nothing is owed, or the plain reason.
  */
 import { PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
-import {
-  appendHistoryBatch,
-  moveHistoryRecord,
-  readOldTimeline,
-  renewHistoryWriter,
-  startNewTimeline as storeNewTimeline,
-  UnextendableHistoryError,
-  HISTORY_WRITER_RENEW_MS,
-} from "./historyStorage.ts";
+import { HISTORY_WRITER_RENEW_MS, UnextendableHistoryError } from "./historyStorageContract.ts";
 import type { BootedGame } from "../project/gameTypes.ts";
 import { resolveProgressTarget, resolveProgressLifetime } from "../project/progressBinding.ts";
 import type { ProgressTarget } from "../project/progressTarget.ts";
 import type { HistoryBatch } from "../../../src/agent/history.ts";
 import type { AgentLogEntry } from "../agent/agentLog.ts";
+
+/** The tape implementation loads with the first batch or explicit tape action. */
+function loadHistoryStorage() {
+  return import("./historyStorage.ts");
+}
 
 /** The permanent refusal's one sentence, naming which release wrote the stored tape. */
 function unextendableHistoryMessage(stored: "older" | "newer"): string {
@@ -159,7 +156,10 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
     )
       return Promise.resolve();
     const lease = `lease:${segment}`;
-    const run = renewHistoryWriter(target, segment, resolveProgressLifetime(game))
+    const run = loadHistoryStorage()
+      .then(({ renewHistoryWriter }) =>
+        renewHistoryWriter(target, segment, resolveProgressLifetime(game)),
+      )
       .then((renewed) => {
         if (activeTarget?.locator !== target.locator || writerSegment !== segment) return;
         if (renewed) unsaved.delete(lease);
@@ -262,6 +262,7 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
           // pending commits, ahead of this one's) rather than let the
           // continuing stream refuse against a record that never booted.
           const from = activeTarget;
+          const { moveHistoryRecord } = await loadHistoryStorage();
           const run = moveHistoryRecord(from, target, lifetime).finally(() => {
             if (relocating === run) relocating = null;
           });
@@ -309,6 +310,7 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
       if (msg.batch.end && writerSegment === msg.batch.segment) stopWriterRenewal();
       armRenewal();
       try {
+        const { appendHistoryBatch } = await loadHistoryStorage();
         const committed = await appendHistoryBatch(
           target,
           msg.batch,
@@ -396,6 +398,7 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
     const profile = knownProfile(ctx.getProfile());
     if (!game || target === null || blockedLocator !== target.locator || profile === undefined)
       return;
+    const { startNewTimeline: storeNewTimeline } = await loadHistoryStorage();
     await storeNewTimeline(target, profile, resolveProgressLifetime(game));
     // A game switch during the write owns its own banner: this call clears
     // the block only while the same incarnation still carries it.
@@ -410,7 +413,8 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
   function readOldGameTimeline(): Promise<string | null> {
     const game = ctx.getBootedGame();
     const target = game ? resolveProgressTarget(game) : null;
-    return target === null ? Promise.resolve(null) : readOldTimeline(target.locator);
+    if (target === null) return Promise.resolve(null);
+    return loadHistoryStorage().then(({ readOldTimeline }) => readOldTimeline(target.locator));
   }
 
   return {

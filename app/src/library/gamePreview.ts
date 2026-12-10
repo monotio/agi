@@ -27,7 +27,9 @@ export async function previewGame(
       profile ??= existing.library?.profile;
     }
   }
-  const worker = new Worker(new URL("./preview.worker.ts", import.meta.url), { type: "module" });
+  const worker = new Worker(new URL("../worker/engine.worker.ts", import.meta.url), {
+    type: "module",
+  });
   const result = await new Promise<GameInspection>((resolve, reject) => {
     const timeout = setTimeout(() => {
       worker.terminate();
@@ -58,6 +60,7 @@ export async function previewGame(
     // The worker inspects resources only; an imported project's transcript and
     // authoring state must not be cloned into it.
     worker.postMessage({
+      type: "inspectGame",
       files: game.files,
       words: game.words,
       legacyRoomMemory: compatibility.legacyRoomMemory,
