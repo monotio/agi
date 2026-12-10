@@ -501,6 +501,20 @@ const editorEpoch = ref(0);
 let session: ProjectSession | null = null;
 /** Notes render before the project opens; until then they have no stored text to edit. */
 const sessionOpen = ref(false);
+const madeRoomArt: Record<string, string> = {};
+const coordinatedChanges = new Map<string, readonly ProjectChange[]>();
+const pendingNative: Record<string, { content: ProjectContent; bytes: Uint8Array }> = {};
+const nativeCache = new Map<string, Uint8Array>();
+const derivedText = new Map<
+  string,
+  {
+    value: ProjectContent;
+    version: number;
+    wordsVersion: number;
+    words: string | undefined;
+    text: string;
+  }
+>();
 let unsubscribe: (() => void) | undefined;
 let retired = false;
 const writeConflict = ref(false);
@@ -553,34 +567,35 @@ function addImportedSound(bytes: Uint8Array, tempo: number): void {
 window.addEventListener("dragover", musicDrag, true);
 window.addEventListener("drop", dropMusic, true);
 function refresh(): void {
-  if (!session) return;
-  const capture = session.capture();
-  roomGeneration.value = session.allowMissingRooms;
-  snapshot.value = capture.snapshot;
   const ticket = ++imageRefresh;
-  if (session.workingSnapshot().keys.includes("images")) {
+  const owner = session;
+  if (!owner) return;
+  const capture = owner.capture();
+  roomGeneration.value = owner.allowMissingRooms;
+  snapshot.value = capture.snapshot;
+  if (owner.workingSnapshot().keys.includes("images")) {
     void import("../../../../src/creative/imageOperations.ts").then(({ imageTraceUnderlay }) => {
-      if (ticket !== imageRefresh || retired) return;
-      const documents = session!.workingSnapshot().documents();
+      if (ticket !== imageRefresh || retired || session !== owner) return;
+      const documents = owner.workingSnapshot().documents();
       void import("../creative/tracePresentation.ts").then(({ presentTrace }) => {
-        if (ticket !== imageRefresh || retired) return;
+        if (ticket !== imageRefresh || retired || session !== owner) return;
         traceUnderlays.value = Object.fromEntries(
           capture.snapshot.keys
             .filter((key) => key.startsWith("picture:"))
             .map((key) => [
               key,
-              presentTrace(session!, key, imageTraceUnderlay(documents, key, gamePalette.value)),
+              presentTrace(owner, key, imageTraceUnderlay(documents, key, gamePalette.value)),
             ]),
         );
       });
     });
   } else if (Object.keys(traceUnderlays.value).length) traceUnderlays.value = {};
-  const draftStatus = session.drafts().status();
+  const draftStatus = owner.drafts().status();
   writeConflict.value =
     capture.save.state === "conflict" || draftStatus.error.includes("another tab");
   editor.readOnly.value = editingPaused.value;
   editor.pendingChanges.value =
-    session.pendingChanges || editor.busy.value || draftStatus.pending || !!draftStatus.error;
+    owner.pendingChanges || editor.busy.value || draftStatus.pending || !!draftStatus.error;
   if (writeConflict.value) editor.error.value = "";
   historyState.value = capture.history;
   historySummary.update(capture.history);
@@ -601,13 +616,24 @@ function refresh(): void {
   editor.canUndo.value = navigation.canUndo;
   editor.canRedo.value = navigation.canRedo;
 }
+function clearSessionCaches(): void {
+  coordinatedChanges.clear();
+  nativeCache.clear();
+  derivedText.clear();
+  for (const key of Object.keys(pendingNative)) delete pendingNative[key];
+  for (const key of Object.keys(madeRoomArt)) delete madeRoomArt[key];
+  if (editor.openLaunchEditor.value === openLaunchEditor) editor.openLaunchEditor.value = undefined;
+}
 function attach(): void {
   const next = engine.getProjectSession();
   if (next !== session) {
     unsubscribe?.();
+    unsubscribe = undefined;
+    offDrafts?.();
+    offDrafts = undefined;
+    clearSessionCaches();
     session = next;
     sessionOpen.value = session !== null;
-    offDrafts?.();
     historySummary.update(undefined);
     optimistic.value = {};
     deletedParts.value = [];
@@ -615,14 +641,17 @@ function attach(): void {
     groupMetadata.value = { world: undefined, bindings: undefined };
     draftKeys = "";
     if (session) {
-      unsubscribe = session.subscribe(refresh);
-      const drafts = session.drafts();
-      offDrafts = session.subscribeDrafts(draftChanged);
+      const owner = session;
+      editor.openLaunchEditor.value = openLaunchEditor;
+      unsubscribe = owner.subscribe(refresh);
+      const drafts = owner.drafts();
+      offDrafts = owner.subscribeDrafts(draftChanged);
       void drafts.ready
         .then(() => {
-          draftChanged(true);
+          if (!retired && session === owner) draftChanged(true);
         })
         .catch((cause: unknown) => {
+          if (retired || session !== owner) return;
           editor.error.value = cause instanceof Error ? cause.message : String(cause);
           editor.readOnly.value = writeConflict.value = true;
         });
@@ -1131,7 +1160,6 @@ const contextRow = computed(() => {
     unusedArt.value
   );
 });
-const madeRoomArt: Record<string, string> = {};
 const returnRoom = ref<number>();
 const visitingRoom = ref<number>();
 const visitBusy = ref(false);
@@ -1216,7 +1244,6 @@ async function playHere(target: PlayHereTarget): Promise<void> {
 function stagedRequest(key: string) {
   return editor.studioRequests.value[key]?.staged;
 }
-const coordinatedChanges = new Map<string, readonly ProjectChange[]>();
 function editRoom(
   pictureKey: string,
   room: number,
@@ -1254,7 +1281,6 @@ function editView(key: string, bytes: Uint8Array): void {
       };
   }
 }
-const nativeCache = new Map<string, Uint8Array>();
 const viewThumbnails = computed(() =>
   Object.fromEntries(
     (snapshot.value?.keys ?? [])
@@ -1359,7 +1385,6 @@ function placeFigure(figure: RoomPlacement, x: number, y: number): void {
     editor.error.value = cause instanceof Error ? cause.message : String(cause);
   }
 }
-const pendingNative: Record<string, { content: ProjectContent; bytes: Uint8Array }> = {};
 function native(key: string): Uint8Array | undefined {
   const [kind, num] = key.split(":");
   if (kind !== "picture" && kind !== "view" && kind !== "sound") return undefined;
@@ -1885,7 +1910,7 @@ async function selectRoomLaunch(room: number, id: string): Promise<void> {
     /* Keep this session's selection, like its open tabs. */
   }
 }
-editor.openLaunchEditor.value = (mode: "new" | "edit", room: number) => {
+function openLaunchEditor(mode: "new" | "edit", room: number): void {
   const tabKey = `launches:${room}`;
   if (mode === "new") {
     const currentLaunches = roomLaunches(room);
@@ -1896,7 +1921,7 @@ editor.openLaunchEditor.value = (mode: "new" | "edit", room: number) => {
     edit("world", JSON.stringify(nextWorld, null, 2));
   }
   openPart(tabKey, room);
-};
+}
 function workingSnapshot(): ProjectSnapshot | undefined {
   if (session) return session.workingSnapshot();
   const base = snapshot.value;
@@ -1912,16 +1937,6 @@ function workingSnapshot(): ProjectSnapshot | undefined {
     documents: () => documents,
   };
 }
-const derivedText = new Map<
-  string,
-  {
-    value: ProjectContent;
-    version: number;
-    wordsVersion: number;
-    words: string | undefined;
-    text: string;
-  }
->();
 const diagnosticPolicy = computed<ProjectValidationPolicy>((previous) => {
   const room = editor.actionRoom.value;
   const id = editor.selectedLaunch.value;
@@ -2314,9 +2329,11 @@ async function deletePart(key: string, room?: number): Promise<void> {
     return;
   }
   const owner = session;
+  let changes: readonly ProjectChange[] | undefined;
+  actionBusy.value = true;
   try {
     await writes.flush();
-    if (session !== owner || editingPaused.value || actionBusy.value) {
+    if (session !== owner || editingPaused.value) {
       if (partRemovalReview.value === review) partRemovalReview.value = undefined;
       return;
     }
@@ -2335,10 +2352,19 @@ async function deletePart(key: string, room?: number): Promise<void> {
         ...(room === undefined ? {} : { room }),
         plan,
       };
-    } else applyPartRemoval(plan.changes);
+    } else changes = plan.changes;
   } catch (cause) {
     if (partRemovalReview.value === review) partRemovalReview.value = undefined;
     editor.error.value = cause instanceof Error ? cause.message : String(cause);
+  } finally {
+    actionBusy.value = false;
+  }
+  if (changes) {
+    try {
+      applyPartRemoval(changes);
+    } catch (cause) {
+      editor.error.value = cause instanceof Error ? cause.message : String(cause);
+    }
   }
 }
 function applyPartRemoval(changes: readonly ProjectChange[]): void {
@@ -2413,46 +2439,53 @@ async function add(group: string, option?: string): Promise<void> {
     return;
   }
   const kind = group === "PICTURES" ? "picture" : group === "VIEWS" ? "view" : "sound";
-  const view = kind === "view" ? await import("../../../../src/view/view.ts") : undefined;
-  const sound = kind === "sound" ? await import("../../../../src/sound/document.ts") : undefined;
-  const presets = kind === "sound" ? await import("../../../../src/sound/presets.ts") : undefined;
-  if (editingPaused.value) return;
-  // Allocate after the imports, so two quick Adds read the same working snapshot in turn.
-  const used = new Set(
-    Object.keys(workingSnapshot()?.documents() ?? {})
-      .filter((key) => key.startsWith(`${kind}:`))
-      .map((key) => Number(key.split(":")[1])),
-  );
-  let num = 1;
-  while (used.has(num) && num < 256) num++;
-  if (num > 255) {
-    editor.error.value = "This resource group is full. Edit an existing part.";
-    return;
+  const owner = session;
+  actionBusy.value = true;
+  try {
+    const view = kind === "view" ? await import("../../../../src/view/view.ts") : undefined;
+    const sound = kind === "sound" ? await import("../../../../src/sound/document.ts") : undefined;
+    const presets = kind === "sound" ? await import("../../../../src/sound/presets.ts") : undefined;
+    if (editingPaused.value || session !== owner) return;
+    // Allocate after the imports, inside the busy turn they belong to.
+    const used = occupiedProjectNumbers(workingSnapshot()?.documents() ?? {}, kind, profile.value);
+    let num = 1;
+    while (used.has(num) && num < 256) num++;
+    if (num > 255) {
+      editor.error.value = "This resource group is full. Edit an existing part.";
+      return;
+    }
+    // A new picture is blank and white: `end` alone compiles to one 0xff byte.
+    if (kind === "picture") edit(`picture:${num}`, "end\n");
+    else if (kind === "view") {
+      edit(
+        `view:${num}`,
+        view!.buildView({
+          loops: [
+            {
+              cels: [
+                { width: 8, height: 8, transparentColor: 15, pixels: new Uint8Array(64).fill(15) },
+              ],
+            },
+          ],
+        }),
+      );
+    } else {
+      edit(
+        `sound:${num}`,
+        presets!
+          .applySoundPreset(
+            sound!.createSoundDocument({ profileId: profile.value.id }),
+            "discovery",
+          )
+          .encode(),
+      );
+    }
+    openPart(`${kind}:${num}`);
+  } catch (cause) {
+    editor.error.value = cause instanceof Error ? cause.message : String(cause);
+  } finally {
+    actionBusy.value = false;
   }
-  // A new picture is blank and white: `end` alone compiles to one 0xff byte.
-  if (kind === "picture") edit(`picture:${num}`, "end\n");
-  else if (kind === "view") {
-    edit(
-      `view:${num}`,
-      view!.buildView({
-        loops: [
-          {
-            cels: [
-              { width: 8, height: 8, transparentColor: 15, pixels: new Uint8Array(64).fill(15) },
-            ],
-          },
-        ],
-      }),
-    );
-  } else {
-    edit(
-      `sound:${num}`,
-      presets!
-        .applySoundPreset(sound!.createSoundDocument({ profileId: profile.value.id }), "discovery")
-        .encode(),
-    );
-  }
-  openPart(`${kind}:${num}`);
 }
 let endResize: (() => void) | undefined;
 function resize(event: PointerEvent): void {
@@ -2562,6 +2595,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("focusin", trackGameFocus);
   document.removeEventListener("focusout", trackGameFocus);
   offDrafts?.();
+  clearSessionCaches();
   editor.update.value = undefined;
   editor.selectLaunch.value = undefined;
   editor.showRoom.value = undefined;
@@ -2580,8 +2614,6 @@ onBeforeUnmount(() => {
   editor.discard.value = undefined;
   editor.retry.value = undefined;
   unsubscribe?.();
-  document.removeEventListener("focusin", trackGameFocus);
-  document.removeEventListener("focusout", trackGameFocus);
   window.removeEventListener("keydown", escape, true);
   window.removeEventListener("dragover", musicDrag, true);
   window.removeEventListener("drop", dropMusic, true);

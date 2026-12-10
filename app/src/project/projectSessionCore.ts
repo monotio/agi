@@ -565,12 +565,14 @@ function createSession(
     };
     return capture.request;
   }
+  function cancelScheduledJournal(): void {
+    if (journalFrame === undefined) return;
+    if (typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(journalFrame);
+    else clearTimeout(journalFrame);
+    journalFrame = undefined;
+  }
   function persistPending(): JournalPersistResult {
-    if (journalFrame !== undefined) {
-      if (typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(journalFrame);
-      else clearTimeout(journalFrame);
-      journalFrame = undefined;
-    }
+    cancelScheduledJournal();
     if (input.write !== undefined) return { status: "skipped", reason: "custom-write" };
     if (disposed) return { status: "skipped", reason: "disposed" };
     if (writeBlock !== undefined) return { status: "skipped", reason: "blocked" };
@@ -782,11 +784,7 @@ function createSession(
             if (input.write === undefined && journalReady) persistPending();
             writeBlock = "yielded";
             disposePartDrafts();
-            if (journalFrame !== undefined) {
-              if (typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(journalFrame);
-              else clearTimeout(journalFrame);
-              journalFrame = undefined;
-            }
+            cancelScheduledJournal();
             autosave.stop();
             releaseJournal.release();
             releaseRetainedJournals();
@@ -1828,11 +1826,7 @@ function createSession(
       if (writeBlock === undefined && reason === "stale") persistPending();
       writeBlock = reason;
       disposePartDrafts();
-      if (journalFrame !== undefined) {
-        if (typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(journalFrame);
-        else clearTimeout(journalFrame);
-        journalFrame = undefined;
-      }
+      cancelScheduledJournal();
       autosave.stop();
       if (reason === "stale" && input.write === undefined && typeof localStorage !== "undefined") {
         const message = session.saveStatus().message;
@@ -1916,6 +1910,7 @@ function createSession(
       if (failure !== undefined) throw failure;
     },
     dispose() {
+      cancelScheduledJournal();
       persistPending();
       if (input.write === undefined && typeof removeEventListener !== "undefined") {
         removeEventListener("pagehide", pageHideJournal);

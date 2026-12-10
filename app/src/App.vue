@@ -398,17 +398,22 @@ async function onStartWalkthrough(targetGame: string): Promise<void> {
   await startWalkthrough(targetGame);
 }
 shellBridge.startWalkthrough = (target) => void onStartWalkthrough(target);
+let logicProjectGeneration = 0;
 async function openLogicProject(projectId: ProjectId): Promise<void> {
-  engine.setProjectMode("create");
+  const generation = ++logicProjectGeneration;
+  if (!(await engine.setProjectMode("create")) || generation !== logicProjectGeneration) return;
   if (engine.currentGame()?.projectId !== projectId) {
     const stored = lib.savedGames.value.find((game) => game.projectId === projectId);
     if (!stored) return;
     shell.expectCreate(projectId);
     await lib.onPlayLibraryGame(stored);
+    if (generation !== logicProjectGeneration) return;
     shell.expectCreate(projectId);
   } else shell.setMode("create");
   const data = await loadAuthoredGame(projectId);
+  if (generation !== logicProjectGeneration) return;
   const { inspectEditableProject } = await import("./project/projectWorkspaceSource.ts");
+  if (generation !== logicProjectGeneration) return;
   const keys = data
     ? Object.keys(inspectEditableProject(data).documents)
         .filter((key) => key.startsWith("logic:"))
@@ -596,6 +601,7 @@ if (import.meta.hot) {
 
 // Resolve a game link before Home starts previews of unrelated library cards.
 const initialRoutePending = ref(parseGameHash(location.hash) !== null);
+let appUnmounted = false;
 async function mountApplication(): Promise<void> {
   const initialHash = location.hash;
   // An unreadable game route can never resume: drop it before anything waits.
@@ -618,11 +624,14 @@ async function mountApplication(): Promise<void> {
     else lib.refreshLibraryIfChanged();
     await lib.refreshUnsupportedProjects();
   } catch (error) {
+    if (appUnmounted) return;
     lib.libraryActionError.value = `Your saved game library could not be refreshed: ${String(error).replace(/^Error: /, "")}`;
   }
+  if (appUnmounted) return;
   lib.mountCatalog();
   onMenuHashChange();
   await discoverGames();
+  if (appUnmounted) return;
   // Startup may finish after the player has opened a game from Home.
   if (state.phase !== "idle" || location.hash !== initialHash) return;
   // Nobody loses progress to a reload: while a game runs the URL names it
@@ -716,6 +725,7 @@ async function openRoutedGame(key: string): Promise<void> {
 }
 
 onUnmounted(() => {
+  appUnmounted = true;
   fullscreen.dispose();
   lib.unmountCatalog();
   cancelWatchHash();

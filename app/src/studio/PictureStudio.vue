@@ -572,7 +572,10 @@ const drag = useStudioDrag({
 watch(
   () => readOnly,
   (paused) => {
-    if (paused) drag.abort();
+    if (paused) {
+      drag.abort();
+      margin.abort();
+    }
   },
   { flush: "sync" },
 );
@@ -644,8 +647,15 @@ const margin = (() => {
       pointer = null;
       input.pointer.abort();
     },
+    abort(): void {
+      if (pointer === null) return;
+      if (stage.value?.hasPointerCapture(pointer)) stage.value.releasePointerCapture(pointer);
+      pointer = null;
+      input.pointer.abort();
+    },
   };
 })();
+onBeforeUnmount(margin.abort);
 /** Ego's size and rules as the live game holds them (the estimate's actor). */
 const ego = shallowRef<EgoShape>(DEFAULT_EGO);
 onMounted(async () => {
@@ -1087,6 +1097,7 @@ function pickMenu(id: string): void {
   else if (id === "combine") openCombine();
   else if (id === "ungroup") editing.ungroup();
   else if (id === "delete-point") removePoint();
+  else if (id === "delete") editing.remove();
   else if (id === "play") playHere(cell);
   else if (id === "walk-from") {
     pickTool("walk");
@@ -1213,8 +1224,8 @@ onBeforeUnmount(traceFrame.cancel);
 function moveTrace(event: PointerEvent) {
   if (traceDrag?.pointer === event.pointerId) traceFrame.schedule(() => applyTrace(event));
 }
-function applyTrace(event: PointerEvent) {
-  if (!traceDrag || traceDrag.pointer !== event.pointerId) return;
+function applyTrace(event: PointerEvent): TraceTransform | undefined {
+  if (!traceDrag || traceDrag.pointer !== event.pointerId) return undefined;
   const { x, y, width, height, from, kind } = traceDrag;
   const dx = (event.clientX - x) / width;
   const dy = (event.clientY - y) / height;
@@ -1227,14 +1238,15 @@ function applyTrace(event: PointerEvent) {
         }
       : { ...from, scale: Math.max(0.25, Math.min(4, from.scale + (dx + dy) * 2)) };
   underlay?.adjust?.(next, false);
+  return next;
 }
 function releaseTrace(event: PointerEvent, cancel = false) {
   if (!traceDrag || traceDrag.pointer !== event.pointerId) return;
   traceFrame.cancel();
   if (cancel) underlay?.adjust?.(traceDrag.from, false);
   else {
-    applyTrace(event);
-    underlay?.adjust?.(underlay.transform ?? traceDrag.from, true);
+    const next = applyTrace(event);
+    underlay?.adjust?.(next ?? underlay.transform ?? traceDrag.from, true);
   }
   traceDrag = null;
 }

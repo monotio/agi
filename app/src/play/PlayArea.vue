@@ -183,6 +183,11 @@ function releaseGamepad(): void {
   gamepadSent = "null";
   sendJoystick(null);
 }
+function releaseWindowInput(): void {
+  releaseGamepad();
+  resetScreenPointer();
+  releaseTouchMovement();
+}
 /**
  * The pad follows the keyboard's owner (useGameKeys): while a page control,
  * sheet or dialog holds the keyboard the game's held input releases, and it
@@ -205,6 +210,19 @@ const pollGamepad = createGamepadPoll({
   promptKey: onVirtualKey,
   presentation: () => screenPresentation.value,
 });
+function startGamepadPolling(): void {
+  if (gamepadTimer === null) gamepadTimer = setInterval(pollGamepad, 1000 / 60);
+}
+function stopGamepadPolling(): void {
+  if (gamepadTimer === null) return;
+  clearInterval(gamepadTimer);
+  gamepadTimer = null;
+  if (gamepadSent !== "null") releaseGamepad();
+}
+function updateGamepadPolling(): void {
+  if (connectedGamepad()) startGamepadPolling();
+  else stopGamepadPolling();
+}
 watch(
   () =>
     state.paused ||
@@ -224,34 +242,32 @@ onMounted(() => {
   document.addEventListener("focusout", onFocusMove);
   window.addEventListener("focus", onFocusMove);
   window.addEventListener("blur", onFocusMove);
-  window.addEventListener("blur", releaseGamepad);
-  document.addEventListener("visibilitychange", releaseGamepad);
-  window.addEventListener("blur", resetScreenPointer);
-  document.addEventListener("visibilitychange", resetScreenPointer);
+  window.addEventListener("blur", releaseWindowInput);
+  document.addEventListener("visibilitychange", releaseWindowInput);
   window.addEventListener("pointerup", onWindowPointerEnd);
   window.addEventListener("pointercancel", onWindowPointerEnd);
-  gamepadTimer = setInterval(pollGamepad, 1000 / 60);
+  window.addEventListener("gamepadconnected", updateGamepadPolling);
+  window.addEventListener("gamepaddisconnected", updateGamepadPolling);
+  updateGamepadPolling();
   readKeyboard();
 });
 onBeforeUnmount(() => {
   clearFocusMoveTimer();
   movementDriver.dispose();
-  resetScreenPointer();
+  releaseWindowInput();
   clearLongPressTimer();
   screenMoveTask.cancel();
   // The next game screen mounts its own canvas and stage.
   presentation.closeScreen();
-  releaseGamepad();
-  window.removeEventListener("blur", releaseGamepad);
-  document.removeEventListener("visibilitychange", releaseGamepad);
-  window.removeEventListener("blur", resetScreenPointer);
-  document.removeEventListener("visibilitychange", resetScreenPointer);
+  window.removeEventListener("blur", releaseWindowInput);
+  document.removeEventListener("visibilitychange", releaseWindowInput);
   window.removeEventListener("pointerup", onWindowPointerEnd);
   window.removeEventListener("pointercancel", onWindowPointerEnd);
-  if (gamepadTimer !== null) {
-    clearInterval(gamepadTimer);
-    gamepadTimer = null;
-  }
+  window.removeEventListener("gamepadconnected", updateGamepadPolling);
+  window.removeEventListener("gamepaddisconnected", updateGamepadPolling);
+  stopGamepadPolling();
+  if (bridge.focusGameInput === focusGameInputBridge) bridge.focusGameInput = () => {};
+  if (bridge.fillGameInput === fillGameInputBridge) bridge.fillGameInput = () => {};
   document.removeEventListener("keydown", onHelpEscape, true);
   document.removeEventListener("pointerdown", onHelpOutside);
   document.removeEventListener("focusin", onFocusMove);
@@ -259,7 +275,13 @@ onBeforeUnmount(() => {
   window.removeEventListener("focus", onFocusMove);
   window.removeEventListener("blur", onFocusMove);
 });
-watch(() => props.inspectorDocked, readKeyboard);
+watch(
+  () => props.inspectorDocked,
+  () => {
+    releaseTouchMovement();
+    readKeyboard();
+  },
+);
 watch(
   [gameFocused, () => props.inspectorDocked, () => props.touchControls, () => state.phase],
   ([focused, creating, touch, phase]) =>
@@ -872,6 +894,14 @@ watch(
 function claimGameFocus(): void {
   if (document.activeElement === document.body) focusInput();
 }
+function focusGameInputBridge(): void {
+  void nextTick(focusInput);
+}
+function fillGameInputBridge(command: string): void {
+  inputLine.value = command;
+  sendEdit(command);
+  void nextTick(focusInput);
+}
 
 function triggerKey(code: number): void {
   resumeAudio();
@@ -1012,14 +1042,18 @@ function onCompositionEnd(event: CompositionEvent): void {
 
 let touchMovementActive = false;
 
+function releaseTouchMovement(): void {
+  // Match the release to its press: walking may have opened a dialog, and
+  // a navigation gesture may end after that dialog has already closed.
+  const wasWalking = touchMovementActive;
+  touchMovementActive = false;
+  if (wasWalking && state.phase === "running") sendDirection(0);
+}
+
 function onTouchDirection(dir: number): void {
   resumeAudio();
   if (dir === 0) {
-    // Match the release to its press: walking may have opened a dialog, and
-    // a navigation gesture may end after that dialog has already closed.
-    const wasWalking = touchMovementActive;
-    touchMovementActive = false;
-    if (wasWalking && state.phase === "running") sendDirection(0);
+    releaseTouchMovement();
     return;
   }
   if (state.phase !== "running" || agentBlocksGame.value || state.prompt) return;
@@ -1233,12 +1267,8 @@ onMounted(() => {
   if (!props.touchControls) nextTick(claimGameFocus);
   // Callers close whatever held the keyboard first (the agent, a sheet);
   // the input re-enables on the next render, so focus lands after it.
-  bridge.focusGameInput = () => void nextTick(focusInput);
-  bridge.fillGameInput = (command) => {
-    inputLine.value = command;
-    sendEdit(command);
-    void nextTick(focusInput);
-  };
+  bridge.focusGameInput = focusGameInputBridge;
+  bridge.fillGameInput = fillGameInputBridge;
 });
 
 /** Scroll the game screen to the top of the visible viewport (keyboard up). */
