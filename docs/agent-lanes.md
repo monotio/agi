@@ -75,11 +75,12 @@ npm run lane:new -- editor-fix <base-ref>
 
 `lane:new` runs `scripts/agent-lanes/new-lane.sh <name> [base]`. It creates branch
 `lane/<name>`, links your local game fixtures (the entries git ignores in `games/`)
-into the lane, and installs the root package and app workspace with one `npm ci`.
-It prints the absolute worktree path after the installs succeed. The default base
-is the current branch; with a detached HEAD, supply a base explicitly. If
-installation fails, the worktree and branch remain available for inspection and
-completing the installs. Existing branches and directories produce an error.
+into the lane, then copies a validated matching primary `node_modules` (copy-on-write
+where supported) or runs one `npm ci --prefer-offline`. It prints the absolute
+worktree path after the dependencies are ready. The default base is the current
+branch; with a detached HEAD, supply a base explicitly. If installation fails, the
+worktree and branch remain available for inspection and completing the installs.
+Existing branches and directories produce an error.
 
 Worktrees live under `${AGI_LANES_DIR:-$HOME/repos/agi-wt}`. Relative lane
 directories are resolved from the repository root where the script is invoked.

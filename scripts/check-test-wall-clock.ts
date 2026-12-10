@@ -7,20 +7,20 @@ import ts from "typescript";
 export function unmarkedTestWaits(source: string): number[] {
   const file = ts.createSourceFile("test.ts", source, ts.ScriptTarget.Latest, true);
   const markedLines = new Set<number>();
-  const scanner = ts.createScanner(
-    ts.ScriptTarget.Latest,
-    false,
-    ts.LanguageVariant.Standard,
-    source,
-  );
-  for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
-    if (
-      token === ts.SyntaxKind.SingleLineCommentTrivia &&
-      /^\/\/ wall-clock: \S/.test(scanner.getTokenText())
-    ) {
-      markedLines.add(file.getLineAndCharacterOfPosition(scanner.getTokenPos()).line);
+  const markComments = (node: ts.Node): void => {
+    for (const range of ts.getLeadingCommentRanges(source, node.getFullStart()) ?? []) {
+      const text = source.slice(range.pos, range.end);
+      if (/^\/\/ wall-clock: \S/.test(text))
+        markedLines.add(file.getLineAndCharacterOfPosition(range.pos).line);
     }
-  }
+    for (const range of ts.getTrailingCommentRanges(source, node.getEnd()) ?? []) {
+      const text = source.slice(range.pos, range.end);
+      if (/^\/\/ wall-clock: \S/.test(text))
+        markedLines.add(file.getLineAndCharacterOfPosition(range.pos).line);
+    }
+    ts.forEachChild(node, markComments);
+  };
+  markComments(file);
   const timerAliases = new Set<string>();
   const promiseNamespaces = new Set<string>();
   const timerNamespaces = new Set<string>();
@@ -69,7 +69,18 @@ export function unmarkedTestWaits(source: string): number[] {
       }
       if (name === "sleep" || name === "waitForTimeout" || timerAliases.has(name) || promiseTimer) {
         const line = file.getLineAndCharacterOfPosition(node.getStart(file)).line;
-        const marked = markedLines.has(line) || markedLines.has(line - 1);
+        let marked = markedLines.has(line) || markedLines.has(line - 1);
+        for (let parent = node.parent; parent && !marked; parent = parent.parent) {
+          if (
+            !ts.isExpressionStatement(parent) &&
+            !ts.isVariableStatement(parent) &&
+            !ts.isReturnStatement(parent)
+          )
+            continue;
+          const start = file.getLineAndCharacterOfPosition(parent.getStart(file)).line;
+          const end = file.getLineAndCharacterOfPosition(parent.getEnd()).line;
+          marked = markedLines.has(start - 1) || markedLines.has(end);
+        }
         if (!marked) waits.push(line + 1);
       }
     }
@@ -83,8 +94,9 @@ function scan(directory: string): string[] {
   const findings: string[] = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const file = join(directory, entry.name);
-    if (entry.isDirectory()) findings.push(...scan(file));
-    else if (entry.name.endsWith(".ts")) {
+    if (entry.isDirectory()) {
+      if (!(directory === "app/e2e" && entry.name === "media")) findings.push(...scan(file));
+    } else if (entry.name.endsWith(".ts")) {
       for (const line of unmarkedTestWaits(readFileSync(file, "utf8")))
         findings.push(`${file}:${line}`);
     }
@@ -93,7 +105,7 @@ function scan(directory: string): string[] {
 }
 
 export function checkTestWallClock(): void {
-  const findings = ["test", "app/test", "evals/tests"].flatMap(scan);
+  const findings = ["test", "app/test", "app/e2e", "evals/tests"].flatMap(scan);
   if (findings.length) {
     console.error(
       "Test waits need an observable condition, controlled clock, or // wall-clock: reason:\n" +

@@ -1,23 +1,26 @@
 #!/usr/bin/env node
-// Design-token ratchet: app chrome takes colours, font sizes and radii from
+// Design-token enforcement: app chrome takes colours, font sizes and radii from
 // app/src/styles/tokens.css. This counts raw values in every file that can
 // style the page: stylesheets, whole Vue components (their styles, inline
 // `style` attributes and the colours their scripts hand a canvas), the app's
 // TypeScript (inline style strings, canvas `fillStyle`/`strokeStyle`) and its
-// HTML entry pages. It fails when a file gains any beyond its recorded
-// baseline. Migrations lower the baseline with `--update`; it can never go up
-// through this script. Canvas code reads tokens from the computed style, or
-// the AGI palette (app/src/render/palette.ts) when the colour is a game colour.
+// HTML entry pages, and fails on any raw value. Canvas code reads tokens from
+// the computed style, or the AGI palette (app/src/render/palette.ts) when the
+// colour is a game colour.
 // An HTML page paints before tokens.css loads, so it may give a token a
 // fallback, `var(--surface-0, #070b0d)`, only with the token's own value.
 // It also refuses a scoped `:global(.a) .b`: Vue compiles that selector to the
 // bare `.a`, so the rule styles the ancestor instead of `.b`.
-import { readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
-const baselinePath = join(root, "scripts/design-token-baseline.json");
 const TOKENS_FILE = "app/src/styles/tokens.css";
+
+if (process.argv.includes("--update")) {
+  console.error("The design-token baseline is retired; replace raw values with tokens.");
+  process.exit(1);
+}
 
 const RULES = [
   ["raw colour", /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(\s*\d/g],
@@ -105,20 +108,6 @@ for (const path of [...walk(join(root, "app/src")), ...htmlPages()]) {
   if (total) counts[rel] = total;
 }
 
-const sorted = (object) =>
-  Object.fromEntries(Object.entries(object).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-const baseline = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, "utf8")) : {};
-
-if (process.argv.includes("--update")) {
-  const next = {};
-  for (const [file, count] of Object.entries(counts))
-    next[file] = Math.min(count, baseline[file] ?? count);
-  writeFileSync(baselinePath, `${JSON.stringify(sorted(next), null, 2)}\n`);
-  const total = Object.values(next).reduce((sum, n) => sum + n, 0);
-  console.log(`design-token baseline: ${total} raw values in ${Object.keys(next).length} files`);
-  process.exit(0);
-}
-
 if (globalPrefixes.length) {
   console.error(
     "Scoped `:global(.a) .b` compiles to the bare `.a`; write `.a .b` (scoped) or `:global(.a .b)`:",
@@ -128,26 +117,11 @@ if (globalPrefixes.length) {
 }
 
 const failures = [];
-const improved = [];
-for (const [file, count] of Object.entries(counts)) {
-  const allowed = baseline[file] ?? 0;
-  if (count > allowed)
-    failures.push(
-      `${file}: ${count} raw values (baseline ${allowed}): ${details[file].join(", ")}`,
-    );
-  else if (count < allowed) improved.push(`${file}: ${allowed} → ${count}`);
-}
-for (const file of Object.keys(baseline))
-  if (!(file in counts)) improved.push(`${file}: ${baseline[file]} → 0`);
+for (const [file, count] of Object.entries(counts))
+  failures.push(`${file}: ${count} raw values: ${details[file].join(", ")}`);
 
 if (failures.length) {
   console.error("Raw style values outside app/src/styles/tokens.css; use a token:");
   for (const line of failures) console.error(`  ${line}`);
   process.exit(1);
-}
-if (improved.length) {
-  console.log(
-    "Fewer raw style values; lock it in with `node scripts/check-design-tokens.mjs --update`:",
-  );
-  for (const line of improved) console.log(`  ${line}`);
 }

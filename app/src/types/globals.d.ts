@@ -9,6 +9,8 @@ import type { AgentLogEntry, EngineState, TextHook } from "../engine/useEngine.t
 import type { ReplayDriver } from "../walkthrough/replay.ts";
 import type { AgiAudio } from "../audio/AgiAudio.ts";
 import type { Frame } from "../project/gameTypes.ts";
+import type { ProjectSession } from "../project/projectSession.ts";
+import type { WorkerQueryFn } from "../worker/workerProtocol.ts";
 
 declare global {
   interface Window {
@@ -24,6 +26,11 @@ declare global {
     __AGI_AUDIO__?: AgiAudio;
     /** The latest presented frame (both screen planes), for sampling in tests. */
     __AGI_FRAME__?: () => Frame | null;
+    __AGI_PROJECT__?: {
+      getSession(): ProjectSession | null;
+      getWorker(): Worker | null;
+      query: WorkerQueryFn;
+    };
     /**
      * The open PICTURE editor draft: its compiled PIC bytes and annotated source,
      * and the room's logic draft (annotated source) when the Walk view edits it.

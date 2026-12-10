@@ -31,7 +31,12 @@ async function cell(page: Page, x: number, y: number) {
   // growing): a box measured mid-transition gives stale click points.
   await expect(async () => {
     const before = (await pane.boundingBox())!;
-    await page.waitForTimeout(80);
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
     expect(await pane.boundingBox()).toEqual(before);
   }).toPass();
   const box = (await pane.boundingBox())!;

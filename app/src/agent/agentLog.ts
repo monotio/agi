@@ -165,7 +165,7 @@ export function createAgentLogger(
         enumerable: true,
       });
     } catch {
-      (window as unknown as { __AGI_TRACE__?: AgentLogEntry[] }).__AGI_TRACE__ = traceAgentLog();
+      window.__AGI_TRACE__ = traceAgentLog();
     }
   }
 

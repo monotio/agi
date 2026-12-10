@@ -31,6 +31,5 @@ Run TypeScript scripts with Node.js 22.22 or newer and
 checks Home's static import closure during `npm run check`, sharing source
 boundaries with `check-bundle-budget.ts` through `deferred-modules.mjs`.
 `check-bundle-budget.ts` verifies emitted chunks after `npm run build`.
-Use `npm run lint:tokens -- --update`
-to record a reviewed token cleanup. Mutation testing uses `mutation:test` as its
-test command and writes its report under `reports/mutation/`.
+Mutation testing uses `mutation:test` as its test command and writes its report
+under `reports/mutation/`.
