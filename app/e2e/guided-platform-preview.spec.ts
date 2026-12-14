@@ -126,7 +126,7 @@ test("Amiga placement preview and message preview use the game's own look @webki
   await clickContextAction(page, "room-action-place-ego");
   const form = page.getByTestId("workspace-guided-form");
   await expect(form).toBeVisible();
-  await form.getByRole("button", { name: "Drag to place", exact: true }).click();
+  await form.getByRole("button", { name: "Pick spot in game", exact: true }).click();
   const overlay = page.getByTestId("guided-placement");
   await expect(overlay).toBeVisible();
   const placement = overlay.locator("canvas.placement-preview");

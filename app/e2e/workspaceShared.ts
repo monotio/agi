@@ -320,7 +320,12 @@ export async function addWorkspaceAction(
     await form.getByText("Exact numbers", { exact: true }).click();
   for (const [name, value] of Object.entries(fields))
     await form.getByLabel(name, { exact: true }).fill(value);
-  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await form
+    .getByRole("button", {
+      name: label === "Place hero" ? /^(Place hero|Update hero)$/ : "Add",
+      exact: label !== "Place hero",
+    })
+    .click();
   await expect.poll(() => workspaceDocument(page, changedKey)).not.toBe(before);
   await workspaceUpdated(page);
 }

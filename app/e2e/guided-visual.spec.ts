@@ -109,7 +109,7 @@ for (const [width, height] of [
     const before = await workspaceDocument(page, "logic:1");
     let form = await open(page, "Place hero");
     await shot(page, `${width}-Place-hero`);
-    await form.getByRole("button", { name: "Drag to place", exact: true }).click();
+    await form.getByRole("button", { name: "Pick spot in game", exact: true }).click();
     const overlay = page.getByTestId("guided-placement");
     await expect(overlay).toBeVisible();
     await overlay.hover({ position: { x: 4, y: 4 } });
@@ -127,7 +127,7 @@ for (const [width, height] of [
     const code = form.getByTestId("guided-code-preview");
     await expect(code).toBeVisible();
     await expect(code).toContainText("position(o0, 90, 140)");
-    await form.getByRole("button", { name: "Add", exact: true }).click();
+    await form.getByRole("button", { name: "Update hero", exact: true }).click();
     await expect(form).toBeHidden();
     await workspaceUpdated(page);
     expect(await workspaceDocument(page, "logic:1")).toContain("position(o0, 90, 140)");
@@ -438,7 +438,7 @@ test.describe(() => {
       await page.getByTestId("part-room:1:logic").click();
       let form = await open(page, "Place hero");
       await expect.poll(amount).toBe(0);
-      await form.getByRole("button", { name: "Drag to place", exact: true }).click();
+      await form.getByRole("button", { name: "Pick spot in game", exact: true }).click();
       const overlay = page.getByTestId("guided-placement");
       await expect(overlay).toBeVisible();
       await expect.poll(amount).toBe(0);

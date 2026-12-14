@@ -581,6 +581,7 @@ function dismissPopovers(event: KeyboardEvent): void {
                 :disabled="readOnly"
                 :title="readOnly ? 'Editing is paused in this tab' : undefined"
                 >{{ copy.teach.replace("{word}", entry.unknown) }}</UiButton><UiButton
+                v-else
                 size="sm"
                 @click="!readOnly && emit('response', entry.room, entry.text)"
                 :disabled="readOnly"

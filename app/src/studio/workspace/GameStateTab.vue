@@ -1,13 +1,19 @@
 <script setup lang="ts">
-import { computed, nextTick, onWatcherCleanup, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onWatcherCleanup, ref, shallowRef, useTemplateRef, watch } from "vue";
 import ActionMenu from "../../ui/ActionMenu.vue";
+import UiButton from "../../ui/UiButton.vue";
 import BindingDetails from "../../shell/BindingDetails.vue";
 import type { BindingInfo } from "../../../../src/logic/projectNames.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
 import { numberedLabel, numberedSlot } from "../../../../src/logic/numberedLabels.ts";
 import { useEngineApi } from "../../engine/engineContext.ts";
 import { useWorkspaceEditor } from "../../shell/workspaceEditor.ts";
-import { workspaceReferenceInfo, workspaceGameStateInfos } from "../../shell/workspaceNames.ts";
+import {
+  renameBindingInWorkspace,
+  workspaceReferenceInfo,
+  workspaceGameStateInfos,
+} from "../../shell/workspaceNames.ts";
+import { readBindingsDocument } from "../../../../src/authoring/projectDocuments.ts";
 import type { AgiProfile } from "../../../../src/runtime/profile.ts";
 import type { EngineStateReport } from "../../../../src/runtime/engine.ts";
 
@@ -17,9 +23,14 @@ const props = defineProps<{
   snapshot: ProjectSnapshot | undefined;
   state: EngineStateReport | null;
   profile: AgiProfile;
+  readOnly?: boolean;
+}>();
+const emit = defineEmits<{
+  nameState: [kind: "flag" | "variable", num: number, name: string];
 }>();
 const workspace = useWorkspaceEditor();
 const engine = useEngineApi();
+const readOnlyReason = "Editing is paused or another action is running.";
 const liveState = shallowRef(props.state);
 watch(
   () => props.state,
@@ -114,6 +125,125 @@ function value(row: { kind: string; num: number }): string {
   if (!state) return "—";
   return String(row.kind === "flag" ? (state.flags[row.num] ? 1 : 0) : (state.vars[row.num] ?? 0));
 }
+const addingKind = shallowRef<"flag" | "variable">();
+const addNum = ref(0);
+const addName = ref("");
+const addError = ref("");
+const addNameInput = useTemplateRef("addNameInput");
+function nextFree(kind: "flag" | "variable"): number {
+  const used = new Set(
+    [...groups.value.game, ...groups.value.builtin]
+      .filter((row) => row.kind === kind)
+      .map((row) => row.num),
+  );
+  let num = kind === "flag" ? 16 : 27;
+  while (used.has(num) && num < 255) num++;
+  return num;
+}
+async function openAdd(kind: "flag" | "variable"): Promise<void> {
+  addingKind.value = kind;
+  addNum.value = nextFree(kind);
+  addName.value = "";
+  addError.value = "";
+  await nextTick();
+  addNameInput.value?.focus();
+}
+function submitAdd(): void {
+  const kind = addingKind.value;
+  if (!kind) return;
+  const name = addName.value.trim();
+  if (!name) {
+    addError.value = "Give it a name first.";
+    return;
+  }
+  const firstOpen = kind === "flag" ? 16 : 27;
+  if (!Number.isInteger(addNum.value) || addNum.value < firstOpen || addNum.value > 255) {
+    addError.value = `Choose a ${kind} number from ${firstOpen} to 255.`;
+    return;
+  }
+  const rows = [...groups.value.game, ...groups.value.builtin];
+  if (bindingNames.value.has(name) || rows.some((row) => row.name === name)) {
+    addError.value = "That name is taken.";
+    return;
+  }
+  if (rows.some((row) => row.kind === kind && row.num === addNum.value)) {
+    addError.value = `That ${kind} number already has a name.`;
+    return;
+  }
+  emit("nameState", kind, addNum.value, name);
+  addingKind.value = undefined;
+}
+const renaming = ref<{
+  kind: "flag" | "variable";
+  num: number;
+  name: string;
+  value: string;
+  error: string;
+  busy: boolean;
+}>();
+const renameInput = useTemplateRef("renameInput");
+const bindingNames = computed(() => {
+  const content = props.snapshot?.read("bindings")?.content;
+  if (typeof content !== "string") return new Set<string>();
+  try {
+    return new Set(Object.keys(readBindingsDocument(content)));
+  } catch {
+    return new Set<string>();
+  }
+});
+function renamingRow(row: BindingInfo): boolean {
+  return (
+    renaming.value?.kind === row.kind &&
+    renaming.value.num === row.num &&
+    renaming.value.name === row.name
+  );
+}
+async function startRename(row: BindingInfo): Promise<void> {
+  if (props.readOnly) return;
+  renaming.value = {
+    kind: row.kind as "flag" | "variable",
+    num: row.num,
+    name: row.name,
+    value: row.name,
+    error: "",
+    busy: false,
+  };
+  await nextTick();
+  const input = Array.isArray(renameInput.value) ? renameInput.value[0] : renameInput.value;
+  input?.focus();
+  input?.select();
+}
+function cancelRename(): void {
+  renaming.value = undefined;
+}
+async function commitRename(): Promise<void> {
+  const current = renaming.value;
+  if (!current || current.busy) return;
+  const next = current.value.trim();
+  if (!next || next === current.name) {
+    cancelRename();
+    return;
+  }
+  if (bindingNames.value.has(next)) {
+    current.error = "That name is taken. Choose another.";
+    return;
+  }
+  current.busy = true;
+  current.error = "";
+  try {
+    await renameBindingInWorkspace(engine, workspace.flush.value, current.name, next);
+    if (renaming.value === current) renaming.value = undefined;
+  } catch (cause) {
+    current.error = cause instanceof Error ? cause.message : String(cause);
+  } finally {
+    current.busy = false;
+  }
+}
+function blurRename(): void {
+  if (!renaming.value || renaming.value.busy) return;
+  if (renaming.value.value.trim() === renaming.value.name) cancelRename();
+  else void commitRename();
+}
 </script>
 
 <template>
@@ -125,6 +255,63 @@ function value(row: { kind: string; num: number }): string {
           : ""
       }}
     </p>
+    <div class="workspace-state__actions">
+      <template v-if="addingKind === undefined">
+        <UiButton
+          size="sm"
+          data-testid="state-add-flag"
+          :disabled="readOnly"
+          :title="readOnly ? readOnlyReason : undefined"
+          @click="openAdd('flag')"
+          >Add flag</UiButton
+        >
+        <UiButton
+          size="sm"
+          variant="ghost"
+          data-testid="state-add-variable"
+          :disabled="readOnly"
+          :title="readOnly ? readOnlyReason : undefined"
+          @click="openAdd('variable')"
+          >Add variable</UiButton
+        >
+      </template>
+      <form
+        v-else
+        class="workspace-state__add"
+        data-testid="state-add-form"
+        @submit.prevent="submitAdd"
+      >
+        <strong>Add {{ addingKind }}</strong>
+        <label
+          >Number<input
+            v-model.number="addNum"
+            type="number"
+            min="0"
+            max="255"
+            data-testid="state-add-num"
+            :disabled="readOnly"
+        /></label>
+        <label
+          >Name<input
+            ref="addNameInput"
+            v-model="addName"
+            data-testid="state-add-name"
+            placeholder="name_it_like_this"
+            :disabled="readOnly"
+        /></label>
+        <p v-if="addError" role="alert">{{ addError }}</p>
+        <div>
+          <UiButton
+            size="sm"
+            type="submit"
+            :disabled="readOnly"
+            :title="readOnly ? readOnlyReason : undefined"
+            >Add {{ addingKind }}</UiButton
+          >
+          <UiButton size="sm" variant="ghost" @click="addingKind = undefined">Cancel</UiButton>
+        </div>
+      </form>
+    </div>
     <table v-if="creatorRows.length">
       <thead>
         <tr>
@@ -144,13 +331,29 @@ function value(row: { kind: string; num: number }): string {
             :class="{ 'workspace-state__selected': selected(row) }"
           >
             <td>
+              <input
+                v-if="renamingRow(row)"
+                ref="renameInput"
+                v-model="renaming!.value"
+                class="workspace-state__rename"
+                :aria-label="`New name for ${row.name}`"
+                :aria-invalid="renaming?.error ? 'true' : undefined"
+                maxlength="64"
+                :readonly="renaming?.busy"
+                @keydown.enter.prevent.stop="commitRename"
+                @keydown.esc.stop.prevent="cancelRename"
+                @blur="blurRename"
+              />
               <button
+                v-else
                 type="button"
                 class="workspace-state__name"
                 @click="workspace.findReferences(row)"
+                @dblclick.stop.prevent="startRename(row)"
               >
                 {{ numberedLabel(row.kind, row.num, { name: row.name }) }}
               </button>
+              <p v-if="renamingRow(row) && renaming?.error" role="alert">{{ renaming.error }}</p>
             </td>
             <td>
               {{ numberedSlot(row.kind, row.num) }}
@@ -160,6 +363,16 @@ function value(row: { kind: string; num: number }): string {
               <ActionMenu :label="`Actions for ${row.name}`" icon-only icon="ellipsis" size="sm">
                 <button type="button" role="menuitem" @click="workspace.findReferences(row)">
                   Find references
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  :disabled="readOnly"
+                  :title="readOnly ? readOnlyReason : undefined"
+                  :aria-label="`Rename ${row.name}`"
+                  @click="startRename(row)"
+                >
+                  Rename
                 </button>
               </ActionMenu>
             </td>
@@ -194,13 +407,29 @@ function value(row: { kind: string; num: number }): string {
               :class="{ 'workspace-state__selected': selected(row) }"
             >
               <td>
+                <input
+                  v-if="renamingRow(row)"
+                  ref="renameInput"
+                  v-model="renaming!.value"
+                  class="workspace-state__rename"
+                  :aria-label="`New name for ${row.name}`"
+                  :aria-invalid="renaming?.error ? 'true' : undefined"
+                  maxlength="64"
+                  :readonly="renaming?.busy"
+                  @keydown.enter.prevent.stop="commitRename"
+                  @keydown.esc.stop.prevent="cancelRename"
+                  @blur="blurRename"
+                />
                 <button
+                  v-else
                   type="button"
                   class="workspace-state__name"
                   @click="workspace.findReferences(row)"
+                  @dblclick.stop.prevent="startRename(row)"
                 >
                   {{ numberedLabel(row.kind, row.num, { name: row.name }) }}
                 </button>
+                <p v-if="renamingRow(row) && renaming?.error" role="alert">{{ renaming.error }}</p>
                 <small class="workspace-state__meaning">{{ row.meaning }}</small>
                 <small v-if="row.usage" class="workspace-state__usage">Used: {{ row.usage }}</small>
               </td>
@@ -212,6 +441,16 @@ function value(row: { kind: string; num: number }): string {
                 <ActionMenu :label="`Actions for ${row.name}`" icon-only icon="ellipsis" size="sm">
                   <button type="button" role="menuitem" @click="workspace.findReferences(row)">
                     Find references
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    :disabled="readOnly"
+                    :title="readOnly ? readOnlyReason : undefined"
+                    :aria-label="`Rename ${row.name}`"
+                    @click="startRename(row)"
+                  >
+                    Rename
                   </button>
                 </ActionMenu>
               </td>
@@ -229,9 +468,7 @@ function value(row: { kind: string; num: number }): string {
         </tbody>
       </table>
     </details>
-    <p v-if="!creatorRows.length" class="workspace-state__empty">
-      Add a flag or variable with + beside Game state.
-    </p>
+    <p v-if="!creatorRows.length" class="workspace-state__empty">No flags or variables yet.</p>
     <p v-if="!liveState" class="workspace-state__note">Values show while the game runs.</p>
   </div>
 </template>
@@ -257,6 +494,20 @@ function value(row: { kind: string; num: number }): string {
   border: 0;
   cursor: pointer;
   padding: var(--space-1) 0;
+}
+.workspace-state__rename {
+  max-width: 16rem;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--action);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--ink);
+  font: inherit;
+}
+.workspace-state__references td [role="alert"],
+.workspace-state td [role="alert"] {
+  color: var(--danger);
+  margin: var(--space-1) 0 0;
 }
 .workspace-state__references td {
   padding: var(--space-2) 0;
@@ -297,6 +548,38 @@ th {
 }
 .workspace-state__value {
   font-family: var(--font-mono);
+}
+.workspace-state__actions {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+.workspace-state__add {
+  display: grid;
+  gap: var(--space-2);
+  max-width: 320px;
+}
+.workspace-state__add label {
+  display: grid;
+  gap: var(--space-1);
+  color: var(--ink-2);
+}
+.workspace-state__add input {
+  padding: var(--space-2);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--ink);
+  font: inherit;
+}
+.workspace-state__add [role="alert"] {
+  color: var(--danger);
+  margin: 0;
+}
+.workspace-state__add div {
+  display: flex;
+  gap: var(--space-2);
 }
 .workspace-state__empty,
 .workspace-state__note {

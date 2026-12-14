@@ -126,6 +126,7 @@ const emit = defineEmits<{
   edit: [bytes: Uint8Array];
   "use-staged": [bytes: Uint8Array];
   "agent-context": [context: { label: string; text: string }];
+  "undo-step": [step: (direction: "undo" | "redo") => boolean];
 }>();
 const labels = useProjectLabels();
 
@@ -397,11 +398,11 @@ const spoken = computed(() => {
 });
 function history(which: "undo" | "redo"): void {
   if (frozen()) return;
-  tools.cancel();
   if (workspaceEditor) {
     void workspaceEditor.step(which);
     return;
   }
+  if (tools.cancel()) return;
   if (which === "undo" ? draft.undo() : draft.redo()) say(null);
 }
 
@@ -469,6 +470,19 @@ const keys: ViewKeyActions = {
   },
   keySheet: () => (sheetOpen.value = true),
 };
+/** Workspace Undo first abandons the open stroke or drag; committed edits stay with workspace history. */
+function studioUndoStep(): boolean {
+  return tools.busy.value && tools.cancel();
+}
+emit("undo-step", studioUndoStep);
+watch(
+  () => bytes,
+  () => {
+    if (tools.busy.value) tools.cancel();
+  },
+  { flush: "sync" },
+);
+
 /** Every key stops here so the game never sees it. */
 function onKeydown(event: KeyboardEvent): void {
   event.stopPropagation();

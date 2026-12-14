@@ -344,15 +344,12 @@ for (const [width, height] of [
       animations: "disabled",
       scale: "css",
     });
-    const initialGroup = parts.getByTestId("game-state-builtin");
-    await expect(initialGroup).toBeVisible();
-    await initialGroup.locator(":scope > summary").click();
+    await expect(parts.getByTestId("game-state-builtin")).toHaveCount(0);
     await page.screenshot({
       path: test.info().outputPath(`state-parts-open-${width}.png`),
       animations: "disabled",
       scale: "css",
     });
-    await initialGroup.locator(":scope > summary").click();
     await parts.getByTestId("part-state").click();
     const tab = page.getByTestId("workspace-state");
     await expect(tab).toBeVisible();
@@ -438,33 +435,11 @@ for (const [width, height] of [
       .locator(".game-state > .state-row")
       .getByRole("button", { name: "chime_done Flag 204", exact: true });
     await expect(flag).toBeVisible();
-    const group = parts.getByTestId("game-state-builtin");
-    await expect(group).toBeVisible();
-    await expect(group).not.toHaveAttribute("open");
-    await group.locator(":scope > summary").click();
-    await expect(
-      group.getByRole("button", { name: "current_room Variable 0", exact: true }),
-    ).toBeVisible();
+    await expect(parts.getByTestId("game-state-builtin")).toHaveCount(0);
     await page.screenshot({
       path: test.info().outputPath(`state-parts-tab-open-${width}.png`),
       animations: "disabled",
       scale: "css",
     });
-    const partRows = group.locator(":scope > .state-row");
-    await expect(partRows).toHaveCount(43);
-    for (const row of await partRows.all()) await expect(row).toBeVisible();
-    expect(await partRows.locator("button.part > span").allTextContents()).toEqual(expectedNames);
-    await expect(partRows.filter({ hasText: "current_room" })).toContainText(
-      "The room the player is in.",
-    );
-    await expect(partRows.filter({ hasText: "current_room" })).toContainText(
-      "Used: boot_logic · LOGIC",
-    );
-    await expect(partRows.filter({ hasText: "clock_seconds" })).toContainText(
-      "Seconds on the game clock.",
-    );
-    await expect(partRows.last()).toContainText("The kind of screen; 3 means EGA.");
-    await expect(group.getByRole("button", { name: /^Add/ })).toHaveCount(0);
-    await expect(group).not.toContainText("chime_done");
   });
 }

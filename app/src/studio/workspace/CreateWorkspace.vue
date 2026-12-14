@@ -95,6 +95,7 @@ import { roomPictureNumber } from "../logic/guided/guidedPreview.ts";
 import { createWorkspacePending } from "./workspacePending.ts";
 import { createWorkspaceHistorySummary } from "./workspaceHistorySummary.ts";
 import { prepareWorkspaceAction, type WorkspaceAction } from "./workspaceGuided.ts";
+import { renumberLaunch } from "./changeNumberLaunch.ts";
 import { nextWordGroup } from "./wordGroups.ts";
 import { useWorkspaceDebug, type LogicEditorHandle } from "./useWorkspaceDebug.ts";
 const props = defineProps<{ creating: boolean }>();
@@ -138,23 +139,28 @@ async function applyNumber(
       return;
     }
     const changes = diffProjectDocuments(session.model.capture().documents(), plan.documents);
-    const room = selectedRoom.value;
-    const launchRoom =
-      room !== undefined && numberResource.value === `logic:${room}`
-        ? Number(plan.key.split(":")[1])
-        : room;
-    const result = await session.update(
-      changes,
-      restart,
-      restart && launchRoom !== undefined ? { room: launchRoom } : undefined,
-      { key: numberResource.value, number: Number(plan.key.split(":")[1]) },
-    );
+    const launch = renumberLaunch({
+      key: numberResource.value,
+      targetKey: plan.key,
+      selectedRoom: selectedRoom.value,
+      actionRoom: editor.actionRoom.value,
+      currentRoom: engine.roomMap.currentRoom.value,
+      beginning: editor.actionBeginning.value,
+    });
+    const result = await session.update(changes, restart, restart ? launch : undefined, {
+      key: numberResource.value,
+      number: Number(plan.key.split(":")[1]),
+    });
     if (!["committed", "unchanged"].includes(result.status)) {
       numberRestart.value = result.status === "restartRequired";
+      const reason = "reason" in result && typeof result.reason === "string" ? result.reason : "";
       numberError.value = numberRestart.value
-        ? "The game needs a fresh room. Choose Update and restart."
-        : (result.diagnostics.find((entry) => entry.severity === "error")?.message ??
-          "The change could not apply. Try again.");
+        ? reason
+          ? `${reason.replace(/[.]+$/, "")}. Choose Update and restart.`
+          : "The game needs a fresh room. Choose Update and restart."
+        : reason ||
+          (result.diagnostics.find((entry) => entry.severity === "error")?.message ??
+            "The change could not apply. Try again.");
       return;
     }
     await session.drafts().clear();
@@ -255,6 +261,17 @@ const engine = useEngineApi();
 const profile = computed(() => engine.roomMap.resources.value.profile!);
 const workspace = useCreateWorkspace();
 const editor = useWorkspaceEditor();
+const studioUndoSteps = new Map<string, (direction: "undo" | "redo") => boolean>();
+const workspaceStep = editor.step;
+editor.step = async (direction, review) => {
+  const key = editor.selected.value;
+  if (
+    (key?.startsWith("picture:") || key?.startsWith("view:")) &&
+    studioUndoSteps.get(key)?.(direction)
+  )
+    return;
+  await workspaceStep(direction, review);
+};
 // Vue calls a function ref on every patch of its element; writing the same element to the
 // shallowRef again triggers nothing, so PICTURE editor moves only when the row mounts or unmounts.
 function setContextTarget(element: Element | ComponentPublicInstance | null): void {
@@ -2014,6 +2031,14 @@ const textTables = computed(() => {
 });
 const guidedKind = ref<WorkspaceAction["kind"]>();
 const guidedCommand = ref("");
+watch(
+  editor.selected,
+  () => {
+    guidedKind.value = undefined;
+    guidedCommand.value = "";
+  },
+  { flush: "sync" },
+);
 const contextActions = computed(() => {
   const actions: ContextAction[] = [];
   const disabled = actionBusy.value || editingPaused.value;
@@ -2591,6 +2616,8 @@ editor.unsavedEdits.value = () => {
   return buffers;
 };
 onBeforeUnmount(() => {
+  editor.step = workspaceStep;
+  studioUndoSteps.clear();
   gameRoomMenu.value = undefined;
   document.removeEventListener("focusin", trackGameFocus);
   document.removeEventListener("focusout", trackGameFocus);
@@ -2926,6 +2953,7 @@ onBeforeUnmount(() => {
         :game-files="files"
         :new-room="() => guidedAction({ kind: 'add-room', title: '' }, { stay: true })"
         @add="guidedAction"
+        @change="editor.error.value = ''"
       />
       <ContextActions :actions="contextActions" :secondary="contextSecondary" />
       <span v-if="unusedArt" class="workspace-context__note" data-testid="workspace-unused"
@@ -3049,6 +3077,7 @@ onBeforeUnmount(() => {
             editRoom(key, room, source, bindings, pictureSource)
         "
         @play-here="playHere"
+        @undo-step="studioUndoSteps.set(key, $event)"
         :picture-number="Number(key.split(':')[1])"
         :bytes="native(key)!"
         :authored-source="text(key)"
@@ -3077,6 +3106,7 @@ onBeforeUnmount(() => {
         :lesson-session="editor.studioRequests.value[key]?.lesson"
         :view-number="Number(key.split(':')[1])"
         @agent-context="editor.setAgentContext(key, $event)"
+        @undo-step="studioUndoSteps.set(key, $event)"
         @use-staged="editView(key, $event)"
         :bytes="stagedRequest(key)?.bytes ?? native(key)!"
         :profile="profile"
@@ -3180,6 +3210,8 @@ onBeforeUnmount(() => {
         :snapshot="workingSnapshot()"
         :state="livePreview.state"
         :profile="profile"
+        :read-only="editingPaused || actionBusy"
+        @name-state="nameState"
       />
       <MessagesTab
         v-else-if="key === 'messages'"

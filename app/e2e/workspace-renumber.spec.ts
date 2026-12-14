@@ -124,6 +124,8 @@ for (const [width, height] of [
       await dialog.getByRole("button", { name: "Change number", exact: true }).click();
       const restart = dialog.getByRole("button", { name: "Update and restart", exact: true });
       await expect(restart).toBeVisible();
+      await expect(dialog.getByRole("alert")).toContainText("This change removes LOGIC 2");
+      await expect(dialog.getByRole("alert")).toContainText("Choose Update and restart.");
       expect(await runningWorkspaceDocument(page, "logic:1")).toContain("new.room(2)");
       await restart.click();
       await expect(dialog).toBeHidden();

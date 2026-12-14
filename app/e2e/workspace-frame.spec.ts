@@ -253,7 +253,7 @@ for (const [width, height] of [
     await expect(context).toBeVisible();
     await clickContextAction(page, "room-action-place-ego");
     const form = context.getByTestId("workspace-guided-form");
-    const here = form.getByRole("button", { name: "Start here", exact: true });
+    const here = form.getByRole("button", { name: "Use current spot", exact: true });
     await expect(form).toBeVisible();
     await expect(here).toBeVisible();
     await here.scrollIntoViewIfNeeded();
@@ -282,9 +282,7 @@ for (const [width, height] of [
       .toBe(true);
     const position = await textHook(page);
     await here.click();
-    const confirmation = form.getByRole("status");
-    await expect(confirmation).toBeVisible();
-    await expect(confirmation).toHaveText("Start position selected.");
+    await expect(form).toContainText(`Starting at X ${position.egoX}, Y ${position.egoY}`);
     await form.getByText("Show code", { exact: true }).click();
     const code = form.getByTestId("guided-code-preview");
     await expect(code).toBeVisible();
@@ -293,7 +291,7 @@ for (const [width, height] of [
     await form.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
-    await expect(form.getByRole("button", { name: "Add", exact: true })).toBeInViewport({
+    await expect(form.getByRole("button", { name: "Update hero", exact: true })).toBeInViewport({
       ratio: 1,
     });
     await form.getByRole("button", { name: "Cancel", exact: true }).click();

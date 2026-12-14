@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { numberedLabel, numberedSlot } from "../../../../src/logic/numberedLabels.ts";
+import { systemName } from "../../../../src/logic/systemNames.ts";
 import ActionMenu from "../../ui/ActionMenu.vue";
 import {
   computed,
@@ -14,12 +15,7 @@ import {
 } from "vue";
 import { useEngineApi } from "../../engine/engineContext.ts";
 import { useWorkspaceEditor } from "../../shell/workspaceEditor.ts";
-import {
-  renameBindingInWorkspace,
-  workspaceBindingInfos,
-  workspaceGameStateInfos,
-  type ReservedStateInfo,
-} from "../../shell/workspaceNames.ts";
+import { renameBindingInWorkspace, workspaceBindingInfos } from "../../shell/workspaceNames.ts";
 import type { BindingInfo } from "../../../../src/logic/projectNames.ts";
 import type { AgiProfile } from "../../../../src/runtime/profile.ts";
 import ViewThumbnail from "./ViewThumbnail.vue";
@@ -58,7 +54,6 @@ const emit = defineEmits<{
 const engine = useEngineApi();
 const workspace = useWorkspaceEditor();
 const acceptedNames = shallowRef<BindingInfo[]>([]);
-const builtinNames = shallowRef<ReservedStateInfo[]>([]);
 const names = computed(() => {
   if (props.bindings === undefined) return acceptedNames.value;
   try {
@@ -214,7 +209,6 @@ function nameState(): void {
   namingOpen.value = false;
 }
 const sharedOpen = ref(false);
-const builtinOpen = ref(false);
 function sectionAdd(label: string): void {
   if (label === "GAME STATE") openNaming();
   else if (label === "SHARED LOGIC") sharedOpen.value = !sharedOpen.value;
@@ -228,13 +222,7 @@ const stateNames = computed(() =>
   names.value.filter((info) => ["flag", "variable"].includes(info.kind)),
 );
 const creatorNames = computed(() =>
-  stateNames.value.filter(
-    (info) =>
-      !builtinNames.value.some(
-        (reserved) =>
-          reserved.name === info.name && reserved.kind === info.kind && reserved.num === info.num,
-      ),
-  ),
+  stateNames.value.filter((info) => info.name !== systemName(info.kind, info.num)),
 );
 /** In-place room naming: a fresh add pre-fills "Room N" selected, typing replaces it. */
 const editingRoomLocal = ref<number>();
@@ -294,9 +282,8 @@ function blurRename(room: number): void {
 let previousInputs: Record<string, ProjectContent | undefined> | undefined;
 let previousProfile: string | undefined;
 let previousSession: ReturnType<typeof engine.getProjectSession> | undefined;
-let previousBuiltinOpen: boolean | undefined;
 watch(
-  () => [engine.state.phase, engine.state.patchTick, builtinOpen.value],
+  () => [engine.state.phase, engine.state.patchTick],
   () => {
     const session = engine.getProjectSession();
     if (session !== previousSession) {
@@ -319,7 +306,6 @@ watch(
         if (
           previous !== undefined &&
           previousProfile === profile &&
-          previousBuiltinOpen === builtinOpen.value &&
           Object.keys(previous).length === Object.keys(inputs).length &&
           Object.entries(inputs).every(
             ([key, content]) =>
@@ -330,14 +316,9 @@ watch(
         // A damaged source is retried when its inputs change, just like a valid one.
         previousInputs = inputs;
         previousProfile = profile;
-        previousBuiltinOpen = builtinOpen.value;
         acceptedNames.value = snapshot ? workspaceBindingInfos(snapshot, profile) : [];
-        builtinNames.value = snapshot
-          ? workspaceGameStateInfos(snapshot, profile, builtinOpen.value).builtin
-          : [];
       } catch {
         acceptedNames.value = [];
-        builtinNames.value = [];
       }
     }
     refresh();
@@ -625,10 +606,7 @@ function onKey(event: KeyboardEvent): void {
           <UiButton size="sm" variant="ghost" @click="namingOpen = false">Cancel</UiButton>
         </div>
       </form>
-      <section
-        v-if="group.label === 'GAME STATE' && (stateNames.length || builtinNames.length)"
-        class="game-state"
-      >
+      <section v-if="group.label === 'GAME STATE' && creatorNames.length" class="game-state">
         <div v-for="info in creatorNames" :key="info.name" class="state-row">
           <input
             v-if="renaming?.row === `state:${info.name}`"
@@ -684,71 +662,6 @@ function onKey(event: KeyboardEvent): void {
             </button>
           </ActionMenu>
         </div>
-        <details
-          v-if="builtinNames.length"
-          class="game-state-builtin"
-          data-testid="game-state-builtin"
-          @toggle="builtinOpen = ($event.target as HTMLDetailsElement).open"
-        >
-          <summary>Built-in</summary>
-          <div v-for="info in builtinOpen ? builtinNames : []" :key="info.name" class="state-row">
-            <input
-              v-if="renaming?.row === `builtin:${info.name}`"
-              ref="nameInput"
-              v-model="renameValue"
-              class="part part-name-input"
-              :aria-label="`New name for ${info.name}`"
-              :aria-invalid="renameError ? 'true' : undefined"
-              maxlength="64"
-              :readonly="renameBusy"
-              @keydown.enter="enterRename"
-              @keydown.esc.stop.prevent="cancelRename"
-              @blur="blurName"
-            />
-            <button
-              v-else
-              class="part"
-              @click="revealState($event, info)"
-              @dblclick.stop.prevent="startRename(`builtin:${info.name}`, info.name)"
-            >
-              <span>{{ info.name }}</span><small>{{ numberedSlot(info.kind, info.num) }}</small>
-            </button>
-            <p
-              v-if="renaming?.row === `builtin:${info.name}` && renameError"
-              class="part-name-error"
-              role="alert"
-            >
-              {{ renameError }}
-            </p>
-            <small>{{ info.meaning }}</small>
-            <small v-if="info.usage">Used: {{ info.usage }}</small>
-            <ActionMenu
-              class="state-actions"
-              :label="`Actions for ${info.name}`"
-              icon-only
-              icon="ellipsis"
-              size="sm"
-            >
-              <button type="button" role="menuitem" @click="workspace.findReferences(info)">
-                Find references
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                :disabled="readOnly"
-                :title="
-                  readOnly
-                    ? 'Editing is paused. Download your unsaved edits, then reload.'
-                    : 'Rename this name'
-                "
-                :aria-label="`Rename ${info.name}`"
-                @click="startRename(`builtin:${info.name}`, info.name)"
-              >
-                Rename
-              </button>
-            </ActionMenu>
-          </div>
-        </details>
       </section>
     </section>
   </nav>
@@ -821,17 +734,6 @@ function onKey(event: KeyboardEvent): void {
   font: inherit;
   padding: 0;
   outline: none;
-}
-.game-state-builtin {
-  margin-top: var(--space-3);
-}
-.game-state-builtin > summary {
-  cursor: pointer;
-  color: var(--ink-3);
-  font-size: var(--text-2xs);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding-inline: var(--space-1);
 }
 .shared-add {
   display: grid;

@@ -137,9 +137,17 @@ export interface ComputedRoomRemovalReview {
   readonly messages: readonly string[];
 }
 
+function plainOutcomeReason<T extends PreviewUpdateOutcome | undefined>(outcome: T): T {
+  return (outcome?.reason ? { ...outcome, reason: restartReason(outcome.reason) } : outcome) as T;
+}
+
 function restartReason(reason: string): string {
   return (
     reason
+      .replace(
+        /^preview candidate removes (logic|picture|view|sound) resource (\d+)/,
+        "This change removes $1 $2",
+      )
       .replace(/^preview candidate /, "This change ")
       .replace(/; restart applies.*$/, "")
       .replace(
@@ -158,6 +166,7 @@ function restartReason(reason: string): string {
       .replace(/\bview\b/g, "VIEW")
       .replace(/\blogic\b/g, "LOGIC")
       .replace(/\bpicture\b/g, "PICTURE")
+      .replace(/\bsound\b/g, "SOUND")
       // Plain words, after the resource names: these sentences name no resource.
       .replace(
         /^Entering the room again does not redraw it$/,
@@ -1250,7 +1259,10 @@ function createSession(
     ) {
       diagnostics = prepared.diagnostics;
       notify();
-      return { ...(outcome ?? { status: "diagnostics" as const }), diagnostics };
+      return {
+        ...(plainOutcomeReason(outcome) ?? { status: "diagnostics" as const }),
+        diagnostics,
+      };
     }
     if (
       outcome !== undefined &&
@@ -1259,7 +1271,7 @@ function createSession(
       outcome.status !== "restartRequired" &&
       outcome.status !== "deferred"
     )
-      return { ...outcome, diagnostics: prepared.diagnostics };
+      return { ...plainOutcomeReason(outcome), diagnostics: prepared.diagnostics };
     const hadPendingActivation = pendingRestart !== null || pendingAdmission !== undefined;
     if (outcome?.status === "restartRequired") pendingRestart = restartFor(outcome);
     else if (prepared.compiled !== undefined) pendingRestart = null;
@@ -1313,6 +1325,9 @@ function createSession(
           : prepared.compiled === undefined
             ? ("diagnostics" as const)
             : ("committed" as const),
+      ...(outcome?.status === "restartRequired" && outcome.reason
+        ? { reason: restartReason(outcome.reason) }
+        : {}),
       diagnostics: prepared.diagnostics,
     };
   }

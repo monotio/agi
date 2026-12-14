@@ -861,25 +861,24 @@ type EgoRecognition = { ok: true; setup: EgoSetup } | { ok: false; problem: stri
 function recognizeEgoSetup(room: ParsedRoom): EgoRecognition {
   const inits = initBlocks(room.program);
   if (inits.length === 0)
-    return { ok: false, problem: "the room has no `if (isset(new_room))` entry block" };
+    return { ok: false, problem: "the room does not have one clear starting section" };
   if (inits.length > 1)
-    return { ok: false, problem: "the room has more than one `if (isset(new_room))` entry block" };
+    return { ok: false, problem: "the room has more than one starting section" };
   const init = inits[0]!;
   const body = init.then;
   const setViews = actionsNamed(body, "set.view").filter((s) => isEgo(s.args[0]));
   const positions = actionsNamed(body, "position").filter((s) => isEgo(s.args[0]));
   const draws = actionsNamed(body, "draw").filter((s) => isEgo(s.args[0]));
   if (setViews.length > 1)
-    return { ok: false, problem: "the entry block sets ego's view more than once" };
-  if (positions.length > 1)
-    return { ok: false, problem: "the entry block positions ego more than once" };
-  if (draws.length > 1) return { ok: false, problem: "the entry block draws ego more than once" };
+    return { ok: false, problem: "the hero's VIEW is chosen more than once" };
+  if (positions.length > 1) return { ok: false, problem: "the hero is placed more than once" };
+  if (draws.length > 1) return { ok: false, problem: "the hero is drawn more than once" };
   if (
     actionsNamed(body, "position.v").some((s) => isEgo(s.args[0])) ||
     actionsNamed(body, "set.view.v").some((s) => isEgo(s.args[0])) ||
     actionsNamed(body, "load.view.v").length > 0
   )
-    return { ok: false, problem: "ego's entry setup is computed through variables" };
+    return { ok: false, problem: "the hero setup uses variables" };
   const setView = setViews[0] ?? null;
   const position = positions[0] ?? null;
   const draw = draws[0] ?? null;
@@ -918,8 +917,6 @@ function actorFreeEntry(stmts: readonly Stmt[], profile: AgiProfile): boolean {
         [
           "animate.obj",
           "unanimate.all",
-          "load.view",
-          "load.view.v",
           "discard.view",
           "discard.view.v",
           "program.control",
@@ -1391,7 +1388,7 @@ export function prepareGuidedAddRoom(ctx: GuidedContext, input: GuidedAddRoomInp
         kind,
         label,
         "invalid-input",
-        `Spawn (${spawn.x},${spawn.y}) does not fit the ${foot.width}x${foot.height} ego inside the picture and below horizon ${horizon}.`,
+        `The hero is ${foot.width} × ${foot.height} pixels and does not fit at (${spawn.x}, ${spawn.y}) below the horizon (Y ${horizon}).`,
       );
   }
 
@@ -1590,19 +1587,13 @@ export function prepareGuidedPlaceEgo(
       kind,
       label,
       "custom-code",
-      `This room's entry is custom code: ${recognized.problem}.`,
+      `Studio cannot safely change the hero in this room because ${recognized.problem}. Edit the room's LOGIC by hand.`,
       key,
     );
   const setup = recognized.setup;
   const install = actorFreeEntry(room.program, env.profile);
   if (install && (input.view === undefined || input.x === undefined || input.y === undefined))
-    return refuse(
-      kind,
-      label,
-      "custom-code",
-      "Choose a VIEW and a position to install the hero.",
-      key,
-    );
+    return refuse(kind, label, "custom-code", "Choose a VIEW and a position for the hero.", key);
 
   const edits: TextEdit[] = [];
   let viewNum: number | null = numRef(setup.setView?.args[1]);
@@ -1618,7 +1609,7 @@ export function prepareGuidedPlaceEgo(
         kind,
         label,
         "custom-code",
-        "The entry block does not name ego's view with a literal; edit it by hand.",
+        "Studio cannot tell which VIEW the hero uses. Edit the room's LOGIC by hand.",
         key,
       );
     const loads = setup.loadViews.filter(
@@ -1629,7 +1620,7 @@ export function prepareGuidedPlaceEgo(
         kind,
         label,
         "custom-code",
-        `The entry block never loads view ${oldView} literally; edit it by hand.`,
+        `The room does not load VIEW ${oldView} in a way Studio can change. Edit the room's LOGIC by hand.`,
         key,
       );
     const view = viewOf(env, ref.num);
@@ -1662,12 +1653,24 @@ export function prepareGuidedPlaceEgo(
     if (!install) {
       const setViewSpan = callArgSpan(room, setup.setView!, 1);
       if (!setViewSpan)
-        return refuse(kind, label, "custom-code", "The set.view argument is not writable.", key);
+        return refuse(
+          kind,
+          label,
+          "custom-code",
+          "Studio cannot safely change that line. Edit the room's LOGIC by hand.",
+          key,
+        );
       edits.push({ ...setViewSpan, text: ref.text });
       for (const load of loads) {
         const span = callArgSpan(room, load, 0);
         if (!span)
-          return refuse(kind, label, "custom-code", "The load.view argument is not writable.", key);
+          return refuse(
+            kind,
+            label,
+            "custom-code",
+            "Studio cannot safely change that line. Edit the room's LOGIC by hand.",
+            key,
+          );
         edits.push({ ...span, text: ref.text });
       }
     }
@@ -1682,7 +1685,7 @@ export function prepareGuidedPlaceEgo(
         kind,
         label,
         "custom-code",
-        "The entry block has no literal position(o0, x, y) to move.",
+        "The room does not place the hero with plain numbers. Edit the room's LOGIC by hand.",
         key,
       );
     const oldX = numRef(setup.position?.args[1]);
@@ -1692,18 +1695,24 @@ export function prepareGuidedPlaceEgo(
         kind,
         label,
         "custom-code",
-        "ego's position is not written as plain numbers; edit it by hand.",
+        "The room does not place the hero with plain numbers. Edit the room's LOGIC by hand.",
         key,
       );
     px = input.x ?? oldX;
     py = input.y ?? oldY;
     if (!intIn(px, 0, 159) || !intIn(py, 0, 167))
-      return refuse(kind, label, "invalid-input", "x must be 0..159 and y 0..167.");
+      return refuse(kind, label, "invalid-input", "Choose X from 0 to 159 and Y from 0 to 167.");
     if (!install) {
       const xSpan = callArgSpan(room, setup.position!, 1);
       const ySpan = callArgSpan(room, setup.position!, 2);
       if (!xSpan || !ySpan)
-        return refuse(kind, label, "custom-code", "The position arguments are not writable.", key);
+        return refuse(
+          kind,
+          label,
+          "custom-code",
+          "Studio cannot safely change that line. Edit the room's LOGIC by hand.",
+          key,
+        );
       edits.push({ ...xSpan, text: String(px) }, { ...ySpan, text: String(py) });
     }
   } else if (setup.position) {
@@ -1720,14 +1729,14 @@ export function prepareGuidedPlaceEgo(
           kind,
           label,
           "invalid-input",
-          `The ${foot.width}x${foot.height} ego does not fit at (${px},${py}) inside the picture.`,
+          `The hero is ${foot.width} × ${foot.height} pixels and does not fit at (${px}, ${py}).`,
         );
       if (setup.horizon !== "dynamic" && py <= setup.horizon)
         return refuse(
           kind,
           label,
           "invalid-input",
-          `ego at y=${py} is not below the room's horizon ${setup.horizon}.`,
+          `The hero must stand lower than the horizon (Y ${setup.horizon}).`,
         );
       const pic = roomPicture(room, setup.init);
       if (pic !== null) {
@@ -1741,7 +1750,7 @@ export function prepareGuidedPlaceEgo(
               kind,
               label,
               "invalid-input",
-              `ego's baseline at (${px},${py}) stands on the picture's walk barrier.`,
+              `The hero cannot stand on the picture's walk barrier at (${px}, ${py}).`,
             );
         }
       }
@@ -1778,7 +1787,7 @@ export function prepareGuidedPlaceEgo(
         kind,
         label,
         "custom-code",
-        "Put the entry block's closing brace on its own line.",
+        "Studio cannot safely change this room's starting lines. Edit the room's LOGIC by hand.",
         key,
       );
     edits.push(insertion);
@@ -2352,7 +2361,7 @@ export function prepareGuidedConnectDoor(
           kind,
           label,
           "custom-code",
-          `The destination's entry block is custom code (${destSetup.problem}); place the arrival point by hand.`,
+          `Studio cannot safely change the destination room's starting lines because ${destSetup.problem}. Place the arrival point in the room's LOGIC by hand.`,
           dest.key,
         );
       // Only arrivals *from this source room* land at the override point.
@@ -2367,7 +2376,7 @@ export function prepareGuidedConnectDoor(
           kind,
           label,
           "custom-code",
-          "The destination's entry block is not a plain braced block; place the arrival by hand.",
+          "Studio cannot safely change the destination room's starting lines. Place the arrival point in the room's LOGIC by hand.",
           dest.key,
         );
       edits.push(guard);
@@ -2376,7 +2385,7 @@ export function prepareGuidedConnectDoor(
         kind,
         label,
         "custom-code",
-        `The destination's entry block is custom code (${destSetup.problem}); place the arrival point by hand.`,
+        `Studio cannot safely change the destination room's starting lines because ${destSetup.problem}. Place the arrival point in the room's LOGIC by hand.`,
         dest.key,
       );
     }
@@ -2427,7 +2436,7 @@ export function prepareGuidedConnectDoor(
           kind,
           label,
           "custom-code",
-          `The room's entry block is custom code (${srcSetup.problem}); place the return landing by hand.`,
+          `Studio cannot safely change this room's starting lines because ${srcSetup.problem}. Place the return landing in the room's LOGIC by hand.`,
           src.key,
         );
       const landingGuard = insertAtThenEnd(src.room, srcSetup.setup.init, [
@@ -2441,7 +2450,7 @@ export function prepareGuidedConnectDoor(
           kind,
           label,
           "custom-code",
-          "The room's entry block is not a plain braced block; place the return landing by hand.",
+          "Studio cannot safely change this room's starting lines. Place the return landing in the room's LOGIC by hand.",
           src.key,
         );
       srcEdits.push(landingGuard);

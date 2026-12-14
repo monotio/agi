@@ -206,6 +206,7 @@ const emit = defineEmits<{
   "reveal-figure": [line: PlacementLine];
   "agent-context": [context: { label: string; text: string } | null];
   "play-here": [target: PlayHereTarget];
+  "undo-step": [step: (direction: "undo" | "redo") => boolean];
 }>();
 
 const lens = ref<StudioLens>("visual");
@@ -1319,6 +1320,23 @@ const keys: StudioKeyActions = {
   insertPoint: insertPointAtCursor,
   keySheet: () => (sheetOpen.value = true),
 };
+/** Workspace Undo first abandons the open drawing or drag; committed edits stay with workspace history. */
+function studioUndoStep(direction: "undo" | "redo"): boolean {
+  if (direction === "undo" && tools.backspace()) return true;
+  if (tools.cancel()) return true;
+  return drag.abort();
+}
+emit("undo-step", studioUndoStep);
+watch(
+  [() => bytes, () => authoredSource],
+  () => {
+    tools.cancel();
+    input.pointer.abort();
+    margin.abort();
+  },
+  { flush: "sync" },
+);
+
 /** Every key stops here so the game never sees it. */
 function onKeydown(event: KeyboardEvent): void {
   if ((event.target as HTMLElement).closest(".play-area")) return;

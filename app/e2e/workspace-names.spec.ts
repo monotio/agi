@@ -423,11 +423,10 @@ test("built-in names appear in code, completion, hover and coordinated rename @w
   page,
 }) => {
   await start(page);
-  const builtin = page.getByTestId("parts-list").getByTestId("game-state-builtin");
+  await page.getByTestId("part-state").click();
+  const builtin = page.getByTestId("workspace-state").getByTestId("state-builtin");
   await builtin.locator(":scope > summary").click();
-  await expect(
-    builtin.getByRole("button", { name: "ego_in_water Flag 0", exact: true }),
-  ).toBeVisible();
+  await expect(builtin.getByRole("button", { name: "ego_in_water", exact: true })).toBeVisible();
   await page.screenshot({
     path: test.info().outputPath("builtin-source-names.png"),
     animations: "disabled",

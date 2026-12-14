@@ -68,9 +68,10 @@ for (const [width, height] of [[1440, 900]] as const) {
     );
 
     await showParts(page, width);
-    const builtin = parts.getByTestId("game-state-builtin");
+    await parts.getByTestId("part-state").click();
+    const builtin = state.getByTestId("state-builtin");
     await builtin.locator("summary").click();
-    const clock = builtin.getByRole("button", { name: "clock_days Variable 14", exact: true });
+    const clock = builtin.getByRole("button", { name: "clock_days", exact: true });
     await clock.focus();
     await clock.press("Enter");
     const clockEntry = state.getByTestId("state-variable-14");
@@ -108,15 +109,16 @@ test("Built-in keyboard reveal opens its uses and empty result @webkit-desktop",
 }) => {
   await page.setViewportSize({ width: 1063, height: 815 });
   await start(page);
-  const builtin = page.getByTestId("game-state-builtin");
+  await page.getByTestId("part-state").click();
+  const state = page.getByTestId("workspace-state");
+  const builtin = state.getByTestId("state-builtin");
   await builtin.locator("summary").click();
-  const days = builtin.getByRole("button", { name: "clock_days Variable 14", exact: true });
+  const days = builtin.getByRole("button", { name: "clock_days", exact: true });
   await days.focus();
   await days.press("Enter");
   await expect(page.getByTestId("state-variable-14")).toBeFocused();
   await expect(page.getByTestId("state-uses-variable-14")).toContainText("Not used yet.");
-  const parts = page.getByTestId("parts-list");
-  await parts.getByLabel("Actions for new_room", { exact: true }).click();
+  await state.getByLabel("Actions for new_room", { exact: true }).click();
   await page.getByRole("menuitem", { name: "Find references", exact: true }).click();
   const uses = page.getByTestId("state-uses-flag-5");
   await expect(uses.getByRole("button", { name: /Read · first_room · LOGIC 1/ })).toBeVisible();
@@ -216,9 +218,11 @@ test.describe("touch phone", () => {
     await uses.getByRole("button", { name: /Changed · first_room · LOGIC 1/ }).tap();
     await expect(page.getByTestId("workspace-logic-editor")).toBeVisible();
     await showParts(page, 390);
-    const builtin = parts.getByTestId("game-state-builtin");
+    await parts.getByTestId("part-state").tap();
+    const state = page.getByTestId("workspace-state");
+    const builtin = state.getByTestId("state-builtin");
     await builtin.locator("summary").tap();
-    await builtin.getByRole("button", { name: "clock_days Variable 14", exact: true }).tap();
+    await builtin.getByRole("button", { name: "clock_days", exact: true }).tap();
     await expect(page.getByTestId("state-variable-14")).toBeFocused();
     await expect(page.getByTestId("state-uses-variable-14")).toContainText("Not used yet.");
   });
@@ -227,9 +231,10 @@ test.describe("touch phone", () => {
 test("Game state refreshes a value while its tab stays open @webkit-desktop", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await start(page);
-  const builtin = page.getByTestId("game-state-builtin");
+  await page.getByTestId("part-state").click();
+  const builtin = page.getByTestId("workspace-state").getByTestId("state-builtin");
   await builtin.locator("summary").click();
-  await builtin.getByRole("button", { name: "clock_seconds Variable 11", exact: true }).click();
+  await builtin.getByRole("button", { name: "clock_seconds", exact: true }).click();
   const entry = page.getByTestId("state-variable-11");
   await expect(entry).toBeFocused();
   const value = entry.locator(".workspace-state__value");

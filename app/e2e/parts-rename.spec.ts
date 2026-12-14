@@ -88,9 +88,11 @@ for (const [width, height] of [
     await workspaceUpdated(page);
     expect(await workspaceDocument(page, "bindings")).toContain("bell_done");
 
-    // Built-in rows use the same menu and keep focus through its close.
-    const builtin = parts.getByTestId("game-state-builtin");
-    await builtin.getByText("Built-in", { exact: true }).click();
+    // Built-in rows use the same menu in the Game state tab and keep focus through its close.
+    await parts.getByTestId("part-state").click();
+    const state = page.getByTestId("workspace-state");
+    const builtin = state.getByTestId("state-builtin");
+    await builtin.locator(":scope > summary").click();
     await builtin.getByLabel("Actions for new_room", { exact: true }).click();
     const builtinMenu = page.getByRole("menu", { name: "Actions for new_room", exact: true });
     await expect(builtinMenu).toBeVisible();
@@ -110,9 +112,7 @@ for (const [width, height] of [
     await builtinField.fill("room_ready");
     await builtinField.press("Escape");
     await expect(builtinField).toHaveCount(0);
-    await expect(
-      builtin.getByRole("button", { name: "new_room Flag 5", exact: true }),
-    ).toBeVisible();
+    await expect(builtin.getByRole("button", { name: "new_room", exact: true })).toBeVisible();
     expect(await workspaceDocument(page, "bindings")).not.toContain("room_ready");
   });
 
