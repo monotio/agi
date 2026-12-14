@@ -11,7 +11,7 @@ test.use({ headless: true });
 // About the GPU stage, so every test creates one (e2e/test.ts `gpuStage`).
 test.use({ gpuStage: true });
 
-test("inspector shows live priority view, picks the drawn object, and lists state diffs", async ({
+test("inspector shows live priority view, picks the drawn object, and lists state diffs @webkit-desktop", async ({
   page,
 }) => {
   const pageErrors: string[] = [];
@@ -140,7 +140,7 @@ test("inspector shows live priority view, picks the drawn object, and lists stat
   const overlay = page.getByTestId("dbg-overlay");
   await expect
     .poll(() => overlay.evaluate((canvas: HTMLCanvasElement) => canvas.getContext("2d")!.font))
-    .toContain('"Geist Mono"');
+    .toMatch(/^6px (?:"Geist Mono"|Geist Mono),/);
   const box = (await overlay.boundingBox())!;
   const bx = box.x;
   const by = box.y;
