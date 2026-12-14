@@ -16,6 +16,7 @@ const {
   hint = "",
   storageKey = undefined,
   testId = "details",
+  variant = "panel",
 } = defineProps<{
   /** This disclosure's name in the remembered state. */
   id: string;
@@ -25,6 +26,8 @@ const {
   storageKey?: string | undefined;
   /** The toggle's test id; the body's is `{testId}-body`. */
   testId?: string;
+  /** Panel is the full-width section fold; inline is a compact local fold. */
+  variant?: "panel" | "inline";
 }>();
 
 function remembered(): Record<string, boolean> {
@@ -67,7 +70,7 @@ defineExpose({ show });
 </script>
 
 <template>
-  <section class="ui-disclosure" :class="{ 'is-open': open }">
+  <section class="ui-disclosure" :class="[`ui-disclosure--${variant}`, { 'is-open': open }]">
     <button
       type="button"
       class="ui-disclosure__toggle"
@@ -127,6 +130,24 @@ defineExpose({ show });
   font-size: var(--text-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.ui-disclosure--inline {
+  display: inline-block;
+  max-width: 100%;
+  border-bottom: 0;
+}
+.ui-disclosure--inline .ui-disclosure__toggle {
+  width: auto;
+  min-height: var(--control-h-sm);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius);
+  font-size: var(--text-sm);
+}
+.ui-disclosure--inline .ui-disclosure__hint {
+  margin-left: var(--space-2);
+}
+.ui-disclosure--inline .ui-disclosure__body {
+  padding: var(--space-1) 0 var(--space-2) var(--space-5);
 }
 @media (pointer: coarse) {
   .ui-disclosure__toggle {

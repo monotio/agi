@@ -71,6 +71,36 @@ test("inspector shows live priority view, picks the drawn object, and lists stat
   const dock = page.getByTestId("debug-dock");
   await expect(dock).toBeVisible();
 
+  // Keyboard dismissal: Escape from inside the dock closes it and returns to
+  // the visible Settings entry. Reopen before the visual checks.
+  await page.getByTestId("dbg-tab-state").click();
+  await page.keyboard.press("Escape");
+  await expect(dock).toBeHidden();
+  await expect(page.getByTestId("settings-menu")).toBeFocused();
+  await openInspector(page);
+
+  // The sections are one tab list with roving focus: Home, End and the arrow
+  // keys move the selected tab without leaving the list.
+  const tablist = page.getByRole("tablist", { name: "Inspector sections" });
+  const screenTab = page.getByRole("tab", { name: "screen" });
+  const stateTab = page.getByRole("tab", { name: "state" });
+  const timelineTab = page.getByRole("tab", { name: "timeline" });
+  await expect(tablist).toBeVisible();
+  await screenTab.click();
+  await expect(screenTab).toHaveAttribute("aria-selected", "true");
+  await expect(screenTab).toHaveAttribute("tabindex", "0");
+  await expect(stateTab).toHaveAttribute("tabindex", "-1");
+  await page.keyboard.press("ArrowRight");
+  await expect(stateTab).toBeFocused();
+  await expect(stateTab).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("End");
+  await expect(timelineTab).toBeFocused();
+  await expect(timelineTab).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Home");
+  await expect(screenTab).toBeFocused();
+  await expect(screenTab).toHaveAttribute("aria-selected", "true");
+  await page.screenshot({ path: test.info().outputPath("debug-dock.png") });
+
   // Collapse hides the body; expand restores it.
   await page.getByTestId("dbg-collapse").click();
   await expect(page.getByTestId("dbg-mode-priority")).not.toBeVisible();

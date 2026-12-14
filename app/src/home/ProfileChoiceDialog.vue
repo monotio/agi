@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useTemplateRef } from "vue";
+import { computed, ref, useId } from "vue";
 import UiButton from "../ui/UiButton.vue";
-import UiIconButton from "../ui/UiIconButton.vue";
+import UiDialog from "../ui/UiDialog.vue";
 import UiSelect from "../ui/UiSelect.vue";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
 import {
@@ -12,8 +12,8 @@ import {
 } from "../library/profileChoice.ts";
 
 /**
- * A native modal dialog: focus moves inside, Escape closes it, and the page
- * behind stays inert until the player saves or keeps the current profile.
+ * The standard modal dialog: focus moves inside, Escape closes it, and the
+ * page behind stays inert until the player saves or keeps the current profile.
  */
 const { choice } = defineProps<{ choice: ProfileChoiceState }>();
 const emit = defineEmits<{
@@ -21,13 +21,18 @@ const emit = defineEmits<{
   close: [];
 }>();
 
-const dialog = useTemplateRef("dialog");
+const open = ref(true);
+const formId = useId();
 // "" is Automatic. Import preselects the detected profile, which automatic also runs.
 const selected = ref<string>(
   choice.override ?? (choice.mode === "import" ? (choice.detected ?? "") : ""),
 );
 let settled = false;
 
+const title = computed(
+  () =>
+    `${choice.mode === "import" ? "Choose an interpreter for" : "Interpreter for"} “${choice.title}”`,
+);
 const current = computed(() =>
   choice.override
     ? formatProfileResolution(choice.override, choice.stored)
@@ -35,8 +40,6 @@ const current = computed(() =>
       ? formatProfileResolution(choice.detected, choice.kind, choice.build)
       : "Automatic (opening not checked)",
 );
-
-onMounted(() => dialog.value?.showModal());
 
 /** An option's line: its id, marked when detected, then the releases that ship it. */
 function optionLabel(option: ProfileOptionGroup["options"][number]): string {
@@ -50,7 +53,7 @@ function save(): void {
 }
 
 function dismiss(): void {
-  dialog.value?.close();
+  open.value = false;
 }
 
 function onDialogClose(): void {
@@ -61,21 +64,8 @@ function onDialogClose(): void {
 </script>
 
 <template>
-  <dialog
-    ref="dialog"
-    class="profile-picker-dialog"
-    data-testid="profile-picker-dialog"
-    aria-labelledby="profile-picker-title"
-    @close="onDialogClose"
-  >
-    <form method="dialog" @submit.prevent="save">
-      <header>
-        <h2 id="profile-picker-title">
-          {{ choice.mode === "import" ? "Choose an interpreter for" : "Interpreter for" }}
-          <q>{{ choice.title }}</q>
-        </h2>
-        <UiIconButton icon="x" label="Close" @click="dismiss" />
-      </header>
+  <UiDialog v-model:open="open" :title data-testid="profile-picker-dialog" @closed="onDialogClose">
+    <form :id="formId" class="profile-picker-form" method="dialog" @submit.prevent="save">
       <p v-if="choice.mode === 'import'" class="profile-picker-intro">
         Choose the version of Sierra's AGI interpreter this game was made for. Games built with AGI
         Studio or WinAGI usually target 2.917 or 2.936. If you are unsure, keep the default.
@@ -96,70 +86,36 @@ function onDialogClose(): void {
           </option>
         </optgroup>
       </UiSelect>
-
-      <footer>
-        <UiButton data-testid="profile-picker-keep" @click="dismiss">
-          {{ choice.mode === "import" && choice.detected ? `Keep ${choice.detected}` : "Cancel" }}
-        </UiButton>
-        <UiButton type="submit" variant="primary" data-testid="profile-picker-confirm">
-          Save profile
-        </UiButton>
-      </footer>
     </form>
-  </dialog>
+
+    <template #footer>
+      <UiButton data-testid="profile-picker-keep" @click="dismiss">
+        {{ choice.mode === "import" && choice.detected ? `Keep ${choice.detected}` : "Cancel" }}
+      </UiButton>
+      <UiButton type="submit" :form="formId" variant="primary" data-testid="profile-picker-confirm">
+        Save profile
+      </UiButton>
+    </template>
+  </UiDialog>
 </template>
 
 <style scoped>
-.profile-picker-dialog {
-  width: min(520px, calc(100vw - 32px));
-  padding: 0;
-  border: 1px solid var(--action-line);
-  border-radius: var(--radius-lg);
-  color: var(--ink);
-  background: var(--surface-1);
-  box-shadow: var(--shadow-dialog);
-  font-family: var(--font-sans);
-}
-.profile-picker-dialog::backdrop {
-  background: var(--scrim);
-}
-form {
+.profile-picker-form {
   display: grid;
-  gap: 10px;
-  padding: 22px;
-}
-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-h2 {
-  margin: 0;
-  color: var(--ink);
-  font-size: var(--text-xl);
-  overflow-wrap: anywhere;
+  gap: var(--space-3);
 }
 .profile-picker-intro {
-  margin: 0;
+  margin: 0 0 var(--space-2);
   color: var(--ink-2);
   font-size: var(--text-md);
-  line-height: 1.5;
+  line-height: var(--leading);
 }
 .profile-picker-intro strong {
   color: var(--ink);
 }
 label {
-  margin-top: 6px;
+  margin-top: var(--space-1);
   color: var(--ink-2);
   font-size: var(--text-sm);
-}
-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 8px;
 }
 </style>

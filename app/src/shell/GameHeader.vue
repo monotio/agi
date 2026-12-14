@@ -14,12 +14,14 @@ import BrandMark from "../ui/BrandMark.vue";
 import { useWorkspaceEditor } from "./workspaceEditor.ts";
 import PlayBar from "./PlayBar.vue";
 import SettingsSheet from "./SettingsSheet.vue";
+import UiBanner from "../ui/UiBanner.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiDialog from "../ui/UiDialog.vue";
+import UiInput from "../ui/UiInput.vue";
 import UiToast from "../ui/UiToast.vue";
 import { useProjectLabels } from "./useProjectLabels.ts";
 import type { HelpActionKind, HelpRequest } from "./helpContent.ts";
-import { computed, onWatcherCleanup, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, onWatcherCleanup, ref, shallowRef, useId, useTemplateRef, watch } from "vue";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { useAiSettings } from "../settings/useAiSettings.ts";
 import { useShellBridge } from "./shellBridge.ts";
@@ -327,7 +329,8 @@ watch(
 );
 
 /** Game-test recording: the worker captures; this dialog names and saves. */
-const recordDialog = useTemplateRef("recordDialog");
+const recordOpen = ref(false);
+const recordFormId = useId();
 const recordNameField = useTemplateRef("recordNameField");
 const recordSnapshot = ref<RecordingSnapshot>();
 const labels = useProjectLabels();
@@ -391,7 +394,7 @@ async function onRecordStop(): Promise<void> {
   );
   recordName.value = "";
   recordError.value = "";
-  recordDialog.value?.showModal();
+  recordOpen.value = true;
 }
 
 async function onRecordSave(): Promise<void> {
@@ -415,7 +418,7 @@ async function onRecordSave(): Promise<void> {
       recordError.value = result.message;
       return;
     }
-    recordDialog.value?.close();
+    recordOpen.value = false;
     recordSavedTests = engine.getProjectSession()?.workingSnapshot().read("tests")?.content;
     recordResult.value = result.message;
   } finally {
@@ -747,18 +750,15 @@ async function onRecordSave(): Promise<void> {
       </div>
     </template>
   </UiDialog>
-  <dialog
-    ref="recordDialog"
-    class="record-dialog"
-    aria-labelledby="record-dialog-title"
+  <UiDialog
+    v-model:open="recordOpen"
+    title="Save as game test"
+    size="sm"
     data-testid="record-dialog"
   >
-    <form method="dialog" @submit.prevent="onRecordSave">
-      <header>
-        <h2 id="record-dialog-title">Save as game test</h2>
-      </header>
+    <form :id="recordFormId" class="record-form" method="dialog" @submit.prevent="onRecordSave">
       <label for="record-name">Name</label>
-      <input
+      <UiInput
         ref="recordNameField"
         id="record-name"
         v-model="recordName"
@@ -782,28 +782,29 @@ async function onRecordSave(): Promise<void> {
           {{ suggestion.label }}
         </label>
       </fieldset>
-      <p v-if="recordError" class="dialog-error" role="alert" data-testid="record-save-error">
+      <UiBanner v-if="recordError" tone="danger" data-testid="record-save-error">
         {{ recordError }}
-      </p>
-      <footer>
-        <UiButton
-          data-testid="record-save-cancel"
-          :disabled="recordSaving"
-          @click="recordDialog?.close()"
-        >
-          Discard
-        </UiButton>
-        <UiButton
-          type="submit"
-          variant="primary"
-          data-testid="record-save"
-          :disabled="recordSaving"
-        >
-          {{ recordSaving ? "Saving…" : "Save test" }}
-        </UiButton>
-      </footer>
+      </UiBanner>
     </form>
-  </dialog>
+    <template #footer>
+      <UiButton
+        data-testid="record-save-cancel"
+        :disabled="recordSaving"
+        @click="recordOpen = false"
+      >
+        Discard
+      </UiButton>
+      <UiButton
+        type="submit"
+        :form="recordFormId"
+        variant="primary"
+        data-testid="record-save"
+        :disabled="recordSaving"
+      >
+        {{ recordSaving ? "Saving…" : "Save test" }}
+      </UiButton>
+    </template>
+  </UiDialog>
 </template>
 
 <style scoped>
@@ -979,40 +980,17 @@ a.publisher:hover > span {
   }
 }
 
-.record-dialog {
-  box-sizing: border-box;
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-lg);
-  color: var(--ink);
-  background: var(--surface-1);
-  box-shadow: var(--shadow-dialog);
-  font: var(--text-md) / var(--leading) var(--font-sans);
+.record-form {
+  display: grid;
+  gap: var(--space-2);
 }
-.record-dialog::backdrop {
-  background: var(--scrim);
-}
-.record-dialog {
-  width: min(480px, 92vw);
-  padding: var(--space-5) var(--space-6);
-}
-.record-dialog h2 {
-  margin: 0 0 var(--space-3);
-  font: var(--weight-semibold) var(--text-lg) / var(--leading-tight) var(--font-sans);
-}
-.record-dialog input[id="record-name"] {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  margin: var(--space-1) 0 var(--space-4);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius);
-  color: inherit;
-  background: var(--surface-0);
+.record-form > label {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
 }
 .record-assertions {
   max-height: 220px;
-  margin: 0 0 var(--space-4);
+  margin: 0;
   overflow-y: auto;
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-lg);
@@ -1021,15 +999,6 @@ a.publisher:hover > span {
   display: block;
   margin: var(--space-1) 0;
   font-size: var(--text-sm);
-}
-.dialog-error {
-  color: var(--danger);
-  font-size: var(--text-sm);
-}
-.record-dialog footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-3);
 }
 
 .controls-hint {
