@@ -5,6 +5,10 @@ import { SoundAudition } from "../src/audio/soundAudition.ts";
 import { createAudioSessionCoordinator } from "../src/audio/audioSession.ts";
 import { createSoundPreview } from "../src/studio/sound/soundPreview.ts";
 
+function hostAStream(generation: number) {
+  return { namespace: "host-a", generation };
+}
+
 function fakeAudioContext(initialState: "running" | "suspended" = "running") {
   const params = () => ({
     value: 0,
@@ -219,7 +223,7 @@ describe("audioSession coordinator", () => {
 
     // Tick 0 scheduled at currentTime + lookahead (10 + 2/60).
     audio.outputTick({
-      stream: "host-a:1",
+      stream: hostAStream(1),
       tick: 0,
       outputs: [{ kind: "psg", bytes: [0x90] }],
       complete: false,
@@ -228,7 +232,7 @@ describe("audioSession coordinator", () => {
 
     // Tick 1 completes the logical stream at 10 + 3/60 > currentTime (10).
     audio.outputTick({
-      stream: "host-a:1",
+      stream: hostAStream(1),
       tick: 1,
       outputs: [{ kind: "psg", bytes: [0x9f] }],
       complete: true,
@@ -244,7 +248,7 @@ describe("audioSession coordinator", () => {
 
     // A new sound arriving before a scheduled tail drains cancels the release timer.
     audio.outputTick({
-      stream: "host-a:2",
+      stream: hostAStream(2),
       tick: 0,
       outputs: [{ kind: "psg", bytes: [0x90] }],
       complete: true,
@@ -252,7 +256,7 @@ describe("audioSession coordinator", () => {
     assert.equal(fakeSession.type, "playback");
     assert.equal(timers.scheduled.size, 1);
     audio.outputTick({
-      stream: "host-a:3",
+      stream: hostAStream(3),
       tick: 0,
       outputs: [{ kind: "psg", bytes: [0x90] }],
       complete: false,
@@ -263,7 +267,7 @@ describe("audioSession coordinator", () => {
     // Pausing during a scheduled tail releases immediately and cancels the timer;
     // unpausing while the tail remains re-acquires playback until the clock advances.
     audio.outputTick({
-      stream: "host-a:3",
+      stream: hostAStream(3),
       tick: 1,
       outputs: [{ kind: "psg", bytes: [0x9f] }],
       complete: true,
@@ -294,7 +298,7 @@ describe("audioSession coordinator", () => {
     });
 
     audio.outputTick({
-      stream: "host-a:1",
+      stream: hostAStream(1),
       tick: 0,
       outputs: [{ kind: "psg", bytes: [0x90] }],
       complete: true,
@@ -457,7 +461,7 @@ describe("audioSession coordinator", () => {
 
     // Tick 0 starts a speaker note at 10 + 2/60; audio clock advances to 10.05 before empty tick 5 completes at 10 + 7/60.
     audio.outputTick({
-      stream: "host-a:1",
+      stream: hostAStream(1),
       tick: 0,
       outputs: [{ kind: "speaker", divisor: 2712 }],
       complete: false,
@@ -465,7 +469,7 @@ describe("audioSession coordinator", () => {
     assert.equal(fakeSession.type, "playback");
     ctx.currentTime = 10.05;
     audio.outputTick({
-      stream: "host-a:1",
+      stream: hostAStream(1),
       tick: 5,
       outputs: [],
       complete: true,
@@ -507,13 +511,13 @@ describe("audioSession coordinator", () => {
 
     // Sound completes with scheduled tail at 10 + 3/60 (10.05).
     audio.outputTick({
-      stream: "host-a:1",
+      stream: hostAStream(1),
       tick: 0,
       outputs: [{ kind: "psg", bytes: [0x90] }],
       complete: false,
     });
     audio.outputTick({
-      stream: "host-a:1",
+      stream: hostAStream(1),
       tick: 1,
       outputs: [{ kind: "psg", bytes: [0x9f] }],
       complete: true,

@@ -15,7 +15,7 @@ test("same-tick Paula voices start together and later ticks keep their 60 Hz spa
       const audio = new AgiAudio({ contextFactory: () => context as unknown as AudioContext });
       for (let channel = 0; channel < 4; channel++) audio.setLaneAudible(channel, channel === lane);
       deliverSoundTick(audio, {
-        stream: "browser-song",
+        stream: { namespace: "browser-song", generation: 1 },
         tick: 0,
         complete: false,
         outputs: [
@@ -24,13 +24,13 @@ test("same-tick Paula voices start together and later ticks keep their 60 Hz spa
         ],
       });
       deliverSoundTick(audio, {
-        stream: "browser-song",
+        stream: { namespace: "browser-song", generation: 1 },
         tick: 1,
         complete: false,
         outputs: [{ kind: "paula", channel: 2, period: 428, volume: 64 }],
       });
       deliverSoundTick(audio, {
-        stream: "browser-song",
+        stream: { namespace: "browser-song", generation: 1 },
         tick: 3,
         complete: true,
         outputs: [0, 1, 2].map((channel) => ({

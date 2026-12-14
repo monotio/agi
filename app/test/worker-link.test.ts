@@ -164,6 +164,7 @@ function makeLink(over: { getBootedGame?: () => BootedGame | null } = {}) {
     setPauseOwner: (owner: string, paused: boolean) =>
       audioCalls.push(`pauseOwner:${owner}:${paused}`),
     setMode: (mode: string) => audioCalls.push(`setMode:${mode}`),
+    bindStreamNamespace: () => audioCalls.push("bindStreamNamespace"),
     stop: () => audioCalls.push("stop"),
     finishSound: () => audioCalls.push("finishSound"),
     output: () => audioCalls.push("output"),
@@ -880,7 +881,13 @@ test("every WorkerOutbound member reaches its handler once", async () => {
         assert.ok(audioCalls.includes("output"));
         break;
       case "soundTick":
-        deliver(w, { type, stream: "test", tick: 0, outputs: [], complete: true });
+        deliver(w, {
+          type,
+          stream: { namespace: "test", generation: 1 },
+          tick: 0,
+          outputs: [],
+          complete: true,
+        });
         assert.ok(audioCalls.includes("outputTick"));
         assert.equal(state.soundPlaying, false);
         break;

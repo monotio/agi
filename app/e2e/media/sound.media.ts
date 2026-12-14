@@ -42,7 +42,7 @@ function packets(payload: Uint8Array, platform: Platform): SoundTick[] {
   const out: SoundTick[] = [];
   for (let tick = 0; tick < 60 * 30; tick++) {
     const { outputs, complete } = playback.tick(true, 0);
-    out.push({ stream: "media", tick, outputs, complete });
+    out.push({ stream: { namespace: "media", generation: 1 }, tick, outputs, complete });
     if (complete) break;
   }
   return out;

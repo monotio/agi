@@ -4,6 +4,7 @@ import { registerHooks } from "node:module";
 import { describe, it } from "node:test";
 import { AgiAudio } from "../src/audio/AgiAudio.ts";
 import { createAudioGestureAdapter, gameplayAudioGesture } from "../src/audio/audioGesture.ts";
+import type { SoundStreamId } from "../src/audio/soundTiming.ts";
 import type { EngineApi } from "../src/engine/engineContext.ts";
 import type { AiSettingsApi } from "../src/settings/useAiSettings.ts";
 import type { ShellBridge } from "../src/shell/shellBridge.ts";
@@ -25,6 +26,10 @@ registerHooks({
 const { createGameLibrary } = await import("../src/library/useGameLibrary.ts");
 
 const settle = () => testScheduler.yield();
+
+function streamId(namespace: string, generation: number, epoch?: number): SoundStreamId {
+  return epoch === undefined ? { namespace, generation } : { namespace, epoch, generation };
+}
 
 function mockAudioContext(options?: {
   initialState?: "running" | "suspended" | "interrupted";
@@ -414,6 +419,44 @@ describe("synchronous gesture unlock and non-blocking cold boot", () => {
 });
 
 describe("bounded stream retirement and old-host fencing", () => {
+  it("explicit host binding fences an out-of-order frame from the prior host epoch", async () => {
+    const mock = mockAudioContext({ initialState: "running" });
+    const audio = new AgiAudio({
+      contextFactory: () => mock.ctx as unknown as AudioContext,
+    });
+
+    audio.bindStreamNamespace({ namespace: "worker", epoch: 1 });
+    audio.outputTick({
+      stream: streamId("worker", 1, 1),
+      tick: 0,
+      outputs: [{ kind: "speaker", divisor: 2712 }],
+      complete: false,
+    });
+    assert.equal(audio.isPlaying, true);
+
+    audio.bindStreamNamespace({ namespace: "worker", epoch: 2 });
+    const gainsBeforeStale = mock.gains.length;
+    audio.outputTick({
+      stream: streamId("worker", 2, 1),
+      tick: 1,
+      outputs: [{ kind: "speaker", divisor: 1500 }],
+      complete: false,
+    });
+    assert.equal(mock.gains.length, gainsBeforeStale, "the prior host epoch cannot reclaim audio");
+    assert.equal(audio.isPlaying, false);
+
+    audio.outputTick({
+      stream: streamId("worker", 1, 2),
+      tick: 0,
+      outputs: [{ kind: "speaker", divisor: 1200 }],
+      complete: false,
+    });
+    assert.equal(audio.isPlaying, true, "the bound host epoch plays cleanly");
+    assert.ok(mock.gains.length > gainsBeforeStale);
+
+    await audio.close();
+  });
+
   it("fences older stream generations across thousands of cues and 1000 host replacements in O(1) space", async () => {
     const mock = mockAudioContext({ initialState: "running" });
     const audio = new AgiAudio({
@@ -422,7 +465,7 @@ describe("bounded stream retirement and old-host fencing", () => {
 
     for (let gen = 1; gen <= 1500; gen++) {
       audio.outputTick({
-        stream: `host-alpha:${gen}`,
+        stream: streamId("host-alpha", gen),
         tick: 0,
         outputs: [{ kind: "speaker", divisor: 2712 }],
         complete: true,
@@ -432,13 +475,13 @@ describe("bounded stream retirement and old-host fencing", () => {
     const gainsBefore = mock.gains.length;
     // Early generation 1 and recent generation 1500 must both stay fenced.
     audio.outputTick({
-      stream: "host-alpha:1",
+      stream: streamId("host-alpha", 1),
       tick: 1,
       outputs: [{ kind: "speaker", divisor: 1356 }],
       complete: false,
     });
     audio.outputTick({
-      stream: "host-alpha:1500",
+      stream: streamId("host-alpha", 1500),
       tick: 1,
       outputs: [{ kind: "speaker", divisor: 1356 }],
       complete: false,
@@ -448,7 +491,7 @@ describe("bounded stream retirement and old-host fencing", () => {
 
     // Next generation on the same host is accepted.
     audio.outputTick({
-      stream: "host-alpha:1501",
+      stream: streamId("host-alpha", 1501),
       tick: 0,
       outputs: [{ kind: "speaker", divisor: 1356 }],
       complete: false,
@@ -461,7 +504,7 @@ describe("bounded stream retirement and old-host fencing", () => {
     for (let host = 1; host <= 1000; host++) {
       audio.stop();
       audio.outputTick({
-        stream: `host-${host}:1`,
+        stream: streamId("host", 1, host),
         tick: 0,
         outputs: [{ kind: "speaker", divisor: 2000 }],
         complete: true,
@@ -469,7 +512,12 @@ describe("bounded stream retirement and old-host fencing", () => {
     }
     audio.stop();
     const gainsAfterStop = mock.gains.length;
-    for (const stale of ["host-1:1", "host-500:99", "host-999:2", "host-1000:1"]) {
+    for (const stale of [
+      streamId("host", 1, 1),
+      streamId("host", 99, 500),
+      streamId("host", 2, 999),
+      streamId("host", 1, 1000),
+    ]) {
       audio.outputTick({
         stream: stale,
         tick: 0,
@@ -480,9 +528,9 @@ describe("bounded stream retirement and old-host fencing", () => {
     assert.equal(mock.gains.length, gainsAfterStop, "stale hosts cannot reclaim after stop()");
     assert.equal(audio.isPlaying, false);
 
-    // Next monotonic host (host-1001:1) plays cleanly.
+    // The next monotonic host epoch plays cleanly.
     audio.outputTick({
-      stream: "host-1001:1",
+      stream: streamId("host", 1, 1001),
       tick: 0,
       outputs: [{ kind: "speaker", divisor: 1000 }],
       complete: false,
@@ -508,7 +556,7 @@ describe("bounded stream retirement and old-host fencing", () => {
 
     // Opaque namespace handoff sequence: A:1 -> stop -> B:1 -> stop -> stale A:1 -> C:1.
     audio.outputTick({
-      stream: "A:1",
+      stream: streamId("A", 1),
       tick: 0,
       outputs: [{ kind: "speaker", divisor: 2712 }],
       complete: false,
@@ -517,7 +565,7 @@ describe("bounded stream retirement and old-host fencing", () => {
     audio.stop();
 
     audio.outputTick({
-      stream: "B:1",
+      stream: streamId("B", 1),
       tick: 0,
       outputs: [{ kind: "speaker", divisor: 2000 }],
       complete: false,
@@ -527,7 +575,7 @@ describe("bounded stream retirement and old-host fencing", () => {
 
     const gainsBeforeStale = mock.gains.length;
     audio.outputTick({
-      stream: "A:1",
+      stream: streamId("A", 1),
       tick: 0,
       outputs: [{ kind: "speaker", divisor: 1500 }],
       complete: false,
@@ -536,7 +584,7 @@ describe("bounded stream retirement and old-host fencing", () => {
     assert.equal(audio.isPlaying, false);
 
     audio.outputTick({
-      stream: "C:1",
+      stream: streamId("C", 1),
       tick: 0,
       outputs: [{ kind: "speaker", divisor: 1200 }],
       complete: false,
@@ -545,25 +593,25 @@ describe("bounded stream retirement and old-host fencing", () => {
     assert.ok(mock.gains.length > gainsBeforeStale);
 
     // Explicit host namespace binding fences arbitrary older namespaces even across many swaps.
-    audio.bindStreamNamespace("host-x");
+    audio.bindStreamNamespace({ namespace: "host-x" });
     audio.outputTick({
-      stream: "host-x:1",
+      stream: streamId("host-x", 1),
       tick: 0,
       outputs: [{ kind: "speaker", divisor: 2000 }],
       complete: false,
     });
     assert.equal(audio.isPlaying, true);
-    audio.bindStreamNamespace("host-y");
-    audio.bindStreamNamespace("host-z");
+    audio.bindStreamNamespace({ namespace: "host-y" });
+    audio.bindStreamNamespace({ namespace: "host-z" });
     const gainsBeforeBoundStale = mock.gains.length;
     audio.outputTick({
-      stream: "host-x:2",
+      stream: streamId("host-x", 2),
       tick: 0,
       outputs: [{ kind: "speaker", divisor: 1000 }],
       complete: false,
     });
     audio.outputTick({
-      stream: "host-y:1",
+      stream: streamId("host-y", 1),
       tick: 0,
       outputs: [{ kind: "speaker", divisor: 1000 }],
       complete: false,
@@ -571,7 +619,7 @@ describe("bounded stream retirement and old-host fencing", () => {
     assert.equal(mock.gains.length, gainsBeforeBoundStale);
     assert.equal(audio.isPlaying, false);
     audio.outputTick({
-      stream: "host-z:1",
+      stream: streamId("host-z", 1),
       tick: 0,
       outputs: [{ kind: "speaker", divisor: 1000 }],
       complete: false,
@@ -600,7 +648,7 @@ describe("bounded stream retirement and old-host fencing", () => {
       audioSession,
     });
     audio.outputTick({
-      stream: "s:1",
+      stream: streamId("s", 1),
       tick: 0,
       outputs: [{ kind: "speaker", divisor: 2000 }],
       complete: false,

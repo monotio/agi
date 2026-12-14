@@ -159,7 +159,13 @@ async function rig(
   const link = useWorkerLink({
     state: linkState,
     hook: { rows: [] } as unknown as TextHook,
-    audio: { stop() {}, setMuted() {}, setPaused() {}, output() {} } as unknown as AgiAudio,
+    audio: {
+      stop() {},
+      setMuted() {},
+      setPaused() {},
+      output() {},
+      bindStreamNamespace() {},
+    } as unknown as AgiAudio,
     onFrame: () => {},
     logAgent: () => {},
     getBootedGame: () => game,

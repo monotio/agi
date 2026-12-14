@@ -1,8 +1,22 @@
 import type { SoundOutput } from "../../../src/sound/sound.ts";
 
+/** The authoritative host instance behind a sound stream. */
+export interface SoundStreamNamespace {
+  readonly namespace: string;
+  readonly epoch?: number;
+}
+
+/** One monotonic sound generation within its host instance. */
+export interface SoundStreamId extends SoundStreamNamespace {
+  readonly generation: number;
+}
+
+/** The gameplay worker's shared stream namespace; the worker link owns its epochs. */
+export const WORKER_SOUND_STREAM_NAMESPACE = "worker";
+
 /** Presentation identity and position; independent of saved interpreter state. */
 export interface SoundTiming {
-  readonly stream: string;
+  readonly stream: SoundStreamId;
   readonly tick: number;
   readonly hz?: number;
   readonly amigaRegion?: "ntsc" | "pal";

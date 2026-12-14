@@ -216,6 +216,41 @@ test("a replacement worker drops the old run's audio hold, and its stale message
   assert.equal(context.ctx.state, "running", "a stale worker cannot re-freeze audio");
 });
 
+test("a replacement worker rebinds sound streams so out-of-order audio stays fenced", async () => {
+  const { link, audio } = rig();
+  const oldWorker = fakeWorker();
+  link.wireWorker(oldWorker as unknown as Worker);
+  deliver(oldWorker, {
+    type: "soundTick",
+    stream: { namespace: "worker", generation: 1 },
+    tick: 0,
+    outputs: [{ kind: "speaker", divisor: 2712 }],
+    complete: false,
+  });
+  assert.equal(audio.isPlaying, true);
+
+  const next = fakeWorker();
+  link.wireWorker(next as unknown as Worker);
+  assert.equal(audio.isPlaying, false, "binding the replacement stops the prior host");
+
+  audio.outputTick({
+    stream: { namespace: "worker", epoch: 1, generation: 2 },
+    tick: 1,
+    outputs: [{ kind: "speaker", divisor: 1500 }],
+    complete: false,
+  });
+  assert.equal(audio.isPlaying, false, "an out-of-order prior-epoch frame cannot reclaim audio");
+
+  deliver(next, {
+    type: "soundTick",
+    stream: { namespace: "worker", generation: 1 },
+    tick: 0,
+    outputs: [{ kind: "speaker", divisor: 1200 }],
+    complete: false,
+  });
+  assert.equal(audio.isPlaying, true, "the replacement epoch plays cleanly");
+});
+
 test("terminating the worker releases its audio hold", async () => {
   const { link, audio, context } = rig();
   const w = fakeWorker();

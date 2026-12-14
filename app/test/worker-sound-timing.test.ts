@@ -34,7 +34,7 @@ for (const profileId of ["2.936", "amiga-2.202"] as const) {
       packets.map(({ tick }) => tick),
       packets.map((_, tick) => tick),
     );
-    assert.equal(new Set(packets.map(({ stream }) => stream)).size, 1);
+    for (const packet of packets) assert.deepEqual(packet.stream, packets[0]!.stream);
     assert.equal(packets.at(-1)!.complete, true);
     assert.equal(ctx.run.engine.flags[200], 1, "completion remains interpreter-owned");
     if (profileId === "amiga-2.202") {
@@ -55,7 +55,7 @@ for (const profileId of ["2.936", "amiga-2.202"] as const) {
     ctx.fns.tickEngine();
     ctx.run.engine.soundTick();
     const next = presentation.filter((message) => message.type === "soundTick").at(-1)!;
-    assert.notEqual(next.stream, oldStream);
+    assert.notDeepEqual(next.stream, oldStream);
     assert.equal(next.tick, 0);
   });
 }
