@@ -7,6 +7,7 @@
 import { computed, watch } from "vue";
 import type { UnbuiltRoomExit } from "../../../src/agent/roomFlow.ts";
 import UiButton from "../ui/UiButton.vue";
+import UiBanner from "../ui/UiBanner.vue";
 import UiDialog from "../ui/UiDialog.vue";
 import UiIcon from "../ui/UiIcon.vue";
 
@@ -115,10 +116,10 @@ watch(
         <UiIcon name="download" :size="18" class="download-choice__icon" />
       </button>
     </div>
-    <div
+    <UiBanner
       v-if="unbuiltExits.length > 0"
+      tone="warn"
       class="download-warning"
-      role="status"
       data-testid="export-work-in-progress"
     >
       <p class="download-warning__title">{{ unbuiltHeading }}</p>
@@ -135,7 +136,7 @@ watch(
       >
         Ask Agent to seal unfinished exits
       </UiButton>
-    </div>
+    </UiBanner>
     <p
       v-else-if="scanStatus === 'incomplete' || scanStatus === 'failed'"
       class="download-scan-note"
@@ -144,9 +145,9 @@ watch(
     >
       Could not check every exit automatically.
     </p>
-    <p v-if="error" role="alert" class="download-error" data-testid="download-error">
+    <UiBanner v-if="error" tone="danger" class="download-error" data-testid="download-error">
       {{ error }}
-    </p>
+    </UiBanner>
     <p v-if="busy" role="status" class="download-progress">Preparing the download…</p>
     <template #footer>
       <UiButton data-testid="download-cancel" @click="open = false">Cancel</UiButton>
@@ -237,13 +238,7 @@ watch(
 }
 .download-warning {
   margin-top: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--warn-line);
-  border-radius: var(--radius);
-  background: var(--warn-soft);
-  color: var(--ink);
   font-size: var(--text-xs);
-  line-height: var(--leading);
 }
 .download-warning__title {
   margin: 0;
@@ -265,9 +260,6 @@ watch(
 }
 .download-error {
   margin: var(--space-3) 0 0;
-  color: var(--danger);
-  font-size: var(--text-xs);
-  line-height: var(--leading);
 }
 .download-progress {
   margin: var(--space-3) 0 0;

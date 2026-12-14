@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import UiIconButton from "../../ui/UiIconButton.vue";
+import UiKbd from "../../ui/UiKbd.vue";
 import type { IconName } from "../../ui/icons.ts";
 import { EGA_COLOUR_NAMES } from "../../../../src/studio/itemGroups.ts";
 import type { ViewTool } from "./useViewTools.ts";
@@ -53,7 +54,7 @@ const PAUSED = "Drawing pauses while the actor is read-only or an AI change is o
         :data-tool="entry.id"
         @click="tool = entry.id"
       />
-      <kbd aria-hidden="true">{{ entry.key }}</kbd>
+      <UiKbd aria-hidden="true">{{ entry.key }}</UiKbd>
     </div>
     <span
       class="view-rail__colour"
@@ -73,7 +74,7 @@ const PAUSED = "Drawing pauses while the actor is read-only or an AI change is o
         :data-tool="entry.id"
         @click="tool = entry.id"
       />
-      <kbd aria-hidden="true">{{ entry.key }}</kbd>
+      <UiKbd aria-hidden="true">{{ entry.key }}</UiKbd>
     </div>
     <div class="view-rail__tool">
       <UiIconButton
@@ -85,7 +86,7 @@ const PAUSED = "Drawing pauses while the actor is read-only or an AI change is o
         data-tool="flip"
         @click="emit('flip')"
       />
-      <kbd aria-hidden="true">H</kbd>
+      <UiKbd aria-hidden="true">H</UiKbd>
     </div>
   </aside>
 </template>
@@ -110,8 +111,6 @@ const PAUSED = "Drawing pauses while the actor is read-only or an AI change is o
   position: absolute;
   right: 1px;
   bottom: 0;
-  color: var(--ink-3);
-  font: var(--text-2xs) / 1 var(--font-mono);
   pointer-events: none;
 }
 .view-rail__colour {

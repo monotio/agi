@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
 import UiButton from "../ui/UiButton.vue";
+import UiBanner from "../ui/UiBanner.vue";
 import type { WalkthroughUiState } from "./useWalkthroughController.ts";
 
 defineProps<{ walkthrough: WalkthroughUiState }>();
@@ -45,9 +46,14 @@ const emit = defineEmits<{ takeControl: [] }>();
       </UiButton>
     </div>
   </div>
-  <p v-if="walkthrough.error" class="export-refusal" data-testid="walkthrough-error" role="alert">
+  <UiBanner
+    v-if="walkthrough.error"
+    tone="danger"
+    class="export-refusal"
+    data-testid="walkthrough-error"
+  >
     {{ walkthrough.error }}
-  </p>
+  </UiBanner>
 </template>
 
 <style scoped>
@@ -55,11 +61,11 @@ const emit = defineEmits<{ takeControl: [] }>();
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--space-3);
   width: var(--game-width);
   box-sizing: border-box;
-  margin: 6px 0 0;
-  padding: 6px 12px;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-4);
   border: 1px solid var(--action-line);
   border-radius: var(--radius-lg);
   background: var(--action-soft);
@@ -69,7 +75,7 @@ const emit = defineEmits<{ takeControl: [] }>();
 .walkthrough-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   font-weight: 600;
   color: var(--action);
   text-transform: uppercase;
@@ -77,8 +83,8 @@ const emit = defineEmits<{ takeControl: [] }>();
   letter-spacing: 0.05em;
 }
 .walkthrough-dot {
-  width: 8px;
-  height: 8px;
+  width: var(--space-3);
+  height: var(--space-3);
   border-radius: 50%;
   background: var(--action);
   animation: walkthrough-pulse 1.5s ease-in-out infinite;
@@ -109,7 +115,7 @@ const emit = defineEmits<{ takeControl: [] }>();
 }
 .walkthrough-actions {
   display: inline-flex;
-  gap: 8px;
+  gap: var(--space-3);
   margin-left: auto;
 }
 .walkthrough-room {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiSelect from "../../ui/UiSelect.vue";
 import { numberedLabel } from "../../../../src/logic/numberedLabels.ts";
 import { useProjectLabels } from "../../shell/useProjectLabels.ts";
 import { VOCABULARY } from "../../../../src/vocabulary.ts";
@@ -94,7 +95,12 @@ onBeforeUnmount(() => window.removeEventListener("pointerdown", onOutside, true)
     <span v-if="fold < 2" class="view-view-bar__background">
       <label for="view-background-select">Background</label>
       <UiExplain v-bind="explain('background')" />
-      <select id="view-background-select" v-model="backgroundValue" data-testid="view-background">
+      <UiSelect
+        size="sm"
+        id="view-background-select"
+        v-model="backgroundValue"
+        data-testid="view-background"
+      >
         <option value="checker-dark">Dark checker</option>
         <option value="checker-light">Light checker</option>
         <option v-if="roomBackground !== null" value="room">
@@ -109,7 +115,7 @@ onBeforeUnmount(() => window.removeEventListener("pointerdown", onOutside, true)
             {{ colour }} · {{ name }}
           </option>
         </optgroup>
-      </select>
+      </UiSelect>
     </span>
     <span v-if="!sheet" class="view-view-bar__onion" @keydown="onOnionKey">
       <button
@@ -359,19 +365,9 @@ onBeforeUnmount(() => window.removeEventListener("pointerdown", onOutside, true)
   color: var(--ink-2);
   font: var(--weight-bold) var(--text-sm) / 1 var(--font-sans);
 }
-.view-view-bar__background select {
-  max-width: 9.5rem;
-  height: var(--control-h);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  color: var(--ink);
-  background: var(--surface-2);
-  font: var(--text-sm) var(--font-sans);
-}
-.view-view-bar__background select:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+.view-view-bar__background .ui-select {
+  width: 9.5rem;
+  max-width: 100%;
 }
 [aria-checked="false"] > .view-more__check {
   visibility: hidden;
@@ -401,9 +397,8 @@ onBeforeUnmount(() => window.removeEventListener("pointerdown", onOutside, true)
   outline-offset: 1px;
 }
 @media (pointer: coarse) {
-  .view-view-bar__toggle,
-  .view-view-bar__background select {
-    height: var(--control-h-touch);
+  .view-view-bar__toggle {
+    min-height: var(--control-h-touch);
   }
   .view-view-bar__check,
   .view-view-bar__priority {

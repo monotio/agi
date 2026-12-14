@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, ref, useId, useTemplateRef } from "vue";
 import UiButton from "../ui/UiButton.vue";
-import UiIcon from "../ui/UiIcon.vue";
+import UiBanner from "../ui/UiBanner.vue";
 import type { BarNotice } from "./fillAdvice.ts";
 
 /**
@@ -41,13 +41,13 @@ function act(): void {
 </script>
 
 <template>
-  <span class="bar-notice" data-testid="studio-bar-notice" @keydown.esc="onEscape">
-    <span
+  <div class="bar-notice" data-testid="studio-bar-notice" @keydown.esc="onEscape">
+    <UiBanner
+      tone="warn"
       class="bar-notice__summary"
-      role="status"
       data-testid="bar-notice-summary"
       :title="terse ? notice.summary : undefined"
-      ><UiIcon name="warning" :size="14" />{{ terse ? notice.short : notice.summary }}</span
+      >{{ terse ? notice.short : notice.summary }}</UiBanner
     >
     <UiButton
       ref="why"
@@ -80,7 +80,7 @@ function act(): void {
         notice.action
       }}</UiButton>
     </div>
-  </span>
+  </div>
 </template>
 
 <style scoped>
@@ -92,14 +92,9 @@ function act(): void {
   gap: var(--space-1);
 }
 .bar-notice__summary {
-  display: inline-flex;
-  align-items: center;
+  flex: none;
   gap: var(--space-1);
   padding: var(--space-0) var(--space-2);
-  border: 1px solid var(--warn-line);
-  border-radius: var(--radius-sm);
-  color: var(--warn);
-  background: var(--warn-soft);
   font-size: var(--text-xs);
   white-space: nowrap;
 }

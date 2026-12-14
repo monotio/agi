@@ -207,8 +207,8 @@
   gap: var(--space-1);
   padding: var(--space-2);
 }
-.workspace-error,
-.workspace-history .workspace-error {
+p.workspace-error,
+.workspace-history p.workspace-error {
   margin: 0;
   padding: var(--space-3) var(--space-4);
   color: var(--warn);
@@ -439,14 +439,6 @@
   margin: var(--space-3) 0;
   font-size: var(--text-sm);
   color: var(--ink-2);
-}
-.workspace-guided__form input {
-  width: 100%;
-  box-sizing: border-box;
-  background: var(--surface-0);
-  color: var(--ink);
-  border: 1px solid var(--hairline);
-  padding: var(--space-2);
 }
 
 .setup-panel:has(.empty-project) {

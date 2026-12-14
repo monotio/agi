@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import UiInput from "../ui/UiInput.vue";
 import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
 import { useProjectLabels } from "../shell/useProjectLabels.ts";
 const labels = useProjectLabels();
 import { computed, reactive, ref, watch } from "vue";
 import UiButton from "../ui/UiButton.vue";
+import UiBanner from "../ui/UiBanner.vue";
 import UiDialog from "../ui/UiDialog.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
@@ -281,8 +283,9 @@ function onReopenStaged(reference: StoredReference): void {
         </p>
         <label>
           Room number
-          <input
-            v-model.number="target"
+          <UiInput
+            size="sm"
+            v-model="target"
             type="number"
             min="1"
             max="255"
@@ -319,8 +322,9 @@ function onReopenStaged(reference: StoredReference): void {
         <div class="reference-manifest">
           <label>
             Poses per row
-            <input
-              v-model.number="poses"
+            <UiInput
+              size="sm"
+              v-model="poses"
               type="number"
               min="4"
               max="6"
@@ -329,8 +333,9 @@ function onReopenStaged(reference: StoredReference): void {
           </label>
           <label>
             Cel height
-            <input
-              v-model.number="celHeight"
+            <UiInput
+              size="sm"
+              v-model="celHeight"
               type="number"
               min="8"
               max="168"
@@ -346,12 +351,14 @@ function onReopenStaged(reference: StoredReference): void {
 
       <label>
         Brief for the agent
-        <textarea
+        <UiInput
+          tag="textarea"
+          size="sm"
           v-model="brief"
           rows="2"
           placeholder="What should the agent take from this reference?"
           data-testid="reference-brief"
-        ></textarea>
+        ></UiInput>
       </label>
 
       <footer class="reference-upload-foot">
@@ -460,9 +467,9 @@ function onReopenStaged(reference: StoredReference): void {
       </template>
     </div>
 
-    <p v-if="error" class="dialog-error" role="alert" data-testid="reference-error">
+    <UiBanner v-if="error" tone="danger" class="dialog-error" data-testid="reference-error">
       {{ error }}
-    </p>
+    </UiBanner>
   </UiDialog>
 </template>
 
@@ -470,8 +477,8 @@ function onReopenStaged(reference: StoredReference): void {
 /* The dialog chrome (background, border, shadow, font) comes from UiDialog;
    only the panel's geometry is kept. */
 .reference-upload {
-  width: min(520px, calc(100vw - 32px));
-  max-height: calc(100dvh - 32px);
+  width: min(520px, calc(100vw - var(--space-8)));
+  max-height: calc(100dvh - var(--space-8));
   box-sizing: border-box;
   text-align: left;
 }
@@ -479,12 +486,12 @@ function onReopenStaged(reference: StoredReference): void {
 .reference-upload-body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-4);
 }
 
 .reference-kind {
   display: flex;
-  padding: 3px;
+  padding: var(--space-0);
   background: var(--surface-0);
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-lg);
@@ -497,7 +504,7 @@ function onReopenStaged(reference: StoredReference): void {
   border-radius: var(--radius);
   background: transparent;
   color: var(--ink-2);
-  padding: 7px 14px;
+  padding: var(--space-2) var(--space-4);
   font: inherit;
   cursor: pointer;
 }
@@ -516,19 +523,9 @@ function onReopenStaged(reference: StoredReference): void {
 .reference-upload label {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   font-size: var(--text-xs);
   color: var(--ink-2);
-}
-
-.reference-upload input[type="number"],
-.reference-upload textarea {
-  background: var(--surface-sunken);
-  border: 1px solid var(--hairline-strong);
-  color: var(--ink);
-  padding: 8px 10px;
-  font: inherit;
-  border-radius: var(--radius-sm);
 }
 
 .reference-upload input[type="file"] {
@@ -539,7 +536,7 @@ function onReopenStaged(reference: StoredReference): void {
 .reference-manifest {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px 16px;
+  gap: var(--space-3) var(--space-5);
   align-items: end;
 }
 
@@ -554,7 +551,7 @@ function onReopenStaged(reference: StoredReference): void {
 .reference-symmetric {
   flex-direction: row !important;
   align-items: center;
-  gap: 8px !important;
+  gap: var(--space-3) !important;
 }
 
 .reference-preview {
@@ -567,14 +564,14 @@ function onReopenStaged(reference: StoredReference): void {
 
 .reference-notes {
   margin: 0;
-  padding-left: 18px;
+  padding-left: var(--space-6);
   color: var(--ink-2);
   font-size: var(--text-xs);
 }
 
 .reference-warnings {
   margin: 0;
-  padding-left: 18px;
+  padding-left: var(--space-6);
   color: var(--warn);
   font-size: var(--text-xs);
 }
@@ -582,19 +579,19 @@ function onReopenStaged(reference: StoredReference): void {
 .reference-upload-foot {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
-  margin-top: 4px;
+  gap: var(--space-3);
+  margin-top: var(--space-1);
 }
 
 .reference-existing {
   border-top: 1px solid var(--hairline);
-  padding-top: 10px;
+  padding-top: var(--space-3);
 }
 
 .reference-existing h3 {
   font-size: var(--text-xs);
   color: var(--action);
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-3);
 }
 
 .reference-existing ul {
@@ -603,13 +600,13 @@ function onReopenStaged(reference: StoredReference): void {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .reference-existing-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
 }
 
 .reference-thumb {
@@ -632,8 +629,6 @@ function onReopenStaged(reference: StoredReference): void {
 }
 
 .dialog-error {
-  color: var(--danger);
-  font-size: var(--text-xs);
-  margin: 8px 0 0;
+  margin: var(--space-3) 0 0;
 }
 </style>

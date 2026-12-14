@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import UiInput from "../../ui/UiInput.vue";
+import UiDisclosure from "../../ui/UiDisclosure.vue";
+import UiBanner from "../../ui/UiBanner.vue";
 import { numberedLabel, numberedSlot } from "../../../../src/logic/numberedLabels.ts";
 import { systemName } from "../../../../src/logic/systemNames.ts";
 import ActionMenu from "../../ui/ActionMenu.vue";
@@ -208,6 +211,17 @@ function nameState(): void {
   emit("nameState", namingKind.value, namingNum.value, name);
   namingOpen.value = false;
 }
+const DEFAULT_ADD_GROUPS = [
+  "GAME STATE",
+  "ROOMS",
+  "SHARED LOGIC",
+  "PICTURES",
+  "VIEWS",
+  "SOUNDS",
+  "OBJECTS",
+  "WORDS",
+];
+const availableAddGroups = computed(() => props.addGroups ?? DEFAULT_ADD_GROUPS);
 const sharedOpen = ref(false);
 function sectionAdd(label: string): void {
   if (label === "GAME STATE") openNaming();
@@ -405,20 +419,7 @@ function onKey(event: KeyboardEvent): void {
           >
         </h2>
         <button
-          v-if="
-            (
-              addGroups ?? [
-                'GAME STATE',
-                'ROOMS',
-                'SHARED LOGIC',
-                'PICTURES',
-                'VIEWS',
-                'SOUNDS',
-                'OBJECTS',
-                'WORDS',
-              ]
-            ).includes(group.label)
-          "
+          v-if="availableAddGroups.includes(group.label)"
           type="button"
           class="parts-add"
           :disabled="readOnly"
@@ -430,21 +431,33 @@ function onKey(event: KeyboardEvent): void {
           +
         </button>
       </header>
-      <div
-        v-if="group.label === 'SHARED LOGIC' && sharedOpen"
-        class="shared-add"
-        role="menu"
-        aria-label="Shared code"
-        data-testid="shared-add"
-        @keydown.esc.stop="sharedOpen = false"
+      <UiDisclosure
+        v-if="
+          group.label === 'SHARED LOGIC' && availableAddGroups.includes(group.label) && sharedOpen
+        "
+        id="shared-logic-add"
+        v-model:open="sharedOpen"
+        label="Add shared logic"
+        variant="inline"
+        test-id="shared-logic-add"
       >
-        <button type="button" role="menuitem" @click="addShared('menus')">
-          Menus and Save/Restore
-        </button>
-        <button type="button" role="menuitem" @click="addShared('game-over')">Game over</button>
-        <button type="button" role="menuitem" @click="addShared('score')">Score screen</button>
-        <button type="button" role="menuitem" @click="addShared('empty')">Empty shared code</button>
-      </div>
+        <div
+          class="shared-add"
+          role="menu"
+          aria-label="Shared code"
+          data-testid="shared-add"
+          @keydown.esc.stop="sharedOpen = false"
+        >
+          <button type="button" role="menuitem" @click="addShared('menus')">
+            Menus and Save/Restore
+          </button>
+          <button type="button" role="menuitem" @click="addShared('game-over')">Game over</button>
+          <button type="button" role="menuitem" @click="addShared('score')">Score screen</button>
+          <button type="button" role="menuitem" @click="addShared('empty')">
+            Empty shared code
+          </button>
+        </div>
+      </UiDisclosure>
       <div v-for="row in group.entries" :key="row.id" class="part-row">
         <form
           v-if="row.id === `room:${row.room}` && editingRoom === row.room"
@@ -452,7 +465,8 @@ function onKey(event: KeyboardEvent): void {
           data-testid="room-rename-form"
           @submit.prevent="commitRoomRename(row.room!)"
         >
-          <input
+          <UiInput
+            size="sm"
             ref="renameInput"
             v-model="roomTitle"
             data-testid="room-rename-input"
@@ -464,7 +478,8 @@ function onKey(event: KeyboardEvent): void {
             @blur="blurRename(row.room!)"
           />
         </form>
-        <input
+        <UiInput
+          size="sm"
           v-else-if="renaming?.row === `part:${row.id}`"
           ref="nameInput"
           v-model="renameValue"
@@ -560,13 +575,13 @@ function onKey(event: KeyboardEvent): void {
             {{ row.id === `room:${row.room}` ? "Delete room…" : "Delete…" }}
           </button>
         </ActionMenu>
-        <p
+        <UiBanner
           v-if="renaming?.row === `part:${row.id}` && renameError"
+          tone="warn"
           class="part-name-error"
-          role="alert"
         >
           {{ renameError }}
-        </p>
+        </UiBanner>
       </div>
       <form
         v-if="group.label === 'GAME STATE' && namingOpen"
@@ -585,22 +600,26 @@ function onKey(event: KeyboardEvent): void {
           />
         </div>
         <div class="game-state-naming__row">
-          <input
-            v-model.number="namingNum"
+          <UiInput
+            size="sm"
+            v-model="namingNum"
             type="number"
             min="0"
             max="255"
             data-testid="game-state-num"
             :aria-label="namingKind === 'flag' ? 'Flag number' : 'Variable number'"
           />
-          <input
+          <UiInput
+            size="sm"
             v-model="namingName"
             data-testid="game-state-name"
             aria-label="Name"
             placeholder="name_it_like_this"
           />
         </div>
-        <p v-if="namingError" class="game-state-naming__error" role="alert">{{ namingError }}</p>
+        <UiBanner v-if="namingError" tone="warn" class="game-state-naming__error">
+          {{ namingError }}
+        </UiBanner>
         <div class="game-state-naming__row">
           <UiButton size="sm" type="submit">Add</UiButton>
           <UiButton size="sm" variant="ghost" @click="namingOpen = false">Cancel</UiButton>
@@ -608,11 +627,12 @@ function onKey(event: KeyboardEvent): void {
       </form>
       <section v-if="group.label === 'GAME STATE' && creatorNames.length" class="game-state">
         <div v-for="info in creatorNames" :key="info.name" class="state-row">
-          <input
+          <UiInput
+            size="sm"
             v-if="renaming?.row === `state:${info.name}`"
             ref="nameInput"
             v-model="renameValue"
-            class="part part-name-input"
+            class="part-name-input"
             :aria-label="`New name for ${info.name}`"
             :aria-invalid="renameError ? 'true' : undefined"
             maxlength="64"
@@ -629,13 +649,13 @@ function onKey(event: KeyboardEvent): void {
           >
             {{ info.name }}<small>{{ numberedSlot(info.kind, info.num) }}</small>
           </button>
-          <p
+          <UiBanner
             v-if="renaming?.row === `state:${info.name}` && renameError"
+            tone="warn"
             class="part-name-error"
-            role="alert"
           >
             {{ renameError }}
-          </p>
+          </UiBanner>
           <ActionMenu
             class="state-actions"
             :label="`Actions for ${info.name}`"
@@ -693,19 +713,18 @@ function onKey(event: KeyboardEvent): void {
   flex-wrap: wrap;
   align-items: center;
 }
-.part.part-name-input {
+.part-name-input {
+  grid-column: 1;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
   cursor: text;
-  border: 1px solid var(--focus);
-  background: var(--surface-0);
-  color: var(--ink);
-  outline: none;
 }
 .part-name-error {
   flex-basis: 100%;
   grid-column: 1 / -1;
   margin: var(--space-1) 0 0;
-  padding-inline: var(--space-3);
-  color: var(--warn);
+  padding: var(--space-1) var(--space-2);
   font-size: var(--text-xs);
 }
 .part-row .part {
@@ -727,22 +746,11 @@ function onKey(event: KeyboardEvent): void {
 }
 .part-rename-form input {
   width: 100%;
-  box-sizing: border-box;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  padding: 0;
-  outline: none;
 }
 .shared-add {
   display: grid;
   gap: var(--space-1);
-  margin: var(--space-2) 0;
-  padding: var(--space-2);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  background: var(--surface-1);
+  margin: var(--space-1) 0;
 }
 .shared-add button {
   border: 0;
@@ -774,18 +782,13 @@ function onKey(event: KeyboardEvent): void {
 }
 .game-state-naming__row input {
   min-width: 0;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-sm);
-  background: var(--surface-1);
-  color: var(--ink);
 }
 .game-state-naming__row input[type="number"] {
-  width: 64px;
+  width: 5rem;
 }
 .game-state-naming__error {
   margin: 0;
-  color: var(--warn);
+  padding: var(--space-1) var(--space-2);
   font-size: var(--text-xs);
 }
 .parts-list {

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import UiInput from "../../ui/UiInput.vue";
+import UiDisclosure from "../../ui/UiDisclosure.vue";
 import { ROOM_ACTION_LABELS as labels, type RoomActionKind } from "./guidedActions.ts";
 import { roomEgoView, roomPictureNumber } from "../logic/guided/guidedPreview.ts";
 import { computed, onBeforeUnmount, onWatcherCleanup, ref, useTemplateRef, watch } from "vue";
@@ -616,38 +618,45 @@ function add(): void {
           >
         </p>
       </template>
-      <details v-if="kind === 'door' || kind === 'place-ego' || kind === 'play-sound'">
-        <summary>Exact numbers</summary>
+      <UiDisclosure
+        v-if="kind === 'door' || kind === 'place-ego' || kind === 'play-sound'"
+        id="guided-exact-numbers"
+        label="Exact numbers"
+        variant="inline"
+      >
         <label v-if="kind === 'place-ego'"
-          >VIEW<input v-model.number="view" type="number" min="0" max="255"
+          >VIEW<UiInput size="sm" v-model="view" type="number" min="0" max="255"
         /></label>
         <label v-if="kind === 'play-sound'"
-          >SOUND<input
-            v-model.number="sound"
+          >SOUND<UiInput
+            size="sm"
+            v-model="sound"
             type="number"
             min="0"
             max="255"
             @input="soundChoice = { sound }"
         /></label>
         <label v-if="kind === 'door'"
-          >Destination ROOM<input v-model.number="destination" type="number" min="1" max="254"
+          >Destination ROOM<UiInput size="sm" v-model="destination" type="number" min="1" max="254"
         /></label>
         <template v-if="kind === 'place-ego'">
-          <label>X<input v-model.number="x" type="number" min="0" max="159" /></label>
-          <label>Y<input v-model.number="y" type="number" min="0" max="167" /></label>
+          <label>X<UiInput size="sm" v-model="x" type="number" min="0" max="159" /></label>
+          <label>Y<UiInput size="sm" v-model="y" type="number" min="0" max="167" /></label>
         </template>
         <template v-if="kind === 'door'">
           <label
-            >X<input
-              v-model.number="doorX"
+            >X<UiInput
+              size="sm"
+              v-model="doorX"
               type="number"
               min="0"
               max="159"
               @input="boxPicked = true"
           /></label>
           <label
-            >Y<input
-              v-model.number="doorY"
+            >Y<UiInput
+              size="sm"
+              v-model="doorY"
               type="number"
               min="0"
               max="167"
@@ -656,16 +665,18 @@ function add(): void {
         </template>
         <template v-if="kind === 'door'">
           <label
-            >Right<input
-              v-model.number="x2"
+            >Right<UiInput
+              size="sm"
+              v-model="x2"
               type="number"
               min="0"
               max="159"
               @input="boxPicked = true"
           /></label>
           <label
-            >Bottom<input
-              v-model.number="y2"
+            >Bottom<UiInput
+              size="sm"
+              v-model="y2"
               type="number"
               min="0"
               max="167"
@@ -673,19 +684,24 @@ function add(): void {
           /></label>
         </template>
         <label v-if="arrival"
-          >Arrival X<input v-model.number="arrival.x" type="number" min="0" max="159"
+          >Arrival X<UiInput size="sm" v-model="arrival.x" type="number" min="0" max="159"
         /></label>
         <label v-if="arrival"
-          >Arrival Y<input v-model.number="arrival.y" type="number" min="0" max="167"
+          >Arrival Y<UiInput size="sm" v-model="arrival.y" type="number" min="0" max="167"
         /></label>
-      </details>
+      </UiDisclosure>
       <template v-if="prepared">
-        <details v-if="prepared.ok && showPreview" class="guided-code">
-          <summary>Show code</summary>
+        <UiDisclosure
+          v-if="prepared.ok && showPreview"
+          id="guided-generated-code"
+          label="Show code"
+          variant="inline"
+          class="guided-code"
+        >
           <pre data-testid="guided-code-preview">{{
             prepared.showCode.map((preview) => preview.text).join("\n")
           }}</pre>
-        </details>
+        </UiDisclosure>
       </template>
       <p v-if="problem" role="status">{{ problem }}</p>
       <p v-if="kind === 'door' && destination === room" role="status">
@@ -704,14 +720,6 @@ function add(): void {
 </template>
 
 <style scoped>
-select {
-  width: 100%;
-  padding: var(--space-2);
-  color: var(--ink);
-  background: var(--surface-0);
-  border: 1px solid var(--hairline);
-  font: inherit;
-}
 .workspace-guided__form {
   width: min(340px, calc(100vw - var(--space-8)));
   max-height: calc(100dvh - 160px);
@@ -768,10 +776,5 @@ pre {
   max-height: 160px;
   font: var(--text-xs) var(--font-mono);
   color: var(--ink);
-}
-summary {
-  cursor: pointer;
-  font-size: var(--text-sm);
-  color: var(--ink-2);
 }
 </style>

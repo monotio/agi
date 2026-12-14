@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiSelect from "../ui/UiSelect.vue";
 import { numberedLabel, type NumberedLabelContext } from "../../../src/logic/numberedLabels.ts";
 import { computed } from "vue";
 import { SCREEN_WIDTH } from "../../../src/types.ts";
@@ -123,11 +124,16 @@ const viewLabel = (number: number, description: string | undefined): string =>
     </div>
     <label class="stand-in-readout__row">
       <span class="stand-in-readout__key">{{ VOCABULARY.view.label }}</span>
-      <select v-model="viewNumber" class="stand-in-readout__select" data-role="stand-in-view">
+      <UiSelect
+        size="sm"
+        v-model="viewNumber"
+        class="stand-in-readout__select"
+        data-role="stand-in-view"
+      >
         <option v-for="entry in probe.views.value" :key="entry.number" :value="entry.number">
           {{ viewLabel(entry.number, entry.view.description) }}
         </option>
-      </select>
+      </UiSelect>
     </label>
     <p class="stand-in-readout__row" data-role="stand-in-cel">
       <span class="stand-in-readout__key">Cel</span>
@@ -138,14 +144,15 @@ const viewLabel = (number: number, description: string | undefined): string =>
       <span class="stand-in-readout__key stand-in-readout__with"
         >Priority <UiExplain v-bind="explain('priority')"
       /></span>
-      <select
+      <UiSelect
+        size="sm"
         v-model="fixedPriority"
         class="stand-in-readout__select"
         data-role="stand-in-priority"
       >
         <option value="band">Priority band at feet</option>
         <option v-for="p in PRIORITIES" :key="p" :value="p">Fixed {{ p }}</option>
-      </select>
+      </UiSelect>
     </label>
     <p class="stand-in-readout__row" data-role="stand-in-band">
       <span class="stand-in-readout__key stand-in-readout__with"
@@ -236,12 +243,6 @@ const viewLabel = (number: number, description: string | undefined): string =>
 .stand-in-readout__select {
   width: 100%;
   min-width: 0;
-  padding: var(--space-0) var(--space-1);
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  color: var(--ink);
-  font: inherit;
 }
 .stand-in-readout__verdict {
   padding: var(--space-1) var(--space-2);

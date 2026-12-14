@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiInput from "../ui/UiInput.vue";
 /**
  * Original .SAV import and export dialog.
  * Holds its own engine pause while open so mid-picker game cycles cannot open
@@ -8,6 +9,7 @@ import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { useShell } from "../shell/useShell.ts";
 import UiButton from "../ui/UiButton.vue";
+import UiBanner from "../ui/UiBanner.vue";
 import UiDialog from "../ui/UiDialog.vue";
 
 const { title } = defineProps<{
@@ -221,9 +223,9 @@ function onDialogClosed(): void {
     @closed="onDialogClosed"
   >
     <div class="sav-dialog">
-      <p v-if="error" role="alert" class="sav-dialog__error" data-testid="sav-error">
+      <UiBanner v-if="error" tone="danger" class="sav-dialog__error" data-testid="sav-error">
         {{ error }}
-      </p>
+      </UiBanner>
       <p v-else-if="status" role="status" class="sav-dialog__status" data-testid="sav-status">
         {{ status }}
       </p>
@@ -235,7 +237,8 @@ function onDialogClosed(): void {
         </p>
         <label class="sav-dialog__field">
           <span>Description</span>
-          <input
+          <UiInput
+            size="sm"
             v-model="description"
             type="text"
             maxlength="30"
@@ -324,19 +327,10 @@ function onDialogClosed(): void {
   font-size: var(--text-xs);
 }
 .sav-dialog__field input {
-  box-sizing: border-box;
   width: 100%;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius);
-  color: var(--ink);
-  background: var(--surface-sunken);
-  font: var(--text-sm) / var(--leading) var(--font-sans);
 }
 .sav-dialog__error {
   margin: 0;
-  color: var(--danger);
-  font-size: var(--text-sm);
 }
 .sav-dialog__status {
   margin: 0;

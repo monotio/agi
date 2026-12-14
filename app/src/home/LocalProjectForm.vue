@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import UiInput from "../ui/UiInput.vue";
+import UiBanner from "../ui/UiBanner.vue";
 /**
  * Create a game locally: the default way to start a new game without an AI
  * connection or a running worker. A title plus a selected manual seed is
@@ -134,7 +136,8 @@ defineExpose({ focus, select: choice.select });
       class="namefield"
       :error="titleError || undefined"
     >
-      <input
+      <UiInput
+        size="sm"
         :id
         ref="titleInput"
         v-model="title"
@@ -187,9 +190,14 @@ defineExpose({ focus, select: choice.select });
     >
       {{ warning }}
     </p>
-    <p v-if="error" class="local-create__error" role="alert" data-testid="local-create-error">
+    <UiBanner
+      v-if="error"
+      tone="danger"
+      class="local-create__error"
+      data-testid="local-create-error"
+    >
       {{ error }}
-    </p>
+    </UiBanner>
     <div v-if="kind" class="start-row">
       <UiButton
         type="submit"
@@ -223,9 +231,6 @@ defineExpose({ focus, select: choice.select });
   max-width: 420px;
 }
 .namefield input {
-  min-height: var(--control-h-touch);
-  background: var(--surface-1);
-  font-size: var(--text-lg);
   font-weight: var(--weight-medium);
 }
 .templates {
@@ -307,8 +312,6 @@ defineExpose({ focus, select: choice.select });
 }
 .local-create__error {
   margin: 0;
-  color: var(--danger);
-  font-size: var(--text-sm);
 }
 @media (max-width: 760px) {
   .templates {

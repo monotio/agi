@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiSelect from "../../ui/UiSelect.vue";
 import { frameTask } from "../../ui/frameTask.ts";
 import { numberedLabel } from "../../../../src/logic/numberedLabels.ts";
 
@@ -213,11 +214,11 @@ function onKey(event: KeyboardEvent): void {
   >
     <header class="room-preview__head">
       <h3 id="room-preview-title">In room</h3>
-      <select v-if="rooms.length > 1" v-model.number="room" aria-label="Room">
+      <UiSelect size="sm" v-if="rooms.length > 1" v-model="room" aria-label="Room">
         <option v-for="option in rooms" :key="option.room" :value="option.room">
           {{ numberedLabel("room", option.room, { rooms }, "option") }}
         </option>
-      </select>
+      </UiSelect>
       <span v-else-if="entry">{{ numberedLabel("room", entry.room, { rooms }) }}</span>
       <UiButton
         v-if="short && picture"
@@ -288,14 +289,6 @@ function onKey(event: KeyboardEvent): void {
 }
 .room-preview__show {
   margin-left: auto;
-}
-.room-preview__head select {
-  height: var(--control-h-sm);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-sm);
-  color: var(--ink);
-  background: var(--surface-2);
-  font: var(--text-xs) var(--font-sans);
 }
 .room-preview__head span {
   color: var(--ink-2);

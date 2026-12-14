@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiBanner from "../ui/UiBanner.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 import type { StudioNotice } from "./useStudioNotice.ts";
@@ -31,81 +32,76 @@ const RECOVERY_LABELS: Record<CommitRecovery, string> = {
 </script>
 
 <template>
-  <span
-    v-if="banner"
-    class="status-notice status-notice--error"
-    role="alert"
-    data-testid="studio-commit-error"
-  >
+  <UiBanner v-if="banner" tone="danger" class="status-notice" data-testid="studio-commit-error">
     <span class="status-notice__text">{{ banner.message }}</span>
-    <UiButton
-      size="sm"
-      :data-recovery="banner.recovery"
-      data-testid="studio-recover"
-      @click="emit('recover', banner.recovery)"
-    >
-      {{ RECOVERY_LABELS[banner.recovery] }}
-    </UiButton>
-    <UiIconButton
-      icon="x"
-      label="Close"
-      size="sm"
-      data-testid="studio-commit-error-close"
-      @click="emit('close')"
-    />
-  </span>
-  <span
-    v-else-if="notice"
-    class="status-notice"
-    :class="`status-notice--${notice.tone}`"
-    role="status"
-  >
-    <span class="status-notice__text" data-testid="studio-notice">{{ notice.text }}</span>
-    <UiButton
-      v-if="notice.action"
-      size="sm"
-      data-testid="studio-notice-action"
-      @click="notice.action.run()"
-      >{{ notice.action.label }}</UiButton
-    >
-    <details v-if="notice.detail" class="status-notice__details" data-testid="studio-notice-detail">
-      <summary>Details</summary>
-      <p>{{ notice.detail }}</p>
-    </details>
-    <UiIconButton
-      icon="x"
-      label="Close"
-      size="sm"
-      data-testid="studio-notice-close"
-      @click="emit('dismiss')"
-    />
-  </span>
+    <template #action>
+      <UiButton
+        size="sm"
+        :data-recovery="banner.recovery"
+        data-testid="studio-recover"
+        @click="emit('recover', banner.recovery)"
+      >
+        {{ RECOVERY_LABELS[banner.recovery] }}
+      </UiButton>
+      <UiIconButton
+        icon="x"
+        label="Close"
+        size="sm"
+        data-testid="studio-commit-error-close"
+        @click="emit('close')"
+      />
+    </template>
+  </UiBanner>
+  <UiBanner v-else-if="notice" :tone="notice.tone" class="status-notice">
+    <span class="status-notice__content">
+      <span class="status-notice__text" data-testid="studio-notice">{{ notice.text }}</span>
+      <details
+        v-if="notice.detail"
+        class="status-notice__details"
+        data-testid="studio-notice-detail"
+      >
+        <summary>Details</summary>
+        <p>{{ notice.detail }}</p>
+      </details>
+    </span>
+    <template #action>
+      <UiButton
+        v-if="notice.action"
+        size="sm"
+        data-testid="studio-notice-action"
+        @click="notice.action.run()"
+        >{{ notice.action.label }}</UiButton
+      >
+      <UiIconButton
+        icon="x"
+        label="Close"
+        size="sm"
+        data-testid="studio-notice-close"
+        @click="emit('dismiss')"
+      />
+    </template>
+  </UiBanner>
 </template>
 
 <style scoped>
 .status-notice {
   position: relative;
-  display: inline-flex;
   flex: 0 1 auto;
-  align-items: center;
   gap: var(--space-2);
   min-width: 24ch;
-  font-family: var(--font-sans);
+  padding: var(--space-1) var(--space-2);
   font-size: var(--text-xs);
   line-height: 1.2;
   white-space: normal;
 }
-.status-notice__text {
+.status-notice__content {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   min-width: 0;
 }
-.status-notice--warn .status-notice__text {
-  color: var(--warn);
-}
-.status-notice--ok .status-notice__text {
-  color: var(--ok);
-}
-.status-notice--error .status-notice__text {
-  color: var(--danger);
+.status-notice__text {
+  min-width: 0;
 }
 .status-notice__details {
   flex: none;

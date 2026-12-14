@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import UiSelect from "../../ui/UiSelect.vue";
+import UiInput from "../../ui/UiInput.vue";
 import { numberedLabel } from "../../../../src/logic/numberedLabels.ts";
 import { useProjectLabels } from "../../shell/useProjectLabels.ts";
 import UiIcon from "../../ui/UiIcon.vue";
@@ -24,6 +26,8 @@ import {
   retimeSound,
 } from "../sound/soundEdits.ts";
 import UiButton from "../../ui/UiButton.vue";
+import UiBanner from "../../ui/UiBanner.vue";
+import UiDisclosure from "../../ui/UiDisclosure.vue";
 import UiExplain from "../../ui/UiExplain.vue";
 import SoundGrid from "../sound/SoundGrid.vue";
 import SoundTracker from "../sound/SoundTracker.vue";
@@ -74,6 +78,7 @@ const drafts = ref<Partial<Record<SoundField, string>>>({});
 const document = shallowRef(importSoundDocument(props.bytes, { profileId: props.profileId }));
 const tempo = ref(props.tempo);
 const selected = ref<string>();
+const detailsOpen = ref(false);
 const tracks = computed(() => document.value.tracks());
 const event = computed(() => tracks.value?.flat().find((entry) => entry.id === selected.value));
 const timedNotes = computed(() => timedSoundEvents(document.value));
@@ -347,12 +352,13 @@ const soundLabel = computed(() =>
         <div v-if="tracks" class="sound-timing">
           <label class="sound-tempo"
             >Tempo
-            <input
+            <UiInput
+              size="sm"
               type="number"
               aria-label="Tempo"
               :disabled="readOnly"
               :title="readOnly ? 'Editing is paused in this tab' : undefined"
-              :value="drafts.tempo ?? tempo"
+              :model-value="drafts.tempo ?? tempo"
               @input="draft('tempo', $event)"
               min="40"
               max="240"
@@ -361,12 +367,12 @@ const soundLabel = computed(() =>
           </label>
           <label class="sound-snap"
             >Snap
-            <select aria-label="Snap" v-model.number="division">
+            <UiSelect size="sm" aria-label="Snap" v-model="division">
               <option :value="16">1/16 · ¼ beat</option>
               <option :value="8">⅛ · ½ beat</option>
               <option :value="4">¼ · 1 beat</option>
               <option :value="2">½ · 2 beats</option>
-            </select>
+            </UiSelect>
           </label>
         </div>
         <UiButton
@@ -518,12 +524,13 @@ const soundLabel = computed(() =>
           </h3>
           <div class="sound-footer-volume">
             <label v-if="'attenuation' in event.data" :title="VOCABULARY.volume.help"
-              >Volume<input
+              >Volume<UiInput
+                size="sm"
                 type="number"
                 aria-label="Volume"
                 :disabled="readOnly"
                 :title="readOnly ? 'Editing is paused in this tab' : undefined"
-                :value="drafts.volume ?? attenuationToVolume(event.data.attenuation)"
+                :model-value="drafts.volume ?? attenuationToVolume(event.data.attenuation)"
                 @input="draft('volume', $event)"
                 min="0"
                 max="15"
@@ -543,24 +550,32 @@ const soundLabel = computed(() =>
             >
           </div>
         </div>
-        <details class="sound-details">
-          <summary>Details</summary>
+        <UiDisclosure
+          :id="`sound-event-${event.id}`"
+          v-model:open="detailsOpen"
+          label="Details"
+          variant="inline"
+          class="sound-details"
+          :test-id="`sound-event-${event.id}-details`"
+        >
           <div class="sound-fields">
             <label v-if="event.lane < 3 && event.data.kind !== 'raw'" :title="VOCABULARY.pitch.help"
-              >Note<input
+              >Note<UiInput
+                size="sm"
                 aria-label="Note"
                 :disabled="readOnly"
                 :title="readOnly ? 'Editing is paused in this tab' : undefined"
-                :value="drafts.note ?? pitch(event)"
+                :model-value="drafts.note ?? pitch(event)"
                 @input="draft('note', $event)"
                 @change="commit('note', () => friendly(event!.id, { note: value($event) }))"
             /></label>
             <label v-if="event.lane === 3 && event.data.kind !== 'raw'"
-              >Noise<select
+              >Noise<UiSelect
+                size="sm"
                 aria-label="Noise pattern"
                 :disabled="readOnly"
                 :title="readOnly ? 'Editing is paused in this tab' : undefined"
-                :value="event.data.kind === 'noise' ? event.data.control : 'rest'"
+                :model-value="event.data.kind === 'noise' ? event.data.control : 'rest'"
                 @change="
                   change((doc) =>
                     doc.replaceEventData(
@@ -584,15 +599,16 @@ const soundLabel = computed(() =>
                 >
                   {{ name }}
                 </option>
-              </select></label
+              </UiSelect></label
             >
             <label
-              >Length<input
+              >Length<UiInput
+                size="sm"
                 type="number"
                 aria-label="Length in beats"
                 :disabled="readOnly"
                 :title="readOnly ? 'Editing is paused in this tab' : undefined"
-                :value="drafts.beats ?? beats(event)"
+                :model-value="drafts.beats ?? beats(event)"
                 @input="draft('beats', $event)"
                 min="0.001"
                 step="0.25"
@@ -608,12 +624,13 @@ const soundLabel = computed(() =>
           </p>
           <div class="sound-fields">
             <label
-              >Ticks<input
+              >Ticks<UiInput
+                size="sm"
                 type="number"
                 aria-label="Ticks"
                 :disabled="readOnly"
                 :title="readOnly ? 'Editing is paused in this tab' : undefined"
-                :value="drafts.ticks ?? event.durationTicks"
+                :model-value="drafts.ticks ?? event.durationTicks"
                 @input="draft('ticks', $event)"
                 min="0"
                 max="65536"
@@ -624,12 +641,13 @@ const soundLabel = computed(() =>
                 "
             /></label>
             <label v-if="event.data.kind === 'tone'"
-              >Divisor<input
+              >Divisor<UiInput
+                size="sm"
                 type="number"
                 aria-label="Divisor"
                 :disabled="readOnly"
                 :title="readOnly ? 'Editing is paused in this tab' : undefined"
-                :value="drafts.divisor ?? event.data.divisor"
+                :model-value="drafts.divisor ?? event.data.divisor"
                 @input="draft('divisor', $event)"
                 min="1"
                 max="1023"
@@ -640,12 +658,13 @@ const soundLabel = computed(() =>
                 "
             /></label>
             <label v-if="'attenuation' in event.data"
-              >Attenuation<input
+              >Attenuation<UiInput
+                size="sm"
                 type="number"
                 aria-label="Attenuation"
                 :disabled="readOnly"
                 :title="readOnly ? 'Editing is paused in this tab' : undefined"
-                :value="drafts.attenuation ?? event.data.attenuation"
+                :model-value="drafts.attenuation ?? event.data.attenuation"
                 @input="draft('attenuation', $event)"
                 min="0"
                 max="15"
@@ -662,12 +681,12 @@ const soundLabel = computed(() =>
             Raw bytes: {{ event.data.toneLow }}, {{ event.data.toneHigh }},
             {{ event.data.control }}. Length can be changed.
           </p>
-        </details>
+        </UiDisclosure>
       </section>
       <p class="sound-help">Drop a MIDI or VGM file here or onto the game.</p>
     </template>
     <p v-else>This SOUND uses an inspection format. {{ document.diagnostics.join(" ") }}</p>
-    <p v-if="notice" class="workspace-error" role="alert">{{ notice }}</p>
+    <UiBanner v-if="notice" tone="warn" class="workspace-error">{{ notice }}</UiBanner>
   </div>
 </template>
 <style scoped>
@@ -791,17 +810,12 @@ p {
   border: 1px solid var(--hairline);
   border-radius: var(--radius-sm);
 }
-.sound-preset,
 .sound-snap,
 .sound-footer label {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   font-size: var(--text-xs);
-}
-.sound-preset select,
-.sound-snap select {
-  width: auto;
 }
 .sound-footer {
   font-size: var(--text-xs);
@@ -866,25 +880,13 @@ p {
   flex: 1 1 5em;
   min-width: 0;
 }
-input,
-select {
-  box-sizing: border-box;
+.sound-fields .ui-select {
   width: 100%;
   min-width: 0;
-  padding: var(--space-2);
-  color: var(--ink);
-  background: var(--surface-0);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-sm);
-  font: inherit;
 }
 .sound-details {
   margin-top: var(--space-4);
   font-size: var(--text-sm);
-}
-.sound-details summary {
-  cursor: pointer;
-  color: var(--ink-2);
 }
 .sound-details p {
   margin-top: var(--space-3);

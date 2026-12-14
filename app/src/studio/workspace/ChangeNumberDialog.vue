@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import UiInput from "../../ui/UiInput.vue";
 import { documentLabel } from "../../../../src/logic/numberedLabels.ts";
 import { projectLabelContext } from "../../shell/projectLabelContext.ts";
 import { computed, ref, shallowRef } from "vue";
 import UiDialog from "../../ui/UiDialog.vue";
+import UiBanner from "../../ui/UiBanner.vue";
 import UiButton from "../../ui/UiButton.vue";
 import { prepareProjectRenumber } from "../../../../src/authoring/projectRenumber.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
@@ -52,7 +54,8 @@ function preview(): void {
       <p>{{ documentLabel(resource, labels) }} and its references move together.</p>
       <label class="renumber-field"
         >Number
-        <input
+        <UiInput
+          size="sm"
           v-model="number"
           type="number"
           :min="resource.startsWith('logic:') ? 1 : 0"
@@ -77,7 +80,7 @@ function preview(): void {
         </li>
       </ul>
     </div>
-    <p v-if="problem || error" role="alert">{{ problem || error }}</p>
+    <UiBanner v-if="problem || error" tone="danger">{{ problem || error }}</UiBanner>
     <template #footer>
       <UiButton variant="ghost" :disabled="busy" @click="open = false">Cancel</UiButton>
       <UiButton v-if="!plan" type="submit" form="change-number" :disabled="busy">Continue</UiButton>
@@ -95,13 +98,6 @@ function preview(): void {
 }
 .renumber-field input {
   width: 100%;
-  padding: var(--space-2);
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  color: var(--ink);
-  font: inherit;
-  box-sizing: border-box;
 }
 .renumber-uses {
   margin: 0;

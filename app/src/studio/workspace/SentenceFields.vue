@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiInput from "../../ui/UiInput.vue";
 import { computed, watch } from "vue";
 import type { AgiProfile } from "../../../../src/runtime/profile.ts";
 import { parseSentence } from "../../../../src/runtime/parser.ts";
@@ -86,7 +87,12 @@ const check = computed(() => {
 </script>
 <template>
   <label
-    >When the player types…<input v-model="command" placeholder="look at sun" required :disabled
+    >When the player types…<UiInput
+      size="sm"
+      v-model="command"
+      placeholder="look at sun"
+      required
+      :disabled
   /></label>
   <p
     v-if="check.answers.length"
@@ -108,7 +114,15 @@ const check = computed(() => {
   >
   <template v-if="reply">
     <label
-      >The game says…<textarea v-model="response" required maxlength="512" rows="2" :disabled />
+      >The game says…<UiInput
+        tag="textarea"
+        size="sm"
+        v-model="response"
+        required
+        maxlength="512"
+        rows="2"
+        :disabled
+      />
     </label>
     <AgiMessagePreview v-if="response" :text="response" :profile="profile" />
   </template>
@@ -120,17 +134,6 @@ label {
   margin: var(--space-3) 0;
   font-size: var(--text-sm);
   color: var(--ink-2);
-}
-input,
-textarea {
-  box-sizing: border-box;
-  width: 100%;
-  padding: var(--space-2);
-  background: var(--surface-0);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  color: var(--ink);
-  font: inherit;
 }
 textarea {
   resize: vertical;

@@ -3,6 +3,7 @@ import { VOCABULARY } from "../../../src/vocabulary.ts";
 import { computed, nextTick, onWatcherCleanup, ref, useTemplateRef, watch } from "vue";
 import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
+import UiKbd from "../ui/UiKbd.vue";
 import type { IconName } from "../ui/icons.ts";
 import StudioCurrentValues from "./StudioCurrentValues.vue";
 import type { LensUnlocks } from "./studioLocks.ts";
@@ -166,7 +167,7 @@ watch(scroller, (el) => {
                 :data-tool="entry.id"
                 @click="tool = entry.id"
               />
-              <kbd aria-hidden="true">{{ TOOL_SHORTCUTS[entry.id] }}</kbd>
+              <UiKbd aria-hidden="true">{{ TOOL_SHORTCUTS[entry.id] }}</UiKbd>
             </div>
           </template>
           <span class="tool-rail__sep" aria-hidden="true"></span>
@@ -181,7 +182,7 @@ watch(scroller, (el) => {
               data-testid="studio-probe-toggle"
               @click="emit('probe')"
             />
-            <kbd aria-hidden="true">{{ TOOL_SHORTCUTS.probe }}</kbd>
+            <UiKbd aria-hidden="true">{{ TOOL_SHORTCUTS.probe }}</UiKbd>
           </div>
           <div class="tool-rail__tool">
             <UiIconButton
@@ -193,7 +194,7 @@ watch(scroller, (el) => {
               data-tool="hand"
               @click="tool = 'hand'"
             />
-            <kbd aria-hidden="true">{{ TOOL_SHORTCUTS.hand }}</kbd>
+            <UiKbd aria-hidden="true">{{ TOOL_SHORTCUTS.hand }}</UiKbd>
           </div>
         </div>
       </div>
@@ -345,8 +346,6 @@ watch(scroller, (el) => {
   position: absolute;
   right: 1px;
   bottom: 0;
-  color: var(--ink-3);
-  font: var(--text-2xs) / 1 var(--font-mono);
   pointer-events: none;
 }
 .tool-rail__sep {

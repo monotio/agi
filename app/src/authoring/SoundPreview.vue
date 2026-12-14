@@ -36,9 +36,9 @@ defineProps<{
 <style scoped>
 .sound-previews {
   display: grid;
-  gap: 8px;
-  margin: 10px 0;
-  padding: 10px;
+  gap: var(--space-3);
+  margin: var(--space-4) 0;
+  padding: var(--space-4);
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius);
   background: var(--surface-0);
@@ -50,7 +50,7 @@ defineProps<{
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 6px 10px;
+  gap: var(--space-2) var(--space-3);
   margin: 0;
 }
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiInput from "../../ui/UiInput.vue";
 import { numberedLabel } from "../../../../src/logic/numberedLabels.ts";
 import { useProjectLabels } from "../../shell/useProjectLabels.ts";
 import UiIcon from "../../ui/UiIcon.vue";
@@ -69,10 +70,11 @@ function add(): void {
       <tbody>
         <tr v-for="(row, index) in rows" :key="index">
           <td>
-            <input
+            <UiInput
+              size="sm"
               :readonly="readOnly"
               :aria-label="numberedLabel('inventory', index, { ...labels, name: row[0] }, 'option')"
-              :value="row[0]"
+              :model-value="row[0]"
               @change="update(index, 0, ($event.target as HTMLInputElement).value)"
             />
             <small>{{ numberedLabel("inventory", index) }}</small>
@@ -137,15 +139,6 @@ th {
 td {
   padding: var(--space-2);
   border-top: 1px solid var(--hairline);
-}
-input {
-  box-sizing: border-box;
-  width: 100%;
-  padding: var(--space-2);
-  color: var(--ink);
-  background: var(--surface-0);
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius);
 }
 .table-room-label {
   display: none;

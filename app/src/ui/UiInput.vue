@@ -10,7 +10,7 @@ const { tag = "input", size = "md" } = defineProps<{
   tag?: "input" | "textarea";
   size?: "sm" | "md";
 }>();
-const model = defineModel<string | number>();
+const model = defineModel<string | number | undefined>();
 defineOptions({ inheritAttrs: false });
 const control = useTemplateRef("control");
 defineExpose({

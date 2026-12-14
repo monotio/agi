@@ -1,8 +1,12 @@
 <script setup lang="ts">
+import UiSelect from "../ui/UiSelect.vue";
+import UiInput from "../ui/UiInput.vue";
 import { numberedLabel, numberedOptions } from "../../../src/logic/numberedLabels.ts";
 import { useProjectLabels } from "../shell/useProjectLabels.ts";
 import { computed, ref, watch } from "vue";
+import UiBanner from "../ui/UiBanner.vue";
 import UiButton from "../ui/UiButton.vue";
+import UiDisclosure from "../ui/UiDisclosure.vue";
 import UiChip from "../ui/UiChip.vue";
 import UiExplain from "../ui/UiExplain.vue";
 import { explain } from "./studioTerms.ts";
@@ -267,10 +271,9 @@ const roomChoices = computed(() => {
           <dt data-testid="walk-result-place">{{ place?.term }}</dt>
           <dd data-testid="walk-result-end">{{ place?.text }}</dd>
         </dl>
-        <details>
-          <summary>Engine detail</summary>
+        <UiDisclosure id="walk-engine-detail" label="Engine detail" variant="inline">
           <p>{{ result.result.reason }}</p>
-        </details>
+        </UiDisclosure>
         <div class="walk-panel__actions">
           <UiButton size="sm" icon="redo" data-testid="walk-again" @click="walk.again()">
             Test again
@@ -289,21 +292,21 @@ const roomChoices = computed(() => {
           </UiButton>
         </div>
       </div>
-      <p v-if="walk.failure.value" class="walk-panel__fail" role="alert">
+      <UiBanner v-if="walk.failure.value" tone="danger" class="walk-panel__banner">
         {{ walk.failure.value }}
-      </p>
+      </UiBanner>
     </section>
 
     <section class="walk-panel__sec" data-role="doors">
       <h3>Doors</h3>
-      <p
+      <UiBanner
         v-for="problem in walk.logicDiagnostics.value"
         :key="`${problem.line}:${problem.code}`"
-        class="walk-panel__fail"
-        role="alert"
+        tone="danger"
+        class="walk-panel__banner"
       >
         {{ ruleProblemText(problem) }}
-      </p>
+      </UiBanner>
       <p v-if="walk.doors.value.length === 0" class="walk-panel__note">No exits yet.</p>
       <ul v-else class="walk-panel__doors" aria-label="Doors">
         <li v-for="door in walk.doors.value" :key="door.id">
@@ -345,9 +348,10 @@ const roomChoices = computed(() => {
         <template v-if="selected.editable">
           <label class="walk-panel__field">
             <span>Leads to</span>
-            <select
+            <UiSelect
+              size="sm"
               class="walk-panel__input"
-              :value="selected.destination"
+              :model-value="selected.destination"
               data-testid="door-destination"
               :disabled="!walk.canEditDoors.value"
               @change="onDestination"
@@ -357,13 +361,14 @@ const roomChoices = computed(() => {
                   numberedLabel("room", choice.room, { ...labels, name: choice.title }, "option")
                 }}
               </option>
-            </select>
+            </UiSelect>
           </label>
           <label class="walk-panel__field">
             <span>Opens when</span>
-            <select
+            <UiSelect
+              size="sm"
               class="walk-panel__input"
-              :value="flagValue"
+              :model-value="flagValue"
               data-testid="door-flag"
               :disabled="!walk.canEditDoors.value"
               @change="onFlag"
@@ -383,10 +388,11 @@ const roomChoices = computed(() => {
                 }}
                 is set
               </option>
-            </select>
+            </UiSelect>
           </label>
           <form class="walk-panel__row" @submit.prevent="applyNewFlag">
-            <input
+            <UiInput
+              size="sm"
               v-model="newFlag"
               class="walk-panel__input"
               placeholder="or a new flag name"
@@ -397,17 +403,18 @@ const roomChoices = computed(() => {
               >Use</UiButton
             >
           </form>
-          <p v-if="walk.flagError.value" class="walk-panel__fail" role="alert">
+          <UiBanner v-if="walk.flagError.value" tone="danger" class="walk-panel__banner">
             {{ walk.flagError.value }}
-          </p>
+          </UiBanner>
           <template v-if="selected.box">
             <label class="walk-panel__field">
               <span class="walk-panel__with"
                 >Follows <UiExplain v-bind="explain('follows')"
               /></span>
-              <select
+              <UiSelect
+                size="sm"
                 class="walk-panel__input"
-                :value="selected.item ?? ''"
+                :model-value="selected.item ?? ''"
                 data-testid="door-follows"
                 :disabled="!walk.canEditDoors.value"
                 @change="onFollows"
@@ -416,17 +423,18 @@ const roomChoices = computed(() => {
                 <option v-for="item in items" :key="item.id" :value="item.id">
                   {{ item.label }}
                 </option>
-              </select>
+              </UiSelect>
             </label>
             <div class="walk-panel__box" role="group" aria-label="Door box">
               <label v-for="[field, name] in BOX_FIELDS" :key="field">
                 <span>{{ name }}</span>
-                <input
+                <UiInput
+                  size="sm"
                   class="walk-panel__input walk-panel__num"
                   type="number"
                   min="0"
                   :max="field[0] === 'x' ? 159 : 167"
-                  :value="boxInputs[field] ?? selected.box[field]"
+                  :model-value="boxInputs[field] ?? selected.box[field]"
                   :data-testid="`door-box-${field}`"
                   :disabled="!walk.canEditDoors.value"
                   @input="typeBox($event, field)"
@@ -434,7 +442,9 @@ const roomChoices = computed(() => {
                 />
               </label>
             </div>
-            <p v-if="boxError" class="walk-panel__fail" role="alert">{{ boxError }}</p>
+            <UiBanner v-if="boxError" tone="danger" class="walk-panel__banner">{{
+              boxError
+            }}</UiBanner>
           </template>
           <div class="walk-panel__actions">
             <UiButton
@@ -543,9 +553,8 @@ const roomChoices = computed(() => {
   margin: 0;
   color: var(--ink-2);
 }
-.walk-panel__fail {
-  margin: 0;
-  color: var(--danger);
+.walk-panel__banner {
+  font-size: var(--text-xs);
 }
 .walk-panel__card {
   display: grid;
@@ -576,11 +585,11 @@ const roomChoices = computed(() => {
   margin: 0;
   font-family: var(--font-mono);
 }
-.walk-panel__card details {
+.walk-panel__card .ui-disclosure {
   color: var(--ink-3);
   font-size: var(--text-2xs);
 }
-.walk-panel__card details p {
+.walk-panel__card .ui-disclosure p {
   margin: var(--space-1) 0 0;
 }
 .walk-panel__actions {
@@ -644,19 +653,7 @@ const roomChoices = computed(() => {
   font-size: var(--text-2xs);
 }
 .walk-panel__input {
-  box-sizing: border-box;
   width: 100%;
-  min-height: var(--control-h-sm);
-  padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius);
-  color: var(--ink);
-  background: var(--surface-sunken);
-  font: var(--text-sm) / var(--leading) var(--font-sans);
-}
-.walk-panel__input:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -1px;
 }
 .walk-panel__row {
   display: flex;
