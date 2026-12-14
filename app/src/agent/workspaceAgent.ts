@@ -26,9 +26,7 @@ import {
 } from "./agentImageGenerator.ts";
 import { imageGenerationPromptNote } from "../../../src/agent/prompt.ts";
 import {
-  createAnthropicConversation,
-  createGeminiConversation,
-  createOpenAiConversation,
+  createLlmConversation,
   LlmResponseError,
   LlmRefusalError,
   type LlmConfig,
@@ -200,13 +198,8 @@ function conversation(
   catalog: readonly ToolDefinition[] = WORKSPACE_AGENT_TOOLS,
   sessionId?: string,
 ): UnifiedConversation {
-  if (config.provider === "openai")
-    return createOpenAiConversation(config, transcript, sessionId, run, catalog);
-  if (config.provider === "anthropic")
-    return createAnthropicConversation(config, transcript, run, catalog, sessionId);
-  if (config.provider === "gemini")
-    return createGeminiConversation(config, transcript, run, catalog, sessionId);
-  return stubConversation(transcript);
+  if (config.provider === "stub") return stubConversation(transcript);
+  return createLlmConversation({ config, transcript, run, catalog, sessionId });
 }
 /** Offline authoring uses real validation and admission, with a deterministic resource edit. */
 function stubConversation(initial: unknown[]): UnifiedConversation {

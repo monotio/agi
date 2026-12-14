@@ -88,10 +88,8 @@ import {
   type WorldPlan,
 } from "../../../src/agent/worldPlan.ts";
 import {
-  createAnthropicConversation,
-  createGeminiConversation,
+  createLlmConversation,
   LlmResponseError,
-  createOpenAiConversation,
   type LlmConfig,
   type UnifiedConversation,
   type LlmTurnResult,
@@ -353,34 +351,14 @@ export class AgentSession implements AgentHandler {
     hasImageGen: boolean,
   ): UnifiedConversation | null {
     const sessionCatalog = toolCatalogWithImageGen(AGENT_TOOLS, hasImageGen);
-    if (this.config.provider === "anthropic" && this.config.apiKey.trim()) {
-      return createAnthropicConversation(
-        this.config,
-        transcript,
-        this.task,
-        sessionCatalog,
-        sessionId,
-      );
-    }
-    if (this.config.provider === "openai" && this.config.apiKey.trim()) {
-      return createOpenAiConversation(
-        this.config,
-        transcript,
-        sessionId,
-        this.task,
-        sessionCatalog,
-      );
-    }
-    if (this.config.provider === "gemini" && this.config.apiKey.trim()) {
-      return createGeminiConversation(
-        this.config,
-        transcript,
-        this.task,
-        sessionCatalog,
-        sessionId,
-      );
-    }
-    return null;
+    if (this.config.provider === "stub" || !this.config.apiKey.trim()) return null;
+    return createLlmConversation({
+      config: this.config,
+      transcript,
+      run: this.task,
+      catalog: sessionCatalog,
+      sessionId,
+    });
   }
 
   /**
@@ -1494,18 +1472,13 @@ Answer the player's question using evidence from inspection when needed. For hin
         AGENT_TOOLS,
         Boolean(this.resolveImageGenerator()),
       );
-      if (this.config.provider === "openai" && this.config.apiKey.trim())
-        this.conversation = createOpenAiConversation(
-          this.config,
-          [],
-          undefined,
-          this.task,
-          roomCatalog,
-        );
-      else if (this.config.provider === "anthropic" && this.config.apiKey.trim())
-        this.conversation = createAnthropicConversation(this.config, [], this.task, roomCatalog);
-      else if (this.config.provider === "gemini" && this.config.apiKey.trim())
-        this.conversation = createGeminiConversation(this.config, [], this.task, roomCatalog);
+      if (this.config.provider !== "stub" && this.config.apiKey.trim())
+        this.conversation = createLlmConversation({
+          config: this.config,
+          transcript: [],
+          run: this.task,
+          catalog: roomCatalog,
+        });
       try {
         return await this.prepareRoom(req, beforeAdopt, attachments);
       } finally {

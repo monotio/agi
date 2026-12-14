@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   createAnthropicConversation,
   createGeminiConversation,
+  createLlmConversation,
   createOpenAiConversation,
 } from "../src/agent/llmClient.ts";
 import { ProviderRequestError } from "../src/agent/providerFailure.ts";
@@ -13,6 +14,81 @@ import { AGENT_TOOLS } from "../../src/agent/tools.ts";
 test("every selectable model has a tested capability entry", () => {
   for (const option of Object.values(MODEL_OPTIONS).flat())
     assert.ok(MODEL_CAPABILITIES[option.id], `missing capability for ${option.id}`);
+});
+
+test("createLlmConversation dispatches each provider with one options shape", async (t) => {
+  type Provider = "anthropic" | "openai" | "gemini";
+  const requests: { provider: Provider; body: Record<string, unknown> }[] = [];
+  let activeProvider: Provider = "anthropic";
+  t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
+    requests.push({ provider: activeProvider, body: JSON.parse(String(init?.body)) });
+    const headers = { "content-type": "text/event-stream" };
+    if (activeProvider === "anthropic")
+      return new Response(
+        providerSse("anthropic", {
+          id: "anthropic-reply",
+          type: "message",
+          role: "assistant",
+          content: [],
+          usage: { input_tokens: 1, output_tokens: 1 },
+        }),
+        { headers },
+      );
+    if (activeProvider === "openai")
+      return new Response(
+        providerSse("openai", {
+          id: "openai-reply",
+          status: "completed",
+          usage: { input_tokens: 1, output_tokens: 1 },
+          output: [],
+        }),
+        { headers },
+      );
+    return new Response(
+      providerSse("gemini", {
+        candidates: [{ content: { role: "model", parts: [] }, finishReason: "STOP" }],
+        usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+      }),
+      { headers },
+    );
+  });
+
+  for (const provider of ["anthropic", "openai", "gemini"] as const) {
+    activeProvider = provider;
+    let runRequests = 0;
+    const run = {
+      request: async <T>(send: (signal: AbortSignal, maxTokens: number) => Promise<T>) => {
+        runRequests++;
+        return send(new AbortController().signal, 1024);
+      },
+      updateProgress() {},
+      recordStreamUsage() {},
+      markUsageIncomplete() {},
+    } as never;
+    const conversation = createLlmConversation({
+      config: { provider, model: "test", apiKey: "offline" },
+      transcript: [],
+      run,
+      catalog: [],
+      sessionId: `session-${provider}`,
+    });
+    assert.equal(conversation.getSessionId?.(), `session-${provider}`);
+    await conversation.sendUserMessage("hello");
+    assert.equal(runRequests, 1, `${provider} receives the same run option`);
+  }
+
+  const byProvider: Partial<Record<Provider, Record<string, unknown>>> = {};
+  for (const request of requests) byProvider[request.provider] = request.body;
+  assert.equal(requests.length, 3);
+  assert.ok(Array.isArray(byProvider["anthropic"]?.["messages"]));
+  assert.equal(
+    (byProvider["anthropic"]?.["metadata"] as { user_id?: string }).user_id,
+    "session-anthropic",
+  );
+  assert.ok(Array.isArray(byProvider["openai"]?.["input"]));
+  assert.equal(byProvider["openai"]?.["prompt_cache_key"], "monotio_agi.session.session-openai");
+  assert.ok(Array.isArray(byProvider["gemini"]?.["contents"]));
+  assert.ok(byProvider["gemini"]?.["systemInstruction"]);
 });
 
 test("OpenAI reports usage, keeps stable tools and refuses truncated calls before execution", async (t) => {
