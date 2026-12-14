@@ -60,7 +60,7 @@ defineExpose({
 }
 .ui-input--sm {
   min-height: var(--control-h-sm);
-  padding-inline: var(--space-3);
+  padding: var(--space-1) var(--space-3);
   font-size: var(--text-sm);
 }
 .ui-input--area {
