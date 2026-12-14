@@ -837,11 +837,13 @@ export function useWorkspaceParts(input: {
       const presets =
         kind === "sound" ? await import("../../../../src/sound/presets.ts") : undefined;
       if (editingPaused.value || session.value !== owner) return;
-      // Allocate after the imports, inside the busy turn they belong to.
-      const used = occupiedProjectNumbers(
-        workingSnapshot()?.documents() ?? {},
-        kind,
-        profile.value,
+      // Allocate after the imports, inside the busy turn they belong to, using
+      // existing resource slots so deleting and re-adding a referenced picture
+      // restores its number cleanly.
+      const used = new Set(
+        Object.keys(workingSnapshot()?.documents() ?? {})
+          .filter((key) => key.startsWith(`${kind}:`))
+          .map((key) => Number(key.split(":")[1])),
       );
       let num = 1;
       while (used.has(num) && num < 256) num++;

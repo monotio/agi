@@ -340,10 +340,15 @@ test("Watch from here seeks the walkthrough to the room's progress entry", async
     .toBe("playing");
   // The seek lands on the checkpoint, not the tape's start.
   await expect
-    .poll(() => page.evaluate(() => window.__AGI_REPLAY__?.latest?.state.room), {
-      timeout: 30_000,
-    })
-    .toBe(53);
+    .poll(
+      () =>
+        page.evaluate(() => ({
+          seeking: window.__AGI_STATE__?.walkthrough.seeking ?? true,
+          room: window.__AGI_REPLAY__?.latest?.state.room ?? null,
+        })),
+      { timeout: 30_000 },
+    )
+    .toEqual({ seeking: false, room: 53 });
   expect(await page.evaluate(() => window.__AGI_REPLAY__?.latest?.tick ?? 0)).toBeGreaterThan(3000);
 });
 

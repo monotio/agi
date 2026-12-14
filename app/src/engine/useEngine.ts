@@ -277,9 +277,13 @@ export function useEngine(
   // Mirrored from agentLog.ts's retention bound while its serializer stays lazy.
   const PENDING_LOG_MAX_ENTRIES = 500;
   let pendingLogDropped = 0;
+  let pendingNextSeq = 0;
   const loggerLoader = createLazySingleton(async () => {
     const { createAgentLogger } = await import("../agent/agentLog.ts");
-    return createAgentLogger(state, { initialOmittedEntries: pendingLogDropped });
+    return createAgentLogger(state, {
+      initialOmittedEntries: pendingLogDropped,
+      initialSeq: pendingNextSeq,
+    });
   });
   function drainPendingLog(instance: ReturnType<typeof createAgentLogger>): void {
     while (pendingLog.length > 0) {
@@ -302,22 +306,47 @@ export function useEngine(
       drainPendingLog(loaded);
       return loaded.logAgent(...entry);
     }
+    // Plain play-side log lines stay visible in state.agentLog without pulling
+    // agentLog.ts's serializer or audio preview code into Play's startup path.
+    if (entry[0] === "log" && entry[2] === undefined && pendingLog.length === 0) {
+      pendingNextSeq++;
+      state.agentLog.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        seq: pendingNextSeq,
+        timestamp: Date.now(),
+        kind: "log",
+        detail: entry[1],
+      });
+      while (state.agentLog.length > PENDING_LOG_MAX_ENTRIES) {
+        state.agentLog.shift();
+        pendingLogDropped++;
+        state.omittedLogEntries = pendingLogDropped;
+      }
+      return;
+    }
     pendingLog.push(entry);
-    // The deferred queue keeps the logger's entry bound before it loads;
-    // print-only play cannot grow memory without bound while the panel stays closed.
+    // The deferred queue keeps the logger's entry bound before it loads.
     if (pendingLog.length > PENDING_LOG_MAX_ENTRIES) {
       pendingLog.shift();
       pendingLogDropped++;
     }
-    // Ordinary play prints engine text to the activity log, but nobody can
-    // read that debug surface until it opens. Keep those entries queued;
-    // agent traffic and the panel itself pull the serializer in.
-    if (entry[0] !== "log") void prepareAgentLog().catch(() => {});
+    void prepareAgentLog().catch(() => {});
   };
   function clearAgentLog(): void {
     pendingLog.length = 0;
     pendingLogDropped = 0;
-    loggerLoader.peek()?.clearAgentLog();
+    pendingNextSeq = 0;
+    const loaded = loggerLoader.peek();
+    if (loaded) {
+      loaded.clearAgentLog();
+    } else {
+      state.agentLog = [];
+      state.omittedLogEntries = 0;
+      if (state.powerUp) {
+        state.powerUp.feedStart = 0;
+        state.powerUp.feedStartSeq = 1;
+      }
+    }
   }
   function releaseAgentAudioPreviews(): void {
     loggerLoader.peek()?.releaseAgentAudioPreviews();
@@ -474,6 +503,25 @@ export function useEngine(
       getWorker: link.getWorker,
       query: link.query,
     };
+    if (typeof window !== "undefined") {
+      try {
+        Object.defineProperty(window, "__AGI_TRACE__", {
+          get: () =>
+            state.agentLog.map((entry) => {
+              const copy = { ...entry };
+              delete copy.audio;
+              return copy;
+            }),
+          set: (val: unknown) => {
+            if (Array.isArray(val) && val.length === 0) clearAgentLog();
+          },
+          configurable: true,
+          enumerable: true,
+        });
+      } catch {
+        // createAgentLogger replaces this getter once loaded.
+      }
+    }
   }
 
   /**

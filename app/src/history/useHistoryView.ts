@@ -43,10 +43,17 @@ import {
   type TransportExtras,
   type TransportSource,
 } from "./useTransport.ts";
+import type * as HistoryStorage from "./historyStorage.ts";
+
+let historyStoragePromise: Promise<typeof HistoryStorage> | null = null;
 
 /** Tape storage loads when a batch first needs its outline or a tape action runs. */
-function loadHistoryStorage() {
-  return import("./historyStorage.ts");
+function loadHistoryStorage(): Promise<typeof HistoryStorage> {
+  historyStoragePromise ??= import("./historyStorage.ts").catch((error: unknown) => {
+    historyStoragePromise = null;
+    throw error;
+  });
+  return historyStoragePromise;
 }
 
 export interface HistoryViewMark {

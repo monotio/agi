@@ -34,7 +34,7 @@ import { createGameLibrary, provideGameLibrary } from "./library/useGameLibrary.
 import { createPresentation, providePresentation } from "./play/usePresentation.ts";
 import { readCrtAmount } from "./settings/crtPreference.ts";
 import SetupPanel from "./home/SetupPanel.vue";
-import { followEmptyProjectRoute } from "./home/emptyProjectRoute.ts";
+import { emptyProject, followEmptyProjectRoute } from "./home/emptyProjectRoute.ts";
 import StartOverNote from "./play/StartOverNote.vue";
 import { createFullscreenController } from "./play/fullscreen.ts";
 import {
@@ -967,7 +967,7 @@ watch(
             </UiButton>
           </template>
         </PlayArea>
-        <AgentDrawer />
+        <AgentDrawer v-if="state.phase === 'running' || emptyProject !== null" />
       </div>
     </div>
 

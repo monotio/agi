@@ -7,6 +7,11 @@ test("Play loads its surface while the game worker is loading", async ({ page })
   const workerRequested = Promise.withResolvers<void>();
   const releaseWorker = Promise.withResolvers<void>();
   await page.route("**/engine.worker.ts*", async (route) => {
+    const phase = await page.evaluate(() => window.__AGI_STATE__?.phase ?? "idle");
+    if (phase !== "loading") {
+      await route.continue();
+      return;
+    }
     workerRequested.resolve();
     await releaseWorker.promise;
     await route.continue();

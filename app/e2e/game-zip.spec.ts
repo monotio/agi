@@ -323,6 +323,11 @@ test("a v3 game can be imported, remixed, exported and opened in a fresh session
     const workerRequested = Promise.withResolvers<void>();
     const releaseWorker = Promise.withResolvers<void>();
     await friend.route("**/engine.worker.ts*", async (route) => {
+      const phase = await friend.evaluate(() => window.__AGI_STATE__?.phase ?? "idle");
+      if (phase !== "loading") {
+        await route.continue();
+        return;
+      }
       workerRequested.resolve();
       await releaseWorker.promise;
       await route.continue();

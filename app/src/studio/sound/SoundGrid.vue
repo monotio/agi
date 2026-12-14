@@ -445,6 +445,11 @@ function move(event: PointerEvent): void {
   }
   const alt = event.altKey;
   if (drag && drag.pointer === event.pointerId) {
+    if (
+      !drag.moving &&
+      dragExceedsThreshold({ originX: drag.originX, originY: drag.originY, x: cell.x, y: cell.y })
+    )
+      drag.moving = true;
     gestureFrame.schedule(() => {
       updateDrag(cell, alt);
       applyCursor();

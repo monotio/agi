@@ -458,13 +458,15 @@ function addHarness(viewModule: Promise<unknown>, documents: Record<string, stri
   return { add, actionBusy, edits, opened };
 }
 
-test("adding art uses references and metadata reservations when choosing its number", async () => {
+test("adding art picks the lowest absent resource number so a deleted picture can be replaced", async () => {
   const harness = addHarness(Promise.resolve({ buildView: () => new Uint8Array([1]) }), {
-    references: JSON.stringify([{ kind: "character", target: 1 }]),
+    "view:1": "present",
+    "logic:1": "load.pic(v0); draw.pic(v0); return;",
   });
   await harness.add("VIEWS");
-  assert.deepEqual(harness.edits, ["view:2"]);
-  assert.deepEqual(harness.opened, ["view:2"]);
+  await harness.add("PICTURES");
+  assert.deepEqual(harness.edits, ["view:2", "picture:1"]);
+  assert.deepEqual(harness.opened, ["view:2", "picture:1"]);
   assert.equal(harness.actionBusy.value, false);
 });
 

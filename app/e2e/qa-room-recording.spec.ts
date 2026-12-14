@@ -16,6 +16,16 @@ async function starter(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Start building", exact: true }).click();
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
   await expect(page.getByTestId("workspace-agent")).toBeEnabled();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession | null } }
+          ).__AGI_PROJECT__.getSession() !== null,
+      ),
+    )
+    .toBe(true);
 }
 async function record(page: Page): Promise<void> {
   await openWorkspaceAgent(page);

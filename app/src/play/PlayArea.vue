@@ -171,6 +171,7 @@ function onFocusMove(): void {
   }, 0);
 }
 let gamepadTimer: ReturnType<typeof setInterval> | null = null;
+let gamepadDiscoveryTimer: ReturnType<typeof setInterval> | null = null;
 /** The last sample posted; the worker hears only changes, never a 60 Hz stream. */
 let gamepadSent = "null";
 function postGamepad(sample: JoystickSample | null): void {
@@ -211,7 +212,14 @@ const pollGamepad = createGamepadPoll({
   presentation: () => screenPresentation.value,
 });
 function startGamepadPolling(): void {
-  if (gamepadTimer === null) gamepadTimer = setInterval(pollGamepad, 1000 / 60);
+  if (gamepadTimer === null)
+    gamepadTimer = setInterval(() => {
+      if (!connectedGamepad()) {
+        stopGamepadPolling();
+        return;
+      }
+      pollGamepad();
+    }, 1000 / 60);
 }
 function stopGamepadPolling(): void {
   if (gamepadTimer === null) return;
@@ -249,6 +257,11 @@ onMounted(() => {
   window.addEventListener("gamepadconnected", updateGamepadPolling);
   window.addEventListener("gamepaddisconnected", updateGamepadPolling);
   updateGamepadPolling();
+  // Browsers can reveal a pad in navigator.getGamepads() on first button press
+  // without firing gamepadconnected; check cheaply until 60 Hz polling starts.
+  gamepadDiscoveryTimer = setInterval(() => {
+    if (gamepadTimer === null && connectedGamepad()) startGamepadPolling();
+  }, 250);
   readKeyboard();
 });
 onBeforeUnmount(() => {
@@ -265,6 +278,10 @@ onBeforeUnmount(() => {
   window.removeEventListener("pointercancel", onWindowPointerEnd);
   window.removeEventListener("gamepadconnected", updateGamepadPolling);
   window.removeEventListener("gamepaddisconnected", updateGamepadPolling);
+  if (gamepadDiscoveryTimer !== null) {
+    clearInterval(gamepadDiscoveryTimer);
+    gamepadDiscoveryTimer = null;
+  }
   stopGamepadPolling();
   if (bridge.focusGameInput === focusGameInputBridge) bridge.focusGameInput = () => {};
   if (bridge.fillGameInput === fillGameInputBridge) bridge.fillGameInput = () => {};

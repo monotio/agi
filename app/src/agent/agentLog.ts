@@ -115,14 +115,20 @@ function takeAudio(data: unknown): { previews: AgentLogAudio[]; serializable: un
 /** Create an isolated agent activity logger and audio preview manager. */
 export function createAgentLogger(
   state: AgentLoggerState,
-  options?: { maxEntries?: number; maxBytes?: number; initialOmittedEntries?: number },
+  options?: {
+    maxEntries?: number;
+    maxBytes?: number;
+    initialOmittedEntries?: number;
+    initialSeq?: number;
+  },
 ): AgentLogger {
   const maxEntries = options?.maxEntries ?? MAX_LOG_ENTRIES;
   const maxBytes = options?.maxBytes ?? MAX_LOG_BYTES;
-  let nextSeq = 0;
-  let omittedEntries = options?.initialOmittedEntries ?? 0;
+  let nextSeq =
+    options?.initialSeq ?? state.agentLog.reduce((max, entry) => Math.max(max, entry.seq ?? 0), 0);
+  let omittedEntries = options?.initialOmittedEntries ?? state.omittedEntries ?? 0;
   if (omittedEntries > 0) state.omittedEntries = omittedEntries;
-  let currentBytes = 0;
+  let currentBytes = state.agentLog.reduce((sum, entry) => sum + estimateEntryBytes(entry), 0);
   const audioPreviewUrls: { entryId: string; url: string }[] = [];
 
   function estimateEntryBytes(entry: AgentLogEntry): number {
