@@ -259,8 +259,12 @@ function resize(event: PointerEvent): void {
   width: 100%;
   height: var(--layout-height, 100dvh);
 }
-.empty-project:focus {
+.empty-project:focus:not(:focus-visible) {
   outline: none;
+}
+.empty-project:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
 }
 .empty-project > .shell-body {
   display: grid;

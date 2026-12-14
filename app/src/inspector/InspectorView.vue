@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
 import { useProjectLabels } from "../shell/useProjectLabels.ts";
-import UiIcon from "../ui/UiIcon.vue";
 /**
  * The inspector's controls for its current tab:
  *
@@ -27,6 +26,7 @@ import {
   type PickPoint,
 } from "./debugView.ts";
 import { useInspector } from "./useInspector.ts";
+import UiButton from "../ui/UiButton.vue";
 import UiSegmented from "../ui/UiSegmented.vue";
 import UiSwitch from "../ui/UiSwitch.vue";
 
@@ -237,12 +237,8 @@ watch(
         <dd>{{ picked.cycle }} · rev {{ picked.patchGeneration }}</dd>
       </dl>
       <div class="dd-row">
-        <button type="button" class="ui-button ui-button--secondary" @click="copyPick">
-          Copy pick
-        </button>
-        <button type="button" class="ui-button ui-button--secondary" @click="picked = undefined">
-          Clear
-        </button>
+        <UiButton size="sm" variant="secondary" @click="copyPick">Copy pick</UiButton>
+        <UiButton size="sm" variant="secondary" @click="picked = undefined">Clear</UiButton>
       </div>
     </div>
   </section>
@@ -286,15 +282,14 @@ watch(
         >{{ numberedLabel("variable", varEdit.index, labels, "option") }} =
         <input v-model="varEdit.text" data-testid="dbg-var-set" size="4" autofocus
       /></label>
-      <button type="submit" class="ui-button ui-button--secondary">set</button>
-      <button
-        type="button"
-        class="ui-button ui-button--secondary"
+      <UiButton type="submit" size="sm" variant="secondary">set</UiButton>
+      <UiButton
+        size="sm"
+        variant="secondary"
+        icon="x"
         aria-label="Close"
         @click="varEdit = undefined"
-      >
-        <UiIcon name="x" :size="16" />
-      </button>
+      />
     </form>
     <div v-if="inspector.pinnedVars.value.size" class="dd-pins">
       <span

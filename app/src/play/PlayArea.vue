@@ -23,7 +23,6 @@ import {
 
 import TouchControls from "./TouchControls.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
-import TransportBar from "../history/TransportBar.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { usePresentation } from "./usePresentation.ts";
 import { useShellBridge } from "../shell/shellBridge.ts";
@@ -75,6 +74,7 @@ const props = defineProps<{
 const DebugDock = defineAsyncComponent(() => import("../inspector/DebugDock.vue"));
 const GuidedPlacement = defineAsyncComponent(() => import("./GuidedPlacement.vue"));
 const InspectorOverlay = defineAsyncComponent(() => import("../inspector/InspectorOverlay.vue"));
+const TransportBar = defineAsyncComponent(() => import("../history/TransportBar.vue"));
 
 const engine = useEngineApi();
 const clickWalk = useClickWalk();
@@ -1661,7 +1661,7 @@ defineExpose({
   margin-left: -12px;
   cursor: ew-resize;
   touch-action: none;
-  z-index: 2;
+  z-index: var(--z-sticky);
 }
 .split-handle::before {
   content: "";
@@ -1810,7 +1810,7 @@ defineExpose({
   align-items: center;
   gap: var(--space-2);
   flex: none;
-  height: 24px;
+  height: var(--control-h-xs);
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-pill);

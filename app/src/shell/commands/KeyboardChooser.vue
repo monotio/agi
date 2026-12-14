@@ -144,10 +144,6 @@ function onKey(event: KeyboardEvent): void {
   color: var(--ink);
   font: var(--text-md) / var(--leading) var(--font-sans);
 }
-.keyboard-chooser__input:focus-visible {
-  outline: 2px solid var(--action);
-  outline-offset: 2px;
-}
 .keyboard-chooser__list {
   max-height: 45dvh;
   overflow: auto;

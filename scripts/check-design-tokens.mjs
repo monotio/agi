@@ -88,11 +88,14 @@ const GLOBAL_PREFIX = /:global\([^()]*\)(?!\s*[,{])[^,{]*/g;
 const counts = {};
 const details = {};
 const globalPrefixes = [];
+const legacyCustomProperties = [];
 const tokens = tokenValues();
 for (const path of [...walk(join(root, "app/src")), ...htmlPages()]) {
   const rel = relative(root, path);
-  if (rel === TOKENS_FILE) continue;
   const raw = readFileSync(path, "utf8");
+  for (const hit of new Set(uncommented(raw).match(/--ui-[\w-]+/g) ?? []))
+    legacyCustomProperties.push(`${rel}: ${hit}`);
+  if (rel === TOKENS_FILE) continue;
   if (rel.endsWith(".vue"))
     for (const hit of uncommented(vueStyles(raw)).match(GLOBAL_PREFIX) ?? [])
       globalPrefixes.push(`${rel}: ${hit.trim()}`);
@@ -106,6 +109,12 @@ for (const path of [...walk(join(root, "app/src")), ...htmlPages()]) {
     if (hits.length) (details[rel] ??= []).push(`${hits.length} ${label}`);
   }
   if (total) counts[rel] = total;
+}
+
+if (legacyCustomProperties.length) {
+  console.error("Legacy --ui-* custom properties are retired; use the design tokens directly:");
+  for (const line of legacyCustomProperties) console.error(`  ${line}`);
+  process.exit(1);
 }
 
 if (globalPrefixes.length) {

@@ -7,6 +7,7 @@
  * scrub/hover machinery lives in useTransport.
  */
 import { onUnmounted, ref, useTemplateRef, watch } from "vue";
+import UiButton from "../ui/UiButton.vue";
 import type { TransportModel, TransportMark } from "./useTransport.ts";
 
 const props = defineProps<{
@@ -253,11 +254,12 @@ onUnmounted(() => {
             role="group"
             aria-label="Playback speed"
           >
-            <button
+            <UiButton
               v-for="s in [1, 2, 4, 8]"
               :key="s"
-              type="button"
-              class="ui-button ui-button--secondary transport-speed-btn"
+              size="sm"
+              variant="secondary"
+              class="transport-speed-btn"
               :class="{
                 'transport-speed-btn--active': model.speed === s,
                 [model.speedActiveClass]: model.speed === s,
@@ -271,7 +273,7 @@ onUnmounted(() => {
               "
             >
               {{ s }}×
-            </button>
+            </UiButton>
           </div>
 
           <span v-if="model.posTestid" class="transport-pos" :data-testid="model.posTestid">
@@ -293,16 +295,12 @@ onUnmounted(() => {
             >
           </span>
 
-          <button
+          <UiButton
             v-for="btn in model.trailing"
             :key="btn.testid"
-            type="button"
-            class="transport-btn"
-            :class="{
-              'transport-action': btn.variant !== undefined,
-              'ui-button ui-button--primary': btn.variant === 'primary',
-              'ui-button ui-button--secondary': btn.variant === 'secondary',
-            }"
+            size="sm"
+            :variant="btn.variant ?? 'ghost'"
+            :class="{ 'transport-btn': !btn.label, 'transport-action': btn.variant !== undefined }"
             :data-testid="btn.testid"
             :title="btn.title"
             :aria-label="btn.aria"
@@ -323,12 +321,13 @@ onUnmounted(() => {
               <path d="M17 3H7a2 2 0 0 0-2 2v16l7-3 7 3V5a2 2 0 0 0-2-2z" />
             </svg>
             <template v-if="btn.label">{{ btn.label }}</template>
-          </button>
+          </UiButton>
 
-          <button
+          <UiButton
             v-if="model.storyPause"
-            type="button"
-            class="ui-button ui-button--secondary transport-speed-btn transport-story-pause"
+            size="sm"
+            variant="secondary"
+            class="transport-speed-btn transport-story-pause"
             :class="{
               'transport-speed-btn--active': model.storyPause.on,
               [model.speedActiveClass]: model.storyPause.on,
@@ -360,7 +359,7 @@ onUnmounted(() => {
               />
             </svg>
             Pause on dialogue
-          </button>
+          </UiButton>
         </div>
       </Teleport>
     </template>
@@ -375,11 +374,12 @@ onUnmounted(() => {
       aria-label="Interrupted kept session"
     >
       <span class="transport-note">{{ model.pending.text }}</span>
-      <button
+      <UiButton
         v-for="btn in model.pending.buttons"
         :key="btn.testid"
-        type="button"
-        class="ui-button ui-button--secondary transport-action"
+        size="sm"
+        variant="secondary"
+        class="transport-action"
         :data-testid="btn.testid"
         :title="btn.title"
         @click="
@@ -388,7 +388,7 @@ onUnmounted(() => {
         "
       >
         {{ btn.label }}
-      </button>
+      </UiButton>
     </div>
 
     <div
@@ -498,7 +498,7 @@ onUnmounted(() => {
   position: absolute;
   right: 0;
   top: 50%;
-  z-index: 2;
+  z-index: var(--z-sticky);
   width: 3px;
   height: 12px;
   border-radius: var(--radius-sm);
@@ -528,10 +528,6 @@ onUnmounted(() => {
   height: var(--control-h-sm);
   cursor: pointer;
   touch-action: none;
-  outline: none;
-}
-.transport-timeline:focus-visible .transport-track {
-  box-shadow: 0 0 0 2px var(--focus);
 }
 .transport-track {
   position: relative;
@@ -554,7 +550,7 @@ onUnmounted(() => {
 .transport-marker {
   position: absolute;
   top: 50%;
-  z-index: 2;
+  z-index: var(--z-sticky);
   width: 4px;
   height: 10px;
   padding: 0;
@@ -627,7 +623,7 @@ onUnmounted(() => {
   gap: var(--space-1);
 }
 .transport-speed-btn {
-  min-height: 24px;
+  min-height: var(--control-h-xs);
   padding: var(--space-0) var(--space-3);
   font-size: var(--text-xs);
   line-height: 1;
@@ -742,12 +738,14 @@ onUnmounted(() => {
   .transport-play-btn,
   .transport-btn,
   .transport-speed-btn,
+  .transport-action,
   .transport-timeline {
     min-height: var(--control-h-touch);
   }
   .transport-play-btn,
   .transport-btn,
-  .transport-speed-btn {
+  .transport-speed-btn,
+  .transport-action {
     min-width: var(--control-h-touch);
   }
   .transport-play-btn--labeled {

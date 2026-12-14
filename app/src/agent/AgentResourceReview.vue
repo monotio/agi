@@ -380,7 +380,6 @@ const removed = computed(() =>
 .agent-view-review__open:hover,
 .agent-view-review__open:focus-visible {
   border-color: var(--focus);
-  outline: none;
 }
 .agent-view-review__cels img {
   image-rendering: pixelated;

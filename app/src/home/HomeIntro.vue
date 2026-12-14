@@ -480,10 +480,6 @@ function onPrimary(): void {
   background: var(--surface-2);
   color: var(--ink);
 }
-.intro-release:focus-visible {
-  outline: 2px solid var(--action);
-  outline-offset: 2px;
-}
 .intro-release__summary {
   min-width: 0;
 }

@@ -337,10 +337,6 @@ onBeforeUnmount(removeWindowListeners);
       [role="menuitemcheckbox"],
       [role="menuitemradio"]
     ).action-menu-item--danger
-  ),
-.action-menu__popup
-  :deep(
-    :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]).ui-button--danger
   ) {
   color: var(--danger);
 }
