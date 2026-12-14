@@ -110,6 +110,18 @@ const workspaceSource = readFileSync(
   new URL("../src/studio/workspace/CreateWorkspace.vue", import.meta.url),
   "utf8",
 );
+const workspaceSessionSource = readFileSync(
+  new URL("../src/studio/workspace/useWorkspaceSession.ts", import.meta.url),
+  "utf8",
+);
+const workspacePartsSource = readFileSync(
+  new URL("../src/studio/workspace/useWorkspaceParts.ts", import.meta.url),
+  "utf8",
+);
+const workspaceLaunchesSource = readFileSync(
+  new URL("../src/studio/workspace/useWorkspaceLaunches.ts", import.meta.url),
+  "utf8",
+);
 const playSource = readFileSync(new URL("../src/play/PlayArea.vue", import.meta.url), "utf8");
 const projectCoreSource = readFileSync(
   new URL("../src/project/projectSessionCore.ts", import.meta.url),
@@ -308,33 +320,45 @@ test("unmounting during library reconciliation never mounts the catalog", async 
 });
 
 test("workspace session turnover fences async work and clears session-owned registrations", () => {
-  const refresh = section(workspaceSource, "function refresh(): void {", "function attach(): void");
+  const refresh = section(
+    workspaceSessionSource,
+    "function refresh(): void {",
+    "function clearSessionCaches(): void {",
+  );
   assert.ok(
     refresh.indexOf("const ticket = ++imageRefresh") < refresh.indexOf("if (!owner) return"),
     "closing without a session must invalidate imports already in flight",
   );
   assert.match(refresh, /const owner = session/);
   assert.match(refresh, /session !== owner/);
-  const attach = section(workspaceSource, "function attach(): void {", "watch(gamePalette");
+  const attach = section(workspaceSessionSource, "function attach(): void {", "watch(gamePalette");
   assert.match(attach, /drafts\.ready[\s\S]*session === owner[\s\S]*draftChanged\(true\)/);
   assert.match(attach, /clearSessionCaches\(\)/);
-  const unmount = section(workspaceSource, "onBeforeUnmount(() => {", "});\n</script>");
+  const unmount = section(workspaceSessionSource, "onScopeDispose(() => {", "  return {");
   assert.match(unmount, /clearSessionCaches\(\)/);
   const clearCaches = section(
-    workspaceSource,
+    workspaceSessionSource,
     "function clearSessionCaches(): void {",
     "function attach(): void",
   );
   assert.match(clearCaches, /nativeCache\.clear\(\)/);
   assert.match(clearCaches, /derivedText\.clear\(\)/);
-  assert.match(clearCaches, /editor\.openLaunchEditor\.value = undefined/);
-  assert.equal(occurrences(unmount, 'document.removeEventListener("focusin", trackGameFocus)'), 1);
-  assert.equal(occurrences(unmount, 'document.removeEventListener("focusout", trackGameFocus)'), 1);
+  const launchUnmount = section(workspaceLaunchesSource, "onScopeDispose(() => {", "  return {");
+  assert.match(launchUnmount, /editor\.openLaunchEditor\.value = undefined/);
+  const shellUnmount = section(workspaceSource, "onBeforeUnmount(() => {", "});\n</script>");
+  assert.equal(
+    occurrences(shellUnmount, 'document.removeEventListener("focusin", trackGameFocus)'),
+    1,
+  );
+  assert.equal(
+    occurrences(shellUnmount, 'document.removeEventListener("focusout", trackGameFocus)'),
+    1,
+  );
 });
 
 function deletePartHarness(flush: Promise<void>) {
   const body = stripTypeScriptTypes(
-    section(workspaceSource, "async function deletePart", "function applyPartRemoval"),
+    section(workspacePartsSource, "async function deletePart", "function applyPartRemoval"),
   );
   const editingPaused = { value: false };
   const actionBusy = { value: false };
@@ -352,7 +376,7 @@ function deletePartHarness(flush: Promise<void>) {
     "actionBusy",
     "partRemovalReview",
     "session",
-    "writes",
+    "flushWriteBuffers",
     "preparePartDraftRemoval",
     "profile",
     "deleteRoomTests",
@@ -364,8 +388,8 @@ function deletePartHarness(flush: Promise<void>) {
     editingPaused,
     actionBusy,
     partRemovalReview,
-    owner,
-    { flush: () => flush },
+    { value: owner },
+    () => flush,
     () => ({ problems: [], changes: ["delete"] }),
     { value: {} },
     deleteRoomTests,
@@ -393,7 +417,7 @@ test("a second delete cannot enter the same flush and apply the part twice", asy
 
 function addHarness(viewModule: Promise<unknown>, documents: Record<string, string>) {
   const body = stripTypeScriptTypes(
-    section(workspaceSource, "async function add", "let endResize"),
+    section(workspacePartsSource, "async function add", "onScopeDispose(() => {"),
   ).replace('await import("../../../../src/view/view.ts")', "await viewModule");
   const editingPaused = { value: false };
   const actionBusy = { value: false };
@@ -428,7 +452,7 @@ function addHarness(viewModule: Promise<unknown>, documents: Record<string, stri
     () => ({ documents: () => documents }),
     { value: { id: "2.936" } },
     editor,
-    {},
+    { value: {} },
     viewModule,
   ) as (group: string, option?: string) => Promise<void>;
   return { add, actionBusy, edits, opened };

@@ -32,7 +32,7 @@ test("draft status changes reuse Undo and Redo without reading the commit list",
   assert.equal(reads, 0);
   // Keep the workspace subscription on the summary path: a session capture copies history blobs.
   const source = readFileSync(
-    new URL("../src/studio/workspace/CreateWorkspace.vue", import.meta.url),
+    new URL("../src/studio/workspace/useWorkspaceSession.ts", import.meta.url),
     "utf8",
   );
   const body = source.slice(
