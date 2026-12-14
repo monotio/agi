@@ -205,6 +205,7 @@ registerHooks({
             constructor() {
               hooks.audioConstructed++;
             }
+            bindStreamNamespace() {}
             setPaused() {}
             setPauseOwner() {}
             setMuted() {}
