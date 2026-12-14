@@ -469,7 +469,7 @@ export function useEngine(
     window.__AGI_REPLAY__ = replayDriver;
     window.__AGI_STATE__ = state;
     window.__AGI_FRAME__ = link.getLatestFrame;
-    (window as unknown as { __AGI_PROJECT__: unknown }).__AGI_PROJECT__ = {
+    window.__AGI_PROJECT__ = {
       getSession: () => mountedProjectSession(sessionMode),
       getWorker: link.getWorker,
       query: link.query,

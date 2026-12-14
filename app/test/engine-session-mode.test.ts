@@ -1192,6 +1192,7 @@ test("Minor 7: a circular queued log entry does not drop later queued entries or
     engine.logAgent("log", "first-valid");
     engine.logAgent("log", "bad-circular", circular);
     engine.logAgent("log", "second-valid");
+    await engine.prepareAgentLog();
 
     await waitUntil(() => engine.state.agentLog.length >= 2, "queued valid entries drained");
     engine.logAgent("log", "third-valid");
