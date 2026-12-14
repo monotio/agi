@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { effectScope, ref } from "vue";
+import { effectScope, ref, shallowRef } from "vue";
 import type { TraceTransform } from "../../src/creative/imageAttachments.ts";
 import type { Point } from "../../src/studio/shapes.ts";
 import { usePictureCanvasMenu } from "../src/studio/usePictureCanvasMenu.ts";
@@ -155,10 +155,10 @@ describe("usePictureCanvasMenu", () => {
           selectItems: () => calls.push("select items"),
         },
         walker: {
-          start: ref<Point | null>(null),
-          goal: ref<Point | null>(null),
-          aim: ref<Point | null>(null),
-          selectedDoorId: ref<string | null>(null),
+          start: shallowRef<Point | null>(null),
+          goal: shallowRef<Point | null>(null),
+          aim: shallowRef<Point | null>(null),
+          selectedDoorId: shallowRef<string | null>(null),
           setStart: () => calls.push("walk from"),
           walkTo: () => calls.push("walk to"),
         },
