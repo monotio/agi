@@ -9,14 +9,14 @@ import {
 } from "../../src/creative/catalog.ts";
 import { sha256Hex } from "../../src/crypto.ts";
 import { encodePngRgb } from "../../src/picture/png.ts";
+import { createOpenAiImageProvider } from "../src/studio/creative/openaiImageProvider.ts";
 import {
-  createOpenAiImageProvider,
-  OpenAiImageError,
-  type OpenAiImageOffer,
-  type OpenAiImageProvider,
-  type OpenAiImageRequest,
-  type PreparedOpenAiImage,
-} from "../src/studio/creative/openaiImageProvider.ts";
+  CreativeImageError,
+  type CreativeImageOffer,
+  type CreativeImageProvider,
+  type CreativeImageRequest,
+  type PreparedCreativeImage,
+} from "../src/studio/creative/imageProvider.ts";
 import {
   createCreativeGeneration,
   savedGeminiCredential,
@@ -100,11 +100,11 @@ function context(overrides: Partial<CreativeGenerationContext> = {}): CreativeGe
 }
 
 type Answer = (
-  prepared: PreparedOpenAiImage,
+  prepared: PreparedCreativeImage,
   options?: { readonly signal?: AbortSignal },
-) => Promise<OpenAiImageOffer>;
+) => Promise<CreativeImageOffer>;
 
-function offer(prepared: PreparedOpenAiImage, w = 4, h = 4): OpenAiImageOffer {
+function offer(prepared: PreparedCreativeImage, w = 4, h = 4): CreativeImageOffer {
   const rgb = new Uint8Array(w * h * 3).fill(99);
   const encoded = encodePngRgb(w, h, rgb);
   return {
@@ -123,22 +123,22 @@ function offer(prepared: PreparedOpenAiImage, w = 4, h = 4): OpenAiImageOffer {
 
 /** Real capability-checked prepare, fully scripted submit. No transport exists. */
 function makeProvider() {
-  const sent: PreparedOpenAiImage[] = [];
+  const sent: PreparedCreativeImage[] = [];
   let answer: Answer = () => Promise.reject(new Error("unscripted submit"));
-  const provider: OpenAiImageProvider = {
+  const provider: CreativeImageProvider = {
     models: REAL.models,
     get busy() {
       return false;
     },
-    prepare: (request: OpenAiImageRequest) => REAL.prepare(request),
+    prepare: (request: CreativeImageRequest) => REAL.prepare(request),
     // Like the real adapter, abort settles the submit even when the
     // scripted transport would never answer on its own.
     submit: (prepared, options) => {
       sent.push(prepared);
-      return new Promise<OpenAiImageOffer>((resolve, reject) => {
+      return new Promise<CreativeImageOffer>((resolve, reject) => {
         const signal = options?.signal;
         const onAbort = () =>
-          reject(new OpenAiImageError("cancelled", "The request was cancelled."));
+          reject(new CreativeImageError("cancelled", "The request was cancelled."));
         signal?.addEventListener("abort", onAbort, { once: true });
         answer(prepared, options).then(
           (o) => {
@@ -198,7 +198,7 @@ function makeHost(overrides: {
     | Promise<{ record: CreativeSource; pixels: Uint8Array } | null>;
   context?: () => CreativeGenerationContext | Promise<CreativeGenerationContext>;
   credential?: boolean;
-  intake?: (offer: OpenAiImageOffer) => Promise<CreativeImageIntake>;
+  intake?: (offer: CreativeImageOffer) => Promise<CreativeImageIntake>;
   stageGenerated?: (use: never) => Promise<CreativeSource>;
   stageComposite?: (use: never) => Promise<CreativeSource>;
 }) {
@@ -402,10 +402,10 @@ test("a second submit while one is in flight refuses busy and sends once", async
   const { provider, sent, answer } = makeProvider();
   const controller = createCreativeGeneration({ provider, host });
   await reviewed(controller);
-  let release!: (o: OpenAiImageOffer) => void;
+  let release!: (o: CreativeImageOffer) => void;
   answer(
     (prepared) =>
-      new Promise<OpenAiImageOffer>((resolve) => {
+      new Promise<CreativeImageOffer>((resolve) => {
         release = () => resolve(offer(prepared));
       }),
   );
@@ -429,7 +429,7 @@ test("cancel returns to composing; a late-settling transport result is dropped",
   let late: (() => void) | undefined;
   answer(
     (prepared) =>
-      new Promise<OpenAiImageOffer>((resolve) => {
+      new Promise<CreativeImageOffer>((resolve) => {
         late = () => resolve(offer(prepared));
       }),
   );
@@ -499,7 +499,7 @@ test("a result landing after the workspace moved is dropped entirely", async () 
   let release!: () => void;
   answer(
     (prepared) =>
-      new Promise<OpenAiImageOffer>((resolve) => {
+      new Promise<CreativeImageOffer>((resolve) => {
         release = () => resolve(offer(prepared));
       }),
   );
@@ -523,7 +523,7 @@ test("a same-workspace change during flight keeps the result as a labelled compa
   let release!: () => void;
   answer(
     (prepared) =>
-      new Promise<OpenAiImageOffer>((resolve) => {
+      new Promise<CreativeImageOffer>((resolve) => {
         release = () => resolve(offer(prepared));
       }),
   );
@@ -551,7 +551,7 @@ test("explicit Use stages the decoded offer through the host exactly once", asyn
   await controller.useImage();
   assert.equal(calls.intake, 1);
   assert.equal(staged.generated.length, 1);
-  const use = staged.generated[0] as { offer: OpenAiImageOffer; intake: CreativeImageIntake };
+  const use = staged.generated[0] as { offer: CreativeImageOffer; intake: CreativeImageIntake };
   assert.equal(use.offer, held, "the staged offer is the exact detached result");
   assert.equal(controller.phase, "compose");
   assert.equal(controller.offer, null);
@@ -584,7 +584,7 @@ test("a provider refusal needs a fresh review before any retry", async () => {
   const { provider, sent, answer } = makeProvider();
   const controller = createCreativeGeneration({ provider, host });
   await reviewed(controller);
-  answer(() => Promise.reject(new OpenAiImageError("rate-limit", "slow down")));
+  answer(() => Promise.reject(new CreativeImageError("rate-limit", "slow down")));
   await controller.submit();
   assert.equal(controller.failure?.reason, "rate-limit");
   assert.equal(controller.phase, "compose");
@@ -1007,7 +1007,7 @@ test("dispose aborts the flight and refuses later work", async () => {
   let release!: () => void;
   answer(
     (prepared) =>
-      new Promise<OpenAiImageOffer>((resolve) => {
+      new Promise<CreativeImageOffer>((resolve) => {
         release = () => resolve(offer(prepared));
       }),
   );
@@ -1071,7 +1071,7 @@ for (const outcome of ["completed", "cancelled", "interrupted"] as const) {
     let finish!: () => void;
     answer(
       (prepared) =>
-        new Promise<OpenAiImageOffer>((resolve, reject) => {
+        new Promise<CreativeImageOffer>((resolve, reject) => {
           finish = () =>
             outcome === "interrupted"
               ? reject(new Error("connection lost"))

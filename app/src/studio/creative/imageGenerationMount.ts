@@ -8,8 +8,9 @@ import {
   savedOpenAiCredential,
   GenerationRefusal,
 } from "./creativeGeneration.ts";
-import { createOpenAiImageProvider, type OpenAiImageProvider } from "./openaiImageProvider.ts";
-import { createGeminiImageProvider, createMultiImageProvider } from "./geminiImageProvider.ts";
+import { createOpenAiImageProvider } from "./openaiImageProvider.ts";
+import { createGeminiImageProvider } from "./geminiImageProvider.ts";
+import { createMultiImageProvider, type CreativeImageProvider } from "./imageProvider.ts";
 import { loadAiSettings, resolveImageSettings } from "../../settings/aiSettings.ts";
 import {
   beginProviderBudget,
@@ -24,7 +25,7 @@ export function createImageGenerationMount(input: {
   current(): boolean;
   use(image: ProjectImageInput): Promise<void>;
   openSettings(): void;
-  provider?: OpenAiImageProvider;
+  provider?: CreativeImageProvider;
 }) {
   let account = beginProviderBudget(Number(localStorage.getItem("monotio_agi.taskBudget") ?? 5));
   const readSettings = () =>

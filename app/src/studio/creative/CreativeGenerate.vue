@@ -15,12 +15,12 @@ import type {
   CreativeGenerationSourceOption,
 } from "./creativeGeneration.ts";
 import type {
-  OpenAiImageBackground,
-  OpenAiImageKind,
-  OpenAiImageOffer,
-  OpenAiImageQuality,
-  OpenAiImageRole,
-} from "./openaiImageProvider.ts";
+  CreativeImageBackground,
+  CreativeImageKind,
+  CreativeImageOffer,
+  CreativeImageQuality,
+  CreativeImageRole,
+} from "./imageProvider.ts";
 import { formatSpent, type ReportedSpend } from "../../agent/reportedSpend.ts";
 import { providerUsageUrl } from "../../../../src/agent/modelEffort.ts";
 import { useOptionalAiSettings } from "../../settings/useAiSettings.ts";
@@ -37,7 +37,7 @@ import UiSelect from "../../ui/UiSelect.vue";
 
 const { controller, role: initialRole = "room" } = defineProps<{
   readonly controller: CreativeGenerationController;
-  readonly role?: OpenAiImageRole;
+  readonly role?: CreativeImageRole;
 }>();
 
 /* --- Controller state mirror: the controller notifies, we re-read it. --- */
@@ -46,7 +46,7 @@ interface Snapshot {
   readonly notice: string;
   readonly failure: CreativeGenerationFailureInfo | null;
   readonly review: CreativeGenerationReview | null;
-  readonly offer: OpenAiImageOffer | null;
+  readonly offer: CreativeImageOffer | null;
   readonly partialImage: Uint8Array | null;
   readonly spend: ReportedSpend | null;
   readonly budgetPaused: boolean;
@@ -90,16 +90,16 @@ onBeforeUnmount(() => {
 /* --- Local form state, copied into the request at Review. --- */
 const models = controller.provider.models;
 const modelIds = Object.keys(models);
-const kind = ref<OpenAiImageKind>("generate");
-const role = ref<OpenAiImageRole>(initialRole);
+const kind = ref<CreativeImageKind>("generate");
+const role = ref<CreativeImageRole>(initialRole);
 const model = ref<string>(controller.defaultModel() || modelIds[0] || "");
 const prompt = ref("");
 const styleEnabled = ref(true);
 const styleTarget = computed(() => (role.value === "room" ? "picture" : "view"));
 const size = ref("");
 const customSize = ref("2048x2048");
-const quality = ref<OpenAiImageQuality | "">("");
-const background = ref<OpenAiImageBackground | "">("");
+const quality = ref<CreativeImageQuality | "">("");
+const background = ref<CreativeImageBackground | "">("");
 const inputFidelity = ref<"low" | "high" | "">("");
 const assetKey = ref("");
 const referenceKeys = ref<string[]>([]);
@@ -159,7 +159,7 @@ const KIND_OPTIONS = computed(() => [
     ...(editDisabledReason.value !== "" ? { title: editDisabledReason.value } : {}),
   },
 ]);
-const ROLE_OPTIONS: readonly { value: OpenAiImageRole; label: string }[] = [
+const ROLE_OPTIONS: readonly { value: CreativeImageRole; label: string }[] = [
   { value: "room", label: "Room" },
   { value: "character", label: "Character" },
   { value: "object", label: "Object" },
@@ -191,9 +191,9 @@ watch(
           : undefined) ??
         caps.sizes[0] ??
         "";
-    if (!caps.qualities.includes(quality.value as OpenAiImageQuality))
+    if (!caps.qualities.includes(quality.value as CreativeImageQuality))
       quality.value = caps.qualities[0] ?? "";
-    if (!caps.backgrounds.includes(background.value as OpenAiImageBackground))
+    if (!caps.backgrounds.includes(background.value as CreativeImageBackground))
       background.value = caps.backgrounds[0] ?? "";
     if (initialRole !== "room" && caps.backgrounds.includes("transparent"))
       background.value = "transparent";
@@ -335,8 +335,8 @@ function currentInput(): CreativeGenerationInput {
     prompt: imageStylePrompt(styleTarget.value, prompt.value, styleEnabled.value),
     title: prompt.value.trim(),
     size: size.value === "custom" ? customSize.value : size.value,
-    quality: quality.value as OpenAiImageQuality,
-    background: background.value as OpenAiImageBackground,
+    quality: quality.value as CreativeImageQuality,
+    background: background.value as CreativeImageBackground,
     ...(inputFidelity.value !== "" ? { inputFidelity: inputFidelity.value } : {}),
     ...(asset !== undefined ? { asset } : {}),
     ...(references.length > 0 ? { references } : {}),

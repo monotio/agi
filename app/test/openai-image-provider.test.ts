@@ -6,15 +6,17 @@ import { sha256Hex } from "../../src/crypto.ts";
 import { encodePngRgb } from "../../src/picture/png.ts";
 import {
   createOpenAiImageProvider,
-  OpenAiImageError,
   OPENAI_IMAGE_LIMITS,
   OPENAI_IMAGE_MODELS,
-  type OpenAiImageMaterial,
-  type OpenAiImageModel,
   type OpenAiImageProviderOptions,
-  type OpenAiImageRequest,
-  type PreparedOpenAiImage,
 } from "../src/studio/creative/openaiImageProvider.ts";
+import {
+  CreativeImageError,
+  type CreativeImageMaterial,
+  type CreativeImageModel,
+  type CreativeImageRequest,
+  type PreparedCreativeImage,
+} from "../src/studio/creative/imageProvider.ts";
 
 /**
  * Offline transport mechanics for the optional BYOK image provider: a
@@ -24,7 +26,7 @@ import {
  * model quality or cost.
  */
 
-const TINY: OpenAiImageModel = {
+const TINY: CreativeImageModel = {
   id: "test-image-tiny",
   label: "Test Tiny",
   edits: true,
@@ -35,7 +37,7 @@ const TINY: OpenAiImageModel = {
   backgrounds: ["opaque", "transparent"],
 };
 
-const NO_EDIT: OpenAiImageModel = {
+const NO_EDIT: CreativeImageModel = {
   ...TINY,
   id: "test-image-prompt-only",
   label: "Test Prompt Only",
@@ -44,14 +46,14 @@ const NO_EDIT: OpenAiImageModel = {
   inputFidelity: false,
 };
 
-const NO_MASK: OpenAiImageModel = {
+const NO_MASK: CreativeImageModel = {
   ...TINY,
   id: "test-image-nomask",
   label: "Test No Mask",
   mask: false,
 };
 
-const MODELS: Record<string, OpenAiImageModel> = {
+const MODELS: Record<string, CreativeImageModel> = {
   ...OPENAI_IMAGE_MODELS,
   [TINY.id]: TINY,
   [NO_EDIT.id]: NO_EDIT,
@@ -168,11 +170,11 @@ function material(
   bytes: Uint8Array,
   roles: readonly string[] = ["exact-source"],
   identity = IDENTITY,
-): OpenAiImageMaterial {
+): CreativeImageMaterial {
   return { identity, roles, bytes };
 }
 
-function request(overrides?: Partial<OpenAiImageRequest>): OpenAiImageRequest {
+function request(overrides?: Partial<CreativeImageRequest>): CreativeImageRequest {
   return {
     kind: "generate",
     role: "room",
@@ -252,11 +254,11 @@ function harness(
   return { provider, calls, keys };
 }
 
-async function errorOf(promise: Promise<unknown>): Promise<OpenAiImageError> {
+async function errorOf(promise: Promise<unknown>): Promise<CreativeImageError> {
   try {
     await promise;
   } catch (error) {
-    assert.ok(error instanceof OpenAiImageError, `expected OpenAiImageError, got ${error}`);
+    assert.ok(error instanceof CreativeImageError, `expected CreativeImageError, got ${error}`);
     return error;
   }
   assert.fail("expected the call to throw");
@@ -264,12 +266,12 @@ async function errorOf(promise: Promise<unknown>): Promise<OpenAiImageError> {
 
 function prepareError(
   provider: Harness["provider"],
-  request: OpenAiImageRequest,
-): OpenAiImageError {
+  request: CreativeImageRequest,
+): CreativeImageError {
   try {
     provider.prepare(request);
   } catch (error) {
-    assert.ok(error instanceof OpenAiImageError, `expected OpenAiImageError, got ${error}`);
+    assert.ok(error instanceof CreativeImageError, `expected CreativeImageError, got ${error}`);
     return error;
   }
   assert.fail("expected prepare to throw");
@@ -452,7 +454,7 @@ test("mask, asset and kind rules refuse locally before any request", async () =>
 
 test("capability refusals are typed unsupported and never reach the wire", async () => {
   const { provider, calls } = harness();
-  const cases: [Partial<OpenAiImageRequest>, string][] = [
+  const cases: [Partial<CreativeImageRequest>, string][] = [
     [{ model: "not-a-model" }, "unsupported"],
     // gpt-image-2 tops out at high and keeps transparent output in preview;
     // the record admits neither "max" nor "transparent".
@@ -553,7 +555,7 @@ test("the opaque handle rejects forgeries, replay and post-prepare widening", as
     return jsonResponse(imageBody(PNG_1x1));
   });
   // A forged handle is not a prepared request.
-  const forged = await errorOf(provider.submit({ summary: {} } as PreparedOpenAiImage));
+  const forged = await errorOf(provider.submit({ summary: {} } as PreparedCreativeImage));
   assert.equal(forged.reason, "stale");
 
   const edit = request();
@@ -870,7 +872,7 @@ test("a getter-backed material is read once and owned before the await", async (
     return jsonResponse(imageBody(PNG_16x16));
   });
   let reads = 0;
-  const sneaky: OpenAiImageMaterial = {
+  const sneaky: CreativeImageMaterial = {
     identity: IDENTITY,
     roles: ["exact-source"],
     // The first read is the valid PNG; any later read hands garbage. The
@@ -888,7 +890,8 @@ test("a getter-backed material is read once and owned before the await", async (
 
 test("the intake helper routes exact offer bytes into canonical intake", async () => {
   const { intakeGeneratedImage } = await import("../src/studio/creative/generatedImageIntake.ts");
-  const { CreativeImageError } = await import("../src/references/creativeImageDecode.ts");
+  const { CreativeImageError: CreativeImageIntakeError } =
+    await import("../src/references/creativeImageDecode.ts");
   const { provider } = harness();
   const offer = await provider.submit(provider.prepare(request()));
   // Node has no canvas decode: a valid PNG reaches the decode step and is
@@ -897,7 +900,7 @@ test("the intake helper routes exact offer bytes into canonical intake", async (
     () => ({ ok: true as const, reason: "" }),
     (error: unknown) => ({
       ok: false as const,
-      reason: error instanceof CreativeImageError ? error.reason : String(error),
+      reason: error instanceof CreativeImageIntakeError ? error.reason : String(error),
     }),
   );
   assert.equal(intake.reason, "decode");
@@ -911,7 +914,7 @@ test("the intake helper routes exact offer bytes into canonical intake", async (
     () => ({ ok: true as const, reason: "" }),
     (error: unknown) => ({
       ok: false as const,
-      reason: error instanceof CreativeImageError ? error.reason : String(error),
+      reason: error instanceof CreativeImageIntakeError ? error.reason : String(error),
     }),
   );
   assert.equal(refused.reason, "signature");

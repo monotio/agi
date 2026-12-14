@@ -9,13 +9,15 @@ import {
   GEMINI_IMAGE_LIMITS,
   GEMINI_IMAGE_MODELS,
   createGeminiImageProvider,
-  createMultiImageProvider,
 } from "../src/studio/creative/geminiImageProvider.ts";
 import {
   OPENAI_IMAGE_MODELS,
-  OpenAiImageError,
   createOpenAiImageProvider,
 } from "../src/studio/creative/openaiImageProvider.ts";
+import {
+  CreativeImageError,
+  createMultiImageProvider,
+} from "../src/studio/creative/imageProvider.ts";
 
 function tinyPng(width = 8, height = 6): Uint8Array {
   const rgba = new Uint8Array(width * height * 4);
@@ -135,7 +137,7 @@ test("Gemini image provider sends x-goog-api-key, maps aspectRatio/imageSize, an
   // Consumed handle refuses stale.
   await assert.rejects(
     provider.submit(prepared),
-    (err: unknown) => err instanceof OpenAiImageError && err.reason === "stale",
+    (err: unknown) => err instanceof CreativeImageError && err.reason === "stale",
   );
 
   // Nano Banana 2 low quality sends the documented "512" token (never "512px").
@@ -196,7 +198,7 @@ test("Gemini image provider sends x-goog-api-key, maps aspectRatio/imageSize, an
         background: "opaque",
       }),
     (err: unknown) =>
-      err instanceof OpenAiImageError && err.reason === "unsupported" && err.code === "quality",
+      err instanceof CreativeImageError && err.reason === "unsupported" && err.code === "quality",
   );
 });
 
@@ -256,7 +258,7 @@ test("Gemini image provider refuses mask edits locally, classifies HTTP/safety e
         mask: { bytes: png },
       }),
     (err: unknown) =>
-      err instanceof OpenAiImageError && err.reason === "unsupported" && err.code === "mask",
+      err instanceof CreativeImageError && err.reason === "unsupported" && err.code === "mask",
   );
 
   const req = () =>
@@ -271,7 +273,7 @@ test("Gemini image provider refuses mask edits locally, classifies HTTP/safety e
     });
 
   await assert.rejects(provider.submit(req()), (err: unknown) => {
-    assert.ok(err instanceof OpenAiImageError);
+    assert.ok(err instanceof CreativeImageError);
     assert.equal(err.reason, "auth");
     assert.equal(err.provider, "gemini");
     assert.ok(!err.message.includes("gm-super-secret"), "secret key is scrubbed from error text");
@@ -281,17 +283,17 @@ test("Gemini image provider refuses mask edits locally, classifies HTTP/safety e
   mode = "quota";
   await assert.rejects(
     provider.submit(req()),
-    (err: unknown) => err instanceof OpenAiImageError && err.reason === "rate-limit",
+    (err: unknown) => err instanceof CreativeImageError && err.reason === "rate-limit",
   );
   mode = "safety";
   await assert.rejects(
     provider.submit(req()),
-    (err: unknown) => err instanceof OpenAiImageError && err.reason === "user-error",
+    (err: unknown) => err instanceof CreativeImageError && err.reason === "user-error",
   );
   mode = "no-image";
   await assert.rejects(
     provider.submit(req()),
-    (err: unknown) => err instanceof OpenAiImageError && err.reason === "invalid-output",
+    (err: unknown) => err instanceof CreativeImageError && err.reason === "invalid-output",
   );
 });
 
@@ -398,7 +400,7 @@ test("multi-image provider exposes both catalogs and routes each model to its ow
   const inflight = busyMulti.submit(p1);
   await assert.rejects(
     busyMulti.submit(p2),
-    (err: unknown) => err instanceof OpenAiImageError && err.reason === "busy",
+    (err: unknown) => err instanceof CreativeImageError && err.reason === "busy",
   );
   release();
   await inflight;
@@ -437,7 +439,7 @@ test("Gemini image provider enforces its 14 MiB reference ceiling locally before
         references: [makeRef("r1"), makeRef("r2"), makeRef("r3")],
       }),
     (err: unknown) =>
-      err instanceof OpenAiImageError &&
+      err instanceof CreativeImageError &&
       err.reason === "invalid-request" &&
       err.code === "oversize",
   );
@@ -640,7 +642,7 @@ test("Nano Banana 3 supports transparent RGBA PNGs, thinking tiers, and rejects 
     background: "transparent",
   });
   await assert.rejects(provider.submit(badTransparent), (err: unknown) => {
-    assert.ok(err instanceof OpenAiImageError);
+    assert.ok(err instanceof CreativeImageError);
     assert.equal(err.reason, "invalid-output");
     assert.equal(err.code, "format");
     assert.equal(err.usage?.outputImageTokens, 1120);
@@ -804,7 +806,7 @@ test("Nano Banana 3 supports hard mask-based editing with BASE_IMAGE and MASK me
         mask: { bytes: tinyJpeg() },
       }),
     (err: unknown) =>
-      err instanceof OpenAiImageError &&
+      err instanceof CreativeImageError &&
       err.reason === "invalid-request" &&
       err.code === "mask-format",
   );
@@ -822,7 +824,7 @@ test("Nano Banana 3 supports hard mask-based editing with BASE_IMAGE and MASK me
         mask: { bytes: tinyPng(8, 8) },
       }),
     (err: unknown) =>
-      err instanceof OpenAiImageError &&
+      err instanceof CreativeImageError &&
       err.reason === "invalid-request" &&
       err.code === "mask-dimensions",
   );
@@ -841,7 +843,7 @@ test("Nano Banana 3 supports hard mask-based editing with BASE_IMAGE and MASK me
         mask: { bytes: small160 },
       }),
     (err: unknown) =>
-      err instanceof OpenAiImageError &&
+      err instanceof CreativeImageError &&
       err.reason === "invalid-request" &&
       err.code === "mask-base-size",
   );
@@ -860,7 +862,7 @@ test("Nano Banana 3 supports hard mask-based editing with BASE_IMAGE and MASK me
         mask: { bytes: big4k },
       }),
     (err: unknown) =>
-      err instanceof OpenAiImageError &&
+      err instanceof CreativeImageError &&
       err.reason === "invalid-request" &&
       err.code === "mask-base-size",
   );
@@ -883,7 +885,7 @@ test("Nano Banana 3 supports hard mask-based editing with BASE_IMAGE and MASK me
         mask: { bytes: wideStrip },
       }),
     (err: unknown) =>
-      err instanceof OpenAiImageError &&
+      err instanceof CreativeImageError &&
       err.reason === "invalid-request" &&
       err.code === "aspect-ratio",
   );
@@ -910,7 +912,7 @@ test("Nano Banana 3 supports hard mask-based editing with BASE_IMAGE and MASK me
           mask: { bytes: emptyMask },
         }),
       (err: unknown) =>
-        err instanceof OpenAiImageError &&
+        err instanceof CreativeImageError &&
         err.reason === "invalid-request" &&
         err.code === "mask-empty",
     );
@@ -990,7 +992,7 @@ test("Nano Banana 3 supports hard mask-based editing with BASE_IMAGE and MASK me
         mask: { bytes: adam7GrayPng(512, 512, false) },
       }),
     (err: unknown) =>
-      err instanceof OpenAiImageError &&
+      err instanceof CreativeImageError &&
       err.reason === "invalid-request" &&
       err.code === "mask-empty",
   );

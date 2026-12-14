@@ -21,32 +21,36 @@ import {
 } from "../../../../src/creative/imageHeader.ts";
 import { inspectBinaryPngMask } from "./pngMaskInspect.ts";
 import {
-  OPENAI_IMAGE_LIMITS,
-  OpenAiImageError,
-  type OpenAiImageBackground,
-  type OpenAiImageFailure,
-  type OpenAiImageKind,
-  type OpenAiImageMaterial,
-  type OpenAiImageModel,
-  type OpenAiImageOffer,
-  type OpenAiImageProvider,
-  type OpenAiImageQuality,
-  type OpenAiImageRequest,
-  type OpenAiImageRole,
-  type OpenAiImageSummary,
-  type OpenAiImageUsage,
-  type PreparedOpenAiImage,
-} from "./openaiImageProvider.ts";
+  CREATIVE_IMAGE_PROVIDER_LIMITS,
+  CreativeImageError,
+  boundedMessage,
+  decodeBase64Strict,
+  type CreativeImageBackground,
+  type CreativeImageCredentials,
+  type CreativeImageFailure,
+  type CreativeImageKind,
+  type CreativeImageLimits,
+  type CreativeImageMaterial,
+  type CreativeImageModel,
+  type CreativeImageOffer,
+  type CreativeImageProvider,
+  type CreativeImageQuality,
+  type CreativeImageRequest,
+  type CreativeImageRole,
+  type CreativeImageSummary,
+  type CreativeImageUsage,
+  type PreparedCreativeImage,
+} from "./imageProvider.ts";
 
-class MintedGeminiImageError extends OpenAiImageError {
+class MintedGeminiImageError extends CreativeImageError {
   constructor(
-    reason: OpenAiImageFailure,
+    reason: CreativeImageFailure,
     message: string,
     options?: {
       code?: string;
       status?: number;
       requestId?: string;
-      usage?: OpenAiImageUsage;
+      usage?: CreativeImageUsage;
       possiblyCors?: boolean;
       cause?: unknown;
     },
@@ -55,21 +59,24 @@ class MintedGeminiImageError extends OpenAiImageError {
   }
 }
 
-function isMinted(error: unknown): error is OpenAiImageError {
+function isMinted(error: unknown): error is CreativeImageError {
   return error instanceof MintedGeminiImageError;
 }
 
 const GEMINI_SIZES: readonly string[] = ["1024x1024", "1536x1024", "1024x1536"];
-const GEMINI_NANO_BANANA_3_QUALITIES: readonly OpenAiImageQuality[] = ["low", "medium", "high"];
-const GEMINI_FLASH_QUALITIES: readonly OpenAiImageQuality[] = ["low", "medium", "high"];
+const GEMINI_NANO_BANANA_3_QUALITIES: readonly CreativeImageQuality[] = ["low", "medium", "high"];
+const GEMINI_FLASH_QUALITIES: readonly CreativeImageQuality[] = ["low", "medium", "high"];
 /** Pro omits 4K ("high") because 3:2/2:3 4K (5056×3392) exceeds the 16 MiP intake cap. */
-const GEMINI_PRO_QUALITIES: readonly OpenAiImageQuality[] = ["low", "medium"];
-const GEMINI_BACKGROUNDS: readonly OpenAiImageBackground[] = ["opaque"];
-const GEMINI_TRANSPARENT_BACKGROUNDS: readonly OpenAiImageBackground[] = ["opaque", "transparent"];
+const GEMINI_PRO_QUALITIES: readonly CreativeImageQuality[] = ["low", "medium"];
+const GEMINI_BACKGROUNDS: readonly CreativeImageBackground[] = ["opaque"];
+const GEMINI_TRANSPARENT_BACKGROUNDS: readonly CreativeImageBackground[] = [
+  "opaque",
+  "transparent",
+];
 
 /** Inline JSON base64 expands ~4/3; 14 MiB raw keeps total requests under Gemini's 20 MB cap. */
-export const GEMINI_IMAGE_LIMITS: typeof OPENAI_IMAGE_LIMITS = Object.freeze({
-  ...OPENAI_IMAGE_LIMITS,
+export const GEMINI_IMAGE_LIMITS: CreativeImageLimits = Object.freeze({
+  ...CREATIVE_IMAGE_PROVIDER_LIMITS,
   maxInputImages: 14,
   maxInputBytesTotal: 14 * 1024 * 1024,
 });
@@ -104,7 +111,7 @@ const THINKING_LEVEL_BY_MODEL: Record<string, Record<string, GeminiThinkingLevel
  * - Nano Banana 2 (`gemini-3.1-flash-image`): fast, $0.50 input / $3 text / $60 image per 1M.
  * - Nano Banana Pro (`gemini-3-pro-image`): highest fidelity, $2 input / $12 text / $120 image per 1M.
  */
-export const GEMINI_IMAGE_MODELS: Readonly<Record<string, OpenAiImageModel>> = Object.freeze({
+export const GEMINI_IMAGE_MODELS: Readonly<Record<string, CreativeImageModel>> = Object.freeze({
   "gemini-nano-banana-3": Object.freeze({
     id: "gemini-nano-banana-3",
     label: "Gemini Nano Banana 3",
@@ -144,62 +151,54 @@ export const GEMINI_IMAGE_MODELS: Readonly<Record<string, OpenAiImageModel>> = O
 });
 
 export interface GeminiImageProviderOptions {
-  readonly credentials: () => string | null | undefined | Promise<string | null | undefined>;
+  readonly credentials: CreativeImageCredentials;
   readonly fetch?: typeof fetch;
-  readonly models?: Readonly<Record<string, OpenAiImageModel>>;
+  readonly models?: Readonly<Record<string, CreativeImageModel>>;
   readonly baseUrl?: string;
   readonly timeoutMs?: number;
 }
 
-const KINDS: readonly OpenAiImageKind[] = ["generate", "variation", "edit"];
-const ROLES: readonly OpenAiImageRole[] = ["room", "character", "object", "inspiration"];
+const KINDS: readonly CreativeImageKind[] = ["generate", "variation", "edit"];
+const ROLES: readonly CreativeImageRole[] = ["room", "character", "object", "inspiration"];
 
 interface CapturedGeminiImage {
-  readonly summary: OpenAiImageSummary["images"][number];
+  readonly summary: CreativeImageSummary["images"][number];
   readonly bytes: Uint8Array;
   readonly format: CreativeImageFormat;
 }
 
 interface CapturedGeminiRequest {
-  readonly summary: OpenAiImageSummary;
+  readonly summary: CreativeImageSummary;
   readonly endpoint: `/v1beta/models/${string}:generateContent`;
   readonly model: string;
   readonly prompt: string;
   readonly aspectRatio: string;
   readonly imageSize: string;
-  readonly background: OpenAiImageBackground;
+  readonly background: CreativeImageBackground;
   readonly sendsBackgroundConfig: boolean;
   readonly thinkingLevel?: GeminiThinkingLevel;
   readonly images: readonly CapturedGeminiImage[];
   readonly mask?: {
     readonly bytes: Uint8Array;
-    readonly summary: NonNullable<OpenAiImageSummary["mask"]>;
+    readonly summary: NonNullable<CreativeImageSummary["mask"]>;
   };
   consumed: boolean;
 }
 
-function invalidRequest(message: string, code: string): OpenAiImageError {
+function invalidRequest(message: string, code: string): CreativeImageError {
   return new MintedGeminiImageError("invalid-request", message, { code });
 }
 
-function unsupported(message: string, code: string): OpenAiImageError {
+function unsupported(message: string, code: string): CreativeImageError {
   return new MintedGeminiImageError("unsupported", message, { code });
 }
 
-function invalidOutput(message: string, code?: string): OpenAiImageError {
+function invalidOutput(message: string, code?: string): CreativeImageError {
   return new MintedGeminiImageError("invalid-output", message, { ...(code ? { code } : {}) });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function boundedMessage(value: unknown, max: number, secret: string): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const safe = secret === "" ? value : value.split(secret).join("[key]");
-  const trimmed = safe.trim();
-  if (trimmed.length === 0) return undefined;
-  return trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed;
 }
 
 function encodeBase64(bytes: Uint8Array): string {
@@ -211,52 +210,8 @@ function encodeBase64(bytes: Uint8Array): string {
   return btoa(out);
 }
 
-const B64_VALUES = new Int16Array(128).fill(-1);
-{
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  for (let i = 0; i < alphabet.length; i++) B64_VALUES[alphabet.charCodeAt(i)] = i;
-}
-
-function decodeBase64Strict(text: string, maxBytes: number): Uint8Array {
-  const compact = text.replace(/\s+/g, "");
-  if (compact.length === 0 || compact.length % 4 !== 0)
-    throw invalidOutput("The provider returned malformed base64.", "base64");
-  let padding = 0;
-  if (compact.endsWith("==")) padding = 2;
-  else if (compact.endsWith("=")) padding = 1;
-  const byteLength = (compact.length / 4) * 3 - padding;
-  if (byteLength < 1 || byteLength > maxBytes)
-    throw invalidOutput(
-      `The provider's image decodes past the ${maxBytes / 1024 / 1024} MB output bound.`,
-      "oversize",
-    );
-  const out = new Uint8Array(byteLength);
-  const lastQuartet = compact.length - 4;
-  for (let i = 0; i < compact.length; i += 4) {
-    const last = i === lastQuartet;
-    let block = 0;
-    for (let j = 0; j < 4; j++) {
-      const code = compact.charCodeAt(i + j);
-      if (code === 0x3d) {
-        if (!last || j < 4 - padding)
-          throw invalidOutput("The provider returned malformed base64.", "base64");
-        block <<= 6;
-        continue;
-      }
-      if (code >= 128 || B64_VALUES[code]! < 0)
-        throw invalidOutput("The provider returned malformed base64.", "base64");
-      block = (block << 6) | B64_VALUES[code]!;
-    }
-    const offset = (i / 4) * 3;
-    if (offset < byteLength) out[offset] = (block >>> 16) & 0xff;
-    if (offset + 1 < byteLength) out[offset + 1] = (block >>> 8) & 0xff;
-    if (offset + 2 < byteLength) out[offset + 2] = block & 0xff;
-  }
-  return out;
-}
-
 function captureMaterial(
-  material: OpenAiImageMaterial,
+  material: CreativeImageMaterial,
   offeredBytes: Uint8Array,
   label: string,
 ): CapturedGeminiImage {
@@ -266,7 +221,7 @@ function captureMaterial(
   const verdict = inspectCreativeImageHeader(bytes);
   if (!verdict.ok) throw invalidRequest(`${label}: ${verdict.message}`, verdict.reason);
   const mime = CREATIVE_IMAGE_MIME[verdict.header.format];
-  const summary: OpenAiImageSummary["images"][number] = Object.freeze({
+  const summary: CreativeImageSummary["images"][number] = Object.freeze({
     identity: Object.freeze({ ...material.identity }),
     roles: Object.freeze(material.roles.map(String)),
     hash: sha256Hex(bytes),
@@ -279,8 +234,8 @@ function captureMaterial(
 }
 
 function capture(
-  request: OpenAiImageRequest,
-  models: Readonly<Record<string, OpenAiImageModel>>,
+  request: CreativeImageRequest,
+  models: Readonly<Record<string, CreativeImageModel>>,
 ): CapturedGeminiRequest {
   if (!isRecord(request)) throw invalidRequest("A generation request is required.", "request");
   const { kind, role, model, prompt, size, quality, background, inputFidelity } = request;
@@ -291,9 +246,9 @@ function capture(
     throw unsupported(`The model "${String(model)}" is not available.`, "model");
   if (typeof prompt !== "string" || prompt.trim() === "")
     throw invalidRequest("Write a prompt before generating.", "prompt");
-  if (prompt.length > OPENAI_IMAGE_LIMITS.maxPromptLength)
+  if (prompt.length > CREATIVE_IMAGE_PROVIDER_LIMITS.maxPromptLength)
     throw invalidRequest(
-      `The prompt is ${prompt.length} characters; the limit is ${OPENAI_IMAGE_LIMITS.maxPromptLength}.`,
+      `The prompt is ${prompt.length} characters; the limit is ${CREATIVE_IMAGE_PROVIDER_LIMITS.maxPromptLength}.`,
       "prompt-length",
     );
   if (!capability.sizes.includes(size))
@@ -344,9 +299,9 @@ function capture(
     if (!(bytes instanceof Uint8Array))
       throw invalidRequest(`${label} must carry its encoded bytes.`, "bytes");
     offeredBytes.push(bytes);
-    if (bytes.length > OPENAI_IMAGE_LIMITS.maxEncodedBytes)
+    if (bytes.length > CREATIVE_IMAGE_PROVIDER_LIMITS.maxEncodedBytes)
       throw invalidRequest(
-        `${label} is ${Math.ceil(bytes.length / 1024 / 1024)} MB; inputs accept up to ${OPENAI_IMAGE_LIMITS.maxEncodedBytes / 1024 / 1024} MB each.`,
+        `${label} is ${Math.ceil(bytes.length / 1024 / 1024)} MB; inputs accept up to ${CREATIVE_IMAGE_PROVIDER_LIMITS.maxEncodedBytes / 1024 / 1024} MB each.`,
         "oversize",
       );
     totalInputBytes += bytes.length;
@@ -356,9 +311,9 @@ function capture(
     const bytes = offeredMask.bytes;
     if (!(bytes instanceof Uint8Array))
       throw invalidRequest("The mask must carry its encoded bytes.", "bytes");
-    if (bytes.length > OPENAI_IMAGE_LIMITS.maxEncodedBytes)
+    if (bytes.length > CREATIVE_IMAGE_PROVIDER_LIMITS.maxEncodedBytes)
       throw invalidRequest(
-        `The mask is ${Math.ceil(bytes.length / 1024 / 1024)} MB; inputs accept up to ${OPENAI_IMAGE_LIMITS.maxEncodedBytes / 1024 / 1024} MB each.`,
+        `The mask is ${Math.ceil(bytes.length / 1024 / 1024)} MB; inputs accept up to ${CREATIVE_IMAGE_PROVIDER_LIMITS.maxEncodedBytes / 1024 / 1024} MB each.`,
         "oversize",
       );
     offeredMaskBytes = bytes.slice();
@@ -421,7 +376,7 @@ function capture(
   const imageSize = IMAGE_SIZE_BY_MODEL[capability.id]?.[quality] ?? "1K";
   const thinkingLevel = THINKING_LEVEL_BY_MODEL[capability.id]?.[quality];
   const sendsBackgroundConfig = capability.backgrounds.includes("transparent");
-  const summary: OpenAiImageSummary = {
+  const summary: CreativeImageSummary = {
     provider: "gemini",
     kind,
     role,
@@ -457,7 +412,7 @@ function capture(
 }
 
 async function readBodyBounded(response: Response): Promise<string> {
-  const max = OPENAI_IMAGE_LIMITS.maxResponseBytes;
+  const max = CREATIVE_IMAGE_PROVIDER_LIMITS.maxResponseBytes;
   const declared = Number(response.headers.get("content-length") ?? "");
   if (Number.isFinite(declared) && declared > max)
     throw invalidOutput("The provider's response exceeded the output size bound.", "oversize");
@@ -488,7 +443,7 @@ async function readBodyBounded(response: Response): Promise<string> {
   return new TextDecoder().decode(merged);
 }
 
-function classifyHttpError(status: number, body: string, secret: string): OpenAiImageError {
+function classifyHttpError(status: number, body: string, secret: string): CreativeImageError {
   let message = boundedMessage(body, 300, secret) ?? `HTTP ${status}`;
   let statusCode: string | undefined;
   let detailReason: string | undefined;
@@ -540,7 +495,7 @@ function classifyHttpError(status: number, body: string, secret: string): OpenAi
   return new MintedGeminiImageError("transport", message, { ...(code ? { code } : {}), status });
 }
 
-function parseGeminiUsage(raw: unknown, hadImageInput: boolean): OpenAiImageUsage | undefined {
+function parseGeminiUsage(raw: unknown, hadImageInput: boolean): CreativeImageUsage | undefined {
   if (!isRecord(raw)) return undefined;
   const num = (v: unknown) =>
     typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
@@ -618,7 +573,7 @@ function parseOffer(
   body: string,
   captured: CapturedGeminiRequest,
   secret: string,
-): OpenAiImageOffer {
+): CreativeImageOffer {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -636,7 +591,7 @@ function parseOffer(
     ...(usage ? { usage } : {}),
     ...(requestId ? { requestId } : {}),
   };
-  const failOutput = (message: string, code?: string): OpenAiImageError =>
+  const failOutput = (message: string, code?: string): CreativeImageError =>
     new MintedGeminiImageError("invalid-output", message, {
       ...(code ? { code } : {}),
       ...receipt,
@@ -688,9 +643,11 @@ function parseOffer(
 
   let bytes: Uint8Array;
   try {
-    bytes = decodeBase64Strict(imageDataList[0]!, OPENAI_IMAGE_LIMITS.maxEncodedBytes);
+    bytes = decodeBase64Strict(imageDataList[0]!, CREATIVE_IMAGE_PROVIDER_LIMITS.maxEncodedBytes, {
+      ignoreWhitespace: true,
+    });
   } catch (error) {
-    if (error instanceof MintedGeminiImageError) throw failOutput(error.message, error.code);
+    if (error instanceof CreativeImageError) throw failOutput(error.message, error.code);
     throw error;
   }
   const verdict = inspectCreativeImageHeader(bytes);
@@ -737,25 +694,25 @@ function defaultGeminiImageBaseUrl(): string {
 
 export function createGeminiImageProvider(
   options: GeminiImageProviderOptions,
-): OpenAiImageProvider {
+): CreativeImageProvider {
   const models = options.models ?? GEMINI_IMAGE_MODELS;
   const transport =
     options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const baseUrl = (options.baseUrl ?? defaultGeminiImageBaseUrl()).replace(/\/+$/, "");
-  const jobs = new WeakMap<PreparedOpenAiImage, CapturedGeminiRequest>();
+  const jobs = new WeakMap<PreparedCreativeImage, CapturedGeminiRequest>();
   let activeJob = false;
 
   async function run(
     captured: CapturedGeminiRequest,
     signal?: AbortSignal,
-  ): Promise<OpenAiImageOffer> {
-    const timeoutMs = options.timeoutMs ?? OPENAI_IMAGE_LIMITS.timeoutMs;
+  ): Promise<CreativeImageOffer> {
+    const timeoutMs = options.timeoutMs ?? CREATIVE_IMAGE_PROVIDER_LIMITS.timeoutMs;
     if (signal?.aborted)
       throw new MintedGeminiImageError("cancelled", "The request was cancelled.");
     const controller = new AbortController();
     let aborted: "cancelled" | "timeout" | undefined;
     let settled = false;
-    let rejectHalt: ((error: OpenAiImageError) => void) | undefined;
+    let rejectHalt: ((error: CreativeImageError) => void) | undefined;
     const halt = new Promise<never>((_resolve, reject) => {
       rejectHalt = reject;
     });
@@ -906,19 +863,19 @@ export function createGeminiImageProvider(
     get busy() {
       return activeJob;
     },
-    prepare(request: OpenAiImageRequest): PreparedOpenAiImage {
+    prepare(request: CreativeImageRequest): PreparedCreativeImage {
       const captured = capture(request, models);
-      const prepared: PreparedOpenAiImage = { summary: Object.freeze(captured.summary) };
+      const prepared: PreparedCreativeImage = { summary: Object.freeze(captured.summary) };
       jobs.set(prepared, captured);
       return prepared;
     },
     async submit(
-      prepared: PreparedOpenAiImage,
+      prepared: PreparedCreativeImage,
       submitOptions?: {
         readonly signal?: AbortSignal;
         readonly onPartial?: (bytes: Uint8Array) => void;
       },
-    ): Promise<OpenAiImageOffer> {
+    ): Promise<CreativeImageOffer> {
       const captured = jobs.get(prepared);
       if (captured === undefined || captured.consumed)
         throw new MintedGeminiImageError(
@@ -937,55 +894,6 @@ export function createGeminiImageProvider(
       } finally {
         activeJob = false;
       }
-    },
-  };
-}
-
-/**
- * Combines multiple image providers (e.g. OpenAI + Google Gemini) under one
- * `OpenAiImageProvider` interface, routing each `prepare`/`submit` by model id.
- */
-export function createMultiImageProvider(
-  providers: readonly OpenAiImageProvider[],
-): OpenAiImageProvider {
-  const models: Record<string, OpenAiImageModel> = {};
-  const ownerByModel = new Map<string, OpenAiImageProvider>();
-  for (const provider of providers) {
-    for (const [id, model] of Object.entries(provider.models)) {
-      models[id] = model;
-      ownerByModel.set(id, provider);
-    }
-  }
-  const frozenModels = Object.freeze(models);
-  const ownerByPrepared = new WeakMap<PreparedOpenAiImage, OpenAiImageProvider>();
-
-  return {
-    models: frozenModels,
-    get busy() {
-      return providers.some((provider) => provider.busy);
-    },
-    prepare(request: OpenAiImageRequest): PreparedOpenAiImage {
-      const owner = ownerByModel.get(request.model);
-      if (!owner)
-        throw new OpenAiImageError(
-          "unsupported",
-          `The model "${String(request.model)}" is not available.`,
-          { code: "model" },
-        );
-      const prepared = owner.prepare(request);
-      ownerByPrepared.set(prepared, owner);
-      return prepared;
-    },
-    async submit(prepared, submitOptions) {
-      const owner = ownerByPrepared.get(prepared);
-      if (!owner)
-        throw new OpenAiImageError("stale", "That prepared request is stale; prepare it again.");
-      if (providers.some((provider) => provider.busy))
-        throw new OpenAiImageError(
-          "busy",
-          "A generation is already running; wait for it or cancel it first.",
-        );
-      return owner.submit(prepared, submitOptions);
     },
   };
 }
