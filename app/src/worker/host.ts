@@ -9,8 +9,14 @@ import { bytesToBase64 } from "../project/bytes.ts";
 import { WORKER_SOUND_STREAM_NAMESPACE } from "../audio/soundTiming.ts";
 import type { WorkerContext } from "./context.ts";
 
+let workerSoundStreamHighWater = -1;
+
+function allocateWorkerSoundStreamGeneration(): number {
+  return ++workerSoundStreamHighWater;
+}
+
 export function createEngineHost(ctx: WorkerContext): EngineHost {
-  let stream = 0;
+  let stream = allocateWorkerSoundStreamGeneration();
   let soundTick = 0;
   const host: EngineHost = {
     randomByte() {
@@ -215,7 +221,7 @@ export function createEngineHost(ctx: WorkerContext): EngineHost {
     },
     /** Playback state only; the engine emits scheduled audio commands separately. */
     playSound(soundNum) {
-      stream++;
+      stream = allocateWorkerSoundStreamGeneration();
       soundTick = 0;
       ctx.ports.presentation({ type: "sound", soundNum });
     },
@@ -240,7 +246,7 @@ export function createEngineHost(ctx: WorkerContext): EngineHost {
     },
     /** 0x64 stop.sound: silence playback on the main thread. */
     stopSound() {
-      stream++;
+      stream = allocateWorkerSoundStreamGeneration();
       soundTick = 0;
       ctx.ports.presentation({ type: "stopSound" });
     },
