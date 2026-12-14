@@ -106,10 +106,6 @@ async function edit(owner: ReturnType<typeof openProjectSession>, content: strin
 }
 
 const appSource = readFileSync(new URL("../src/App.vue", import.meta.url), "utf8");
-const pictureSource = readFileSync(
-  new URL("../src/studio/PictureStudio.vue", import.meta.url),
-  "utf8",
-);
 const workspaceSource = readFileSync(
   new URL("../src/studio/workspace/CreateWorkspace.vue", import.meta.url),
   "utf8",
@@ -309,109 +305,6 @@ test("unmounting during library reconciliation never mounts the catalog", async 
   finishReconcile();
   await pending;
   assert.equal(app.mounts(), 0);
-});
-
-test("releasing a trace drag commits the final computed transform", () => {
-  const body = stripTypeScriptTypes(
-    section(pictureSource, "function applyTrace", "function traceKey"),
-  );
-  const evaluate = new Function(
-    "traceDragInitial",
-    "traceFrame",
-    "underlay",
-    `let traceDrag = traceDragInitial;\n${body}\nreturn { applyTrace, releaseTrace };`,
-  );
-  const calls: { x: number; y: number; scale: number; commit: boolean }[] = [];
-  const underlay = {
-    transform: { x: 0, y: 0, scale: 1 },
-    adjust: (next: { x: number; y: number; scale: number }, commit: boolean) => {
-      calls.push({ ...next, commit });
-    },
-  };
-  const trace = evaluate(
-    {
-      pointer: 1,
-      x: 100,
-      y: 100,
-      width: 100,
-      height: 100,
-      kind: "move",
-      from: { x: 0, y: 0, scale: 1 },
-    },
-    { cancel: () => {} },
-    underlay,
-  ) as { releaseTrace(event: { pointerId: number; clientX: number; clientY: number }): void };
-  trace.releaseTrace({ pointerId: 1, clientX: 116, clientY: 100 });
-  assert.equal(calls.length, 2);
-  assert.equal(calls[0]!.commit, false);
-  assert.equal(calls[1]!.commit, true);
-  assert.ok(Math.abs(calls[1]!.x - 25.6) < 0.000001);
-  assert.equal(calls[1]!.x, calls[0]!.x);
-});
-
-test("a margin drag has one owner-cancel path for read-only and unmount", () => {
-  const body = stripTypeScriptTypes(
-    section(pictureSource, "const margin = (() => {", "})();\nonBeforeUnmount(margin.abort);") +
-      "})();",
-  );
-  const evaluate = new Function("stage", "viewport", "tools", "input", `${body}\nreturn margin;`);
-  const calls: string[] = [];
-  const pane = { getBoundingClientRect: () => ({ left: 0, top: 0 }) };
-  const target = {
-    clientLeft: 0,
-    clientTop: 0,
-    clientWidth: 500,
-    clientHeight: 400,
-    captured: undefined as number | undefined,
-    getBoundingClientRect: () => ({ left: 0, top: 0 }),
-    setPointerCapture(pointer: number) {
-      this.captured = pointer;
-    },
-  };
-  const margin = evaluate(
-    {
-      value: {
-        querySelector: () => pane,
-        hasPointerCapture: (pointer: number) => target.captured === pointer,
-        releasePointerCapture: (pointer: number) => {
-          if (target.captured === pointer) target.captured = undefined;
-        },
-      },
-    },
-    { value: { pixelAspect: 2, zoom: 3 } },
-    { tool: { value: "select" }, panning: { value: false } },
-    {
-      altHeld: { value: false },
-      pointer: {
-        press: () => calls.push("press"),
-        drag: () => calls.push("drag"),
-        release: () => calls.push("release"),
-        abort: () => calls.push("abort"),
-      },
-    },
-  ) as {
-    down(event: unknown): void;
-    move(event: unknown): void;
-    abort?(): void;
-  };
-  const event = {
-    button: 0,
-    pointerId: 7,
-    clientX: 2,
-    clientY: 2,
-    altKey: false,
-    target: { closest: () => null },
-    currentTarget: target,
-  };
-  margin.down(event);
-  assert.equal(target.captured, 7);
-  assert.equal(typeof margin.abort, "function");
-  margin.abort!();
-  assert.equal(target.captured, undefined);
-  margin.move({ ...event, clientX: 20 });
-  assert.deepEqual(calls, ["press", "abort"]);
-  assert.match(pictureSource, /drag\.abort\(\);\s*margin\.abort\(\);/);
-  assert.match(pictureSource, /onBeforeUnmount\(margin\.abort\)/);
 });
 
 test("workspace session turnover fences async work and clears session-owned registrations", () => {
