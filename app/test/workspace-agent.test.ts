@@ -24,6 +24,8 @@ import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildWordsTok } from "../../src/logic/words.ts";
 import { requireProjectId } from "../../src/gameIdentity.ts";
 import type { UnifiedConversation, LlmTurnResult } from "../src/agent/llmClient.ts";
+import { LlmRefusalError } from "../src/agent/llmClient.ts";
+import type { AgentToolResult } from "../../src/agent/agentState.ts";
 import { gameTestReviewLines } from "../../src/agent/gameTestReview.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 import { capturedResourceDocuments } from "../src/agent/agentResultPreview.ts";
@@ -723,6 +725,7 @@ for (const outcome of [
   "final text",
   "reply",
   "empty",
+  "late empty",
   "offline",
   "cancel",
   "lost after read",
@@ -735,8 +738,10 @@ for (const outcome of [
     const continueReply = Promise.withResolvers<void>();
     const answer = "The sign uses the existing LOOK command.";
     const finish = { id: "finish", name: "finish", input: { testReasons: [] } };
-    const lateFollowup = outcome === "offline" || outcome === "lost after read";
-    const expectedRequests = outcome === "final text" || lateFollowup ? 2 : 3;
+    const lateFollowup =
+      outcome === "offline" || outcome === "lost after read" || outcome === "late empty";
+    const expectedRequests =
+      outcome === "final text" || (lateFollowup && outcome !== "late empty") ? 2 : 3;
     const prompts: string[] = [];
     const toolResults: string[] = [];
     let deliveryAtContinuation: string | undefined;
@@ -780,6 +785,8 @@ for (const outcome of [
               deliveryAtContinuation = agent
                 .current()
                 .messages.find((message) => message.delivery)?.delivery;
+            if (prompts.length === 2 && outcome === "late empty")
+              return { text: "  ", toolCalls: [], stopReason: "end_turn" };
             if (prompts.length === 2 && !lateFollowup)
               return outcome === "final text"
                 ? {
@@ -842,8 +849,8 @@ for (const outcome of [
       assert.equal(prompts.length, expectedRequests);
       assert.match(prompts[1]!, /Which command reads the sign/);
       if (outcome !== "final text") {
-        assert.equal(canSteerAtContinuation, lateFollowup);
-        assert.equal(textOnly, lateFollowup ? undefined : true);
+        assert.equal(canSteerAtContinuation, lateFollowup && outcome !== "late empty");
+        assert.equal(textOnly, !lateFollowup || outcome === "late empty" ? true : undefined);
         assert.deepEqual(resultsBeforeContinuation, ["sign:true", "finish:true"]);
       }
       if (outcome === "reply") assert.equal(toolResults.at(-1), "late:false");
@@ -853,7 +860,8 @@ for (const outcome of [
       if (outcome === "lost after read") assert.equal(toolResults.at(-1), "read:true");
       const reply = agent.current().messages.find((message) => message.id === review.messageId)!;
       assert.doesNotMatch(reply.text, /check that|layout is ready/);
-      if (outcome === "reply" || outcome === "final text") assert.ok(reply.text.includes(answer));
+      if (outcome === "reply" || outcome === "final text" || outcome === "late empty")
+        assert.ok(reply.text.includes(answer));
       else assert.match(reply.text, /Send a new message/);
       if (outcome === "offline") await agent.reject();
       else await agent.approve();
@@ -930,6 +938,228 @@ test("An instruction queued before finish can still revise the candidate", async
     session.dispose();
   }
 });
+
+for (const mode of ["review", "auto", "before finish"] as const) {
+  test(`A late native revision starts from the validated proposal and applies the latest source (${mode})`, async () => {
+    const { session } = fixture();
+    const first = Promise.withResolvers<void>();
+    const blue = 'print("Blue"); return;';
+    const green =
+      mode === "review"
+        ? 'if (said("sign")) { print("Green"); } return;'
+        : 'print("Green"); return;';
+    const words = '[["look",1],["sign",2]]';
+    const finish = { id: "finish", name: "finish", input: { testReasons: [] } };
+    const results: { toolCallId: string; result: AgentToolResult }[] = [];
+    let requests = 0;
+    const agent = createWorkspaceAgent({
+      session,
+      profileId: "2.936",
+      config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+      conversation: () => ({
+        setAvailableTools() {},
+        getTranscript: () => [],
+        appendToolResults(entries) {
+          results.push(...entries);
+        },
+        async sendUserMessage() {
+          if (++requests === 1) {
+            await first.promise;
+            return {
+              toolCalls: [
+                {
+                  id: "blue",
+                  name: "propose_changes",
+                  input: {
+                    label: "Blue sign",
+                    changes: [
+                      { key: "logic:0", content: blue },
+                      { key: "words", content: words },
+                    ],
+                  },
+                },
+                ...(mode === "before finish" ? [] : [finish]),
+              ],
+            };
+          }
+          return {
+            text: "Follow-up answer: The sign says Green.",
+            toolCalls: [
+              ...(mode === "review"
+                ? [
+                    {
+                      id: "read",
+                      name: "read_document",
+                      input: { key: "logic:0", offset: null, limit: null },
+                    },
+                  ]
+                : []),
+              { id: "green", name: "write_logic", input: { room: 0, source: green } },
+              { ...finish, id: "revised" },
+            ],
+          };
+        },
+        async complete() {
+          throw new Error("The revised finish should end the task.");
+        },
+      }),
+    });
+    agent.autoApprove = mode !== "review";
+    try {
+      const running = agent.send("Add a Blue sign that responds to SIGN");
+      agent.steer("Make it Green");
+      first.resolve();
+      await running;
+      assert.equal(requests, 2);
+      assert.deepEqual(
+        results.map(({ toolCallId, result }) => `${toolCallId}:${result.success}`),
+        [
+          "blue:true",
+          ...(mode === "before finish" ? [] : ["finish:true"]),
+          ...(mode === "review" ? ["read:true"] : []),
+          "green:true",
+          "revised:true",
+        ],
+      );
+      if (mode === "review") {
+        assert.match(
+          results.find((entry) => entry.toolCallId === "read")?.result.message ?? "",
+          /print\("Blue"\)/,
+        );
+        assert.equal(
+          agent
+            .pending()
+            ?.changes()
+            .find((change) => change.key === "logic:0")?.content,
+          green,
+        );
+        assert.equal(session.model.capture().read("logic:0")?.content, "return;");
+        await agent.approve();
+      }
+      assert.equal(agent.pending(), null);
+      assert.equal(session.model.capture().read("logic:0")?.content, green);
+      assert.equal(session.model.capture().read("words")?.content, words);
+      assert.match(agent.current().messages.at(-1)?.text ?? "", /The sign says Green/);
+    } finally {
+      first.resolve();
+      session.dispose();
+    }
+  });
+}
+
+for (const end of ["disconnect", "refusal", "empty", "bare finish"] as const) {
+  test(`A failed late revision preserves the validated proposal for manual review (${end})`, async () => {
+    const { session } = fixture();
+    const first = Promise.withResolvers<void>();
+    const blue = 'print("Blue"); return;';
+    const finish = { id: "finish", name: "finish", input: { testReasons: [] } };
+    const results: string[] = [];
+    let requests = 0;
+    let completions = 0;
+    const agent = createWorkspaceAgent({
+      session,
+      profileId: "2.936",
+      config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+      conversation: () => ({
+        setAvailableTools() {},
+        getTranscript: () => [],
+        appendToolResults(entries) {
+          results.push(
+            ...entries.map(({ toolCallId, result }) => `${toolCallId}:${result.success}`),
+          );
+        },
+        async sendUserMessage(_text, _images, options) {
+          if (++requests === 1) {
+            await first.promise;
+            return {
+              toolCalls: [
+                {
+                  id: "blue",
+                  name: "propose_changes",
+                  input: { label: "Blue sign", changes: [{ key: "logic:0", content: blue }] },
+                },
+                finish,
+              ],
+            };
+          }
+          if (options?.textOnly) return { text: "The sign still says Blue.", toolCalls: [] };
+          return {
+            toolCalls: [
+              {
+                id: "partial",
+                name: "write_picture",
+                input: { room: 1, source: "vis 2\nfill 0,0\nend\n" },
+              },
+              {
+                id: "bad",
+                name: "propose_changes",
+                input: {
+                  label: "Green sign",
+                  changes: [{ key: "logic:0", content: "invalid(); return;" }],
+                },
+              },
+            ],
+          };
+        },
+        async complete() {
+          if (end === "refusal")
+            throw new LlmRefusalError("The model declined the revision.", {
+              input: 0,
+              output: 0,
+              cachedInput: 0,
+              cacheWriteInput: 0,
+            });
+          if (end === "disconnect") throw new Error("Connection closed");
+          if (end === "bare finish" && ++completions === 1)
+            return {
+              text: "Follow-up answer: The sign says Green.",
+              toolCalls: [{ ...finish, id: "bare" }],
+            };
+          return { toolCalls: [], stopReason: "end_turn" };
+        },
+      }),
+    });
+    agent.autoApprove = true;
+    try {
+      const running = agent.send("Add a Blue sign");
+      agent.steer("Make it Green and repaint the room");
+      first.resolve();
+      await running;
+      assert.deepEqual(results, [
+        "blue:true",
+        "finish:true",
+        "partial:true",
+        "bad:false",
+        ...(end === "bare finish" ? ["bare:false"] : []),
+      ]);
+      assert.equal(requests, 2);
+      assert.deepEqual(agent.pending()?.changes(), [{ key: "logic:0", content: blue }]);
+      assert.equal(session.model.capture().read("logic:0")?.content, "return;");
+      const review = agent.pending()!;
+      const reply = agent.current().messages.find((message) => message.id === review.messageId)!;
+      assert.match(reply.text, /previous changes/i);
+      assert.match(reply.text, /follow-up.*unanswered/i);
+      assert.doesNotMatch(reply.text, /The sign says Green/);
+      if (end === "refusal") {
+        await agent.reject();
+        assert.equal(agent.reviewOutcome(reply.id), "Rejected");
+        assert.equal(session.model.capture().read("logic:0")?.content, "return;");
+      } else {
+        await agent.approve();
+        assert.equal(session.model.capture().read("logic:0")?.content, blue);
+      }
+      assert.equal(agent.pending(), null);
+      assert.equal(
+        agent.current().messages.find((message) => message.id === reply.id)?.text,
+        reply.text,
+      );
+      assert.equal(requests, 2);
+    } finally {
+      first.resolve();
+      session.dispose();
+    }
+  });
+}
 
 test("A second follow-up preserves the first answer through automatic approval", async () => {
   const { session } = fixture();
