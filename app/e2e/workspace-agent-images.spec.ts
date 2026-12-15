@@ -102,16 +102,21 @@ test("agent image tools review PICTURE and VIEW previews before one saved commit
   await expect(review.getByTestId("agent-view-review")).toHaveCount(1);
   const pictureBefore = review.getByAltText("images clearing_pic · PICTURE 1 Before");
   const pictureAfter = review.getByAltText("images clearing_pic · PICTURE 1 After");
-  const viewBefore = review.getByAltText("hero_view · VIEW 0 Before, loop 0, cel 0");
-  const viewAfter = review.getByAltText("hero_view · VIEW 0 After, loop 0, cel 4");
-  for (const preview of [pictureBefore, pictureAfter, viewBefore, viewAfter])
+  const hero = review.getByRole("article").filter({
+    has: page.getByRole("heading", { name: "hero_view · VIEW 0", exact: true }),
+  });
+  const viewBefore = hero.getByAltText("Before, loop 0, cel 0");
+  const viewAfter = hero.getByAltText("After, loop 0, cel 4");
+  for (const preview of [pictureBefore, pictureAfter, viewBefore])
     await expect(preview).toBeVisible();
   expect(await pictureAfter.getAttribute("src")).not.toBe(await pictureBefore.getAttribute("src"));
-  await expect(review.getByText("Loop 0 · 4 cels", { exact: true })).toBeVisible();
-  await expect(review.getByText("Loop 0 · 5 cels", { exact: true })).toBeVisible();
-  expect(
-    await review.getByAltText("hero_view · VIEW 0 After, loop 0, cel 0").getAttribute("src"),
-  ).toBe(await viewBefore.getAttribute("src"));
+  await expect(review.getByRole("button", { name: /^Select Before cel / })).toHaveCount(4);
+  await expect(review.getByRole("button", { name: /^Select After cel / })).toHaveCount(5);
+  expect(await hero.getByAltText("After, loop 0, cel 0").getAttribute("src")).toBe(
+    await viewBefore.getAttribute("src"),
+  );
+  await review.getByRole("button", { name: "Select After cel 4" }).click();
+  await expect(viewAfter).toBeVisible();
   expect(await viewAfter.getAttribute("src")).not.toBe(await viewBefore.getAttribute("src"));
   await page.screenshot({
     path: test.info().outputPath("agent-image-review.png"),

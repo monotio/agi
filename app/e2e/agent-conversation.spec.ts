@@ -224,12 +224,11 @@ test("captured view opens a cel in the already-mounted native editor @webkit-des
   await resource.click();
   const result = page.getByTestId("agent-result-preview");
   const view = result.getByTestId("agent-view-review");
-  await expect(view.locator("details")).toHaveCount(4);
+  await expect(view.getByRole("button", { name: /^Loop \d/ })).toHaveCount(4);
   await expect(result.getByTestId("agent-earlier-version")).toHaveCount(0);
-  const loop = view.locator("details").nth(2);
-  await loop.locator("summary").click();
-  // Each cel is itself the button that opens it.
-  await loop
+  await view.getByRole("button", { name: "Loop 2", exact: true }).click();
+  await view.getByRole("button", { name: "Select cel 1", exact: true }).click();
+  await view
     .getByRole("button", { name: "Open loop 2, cel 1 in the VIEW editor", exact: true })
     .click();
   await expect(result).toBeHidden();
@@ -239,8 +238,6 @@ test("captured view opens a cel in the already-mounted native editor @webkit-des
   );
   await resource.click();
   await view
-    .locator("details")
-    .first()
     .getByRole("button", { name: "Open loop 0, cel 0 in the VIEW editor", exact: true })
     .click();
   await expect(studio.getByRole("button", { name: "Loop 0, cel 0", exact: true })).toHaveAttribute(
@@ -349,7 +346,9 @@ test("unfinished captured LOGIC stays readable beside a valid captured view @web
   await expect(result.getByTestId("agent-preview-missing")).toHaveCount(0);
   await result.getByRole("button", { name: "Back to chat", exact: true }).click();
   await buttons.nth(1).click();
-  await expect(result.getByTestId("agent-view-review").locator("details")).toHaveCount(4);
+  await expect(
+    result.getByTestId("agent-view-review").getByRole("button", { name: /^Loop \d/ }),
+  ).toHaveCount(4);
   await expect(result.getByTestId("agent-view-review").getByRole("img").first()).toHaveAttribute(
     "src",
     /^data:image\/png;base64,/,

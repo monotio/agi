@@ -3,7 +3,7 @@ import { documentLabel } from "../../../src/logic/numberedLabels.ts";
 import { projectLabelContext } from "../shell/projectLabelContext.ts";
 import { launchRemovalMessages } from "../../../src/authoring/projectRemoval.ts";
 import { readWorldLaunches } from "../../../src/authoring/launches.ts";
-import { computed, defineAsyncComponent } from "vue";
+import { computed, defineAsyncComponent, ref, watchEffect } from "vue";
 import { createPictureSurface } from "../../../src/types.ts";
 import type { GameContainer } from "../../../src/types.ts";
 import type { ProjectContent } from "../../../src/authoring/projectContent.ts";
@@ -11,8 +11,8 @@ import type { AgiProfile } from "../../../src/runtime/profile.ts";
 import { renderPicture } from "../../../src/picture/renderer.ts";
 import { encodePngRgba } from "../../../src/creative/composite.ts";
 import { imageReviewTargets, pictureReviewPixels } from "./workspaceImageReview.ts";
-import { parseView } from "../../../src/view/view.ts";
 import { colourTableForProfile } from "../../../src/runtime/colourTables.ts";
+import { useEngineApi } from "../engine/engineContext.ts";
 import { renderSoundPreview } from "../../../src/sound/preview.ts";
 import {
   gameTestActionCount,
@@ -21,7 +21,9 @@ import {
 } from "../../../src/agent/gameTestReview.ts";
 import { readInventoryObjects } from "../../../src/authoring/inventory.ts";
 import { parseWordsTok } from "../../../src/logic/words.ts";
-import { reviewText } from "./agentResultPreview.ts";
+import { compileCapturedResource, reviewText } from "./agentResultPreview.ts";
+import AgentViewReview from "./AgentViewReview.vue";
+import { readViewReviewSide } from "./viewReview.ts";
 const props = defineProps<{
   documentKey: string;
   before: ProjectContent | undefined;
@@ -35,6 +37,7 @@ const props = defineProps<{
   inspection?: boolean;
 }>();
 defineEmits<{ open: [target: { resource: string; loop: number; cel: number }] }>();
+const engine = useEngineApi();
 const launchChanges = computed(() => {
   if (props.after !== null || !props.documentKey.startsWith("logic:")) return [];
   const worldText = props.beforeDocuments["world"];
@@ -61,12 +64,13 @@ function dataUrl(bytes: Uint8Array, mime: string): string {
   for (const byte of bytes) data += String.fromCharCode(byte);
   return `data:${mime};base64,${btoa(data)}`;
 }
-const images = computed(() => {
-  const targets =
-    props.documentKey === "images"
-      ? imageReviewTargets(props.beforeDocuments, props.afterDocuments)
-      : [props.documentKey];
-  return targets.flatMap((target) => {
+const targets = computed(() =>
+  props.documentKey === "images"
+    ? imageReviewTargets(props.beforeDocuments, props.afterDocuments)
+    : [props.documentKey],
+);
+const images = computed(() =>
+  targets.value.flatMap((target) => {
     const [kind, num] = target.split(":");
     if (kind !== "picture") return [];
     return sides.value
@@ -92,47 +96,69 @@ const images = computed(() => {
           url: dataUrl(png, "image/png"),
         };
       });
-  });
-});
-const views = computed(() => {
-  const targets =
-    props.documentKey === "images"
-      ? imageReviewTargets(props.beforeDocuments, props.afterDocuments)
-      : [props.documentKey];
-  return targets
-    .filter((target) => target.startsWith("view:"))
-    .flatMap((target) =>
-      sides.value
-        .filter(({ image }) => image !== undefined)
-        .map(({ image, index }) => {
-          const bytes = image?.getResource("view", Number(target.split(":")[1]));
-          const label = `${documentLabel(target, projectLabelContext(index ? props.afterDocuments : props.beforeDocuments, props.profile))} ${index ? "After" : "Before"}`;
-          if (!bytes) return { label, resource: target, after: index === 1, loops: [] };
-          const view = parseView(bytes, props.profile);
-          return {
-            label,
-            resource: target,
-            after: index === 1,
-            loops: view.loops.map((loop, loopIndex) => ({
-              index: loopIndex,
-              cels: loop.cels.map((cel, celIndex) => {
-                const rgba = new Uint8Array(cel.width * 2 * cel.height * 4);
-                for (let y = 0; y < cel.height; y++)
-                  for (let x = 0; x < cel.width * 2; x++) {
-                    const color = cel.pixels[y * cel.width + Math.floor(x / 2)]!;
-                    const offset = (y * cel.width * 2 + x) * 4;
-                    rgba.set(colourTableForProfile(props.profile)[color]!, offset);
-                    rgba[offset + 3] = color === cel.transparentColor ? 0 : 255;
-                  }
-                return {
-                  index: celIndex,
-                  url: dataUrl(encodePngRgba(cel.width * 2, cel.height, rgba), "image/png"),
-                };
-              }),
-            })),
-          };
-        }),
+  }),
+);
+function readView(
+  resource: string,
+  content: ProjectContent | null | undefined,
+  image?: GameContainer,
+) {
+  const num = Number(resource.split(":")[1]);
+  return readViewReviewSide(() => {
+    if (content === null || content instanceof Uint8Array) return content;
+    const bytes = image?.getResource("view", num);
+    if (bytes || content === undefined) return bytes ?? null;
+    return compileCapturedResource({ [resource]: content }, resource, props.profile)?.getResource(
+      "view",
+      num,
     );
+  }, props.profile);
+}
+const views = computed(() =>
+  targets.value
+    .filter((target) => target.startsWith("view:"))
+    .map((resource) => {
+      const bundled = props.documentKey === "images";
+      return {
+        resource,
+        label: bundled
+          ? documentLabel(resource, projectLabelContext(props.afterDocuments, props.profile))
+          : undefined,
+        before: props.inspection
+          ? undefined
+          : readView(
+              resource,
+              bundled ? props.beforeDocuments[resource] : props.before,
+              props.beforeImage,
+            ),
+        after: readView(
+          resource,
+          bundled ? props.afterDocuments[resource] : props.after,
+          props.afterImage,
+        ),
+      };
+    }),
+);
+const editorSession = computed(() => {
+  void engine.state.patchTick;
+  return props.navigation && views.value.length ? engine.getProjectSession() : undefined;
+});
+const draftTick = ref(0);
+watchEffect((cleanup) => {
+  const session = editorSession.value;
+  if (session) cleanup(session.subscribeDrafts(() => draftTick.value++));
+});
+const currentViews = computed(() => {
+  void draftTick.value;
+  void engine.state.patchTick;
+  const current = editorSession.value?.workingSnapshot();
+  if (!current) return {};
+  return Object.fromEntries(
+    views.value.map(({ resource }) => [
+      resource,
+      readView(resource, current.read(resource)?.content),
+    ]),
+  );
 });
 const sounds = computed(() => {
   if (!props.documentKey.startsWith("sound:")) return [];
@@ -209,38 +235,15 @@ const removed = computed(() =>
         >
       </figure>
     </div>
-    <div v-if="views.length" class="agent-view-review" data-testid="agent-view-review">
-      <section v-for="view in views" :key="view.label">
-        <h4>{{ view.label }}</h4>
-        <details v-for="loop in view.loops" :key="loop.index" :open="loop.index === 0">
-          <summary>Loop {{ loop.index }} · {{ loop.cels.length }} cels</summary>
-          <div class="agent-view-review__cels">
-            <figure v-for="cel in loop.cels" :key="cel.index">
-              <!-- The cel itself opens that cel in its editor; no button per cel. -->
-              <button
-                v-if="navigation && view.after"
-                type="button"
-                class="agent-view-review__open"
-                :aria-label="`Open loop ${loop.index}, cel ${cel.index} in the VIEW editor`"
-                :title="`Open loop ${loop.index}, cel ${cel.index}`"
-                @click="
-                  $emit('open', { resource: view.resource, loop: loop.index, cel: cel.index })
-                "
-              >
-                <img :src="cel.url" :alt="`${view.label}, loop ${loop.index}, cel ${cel.index}`" />
-              </button>
-              <img
-                v-else
-                :src="cel.url"
-                :alt="`${view.label}, loop ${loop.index}, cel ${cel.index}`"
-              />
-              <figcaption>Cel {{ cel.index }}</figcaption>
-            </figure>
-          </div>
-        </details>
-        <p v-if="!view.loops.length">Empty</p>
-      </section>
-    </div>
+    <AgentViewReview
+      v-for="view in views"
+      :key="view.resource"
+      v-bind="view"
+      :profile="profile"
+      :navigation="navigation"
+      :current="currentViews[view.resource]"
+      @open="$emit('open', $event)"
+    />
   </template>
   <SoundPreview
     v-else-if="sounds.length"
@@ -358,41 +361,6 @@ const removed = computed(() =>
 .agent-source-preview {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: var(--text-xs);
-}
-.agent-view-review__cels {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  padding: var(--space-3) 0;
-}
-.agent-view-review__cels figure {
-  margin: 0;
-}
-.agent-view-review__open {
-  display: block;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: none;
-  cursor: pointer;
-}
-.agent-view-review__open:hover,
-.agent-view-review__open:focus-visible {
-  border-color: var(--focus);
-}
-.agent-view-review__cels img {
-  image-rendering: pixelated;
-  max-width: 100%;
-  min-width: 40px;
-  background: repeating-conic-gradient(var(--surface-2) 0% 25%, var(--surface-0) 0% 50%) 0 / 8px 8px;
-}
-.agent-view-review summary {
-  cursor: pointer;
-  font-size: var(--text-xs);
-}
-.agent-view-review figcaption {
-  color: var(--ink-2);
   font-size: var(--text-xs);
 }
 </style>
