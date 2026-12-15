@@ -26,7 +26,8 @@ in the Meadow, with the game running beside the parts list.
    **Name this version** to name a checkpoint. Naming waits for the visible
    edits to save, including source with errors. Undo and Redo work across editors.
 6. Switch to **Play** for the game at full size. Open **Settings → This game →
-   Download…**. Choose **Project file** for a private backup with edits and
+   Download…**. Drafts stay in this browser. Update the game first to include
+   those edits. Choose **Project file** for a private backup with your last update and
    available chats, images and progress, or **Playable game** for AGI resources
    to share. Either ZIP opens again with **Add game**.
 

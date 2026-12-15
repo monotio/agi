@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import UiSelect from "../../ui/UiSelect.vue";
+import UiInput from "../../ui/UiInput.vue";
 import { useProjectLabels } from "../../shell/useProjectLabels.ts";
 import { numberedLabel, numberedSlot } from "../../../../src/logic/numberedLabels.ts";
 import UiIcon from "../../ui/UiIcon.vue";
@@ -11,6 +13,8 @@ import type { ProjectContent } from "../../../../src/authoring/projectContent.ts
 import type { PlayerSentence } from "../../project/playerSentences.ts";
 import { useEngineApi } from "../../engine/engineContext.ts";
 import UiButton from "../../ui/UiButton.vue";
+import UiBanner from "../../ui/UiBanner.vue";
+import UiDisclosure from "../../ui/UiDisclosure.vue";
 import UiExplain from "../../ui/UiExplain.vue";
 import { wordGroups, nextWordGroup } from "./wordGroups.ts";
 import {
@@ -138,6 +142,7 @@ const teachResponse = ref("");
 const teachAlso = ref<readonly string[]>([]);
 const teachMeaning = ref("new");
 const sameMeaning = ref("");
+const teachPreviewOpen = ref(true);
 const teachAction = computed<WorkspaceAction | undefined>(() =>
   teaching.value
     ? {
@@ -258,6 +263,7 @@ function teach(word: string, entry?: PlayerSentence): void {
   sameMeaning.value = "";
   teachResponse.value = "";
   teachAlso.value = [];
+  teachPreviewOpen.value = true;
 }
 function addAnswer(): void {
   if (!props.readOnly && teachAction.value && teachPreview.value?.ok)
@@ -296,7 +302,8 @@ function dismissPopovers(event: KeyboardEvent): void {
 <template>
   <div class="words-editor" data-testid="workspace-words-editor" @keydown.esc="dismissPopovers">
     <header class="words-toolbar">
-      <input
+      <UiInput
+        size="sm"
         v-model="find"
         :aria-label="VOCABULARY.findWord.label"
         :placeholder="VOCABULARY.findWord.label"
@@ -318,11 +325,12 @@ function dismissPopovers(event: KeyboardEvent): void {
         >{{ VOCABULARY.meaningButton.label }}</UiButton
       >
     </header>
-    <p v-if="error" class="words-error" role="alert">{{ error }}</p>
+    <UiBanner v-if="error" tone="warn" class="words-error">{{ error }}</UiBanner>
     <form v-if="moving" class="words-choice" @submit.prevent="move" aria-label="Move to…">
       <strong>{{ VOCABULARY.moveWord.label }} {{ moving.word }}</strong>
-      <select
-        v-model.number="moving.to"
+      <UiSelect
+        size="sm"
+        v-model="moving.to"
         :disabled="readOnly"
         :title="readOnly ? 'Editing is paused in this tab' : undefined"
         aria-label="Destination meaning"
@@ -336,7 +344,7 @@ function dismissPopovers(event: KeyboardEvent): void {
         >
           {{ numberedLabel("word", group.id, { words: entries }, "option") }}
         </option>
-      </select>
+      </UiSelect>
       <label
         ><input
           v-model="moving.merge"
@@ -366,7 +374,8 @@ function dismissPopovers(event: KeyboardEvent): void {
         <div class="sentence-tester">
           <div class="sentence-input">
             <span>&gt;</span
-            ><input
+            ><UiInput
+              size="sm"
               v-model="sentence"
               aria-label="A sentence a player might type"
               @keydown.enter.prevent="typeInGame"
@@ -496,7 +505,8 @@ function dismissPopovers(event: KeyboardEvent): void {
                   ><input v-model="teachMeaning" value="same" type="radio" :disabled="readOnly" />
                   Same as…</label
                 >
-                <select
+                <UiSelect
+                  size="sm"
                   v-if="teachMeaning === 'same'"
                   v-model="sameMeaning"
                   aria-label="Same meaning"
@@ -511,7 +521,7 @@ function dismissPopovers(event: KeyboardEvent): void {
                   >
                     {{ numberedLabel("word", group.id, { words: entries }, "option") }}
                   </option>
-                </select>
+                </UiSelect>
               </div>
               <SentenceFields
                 v-model:command="teachCommand"
@@ -521,12 +531,19 @@ function dismissPopovers(event: KeyboardEvent): void {
                 :profile
                 :disabled="readOnly"
               />
-              <details v-if="teachResponse && teachPreview?.ok" open>
-                <summary>LOGIC to add</summary>
+              <UiDisclosure
+                v-if="teachResponse && teachPreview?.ok"
+                id="teach-logic-preview"
+                v-model:open="teachPreviewOpen"
+                label="LOGIC to add"
+                variant="inline"
+                test-id="teach-logic-preview"
+                class="guided-code"
+              >
                 <pre data-testid="guided-code-preview">{{
                   teachPreview.showCode.map((preview) => preview.text).join("\n")
                 }}</pre>
-              </details>
+              </UiDisclosure>
               <p v-else-if="teachResponse && teachPreview && !teachPreview.ok" role="status">
                 {{ teachPreview.message }}
               </p>
@@ -581,6 +598,7 @@ function dismissPopovers(event: KeyboardEvent): void {
                 :disabled="readOnly"
                 :title="readOnly ? 'Editing is paused in this tab' : undefined"
                 >{{ copy.teach.replace("{word}", entry.unknown) }}</UiButton><UiButton
+                v-else
                 size="sm"
                 @click="!readOnly && emit('response', entry.room, entry.text)"
                 :disabled="readOnly"
@@ -669,7 +687,8 @@ function dismissPopovers(event: KeyboardEvent): void {
             >
               +
             </button>
-            <input
+            <UiInput
+              size="sm"
               v-if="adding === group.id"
               v-model="drafts[String(group.id)]"
               :disabled="readOnly"
@@ -758,7 +777,8 @@ function dismissPopovers(event: KeyboardEvent): void {
             :title="readOnly ? 'Editing is paused in this tab' : undefined"
           >
             +</button
-          ><input
+          ><UiInput
+            size="sm"
             v-if="adding === 0"
             v-model="drafts['0']"
             :disabled="readOnly"
@@ -807,6 +827,9 @@ function dismissPopovers(event: KeyboardEvent): void {
   display: flex;
   gap: var(--space-1);
   align-items: center;
+}
+.guided-code {
+  margin: var(--space-3) 0;
 }
 .teach-form pre {
   overflow: auto;
@@ -876,8 +899,6 @@ p {
 .sentence-input input {
   flex: 1;
   min-width: 100px;
-  border: 0;
-  background: transparent;
 }
 .sentence-parse {
   display: flex;
@@ -1035,25 +1056,9 @@ p {
 .words-link:hover {
   text-decoration: underline;
 }
-input,
-select {
-  box-sizing: border-box;
-  padding: var(--space-2);
-  color: var(--ink);
-  background: var(--surface-0);
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius);
-  font: inherit;
-  font-size: var(--text-sm);
-}
 input.add-word {
-  width: auto;
+  width: 8rem;
   min-width: 0;
-  height: var(--space-7);
-  border-style: dashed;
-  border-radius: var(--radius-pill);
-  padding: var(--space-1) var(--space-3);
-  font-size: var(--text-xs);
 }
 /* Row actions keep their place and fade in, so hovering a row never moves its chips. */
 .row-action {
@@ -1121,8 +1126,7 @@ code {
   width: 100%;
 }
 .words-error {
-  color: var(--warn);
-  padding: var(--space-3);
+  margin: var(--space-3);
 }
 .reserved-words {
   display: flex;

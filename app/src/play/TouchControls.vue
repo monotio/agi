@@ -273,13 +273,13 @@ onBeforeUnmount(() => {
 }
 .touch-main {
   display: flex;
-  gap: 16px;
+  gap: var(--space-5);
   justify-content: center;
 }
 .direction-pad {
   display: grid;
   grid-template-columns: repeat(3, 48px);
-  gap: 5px;
+  gap: var(--space-1);
 }
 button,
 summary {
@@ -292,7 +292,7 @@ summary {
 button {
   min-width: var(--control-h-touch);
   min-height: var(--control-h-touch);
-  padding: 6px;
+  padding: var(--space-2);
   cursor: pointer;
   touch-action: manipulation;
 }
@@ -322,12 +322,12 @@ button:disabled {
 }
 .action-keys {
   display: grid;
-  gap: 5px;
+  gap: var(--space-1);
   min-width: 88px;
 }
 .movement-help {
   font-size: var(--text-xs);
-  margin: 8px 0;
+  margin: var(--space-3) 0;
   text-align: center;
 }
 /* More keys: a compact control, centred under the pad, not a full-width bar. */
@@ -360,8 +360,8 @@ summary::-webkit-details-marker {
 .key-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 5px;
-  margin: 8px 0;
+  gap: var(--space-1);
+  margin: var(--space-3) 0;
 }
 /* The game's own name for a key, under the key's name. */
 .key-caption {
@@ -373,9 +373,9 @@ summary::-webkit-details-marker {
 }
 .modifier {
   display: flex;
-  gap: 8px;
+  gap: var(--space-3);
   align-items: center;
-  margin-top: 12px;
+  margin-top: var(--space-4);
 }
 .extra-keys[open] {
   max-height: 45vh;
@@ -386,14 +386,14 @@ summary::-webkit-details-marker {
    `:global(.x) .y` would compile to the bare `.x`, styling the app container. */
 .layout-landscape-short .direction-pad {
   grid-template-columns: repeat(3, var(--control-h-touch));
-  gap: 3px;
+  gap: var(--space-0);
 }
 .layout-landscape-short .touch-main {
-  gap: 8px;
+  gap: var(--space-3);
 }
 .layout-landscape-short .action-keys {
   min-width: 64px;
-  gap: 3px;
+  gap: var(--space-0);
 }
 .layout-landscape-short .touch-controls {
   width: 220px;

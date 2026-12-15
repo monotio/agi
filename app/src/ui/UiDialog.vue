@@ -16,6 +16,7 @@ const {
   size = "md",
   closeTestid = undefined,
   closeLabel = "Close",
+  closeDisabled = false,
   restoreFocus = true,
   flush = false,
 } = defineProps<{
@@ -24,6 +25,7 @@ const {
   size?: "sm" | "md" | "lg";
   closeTestid?: string | undefined;
   closeLabel?: string;
+  closeDisabled?: boolean;
   restoreFocus?: boolean;
   flush?: boolean;
 }>();
@@ -95,6 +97,7 @@ function onClose(): void {
         :label="closeLabel"
         size="sm"
         :data-testid="closeTestid"
+        :disabled="closeDisabled"
         @click="open = false"
       />
     </header>

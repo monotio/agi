@@ -1,5 +1,9 @@
 <script setup lang="ts">
+import UiInput from "../../ui/UiInput.vue";
+import UiDisclosure from "../../ui/UiDisclosure.vue";
+import UiBanner from "../../ui/UiBanner.vue";
 import { numberedLabel, numberedSlot } from "../../../../src/logic/numberedLabels.ts";
+import { systemName } from "../../../../src/logic/systemNames.ts";
 import ActionMenu from "../../ui/ActionMenu.vue";
 import {
   computed,
@@ -14,12 +18,7 @@ import {
 } from "vue";
 import { useEngineApi } from "../../engine/engineContext.ts";
 import { useWorkspaceEditor } from "../../shell/workspaceEditor.ts";
-import {
-  renameBindingInWorkspace,
-  workspaceBindingInfos,
-  workspaceGameStateInfos,
-  type ReservedStateInfo,
-} from "../../shell/workspaceNames.ts";
+import { renameBindingInWorkspace, workspaceBindingInfos } from "../../shell/workspaceNames.ts";
 import type { BindingInfo } from "../../../../src/logic/projectNames.ts";
 import type { AgiProfile } from "../../../../src/runtime/profile.ts";
 import ViewThumbnail from "./ViewThumbnail.vue";
@@ -28,6 +27,12 @@ import UiButton from "../../ui/UiButton.vue";
 import UiSegmented from "../../ui/UiSegmented.vue";
 import type { WorkspacePartGroup } from "../host/workspaceParts.ts";
 import { readBindingsDocument } from "../../../../src/authoring/projectDocuments.ts";
+import {
+  bindingNameError,
+  FIRST_STATE_NUMBER,
+  type StateBindingError,
+  type StateBindingInput,
+} from "./stateBindings.ts";
 import {
   sameProjectContent,
   type ProjectContent,
@@ -43,13 +48,13 @@ const props = defineProps<{
   views?: Readonly<Record<string, Uint8Array>>;
   profile?: AgiProfile;
   addGroups?: readonly string[];
+  nameState: (input: StateBindingInput) => Promise<StateBindingError | undefined>;
   /** A room whose name is being edited in place (a fresh add starts there). */
   renameRoom?: number | undefined;
 }>();
 const emit = defineEmits<{
   open: [key: string, room?: number];
   add: [group: string, option?: string];
-  nameState: [kind: "flag" | "variable", num: number, name: string];
   rename: [room: number, title: string];
   renameCancel: [];
   remove: [key: string, room?: number];
@@ -58,7 +63,6 @@ const emit = defineEmits<{
 const engine = useEngineApi();
 const workspace = useWorkspaceEditor();
 const acceptedNames = shallowRef<BindingInfo[]>([]);
-const builtinNames = shallowRef<ReservedStateInfo[]>([]);
 const names = computed(() => {
   if (props.bindings === undefined) return acceptedNames.value;
   try {
@@ -148,6 +152,11 @@ async function commitRename(): Promise<void> {
     cancelRename();
     return;
   }
+  const invalidName = bindingNameError(next);
+  if (invalidName) {
+    renameError.value = invalidName;
+    return;
+  }
   if (names.value.some((info) => info.name === next)) {
     renameError.value = "That name is taken. Choose another.";
     return;
@@ -178,16 +187,18 @@ function blurName(): void {
 /** The Game state + row: name a flag or variable in place. */
 const namingOpen = ref(false);
 const namingKind = ref<"flag" | "variable">("flag");
-const namingNum = ref(0);
+const namingNum = ref<number | string>(0);
 const namingName = ref("");
 const namingError = ref("");
+const namingBusy = ref(false);
+const namingNameInput = useTemplateRef("namingNameInput");
+const namingNumInput = useTemplateRef("namingNumInput");
 const nextFree = computed(() => {
   const used = new Set(
     names.value.filter((info) => info.kind === namingKind.value).map((info) => info.num),
   );
-  // Flags 0–15 and variables 0–26 belong to the interpreter.
-  let num = namingKind.value === "flag" ? 16 : 27;
-  while (used.has(num) && num < 256) num++;
+  let num: number = FIRST_STATE_NUMBER[namingKind.value];
+  while (used.has(num) && num < 255) num++;
   return num;
 });
 // Switching between Flag and Variable suggests that kind's next free number.
@@ -195,26 +206,42 @@ watch(namingKind, () => {
   if (namingOpen.value) namingNum.value = nextFree.value;
 });
 function openNaming(): void {
+  if (namingBusy.value) return;
   namingOpen.value = true;
   namingNum.value = nextFree.value;
   namingName.value = "";
   namingError.value = "";
 }
-function nameState(): void {
-  const name = namingName.value.trim();
-  if (!name) {
-    namingError.value = "Give it a name first.";
-    return;
+async function submitName(): Promise<void> {
+  if (props.readOnly || namingBusy.value) return;
+  namingBusy.value = true;
+  const error = await props.nameState({
+    kind: namingKind.value,
+    num: namingNum.value,
+    name: namingName.value,
+  });
+  namingBusy.value = false;
+  if (error) {
+    namingError.value = error.message;
+    await nextTick();
+    const fields = error.field === "number" ? namingNumInput.value : namingNameInput.value;
+    fields?.[0]?.focus();
+  } else {
+    namingOpen.value = false;
   }
-  if (names.value.some((info) => info.name === name)) {
-    namingError.value = "That name is taken.";
-    return;
-  }
-  emit("nameState", namingKind.value, namingNum.value, name);
-  namingOpen.value = false;
 }
+const DEFAULT_ADD_GROUPS = [
+  "GAME STATE",
+  "ROOMS",
+  "SHARED LOGIC",
+  "PICTURES",
+  "VIEWS",
+  "SOUNDS",
+  "OBJECTS",
+  "WORDS",
+];
+const availableAddGroups = computed(() => props.addGroups ?? DEFAULT_ADD_GROUPS);
 const sharedOpen = ref(false);
-const builtinOpen = ref(false);
 function sectionAdd(label: string): void {
   if (label === "GAME STATE") openNaming();
   else if (label === "SHARED LOGIC") sharedOpen.value = !sharedOpen.value;
@@ -228,13 +255,7 @@ const stateNames = computed(() =>
   names.value.filter((info) => ["flag", "variable"].includes(info.kind)),
 );
 const creatorNames = computed(() =>
-  stateNames.value.filter(
-    (info) =>
-      !builtinNames.value.some(
-        (reserved) =>
-          reserved.name === info.name && reserved.kind === info.kind && reserved.num === info.num,
-      ),
-  ),
+  stateNames.value.filter((info) => info.name !== systemName(info.kind, info.num)),
 );
 /** In-place room naming: a fresh add pre-fills "Room N" selected, typing replaces it. */
 const editingRoomLocal = ref<number>();
@@ -294,9 +315,8 @@ function blurRename(room: number): void {
 let previousInputs: Record<string, ProjectContent | undefined> | undefined;
 let previousProfile: string | undefined;
 let previousSession: ReturnType<typeof engine.getProjectSession> | undefined;
-let previousBuiltinOpen: boolean | undefined;
 watch(
-  () => [engine.state.phase, engine.state.patchTick, builtinOpen.value],
+  () => [engine.state.phase, engine.state.patchTick],
   () => {
     const session = engine.getProjectSession();
     if (session !== previousSession) {
@@ -319,7 +339,6 @@ watch(
         if (
           previous !== undefined &&
           previousProfile === profile &&
-          previousBuiltinOpen === builtinOpen.value &&
           Object.keys(previous).length === Object.keys(inputs).length &&
           Object.entries(inputs).every(
             ([key, content]) =>
@@ -330,14 +349,9 @@ watch(
         // A damaged source is retried when its inputs change, just like a valid one.
         previousInputs = inputs;
         previousProfile = profile;
-        previousBuiltinOpen = builtinOpen.value;
         acceptedNames.value = snapshot ? workspaceBindingInfos(snapshot, profile) : [];
-        builtinNames.value = snapshot
-          ? workspaceGameStateInfos(snapshot, profile, builtinOpen.value).builtin
-          : [];
       } catch {
         acceptedNames.value = [];
-        builtinNames.value = [];
       }
     }
     refresh();
@@ -424,20 +438,7 @@ function onKey(event: KeyboardEvent): void {
           >
         </h2>
         <button
-          v-if="
-            (
-              addGroups ?? [
-                'GAME STATE',
-                'ROOMS',
-                'SHARED LOGIC',
-                'PICTURES',
-                'VIEWS',
-                'SOUNDS',
-                'OBJECTS',
-                'WORDS',
-              ]
-            ).includes(group.label)
-          "
+          v-if="availableAddGroups.includes(group.label)"
           type="button"
           class="parts-add"
           :disabled="readOnly"
@@ -449,21 +450,33 @@ function onKey(event: KeyboardEvent): void {
           +
         </button>
       </header>
-      <div
-        v-if="group.label === 'SHARED LOGIC' && sharedOpen"
-        class="shared-add"
-        role="menu"
-        aria-label="Shared code"
-        data-testid="shared-add"
-        @keydown.esc.stop="sharedOpen = false"
+      <UiDisclosure
+        v-if="
+          group.label === 'SHARED LOGIC' && availableAddGroups.includes(group.label) && sharedOpen
+        "
+        id="shared-logic-add"
+        v-model:open="sharedOpen"
+        label="Add shared logic"
+        variant="inline"
+        test-id="shared-logic-add"
       >
-        <button type="button" role="menuitem" @click="addShared('menus')">
-          Menus and Save/Restore
-        </button>
-        <button type="button" role="menuitem" @click="addShared('game-over')">Game over</button>
-        <button type="button" role="menuitem" @click="addShared('score')">Score screen</button>
-        <button type="button" role="menuitem" @click="addShared('empty')">Empty shared code</button>
-      </div>
+        <div
+          class="shared-add"
+          role="menu"
+          aria-label="Shared code"
+          data-testid="shared-add"
+          @keydown.esc.stop="sharedOpen = false"
+        >
+          <button type="button" role="menuitem" @click="addShared('menus')">
+            Menus and Save/Restore
+          </button>
+          <button type="button" role="menuitem" @click="addShared('game-over')">Game over</button>
+          <button type="button" role="menuitem" @click="addShared('score')">Score screen</button>
+          <button type="button" role="menuitem" @click="addShared('empty')">
+            Empty shared code
+          </button>
+        </div>
+      </UiDisclosure>
       <div v-for="row in group.entries" :key="row.id" class="part-row">
         <form
           v-if="row.id === `room:${row.room}` && editingRoom === row.room"
@@ -471,7 +484,8 @@ function onKey(event: KeyboardEvent): void {
           data-testid="room-rename-form"
           @submit.prevent="commitRoomRename(row.room!)"
         >
-          <input
+          <UiInput
+            size="sm"
             ref="renameInput"
             v-model="roomTitle"
             data-testid="room-rename-input"
@@ -483,7 +497,8 @@ function onKey(event: KeyboardEvent): void {
             @blur="blurRename(row.room!)"
           />
         </form>
-        <input
+        <UiInput
+          size="sm"
           v-else-if="renaming?.row === `part:${row.id}`"
           ref="nameInput"
           v-model="renameValue"
@@ -579,62 +594,82 @@ function onKey(event: KeyboardEvent): void {
             {{ row.id === `room:${row.room}` ? "Delete room…" : "Delete…" }}
           </button>
         </ActionMenu>
-        <p
+        <UiBanner
           v-if="renaming?.row === `part:${row.id}` && renameError"
+          tone="warn"
           class="part-name-error"
-          role="alert"
         >
           {{ renameError }}
-        </p>
+        </UiBanner>
       </div>
       <form
         v-if="group.label === 'GAME STATE' && namingOpen"
         class="game-state-naming"
         data-testid="game-state-naming"
-        @submit.prevent="nameState"
+        novalidate
+        @submit.prevent="submitName"
       >
         <div class="game-state-naming__row">
           <UiSegmented
             v-model="namingKind"
             label="Kind"
             :options="[
-              { value: 'flag', label: 'Flag' },
-              { value: 'variable', label: 'Variable' },
+              { value: 'flag', label: 'Flag', disabled: readOnly || namingBusy },
+              { value: 'variable', label: 'Variable', disabled: readOnly || namingBusy },
             ]"
           />
         </div>
         <div class="game-state-naming__row">
-          <input
-            v-model.number="namingNum"
+          <UiInput
+            ref="namingNumInput"
+            size="sm"
+            v-model="namingNum"
             type="number"
-            min="0"
+            :min="FIRST_STATE_NUMBER[namingKind]"
             max="255"
+            :disabled="readOnly || namingBusy"
             data-testid="game-state-num"
             :aria-label="namingKind === 'flag' ? 'Flag number' : 'Variable number'"
           />
-          <input
+          <UiInput
+            ref="namingNameInput"
+            size="sm"
             v-model="namingName"
+            :disabled="readOnly || namingBusy"
             data-testid="game-state-name"
             aria-label="Name"
             placeholder="name_it_like_this"
           />
         </div>
-        <p v-if="namingError" class="game-state-naming__error" role="alert">{{ namingError }}</p>
+        <UiBanner v-if="namingError" tone="warn" class="game-state-naming__error">
+          {{ namingError }}
+        </UiBanner>
         <div class="game-state-naming__row">
-          <UiButton size="sm" type="submit">Add</UiButton>
-          <UiButton size="sm" variant="ghost" @click="namingOpen = false">Cancel</UiButton>
+          <UiButton
+            size="sm"
+            type="submit"
+            :disabled="readOnly || namingBusy"
+            :title="readOnly ? 'Editing is paused.' : namingBusy ? 'Adding the name…' : undefined"
+            >Add</UiButton
+          >
+          <UiButton
+            size="sm"
+            variant="ghost"
+            :disabled="namingBusy"
+            :title="namingBusy ? 'Adding the name…' : undefined"
+            @click="namingOpen = false"
+            >Cancel</UiButton
+          >
         </div>
       </form>
-      <section
-        v-if="group.label === 'GAME STATE' && (stateNames.length || builtinNames.length)"
-        class="game-state"
-      >
+      <section v-if="group.label === 'GAME STATE' && creatorNames.length" class="game-state">
         <div v-for="info in creatorNames" :key="info.name" class="state-row">
-          <input
+          <UiInput
+            size="sm"
             v-if="renaming?.row === `state:${info.name}`"
             ref="nameInput"
             v-model="renameValue"
-            class="part part-name-input"
+            class="part-name-input"
             :aria-label="`New name for ${info.name}`"
             :aria-invalid="renameError ? 'true' : undefined"
             maxlength="64"
@@ -651,13 +686,13 @@ function onKey(event: KeyboardEvent): void {
           >
             {{ info.name }}<small>{{ numberedSlot(info.kind, info.num) }}</small>
           </button>
-          <p
+          <UiBanner
             v-if="renaming?.row === `state:${info.name}` && renameError"
+            tone="warn"
             class="part-name-error"
-            role="alert"
           >
             {{ renameError }}
-          </p>
+          </UiBanner>
           <ActionMenu
             class="state-actions"
             :label="`Actions for ${info.name}`"
@@ -684,71 +719,6 @@ function onKey(event: KeyboardEvent): void {
             </button>
           </ActionMenu>
         </div>
-        <details
-          v-if="builtinNames.length"
-          class="game-state-builtin"
-          data-testid="game-state-builtin"
-          @toggle="builtinOpen = ($event.target as HTMLDetailsElement).open"
-        >
-          <summary>Built-in</summary>
-          <div v-for="info in builtinOpen ? builtinNames : []" :key="info.name" class="state-row">
-            <input
-              v-if="renaming?.row === `builtin:${info.name}`"
-              ref="nameInput"
-              v-model="renameValue"
-              class="part part-name-input"
-              :aria-label="`New name for ${info.name}`"
-              :aria-invalid="renameError ? 'true' : undefined"
-              maxlength="64"
-              :readonly="renameBusy"
-              @keydown.enter="enterRename"
-              @keydown.esc.stop.prevent="cancelRename"
-              @blur="blurName"
-            />
-            <button
-              v-else
-              class="part"
-              @click="revealState($event, info)"
-              @dblclick.stop.prevent="startRename(`builtin:${info.name}`, info.name)"
-            >
-              <span>{{ info.name }}</span><small>{{ numberedSlot(info.kind, info.num) }}</small>
-            </button>
-            <p
-              v-if="renaming?.row === `builtin:${info.name}` && renameError"
-              class="part-name-error"
-              role="alert"
-            >
-              {{ renameError }}
-            </p>
-            <small>{{ info.meaning }}</small>
-            <small v-if="info.usage">Used: {{ info.usage }}</small>
-            <ActionMenu
-              class="state-actions"
-              :label="`Actions for ${info.name}`"
-              icon-only
-              icon="ellipsis"
-              size="sm"
-            >
-              <button type="button" role="menuitem" @click="workspace.findReferences(info)">
-                Find references
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                :disabled="readOnly"
-                :title="
-                  readOnly
-                    ? 'Editing is paused. Download your unsaved edits, then reload.'
-                    : 'Rename this name'
-                "
-                :aria-label="`Rename ${info.name}`"
-                @click="startRename(`builtin:${info.name}`, info.name)"
-              >
-                Rename
-              </button>
-            </ActionMenu>
-          </div>
-        </details>
       </section>
     </section>
   </nav>
@@ -780,19 +750,18 @@ function onKey(event: KeyboardEvent): void {
   flex-wrap: wrap;
   align-items: center;
 }
-.part.part-name-input {
+.part-name-input {
+  grid-column: 1;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
   cursor: text;
-  border: 1px solid var(--focus);
-  background: var(--surface-0);
-  color: var(--ink);
-  outline: none;
 }
 .part-name-error {
   flex-basis: 100%;
   grid-column: 1 / -1;
   margin: var(--space-1) 0 0;
-  padding-inline: var(--space-3);
-  color: var(--warn);
+  padding: var(--space-1) var(--space-2);
   font-size: var(--text-xs);
 }
 .part-row .part {
@@ -814,33 +783,11 @@ function onKey(event: KeyboardEvent): void {
 }
 .part-rename-form input {
   width: 100%;
-  box-sizing: border-box;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  padding: 0;
-  outline: none;
-}
-.game-state-builtin {
-  margin-top: var(--space-3);
-}
-.game-state-builtin > summary {
-  cursor: pointer;
-  color: var(--ink-3);
-  font-size: var(--text-2xs);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding-inline: var(--space-1);
 }
 .shared-add {
   display: grid;
   gap: var(--space-1);
-  margin: var(--space-2) 0;
-  padding: var(--space-2);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  background: var(--surface-1);
+  margin: var(--space-1) 0;
 }
 .shared-add button {
   border: 0;
@@ -872,18 +819,13 @@ function onKey(event: KeyboardEvent): void {
 }
 .game-state-naming__row input {
   min-width: 0;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-sm);
-  background: var(--surface-1);
-  color: var(--ink);
 }
 .game-state-naming__row input[type="number"] {
-  width: 64px;
+  width: 5rem;
 }
 .game-state-naming__error {
   margin: 0;
-  color: var(--warn);
+  padding: var(--space-1) var(--space-2);
   font-size: var(--text-xs);
 }
 .parts-list {

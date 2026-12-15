@@ -7,7 +7,7 @@ import { readProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts
 import type { AgentSession } from "../agent/agentSession.ts";
 import { loadAuthoringStack, type AuthoringLoader } from "../agent/authoringLoader.ts";
 import type { AgentHandler, LlmRequest } from "../agent/hostRequests.ts";
-type RoomAuthoringRequest = LlmRequest & { readonly signal?: AbortSignal };
+export type RoomAuthoringRequest = LlmRequest & { readonly signal?: AbortSignal };
 import type { AgentRunState } from "../agent/agentRun.ts";
 import type { AgentLogEntry } from "../agent/agentLog.ts";
 import { withFinishReport } from "../../../src/agent/finishReport.ts";
@@ -49,6 +49,7 @@ import {
   confirmSaved,
   hydrateAuthoring,
   installSaved,
+  markBehindStorage,
   needsReload,
   requireSaved,
   ResourceCommitError,
@@ -149,6 +150,14 @@ function conversationOf(author: AgentSession): ConversationUpdate {
   };
 }
 
+/** The project lane captured when the worker asks for a room. */
+export interface RoomProjectOwner {
+  readonly session: ProjectSession | null | (() => Promise<ProjectSession | null>);
+  current(session: ProjectSession | null): boolean;
+  openingFailed?(message: string): void;
+  confirming?(confirmation: Promise<string | undefined>): void;
+}
+
 export interface AuthoringControllerOptions {
   readonly state: {
     phase: "idle" | "loading" | "running" | "error";
@@ -228,6 +237,7 @@ export interface AuthoringController {
     req: RoomAuthoringRequest,
     agent: AgentHandler,
     sendDirection: (dir: number) => void,
+    projectOwner?: RoomProjectOwner,
   ): Promise<string>;
   /**
    * The link posted the answer to a room request: a saved room's install
@@ -713,10 +723,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     stopRoomGeneration();
     session?.task.cancel();
     session = null;
-    // A room answer the link will never post for this game: its install is
-    // not confirmed, and nothing waits on it any longer.
-    roomDelivery?.reject(new Error("the game was left before the room arrived"));
-    roomDelivery = null;
     pendingReferences.splice(0);
     remixNeedsSave = false;
   }
@@ -1009,22 +1015,28 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     game: BootedGame,
     author: AgentSession,
     files: Record<string, Uint8Array>,
-    preparedRoom = false,
+    preparedRoom?: {
+      readonly project: ProjectSession;
+      readonly base: ProjectSnapshot;
+      current(): boolean;
+    },
   ): Promise<BootedGame> {
-    const project = options.getProjectSession?.();
-    if (project && !game.installed) {
+    const project =
+      preparedRoom?.project ?? (game.installed ? null : options.getProjectSession?.());
+    if (project) {
       const { submitAgentState } = await import("../agent/projectTurn.ts");
+      if (preparedRoom && !preparedRoom.current()) return game;
       const tasks = author.getBackgroundChats();
       const task = tasks.at(-1);
       const messageId = task ? `${task.id}-result` : undefined;
       const existingCommits = new Set(project.history.capture().commits.map((commit) => commit.id));
       const outcome = await submitAgentState({
         session: project,
-        base: projectTurnBases.get(game) ?? project.model.capture(),
+        base: preparedRoom?.base ?? projectTurnBases.get(game) ?? project.model.capture(),
         state: author.state,
         profileId: author.state.profile.id,
         label: task?.title ?? "Updated game",
-        preparedRoom,
+        preparedRoom: preparedRoom !== undefined,
         ...(task ? { chatId: task.id, messageId: messageId! } : {}),
       });
       if (outcome && !["committed", "unchanged", "restartRequired"].includes(outcome.status))
@@ -1493,6 +1505,8 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
   function stopRoomGeneration(): void {
     cancelRoomAuthoring?.();
     cancelAnsweredRoom();
+    roomDelivery?.reject(new Error("the room answer was cancelled"));
+    roomDelivery = null;
     session?.task.cancel();
     recoverRoom?.(false);
     recoverRoom = null;
@@ -1514,6 +1528,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     req: RoomAuthoringRequest,
     agent: AgentHandler,
     sendDirection: (dir: number) => void,
+    projectOwner?: RoomProjectOwner,
   ): Promise<string> {
     if (req.signal?.aborted) return "";
     if (roomActive || state.powerUp.busy)
@@ -1527,10 +1542,20 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       feedStartSeq: (state.agentLog.at(-1)?.seq ?? 0) + 1,
     };
     const progress = state.roomGeneration;
+    const cancelled = Promise.withResolvers<null>();
+    const game = getBootedGame();
+    const worker = getWorker();
+    const running = () => current() && getBootedGame() === game && getWorker() === worker;
+    const owner = projectOwner ?? {
+      session: options.getProjectSession?.() ?? null,
+      current: (project: ProjectSession | null) =>
+        project === (options.getProjectSession?.() ?? null),
+    };
     function current() {
       return cancelRoomAuthoring === cancel && !req.signal?.aborted;
     }
     function finish() {
+      cancelled.resolve(null);
       req.signal?.removeEventListener("abort", cancel);
       if (cancelRoomAuthoring === cancel) {
         cancelRoomAuthoring = null;
@@ -1549,21 +1574,61 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     }
     cancelRoomAuthoring = cancel;
     req.signal?.addEventListener("abort", cancel, { once: true });
+    let answered = false;
     try {
-      for (;;) {
+      const captured = owner.session;
+      let project: ProjectSession | null;
+      try {
+        project =
+          typeof captured === "function"
+            ? await Promise.race([captured(), cancelled.promise])
+            : captured;
+      } catch (error) {
+        if (running()) {
+          const message = "Could not open the editor for this room. Reload the game and try again.";
+          logAgent("error", String(error));
+          state.powerUp.error = message;
+          state.powerUp.offerReload = true;
+          owner.openingFailed?.(message);
+        }
+        return "";
+      }
+      const owned = () =>
+        running() &&
+        !project?.closed &&
+        (project !== null || captured === null) &&
+        owner.current(project);
+      let saveRoom: (() => Promise<string>) | undefined;
+      while (owned()) {
         progress.busy = true;
         progress.error = "";
         try {
-          const result = await attemptRoomAuthoring(req, agent, sendDirection, {
-            token: roomTurn,
-            current,
-            finish,
-          });
-          if (!current()) return "";
+          let result =
+            saveRoom ??
+            (await attemptRoomAuthoring(
+              req,
+              agent,
+              sendDirection,
+              {
+                token: roomTurn,
+                current: owned,
+                finish,
+                confirming: owner.confirming,
+              },
+              project,
+            ));
+          if (typeof result === "function") {
+            saveRoom = result;
+            result = await saveRoom();
+          }
+          if (!owned()) return "";
           progress.busy = false;
+          answered = result !== "";
           return result;
         } catch (error) {
-          if (!current()) return "";
+          if (!owned()) return "";
+          if (error instanceof ResourceCommitError && error.code === "stale")
+            state.powerUp.offerReload = true;
           progress.busy = false;
           progress.error = (error instanceof Error ? error.message : String(error)).replace(
             /^\d{3}\s+/,
@@ -1575,7 +1640,12 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
           if (!retry || !current()) return "";
         }
       }
+      return "";
     } finally {
+      if (!answered) {
+        if (state.roomGeneration === progress) state.roomGeneration = null;
+        if (answeredRoomTurn === roomTurn) cancelAnsweredRoom();
+      }
       if (answeredRoomTurn !== roomTurn) {
         finish();
       }
@@ -1590,11 +1660,14 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       readonly token: object;
       current(): boolean;
       finish(): void;
+      confirming: RoomProjectOwner["confirming"];
     },
-  ): Promise<string> {
+    projectRoom: ProjectSession | null,
+  ): Promise<string | (() => Promise<string>)> {
     if (state.powerUp.busy) throw new Error("Wait for the current agent task to finish.");
     const game = getBootedGame();
     let author = getSession();
+    const current = () => turn.current() && session === author;
     // A game that writes its rooms creates its session on the first one;
     // the session (and the authoring stack it loads) comes up under the
     // room progress below.
@@ -1610,8 +1683,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       state.powerUp.needsConfig = true;
       throw new Error("The next room could not be created. Connect your model and try again.");
     }
-    const projectRoom = options.getProjectSession?.();
-    const progress = state.roomGeneration!;
     sendDirection(0);
     // Map-pinned intent travels with the request: the room prompt carries it
     // and the request log shows what the player asked for.
@@ -1624,138 +1695,138 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       ...(notes.length ? { playerNotes: notes } : {}),
       ...(typeof gameNotes === "string" ? { gameNotes } : {}),
     };
-    try {
-      if (!author) {
-        author = await createGameSession(game!, sessionConfig!);
-        if (!turn.current()) return "";
-        attachSessionRuntime(author, game!);
-        setSession(author);
-      }
+    if (!author) {
+      author = await createGameSession(game!, sessionConfig!);
       if (!turn.current()) return "";
-      // The stored-project gate remix and map-build turns commit through:
-      // refuse before the turn spends, and again before its staged room
-      // lands in the session. A refusal keeps the player in the departure
-      // room while the overlay offers Retry or Stop.
-      const turnBase = turnBaseGuard(game, author ? await refreshProjectTask(author) : undefined);
-      async function beforeAdopt() {
-        if (!turn.current()) throw new Error("This room request was cancelled.");
-        await turnBase();
-        if (!turn.current()) throw new Error("This room request was cancelled.");
-      }
-      if (!turn.current()) return "";
-      await beforeAdopt();
-      if (!turn.current()) return "";
-      const result = await agent.handle(req, beforeAdopt);
-      if (!turn.current()) return "";
-      if (!result)
-        throw new Error("The next room could not be created. Connect your model and try again.");
-      if (state.roomGeneration === progress) {
-        if (game && getBootedGame() === game && author && game.projectId) {
-          if (projectRoom) {
-            const { validateAgentState } = await import("../agent/projectTurn.ts");
-            if (!turn.current()) return "";
-            validateAgentState(
-              projectTurnBases.get(game)!,
-              author.state,
-              author.state.profile.id,
-              projectRoom.allowMissingRooms,
-            );
-            const owner = game;
-            const completed = author;
-            const roomTurn = turn.token;
-            answeredRoomTurn = roomTurn;
-            publishAnsweredRoom = async () => {
-              try {
-                if (
-                  answeredRoomTurn !== roomTurn ||
-                  getBootedGame() !== owner ||
-                  session !== completed ||
-                  options.getProjectSession?.() !== projectRoom
-                )
-                  return;
-                await saveTurn(
-                  owner,
-                  completed,
-                  Object.fromEntries(completed.state.getFiles()),
-                  true,
-                );
-                postSessionSnapshot(completed);
-                // A parked entry window may not advance another cycle. Capture
-                // again after publication so its image names the saved revision.
-                if (getBootedGame() === owner) await flushAutosave();
-              } finally {
-                turn.finish();
-                if (answeredRoomTurn === roomTurn) {
-                  answeredRoomTurn = null;
-                  roomActive = false;
-                }
-              }
-            };
-            return result;
-          }
-          const writtenRev = planRevisionOf(author);
-          const saved: SavedFiles = { files: Object.fromEntries(author.state.getFiles()) };
-          const authoringState = author.getAuthoringState();
-          const { provider, model } = author.getProviderContext();
-          // Conditional on the generation that still holds the turn's base,
-          // so a write landing after the gate refuses this one too; storage
-          // failing leaves the room playable but unsaved.
-          const base: SavedBase = {
-            authoring: true,
-            conversation: true,
-            message: STALE_TURN_MESSAGE,
-          };
-          const transcript = author!.getTranscript();
-          const sessionId = author!.getSessionId();
-          const backgroundChats = author!.getBackgroundChats();
-          let written: SavedProject | undefined;
-          const stored = await writeOverSaved(game, base, (snapshot) => {
-            written = snapshot;
-            return updateGameConversation(
-              game.projectId!,
-              transcript,
-              sessionId,
-              authoringState,
-              provider,
-              model,
-              saved.files,
-              snapshot.generation,
-              backgroundChats,
-            );
-          });
-          if (stored) {
-            advanceAuthoring(game, authoringState);
-            advanceConversation(
-              game,
-              applyConversationSnapshot(written?.data, {
-                provider,
-                model,
-                transcript,
-                sessionId,
-                chat: authoringState["chat"],
-                backgroundChats,
-              }),
-            );
-            reportPlanSaved(writtenRev);
-            confirmRoom(runningGame(game, author), saved, Number(req.context["room"]));
-          } else logAgent("error", "Browser storage could not save the room conversation.");
-        }
-      }
-      return result;
-    } catch (error) {
-      if (state.roomGeneration === progress) {
-        if (error instanceof ResourceCommitError && error.code === "stale") {
-          // The sentence and recovery a refused remix turn offers.
-          progress.error = error.message;
-          state.powerUp.offerReload = true;
-        } else progress.error = String(error);
-      }
-      throw error;
-    } finally {
-      if (state.roomGeneration === progress) {
-        progress.busy = false;
-      }
+      attachSessionRuntime(author, game!);
+      setSession(author);
     }
+    if (!current()) return "";
+    const completed = author;
+    const tools = projectRoom ? await import("../agent/projectTurn.ts") : null;
+    const standalone =
+      !projectRoom && game?.projectId ? await import("../agent/sessionState.ts") : null;
+    if (!current()) return "";
+    const prepared =
+      projectRoom && tools
+        ? tools.refreshProjectAgent(projectRoom, author.state, author.state.profile.id)
+        : undefined;
+    const turnBase = turnBaseGuard(game, prepared);
+    let previous: AgentSession["state"] | undefined;
+    async function beforeAdopt() {
+      if (!current()) throw new Error("This room request was cancelled.");
+      await turnBase();
+      if (!current()) throw new Error("This room request was cancelled.");
+      previous = standalone?.forkAgentState(completed.state);
+    }
+    // Check the stored base before spending and again before adopting the room.
+    await beforeAdopt();
+    if (!current()) return "";
+    let staged = completed.state;
+    const result = await agent.handle(req, beforeAdopt);
+    if (result && previous && session === completed) {
+      // Keep the generated room out of the live session while its save is pending.
+      staged = { ...completed.state };
+      Object.assign(completed.state, previous);
+    }
+    if (!current()) return "";
+    if (!result)
+      throw new Error("The next room could not be created. Connect your model and try again.");
+    if (!game?.projectId) return result;
+    if (projectRoom && tools && prepared) {
+      tools.validateAgentState(
+        prepared,
+        completed.state,
+        completed.state.profile.id,
+        projectRoom.allowMissingRooms,
+      );
+      const roomTurn = turn.token;
+      answeredRoomTurn = roomTurn;
+      const canPublish = () => answeredRoomTurn === roomTurn && current();
+      publishAnsweredRoom = async () => {
+        try {
+          if (!canPublish()) return;
+          await saveTurn(game, completed, Object.fromEntries(completed.state.getFiles()), {
+            project: projectRoom,
+            base: prepared,
+            current: canPublish,
+          });
+          if (!canPublish()) return;
+          postSessionSnapshot(completed);
+          // A parked entry window may not advance another cycle. Capture
+          // again after publication so its image names the saved revision.
+          if (getBootedGame() === game) await flushAutosave();
+        } finally {
+          turn.finish();
+          if (answeredRoomTurn === roomTurn) {
+            answeredRoomTurn = null;
+            roomActive = false;
+          }
+        }
+      };
+      return result;
+    }
+
+    if (!standalone) return result;
+    const running = runningGame(game, completed);
+    const priorWorld = worldRevision(completed.state.authoring.world);
+    const writtenRev = worldRevision(staged.authoring.world);
+    const saved: SavedFiles = { files: Object.fromEntries(staged.getFiles()) };
+    const authoringState = completed.getAuthoringState(staged);
+    const { provider, model } = completed.getProviderContext();
+    const transcript = completed.getTranscript();
+    const sessionId = completed.getSessionId();
+    const backgroundChats = completed.getBackgroundChats();
+    const base: SavedBase = { authoring: true, conversation: true, message: STALE_TURN_MESSAGE };
+    return async () => {
+      if (!current()) return "";
+      let written: SavedProject | undefined;
+      const stored = await writeOverSaved(game, base, (snapshot) => {
+        if (!current()) return Promise.resolve(false);
+        written = snapshot;
+        return updateGameConversation(
+          game.projectId!,
+          transcript,
+          sessionId,
+          authoringState,
+          provider,
+          model,
+          saved.files,
+          snapshot.generation,
+          backgroundChats,
+          { expectedLifetime: snapshot.lifetime, current },
+        );
+      });
+      if (!current()) {
+        // Stop may arrive after IndexedDB accepted the write but before the room answer.
+        if (
+          stored &&
+          markBehindStorage(game) &&
+          getBootedGame() === game &&
+          getWorker() === running.worker
+        )
+          onBehindStorage?.();
+        return "";
+      }
+      if (!stored) throw new Error("Browser storage could not save the room. Retry or stop.");
+      standalone.adoptTurnState(completed.state, staged, priorWorld);
+      advanceAuthoring(game, authoringState);
+      advanceConversation(
+        game,
+        applyConversationSnapshot(written?.data, {
+          provider,
+          model,
+          transcript,
+          sessionId,
+          chat: authoringState["chat"],
+          backgroundChats,
+        }),
+      );
+      reportPlanSaved(writtenRev);
+      const confirmation = confirmRoom(running, saved, req);
+      turn.confirming?.(confirmation);
+      return result;
+    };
   }
 
   /**
@@ -1864,15 +1935,30 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
    * (confirmSaved); a declined or lost answer leaves the game behind storage
    * and says so, since no panel waits for it by then.
    */
-  function confirmRoom(running: RunningGame, saved: SavedFiles, room: number): void {
-    const delivered = new Promise<void>((resolve, reject) => {
-      roomDelivery = { resolve, reject };
-    });
-    confirmSaved(running, saved, delivered, `Room ${room}`)
-      .then(() => bindProgressTarget(running.game))
+  function confirmRoom(
+    running: RunningGame,
+    saved: SavedFiles,
+    req: RoomAuthoringRequest,
+  ): Promise<string | undefined> {
+    const delivery = Promise.withResolvers<void>();
+    roomDelivery = delivery;
+    const cancel = () => delivery.reject(new Error("the room answer was cancelled"));
+    req.signal?.addEventListener("abort", cancel, { once: true });
+    return confirmSaved(running, saved, delivery.promise, `Room ${Number(req.context["room"])}`)
+      .then(() => {
+        bindProgressTarget(running.game);
+        return running.game.revision;
+      })
       .catch((error: unknown) => {
-        logAgent("error", error instanceof Error ? error.message : String(error));
-        onBehindStorage?.();
+        if (running.current()) {
+          logAgent("error", error instanceof Error ? error.message : String(error));
+          onBehindStorage?.();
+        }
+        return undefined;
+      })
+      .finally(() => {
+        req.signal?.removeEventListener("abort", cancel);
+        if (roomDelivery === delivery) roomDelivery = null;
       });
   }
 

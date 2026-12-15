@@ -9,7 +9,7 @@ test("a host stop cancels queued PSG volume writes while retaining the chip cloc
     const context = new OfflineAudioContext(1, 4800, 48000);
     const audio = new AgiAudio({ contextFactory: () => context as unknown as AudioContext });
     audio.outputTick({
-      stream: "restart",
+      stream: { namespace: "restart", generation: 1 },
       tick: 0,
       outputs: [{ kind: "psg", bytes: [0xe4, 0x90, 0xf0] }],
       complete: false,

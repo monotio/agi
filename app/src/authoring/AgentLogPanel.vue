@@ -21,6 +21,7 @@ const { state, clearAgentLog, resumeAudio, bootAgentGame, currentGame } = engine
 const { gpuBackend, testMode } = usePresentation();
 const { provider, model, taskBudget } = useAiSettings();
 const { activeTemplate } = useGameLibrary();
+void engine.prepareAgentLog().catch(() => {});
 
 const expandedLogIds = ref<Set<string>>(new Set());
 const copyFeedback = ref<string>("");
@@ -34,6 +35,7 @@ function toggleLogEntry(id: string): void {
 }
 
 async function copyDebugBundle(): Promise<void> {
+  await engine.prepareAgentLog().catch(() => {});
   const current = currentGame();
   const bundle = {
     exportedAt: new Date().toISOString(),

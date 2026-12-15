@@ -6,17 +6,17 @@ import { openContainer } from "../../../src/container/container.ts";
 import { HostWait, type EngineHost } from "../../../src/runtime/engine.ts";
 import { rngDraw, takeSequenceWord } from "../../../src/runtime/rng.ts";
 import { bytesToBase64 } from "../project/bytes.ts";
+import { WORKER_SOUND_STREAM_NAMESPACE } from "../audio/soundTiming.ts";
 import type { WorkerContext } from "./context.ts";
 
-let hostSerial = 0;
+let workerSoundStreamHighWater = -1;
+
+function allocateWorkerSoundStreamGeneration(): number {
+  return ++workerSoundStreamHighWater;
+}
 
 export function createEngineHost(ctx: WorkerContext): EngineHost {
-  // A fresh host also owns a fresh presentation namespace after boot/restore.
-  const namespace =
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `audio-${Date.now().toString(36)}-${++hostSerial}`;
-  let stream = 0;
+  let stream = allocateWorkerSoundStreamGeneration();
   let soundTick = 0;
   const host: EngineHost = {
     randomByte() {
@@ -221,7 +221,7 @@ export function createEngineHost(ctx: WorkerContext): EngineHost {
     },
     /** Playback state only; the engine emits scheduled audio commands separately. */
     playSound(soundNum) {
-      stream++;
+      stream = allocateWorkerSoundStreamGeneration();
       soundTick = 0;
       ctx.ports.presentation({ type: "sound", soundNum });
     },
@@ -232,7 +232,7 @@ export function createEngineHost(ctx: WorkerContext): EngineHost {
     soundTickOutput(outputs, complete) {
       ctx.ports.presentation({
         type: "soundTick",
-        stream: `${namespace}:${stream}`,
+        stream: { namespace: WORKER_SOUND_STREAM_NAMESPACE, generation: stream },
         tick: soundTick++,
         ...(ctx.run.engine?.profile.frameTiming === "amiga-vblank"
           ? { amigaRegion: ctx.run.engine.amigaRegion, hz: ctx.run.engine.timing.soundHz }
@@ -246,7 +246,7 @@ export function createEngineHost(ctx: WorkerContext): EngineHost {
     },
     /** 0x64 stop.sound: silence playback on the main thread. */
     stopSound() {
-      stream++;
+      stream = allocateWorkerSoundStreamGeneration();
       soundTick = 0;
       ctx.ports.presentation({ type: "stopSound" });
     },

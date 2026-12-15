@@ -594,7 +594,7 @@ test("a guided action finishing keeps Draft saving while LOGIC typing is pending
   await form.getByLabel("VIEW", { exact: true }).fill("0");
   await form.getByLabel("X", { exact: true }).fill("40");
   await form.getByLabel("Y", { exact: true }).fill("140");
-  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await form.getByRole("button", { name: "Update hero", exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { guidedHeld?: boolean }).guidedHeld))
     .toBe(true);

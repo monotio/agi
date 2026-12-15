@@ -4,10 +4,8 @@ import { waitUntil } from "./async.ts";
 import { sha256Hex } from "../../src/crypto.ts";
 import { encodePngRgb } from "../../src/picture/png.ts";
 import type { CreativeSource } from "../../src/creative/catalog.ts";
-import {
-  createOpenAiImageProvider,
-  type OpenAiImageProvider,
-} from "../src/studio/creative/openaiImageProvider.ts";
+import { createOpenAiImageProvider } from "../src/studio/creative/openaiImageProvider.ts";
+import type { CreativeImageProvider } from "../src/studio/creative/imageProvider.ts";
 import {
   createCreativeGeneration,
   type CreativeGenerationContext,
@@ -62,7 +60,7 @@ function setup() {
   let current = context;
   const real = createOpenAiImageProvider({ credentials: () => "never-sent" });
   let staged = 0;
-  const provider: OpenAiImageProvider = {
+  const provider: CreativeImageProvider = {
     models: real.models,
     busy: false,
     prepare: (request) => real.prepare(request),

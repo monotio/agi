@@ -26,6 +26,8 @@ await loadAppearance("iigs-1.014");
  */
 const OUTBOUND_TYPES = [
   "missedSentence",
+  "gameInspection",
+  "gameInspectionError",
   "paused",
   "hostRequest",
   "interactionCancelled",
@@ -162,6 +164,7 @@ function makeLink(over: { getBootedGame?: () => BootedGame | null } = {}) {
     setPauseOwner: (owner: string, paused: boolean) =>
       audioCalls.push(`pauseOwner:${owner}:${paused}`),
     setMode: (mode: string) => audioCalls.push(`setMode:${mode}`),
+    bindStreamNamespace: () => audioCalls.push("bindStreamNamespace"),
     stop: () => audioCalls.push("stop"),
     finishSound: () => audioCalls.push("finishSound"),
     output: () => audioCalls.push("output"),
@@ -275,6 +278,23 @@ test("every WorkerOutbound member reaches its handler once", async () => {
     depCalls.length = 0;
     audioCalls.length = 0;
     switch (type) {
+      case "gameInspection":
+        deliver(w, {
+          type,
+          result: {
+            rgba: new Uint8ClampedArray(4),
+            rows: [],
+            status: "needs-input",
+            message: "",
+            profile: "2.936",
+            kind: "binary",
+            build: undefined,
+          },
+        });
+        break; // dedicated preview workers only — a game session deliberately ignores it.
+      case "gameInspectionError":
+        deliver(w, { type, error: "preview failed" });
+        break; // dedicated preview workers only — a game session deliberately ignores it.
       case "missedSentence": {
         let observed = "";
         link.deps.missedSentence = (message) => {
@@ -861,7 +881,13 @@ test("every WorkerOutbound member reaches its handler once", async () => {
         assert.ok(audioCalls.includes("output"));
         break;
       case "soundTick":
-        deliver(w, { type, stream: "test", tick: 0, outputs: [], complete: true });
+        deliver(w, {
+          type,
+          stream: { namespace: "test", generation: 1 },
+          tick: 0,
+          outputs: [],
+          complete: true,
+        });
         assert.ok(audioCalls.includes("outputTick"));
         assert.equal(state.soundPlaying, false);
         break;

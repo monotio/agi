@@ -492,7 +492,10 @@ function maskFormats(source: string): string {
     .replace(/monotio_agi\.[\w.]+/g, hide)
     .replace(/hardware sprites?|pointer sprites?/gi, hide)
     .replace(/::backdrop/g, hide)
-    .replace(/variant\s*(?:=\s*["']ghost["']|:\s*["']ghost["'])/g, hide);
+    .replace(
+      /(?::variant\s*=\s*"[^"]*\?\?\s*'ghost'"|variant\s*(?:=\s*["']ghost["']|:\s*["']ghost["']))/g,
+      hide,
+    );
 }
 
 function terminologyViolations(file: string, source: string): string[] {

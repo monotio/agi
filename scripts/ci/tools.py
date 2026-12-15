@@ -11,6 +11,9 @@ import sys
 import tempfile
 
 BENCHMARK = "history-bench.spec.ts"
+DURATION_FILES = {'chromium': 'durations.json', 'webkit': 'webkit-durations.json', 'phone': 'phone-durations.json'}
+E2E_COMMANDS = {'chromium': 'e2e', 'webkit': 'e2e:webkit-desktop', 'phone': 'e2e:phone'}
+SUITES = tuple(DURATION_FILES)
 
 
 def classify(files):
@@ -18,13 +21,16 @@ def classify(files):
     doc_assets = {'.md', '.png', '.jpg', '.jpeg', '.webp', '.svg', '.gif', '.pdf'}
     helpers = {'scripts/ci/tools.py', 'scripts/ci/test_tools.py',
                'scripts/ci/browser_image.py', 'scripts/ci/test_browser_image.py',
-               'scripts/ci/durations.json', 'scripts/ci/webkit-durations.json'}
+               'scripts/ci/durations.json', 'scripts/ci/webkit-durations.json',
+               'scripts/ci/phone-durations.json'}
     code = [path for path in files if not (
         ('/' not in path and path.endswith('.md')) or
         (path.startswith('docs/') and Path(path).suffix in doc_assets))]
     quality = ('docs' if files and not code else
                'ci' if code and all(path in helpers for path in code) else 'full')
-    return {'browsers': quality == 'full', 'quality': quality}
+    tooling = ('evals/', 'scripts/agent-lanes/', '.claude/skills/', '.agents/skills/')
+    tooling_only = bool(code) and all(path.startswith(tooling) for path in code)
+    return {'browsers': quality == 'full' and not tooling_only, 'quality': quality}
 
 
 def partition(files, weights, count):
@@ -97,7 +103,9 @@ def discover(suite="chromium"):
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory) / 'discovery.json'
         env = {**os.environ, 'PLAYWRIGHT_JSON_OUTPUT_FILE': str(output)}
-        selection = (['--config', 'playwright.webkit.config.ts', '--project=desktop-webkit'] if suite == 'webkit'
+        selection = (['--config', 'playwright.webkit.config.ts',
+                      '--project=desktop-webkit' if suite == 'webkit' else '--project=iphone-webkit']
+                     if suite in {'webkit', 'phone'}
                      else ['--grep-invert', '@perf|@walkthrough-full'])
         subprocess.run(
             ['npm', 'exec', '--', 'playwright', 'test', *selection, '--list',
@@ -124,18 +132,68 @@ def shard(args):
     # Discover tests through Playwright so new specs are always included and config filters apply.
     report = discover(args.suite)
     files, _ = split_discovery(report, args.suite)
-    weights = json.loads(Path('scripts/ci/' +
-                             ('webkit-durations.json' if args.suite == 'webkit' else 'durations.json')).read_text())
+    weights = json.loads((Path('scripts/ci') / DURATION_FILES[args.suite]).read_text())
     buckets = partition(files, weights, args.count)
     selected = buckets[args.index - 1]
     print(f'Shard {args.index}/{args.count}: {len(selected)} specs', flush=True)
     if not selected:
         raise RuntimeError('Empty shard: adjust shard count')
     # Playwright treats file arguments as regular expressions.
-    return playwright('e2e:webkit-desktop' if args.suite == 'webkit' else 'e2e', args.report,
+    return playwright(E2E_COMMANDS[args.suite], args.report,
                       [file_filter(file) for file in selected] +
                       [f'--repeat-each={args.repeat}'])
 
+
+def report_durations(report):
+    durations = defaultdict(float)
+    for spec in specs_in(report):
+        for test in spec.get('tests', []):
+            for result in test.get('results', []):
+                durations[spec['file']] += result.get('duration', 0) / 1000
+    return dict(durations)
+
+
+def measured_durations(files, reports):
+    current = set(files)
+    measured = defaultdict(float)
+    for report in reports:
+        for file, seconds in report_durations(report).items():
+            if file in current:
+                measured[file] += seconds
+    return dict(measured)
+
+
+def refresh_durations(files, reports):
+    measured = measured_durations(files, reports)
+    fallback = statistics.median(measured.values()) if measured else 10
+    return {file: round(measured.get(file, fallback), 3) for file in sorted(files)}
+
+
+def report_paths(paths):
+    reports = []
+    for name in paths:
+        path = Path(name)
+        if path.is_dir():
+            reports.extend(sorted(path.rglob('*.json')))
+        elif path.is_file():
+            reports.append(path)
+        else:
+            raise RuntimeError(f'Playwright report not found: {path}')
+    if not reports:
+        raise RuntimeError('No Playwright JSON reports found')
+    return reports
+
+
+def refresh(args):
+    files = sorted({spec['file'] for spec in specs_in(discover(args.suite))})
+    reports = [json.loads(path.read_text()) for path in report_paths(args.reports)]
+    weights = refresh_durations(files, reports)
+    output = Path(args.output) if args.output else Path('scripts/ci') / DURATION_FILES[args.suite]
+    output.write_text(json.dumps(weights, indent=2, sort_keys=True) + '\n')
+    measured = len(measured_durations(files, reports))
+    print(f'Wrote {len(weights)} durations to {output}: {measured} measured, '
+          f'{len(weights) - measured} seeded at the median')
+    return 0
 
 
 def issue(args):
@@ -176,10 +234,17 @@ def main():
     change.add_argument('--head', default='HEAD')
     balance = commands.add_parser('shard')
     balance.add_argument('--index', type=int, required=True)
-    balance.add_argument('--suite', choices=['chromium', 'webkit'], default='chromium')
+    balance.add_argument('--suite', choices=SUITES, default='chromium')
     balance.add_argument('--count', type=int, default=10)
     balance.add_argument('--repeat', type=int, default=1)
     balance.add_argument('--report', required=True)
+    refresh_command = commands.add_parser(
+        'refresh-durations', description='Merge one complete set of Playwright browser reports into a duration table')
+    refresh_command.add_argument('--suite', choices=SUITES, default='chromium')
+    refresh_command.add_argument('--output')
+    refresh_command.add_argument('reports', nargs='+',
+                                 help='Playwright JSON reports or artifact directories '
+                                      'from one complete browser-report set')
     quiet = commands.add_parser('isolated')
     quiet.add_argument('--repeat', type=int, default=1)
     quiet.add_argument('--report', required=True)
@@ -193,7 +258,7 @@ def main():
     if args.command == 'changes':
         changes(args)
         return 0
-    return {'shard': shard, 'isolated': isolated, 'issue': issue}[args.command](args)
+    return {'shard': shard, 'isolated': isolated, 'issue': issue, 'refresh-durations': refresh}[args.command](args)
 
 
 if __name__ == '__main__':

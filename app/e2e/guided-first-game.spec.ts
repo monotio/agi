@@ -410,7 +410,7 @@ test.describe("the first guided game", () => {
   });
 });
 
-test("custom code stays precise: a rewritten entry block refuses Custom code, guidance still applies", async ({
+test("custom hero setup stays precise: Place hero refuses safely, and guidance still applies", async ({
   page,
 }) => {
   await isolateStorage(page);
@@ -429,8 +429,12 @@ test("custom code stays precise: a rewritten entry block refuses Custom code, gu
   await form.getByText("Exact numbers", { exact: true }).click();
   await form.getByLabel("X", { exact: true }).fill("60");
   await form.getByLabel("Y", { exact: true }).fill("140");
-  await form.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(page.locator(".workspace-error[role=alert]")).toContainText("custom code");
+  await form.getByRole("button", { name: "Update hero", exact: true }).click();
+  const problem = form.getByRole("status").filter({ hasText: "Studio cannot safely change" });
+  await expect(problem).toHaveCount(1);
+  await expect(problem).toContainText("the hero setup uses variables");
+  await expect(problem).not.toContainText("entry block");
+  await expect(page.locator(".workspace-error[role=alert]")).toHaveCount(0);
   expect(await workspaceDocument(page, "logic:1")).toBe(custom);
   await reviewShot(page, "guided-custom-code");
   await addWorkspaceResponse(page, "hum", "A low hum answers.");

@@ -281,6 +281,7 @@ async function composed(
   } as unknown as EngineState;
   const hook = {} as TextHook;
   const audio = {
+    bindStreamNamespace: noop,
     stop: noop,
     setMuted: noop,
     setPaused: noop,

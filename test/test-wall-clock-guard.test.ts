@@ -20,6 +20,25 @@ test("wall-clock reasons apply to the wait's line and the line immediately above
   );
 });
 
+test("wall-clock reasons on the promise wait's statement apply inside its executor", () => {
+  assert.deepEqual(
+    unmarkedTestWaits(
+      "// wall-clock: native callback\nawait new Promise((resolve) => {\n  setTimeout(resolve, 50);\n});",
+    ),
+    [],
+  );
+  assert.deepEqual(
+    unmarkedTestWaits(
+      "await new Promise((resolve) => {\n  setTimeout(resolve, 50);\n}); // wall-clock: native callback",
+    ),
+    [],
+  );
+  assert.deepEqual(
+    unmarkedTestWaits("await new Promise((resolve) => {\n  setTimeout(resolve, 50);\n});"),
+    [2],
+  );
+});
+
 test("promise timers and timer import aliases need a reason; safety deadlines and yields stay available", () => {
   assert.deepEqual(
     unmarkedTestWaits("const settle = () => new Promise<void>(r => setTimeout(r, 0));"),

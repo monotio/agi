@@ -52,6 +52,39 @@ test("a parked have.key plus a key message delivers exactly one key", () => {
   );
 });
 
+test("an eligible held-direction release stops walking on the next input phase", () => {
+  const { ctx } = workerHarness(
+    gameContainer(
+      [
+        `if (!isset(f200)) {
+          set(f200); load.view(0); animate.obj(0); set.view(0,0);
+          position(0,60,120); draw(0); assignn(v99,1); step.size(0,v99); hold.key();
+        } return;`,
+      ],
+      (game) =>
+        game.putResource(
+          "view",
+          0,
+          buildView({ loops: [{ cels: [{ width: 1, height: 1, pixels: [1] }] }] }),
+        ),
+    ),
+  );
+  const ego = ctx.run.engine!.screenObjects[0]!;
+  ctx.fns.tickEngine();
+  ctx.fns.onDirection({ type: "direction", dir: 3 });
+  ctx.fns.tickEngine();
+  assert.deepEqual([ego.direction, ego.x, ego.y], [3, 61, 120]);
+
+  ctx.fns.onDirection({ type: "direction", dir: 0, releaseEligible: true });
+  ctx.fns.tickEngine();
+  assert.deepEqual([ego.direction, ego.x, ego.y], [0, 61, 120]);
+
+  for (let i = 0; i < 3; i++) {
+    ctx.fns.tickEngine();
+    assert.deepEqual([ego.direction, ego.x, ego.y], [0, 61, 120]);
+  }
+});
+
 test("toggle release keeps northeast direction when the horizon clips its vertical step", () => {
   const { ctx } = workerHarness(
     gameContainer(

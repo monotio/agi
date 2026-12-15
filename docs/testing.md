@@ -328,7 +328,9 @@ site artifact. Both performance runs retain timing trends on successful runs.
 The Chromium suite is split into ten spec groups using measured durations in
 `scripts/ci/durations.json`; the storage benchmark runs separately on one worker.
 Tagged WebKit desktop tests use four groups and `scripts/ci/webkit-durations.json`; the phone
-project runs in three Playwright shards.
+project uses three duration-balanced groups and `scripts/ci/phone-durations.json`.
+Refresh any table from one complete set of CI browser reports with
+`python3 scripts/ci/tools.py refresh-durations --suite <chromium|webkit|phone> <reports>`.
 Every run discovers the current specs through Playwright; new specs receive the
 median measured weight. The longest specs are
 assigned first to the lightest group. JSON report artifacts retain per-test
@@ -495,7 +497,9 @@ npm run e2e:webkit:linux -- e2e/playbar-status.spec.ts
 `scripts/e2e-webkit-linux.sh` mounts the repository, keeps Linux `node_modules`
 in a named Docker volume (re-running `npm ci` only when `package-lock.json`
 changes), and runs `xvfb-run -a npm --prefix app run e2e:webkit` with `--init`
-and `--ipc=host`.
+and `--ipc=host`. A separate disposable volume for `app/node_modules` keeps
+Linux installs from clearing a host browser suite’s Vite cache. Set a distinct
+`AGI_E2E_PORT` for each suite running at the same time.
 
 If you need a one-off container run that also dereferences worktree symlinks to
 ignored local game fixtures, pipe a tar archive instead:

@@ -256,6 +256,34 @@ test("unavailable IndexedDB fails clearly without creating a localStorage body",
   assert.match(errors.join("\n"), /Browser project storage is unavailable/);
 });
 
+test("a new game save reports failure when its shelf entry cannot be written", async (t) => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  });
+  const log = t.mock.method(console, "error", () => {});
+  const quota = new DOMException("Index quota reached", "QuotaExceededError");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: () => null,
+      setItem: () => {
+        throw quota;
+      },
+    },
+  });
+  assert.equal(
+    await storage.saveAuthoredGame(testProjectId("new-game-index-quota"), {
+      title: "New game",
+      files: { "VOL.0": Uint8Array.of(1) },
+      words: [],
+    }),
+    false,
+  );
+  assert.deepEqual(log.mock.calls[0]?.arguments, ["Project storage failed:", quota]);
+});
+
 test("previews survive metadata-only saves and invalidate when resource bytes change", async (t) => {
   const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");

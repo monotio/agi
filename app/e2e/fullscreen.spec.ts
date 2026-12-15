@@ -139,7 +139,6 @@ test("Full screen enters on the shell root, hides the top bar, scales the stage,
 
   // Clicking Exit full screen restores normal layout and exact stage fit.
   await button.click();
-  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)));
   await expect(button).toHaveText("Full screen");
   await expect(playBar).toBeVisible();
   await expect(page.locator(".app-container")).not.toHaveClass(/\bis-fullscreen\b/);
@@ -345,7 +344,6 @@ test("unsupported browsers omit the Full screen button, and refused requests pro
   const button = page.getByTestId("fullscreen");
   await expect(button).toBeVisible();
   await button.click();
-  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)));
   await expect(button).toHaveText("Full screen");
   await expect(page.locator(".play-bar")).toBeVisible();
   expect(errors).toEqual([]);

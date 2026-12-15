@@ -102,6 +102,12 @@ function fake(name: string): void {
   chmodSync(file, 0o755);
 }
 
+function fakeNpm(): void {
+  writeFileSync(join(bin, "npm"), '#!/bin/sh\nprintf "%s:%s\\n" "$PWD" "$*" >> "$INSTALL_LOG"\n', {
+    mode: 0o755,
+  });
+}
+
 before(() => {
   sandbox = realpathSync(mkdtempSync(join(tmpdir(), "agi lanes ")));
   bin = join(sandbox, "bin");
@@ -715,9 +721,7 @@ test("new-lane.sh still creates an isolated branch with the local game fixtures 
   );
   const installs = join(sandbox, "installs.txt");
   rmSync(installs, { force: true });
-  writeFileSync(join(bin, "npm"), '#!/bin/sh\nprintf "%s:%s\\n" "$PWD" "$*" >> "$INSTALL_LOG"\n', {
-    mode: 0o755,
-  });
+  fakeNpm();
   const run = (...args: string[]) =>
     execFileSync(join(scripts, "new-lane.sh"), args, {
       cwd: repo,
@@ -730,13 +734,106 @@ test("new-lane.sh still creates an isolated branch with the local game fixtures 
     execFileSync("git", ["branch", "--show-current"], { cwd: worktree, encoding: "utf8" }).trim(),
     "lane/example",
   );
-  assert.equal(readFileSync(installs, "utf8"), `${worktree}:ci\n`);
+  assert.equal(readFileSync(installs, "utf8"), `${worktree}:ci --prefer-offline\n`);
   assert.equal(
     realpathSync(join(worktree, "games", "local-fixture")),
     join(repo, "games", "local-fixture"),
   );
   assert.throws(() => run("example"), /branch already exists/);
   assert.throws(() => run("../escape"), /Invalid lane name/);
+});
+
+test("new-lane.sh copies a matching primary node_modules install", () => {
+  const dependency = (version: string) => ({
+    version,
+    resolved: "https://example.invalid/left-pad.tgz",
+    integrity: "sha512-left-pad",
+  });
+  const packageLock = (version: string) =>
+    `${JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        "": { name: "root", version: "0.0.0" },
+        "node_modules/left-pad": dependency(version),
+      },
+    })}\n`;
+  mkdirSync(join(repo, "app"));
+  writeFileSync(join(repo, "package.json"), '{"name":"root","private":true}\n');
+  writeFileSync(join(repo, "app", "package.json"), '{"name":"app","private":true}\n');
+  writeFileSync(join(repo, "package-lock.json"), packageLock("1.0.0"));
+  git("add", "package.json", "app/package.json", "package-lock.json");
+  git(
+    "-c",
+    "user.name=T",
+    "-c",
+    "user.email=t@example.invalid",
+    "commit",
+    "-q",
+    "-m",
+    "Add packages",
+  );
+  mkdirSync(join(repo, "node_modules", "left-pad"), { recursive: true });
+  writeFileSync(join(repo, "node_modules", "left-pad", "index.js"), "fast\n");
+  writeFileSync(
+    join(repo, "node_modules", ".package-lock.json"),
+    `${JSON.stringify({
+      lockfileVersion: 3,
+      packages: { "node_modules/left-pad": dependency("1.0.0") },
+    })}\n`,
+  );
+  const installs = join(sandbox, "installs.txt");
+  rmSync(installs, { force: true });
+  fakeNpm();
+  const run = (...args: string[]) =>
+    execFileSync(join(scripts, "new-lane.sh"), args, {
+      cwd: repo,
+      encoding: "utf8",
+      env: env({ INSTALL_LOG: installs }),
+    });
+  const copied = join(lanes, "copied");
+  assert.equal(run("copied").trim(), copied);
+  assert.equal(
+    readFileSync(join(copied, "node_modules", "left-pad", "index.js"), "utf8"),
+    "fast\n",
+  );
+  assert.equal(readFileSync(installs, "utf8"), `${repo}:ls --all --silent\n`);
+
+  mkdirSync(join(repo, "node_modules", "extraneous"));
+  writeFileSync(
+    join(repo, "node_modules", "extraneous", "package.json"),
+    '{"name":"extraneous"}\n',
+  );
+  const extraneous = join(lanes, "extraneous");
+  assert.equal(run("extraneous").trim(), extraneous);
+  assert.equal(
+    readFileSync(installs, "utf8"),
+    `${repo}:ls --all --silent\n${extraneous}:ci --prefer-offline\n`,
+  );
+  assert.equal(existsSync(join(extraneous, "node_modules", "left-pad", "index.js")), false);
+  rmSync(join(repo, "node_modules", "extraneous"), { recursive: true, force: true });
+
+  writeFileSync(join(repo, "package-lock.json"), packageLock("1.0.1"));
+  const mismatched = join(lanes, "mismatched");
+  assert.equal(run("mismatched").trim(), mismatched);
+  assert.equal(
+    readFileSync(installs, "utf8"),
+    `${repo}:ls --all --silent\n${extraneous}:ci --prefer-offline\n${mismatched}:ci --prefer-offline\n`,
+  );
+  assert.equal(existsSync(join(mismatched, "node_modules", "left-pad", "index.js")), false);
+
+  // Restore matching lockfile, then add workspace-local app/node_modules: copy
+  // shortcut must decline and fall back to npm ci rather than omitting app deps.
+  writeFileSync(join(repo, "package-lock.json"), packageLock("1.0.0"));
+  mkdirSync(join(repo, "app", "node_modules", "left-pad"), { recursive: true });
+  writeFileSync(join(repo, "app", "node_modules", "left-pad", "index.js"), "v2\n");
+  const workspaceLocal = join(lanes, "workspace-local");
+  assert.equal(run("workspace-local").trim(), workspaceLocal);
+  assert.equal(
+    readFileSync(installs, "utf8"),
+    `${repo}:ls --all --silent\n${extraneous}:ci --prefer-offline\n${mismatched}:ci --prefer-offline\n${workspaceLocal}:ci --prefer-offline\n`,
+  );
+  assert.equal(existsSync(join(workspaceLocal, "node_modules", "left-pad", "index.js")), false);
+  rmSync(join(repo, "app", "node_modules"), { recursive: true, force: true });
 });
 
 test("the lane guide and CLAUDE.md describe presets, with no free-form agent command", () => {

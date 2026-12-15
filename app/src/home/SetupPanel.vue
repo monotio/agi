@@ -8,6 +8,7 @@
 import { defineAsyncComponent, ref, watch } from "vue";
 
 import UiButton from "../ui/UiButton.vue";
+import UiBanner from "../ui/UiBanner.vue";
 import CreatePanel from "./CreatePanel.vue";
 import LibraryPanel from "./LibraryPanel.vue";
 import HomeIntro from "./HomeIntro.vue";
@@ -91,24 +92,24 @@ function onDrop(event: DragEvent): void {
     />
     <EmptyProjectStage v-if="emptyProject" :project="emptyProject" />
     <HomeIntro v-if="!emptyProject" v-show="!createOpen" :create-open="createOpen" />
-    <div
+    <UiBanner
       v-if="state.phase === 'error' && !emptyProject"
+      tone="danger"
       class="error-banner"
       data-testid="error-panel"
-      role="alert"
     >
-      <span class="error-badge">ERROR</span>
       <span class="error-msg">{{ state.error }}</span>
-      <UiButton
-        v-if="state.genesisStarter"
-        size="sm"
-        data-testid="open-starter"
-        :disabled="state.genesisStarter.opening"
-        @click="openStarter"
-      >
-        Open starter
-      </UiButton>
-    </div>
+      <template v-if="state.genesisStarter" #action>
+        <UiButton
+          size="sm"
+          data-testid="open-starter"
+          :disabled="state.genesisStarter.opening"
+          @click="openStarter"
+        >
+          Open starter
+        </UiButton>
+      </template>
+    </UiBanner>
     <CreatePanel v-if="!emptyProject" v-model:open="createOpen" />
     <LibraryPanel v-if="!emptyProject" v-show="!createOpen" />
   </div>
@@ -260,35 +261,6 @@ function onDrop(event: DragEvent): void {
     opacity: 1;
     transform: scale(1.2);
   }
-}
-
-.error-banner {
-  background: var(--danger-soft);
-  border: 1px solid var(--danger-line);
-  padding: 0.6rem 0.8rem;
-  border-radius: var(--radius-sm);
-  display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
-}
-
-.error-badge {
-  background: var(--danger);
-  color: var(--action-ink);
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  font-weight: bold;
-  padding: 0.15rem 0.35rem;
-  border-radius: var(--radius-sm);
-  letter-spacing: 0.1em;
-}
-
-.error-msg {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--danger);
-  line-height: 1.4;
-  word-break: break-word;
 }
 
 /* A quick boot shows only the black screen; the card appears if the load runs long. */

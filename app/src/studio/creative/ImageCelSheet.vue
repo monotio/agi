@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import UiSelect from "../../ui/UiSelect.vue";
+import UiInput from "../../ui/UiInput.vue";
+import UiDisclosure from "../../ui/UiDisclosure.vue";
 import { sha256Hex } from "../../../../src/crypto.ts";
 import { frameTask } from "../../ui/frameTask.ts";
 import UiIcon from "../../ui/UiIcon.vue";
@@ -606,8 +609,9 @@ const thumbnails = computed(() => {
               <label><input v-model="suggestion" type="radio" value="gaps" />By gaps</label>
               <label><input v-model="suggestion" type="radio" value="grid" />Grid</label>
               <label v-if="suggestion === 'grid'"
-                >Count<input
-                  v-model.number="count"
+                >Count<UiInput
+                  size="sm"
+                  v-model="count"
                   type="number"
                   aria-label="Grid cel count"
                   min="1"
@@ -727,8 +731,9 @@ const thumbnails = computed(() => {
             >
               <UiIcon name="minus" :size="16" />
             </button>
-            <input
-              v-model.number="celHeight"
+            <UiInput
+              size="sm"
+              v-model="celHeight"
               type="number"
               aria-label="Cel height"
               min="1"
@@ -746,23 +751,28 @@ const thumbnails = computed(() => {
         >
         <slot name="preview" />
         <p class="cel-hint">Drag on empty space to add a cel.</p>
-        <details v-if="active" class="cel-details">
-          <summary>
-            <span data-testid="cel-summary" role="status" aria-live="polite">{{ summary }}</span>
-          </summary>
-          <div class="cel-detail-fields">
-            <label v-for="field in ['x', 'y', 'width', 'height'] as const" :key="field"
-              >{{ field
-              }}<input
-                type="number"
-                :aria-label="`Selected cel ${field}`"
-                :value="active.region[field]"
-                :min="field === 'width' || field === 'height' ? 1 : 0"
-                :max="field === 'x' || field === 'width' ? image.width : image.height"
-                @change="detail($event, field)"
-            /></label>
-          </div>
-        </details>
+        <div v-if="active" class="cel-details" role="status" aria-live="polite">
+          <UiDisclosure
+            id="image-cel-details"
+            :label="summary"
+            variant="inline"
+            test-id="cel-summary"
+          >
+            <div class="cel-detail-fields">
+              <label v-for="field in ['x', 'y', 'width', 'height'] as const" :key="field"
+                >{{ field
+                }}<UiInput
+                  size="sm"
+                  type="number"
+                  :aria-label="`Selected cel ${field}`"
+                  :model-value="active.region[field]"
+                  :min="field === 'width' || field === 'height' ? 1 : 0"
+                  :max="field === 'x' || field === 'width' ? image.width : image.height"
+                  @change="detail($event, field)"
+              /></label>
+            </div>
+          </UiDisclosure>
+        </div>
       </aside>
     </div>
     <div class="cel-strip" role="group" aria-label="Cel order: drag thumbnails to reorder">
@@ -808,12 +818,17 @@ const thumbnails = computed(() => {
     <div class="cel-add">
       <label
         >Add to
-        <select aria-label="Add to loop" :value="chosenLoop" @change="destination">
+        <UiSelect
+          size="sm"
+          aria-label="Add to loop"
+          :model-value="chosenLoop"
+          @change="destination"
+        >
           <option v-for="loop in loopChoices" :key="loop" :value="loop">
             {{ loopName(loop) }}
           </option>
           <option v-if="loopChoices.length < 8" value="new">A new loop</option>
-        </select></label
+        </UiSelect></label
       >
       <slot name="commit" />
     </div>
@@ -844,14 +859,6 @@ const thumbnails = computed(() => {
 }
 input[type="number"] {
   width: 56px;
-}
-input,
-select {
-  background: var(--surface-sunken);
-  color: var(--ink);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-sm);
-  padding: var(--space-1);
 }
 .cel-viewport {
   height: 100%;
@@ -970,11 +977,7 @@ select {
 }
 .cel-details {
   flex: 1;
-}
-.cel-details summary {
-  cursor: pointer;
   font-size: var(--text-xs);
-  padding: var(--space-2) 0;
 }
 .cel-detail-fields {
   display: flex;

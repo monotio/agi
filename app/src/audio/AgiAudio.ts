@@ -1,4 +1,10 @@
-import { SOUND_LOOKAHEAD_SECONDS, type SoundTick, type SoundTiming } from "./soundTiming.ts";
+import {
+  SOUND_LOOKAHEAD_SECONDS,
+  type SoundStreamId,
+  type SoundStreamNamespace,
+  type SoundTick,
+  type SoundTiming,
+} from "./soundTiming.ts";
 /**
  * Web Audio presentation of the engine's sound command stream.
  * Resource timing, channel selection, envelopes and completion belong to the
@@ -67,34 +73,42 @@ const MAX_STALLED_TAIL_WAKES = 2;
 
 let audioInstanceSerial = 0;
 
-interface ParsedStreamGeneration {
-  readonly namespace: string;
-  readonly generation: number;
+function copyStreamNamespace(source: SoundStreamNamespace): SoundStreamNamespace {
+  return source.epoch === undefined
+    ? { namespace: source.namespace }
+    : { namespace: source.namespace, epoch: source.epoch };
 }
 
-interface ParsedNamespaceEpoch {
-  readonly prefix: string;
-  readonly epoch: number;
+function copyStreamId(stream: SoundStreamId): SoundStreamId {
+  return stream.epoch === undefined
+    ? { namespace: stream.namespace, generation: stream.generation }
+    : { namespace: stream.namespace, epoch: stream.epoch, generation: stream.generation };
 }
 
-function parseStreamGeneration(stream: string): ParsedStreamGeneration | null {
-  const sep = stream.lastIndexOf(":");
-  if (sep <= 0 || sep === stream.length - 1) return null;
-  const suffix = stream.slice(sep + 1);
-  if (!/^\d+$/.test(suffix)) return null;
-  const generation = Number(suffix);
-  if (!Number.isSafeInteger(generation)) return null;
-  return { namespace: stream.slice(0, sep), generation };
+function sameStreamNamespace(a: SoundStreamNamespace, b: SoundStreamNamespace): boolean {
+  return a.namespace === b.namespace && a.epoch === b.epoch;
 }
 
-function parseNamespaceEpoch(namespace: string): ParsedNamespaceEpoch | null {
-  const sep = namespace.lastIndexOf("-");
-  if (sep <= 0 || sep === namespace.length - 1) return null;
-  const suffix = namespace.slice(sep + 1);
-  if (!/^\d+$/.test(suffix)) return null;
-  const epoch = Number(suffix);
-  if (!Number.isSafeInteger(epoch)) return null;
-  return { prefix: namespace.slice(0, sep), epoch };
+function sameStreamId(a: SoundStreamId, b: SoundStreamId): boolean {
+  return sameStreamNamespace(a, b) && a.generation === b.generation;
+}
+
+function validStreamNamespace(source: SoundStreamNamespace): boolean {
+  const value: unknown = source;
+  if (typeof value !== "object" || value === null) return false;
+  return (
+    typeof source.namespace === "string" &&
+    source.namespace.length > 0 &&
+    (source.epoch === undefined || (Number.isSafeInteger(source.epoch) && source.epoch >= 0))
+  );
+}
+
+function validStreamId(stream: SoundStreamId): boolean {
+  return (
+    validStreamNamespace(stream) &&
+    Number.isSafeInteger(stream.generation) &&
+    stream.generation >= 0
+  );
 }
 
 function createDefaultBrowserAudioContext(): AudioContext | null {
@@ -197,28 +211,22 @@ export class AgiAudio {
   private laneAudible: (boolean | undefined)[] = [];
   private stateListener: (() => void) | null = null;
   private timing: {
-    stream: string;
+    stream: SoundStreamId;
     tick: number;
     at: number;
     anchorTick: number;
     anchorTime: number;
   } | null = null;
-  /** Authoritative host namespace for monotonic `${namespace}:${generation}` streams. */
-  private activeStreamNamespace: string | null = null;
+  /** Authoritative host instance whose generations currently own the renderer. */
+  private activeStreamNamespace: SoundStreamNamespace | null = null;
   /** Highest retired generation in `activeStreamNamespace` (-1 before any retirement). */
   private retiredStreamGeneration = -1;
   /** True initially and after stop() so a replacement host namespace can be adopted. */
   private acceptingNewNamespace = true;
-  /** Explicitly bound host namespace; while set, no other namespace may claim the renderer. */
-  private boundStreamNamespace: string | null = null;
+  /** Explicitly bound host instance; while set, no other instance may claim the renderer. */
+  private boundStreamNamespace: SoundStreamNamespace | null = null;
   /** Previous host namespace fenced out on opaque namespace handoffs. */
-  private lastRetiredNamespace: string | null = null;
-  /** Monotonic host-epoch watermark for `${prefix}-${epoch}` namespaces. */
-  private activeEpochPrefix: string | null = null;
-  private activeHostEpoch = -1;
-  private minNextHostEpoch = 0;
-  /** Most recently retired un-namespaced stream identifier (standalone/test callers). */
-  private lastRetiredOpaqueStream: string | null = null;
+  private lastRetiredNamespace: SoundStreamNamespace | null = null;
   private readonly retiredGraphs = new Set<typeof this.activeNodes>();
   private readonly sourceStops = new WeakMap<object, number>();
 
@@ -689,79 +697,63 @@ export class AgiAudio {
   }
 
   /** Explicitly bind the renderer to one authoritative host stream namespace. */
-  bindStreamNamespace(namespace: string): void {
+  bindStreamNamespace(namespace: SoundStreamNamespace): void {
+    if (!validStreamNamespace(namespace)) throw new TypeError("invalid sound stream namespace");
     this.stop();
-    this.boundStreamNamespace = namespace;
-    this.activeStreamNamespace = namespace;
+    this.boundStreamNamespace = copyStreamNamespace(namespace);
+    this.activeStreamNamespace = copyStreamNamespace(namespace);
     this.retiredStreamGeneration = -1;
     this.acceptingNewNamespace = false;
     this.lastRetiredNamespace = null;
   }
 
-  private isStreamRetired(stream: string): boolean {
-    const parsed = parseStreamGeneration(stream);
-    if (parsed === null) {
-      if (this.boundStreamNamespace !== null) return true;
-      return stream === this.lastRetiredOpaqueStream;
-    }
+  private isStreamRetired(stream: SoundStreamId): boolean {
+    if (!validStreamId(stream)) return true;
     if (this.boundStreamNamespace !== null) {
-      if (parsed.namespace !== this.boundStreamNamespace) return true;
-      return parsed.generation <= this.retiredStreamGeneration;
+      if (!sameStreamNamespace(stream, this.boundStreamNamespace)) return true;
+      return stream.generation <= this.retiredStreamGeneration;
     }
-    if (this.activeStreamNamespace === null) return false;
-    if (parsed.namespace === this.activeStreamNamespace)
-      return parsed.generation <= this.retiredStreamGeneration;
+    const active = this.activeStreamNamespace;
+    if (active === null) return false;
+    if (sameStreamNamespace(stream, active))
+      return stream.generation <= this.retiredStreamGeneration;
     if (!this.acceptingNewNamespace) return true;
-    if (parsed.namespace === this.lastRetiredNamespace) return true;
-    const nsEpoch = parseNamespaceEpoch(parsed.namespace);
     if (
-      nsEpoch !== null &&
-      nsEpoch.prefix === this.activeEpochPrefix &&
-      nsEpoch.epoch < this.minNextHostEpoch
+      this.lastRetiredNamespace !== null &&
+      sameStreamNamespace(stream, this.lastRetiredNamespace)
     )
       return true;
-    return false;
+    return (
+      stream.namespace === active.namespace &&
+      stream.epoch !== undefined &&
+      active.epoch !== undefined &&
+      stream.epoch <= active.epoch
+    );
   }
 
-  private acceptStream(stream: string): void {
-    const parsed = parseStreamGeneration(stream);
-    if (parsed === null) return;
-    if (this.activeStreamNamespace !== parsed.namespace) {
+  private acceptStream(stream: SoundStreamId): void {
+    const source = copyStreamNamespace(stream);
+    if (
+      this.activeStreamNamespace === null ||
+      !sameStreamNamespace(source, this.activeStreamNamespace)
+    ) {
       if (this.activeStreamNamespace !== null)
-        this.lastRetiredNamespace = this.activeStreamNamespace;
-      this.activeStreamNamespace = parsed.namespace;
-      this.retiredStreamGeneration = parsed.generation - 1;
-      const nsEpoch = parseNamespaceEpoch(parsed.namespace);
-      if (nsEpoch !== null) {
-        if (this.activeEpochPrefix === nsEpoch.prefix) {
-          if (nsEpoch.epoch > this.activeHostEpoch) this.activeHostEpoch = nsEpoch.epoch;
-        } else {
-          this.activeEpochPrefix = nsEpoch.prefix;
-          this.activeHostEpoch = nsEpoch.epoch;
-          this.minNextHostEpoch = nsEpoch.epoch;
-        }
-      } else {
-        this.activeEpochPrefix = null;
-        this.activeHostEpoch = -1;
-        this.minNextHostEpoch = 0;
-      }
-    } else if (parsed.generation - 1 > this.retiredStreamGeneration) {
-      this.retiredStreamGeneration = parsed.generation - 1;
+        this.lastRetiredNamespace = copyStreamNamespace(this.activeStreamNamespace);
+      this.activeStreamNamespace = source;
+      this.retiredStreamGeneration = stream.generation - 1;
+    } else if (stream.generation - 1 > this.retiredStreamGeneration) {
+      this.retiredStreamGeneration = stream.generation - 1;
     }
     this.acceptingNewNamespace = false;
   }
 
-  private retireStream(stream: string): void {
-    const parsed = parseStreamGeneration(stream);
-    if (parsed === null) {
-      this.lastRetiredOpaqueStream = stream;
-      return;
-    }
+  private retireStream(stream: SoundStreamId): void {
     if (
-      this.activeStreamNamespace === parsed.namespace &&
-      parsed.generation > this.retiredStreamGeneration
+      this.activeStreamNamespace !== null &&
+      sameStreamNamespace(stream, this.activeStreamNamespace) &&
+      stream.generation > this.retiredStreamGeneration
     ) {
-      this.retiredStreamGeneration = parsed.generation;
+      this.retiredStreamGeneration = stream.generation;
     }
   }
 
@@ -800,14 +792,14 @@ export class AgiAudio {
       return null;
     const ctx = this.initContext();
     if (!ctx) return null;
-    if (this.timing?.stream !== position.stream) {
+    if (this.timing === null || !sameStreamId(this.timing.stream, position.stream)) {
       if (this.timing) {
         this.retireStream(this.timing.stream);
         this.releaseGraph(ctx.currentTime);
       }
       this.acceptStream(position.stream);
       this.timing = {
-        stream: position.stream,
+        stream: copyStreamId(position.stream),
         tick: position.tick,
         at: ctx.currentTime + SOUND_LOOKAHEAD_SECONDS,
         anchorTick: position.tick,
@@ -1054,12 +1046,7 @@ export class AgiAudio {
   stop(): void {
     if (this.timing) this.retireStream(this.timing.stream);
     this.timing = null;
-    if (this.boundStreamNamespace === null) {
-      this.acceptingNewNamespace = true;
-      if (this.activeEpochPrefix !== null && this.activeHostEpoch >= 0) {
-        this.minNextHostEpoch = Math.max(this.minNextHostEpoch, this.activeHostEpoch + 1);
-      }
-    }
+    if (this.boundStreamNamespace === null) this.acceptingNewNamespace = true;
     this.clearTailReleaseTimer();
     this.scheduledUntil = 0;
     this.hadAudibleRender = false;

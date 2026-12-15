@@ -4,9 +4,9 @@ import { expect, test } from "./test.ts";
 import { sha256Hex } from "../../src/crypto.ts";
 import { encodePngRgb } from "../../src/picture/png.ts";
 import type {
-  OpenAiImageModel,
-  OpenAiImageRequest,
-} from "../src/studio/creative/openaiImageProvider.ts";
+  CreativeImageModel,
+  CreativeImageRequest,
+} from "../src/studio/creative/imageProvider.ts";
 
 /**
  * Browser transport mechanics for the optional BYOK OpenAI image adapter:
@@ -113,7 +113,7 @@ const fulfillImage = (png: Uint8Array, extra?: Record<string, unknown>, requestI
 };
 
 /** The synthetic test capability table plus the shipped records, built in-page. */
-const modelsArg: Record<string, OpenAiImageModel> = {
+const modelsArg: Record<string, CreativeImageModel> = {
   "test-image-tiny": {
     id: "test-image-tiny",
     label: "Test Tiny",
@@ -128,7 +128,7 @@ const modelsArg: Record<string, OpenAiImageModel> = {
 
 const identity = { id: "source-one", incarnation: "ws", revision: 0 };
 
-const generateRequest: OpenAiImageRequest = {
+const generateRequest: CreativeImageRequest = {
   kind: "generate",
   role: "room",
   model: "test-image-tiny",
@@ -158,6 +158,7 @@ test("prompt-only generation posts exact JSON; exact bytes survive canonical int
   const outcome = await page.evaluate(
     async (args) => {
       const provider_mod = await import("/src/studio/creative/openaiImageProvider.ts");
+      const contract_mod = await import("/src/studio/creative/imageProvider.ts");
       const intake_mod = await import("/src/studio/creative/generatedImageIntake.ts");
       const models = { ...provider_mod.OPENAI_IMAGE_MODELS, ...args.models };
       const provider = provider_mod.createOpenAiImageProvider({
@@ -196,7 +197,7 @@ test("prompt-only generation posts exact JSON; exact bytes survive canonical int
       } catch (error) {
         return {
           ok: false as const,
-          reason: error instanceof provider_mod.OpenAiImageError ? error.reason : String(error),
+          reason: error instanceof contract_mod.CreativeImageError ? error.reason : String(error),
           summary,
         };
       }
@@ -255,6 +256,7 @@ test("an edit posts real multipart: image[] in order, mask bound to the first im
   const outcome = await page.evaluate(
     async (args) => {
       const provider_mod = await import("/src/studio/creative/openaiImageProvider.ts");
+      const contract_mod = await import("/src/studio/creative/imageProvider.ts");
       const decode = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
       const models = { ...provider_mod.OPENAI_IMAGE_MODELS, ...args.models };
       // The spy records what the adapter hands the platform: WebKit does not
@@ -339,7 +341,7 @@ test("an edit posts real multipart: image[] in order, mask bound to the first im
         return {
           ok: false as const,
           summary,
-          reason: error instanceof provider_mod.OpenAiImageError ? error.reason : String(error),
+          reason: error instanceof contract_mod.CreativeImageError ? error.reason : String(error),
           sent,
         };
       }
@@ -429,6 +431,7 @@ test("handle discipline, byte ownership and local refusals hold in a real browse
   const outcome = await page.evaluate(
     async (args) => {
       const provider_mod = await import("/src/studio/creative/openaiImageProvider.ts");
+      const contract_mod = await import("/src/studio/creative/imageProvider.ts");
       const decode = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
       const models = { ...provider_mod.OPENAI_IMAGE_MODELS, ...args.models };
       const sent: {
@@ -463,7 +466,7 @@ test("handle discipline, byte ownership and local refusals hold in a real browse
         fetch: spy,
       });
       const reasonOf = (error: unknown) =>
-        error instanceof provider_mod.OpenAiImageError ? error.reason : "foreign";
+        error instanceof contract_mod.CreativeImageError ? error.reason : "foreign";
       const refuse = async (promise: Promise<unknown>) => promise.then(() => "resolved", reasonOf);
       const failPrepare = (request: unknown) => {
         try {
@@ -590,6 +593,7 @@ test("no-key, preparation and plain file intake never touch the provider @webkit
   const outcome = await page.evaluate(
     async (args) => {
       const provider_mod = await import("/src/studio/creative/openaiImageProvider.ts");
+      const contract_mod = await import("/src/studio/creative/imageProvider.ts");
       const intake_mod = await import("/src/references/creativeImageDecode.ts");
       const models = { ...provider_mod.OPENAI_IMAGE_MODELS, ...args.models };
       const provider = provider_mod.createOpenAiImageProvider({
@@ -602,7 +606,7 @@ test("no-key, preparation and plain file intake never touch the provider @webkit
       try {
         await provider.submit(prepared);
       } catch (error) {
-        refused = error instanceof provider_mod.OpenAiImageError ? error.reason : "foreign";
+        refused = error instanceof contract_mod.CreativeImageError ? error.reason : "foreign";
       }
       const png = Uint8Array.from(atob(args.png1), (c) => c.charCodeAt(0));
       let intakeReason: string;
@@ -659,6 +663,7 @@ test("cancel, timeout and late answers stay contained @webkit-desktop", async ({
   const pendingOutcome = page.evaluate(
     async (args) => {
       const provider_mod = await import("/src/studio/creative/openaiImageProvider.ts");
+      const contract_mod = await import("/src/studio/creative/imageProvider.ts");
       const models = { ...provider_mod.OPENAI_IMAGE_MODELS, ...args.models };
       const provider = provider_mod.createOpenAiImageProvider({
         credentials: () => args.key,
@@ -667,7 +672,7 @@ test("cancel, timeout and late answers stay contained @webkit-desktop", async ({
         timeoutMs: 120,
       });
       const reasonOf = (error: unknown) =>
-        error instanceof provider_mod.OpenAiImageError ? error.reason : "foreign";
+        error instanceof contract_mod.CreativeImageError ? error.reason : "foreign";
       const controller = new AbortController();
       const pending = provider.submit(provider.prepare(args.request), {
         signal: controller.signal,
@@ -727,6 +732,7 @@ test("response validation refuses oversize, bad base64 and wrong images @webkit-
   const outcome = await page.evaluate(
     async (args) => {
       const provider_mod = await import("/src/studio/creative/openaiImageProvider.ts");
+      const contract_mod = await import("/src/studio/creative/imageProvider.ts");
       const models = { ...provider_mod.OPENAI_IMAGE_MODELS, ...args.models };
       const provider = provider_mod.createOpenAiImageProvider({
         credentials: () => args.key,
@@ -737,8 +743,8 @@ test("response validation refuses oversize, bad base64 and wrong images @webkit-
         provider.submit(provider.prepare(args.request)).then(
           () => "resolved",
           (error) =>
-            `${error instanceof provider_mod.OpenAiImageError ? error.reason : "foreign"}:${
-              error instanceof provider_mod.OpenAiImageError ? (error.code ?? "") : ""
+            `${error instanceof contract_mod.CreativeImageError ? error.reason : "foreign"}:${
+              error instanceof contract_mod.CreativeImageError ? (error.code ?? "") : ""
             }`,
         );
       return {
@@ -789,6 +795,7 @@ test("provider errors classify and never echo the key; usage stays honest @webki
   const outcome = await page.evaluate(
     async (args) => {
       const provider_mod = await import("/src/studio/creative/openaiImageProvider.ts");
+      const contract_mod = await import("/src/studio/creative/imageProvider.ts");
       const models = { ...provider_mod.OPENAI_IMAGE_MODELS, ...args.models };
       const provider = provider_mod.createOpenAiImageProvider({
         credentials: () => args.key,
@@ -800,7 +807,7 @@ test("provider errors classify and never echo the key; usage stays honest @webki
           (offer) => ({ resolved: true as const, usage: offer.usage ?? null }),
           (error: unknown) => ({
             resolved: false as const,
-            reason: error instanceof provider_mod.OpenAiImageError ? error.reason : "foreign",
+            reason: error instanceof contract_mod.CreativeImageError ? error.reason : "foreign",
             message: error instanceof Error ? error.message : String(error),
             serialized: JSON.stringify(error instanceof Error ? error : { e: String(error) }),
           }),

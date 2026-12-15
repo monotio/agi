@@ -1,5 +1,22 @@
+<script lang="ts">
+function rememberedDisclosures(storageKey: string): Record<string, boolean> {
+  try {
+    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(storageKey) ?? "{}");
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, boolean>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function rememberedDisclosureOpen(storageKey: string | undefined, id: string): boolean {
+  return storageKey ? rememberedDisclosures(storageKey)[id] === true : false;
+}
+</script>
+
 <script setup lang="ts">
-import { ref, useId } from "vue";
+import { useId } from "vue";
 import UiIcon from "./UiIcon.vue";
 
 /**
@@ -16,6 +33,7 @@ const {
   hint = "",
   storageKey = undefined,
   testId = "details",
+  variant = "panel",
 } = defineProps<{
   /** This disclosure's name in the remembered state. */
   id: string;
@@ -25,40 +43,35 @@ const {
   storageKey?: string | undefined;
   /** The toggle's test id; the body's is `{testId}-body`. */
   testId?: string;
+  /** Panel is the full-width section fold; inline is a compact local fold. */
+  variant?: "panel" | "inline";
 }>();
 
+const open = defineModel<boolean>("open", {
+  default: (props) => rememberedDisclosureOpen(props.storageKey, props.id),
+});
+
 function remembered(): Record<string, boolean> {
-  if (!storageKey) return {};
-  try {
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(storageKey) ?? "{}");
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, boolean>)
-      : {};
-  } catch {
-    return {};
-  }
+  return storageKey ? rememberedDisclosures(storageKey) : {};
 }
 
-const open = ref(remembered()[id] === true);
 const bodyId = useId();
 
 function toggle(): void {
-  open.value = !open.value;
-  remember();
+  const next = !open.value;
+  open.value = next;
+  remember(next);
 }
 /** Open it, as the viewer would: a "Choose another…" that leads into Details. */
 function show(): void {
   if (open.value) return;
   open.value = true;
-  remember();
+  remember(true);
 }
-function remember(): void {
+function remember(value = open.value): void {
   if (!storageKey) return;
   try {
-    globalThis.localStorage?.setItem(
-      storageKey,
-      JSON.stringify({ ...remembered(), [id]: open.value }),
-    );
+    globalThis.localStorage?.setItem(storageKey, JSON.stringify({ ...remembered(), [id]: value }));
   } catch {
     // Blocked storage: the choice lasts while the panel is open.
   }
@@ -67,7 +80,7 @@ defineExpose({ show });
 </script>
 
 <template>
-  <section class="ui-disclosure" :class="{ 'is-open': open }">
+  <section class="ui-disclosure" :class="[`ui-disclosure--${variant}`, { 'is-open': open }]">
     <button
       type="button"
       class="ui-disclosure__toggle"
@@ -128,8 +141,27 @@ defineExpose({ show });
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ui-disclosure--inline {
+  display: inline-block;
+  max-width: 100%;
+  border-bottom: 0;
+}
+.ui-disclosure--inline .ui-disclosure__toggle {
+  width: auto;
+  min-height: var(--control-h-sm);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius);
+  font-size: var(--text-sm);
+}
+.ui-disclosure--inline .ui-disclosure__hint {
+  margin-left: var(--space-2);
+}
+.ui-disclosure--inline .ui-disclosure__body {
+  padding: var(--space-1) 0 var(--space-2) var(--space-5);
+}
 @media (pointer: coarse) {
-  .ui-disclosure__toggle {
+  .ui-disclosure__toggle,
+  .ui-disclosure--inline .ui-disclosure__toggle {
     min-height: var(--control-h-touch);
   }
 }

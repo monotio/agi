@@ -8,6 +8,7 @@ import type { HostRngState } from "../../../src/runtime/rng.ts";
 import { installProjectRestart } from "./projectRestart.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
 import type { PreviewPreparedSession } from "./debuggerState.ts";
+import type { EngineReplayState } from "../../../src/runtime/replayState.ts";
 
 export interface RoomLaunchRequest {
   room: number;
@@ -23,6 +24,30 @@ export interface PreparedRoomLaunch {
   beginning: boolean;
   debug: boolean;
   debugSession?: PreviewPreparedSession;
+}
+
+/**
+ * A room launch re-enters immediately, so its transferred cache exists only
+ * until that entry clears it. Resources the update removed cannot be restored
+ * and must not turn the whole launch into a recording validation failure;
+ * ordinary saves keep their strict missing-resource checks.
+ */
+function dropMissingLaunchResources(
+  replay: EngineReplayState,
+  files: ReadonlyMap<string, Uint8Array>,
+  profile: AgiProfile,
+): void {
+  const container = openContainer(files, { profile });
+  const loaded = replay.viewCache.loaded.filter(
+    (num) => container.getResource("view", num) !== null,
+  );
+  if (loaded.length !== replay.viewCache.loaded.length) {
+    replay.viewCache.loaded = loaded;
+    replay.viewCache.order = replay.viewCache.order.filter((num) => loaded.includes(num));
+    if (replay.viewCache.loops)
+      for (const key of Object.keys(replay.viewCache.loops))
+        if (!loaded.includes(Number(key))) delete replay.viewCache.loops[key];
+  }
 }
 
 /** Prepare a detached entry before changing any live state or host presentation. */
@@ -89,6 +114,7 @@ export function prepareRoomLaunch(
         oldGlobal?.length === global?.length &&
         oldGlobal?.every((byte, index) => byte === global?.[index]);
       const { image, replay } = prior.captureRoomLaunchState(!sameGlobal);
+      dropMissingLaunchResources(replay, files, profile);
       replacement.restoreImage(image, { preservePresentation: true });
       replacement.restoreReplayState(replay);
       replacement.abortInteraction();

@@ -33,21 +33,36 @@ test("UI symbols and Monaco use the bundled fonts", async ({ page, browserName }
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("DOM.enable");
   await cdp.send("CSS.enable");
-  const { root } = await cdp.send("DOM.getDocument");
+  const readPlatformFonts = async (selector: string) => {
+    try {
+      const { root } = await cdp.send("DOM.getDocument");
+      const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector });
+      if (!nodeId) return null;
+      const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId });
+      return fonts.length > 0 ? fonts : null;
+    } catch (error) {
+      // Monaco can re-tokenize .view-line spans between DOM.querySelector and CSS lookup.
+      if (String(error).includes("Could not find node")) return null;
+      throw error;
+    }
+  };
   for (const selector of [
     "#font-sans-probe",
     "#font-mono-probe",
     ".monaco-editor .view-line > span > span",
   ]) {
-    const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector });
-    const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId });
-    expect(fonts.length, selector).toBeGreaterThan(0);
+    let fonts: { familyName: string; isCustomFont: boolean }[] | null = null;
+    await expect
+      .poll(async () => (fonts = await readPlatformFonts(selector)), {
+        message: selector,
+      })
+      .not.toBeNull();
     expect(
-      fonts.every((font) => font.isCustomFont),
+      fonts!.every((font) => font.isCustomFont),
       `${selector}: ${JSON.stringify(fonts)}`,
     ).toBe(true);
     if (selector.startsWith(".monaco-editor"))
-      expect(fonts.map((font) => font.familyName)).toEqual(["Geist Mono"]);
+      expect(fonts!.map((font) => font.familyName)).toEqual(["Geist Mono"]);
   }
   const requested = await page.evaluate(() =>
     performance

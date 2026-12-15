@@ -2,7 +2,7 @@ import type { ReportedSpend } from "../../agent/reportedSpend.ts";
 import { imageReportedSpend } from "./imageSpend.ts";
 /**
  * The optional image-generation controller: review -> one explicit submit ->
- * detached offer -> explicit Use. It sits on the accepted OpenAI adapter and
+ * detached offer -> explicit Use. It sits on the accepted image provider and
  * touches nothing on its own: every project fact (context tokens, materials,
  * rasters) and every write (staging) arrives through the injected host, and
  * the paid boundary is the adapter's prepared handle plus detached summary.
@@ -49,20 +49,20 @@ import {
   CreativeSelectionError,
   type SelectionComposite,
 } from "./creativeSelectionComposite.ts";
-import { openAiImageFailureKind, providerFailureMessage } from "../../agent/providerFailure.ts";
+import { creativeImageFailureKind, providerFailureMessage } from "../../agent/providerFailure.ts";
 import {
-  OpenAiImageError,
-  type OpenAiImageBackground,
-  type OpenAiImageFailure,
-  type OpenAiImageKind,
-  type OpenAiImageOffer,
-  type OpenAiImageProvider,
-  type OpenAiImageQuality,
-  type OpenAiImageRole,
-  type OpenAiImageSummary,
-  type OpenAiImageUsage,
-  type PreparedOpenAiImage,
-} from "./openaiImageProvider.ts";
+  CreativeImageError,
+  type CreativeImageBackground,
+  type CreativeImageFailure,
+  type CreativeImageKind,
+  type CreativeImageOffer,
+  type CreativeImageProvider,
+  type CreativeImageQuality,
+  type CreativeImageRole,
+  type CreativeImageSummary,
+  type CreativeImageUsage,
+  type PreparedCreativeImage,
+} from "./imageProvider.ts";
 import type { AiSettings } from "../../settings/aiSettings.ts";
 
 /**
@@ -138,7 +138,7 @@ export interface CreativeGenerationReferenceOption {
 
 /** What one explicit Use hands to the host's authoritative staging. */
 interface CreativeGenerationUse {
-  readonly offer: OpenAiImageOffer;
+  readonly offer: CreativeImageOffer;
   readonly intake: CreativeImageIntake;
   readonly review: CreativeGenerationReview;
   /**
@@ -183,13 +183,13 @@ export interface CreativeGenerationHost {
   openSettings(): void;
   /** Track actual usage on the task that sent this request. */
   startRequest?(
-    summary: OpenAiImageSummary,
-  ): (offer: OpenAiImageOffer | null, usage?: OpenAiImageUsage) => ReportedSpend | void;
+    summary: CreativeImageSummary,
+  ): (offer: CreativeImageOffer | null, usage?: CreativeImageUsage) => ReportedSpend | void;
   /** Actual task spend while a request is pending. */
   currentSpend?(): ReportedSpend;
   continueBudget?(): number;
   /** Decode an offer through the shared intake; defaults to the upload path. */
-  intakeOffer?: (offer: OpenAiImageOffer, signal?: AbortSignal) => Promise<CreativeImageIntake>;
+  intakeOffer?: (offer: CreativeImageOffer, signal?: AbortSignal) => Promise<CreativeImageIntake>;
   /**
    * Issue the workspace's opaque material capture over the consulted
    * source keys at review time. Absent on hosts without the material
@@ -212,14 +212,14 @@ export interface CreativeGenerationHost {
 
 /** The form's request, copied at review; the caller may mutate it after. */
 export interface CreativeGenerationInput {
-  readonly kind: OpenAiImageKind;
-  readonly role: OpenAiImageRole;
+  readonly kind: CreativeImageKind;
+  readonly role: CreativeImageRole;
   readonly model: string;
   readonly prompt: string;
   readonly title?: string;
   readonly size: string;
-  readonly quality: OpenAiImageQuality;
-  readonly background: OpenAiImageBackground;
+  readonly quality: CreativeImageQuality;
+  readonly background: CreativeImageBackground;
   readonly inputFidelity?: "low" | "high";
   /** The asset a variation or edit departs from: a source identity. */
   readonly asset?: VersionRef;
@@ -243,7 +243,7 @@ interface CreativeGenerationImageReview {
 
 /** @public The frozen review: what leaves, whom it names and the context it pinned. */
 export interface CreativeGenerationReview {
-  readonly summary: OpenAiImageSummary;
+  readonly summary: CreativeImageSummary;
   readonly title?: string;
   readonly images: readonly CreativeGenerationImageReview[];
   readonly context: CreativeGenerationContext;
@@ -266,7 +266,7 @@ export type CreativeGenerationPhase =
 
 /** Provider reasons plus the controller's own local refusals. */
 export type CreativeGenerationFailure =
-  | OpenAiImageFailure
+  | CreativeImageFailure
   /** The consulted work moved; the reviewed decision is revoked. */
   | "superseded"
   /** The workspace ended; nothing else may land. */
@@ -282,8 +282,8 @@ export type CreativeGenerationFailure =
 /** The message for the player and, when it rewords the provider's text, the original. */
 function failureText(error: unknown): [message: string, detail?: string] {
   const raw = error instanceof Error ? error.message : String(error);
-  if (error instanceof OpenAiImageError) {
-    const kind = openAiImageFailureKind(error.reason, error.status);
+  if (error instanceof CreativeImageError) {
+    const kind = creativeImageFailureKind(error.reason, error.status);
     if (kind !== undefined) return [providerFailureMessage(kind, error.provider ?? "openai"), raw];
   }
   return [raw];
@@ -304,7 +304,7 @@ interface ConsultedMaterial {
 
 interface ReviewState {
   readonly record: CreativeGenerationReview;
-  readonly prepared: PreparedOpenAiImage;
+  readonly prepared: PreparedCreativeImage;
   readonly consulted: readonly ConsultedMaterial[];
   /** The opaque material capture issued at review; undefined without the seam. */
   readonly capture: unknown;
@@ -322,7 +322,7 @@ interface ReviewState {
 }
 
 interface OfferState {
-  readonly offer: OpenAiImageOffer;
+  readonly offer: CreativeImageOffer;
   readonly stale: boolean;
   readonly intake?: CreativeImageIntake;
 }
@@ -409,12 +409,12 @@ export interface CreativeGenerationController {
   /** True when the host supplies derivative staging for masked selection edits. */
   readonly supportsEdit: boolean;
   /** The adapter's capability table; the form filters options by model. */
-  readonly provider: OpenAiImageProvider;
+  readonly provider: CreativeImageProvider;
   readonly phase: CreativeGenerationPhase;
   readonly notice: string;
   readonly failure: CreativeGenerationFailureInfo | null;
   readonly review: CreativeGenerationReview | null;
-  readonly offer: OpenAiImageOffer | null;
+  readonly offer: CreativeImageOffer | null;
   readonly partialImage: Uint8Array | null;
   readonly spend: ReportedSpend | null;
   /** The offer arrived after the work moved: a comparison, it cannot stage. */
@@ -460,7 +460,7 @@ export interface CreativeGenerationController {
 }
 
 export interface CreativeGenerationOptions {
-  readonly provider: OpenAiImageProvider;
+  readonly provider: CreativeImageProvider;
   readonly host: CreativeGenerationHost;
 }
 
@@ -521,10 +521,10 @@ function mergeSpend(previous: SpendState | null, reported: ReportedSpend): Spend
 }
 
 class CreativeGenerationControllerImpl implements CreativeGenerationController {
-  readonly provider: OpenAiImageProvider;
+  readonly provider: CreativeImageProvider;
   private readonly host: CreativeGenerationHost;
   private readonly decodeOffer: (
-    offer: OpenAiImageOffer,
+    offer: CreativeImageOffer,
     signal?: AbortSignal,
   ) => Promise<CreativeImageIntake>;
   private readonly listeners = new Set<() => void>();
@@ -573,7 +573,7 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
         return null;
     }
   }
-  get offer(): OpenAiImageOffer | null {
+  get offer(): CreativeImageOffer | null {
     return this.state.kind === "offer" || this.state.kind === "using"
       ? this.state.offer.offer
       : null;
@@ -945,7 +945,7 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
       const reason =
         error instanceof GenerationRefusal
           ? error.reason
-          : error instanceof OpenAiImageError
+          : error instanceof CreativeImageError
             ? error.reason
             : error instanceof CreativeSelectionError
               ? "invalid-request"
@@ -1038,12 +1038,12 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
     });
     if (!this.isCurrentOp(opId)) return;
     let settle:
-      | ((offer: OpenAiImageOffer | null, usage?: OpenAiImageUsage) => ReportedSpend | void)
+      | ((offer: CreativeImageOffer | null, usage?: CreativeImageUsage) => ReportedSpend | void)
       | undefined;
     let sent = false;
     const invokeSettle = (
-      settledOffer: OpenAiImageOffer | null,
-      rejectedUsage?: OpenAiImageUsage,
+      settledOffer: CreativeImageOffer | null,
+      rejectedUsage?: CreativeImageUsage,
     ): ReportedSpend | undefined => {
       const usage = settledOffer?.usage ?? rejectedUsage;
       const fn = settle;
@@ -1206,7 +1206,7 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
         }
       }
     } catch (error) {
-      const rejectedUsage = error instanceof OpenAiImageError ? error.usage : undefined;
+      const rejectedUsage = error instanceof CreativeImageError ? error.usage : undefined;
       const reportedSpend = invokeSettle(null, rejectedUsage);
       const active = this.activeState("submitting", opId);
       if (active === null) {
@@ -1218,7 +1218,7 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
       const reason =
         error instanceof GenerationRefusal
           ? error.reason
-          : error instanceof OpenAiImageError
+          : error instanceof CreativeImageError
             ? error.reason
             : "transport";
       const [message, detail] = failureText(error);
@@ -1434,7 +1434,7 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
           const reason =
             error instanceof GenerationRefusal
               ? error.reason
-              : error instanceof OpenAiImageError
+              : error instanceof CreativeImageError
                 ? error.reason
                 : "transport";
           if (reason === "closed") {
@@ -1467,7 +1467,7 @@ class CreativeGenerationControllerImpl implements CreativeGenerationController {
       const reason =
         error instanceof GenerationRefusal
           ? error.reason
-          : error instanceof OpenAiImageError
+          : error instanceof CreativeImageError
             ? error.reason
             : "transport";
       const [message, detail] = failureText(error);

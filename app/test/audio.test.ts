@@ -8,6 +8,10 @@ import {
   useAudioController,
 } from "../src/audio/useAudioController.ts";
 
+function soundStream(generation = 1) {
+  return { namespace: "test", generation };
+}
+
 function context() {
   const params = () => ({
     value: 0,
@@ -118,7 +122,7 @@ describe("audio command backend", () => {
   it("finishSound silences a PSG without final register writes while retaining its clock", () => {
     const { audio, gains, bufferSources } = context();
     audio.outputTick({
-      stream: "restart",
+      stream: soundStream(),
       tick: 0,
       outputs: [{ kind: "psg", bytes: [0xe4, 0x90, 0xf0] }],
       complete: false,
@@ -147,20 +151,20 @@ describe("audio command backend", () => {
   it("keeps the NCR sequence clocking through a quiet SOUND boundary", () => {
     const { audio, bufferSources } = context();
     audio.outputTick({
-      stream: "one",
+      stream: soundStream(),
       tick: 0,
       outputs: [{ kind: "psg", bytes: [0xe4, 0xf0] }],
       complete: false,
     });
     audio.outputTick({
-      stream: "one",
+      stream: soundStream(),
       tick: 1,
       outputs: [{ kind: "psg", bytes: [0xff] }],
       complete: true,
     });
     const count = bufferSources.length;
     audio.outputTick({
-      stream: "two",
+      stream: soundStream(2),
       tick: 10,
       outputs: [{ kind: "psg", bytes: [0xe4, 0xf0] }],
       complete: false,
@@ -299,7 +303,7 @@ describe("audio command backend", () => {
     const { audio, bufferSources } = context();
     audio.output(
       { kind: "paula", channel: 0, period: 760, volume: 55 },
-      { stream: "dma", tick: 0 },
+      { stream: soundStream(), tick: 0 },
     );
     assert.deepEqual(bufferSources[0]!.starts, [[12 + 2 / 60, 0]]);
     assert.equal(
@@ -310,12 +314,12 @@ describe("audio command backend", () => {
     assert.deepEqual(bufferSources[1]!.starts, [], "unprogrammed DMA stays off");
     audio.output(
       { kind: "paula", channel: 0, period: null, volume: 0 },
-      { stream: "dma", tick: 1 },
+      { stream: soundStream(), tick: 1 },
     );
     assert.equal(bufferSources[0]!.stopped, true);
     audio.output(
       { kind: "paula", channel: 0, period: 760, volume: 55 },
-      { stream: "dma", tick: 2 },
+      { stream: soundStream(), tick: 2 },
     );
     assert.deepEqual(bufferSources.at(-1)!.starts, [[12 + 4 / 60, 0]]);
   });
@@ -335,13 +339,13 @@ describe("audio command backend", () => {
   it("keeps the Paula latch and filter graph across completed SOUND streams", () => {
     const { audio, gains, bufferSources } = context();
     audio.outputTick({
-      stream: "a",
+      stream: soundStream(),
       tick: 0,
       outputs: [{ kind: "paula", channel: 0, period: 3546.895, volume: 32 }],
       complete: false,
     });
     audio.outputTick({
-      stream: "a",
+      stream: soundStream(),
       tick: 1,
       outputs: [{ kind: "paula", channel: 0, period: null, volume: 0 }],
       complete: true,
@@ -354,7 +358,7 @@ describe("audio command backend", () => {
       "completion ends the logical sound while the DAC retains its level",
     );
     audio.outputTick({
-      stream: "b",
+      stream: soundStream(2),
       tick: 0,
       outputs: [{ kind: "paula", channel: 0, period: 3546.895, volume: 16 }],
       complete: false,
@@ -367,7 +371,7 @@ describe("audio command backend", () => {
   it("serves the worker's stop marker while keeping Paula output and retiring the stream", () => {
     const { audio, gains, bufferSources } = context();
     audio.outputTick({
-      stream: "a",
+      stream: soundStream(),
       tick: 0,
       outputs: [{ kind: "paula", channel: 0, period: 3546.895, volume: 32 }],
       complete: false,
@@ -378,14 +382,14 @@ describe("audio command backend", () => {
     assert.equal(held.stopped, false);
     assert.equal(audio.isPlaying, false);
     audio.outputTick({
-      stream: "a",
+      stream: soundStream(),
       tick: 1,
       outputs: [{ kind: "paula", channel: 0, period: 500, volume: 64 }],
       complete: false,
     });
     assert.equal(gains[1]!.gain.value, 0.2, "retired output stays rejected");
     audio.outputTick({
-      stream: "b",
+      stream: soundStream(2),
       tick: 0,
       outputs: [{ kind: "paula", channel: 0, period: 3546.895, volume: 16 }],
       complete: false,

@@ -15,6 +15,7 @@ const defaultRoots = [
   "app/test",
   "test",
   "scripts",
+  "evals",
   "games/adventure-department",
 ];
 const roots = process.argv.length > 2 ? process.argv.slice(2) : defaultRoots;
@@ -25,7 +26,7 @@ function walk(directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const file = join(directory, entry.name);
     if (entry.isDirectory()) {
-      walk(file);
+      if (entry.name !== "node_modules") walk(file);
       continue;
     }
     if (!/\.(?:ts|vue|mjs)$/.test(entry.name)) continue;

@@ -54,9 +54,9 @@ test("visual actions keep exact controls and preview their LOGIC", async ({ page
   await clickContextAction(page, "room-action-place-ego");
   const form = page.getByTestId("workspace-guided-form");
   await expect(form).toBeVisible();
-  await expect(form.getByRole("button", { name: "Start here", exact: true })).toBeVisible();
-  await expect(form.getByRole("button", { name: "Drag to place", exact: true })).toBeVisible();
-  await form.getByRole("button", { name: "Start here", exact: true }).click();
+  await expect(form.getByRole("button", { name: "Use current spot", exact: true })).toBeVisible();
+  await expect(form.getByRole("button", { name: "Pick spot in game", exact: true })).toBeVisible();
+  await form.getByRole("button", { name: "Use current spot", exact: true }).click();
   await form.getByText("Show code", { exact: true }).click();
   const code = form.getByTestId("guided-code-preview");
   await expect(code).toBeVisible();

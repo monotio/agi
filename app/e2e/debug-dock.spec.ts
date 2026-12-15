@@ -11,7 +11,7 @@ test.use({ headless: true });
 // About the GPU stage, so every test creates one (e2e/test.ts `gpuStage`).
 test.use({ gpuStage: true });
 
-test("inspector shows live priority view, picks the drawn object, and lists state diffs", async ({
+test("inspector shows live priority view, picks the drawn object, and lists state diffs @webkit-desktop", async ({
   page,
 }) => {
   const pageErrors: string[] = [];
@@ -71,6 +71,50 @@ test("inspector shows live priority view, picks the drawn object, and lists stat
   const dock = page.getByTestId("debug-dock");
   await expect(dock).toBeVisible();
 
+  // Keyboard dismissal: Escape from inside the dock closes it and returns to
+  // the visible Settings entry. Reopen before the visual checks.
+  await page.getByTestId("dbg-tab-state").click();
+  await page.keyboard.press("Escape");
+  await expect(dock).toBeHidden();
+  await expect(page.getByTestId("settings-menu")).toBeFocused();
+  await openInspector(page);
+
+  // The sections are one tab list with roving focus: Home, End and the arrow
+  // keys move the selected tab without leaving the list.
+  const tablist = page.getByRole("tablist", { name: "Inspector sections" });
+  const screenTab = page.getByRole("tab", { name: "screen" });
+  const stateTab = page.getByRole("tab", { name: "state" });
+  const timelineTab = page.getByRole("tab", { name: "timeline" });
+  await expect(tablist).toBeVisible();
+  await screenTab.click();
+  await expect(screenTab).toHaveAttribute("aria-selected", "true");
+  await expect(screenTab).toHaveAttribute("tabindex", "0");
+  await expect(stateTab).toHaveAttribute("tabindex", "-1");
+  const screenTabId = await screenTab.getAttribute("id");
+  const screenPanelId = await screenTab.getAttribute("aria-controls");
+  expect(screenTabId).toBeTruthy();
+  expect(screenPanelId).toBeTruthy();
+  const screenPanel = dock.getByRole("tabpanel");
+  await expect(screenPanel).toHaveAttribute("id", screenPanelId!);
+  await expect(screenPanel).toHaveAttribute("aria-labelledby", screenTabId!);
+  await expect
+    .poll(() =>
+      dock
+        .locator(".ui-sheet__body--flush")
+        .evaluate((element) => getComputedStyle(element).paddingTop),
+    )
+    .toBe("0px");
+  await page.keyboard.press("ArrowRight");
+  await expect(stateTab).toBeFocused();
+  await expect(stateTab).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("End");
+  await expect(timelineTab).toBeFocused();
+  await expect(timelineTab).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Home");
+  await expect(screenTab).toBeFocused();
+  await expect(screenTab).toHaveAttribute("aria-selected", "true");
+  await page.screenshot({ path: test.info().outputPath("debug-dock.png") });
+
   // Collapse hides the body; expand restores it.
   await page.getByTestId("dbg-collapse").click();
   await expect(page.getByTestId("dbg-mode-priority")).not.toBeVisible();
@@ -110,7 +154,7 @@ test("inspector shows live priority view, picks the drawn object, and lists stat
   const overlay = page.getByTestId("dbg-overlay");
   await expect
     .poll(() => overlay.evaluate((canvas: HTMLCanvasElement) => canvas.getContext("2d")!.font))
-    .toContain('"Geist Mono"');
+    .toMatch(/^6px (?:"Geist Mono"|Geist Mono),/);
   const box = (await overlay.boundingBox())!;
   const bx = box.x;
   const by = box.y;

@@ -6,7 +6,10 @@ message: >-
 files:
   - test/**/*.ts
   - app/test/**/*.ts
+  - app/e2e/**/*.ts
   - evals/tests/**/*.ts
+ignores:
+  - app/e2e/media/**
 rule:
   all:
     - kind: call_expression

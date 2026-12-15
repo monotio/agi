@@ -23,7 +23,7 @@ import {
   readProjectImage,
   makeCelsChanges,
   suggestImageCels,
-  prepareImageCels,
+  type prepareImageCels,
   detectImageBackground,
   type ProjectImageInput,
   type ImageCel,

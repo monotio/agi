@@ -92,14 +92,18 @@ export function sourceRevision(
   return `${source.length}-${hash.toString(16).padStart(8, "0")}`;
 }
 
+const RESERVED_KEYS = ["__proto__", "constructor", "prototype"];
+
+/** Whether a name can be stored in an authoring bindings document. */
+export function isBindingName(name: string): boolean {
+  return /^[a-z][a-z0-9_]{0,63}$/.test(name) && !RESERVED_KEYS.includes(name);
+}
+
 function record(value: unknown, label: string, limit: number): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error(`Invalid ${label}: expected an object.`);
   const entries = Object.entries(value);
-  if (
-    entries.length > limit ||
-    entries.some(([key]) => ["__proto__", "constructor", "prototype"].includes(key))
-  )
+  if (entries.length > limit || entries.some(([key]) => RESERVED_KEYS.includes(key)))
     throw new Error(`Invalid ${label}: too many entries or reserved name.`);
   return value as Record<string, unknown>;
 }
@@ -137,7 +141,7 @@ export function validateAuthoringState(value: unknown): AuthoringState {
   for (const [name, entry] of Object.entries(record(raw["bindings"], "bindings", 1536))) {
     const item = record(entry, "binding", 5);
     if (
-      !/^[a-z][a-z0-9_]{0,63}$/.test(name) ||
+      !isBindingName(name) ||
       ![
         "logic",
         "picture",

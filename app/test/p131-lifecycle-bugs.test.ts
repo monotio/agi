@@ -1,0 +1,489 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { stripTypeScriptTypes } from "node:module";
+import { createContainer } from "../../src/container/container.ts";
+import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
+import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
+import { openProjectSession } from "../src/project/projectSession.ts";
+import { commitProject, loadAuthoredGameWithHistoryLifetime } from "../src/project/gameStorage.ts";
+import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { installWebLocksFixture } from "./webLocksFixture.ts";
+import { testProjectId } from "./identity.ts";
+
+installIndexedDbFixture();
+installWebLocksFixture();
+
+const values = new Map<string, string>();
+const storage = {
+  get length() {
+    return values.size;
+  },
+  key: (index: number) => [...values.keys()][index] ?? null,
+  getItem: (key: string) => values.get(key) ?? null,
+  setItem: (key: string, value: string) => {
+    values.set(key, value);
+  },
+  removeItem: (key: string) => {
+    values.delete(key);
+  },
+} as Storage;
+Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
+const frames = new Map<number, FrameRequestCallback>();
+let frame = 0;
+Object.defineProperty(globalThis, "requestAnimationFrame", {
+  configurable: true,
+  value: (callback: FrameRequestCallback) => {
+    frames.set(++frame, callback);
+    return frame;
+  },
+});
+Object.defineProperty(globalThis, "cancelAnimationFrame", {
+  configurable: true,
+  value: (id: number) => frames.delete(id),
+});
+function journals() {
+  return [...values.entries()].filter(([key]) => key.startsWith("monotio_agi.project-writes."));
+}
+function paint() {
+  const callbacks = [...frames.values()];
+  frames.clear();
+  for (const callback of callbacks) callback(0);
+}
+
+async function session(name: string) {
+  values.clear();
+  frames.clear();
+  const documents = {
+    "logic:0": "return;",
+    "picture:1": Uint8Array.of(255),
+    notes: "UNEDITED_SENTINEL",
+  };
+  const image = compileProjectDocuments({
+    files: Object.fromEntries(createContainer().files),
+    documents,
+    profileId: "2.936",
+  });
+  const projectId = testProjectId(name);
+  await commitProject({
+    projectId,
+    workspaceId: "initial",
+    commitId: "initial",
+    expected: null,
+    buildId: image.build.identity.buildId,
+    documents: [],
+    data: {
+      title: name,
+      files: Object.fromEntries(image.files()),
+      words: [],
+      workspace: writeProjectWorkspace(documents),
+    },
+  });
+  const opened = (await loadAuthoredGameWithHistoryLifetime(projectId))!;
+  return openProjectSession({
+    publish: () => {},
+    data: opened.data,
+    lifetime: opened.lifetime!,
+    admission: {
+      runToken: name,
+      admit: async () => ({
+        status: "committed",
+        expected: null,
+        current: null,
+        patchGeneration: 1,
+      }),
+    },
+  });
+}
+async function edit(owner: ReturnType<typeof openProjectSession>, content: string) {
+  await owner.submit({
+    proposal: owner.model.propose(owner.model.capture(), "Message", [{ key: "logic:0", content }]),
+    label: "Message",
+    origin: "logic",
+    author: "creator",
+  });
+}
+
+const appSource = readFileSync(new URL("../src/App.vue", import.meta.url), "utf8");
+const workspaceSource = readFileSync(
+  new URL("../src/studio/workspace/CreateWorkspace.vue", import.meta.url),
+  "utf8",
+);
+const workspaceSessionSource = readFileSync(
+  new URL("../src/studio/workspace/useWorkspaceSession.ts", import.meta.url),
+  "utf8",
+);
+const workspaceLaunchesSource = readFileSync(
+  new URL("../src/studio/workspace/useWorkspaceLaunches.ts", import.meta.url),
+  "utf8",
+);
+const playSource = readFileSync(new URL("../src/play/PlayArea.vue", import.meta.url), "utf8");
+
+function section(source: string, start: string, end: string): string {
+  const first = source.indexOf(start);
+  assert.notEqual(first, -1, `missing section start: ${start}`);
+  const last = source.indexOf(end, first + start.length);
+  assert.notEqual(last, -1, `missing section end: ${end}`);
+  return source.slice(first, last);
+}
+function occurrences(source: string, needle: string): number {
+  return source.split(needle).length - 1;
+}
+function logicProjectOpener(
+  engine: unknown,
+  lib: unknown,
+  shell: unknown,
+  loadAuthoredGame: unknown,
+  workspaceEditor: unknown,
+): (projectId: string) => Promise<void> {
+  const body = stripTypeScriptTypes(
+    section(appSource, "async function openLogicProject", "shellBridge.openLogicProject ="),
+  ).replace('await import("./project/projectWorkspaceSource.ts")', "projectWorkspaceSource");
+  const evaluate = new Function(
+    "engine",
+    "lib",
+    "shell",
+    "loadAuthoredGame",
+    "workspaceEditor",
+    "projectWorkspaceSource",
+    `let logicProjectGeneration = 0;\n${body}\nreturn openLogicProject;`,
+  );
+  return evaluate(engine, lib, shell, loadAuthoredGame, workspaceEditor, {
+    inspectEditableProject: () => ({ documents: { "logic:1": "return;" } }),
+  }) as (projectId: string) => Promise<void>;
+}
+
+test("disposing a project session retires its scheduled recovery-journal frame", async () => {
+  const owner = await session("p131-dispose-journal-frame");
+  await edit(owner, 'print("pending"); return;');
+  assert.equal(frames.size, 1);
+  owner.dispose();
+  assert.equal(frames.size, 0);
+  paint();
+  assert.equal(journals().length, 1);
+});
+
+test("opening a LOGIC project waits for Create mode before reading the project", async () => {
+  const order: string[] = [];
+  let finishMode!: () => void;
+  const mode = new Promise<boolean>((resolve) => {
+    finishMode = () => {
+      order.push("mode finished");
+      resolve(true);
+    };
+  });
+  const open = logicProjectOpener(
+    {
+      setProjectMode: () => {
+        order.push("mode");
+        return mode;
+      },
+      currentGame: () => ({ projectId: "project" }),
+    },
+    { savedGames: { value: [] }, onPlayLibraryGame: async () => {} },
+    { expectCreate: () => {}, setMode: () => {} },
+    async () => {
+      order.push("load");
+      return null;
+    },
+    { open: () => {} },
+  );
+  const pending = open("project");
+  await Promise.resolve();
+  finishMode();
+  await pending;
+  assert.deepEqual(order, ["mode", "mode finished", "load"]);
+});
+
+test("a superseded LOGIC project opening stops before reading storage", async () => {
+  let modeCalls = 0;
+  let finishFirstMode!: () => void;
+  const firstMode = new Promise<boolean>((resolve) => {
+    finishFirstMode = () => resolve(true);
+  });
+  let loads = 0;
+  const open = logicProjectOpener(
+    {
+      setProjectMode: () => (++modeCalls === 1 ? firstMode : Promise.resolve(true)),
+      currentGame: () => ({ projectId: "project" }),
+    },
+    { savedGames: { value: [] }, onPlayLibraryGame: async () => {} },
+    { expectCreate: () => {}, setMode: () => {} },
+    async () => {
+      loads++;
+      return null;
+    },
+    { open: () => {} },
+  );
+  const first = open("project");
+  const second = open("project");
+  await second;
+  finishFirstMode();
+  await first;
+  assert.equal(loads, 1, "only the latest opening may reach project storage");
+});
+
+function mountApplicationHarness(reconcile: Promise<void>) {
+  let mounts = 0;
+  const body = stripTypeScriptTypes(
+    section(appSource, "async function mountApplication", "onMounted(() =>"),
+  ).replaceAll("import.meta.hot", "hot");
+  const env = {
+    location: { hash: "" },
+    window: { addEventListener: () => {}, removeEventListener: () => {} },
+    document: { addEventListener: () => {}, removeEventListener: () => {} },
+    isGameRoute: () => false,
+    parseGameHash: () => null,
+    clearPlayHash: () => {},
+    fullscreen: { mount: () => {}, unmount: () => {}, value: false },
+    AUDIO_UNLOCK_EVENTS: [],
+    reconcileGameIndex: () => reconcile,
+    lib: {
+      mountCatalog: () => {
+        mounts++;
+      },
+      refreshLibrary: () => {},
+      refreshLibraryIfChanged: () => {},
+      refreshUnsupportedProjects: async () => {},
+      refreshPendingAutosave: () => {},
+      routedResume: async () => "absent",
+    },
+    discoverGames: async () => {},
+    state: { phase: "idle" },
+    shell: {
+      reset: () => {},
+      retireAutosavePrompt: () => {},
+      agentRequestsGameInstall: () => false,
+    },
+    onMenuHashChange: () => {},
+    onPopState: () => {},
+    resizeViewport: () => {},
+    releaseMovement: () => {},
+    unlockAudioFromGesture: () => {},
+    onGlobalKeydown: () => {},
+    onGlobalKeyup: () => {},
+    onPageHidden: () => {},
+    onPageHide: () => {},
+    llmConfig: () => ({}),
+    resumeFromRecord: async () => false,
+    watchHashTarget: () => null,
+    startWalkthrough: async () => {},
+    followUnsupportedProjectRoute: () => false,
+    followEmptyProjectRoute: async () => false,
+    openRoutedGame: async () => {},
+    hot: null,
+  };
+  const names = Object.keys(env).join(",");
+  const evaluate = new Function(
+    "env",
+    `const {${names}} = env;
+let appUnmounted = false;
+${body}
+return {
+      mountApplication,
+      unmount() { appUnmounted = true; },
+    };`,
+  );
+  const mounted = evaluate(env) as { mountApplication(): Promise<void>; unmount(): void };
+  return {
+    ...mounted,
+    mounts: () => mounts,
+  };
+}
+
+test("unmounting during library reconciliation never mounts the catalog", async () => {
+  let finishReconcile!: () => void;
+  const reconcile = new Promise<void>((resolve) => {
+    finishReconcile = resolve;
+  });
+  const app = mountApplicationHarness(reconcile);
+  const pending = app.mountApplication();
+  app.unmount();
+  finishReconcile();
+  await pending;
+  assert.equal(app.mounts(), 0);
+});
+
+test("workspace session turnover fences async work and clears session-owned registrations", () => {
+  const refresh = section(
+    workspaceSessionSource,
+    "function refresh(): void {",
+    "function clearSessionCaches(): void {",
+  );
+  assert.match(refresh, /ticket !== imageRefresh \|\| !ownsConnection\(active\)/);
+  const attach = section(workspaceSessionSource, "function attach(): void {", "watch(gamePalette");
+  assert.match(attach, /clearSessionCaches\(\)/);
+  const unmount = section(workspaceSessionSource, "onScopeDispose(() => {", "  return {");
+  assert.match(unmount, /clearSessionCaches\(\)/);
+  const clearCaches = section(
+    workspaceSessionSource,
+    "function clearSessionCaches(): void {",
+    "function attach(): void",
+  );
+  assert.match(clearCaches, /nativeCache\.clear\(\)/);
+  assert.match(clearCaches, /derivedText\.clear\(\)/);
+  const launchUnmount = section(workspaceLaunchesSource, "onScopeDispose(() => {", "  return {");
+  assert.match(launchUnmount, /editor\.openLaunchEditor\.value = undefined/);
+  const shellUnmount = section(workspaceSource, "onBeforeUnmount(() => {", "});\n</script>");
+  assert.equal(
+    occurrences(shellUnmount, 'document.removeEventListener("focusin", trackGameFocus)'),
+    1,
+  );
+  assert.equal(
+    occurrences(shellUnmount, 'document.removeEventListener("focusout", trackGameFocus)'),
+    1,
+  );
+});
+
+function gamepadPollingHarness() {
+  const body = stripTypeScriptTypes(
+    section(playSource, "function startGamepadPolling", "watch(\n  () =>"),
+  );
+  const activeIntervals = new Set<number>();
+  let nextInterval = 0;
+  let connected = false;
+  let releases = 0;
+  const evaluate = new Function(
+    "pollGamepad",
+    "connectedGamepad",
+    "releaseGamepad",
+    "setInterval",
+    "clearInterval",
+    `let gamepadTimer = null;
+    let gamepadSent = "null";
+    ${body}
+    return {
+      updateGamepadPolling,
+      timer: () => gamepadTimer,
+      sendSample() { gamepadSent = "{}"; },
+    };`,
+  );
+  const harness = evaluate(
+    () => {},
+    () => (connected ? { x: 0, y: 0, button1: false, button2: false } : null),
+    () => releases++,
+    () => {
+      const id = ++nextInterval;
+      activeIntervals.add(id);
+      return id;
+    },
+    (id: number) => activeIntervals.delete(id),
+  ) as {
+    updateGamepadPolling(): void;
+    timer(): number | null;
+    sendSample(): void;
+  };
+  return {
+    ...harness,
+    connect() {
+      connected = true;
+    },
+    disconnect() {
+      connected = false;
+    },
+    intervals: () => activeIntervals.size,
+    releases: () => releases,
+  };
+}
+
+test("the gamepad poll exists only while a connected pad remains", () => {
+  const harness = gamepadPollingHarness();
+  harness.updateGamepadPolling();
+  assert.equal(harness.intervals(), 0);
+  harness.connect();
+  harness.updateGamepadPolling();
+  assert.equal(harness.intervals(), 1);
+  harness.updateGamepadPolling();
+  assert.equal(harness.intervals(), 1, "a second connection event does not stack timers");
+  harness.sendSample();
+  harness.disconnect();
+  harness.updateGamepadPolling();
+  assert.equal(harness.intervals(), 0);
+  assert.equal(harness.releases(), 1, "disconnecting a pad releases its held input");
+});
+
+function touchMovementHarness() {
+  const body = stripTypeScriptTypes(
+    section(playSource, "function releaseTouchMovement", "function onVirtualKey"),
+  );
+  const state = { phase: "running", prompt: null, modal: null, waitingForKey: false };
+  const directions: number[] = [];
+  const keys: number[] = [];
+  const evaluate = new Function(
+    "state",
+    "agentBlocksGame",
+    "sendDirection",
+    "sendKey",
+    "resumeAudio",
+    "DIRECTION_KEYS",
+    `let touchMovementActive = false;
+    ${body}
+    return {
+      releaseTouchMovement,
+      onTouchDirection,
+      active: () => touchMovementActive,
+    };`,
+  );
+  const harness = evaluate(
+    state,
+    { value: false },
+    (direction: number) => directions.push(direction),
+    (key: number) => keys.push(key),
+    () => {},
+    {},
+  ) as {
+    releaseTouchMovement(): void;
+    onTouchDirection(direction: number): void;
+    active(): boolean;
+  };
+  return { ...harness, directions, keys };
+}
+
+test("releasing touch walking sends one stop and leaves no held direction", () => {
+  const harness = touchMovementHarness();
+  harness.onTouchDirection(3);
+  assert.equal(harness.active(), true);
+  harness.releaseTouchMovement();
+  harness.releaseTouchMovement();
+  assert.equal(harness.active(), false);
+  assert.deepEqual(harness.directions, [3, 0]);
+  const idle = touchMovementHarness();
+  idle.releaseTouchMovement();
+  assert.deepEqual(idle.directions, [], "an idle touch control does not pulse a stop");
+});
+
+test("play input polling follows connected gamepads and unmounting clears shell ownership", () => {
+  const mounted = section(playSource, "onMounted(() => {", "onBeforeUnmount(() => {");
+  assert.ok(!mounted.includes("gamepadTimer = setInterval(pollGamepad"));
+  assert.match(mounted, /window\.addEventListener\("gamepadconnected", updateGamepadPolling\)/);
+  assert.match(mounted, /window\.addEventListener\("gamepaddisconnected", updateGamepadPolling\)/);
+  assert.match(mounted, /updateGamepadPolling\(\)/);
+  const unmount = section(playSource, "onBeforeUnmount(() => {", "const screenEl = useTemplateRef");
+  assert.match(unmount, /stopGamepadPolling\(\)/);
+  assert.match(unmount, /window\.removeEventListener\("gamepadconnected", updateGamepadPolling\)/);
+  assert.match(
+    unmount,
+    /window\.removeEventListener\("gamepaddisconnected", updateGamepadPolling\)/,
+  );
+  assert.match(
+    unmount,
+    /if \(bridge\.focusGameInput === focusGameInputBridge\) bridge\.focusGameInput = \(\) => \{\}/,
+  );
+  assert.match(
+    unmount,
+    /if \(bridge\.fillGameInput === fillGameInputBridge\) bridge\.fillGameInput = \(\) => \{\}/,
+  );
+});
+
+test("touch walking releases on window loss, unmount and Create mode changes", () => {
+  assert.match(playSource, /function releaseTouchMovement/);
+  assert.match(playSource, /window\.addEventListener\("blur", releaseWindowInput\)/);
+  assert.match(playSource, /document\.addEventListener\("visibilitychange", releaseWindowInput\)/);
+  const unmount = section(playSource, "onBeforeUnmount(() => {", "const screenEl = useTemplateRef");
+  assert.match(unmount, /releaseWindowInput\(\)/);
+  assert.match(playSource, /function releaseWindowInput[\s\S]*releaseTouchMovement\(\)/);
+  assert.match(
+    playSource,
+    /watch\(\s*\(\) => props\.inspectorDocked,\s*\(\) => \{[\s\S]*releaseTouchMovement\(\);[\s\S]*readKeyboard\(\);[\s\S]*\}/,
+  );
+});

@@ -31,7 +31,11 @@ import {
 } from "../walkthrough/useWalkthroughController.ts";
 import { useInputController, type MenuOp } from "../play/useInputController.ts";
 import { useTestRecorder } from "../authoring/useTestRecorder.ts";
-import type { useAuthoringController } from "../authoring/useAuthoringController.ts";
+import type {
+  RoomAuthoringRequest,
+  RoomProjectOwner,
+  useAuthoringController,
+} from "../authoring/useAuthoringController.ts";
 import type { LlmConfig } from "../agent/llmClient.ts";
 import { useAmigaRegion } from "../settings/amigaRegion.ts";
 import { usePcDisplay } from "../settings/pcDisplay.ts";
@@ -274,9 +278,16 @@ export function useEngine(
   const observationListeners = new Set<(obs: ReplayObservation) => void>();
 
   const pendingLog: Parameters<ReturnType<typeof createAgentLogger>["logAgent"]>[] = [];
+  // Mirrored from agentLog.ts's retention bound while its serializer stays lazy.
+  const PENDING_LOG_MAX_ENTRIES = 500;
+  let pendingLogDropped = 0;
+  let pendingNextSeq = 0;
   const loggerLoader = createLazySingleton(async () => {
     const { createAgentLogger } = await import("../agent/agentLog.ts");
-    return createAgentLogger(state);
+    return createAgentLogger(state, {
+      initialOmittedEntries: pendingLogDropped,
+      initialSeq: pendingNextSeq,
+    });
   });
   function drainPendingLog(instance: ReturnType<typeof createAgentLogger>): void {
     while (pendingLog.length > 0) {
@@ -288,18 +299,58 @@ export function useEngine(
       }
     }
   }
+  function prepareAgentLog(): Promise<void> {
+    return loggerLoader.load().then((instance) => {
+      drainPendingLog(instance);
+    });
+  }
   const logAgent: ReturnType<typeof createAgentLogger>["logAgent"] = (...entry) => {
     const loaded = loggerLoader.peek();
     if (loaded) {
       drainPendingLog(loaded);
       return loaded.logAgent(...entry);
     }
+    // Plain play-side log lines stay visible in state.agentLog without pulling
+    // agentLog.ts's serializer or audio preview code into Play's startup path.
+    if (entry[0] === "log" && entry[2] === undefined && pendingLog.length === 0) {
+      pendingNextSeq++;
+      state.agentLog.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        seq: pendingNextSeq,
+        timestamp: Date.now(),
+        kind: "log",
+        detail: entry[1],
+      });
+      while (state.agentLog.length > PENDING_LOG_MAX_ENTRIES) {
+        state.agentLog.shift();
+        pendingLogDropped++;
+        state.omittedLogEntries = pendingLogDropped;
+      }
+      return;
+    }
     pendingLog.push(entry);
-    void loggerLoader.load().then(drainPendingLog, () => {});
+    // The deferred queue keeps the logger's entry bound before it loads.
+    if (pendingLog.length > PENDING_LOG_MAX_ENTRIES) {
+      pendingLog.shift();
+      pendingLogDropped++;
+    }
+    void prepareAgentLog().catch(() => {});
   };
   function clearAgentLog(): void {
     pendingLog.length = 0;
-    loggerLoader.peek()?.clearAgentLog();
+    pendingLogDropped = 0;
+    pendingNextSeq = 0;
+    const loaded = loggerLoader.peek();
+    if (loaded) {
+      loaded.clearAgentLog();
+    } else {
+      state.agentLog = [];
+      state.omittedLogEntries = 0;
+      if (state.powerUp) {
+        state.powerUp.feedStart = 0;
+        state.powerUp.feedStartSeq = 1;
+      }
+    }
   }
   function releaseAgentAudioPreviews(): void {
     loggerLoader.peek()?.releaseAgentAudioPreviews();
@@ -449,13 +500,32 @@ export function useEngine(
   // Test/debug automation surface; dev and e2e only, never in production builds.
   if (import.meta.env?.DEV) {
     window.__AGI_REPLAY__ = replayDriver;
-    (window as unknown as { __AGI_STATE__: EngineState }).__AGI_STATE__ = state;
+    window.__AGI_STATE__ = state;
     window.__AGI_FRAME__ = link.getLatestFrame;
-    (window as unknown as { __AGI_PROJECT__: unknown }).__AGI_PROJECT__ = {
+    window.__AGI_PROJECT__ = {
       getSession: () => mountedProjectSession(sessionMode),
       getWorker: link.getWorker,
       query: link.query,
     };
+    if (typeof window !== "undefined") {
+      try {
+        Object.defineProperty(window, "__AGI_TRACE__", {
+          get: () =>
+            state.agentLog.map((entry) => {
+              const copy = { ...entry };
+              delete copy.audio;
+              return copy;
+            }),
+          set: (val: unknown) => {
+            if (Array.isArray(val) && val.length === 0) clearAgentLog();
+          },
+          configurable: true,
+          enumerable: true,
+        });
+      } catch {
+        // createAgentLogger replaces this getter once loaded.
+      }
+    }
   }
 
   /**
@@ -539,6 +609,7 @@ export function useEngine(
   });
 
   link.deps.projectClosed = (preservePlayOwnership) => {
+    playRoom = undefined;
     applySessionMode(stepSessionMode(sessionMode, { type: "closeProject" }));
     if (!preservePlayOwnership) progressOwnership.close();
     executionDebugLoader.peek()?.reset();
@@ -562,12 +633,29 @@ export function useEngine(
     | { readonly status: "failed"; readonly error: unknown }
     | { readonly status: "stale" }
     | { readonly status: "noop" };
+  type ProjectAdmissionGrant = NonNullable<
+    Extract<WorkerControl, { type: "booted" }>["projectAdmission"]
+  >;
 
   const currentSessionState = () => sessionMode.session;
+  let refusedCreateEpoch: number | undefined;
+  let loadingSession: { readonly epoch: number; readonly grant: ProjectAdmissionGrant } | undefined;
+  let playRoom:
+    | {
+        readonly game: BootedGame;
+        readonly worker: Worker | null;
+        pending: Promise<void> | null;
+        grant?: ProjectAdmissionGrant;
+        confirmedRevision?: string;
+      }
+    | undefined;
 
-  async function openSession(
-    grant: Extract<WorkerControl, { type: "booted" }>["projectAdmission"],
-  ): Promise<OpenSessionResult> {
+  function playRoomFor(game: BootedGame, worker: Worker | null) {
+    return playRoom?.game === game && playRoom.worker === worker ? playRoom : undefined;
+  }
+
+  async function openSession(grant: ProjectAdmissionGrant | undefined): Promise<OpenSessionResult> {
+    if (engineDisposed) return { status: "stale" };
     const openedGame = lifecycle.getBootedGame();
     const worker = link.getWorker();
     if (grant === undefined) return { status: "noop" };
@@ -576,7 +664,7 @@ export function useEngine(
       const { epoch, task } = initial;
       await task;
       const settled = currentSessionState();
-      if (settled.epoch !== epoch) return { status: "stale" };
+      if (engineDisposed || settled.epoch !== epoch) return { status: "stale" };
       if (settled.phase === "failed") return { status: "failed", error: settled.error };
       if (
         settled.phase === "open" &&
@@ -594,7 +682,7 @@ export function useEngine(
       const { epoch, session } = initial;
       await session.ready;
       const settled = currentSessionState();
-      if (settled.epoch !== epoch) return { status: "stale" };
+      if (engineDisposed || settled.epoch !== epoch) return { status: "stale" };
       if (settled.phase === "failed") return { status: "failed", error: settled.error };
       if (
         settled.phase === "open" &&
@@ -624,26 +712,33 @@ export function useEngine(
       }),
     );
     const epoch = sessionMode.session.epoch;
+    loadingSession = { epoch, grant };
     const current = () =>
+      !engineDisposed &&
       isSessionEpochCurrent(sessionMode, epoch) &&
       lifecycle.getBootedGame() === game &&
       link.getWorker() === worker &&
       !game.removed &&
       !game.behindStorage;
+    let unmounted: ProjectSession | undefined;
+    let disposeAdmission: (() => void) | undefined;
     try {
       const [{ openProjectSession }, { createMainProjectAdmission }] = await Promise.all([
         import("../project/projectSession.ts"),
         import("./mainProjectAdmission.ts"),
       ]);
+      // Play can generate while the modules load. Claim storage before waiting
+      // so subsequent room requests join this opening.
+      if (loadingSession?.epoch === epoch) loadingSession = undefined;
+      const room = playRoomFor(game, worker);
+      if (room?.pending) await room.pending;
       if (!current()) {
         applySessionMode(stepSessionMode(sessionMode, { type: "abortSessionOpen", epoch }));
         return { status: "stale" };
       }
-      // A room can finish while these modules load. Open the confirmed
-      // stored body, including its files, source claims and generation. A
-      // session already open for this game opened on it and checks each
-      // write's generation, so a publish may still be saving: storage is
-      // not asked again.
+      // Take the confirmed stored body, including its files, source claims
+      // and generation. An existing session checks each write's generation
+      // and may still be saving its latest publication.
       const existing = activeProjectSession(sessionMode);
       if (!game.installed && !(existing && !existing.closed)) {
         await adoptStoredProject(game, STALE_SAVE_MESSAGE);
@@ -652,13 +747,18 @@ export function useEngine(
           return { status: "stale" };
         }
       }
+      const earlyRoom =
+        room?.grant?.runToken === grant.runToken && room.confirmedRevision !== undefined
+          ? { grant: room.grant, revision: room.confirmedRevision }
+          : undefined;
       const admission = createMainProjectAdmission({
-        ...grant,
+        ...(earlyRoom?.grant ?? grant),
         query: link.query,
         current,
         waitForContinue: () => executionDebugLoader.peek()?.waitForContinue(),
         acceptedImage: () => activeProjectSession(sessionMode)?.model.capture().lastAdmissibleBuild,
       });
+      disposeAdmission = admission.dispose;
       // Release any previous session once under sessionModeMachine ownership before
       // constructing the replacement so projectSessionCore's owner map never disposes it again.
       applySessionMode(stepSessionMode(sessionMode, { type: "releasePreviousSession", epoch }));
@@ -715,11 +815,31 @@ export function useEngine(
           }
         },
       });
+      unmounted = opened;
+      if (earlyRoom) {
+        // The native answer was saved and confirmed against this run. Publish
+        // its exact stored build to the worker before handing it to the editor.
+        const snapshot = opened.model.capture();
+        const image = snapshot.lastAdmissibleBuild;
+        if (
+          image?.identity.revision !== earlyRoom.revision ||
+          image.identity.revision !== game.revision
+        )
+          throw new Error("The saved room does not match the running game. Reload and try again.");
+        const outcome = await admission.admitPreparedRoom(
+          image,
+          snapshot.keys.map((key) => ({ key, version: snapshot.version(key) })),
+        );
+        if (outcome.status !== "committed" && outcome.status !== "unchanged")
+          throw new Error(outcome.reason ?? "Could not open the saved room. Reload and try again.");
+      }
       if (!current()) {
-        opened.dispose();
         applySessionMode(stepSessionMode(sessionMode, { type: "abortSessionOpen", epoch }));
         return { status: "stale" };
       }
+      if (playRoom === room) playRoom = undefined;
+      unmounted = undefined;
+      disposeAdmission = undefined;
       applySessionMode(
         stepSessionMode(sessionMode, { type: "resolveSessionOpen", epoch, session: opened }),
       );
@@ -729,6 +849,7 @@ export function useEngine(
       if ((await opened.ready) && current()) void autosaveController.flushAutosave();
       const afterReady = currentSessionState();
       if (
+        engineDisposed ||
         afterReady.epoch !== epoch ||
         afterReady.phase !== "open" ||
         afterReady.session !== opened ||
@@ -738,6 +859,7 @@ export function useEngine(
       return { status: "open", session: opened };
     } catch (error: unknown) {
       if (
+        engineDisposed ||
         !isSessionEpochCurrent(sessionMode, epoch) ||
         lifecycle.getBootedGame() !== game ||
         link.getWorker() !== worker
@@ -752,8 +874,139 @@ export function useEngine(
       } else state.status = String(error instanceof Error ? error.message : error);
       return { status: "failed", error };
     } finally {
+      if (loadingSession?.epoch === epoch) loadingSession = undefined;
+      disposeAdmission?.();
+      unmounted?.dispose();
       settled.resolve();
     }
+  }
+
+  async function roomProjectOwner(
+    signal: AbortSignal | undefined,
+  ): Promise<(RoomProjectOwner & { readonly ready?: Promise<void>; finish?(): void }) | null> {
+    const game = lifecycle.getBootedGame();
+    const worker = link.getWorker();
+    const initial = currentSessionState();
+    const acquisition = matchConversationProjectOpening(sessionMode, game, worker);
+    let transition = matchConversationTransition(sessionMode, "create", game, worker);
+    const live = liveProjectSession(sessionMode);
+    const modeEpoch = sessionMode.modeEpoch;
+    const nextEpoch = sessionMode.nextSessionEpoch;
+    const sameGame = () =>
+      !engineDisposed && lifecycle.getBootedGame() === game && link.getWorker() === worker;
+    if (
+      game?.authoredGame &&
+      !game.installed &&
+      initial.phase === "idle" &&
+      !acquisition &&
+      transition
+    ) {
+      // Wait before registering a standalone room. Create itself waits for
+      // registered rooms to finish before it can open an editing session.
+      const opened = await transition;
+      if (
+        signal?.aborted ||
+        !sameGame() ||
+        !isModeEpochCurrent(sessionMode, modeEpoch, opened ? "create" : "play")
+      )
+        return null;
+      if (!opened) {
+        if (
+          refusedCreateEpoch !== modeEpoch ||
+          currentSessionState() !== initial ||
+          matchConversationProjectOpening(sessionMode, game, worker)
+        )
+          return null;
+        transition = undefined;
+      }
+    }
+    if (
+      game &&
+      sessionMode.mode === "play" &&
+      ((initial.phase === "idle" && !acquisition && !transition) ||
+        (initial.phase === "opening" &&
+          initial.epoch === loadingSession?.epoch &&
+          !initial.previousSession))
+    ) {
+      const room: NonNullable<typeof playRoom> = playRoomFor(game, worker) ?? {
+        game,
+        worker,
+        pending: null,
+      };
+      if (initial.phase === "opening" && loadingSession) room.grant ??= loadingSession.grant;
+      playRoom = room;
+      const previous = room.pending;
+      const done = Promise.withResolvers<void>();
+      const pending = Promise.all([previous, done.promise]).then(() => {
+        if (room.pending === pending) room.pending = null;
+      });
+      room.pending = pending;
+      let confirmed: Promise<void> | undefined;
+      return {
+        session: null,
+        ...(previous ? { ready: previous } : {}),
+        current: () =>
+          !engineDisposed &&
+          playRoom === room &&
+          lifecycle.getBootedGame() === game &&
+          link.getWorker() === worker &&
+          (isSessionEpochCurrent(sessionMode, initial.epoch) ||
+            (initial.phase === "idle" &&
+              isSessionEpochCurrent(sessionMode, nextEpoch) &&
+              sessionMode.session.phase === "opening")),
+        confirming(confirmation) {
+          confirmed = confirmation.then((revision) => {
+            if (revision !== undefined) room.confirmedRevision = revision;
+          });
+        },
+        finish: () => done.resolve(confirmed),
+      };
+    }
+    const epoch =
+      (acquisition || transition) && initial.phase !== "opening" && live === null
+        ? nextEpoch
+        : initial.epoch;
+    const sameRun = () => sameGame() && isSessionEpochCurrent(sessionMode, epoch);
+    const ownsOpening = () =>
+      sameGame() &&
+      (isSessionEpochCurrent(sessionMode, epoch) ||
+        isSessionEpochCurrent(sessionMode, initial.epoch));
+    const current = (session: ProjectSession | null) =>
+      sameRun() && session !== null && liveProjectSession(sessionMode) === session;
+
+    // Join the opening already in flight. Its readiness covers the journal
+    // and worker control queries, which can settle with a room request parked.
+    return {
+      current,
+      openingFailed(message) {
+        if (ownsOpening()) state.entryProblem = message;
+      },
+      async session() {
+        if (initial.phase === "opening") await initial.task;
+        else if (!live && acquisition) {
+          const acquired = await acquisition.catch((error: unknown) => {
+            if (ownsOpening()) throw error;
+            return null;
+          });
+          if (!acquired || !current(acquired)) return null;
+        } else if (
+          !live &&
+          transition &&
+          (!(await transition) || !isModeEpochCurrent(sessionMode, modeEpoch, "create"))
+        )
+          return null;
+        if (!sameRun()) return null;
+        const settled = currentSessionState();
+        if (settled.phase === "failed") throw settled.error;
+        const session = live ?? liveProjectSession(sessionMode);
+        if (initial.phase === "opening" && session?.runToken !== initial.runToken) return null;
+        if (!session) return null;
+        const ready = await session.ready;
+        if (!current(session)) return null;
+        if (!ready) throw new Error("The project could not open for editing.");
+        return session;
+      },
+    };
   }
 
   async function ensureConversationProject(): Promise<ProjectSession | null> {
@@ -833,12 +1086,17 @@ export function useEngine(
     if (!game.authoredGame)
       throw new Error("The project is unavailable. Reopen the game to continue.");
     const liveSession = activeProjectSession(sessionMode);
+    const room = playRoomFor(game, worker);
     if (
       !game.installed &&
-      game.authoredGame.projectHistory === undefined &&
+      (room || game.authoredGame.projectHistory === undefined) &&
       !(liveSession && !liveSession.closed)
     ) {
       try {
+        if (room?.pending) {
+          await room.pending;
+          if (!isCurrentOpening()) return null;
+        }
         await adoptStoredProject(game, STALE_SAVE_MESSAGE);
         if (!isCurrentOpening()) return null;
       } catch (error) {
@@ -861,8 +1119,9 @@ export function useEngine(
     const opened = await openSession(reply.grant);
     if (!isCurrentOpening()) return null;
     if (opened.status === "failed") throw opened.error;
-    const live = currentSessionState();
-    return live.phase === "open" && !live.session.closed ? live.session : null;
+    return opened.status === "open" && opened.session === liveProjectSession(sessionMode)
+      ? opened.session
+      : null;
   }
   async function adoptHistorySession(game: BootedGame, boot: HistoryBoot, snapshot: unknown) {
     const worker = link.getWorker();
@@ -1131,10 +1390,20 @@ export function useEngine(
     handleRecoveryError: autosaveController.handleRecoveryError,
     handleSaveSlotRequest: saveSlotController.handleSaveSlotRequest,
     handlePromptRequest: promptController.handlePromptRequest,
-    handleRoomAuthoring: (req: LlmRequest, agent: AgentHandler) =>
-      loadAuthoringController().then((controller) =>
-        controller.handleRoomAuthoring(req, agent, (dir) => sendDirection(dir)),
-      ),
+    handleRoomAuthoring: async (req: RoomAuthoringRequest, agent: AgentHandler) => {
+      if (engineDisposed) return "";
+      const owner = await roomProjectOwner(req.signal);
+      if (!owner) return "";
+      try {
+        if (owner.ready) await owner.ready;
+        if (engineDisposed) return "";
+        const controller = await loadAuthoringController();
+        if (engineDisposed) return "";
+        return await controller.handleRoomAuthoring(req, agent, (dir) => sendDirection(dir), owner);
+      } finally {
+        owner.finish?.();
+      }
+    },
     // The room answer's authoring checkpoint posts after the hostAnswer —
     // the tape records the state after the cause that produced it — and
     // the saved room's install confirmation reads the game back after it.
@@ -1351,8 +1620,7 @@ export function useEngine(
       if (!state.paused && !state.soundMuted) instance.unlockFromGesture();
     });
     audio.setPaused(state.paused);
-    if (import.meta.env?.DEV)
-      (window as unknown as { __AGI_AUDIO__: AgiAudio }).__AGI_AUDIO__ = audio;
+    if (import.meta.env?.DEV) window.__AGI_AUDIO__ = instance;
     return audio;
   });
   function loadAudio(): Promise<AgiAudio> {
@@ -1717,12 +1985,22 @@ export function useEngine(
     // and its writes are generation-checked: its first commit may still be
     // saving, so storage is not asked again.
     const currentSession = activeProjectSession(sessionMode);
+    const room = playRoomFor(game, worker);
     if (
       !game.installed &&
-      game.authoredGame.projectHistory === undefined &&
+      (room || game.authoredGame.projectHistory === undefined) &&
       !(currentSession && !currentSession.closed)
     ) {
       try {
+        if (room?.pending) {
+          await room.pending;
+          if (
+            !isModeEpochCurrent(sessionMode, change, mode) ||
+            !currentGameBelongsToTransition() ||
+            link.getWorker() !== worker
+          )
+            return false;
+        }
         await adoptStoredProject(game, STALE_SAVE_MESSAGE);
         if (
           !isModeEpochCurrent(sessionMode, change, mode) ||
@@ -1771,6 +2049,7 @@ export function useEngine(
           holdAgentPause();
           state.entryProblem = reply.reason ?? "Open this game in Create to edit it.";
           state.status = state.entryProblem;
+          refusedCreateEpoch = change;
           return false;
         }
         const existingSession = activeProjectSession(sessionMode);
@@ -1840,7 +2119,11 @@ export function useEngine(
       if (existing) return existing;
       applySessionMode(stepSessionMode(sessionMode, { type: "beginModeChange" }));
       const change = sessionMode.modeEpoch;
-      if (mode !== "create" || !game?.installed || activeProjectSession(sessionMode))
+      if (
+        mode !== "create" ||
+        !(game?.installed || game?.authoredGame) ||
+        activeProjectSession(sessionMode)
+      )
         return transitionProjectMode(mode, restart, change);
       const retired = Promise.withResolvers<boolean>();
       const task = Promise.race([transitionProjectMode(mode, restart, change), retired.promise]);
@@ -1986,6 +2269,7 @@ export function useEngine(
     ejectGame: lifecycle.ejectGame,
     clearAgentLog,
     logAgent,
+    prepareAgentLog,
     releaseAgentAudioPreviews,
     pauseEngine,
     resumeEngine,

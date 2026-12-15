@@ -59,8 +59,8 @@ test("sound ticks and completion continue during a blocking host prompt", async 
       const wait = <T extends WorkerReply>(
         predicate: (message: WorkerReply) => message is T,
       ): Promise<T> =>
-        // wall-clock: bounds a missing worker reply; success resolves on the reply event.
         new Promise((resolve, reject) => {
+          // wall-clock: bounds a missing worker reply; success resolves on the reply event.
           const timeout = setTimeout(() => {
             waiters.delete(check);
             reject(new Error("Worker reply timed out"));

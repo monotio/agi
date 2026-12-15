@@ -46,133 +46,44 @@ import {
   type CreativeImageHeader,
 } from "../../../../src/creative/imageHeader.ts";
 import {
-  CREATIVE_LIMITS,
-  type BlobRef,
-  type VersionRef,
-} from "../../../../src/creative/catalog.ts";
-
-/** What the user asked for; transport decides the endpoint, not the name. */
-export type OpenAiImageKind = "generate" | "variation" | "edit";
-/** The intended destination role, captured for review. */
-export type OpenAiImageRole = "room" | "character" | "object" | "inspiration";
-export type OpenAiImageQuality = "low" | "medium" | "high" | "xhigh" | "max";
-export type OpenAiImageBackground = "opaque" | "transparent";
-
-/** Why a prepare or submit refused. Stable; UI and tests branch on it. */
-export type OpenAiImageFailure =
-  /** The capability record refuses the option before any request exists. */
-  | "unsupported"
-  /** A local bound refused the offer: bytes, count, prompt, mask shape. */
-  | "invalid-request"
-  /** The credentials callback returned nothing usable. */
-  | "no-key"
-  /** Authentication rejected (401 or an auth error code). */
-  | "auth"
-  /** The key cannot reach the selected model or API (403/404). */
-  | "model-access"
-  /** Billing or quota exhaustion; resubmitting unchanged will not help. */
-  | "quota"
-  /** 429 or a rate-limit error code; the user may resubmit later. */
-  | "rate-limit"
-  /** The provider refused the request itself: 400-class, moderation, user-correctable. */
-  | "user-error"
-  /** fetch-level failure: offline, DNS or a browser network/CORS block. */
-  | "transport"
-  /** The caller's AbortSignal fired. */
-  | "cancelled"
-  /** The measured request timeout elapsed. */
-  | "timeout"
-  /** The response envelope, base64 or decoded header failed validation. */
-  | "invalid-output"
-  /** The prepared handle is unknown, consumed or belongs to another provider. */
-  | "stale"
-  /** A job is already in flight on this provider instance. */
-  | "busy";
-
-export class OpenAiImageError extends Error {
-  readonly reason: OpenAiImageFailure;
-  /** Which image provider raised this error. */
-  readonly provider?: "openai" | "gemini";
-  /** Local sub-reason ("oversize", "mask-alpha", ...) or the provider's error.code. */
-  readonly code?: string;
-  /** HTTP status when a response arrived. */
-  readonly status?: number;
-  /** `x-request-id` when the provider answered; useful for support. */
-  readonly requestId?: string;
-  /** Provider-reported token usage when a billed response was rejected locally. */
-  readonly usage?: OpenAiImageUsage;
-  /** A fetch-class failure a browser CORS block can also produce. */
-  readonly possiblyCors: boolean;
-  constructor(
-    reason: OpenAiImageFailure,
-    message: string,
-    options?: {
-      provider?: "openai" | "gemini";
-      code?: string;
-      status?: number;
-      requestId?: string;
-      usage?: OpenAiImageUsage;
-      possiblyCors?: boolean;
-      cause?: unknown;
-    },
-  ) {
-    super(message);
-    this.name = "OpenAiImageError";
-    this.reason = reason;
-    this.possiblyCors = options?.possiblyCors ?? false;
-    if (options?.provider !== undefined) this.provider = options.provider;
-    if (options?.code !== undefined) this.code = options.code;
-    if (options?.status !== undefined) this.status = options.status;
-    if (options?.requestId !== undefined) this.requestId = options.requestId;
-    if (options?.usage !== undefined) this.usage = options.usage;
-    if (options?.cause !== undefined) this.cause = options.cause;
-  }
-}
+  CREATIVE_IMAGE_PROVIDER_LIMITS,
+  CreativeImageError,
+  boundedMessage,
+  decodeBase64Strict,
+  type CreativeImageBackground,
+  type CreativeImageCredentials,
+  type CreativeImageLimits,
+  type CreativeImageKind,
+  type CreativeImageMaterial,
+  type CreativeImageModel,
+  type CreativeImageOffer,
+  type CreativeImageProvider,
+  type CreativeImageQuality,
+  type CreativeImageRequest,
+  type CreativeImageRole,
+  type CreativeImageSummary,
+  type CreativeImageUsage,
+  type PreparedCreativeImage,
+} from "./imageProvider.ts";
 
 /**
  * Internal brand: every error this module throws is a MintedImageError.
- * Callers can construct OpenAiImageError but not this unexported subclass,
+ * Callers can construct CreativeImageError but not this unexported subclass,
  * so an external throw that merely shares the class is untrusted material:
  * its message, cause and stack may carry secrets and it is rebuilt at the
  * boundary rather than rethrown.
  */
-class MintedImageError extends OpenAiImageError {}
+class MintedImageError extends CreativeImageError {}
 
-function isMinted(error: unknown): error is OpenAiImageError {
+function isMinted(error: unknown): error is CreativeImageError {
   return error instanceof MintedImageError;
 }
 
-/**
- * What one configured model can honor — capability-based admission, checked
- * locally before any request exists. Lists hold concrete values only: the
- * adapter never auto-chooses a size, quality or background.
- */
-export interface OpenAiImageModel {
-  readonly id: string;
-  readonly label: string;
-  /** Which BYOK provider serves this model; omitted defaults to "openai". */
-  readonly provider?: "openai" | "gemini";
-  /** Accepts image inputs on `/v1/images/edits` or multimodal generation. */
-  readonly edits: boolean;
-  /** Documented Image API partial-image events. */
-  readonly streaming?: boolean;
-  /** Accepts a same-format/same-size PNG mask bound to the first image. */
-  readonly mask: boolean;
-  /** Accepts `input_fidelity` (gpt-image-2 always runs high and rejects the field). */
-  readonly inputFidelity: boolean;
-  readonly qualities: readonly OpenAiImageQuality[];
-  /** Exact "WIDTHxHEIGHT" strings the record admits. */
-  readonly sizes: readonly string[];
-  /** Documented 2.5 custom dimensions. */
-  readonly customSizes?: boolean;
-  readonly backgrounds: readonly OpenAiImageBackground[];
-}
-
 const STANDARD_SIZES: readonly string[] = ["1024x1024", "1536x1024", "1024x1536"];
-const QUALITIES_25: readonly OpenAiImageQuality[] = ["low", "medium", "high", "xhigh", "max"];
-const QUALITIES_2: readonly OpenAiImageQuality[] = ["low", "medium", "high"];
-const BACKGROUNDS_25: readonly OpenAiImageBackground[] = ["opaque", "transparent"];
-const BACKGROUNDS_2: readonly OpenAiImageBackground[] = ["opaque"];
+const QUALITIES_25: readonly CreativeImageQuality[] = ["low", "medium", "high", "xhigh", "max"];
+const QUALITIES_2: readonly CreativeImageQuality[] = ["low", "medium", "high"];
+const BACKGROUNDS_25: readonly CreativeImageBackground[] = ["opaque", "transparent"];
+const BACKGROUNDS_2: readonly CreativeImageBackground[] = ["opaque"];
 
 /**
  * The shipped capability table. Sunburst is the precise-editing model and
@@ -183,7 +94,7 @@ const BACKGROUNDS_2: readonly OpenAiImageBackground[] = ["opaque"];
  * a deployment can widen its own records, the shipped one stays safe.
  * https://developers.openai.com/api/docs/guides/image-generation
  */
-export const OPENAI_IMAGE_MODELS: Readonly<Record<string, OpenAiImageModel>> = Object.freeze({
+export const OPENAI_IMAGE_MODELS: Readonly<Record<string, CreativeImageModel>> = Object.freeze({
   "gpt-image-2.6-sunburst": Object.freeze({
     id: "gpt-image-2.6-sunburst",
     label: "GPT Image 2.6 Sunburst",
@@ -225,203 +136,34 @@ export const OPENAI_IMAGE_MODELS: Readonly<Record<string, OpenAiImageModel>> = O
  * @public */
 export const OPENAI_IMAGE_DEFAULTS = Object.freeze({
   model: "gpt-image-2.6-sunburst",
-  quality: "low" as OpenAiImageQuality,
+  quality: "low" as CreativeImageQuality,
   size: "1024x1024",
-  background: "opaque" as OpenAiImageBackground,
+  background: "opaque" as CreativeImageBackground,
 });
-
-export interface OpenAiImageLimits {
-  /** Selected image inputs on one request: the asset plus approved references. */
-  readonly maxInputImages: number;
-  /** Encoded bytes per input image, mask or returned original. */
-  readonly maxEncodedBytes: number;
-  /** Total encoded input bytes, mask included. */
-  readonly maxInputBytesTotal: number;
-  /** Prompt length in UTF-16 code units. */
-  readonly maxPromptLength: number;
-  /** Whole-body response ceiling; covers the 4/3 base64 expansion of the output cap. */
-  readonly maxResponseBytes: number;
-  /** Baseline whole-job timeout; quality and pixel count extend it. */
-  readonly timeoutMs: number;
-}
 
 /** Engineering admission bounds — a policy ceiling, not a promised dollar cost. */
-export const OPENAI_IMAGE_LIMITS: OpenAiImageLimits = Object.freeze({
-  maxInputImages: 16,
-  maxEncodedBytes: CREATIVE_LIMITS.maxFileBytes,
-  maxInputBytesTotal: 16 * 1024 * 1024,
-  maxPromptLength: 32000,
-  maxResponseBytes: 12 * 1024 * 1024,
-  timeoutMs: 180_000,
-});
-
-/** One approved image input: encoded original bytes plus the identity/roles the caller asserts. */
-export interface OpenAiImageMaterial {
-  /** The catalog identity of the source or board entry this material came from. */
-  readonly identity: VersionRef;
-  /** Board roles the caller asserts, for example "style" or "exact-source". */
-  readonly roles: readonly string[];
-  /** Encoded PNG, JPEG or WebP original; the sniffed header wins over any claim. */
-  readonly bytes: Uint8Array;
-}
-
-export interface OpenAiImageRequest {
-  readonly kind: OpenAiImageKind;
-  readonly role: OpenAiImageRole;
-  readonly model: string;
-  readonly prompt: string;
-  /** Exact "WIDTHxHEIGHT" admitted by the model record. */
-  readonly size: string;
-  readonly quality: OpenAiImageQuality;
-  readonly background: OpenAiImageBackground;
-  /** Edit-only hint for how strongly inputs steer the result. */
-  readonly inputFidelity?: "low" | "high";
-  /** The selected asset an edit or variation departs from; the mask binds to it. */
-  readonly asset?: OpenAiImageMaterial;
-  /** Additional approved references leaving the browser. */
-  readonly references?: readonly OpenAiImageMaterial[];
-  /** PNG mask, same format and dimensions as `asset`; edit kind only. */
-  readonly mask?: { readonly bytes: Uint8Array };
-}
-
-/** What one image input contributes to the detached review summary. */
-interface OpenAiImageMaterialSummary {
-  readonly identity: VersionRef;
-  readonly roles: readonly string[];
-  readonly hash: string;
-  readonly byteLength: number;
-  /** Sniffed canonical MIME — never the caller's claim. */
-  readonly mime: string;
-  readonly width: number;
-  readonly height: number;
-}
-
-/**
- * The detached review record: exactly what would leave the browser and the
- * bounds it was admitted under. Carries no credentials and no live
- * references into the caller's objects; mutating it changes nothing the
- * wire sees.
- */
-export interface OpenAiImageSummary {
-  readonly provider: "openai" | "gemini";
-  readonly kind: OpenAiImageKind;
-  readonly role: OpenAiImageRole;
-  readonly model: string;
-  readonly endpoint:
-    "/v1/images/generations" | "/v1/images/edits" | `/v1beta/models/${string}:generateContent`;
-  readonly transport: "json" | "multipart";
-  readonly prompt: string;
-  readonly promptCodeUnits: number;
-  readonly count: 1;
-  readonly size: string;
-  readonly quality: OpenAiImageQuality;
-  readonly background: OpenAiImageBackground;
-  readonly outputFormat: "png" | "image";
-  readonly inputFidelity?: "low" | "high";
-  /** The asset first (mask order), then the approved references. */
-  readonly images: readonly OpenAiImageMaterialSummary[];
-  readonly mask?:
-    | {
-        readonly hash: string;
-        readonly byteLength: number;
-        readonly width: number;
-        readonly height: number;
-      }
-    | undefined;
-  readonly totalInputBytes: number;
-  readonly limits: typeof OPENAI_IMAGE_LIMITS;
-}
-
-/** The opaque prepared handle: the summary is for review; the wire data lives server-side of it. */
-export interface PreparedOpenAiImage {
-  readonly summary: OpenAiImageSummary;
-}
-
-/** Token accounting the provider returned; absent stays absent, never a fabricated zero. */
-export interface OpenAiImageUsage {
-  readonly inputTokens?: number;
-  readonly outputTokens?: number;
-  readonly totalTokens?: number;
-  readonly inputTextTokens?: number;
-  readonly inputImageTokens?: number;
-  /** Cached image input, included in inputImageTokens by the provider. */
-  readonly inputCachedTokens?: number;
-  readonly outputImageTokens?: number;
-  /** Text and thinking output tokens billed separately from image output (Gemini). */
-  readonly outputTextTokens?: number;
-}
-
-/**
- * One generated original, ready for the same canonical intake an upload
- * takes. It carries detached bytes and request evidence for image intake.
- */
-export interface OpenAiImageOffer {
-  /** The request actually sent — the same detached summary. */
-  readonly summary: OpenAiImageSummary;
-  /** Descriptor for `encodedBytes`. */
-  readonly encoded: BlobRef;
-  /** The exact encoded image the provider returned, owned by this offer. */
-  readonly encodedBytes: Uint8Array;
-  readonly width: number;
-  readonly height: number;
-  readonly format: CreativeImageFormat;
-  /** `background: "transparent"` was requested and sent; the PNG may carry alpha. */
-  readonly transparent: boolean;
-  /** Provider-reported usage, only when actually returned. */
-  readonly usage?: OpenAiImageUsage;
-  /** Provider `x-request-id`, when delivered. */
-  readonly requestId?: string;
-  /** Provider `created` timestamp, when delivered. */
-  readonly created?: number;
-}
-
-/** Supplies the user's own key. Called only inside submit, exactly once per submit. */
-type OpenAiImageCredentials = () => string | null | undefined | Promise<string | null | undefined>;
+export const OPENAI_IMAGE_LIMITS: CreativeImageLimits = CREATIVE_IMAGE_PROVIDER_LIMITS;
 
 export interface OpenAiImageProviderOptions {
-  readonly credentials: OpenAiImageCredentials;
+  readonly credentials: CreativeImageCredentials;
   /** Platform fetch; defaults to the global one. */
   readonly fetch?: typeof fetch;
   /** Platform FormData; defaults to the global constructor. */
   readonly createFormData?: () => FormData;
   /** Capability table override; defaults to {@link OPENAI_IMAGE_MODELS}. */
-  readonly models?: Readonly<Record<string, OpenAiImageModel>>;
+  readonly models?: Readonly<Record<string, CreativeImageModel>>;
   /** API base; defaults to the dev proxy in dev and api.openai.com elsewhere. */
   readonly baseUrl?: string;
   readonly timeoutMs?: number;
 }
 
-export interface OpenAiImageProvider {
-  /** The capability table this instance admits. */
-  readonly models: Readonly<Record<string, OpenAiImageModel>>;
-  /** True while a submit is in flight. */
-  readonly busy: boolean;
-  /**
-   * Capture and validate a request. Pure and synchronous: copies every
-   * offered byte, checks capabilities and bounds, and returns an opaque
-   * handle plus a detached summary. Never touches credentials or the
-   * network.
-   */
-  prepare(request: OpenAiImageRequest): PreparedOpenAiImage;
-  /**
-   * Consume a prepared handle once: ask credentials, send the one request,
-   * validate the response into an offer. Handles are single-use; a prepared
-   * handle from another instance, a forged one or a consumed one refuses
-   * `stale`.
-   */
-  submit(
-    prepared: PreparedOpenAiImage,
-    options?: { readonly signal?: AbortSignal; readonly onPartial?: (bytes: Uint8Array) => void },
-  ): Promise<OpenAiImageOffer>;
-}
-
 const IMAGE_EXT: Record<CreativeImageFormat, string> = { png: "png", jpeg: "jpg", webp: "webp" };
-const KINDS: readonly OpenAiImageKind[] = ["generate", "variation", "edit"];
-const ROLES: readonly OpenAiImageRole[] = ["room", "character", "object", "inspiration"];
+const KINDS: readonly CreativeImageKind[] = ["generate", "variation", "edit"];
+const ROLES: readonly CreativeImageRole[] = ["room", "character", "object", "inspiration"];
 const OUTPUT_MIME = "image/png";
 
 interface CapturedImage {
-  readonly summary: OpenAiImageMaterialSummary;
+  readonly summary: CreativeImageSummary["images"][number];
   /** Owned copy, taken before any await. */
   readonly bytes: Uint8Array<ArrayBuffer>;
   readonly format: CreativeImageFormat;
@@ -430,27 +172,27 @@ interface CapturedImage {
 }
 
 interface CapturedRequest {
-  readonly summary: OpenAiImageSummary;
+  readonly summary: CreativeImageSummary;
   readonly endpoint: "/v1/images/generations" | "/v1/images/edits";
   readonly model: string;
   readonly prompt: string;
   readonly size: string;
-  readonly quality: OpenAiImageQuality;
-  readonly background: OpenAiImageBackground;
+  readonly quality: CreativeImageQuality;
+  readonly background: CreativeImageBackground;
   readonly inputFidelity?: "low" | "high";
   readonly images: readonly CapturedImage[];
   readonly mask?: {
     readonly bytes: Uint8Array<ArrayBuffer>;
-    readonly summary: NonNullable<OpenAiImageSummary["mask"]>;
+    readonly summary: NonNullable<CreativeImageSummary["mask"]>;
   };
   consumed: boolean;
 }
 
-function invalidRequest(message: string, code?: string): OpenAiImageError {
+function invalidRequest(message: string, code?: string): CreativeImageError {
   return new MintedImageError("invalid-request", message, { ...(code ? { code } : {}) });
 }
 
-function unsupported(message: string): OpenAiImageError {
+function unsupported(message: string): CreativeImageError {
   return new MintedImageError("unsupported", message);
 }
 
@@ -482,7 +224,7 @@ function pngHasAlpha(bytes: Uint8Array): boolean {
 }
 
 function captureMaterial(
-  material: OpenAiImageMaterial,
+  material: CreativeImageMaterial,
   offered: Uint8Array,
   label: string,
   index: number,
@@ -529,8 +271,8 @@ function captureMaterial(
 }
 
 function capture(
-  request: OpenAiImageRequest,
-  models: Readonly<Record<string, OpenAiImageModel>>,
+  request: CreativeImageRequest,
+  models: Readonly<Record<string, CreativeImageModel>>,
 ): CapturedRequest {
   // Every offered field is read exactly once: a getter answering a
   // different value on a later read cannot slip an unreviewed prompt,
@@ -669,7 +411,7 @@ function capture(
   }
 
   const endpoint = images.length === 0 ? "/v1/images/generations" : "/v1/images/edits";
-  const summary: OpenAiImageSummary = {
+  const summary: CreativeImageSummary = {
     provider: "openai",
     kind,
     role,
@@ -704,72 +446,12 @@ function capture(
   };
 }
 
-/** The base64 alphabet index; -1 marks anything outside it. */
-const B64_VALUES = new Int16Array(128).fill(-1);
-{
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  for (let i = 0; i < alphabet.length; i++) B64_VALUES[alphabet.charCodeAt(i)] = i;
-}
-
-function invalidOutput(message: string, code?: string): OpenAiImageError {
+function invalidOutput(message: string, code?: string): CreativeImageError {
   return new MintedImageError("invalid-output", message, { ...(code ? { code } : {}) });
-}
-
-/**
- * Strict base64: canonical quartets, '=' padding only where it belongs, and
- * the decoded length proven against the bound before the buffer exists.
- */
-function decodeBase64Strict(text: string, maxBytes: number): Uint8Array {
-  if (text.length === 0 || text.length % 4 !== 0)
-    throw invalidOutput("The provider returned malformed base64.", "base64");
-  let padding = 0;
-  if (text.endsWith("==")) padding = 2;
-  else if (text.endsWith("=")) padding = 1;
-  const byteLength = (text.length / 4) * 3 - padding;
-  if (byteLength < 1 || byteLength > maxBytes)
-    throw invalidOutput(
-      `The provider's image decodes past the ${maxBytes / 1024 / 1024} MB output bound.`,
-      "oversize",
-    );
-  const out = new Uint8Array(byteLength);
-  const lastQuartet = text.length - 4;
-  for (let i = 0; i < text.length; i += 4) {
-    const last = i === lastQuartet;
-    let block = 0;
-    for (let j = 0; j < 4; j++) {
-      const code = text.charCodeAt(i + j);
-      if (code === 0x3d) {
-        // '=' closes the result; it may sit only in the tail slots of the
-        // final quartet, exactly `padding` of them.
-        if (!last || j < 4 - padding)
-          throw invalidOutput("The provider returned malformed base64.", "base64");
-        block <<= 6;
-        continue;
-      }
-      if (code >= 128 || B64_VALUES[code]! < 0)
-        throw invalidOutput("The provider returned malformed base64.", "base64");
-      block = (block << 6) | B64_VALUES[code]!;
-    }
-    const offset = (i / 4) * 3;
-    if (offset < byteLength) out[offset] = (block >>> 16) & 0xff;
-    if (offset + 1 < byteLength) out[offset + 1] = (block >>> 8) & 0xff;
-    if (offset + 2 < byteLength) out[offset + 2] = block & 0xff;
-  }
-  return out;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function boundedMessage(value: unknown, max: number, secret: string): string | undefined {
-  if (typeof value !== "string") return undefined;
-  // A provider must never see the key echoed back at the user; scrub it
-  // wherever a message might carry it, then bound the text.
-  const safe = secret === "" ? value : value.split(secret).join("[key]");
-  const trimmed = safe.trim();
-  if (trimmed.length === 0) return undefined;
-  return trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed;
 }
 
 /** Map a failed HTTP response to a typed reason; provider code wins over status. */
@@ -778,7 +460,7 @@ function classifyHttpError(
   body: Uint8Array,
   requestId: string | undefined,
   secret: string,
-): OpenAiImageError {
+): CreativeImageError {
   let code: string | undefined;
   let message: string | undefined;
   try {
@@ -885,13 +567,13 @@ async function readBodyBounded(response: Response): Promise<Uint8Array> {
   return new Uint8Array(buffer);
 }
 
-function readUsage(value: unknown): OpenAiImageUsage | undefined {
+function readUsage(value: unknown): CreativeImageUsage | undefined {
   if (!isRecord(value)) return undefined;
   const number = (v: unknown): number | undefined =>
     typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
   const details = isRecord(value["input_tokens_details"]) ? value["input_tokens_details"] : {};
   const outDetails = isRecord(value["output_tokens_details"]) ? value["output_tokens_details"] : {};
-  const usage: { -readonly [K in keyof OpenAiImageUsage]?: OpenAiImageUsage[K] } = {};
+  const usage: { -readonly [K in keyof CreativeImageUsage]?: CreativeImageUsage[K] } = {};
   const input = number(value["input_tokens"]);
   if (input !== undefined) usage.inputTokens = input;
   const output = number(value["output_tokens"]);
@@ -915,7 +597,7 @@ function parseOffer(
   captured: CapturedRequest,
   headers: Headers,
   secret: string,
-): OpenAiImageOffer {
+): CreativeImageOffer {
   let parsed: unknown;
   try {
     parsed = JSON.parse(new TextDecoder().decode(body));
@@ -926,7 +608,7 @@ function parseOffer(
   const requestId = boundedMessage(headers.get("x-request-id"), 120, secret);
   const created = typeof parsed["created"] === "number" ? parsed["created"] : undefined;
   const usage = readUsage(parsed["usage"]);
-  const failOutput = (message: string, code: string): OpenAiImageError =>
+  const failOutput = (message: string, code: string): CreativeImageError =>
     new MintedImageError("invalid-output", message, {
       code,
       ...(requestId ? { requestId } : {}),
@@ -955,7 +637,8 @@ function parseOffer(
   try {
     bytes = decodeBase64Strict(item["b64_json"], OPENAI_IMAGE_LIMITS.maxEncodedBytes);
   } catch (error) {
-    if (error instanceof MintedImageError) throw failOutput(error.message, error.code ?? "base64");
+    if (error instanceof CreativeImageError)
+      throw failOutput(error.message, error.code ?? "base64");
     throw error;
   }
   const verdict = inspectCreativeImageHeader(bytes);
@@ -992,15 +675,15 @@ async function readStreamedOffer(
   secret: string,
   signal: AbortSignal,
   onPartial?: (bytes: Uint8Array) => void,
-  onCompleted?: (offer: OpenAiImageOffer) => void,
-): Promise<OpenAiImageOffer> {
+  onCompleted?: (offer: CreativeImageOffer) => void,
+): Promise<CreativeImageOffer> {
   if (!response.body) throw invalidOutput("The image stream is empty.", "missing-image");
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "",
     total = 0,
     partials = 0;
-  let completed: OpenAiImageOffer | null = null;
+  let completed: CreativeImageOffer | null = null;
   const abort = () => {
     void reader.cancel().catch(() => undefined);
   };
@@ -1028,7 +711,14 @@ async function readStreamedOffer(
         throw invalidOutput("The image stream contains too many previews.", "count");
       if (typeof event["b64_json"] !== "string")
         throw invalidOutput("The preview has no image bytes.", "missing-image");
-      const bytes = decodeBase64Strict(event["b64_json"], OPENAI_IMAGE_LIMITS.maxEncodedBytes);
+      let bytes: Uint8Array;
+      try {
+        bytes = decodeBase64Strict(event["b64_json"], OPENAI_IMAGE_LIMITS.maxEncodedBytes);
+      } catch (error) {
+        if (error instanceof CreativeImageError)
+          throw invalidOutput(error.message, error.code ?? "base64");
+        throw error;
+      }
       const header = inspectCreativeImageHeader(bytes);
       if (!header.ok || header.header.format !== "png" || header.header.animated)
         throw invalidOutput("The preview is not a still PNG.", "format");
@@ -1109,13 +799,13 @@ function defaultBaseUrl(): string {
 
 export function createOpenAiImageProvider(
   options: OpenAiImageProviderOptions,
-): OpenAiImageProvider {
+): CreativeImageProvider {
   const models = options.models ?? OPENAI_IMAGE_MODELS;
   const transport =
     options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const makeFormData = options.createFormData ?? (() => new FormData());
   const baseUrl = (options.baseUrl ?? defaultBaseUrl()).replace(/\/+$/, "");
-  const jobs = new WeakMap<PreparedOpenAiImage, CapturedRequest>();
+  const jobs = new WeakMap<PreparedCreativeImage, CapturedRequest>();
   let activeJob = false;
 
   function buildInit(captured: CapturedRequest, key: string, streaming: boolean): RequestInit {
@@ -1163,7 +853,7 @@ export function createOpenAiImageProvider(
     captured: CapturedRequest,
     signal?: AbortSignal,
     onPartial?: (bytes: Uint8Array) => void,
-  ): Promise<OpenAiImageOffer> {
+  ): Promise<CreativeImageOffer> {
     const size = parseSize(captured.size);
     const qualityScale =
       captured.quality === "max"
@@ -1180,7 +870,7 @@ export function createOpenAiImageProvider(
     const controller = new AbortController();
     let aborted: "cancelled" | "timeout" | undefined;
     let settled = false;
-    let rejectHalt: ((error: OpenAiImageError) => void) | undefined;
+    let rejectHalt: ((error: CreativeImageError) => void) | undefined;
     // Every provider await races this: a transport that never settles after
     // an abort still loses, and its late result is consumed by nobody.
     const halt = new Promise<never>((_resolve, reject) => {
@@ -1219,9 +909,9 @@ export function createOpenAiImageProvider(
     // header of this one request. Declared outside the try so error
     // scrubbing can reach it.
     let key: string | null | undefined;
-    let observedUsage: OpenAiImageUsage | undefined;
+    let observedUsage: CreativeImageUsage | undefined;
     let observedRequestId: string | undefined;
-    const withObserved = (error: OpenAiImageError): OpenAiImageError => {
+    const withObserved = (error: CreativeImageError): CreativeImageError => {
       const requestId = error.requestId ?? observedRequestId;
       const usage = error.usage ?? observedUsage;
       if (requestId === error.requestId && usage === error.usage) return error;
@@ -1295,7 +985,7 @@ export function createOpenAiImageProvider(
         code?: string;
         status?: number;
         requestId?: string;
-        usage?: OpenAiImageUsage;
+        usage?: CreativeImageUsage;
         possiblyCors: boolean;
         cause?: string;
       } = { possiblyCors: error instanceof TypeError };
@@ -1304,7 +994,7 @@ export function createOpenAiImageProvider(
           ? (boundedMessage(error.message, 300, secret) ?? error.name)
           : boundedMessage(String(error), 300, secret);
       if (cause !== undefined) detail.cause = cause;
-      if (error instanceof OpenAiImageError) {
+      if (error instanceof CreativeImageError) {
         if (error.possiblyCors) detail.possiblyCors = true;
         const code = boundedMessage(error.code, 120, secret);
         if (code !== undefined) detail.code = code;
@@ -1341,19 +1031,19 @@ export function createOpenAiImageProvider(
     get busy() {
       return activeJob;
     },
-    prepare(request: OpenAiImageRequest): PreparedOpenAiImage {
+    prepare(request: CreativeImageRequest): PreparedCreativeImage {
       const captured = capture(request, models);
-      const prepared: PreparedOpenAiImage = { summary: Object.freeze(captured.summary) };
+      const prepared: PreparedCreativeImage = { summary: Object.freeze(captured.summary) };
       jobs.set(prepared, captured);
       return prepared;
     },
     async submit(
-      prepared: PreparedOpenAiImage,
+      prepared: PreparedCreativeImage,
       submitOptions?: {
         readonly signal?: AbortSignal;
         readonly onPartial?: (bytes: Uint8Array) => void;
       },
-    ): Promise<OpenAiImageOffer> {
+    ): Promise<CreativeImageOffer> {
       const captured = jobs.get(prepared);
       if (captured === undefined || captured.consumed)
         throw new MintedImageError("stale", "That prepared request is stale; prepare it again.");

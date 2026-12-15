@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import UiSelect from "../../ui/UiSelect.vue";
+import UiInput from "../../ui/UiInput.vue";
 import { computed, ref, watch } from "vue";
 import { numberedSlot, type NumberedLabelContext } from "../../../../src/logic/numberedLabels.ts";
 import { itemRoomOptions } from "./itemRoomOptions.ts";
@@ -44,11 +46,12 @@ function enterNumber(event: Event): void {
 </script>
 <template>
   <div class="item-room-picker">
-    <select
+    <UiSelect
+      size="sm"
       :data-testid="testId"
       :aria-label="label"
       :disabled
-      :value="custom ? 'other' : value"
+      :model-value="custom ? 'other' : value"
       @change="select"
     >
       <option v-for="option in options" :key="option.num" :value="option.num">
@@ -56,8 +59,9 @@ function enterNumber(event: Event): void {
       </option>
       <option v-if="unknown" :value>{{ numberedSlot("room", value) }}</option>
       <option value="other">Other number…</option>
-    </select>
-    <input
+    </UiSelect>
+    <UiInput
+      size="sm"
       v-if="numberVisible"
       type="number"
       min="1"
@@ -77,22 +81,12 @@ function enterNumber(event: Event): void {
   gap: var(--space-2);
   min-width: 0;
 }
-select,
-input {
-  box-sizing: border-box;
-  min-width: 0;
-  max-width: 100%;
-  font: var(--text-sm) var(--font-sans);
-  background: var(--surface-0);
-  color: var(--ink);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-sm);
-  padding: var(--space-1) var(--space-2);
-}
-select {
+.item-room-picker .ui-select {
   width: 100%;
+  min-width: 0;
 }
-input {
+.item-room-picker input {
   width: 5rem;
+  min-width: 0;
 }
 </style>

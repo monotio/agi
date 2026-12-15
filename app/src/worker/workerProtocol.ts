@@ -43,13 +43,14 @@ import type { ResourceRevision } from "../../../src/gameIdentity.ts";
  *   debug / debugWrite / debugTrace / debugEvents / traceAck
  *   previewUpdate / previewUpdateStatus
  *                       same-Engine Play-preview changes admission
+ *   inspectGame         one-shot opening inspection in a dedicated worker
  *
  * Messages out:
  *   WorkerControl — hostRequest, interactionCancelled, replay, frames,
  *   engineState, objects, checkpoint, exportFiles, debugWritten, playedHere,
  *   debugEvents, debugTrace, recordingStarted, recordingStopped, flushed,
  *   restored, booted, metadataPatched, patched, paused, previewUpdateResult,
- *   previewUpdateStatus, error.
+ *   previewUpdateStatus, gameInspection, gameInspectionError, error.
  *   WorkerPresentation — frame, trace, print, status, shake, showObj,
  *   autosave, controls, inputEdit, cycle, soundEnabled, sound,
  *   soundOutput, soundPaused, stopSound, waitingForKey, log, quit.
@@ -89,6 +90,7 @@ import type { HistoryBatch, HistoryBoot, HistoryRecording } from "../../../src/a
 import type { ProfileDetectionKind, ProfileId } from "../../../src/runtime/profile.ts";
 import type { PreviewUpdateStatus } from "../../../src/runtime/previewAdmission.ts";
 import type { BindingKind } from "../../../src/agent/authoringState.ts";
+import type { PreviewWorkerInbound, PreviewWorkerOutbound } from "../library/gameInspection.ts";
 
 /** Ops the worker may suspend on; see agent/hostRequests.ts. */
 export type HostRequestOp = LlmRequest["op"];
@@ -285,6 +287,7 @@ export interface PatchResource {
 }
 
 export type WorkerInbound =
+  | PreviewWorkerInbound
   | { type: "playOwner"; active: boolean; generation: number; epoch?: number }
   | { type: "observeSentences"; enabled: boolean }
   /** Choosing Play restores the moment captured on entry to Create. */
@@ -618,6 +621,7 @@ export type WorkerInbound =
  * notices. Posted through sendControl; not suppressed while seeking.
  */
 export type WorkerControl =
+  | PreviewWorkerOutbound
   | { type: "missedSentence"; text: string; room: number; unknown: string }
   | { type: "paused"; paused: boolean; cycle: number }
   | {

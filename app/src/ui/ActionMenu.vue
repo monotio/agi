@@ -274,11 +274,11 @@ onBeforeUnmount(removeWindowListeners);
   position: fixed;
   z-index: var(--z-popover);
   display: grid;
-  min-width: min(180px, calc(100vw - 16px));
-  max-height: calc(100vh - 16px);
+  min-width: min(180px, calc(100vw - var(--space-5)));
+  max-height: calc(100vh - var(--space-5));
   overflow-y: auto;
   box-sizing: border-box;
-  padding: 5px;
+  padding: var(--space-1);
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius);
   background: var(--surface-2);
@@ -298,7 +298,7 @@ onBeforeUnmount(removeWindowListeners);
 }
 .action-menu__popup :deep([role="separator"]) {
   height: 1px;
-  margin: 4px 2px;
+  margin: var(--space-1) var(--space-0);
   border: 0;
   background: var(--hairline-strong);
 }
@@ -306,11 +306,11 @@ onBeforeUnmount(removeWindowListeners);
   :deep(:is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"])) {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
   width: 100%;
   min-height: var(--control-h-touch);
   box-sizing: border-box;
-  padding: 10px 12px;
+  padding: var(--space-3) var(--space-4);
   border: 0;
   border-radius: var(--radius-sm);
   color: var(--ink);
@@ -337,10 +337,6 @@ onBeforeUnmount(removeWindowListeners);
       [role="menuitemcheckbox"],
       [role="menuitemradio"]
     ).action-menu-item--danger
-  ),
-.action-menu__popup
-  :deep(
-    :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]).ui-button--danger
   ) {
   color: var(--danger);
 }

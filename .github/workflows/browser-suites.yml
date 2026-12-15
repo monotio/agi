@@ -99,7 +99,7 @@ jobs:
         env:
           REPEAT: ${{ inputs.repeat }}
           INDEX: ${{ matrix.phone }}
-        run: npm --prefix app run e2e:phone -- --shard="$INDEX/3" --repeat-each="$REPEAT" --reporter=list,json
+        run: python3 scripts/ci/tools.py shard --suite phone --index "$INDEX" --count 3 --repeat "$REPEAT" --report "app/test-results/ci-reports/webkit-phone-$INDEX.json"
       - name: WebKit desktop
         if: matrix.shard != '' && matrix.browser == 'webkit'
         env:

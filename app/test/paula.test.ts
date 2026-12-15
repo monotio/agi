@@ -8,6 +8,8 @@ import {
 } from "../src/audio/paula.ts";
 import { boundaryMetrics, paulaReference } from "./offlineSpectrogram.ts";
 
+const TEST_STREAM = { namespace: "test", generation: 1 } as const;
+
 test("boundary measurements detect a filtered level step and retain signed DC", () => {
   const r = Math.exp(-1 / 4.8); // A 0.1 ms exponential rounds the 0.3 level step.
   const samples = Array.from({ length: 4800 }, (_, i) =>
@@ -95,13 +97,13 @@ test("independent DAC reference holds signed bytes and keeps volume on DMA clear
   const pcm = paulaReference(
     [
       {
-        stream: "test",
+        stream: TEST_STREAM,
         tick: 0,
         complete: false,
         outputs: [{ kind: "paula", channel: 0, period: 3579.545, volume: 32 }],
       },
       {
-        stream: "test",
+        stream: TEST_STREAM,
         tick: 1,
         complete: true,
         outputs: [{ kind: "paula", channel: 0, period: null, volume: 0 }],

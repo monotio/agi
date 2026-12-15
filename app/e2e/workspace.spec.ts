@@ -181,8 +181,37 @@ for (const [width, height] of [
     await expect.poll(async () => (await textHook(page)).room).toBe(1);
     // Create keeps the Play strip hidden, also when the blank stage loaded its styles first.
     await expect(page.locator(".play-strip")).toBeHidden();
-    const roomScreen = await box(page.locator(".screen"));
-    const roomParts = await box(page.getByTestId("parts-list"));
+    // Opening the room replaces the mock editor and changes the grid. The live
+    // stage can still use its previous ResizeObserver measurement for a frame;
+    // the rule is the steady frame, held across two samples, not that transient.
+    let roomScreen = blankScreen;
+    let roomParts = blankParts;
+    let prior: { screen: typeof blankScreen; parts: typeof blankParts } | undefined;
+    await expect
+      .poll(async () => {
+        const screen = await box(page.locator(".screen"));
+        const parts = await box(page.getByTestId("parts-list"));
+        const fits =
+          Math.abs(parts.width - blankParts.width) <= 1 &&
+          (["x", "y", "width", "height"] as const).every(
+            (side) => Math.abs(screen[side] - blankScreen[side]) <= 4,
+          );
+        const before = prior;
+        const held =
+          before !== undefined &&
+          Math.abs(parts.width - before.parts.width) <= 0.5 &&
+          (["x", "y", "width", "height"] as const).every(
+            (side) => Math.abs(screen[side] - before.screen[side]) <= 0.5,
+          );
+        prior = { screen, parts };
+        if (fits && held) {
+          roomScreen = screen;
+          roomParts = parts;
+          return true;
+        }
+        return false;
+      })
+      .toBe(true);
     expect(Math.abs(blankParts.width - roomParts.width)).toBeLessThanOrEqual(1);
     for (const side of ["x", "y", "width", "height"] as const)
       expect(Math.abs(blankScreen[side] - roomScreen[side]), side).toBeLessThanOrEqual(4);

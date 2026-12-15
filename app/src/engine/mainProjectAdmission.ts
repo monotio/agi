@@ -26,7 +26,7 @@ export function createMainProjectAdmission(input: {
   let disposed = false;
   const current = () => !disposed && input.current();
   async function admit(
-    compiled: ProjectDocumentsCompile,
+    image: ProjectDocumentsCompile | ProjectImage,
     origins: { key: string; version: number }[],
     mode?: "restart" | "reenter" | "keep",
     preparedRoom = false,
@@ -36,22 +36,23 @@ export function createMainProjectAdmission(input: {
     const continuation = mode === "reenter" && launch ? undefined : input.waitForContinue?.();
     if (continuation) await continuation;
     if (!current()) throw new Error("Project run was replaced.");
-    const documents = compiled.documents();
+    const documents = image.documents();
+    const build = "build" in image ? image.build.identity : image.identity;
     const sources: Record<string, string> = {};
     for (const [key, content] of Object.entries(documents)) {
       if (key.startsWith("logic:") && typeof content === "string") sources[key.slice(6)] = content;
     }
     const bindings = documents["bindings"];
     const candidate = {
-      files: Object.fromEntries(compiled.files()),
-      profile: compiled.build.identity.profileId,
+      files: Object.fromEntries(image.files()),
+      profile: build.profileId,
       sources,
       sourceBindings:
         typeof bindings === "string"
           ? (JSON.parse(bindings) as Record<string, { kind: SourceBindingKind; num: number }>)
           : {},
-      buildId: compiled.build.identity.buildId,
-      revision: compiled.build.identity.revision,
+      buildId: build.buildId,
+      revision: build.revision,
       documents: writeProjectWorkspace(documents),
       documentId: projectDocumentId(documents, sha256Hex),
       origins,
@@ -80,7 +81,7 @@ export function createMainProjectAdmission(input: {
     }
     if (preparedRoom) {
       // A room answer installs native resources to resume new.room. Adopt only
-      // that exact compiled image on the same run, before publishing documents.
+      // that exact image on the same run, before publishing documents.
       const landed = status!.current;
       if (
         !current() ||
@@ -143,10 +144,10 @@ export function createMainProjectAdmission(input: {
     },
     admit,
     admitPreparedRoom(
-      compiled: ProjectDocumentsCompile,
+      image: ProjectDocumentsCompile | ProjectImage,
       origins: { key: string; version: number }[],
     ) {
-      return admit(compiled, origins, undefined, true);
+      return admit(image, origins, undefined, true);
     },
     restart(compiled: ProjectDocumentsCompile, origins: { key: string; version: number }[]) {
       return admit(compiled, origins, "restart");

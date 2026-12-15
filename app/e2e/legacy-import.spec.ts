@@ -101,10 +101,10 @@ test("a raw import rechecks its opening if another tab removes the matched legac
     window.Worker = class extends NativeWorker {
       constructor(url: string | URL, options?: WorkerOptions) {
         super(url, options);
-        if (!String(url).includes("preview.worker")) return;
+        if (!String(url).includes("engine.worker")) return;
         state.previews++;
         this.addEventListener("message", (event: MessageEvent) => {
-          if (state.removed) return;
+          if (state.removed || event.data?.type !== "gameInspection") return;
           event.stopImmediatePropagation();
           state.removed = true;
           // The inspection finished against the old edition; remove it before

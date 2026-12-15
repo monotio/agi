@@ -13,6 +13,8 @@ test("one shared AI setup preserves the brief and keeps provider keys separate @
   page,
 }) => {
   await isolateStorage(page);
+  // Keep the Create card in place while clicking it on a first visit.
+  await page.route("**/fixtures/", (route) => route.fulfill({ json: [] }));
   let providerCalls = 0;
   await page.route(/\/api\/(openai|anthropic)\//, async (route) => {
     providerCalls++;

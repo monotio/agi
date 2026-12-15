@@ -31,20 +31,24 @@
  * reports Saving…, then Saved once nothing is owed, or the plain reason.
  */
 import { PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
-import {
-  appendHistoryBatch,
-  moveHistoryRecord,
-  readOldTimeline,
-  renewHistoryWriter,
-  startNewTimeline as storeNewTimeline,
-  UnextendableHistoryError,
-  HISTORY_WRITER_RENEW_MS,
-} from "./historyStorage.ts";
+import { HISTORY_WRITER_RENEW_MS, UnextendableHistoryError } from "./historyStorageContract.ts";
 import type { BootedGame } from "../project/gameTypes.ts";
 import { resolveProgressTarget, resolveProgressLifetime } from "../project/progressBinding.ts";
 import type { ProgressTarget } from "../project/progressTarget.ts";
 import type { HistoryBatch } from "../../../src/agent/history.ts";
 import type { AgentLogEntry } from "../agent/agentLog.ts";
+import type * as HistoryStorage from "./historyStorage.ts";
+
+let historyStoragePromise: Promise<typeof HistoryStorage> | null = null;
+
+/** The tape implementation loads with the first batch or explicit tape action. */
+function loadHistoryStorage(): Promise<typeof HistoryStorage> {
+  historyStoragePromise ??= import("./historyStorage.ts").catch((error: unknown) => {
+    historyStoragePromise = null;
+    throw error;
+  });
+  return historyStoragePromise;
+}
 
 /** The permanent refusal's one sentence, naming which release wrote the stored tape. */
 function unextendableHistoryMessage(stored: "older" | "newer"): string {
@@ -118,8 +122,8 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
   let activeTarget: ProgressTarget | null = null;
   /** The session nonce owning the tape under `activeTarget`. */
   let activeSession = "";
-  /** A tape relocation in flight; commits queue behind it. */
-  let relocating: Promise<void> | null = null;
+  /** Batches and mid-session relocations serialize in arrival order across lazy storage loads. */
+  let batchQueue: Promise<unknown> = Promise.resolve();
   let writerSegment = "";
   let writerSession = "";
   let latestBootBatch = -1;
@@ -130,8 +134,16 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
   let blockedSession = "";
   /** The pending Try now, told of every commit and renewal that settles. */
   let retryWatch: ((outcome: "committed" | "refused") => void) | null = null;
+  /** Cancels an in-flight Try now timer/waiter without writing late failure state. */
+  let cancelRetry: (() => void) | null = null;
   /** Why the last commit or renewal did not land — Try now's plain reason. */
   let lastFailure = "";
+
+  function retireRetry(): void {
+    cancelRetry?.();
+    cancelRetry = null;
+    ctx.state.historyRetry = null;
+  }
 
   function stopWriterRenewal(): void {
     cancelRenewal?.();
@@ -159,7 +171,10 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
     )
       return Promise.resolve();
     const lease = `lease:${segment}`;
-    const run = renewHistoryWriter(target, segment, resolveProgressLifetime(game))
+    const run = loadHistoryStorage()
+      .then(({ renewHistoryWriter }) =>
+        renewHistoryWriter(target, segment, resolveProgressLifetime(game)),
+      )
       .then((renewed) => {
         if (activeTarget?.locator !== target.locator || writerSegment !== segment) return;
         if (renewed) unsaved.delete(lease);
@@ -225,7 +240,7 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
     stopWriterRenewal();
     unsaved.clear();
     syncUnsaved();
-    ctx.state.historyRetry = null;
+    retireRetry();
   }
 
   function unblock(): void {
@@ -244,86 +259,88 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
     batch: HistoryBatch;
     profile?: ProfileId;
   }): Promise<boolean> {
+    // Bind this batch before it waits behind writes from the running game.
+    const game = ctx.getBootedGame();
+    const target = game ? resolveProgressTarget(game) : null;
+    const lifetime = resolveProgressLifetime(game);
+    const profile = msg.profile ?? knownProfile(ctx.getProfile());
     const batchKey = `${msg.batch.segment}:${msg.batch.batch}`;
     ctx.state.historyPending++;
-    const pending = (async (): Promise<"committed" | "refused" | "blocked"> => {
-      if (relocating !== null) await relocating;
-      const game = ctx.getBootedGame();
-      const target = game ? resolveProgressTarget(game) : null;
-      const lifetime = resolveProgressLifetime(game);
-      if ((target?.locator ?? null) !== (activeTarget?.locator ?? null)) {
-        if (
-          activeTarget !== null &&
-          target !== null &&
-          sessionOf(msg.batch.segment) === activeSession
-        ) {
-          // Same live tape, new physical address — a mid-session remix
-          // converted the game. Move the record (behind the old tape's
-          // pending commits, ahead of this one's) rather than let the
-          // continuing stream refuse against a record that never booted.
-          const from = activeTarget;
-          const run = moveHistoryRecord(from, target, lifetime).finally(() => {
-            if (relocating === run) relocating = null;
-          });
-          relocating = run;
-          await run;
-          // The live game may have moved on during the move: adopt the
-          // destination as the tape owner only while it still resolves there.
-          const now = ctx.getBootedGame();
-          if (now !== null && resolveProgressTarget(now)?.locator === target.locator)
+    const previous = batchQueue;
+    const pending = previous
+      .catch(() => {})
+      .then(async (): Promise<"committed" | "refused" | "blocked"> => {
+        if ((target?.locator ?? null) !== (activeTarget?.locator ?? null)) {
+          if (
+            activeTarget !== null &&
+            target !== null &&
+            sessionOf(msg.batch.segment) === activeSession
+          ) {
+            // Same live tape, new physical address — a mid-session remix
+            // converted the game. Move the record (behind the old tape's
+            // pending commits, ahead of this one's) rather than let the
+            // continuing stream refuse against a record that never booted.
+            const from = activeTarget;
+            const { moveHistoryRecord } = await loadHistoryStorage();
+            await moveHistoryRecord(from, target, lifetime);
+            // The live game may have moved on during the move: adopt the
+            // destination as the tape owner only while it still resolves there.
+            const now = ctx.getBootedGame();
+            if (now !== null && resolveProgressTarget(now)?.locator === target.locator)
+              activeTarget = target;
+          } else {
+            // A replaced worker's un-acked batches can never resend — the
+            // ledger they left behind belongs to the previous session, not
+            // this tape.
+            stopWriterRenewal();
+            unsaved.clear();
+            unblock();
+            retireRetry();
             activeTarget = target;
-        } else {
-          // A replaced worker's un-acked batches can never resend — the
-          // ledger they left behind belongs to the previous session, not
-          // this tape.
-          stopWriterRenewal();
-          unsaved.clear();
-          unblock();
-          ctx.state.historyRetry = null;
-          activeTarget = target;
-          syncUnsaved();
+            syncUnsaved();
+          }
         }
-      }
-      if (target === null || game === null) return "refused";
-      // A removed project stores nothing: its batches are answered without
-      // storage, un-acked, as a blocked tape's are.
-      if (game.removed) {
-        forgetRemovedGame();
-        return "blocked";
-      }
-      // A new session of the same game asks storage again, and says it again.
-      if (blockedLocator === target.locator && sessionOf(msg.batch.segment) !== blockedSession)
-        unblock();
-      if (blockedLocator === target.locator) return "blocked";
-      activeSession = sessionOf(msg.batch.segment);
-      if (writerSession !== activeSession) {
-        stopWriterRenewal();
-        writerSession = activeSession;
-        latestBootBatch = -1;
-      }
-      if (msg.batch.boot && msg.batch.batch > latestBootBatch) {
-        stopWriterRenewal();
-        latestBootBatch = msg.batch.batch;
-        writerSegment = msg.batch.segment;
-      }
-      if (msg.batch.end && writerSegment === msg.batch.segment) stopWriterRenewal();
-      armRenewal();
-      try {
-        const committed = await appendHistoryBatch(
-          target,
-          msg.batch,
-          // The batch names the running profile; the booted one is the same
-          // interpreter once the page has heard of it.
-          msg.profile ?? knownProfile(ctx.getProfile()),
-          lifetime,
-        );
-        return committed ? "committed" : "refused";
-      } catch (error) {
-        if (!(error instanceof UnextendableHistoryError)) throw error;
-        block(target.locator, error);
-        return "blocked";
-      }
-    })()
+        if (target === null || game === null) return "refused";
+        // A removed project stores nothing: its batches are answered without
+        // storage, un-acked, as a blocked tape's are.
+        if (game.removed) {
+          forgetRemovedGame();
+          return "blocked";
+        }
+        // A new session of the same game asks storage again, and says it again.
+        if (blockedLocator === target.locator && sessionOf(msg.batch.segment) !== blockedSession)
+          unblock();
+        if (blockedLocator === target.locator) return "blocked";
+        activeSession = sessionOf(msg.batch.segment);
+        if (writerSession !== activeSession) {
+          stopWriterRenewal();
+          if (writerSession !== "") {
+            // A replacement worker on the same locator cannot resend batches
+            // refused for the retired session; drop that stale ledger now.
+            unsaved.clear();
+            retireRetry();
+            syncUnsaved();
+          }
+          writerSession = activeSession;
+          latestBootBatch = -1;
+        }
+        if (msg.batch.boot && msg.batch.batch > latestBootBatch) {
+          stopWriterRenewal();
+          latestBootBatch = msg.batch.batch;
+          writerSegment = msg.batch.segment;
+        }
+        if (msg.batch.end && writerSegment === msg.batch.segment) stopWriterRenewal();
+        armRenewal();
+        try {
+          const { appendHistoryBatch } = await loadHistoryStorage();
+          const committed = await appendHistoryBatch(target, msg.batch, profile, lifetime);
+          return committed ? "committed" : "refused";
+        } catch (error) {
+          if (!(error instanceof UnextendableHistoryError)) throw error;
+          block(target.locator, error);
+          return "blocked";
+        }
+      })
       .then((outcome) => {
         if (outcome === "committed") unsaved.delete(batchKey);
         else if (outcome === "refused") {
@@ -347,6 +364,7 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
         ctx.state.historyPending--;
         commits.delete(pending);
       });
+    batchQueue = pending;
     commits.add(pending);
     return pending;
   }
@@ -368,16 +386,18 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
   async function retrySave(): Promise<void> {
     if (retryWatch !== null) return;
     ctx.state.historyRetry = { status: "saving" };
-    const result = await new Promise<HistoryRetry>((resolve) => {
+    const result = await new Promise<HistoryRetry | null>((resolve) => {
       const timer = setTimeout(
         () => settle({ status: "failed", reason: "the game has not answered yet" }),
         RETRY_ANSWER_MS,
       );
-      const settle = (retry: HistoryRetry) => {
+      const settle = (retry: HistoryRetry | null) => {
         clearTimeout(timer);
         retryWatch = null;
+        cancelRetry = null;
         resolve(retry);
       };
+      cancelRetry = () => settle(null);
       retryWatch = (outcome) => {
         if (unsaved.size === 0) settle({ status: "saved" });
         else if (outcome === "refused") settle({ status: "failed", reason: lastFailure });
@@ -387,7 +407,7 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
       ctx.retryWorker?.();
       if (unsaved.has(`lease:${writerSegment}`)) void renewWriter();
     });
-    ctx.state.historyRetry = result;
+    if (result !== null) ctx.state.historyRetry = result;
   }
 
   async function startNewTimeline(): Promise<void> {
@@ -396,6 +416,7 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
     const profile = knownProfile(ctx.getProfile());
     if (!game || target === null || blockedLocator !== target.locator || profile === undefined)
       return;
+    const { startNewTimeline: storeNewTimeline } = await loadHistoryStorage();
     await storeNewTimeline(target, profile, resolveProgressLifetime(game));
     // A game switch during the write owns its own banner: this call clears
     // the block only while the same incarnation still carries it.
@@ -410,7 +431,8 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
   function readOldGameTimeline(): Promise<string | null> {
     const game = ctx.getBootedGame();
     const target = game ? resolveProgressTarget(game) : null;
-    return target === null ? Promise.resolve(null) : readOldTimeline(target.locator);
+    if (target === null) return Promise.resolve(null);
+    return loadHistoryStorage().then(({ readOldTimeline }) => readOldTimeline(target.locator));
   }
 
   return {

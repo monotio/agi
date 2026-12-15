@@ -461,6 +461,7 @@ test("the first autosaved edit on a catalog game forks a remix", async ({ page }
 // The copy and fresh-room notices are toasts: each closes by itself, and stays
 // up while the pointer rests on it.
 test("the copy and fresh-room notices close by themselves", async ({ page }) => {
+  await page.clock.install();
   await page.addInitScript(() => {
     window.__AGI_NOTICE_MS__ = 1000;
   });
@@ -478,15 +479,17 @@ test("the copy and fresh-room notices close by themselves", async ({ page }) => 
   await workspaceUpdated(page);
   const copyNote = page.getByTestId("copy-created-note");
   await expect(copyNote).toBeVisible();
+  await page.clock.runFor(1_001);
   await expect(copyNote).toHaveCount(0, { timeout: 5_000 });
   await closeWorkspaceEditor(page);
   await page.getByRole("radio", { name: "Play", exact: true }).click();
   const returnNote = page.getByTestId("return-note");
   await expect(returnNote).toHaveText("Picture Gallery started fresh with your changes.");
   await returnNote.hover();
-  await page.waitForTimeout(2_000);
+  await page.clock.runFor(2_000);
   await expect(returnNote).toBeVisible();
   await page.mouse.move(0, 0);
+  await page.clock.runFor(1_001);
   await expect(returnNote).toHaveCount(0, { timeout: 5_000 });
   // The update note reported that Create visit; the next one starts without it.
   await page.getByRole("radio", { name: "Create", exact: true }).click();

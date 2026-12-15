@@ -1,5 +1,5 @@
 /**
- * The seam between {@link createOpenAiImageProvider} and the shared
+ * The seam between a creative image provider and the shared
  * creative intake: a provider offer carries the exact encoded bytes the
  * wire delivered, and this hands them — byte for byte — to the same
  * `decodeCreativeImage` an uploaded file takes. The offer keeps its
@@ -9,7 +9,7 @@ import {
   decodeCreativeImage,
   type CreativeImageIntake,
 } from "../../references/creativeImageDecode.ts";
-import type { OpenAiImageOffer } from "./openaiImageProvider.ts";
+import type { CreativeImageOffer } from "./imageProvider.ts";
 
 /**
  * Run a generated offer's exact encoded bytes through canonical intake:
@@ -18,7 +18,7 @@ import type { OpenAiImageOffer } from "./openaiImageProvider.ts";
  * untouched. Refusals surface as CreativeImageError, same as an upload.
  */
 export function intakeGeneratedImage(
-  offer: OpenAiImageOffer,
+  offer: CreativeImageOffer,
   signal?: AbortSignal,
 ): Promise<CreativeImageIntake> {
   const blob = new Blob([offer.encodedBytes.slice()], { type: offer.encoded.mime });

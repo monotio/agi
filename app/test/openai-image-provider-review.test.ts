@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { inspect } from "node:util";
 import { test } from "node:test";
 import { encodePngRgb } from "../../src/picture/png.ts";
+import { createOpenAiImageProvider } from "../src/studio/creative/openaiImageProvider.ts";
 import {
-  createOpenAiImageProvider,
-  OpenAiImageError,
-  type OpenAiImageModel,
-  type OpenAiImageRequest,
-} from "../src/studio/creative/openaiImageProvider.ts";
+  CreativeImageError,
+  type CreativeImageModel,
+  type CreativeImageRequest,
+} from "../src/studio/creative/imageProvider.ts";
 
-const model: OpenAiImageModel = {
+const model: CreativeImageModel = {
   id: "review-image",
   label: "Review image",
   edits: true,
@@ -19,7 +19,7 @@ const model: OpenAiImageModel = {
   sizes: ["1x1"],
   backgrounds: ["opaque"],
 };
-const request: OpenAiImageRequest = {
+const request: CreativeImageRequest = {
   kind: "generate",
   role: "room",
   model: model.id,
@@ -100,7 +100,7 @@ for (const boundary of ["credentials", "transport"] as const) {
   test(`a typed error from the ${boundary} callback still has its credentials removed`, async () => {
     const marker = "synthetic-private-key-marker";
     const fail = () => {
-      throw new OpenAiImageError("transport", `Secret ${marker}`, {
+      throw new CreativeImageError("transport", `Secret ${marker}`, {
         cause: { authorization: marker },
       });
     };

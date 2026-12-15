@@ -8,6 +8,92 @@ fail() {
   exit 1
 }
 
+copy_tree() {
+  if [ "$(uname -s)" = Darwin ]; then
+    cp -cR "$1" "$2" 2>/dev/null && return 0
+    rm -rf "$2"
+    cp -R "$1" "$2"
+    return
+  fi
+  cp --reflink=auto -R "$1" "$2" 2>/dev/null && return 0
+  rm -rf "$2"
+  cp -R "$1" "$2"
+}
+
+copy_primary_node_modules() {
+  [ -d "$root/node_modules" ] || return 1
+  [ ! -L "$root/node_modules" ] || return 1
+  [ -f "$root/node_modules/.package-lock.json" ] || return 1
+  [ ! -e "$root/app/node_modules" ] && [ ! -L "$root/app/node_modules" ] || return 1
+  node - "$root" "$worktree" >/dev/null 2>&1 <<'NODE' || return 1
+const assert = require("node:assert/strict");
+const { existsSync, lstatSync, readdirSync, readFileSync } = require("node:fs");
+const { join } = require("node:path");
+
+try {
+  const [sourceRoot, targetRoot] = process.argv.slice(2);
+  for (const manifest of ["package.json", join("app", "package.json"), "package-lock.json"]) {
+    const source = readFileSync(join(sourceRoot, manifest));
+    const target = readFileSync(join(targetRoot, manifest));
+    if (!source.equals(target)) throw new Error(`${manifest} differs`);
+  }
+  const lock = JSON.parse(readFileSync(join(targetRoot, "package-lock.json"), "utf8"));
+  const hidden = JSON.parse(
+    readFileSync(join(sourceRoot, "node_modules/.package-lock.json"), "utf8"),
+  );
+  const installedPackages = new Set();
+  for (const path of Object.keys(lock.packages ?? {})) {
+    if (path.includes("/node_modules/") && !path.startsWith("node_modules/")) {
+      throw new Error(`${path} lives outside root node_modules`);
+    }
+  }
+  for (const [path, installed] of Object.entries(hidden.packages ?? {})) {
+    if (path.includes("/node_modules/") && !path.startsWith("node_modules/")) {
+      throw new Error(`${path} lives outside root node_modules`);
+    }
+    if (!path.startsWith("node_modules/")) continue;
+    const locked = lock.packages?.[path];
+    if (!locked) throw new Error(`${path} is not in package-lock.json`);
+    assert.deepStrictEqual(installed, locked);
+    if (!existsSync(join(sourceRoot, path))) throw new Error(`${path} is missing on disk`);
+    installedPackages.add(path);
+  }
+  const checkPackage = (path, lockPath) => {
+    if (!installedPackages.has(lockPath)) throw new Error(`${lockPath} is extraneous`);
+    if (lstatSync(path).isSymbolicLink()) return;
+    const nested = join(path, "node_modules");
+    if (existsSync(nested)) checkModules(nested, `${lockPath}/node_modules`);
+  };
+  const checkModules = (modulesDir, prefix) => {
+    for (const entry of readdirSync(modulesDir, { withFileTypes: true })) {
+      if (entry.name.startsWith(".")) continue;
+      if (!entry.name.startsWith("@")) {
+        checkPackage(join(modulesDir, entry.name), `${prefix}/${entry.name}`);
+        continue;
+      }
+      if (!entry.isDirectory()) throw new Error(`${prefix}/${entry.name} is not a scope`);
+      const scope = join(modulesDir, entry.name);
+      for (const scoped of readdirSync(scope, { withFileTypes: true })) {
+        if (scoped.name.startsWith(".")) continue;
+        checkPackage(join(scope, scoped.name), `${prefix}/${entry.name}/${scoped.name}`);
+      }
+    }
+  };
+  checkModules(join(sourceRoot, "node_modules"), "node_modules");
+} catch {
+  process.exit(1);
+}
+NODE
+  (cd "$root" && npm ls --all --silent >/dev/null 2>&1) || return 1
+  tmp=$worktree/.node_modules.copy
+  [ ! -e "$tmp" ] && [ ! -L "$tmp" ] || return 1
+  if ! copy_tree "$root/node_modules" "$tmp"; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  mv "$tmp" "$worktree/node_modules"
+}
+
 [ "$#" -ge 1 ] && [ "$#" -le 2 ] || fail 'Usage: new-lane.sh <name> [base]'
 name=$1
 case "$name" in
@@ -36,5 +122,9 @@ git -C "$root" ls-files --others --ignored --exclude-standard --directory -- gam
   case $entry in games/.*) continue ;; esac
   [ -e "$entry" ] || [ -L "$entry" ] || ln -s "$root/$entry" "$entry"
 done
-npm ci >&2
+if copy_primary_node_modules; then
+  printf '%s\n' 'node_modules copied from the matching primary install' >&2
+else
+  npm ci --prefer-offline >&2
+fi
 printf '%s\n' "$worktree"

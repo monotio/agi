@@ -48,6 +48,25 @@ function debugLoadGate(ctx: WorkerContext, msg: WorkerInbound): boolean {
 }
 
 export function onWorkerMessage(ctx: WorkerContext, msg: WorkerInbound): void {
+  if (msg.type === "inspectGame") {
+    void import("../library/gameInspection.ts").then(
+      ({ inspectGame }) =>
+        inspectGame(msg).then(
+          (result) => ctx.ports.control({ type: "gameInspection", result }, [result.rgba.buffer]),
+          (error: unknown) =>
+            ctx.ports.control({
+              type: "gameInspectionError",
+              error: error instanceof Error ? error.message : String(error),
+            }),
+        ),
+      (error: unknown) =>
+        ctx.ports.control({
+          type: "gameInspectionError",
+          error: error instanceof Error ? error.message : String(error),
+        }),
+    );
+    return;
+  }
   if (ctx.appearanceLoading) {
     ctx.appearanceLoading.queue.push(msg);
     return;

@@ -5,6 +5,100 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-15
+
+Foundation, reliability, and Studio crafting polish release preparing the codebase for 1.4.
+
+### Added
+
+- Shared UI primitives (`UiBanner`, `UiInput`, `UiSheet`, `UiTabs`, `UiPopover`,
+  and inline `UiDisclosure` variants) across Home, Play, Inspector, and Studio,
+  with unified 2 px keyboard focus rings and documented Comfortable (40 px) and
+  Compact (32 px) control densities in the UI gallery.
+- Piano-roll note editing cues in the Sound editor: hover highlights, a visible
+  right-edge resize handle (`ew-resize` / `grab` cursors), dragging a note body
+  to move pitch and beat while auditioning pitch changes, dragging the right
+  edge to change length, `Escape` gesture cancel, and holding `Alt`/`Option` to
+  bypass grid snap.
+- Direct **Add flag** and **Add variable** controls inside the **Game state**
+  tab so builders can add named state without leaving the page.
+- Repeatable `scripts/ci/tools.py refresh-durations` command and duration-balanced
+  phone shards (`scripts/ci/phone-durations.json`), plus browser-matrix skipping
+  for pure eval, lane, and skill tooling changes.
+
+### Changed
+
+- Consolidated opening game inspection into the main engine worker (removing the
+  duplicate `preview.worker.ts` bundle), lazy-loaded built-in template briefs and
+  history tape storage, deferred `TransportBar` and print-only agent logs, and
+  pruned retired legacy CSS (`.ui-button`, `--ui-*`). With gzip compression,
+  startup downloads fell by about 90 kB for workers, 2 kB for CSS and 26 kB
+  for JavaScript.
+- Compacted the Sound editor header from six stacked rows into two compact rows,
+  reclaiming vertical space above the piano roll and moving the info icon inline.
+- Unified Studio and shell controls (17 `<select>` pickers, inputs, notices,
+  tabs, disclosures, and key caps) onto the shared UI primitives and design
+  tokens, and clamped `LogicEditor`'s value popover below toast stacking.
+- Improved first-time **Place hero** flow: hides the live-hero **"Start here"**
+  picker when the room has no hero yet, defaults cleanly to picking a spot on
+  the room floor with visible coordinates, removes duplicate status/error
+  messages, dismisses the popover on tab switches, and uses plain error copy.
+- Removed the duplicate expandable **Built-in** game-state list from the left
+  Parts sidebar while keeping **Game state** as the single home for built-in
+  flags and variables.
+- Decomposed the largest authoring modules into focused collaborators:
+  `CreateWorkspace.vue` (3,481 → 1,230 lines), `projectSessionCore.ts`
+  (2,042 → 801 lines), `PictureStudio.vue` (2,120 → 1,647 lines), and
+  `llmClient.ts` (1,660 → 48-line factory barrel); introduced vendor-neutral
+  `CreativeImage*` contracts and typed `SoundStreamId` stream identities.
+- Tightened static guardrails (`no-test-wall-clock` covering `app/e2e/`, Vue SFC
+  ESLint parity, zero-tolerance design-token enforcement, `evals/` suppression
+  checks), removed unreachable `projectAgent.ts`, and sped up local lane
+  worktree creation with validated copy-on-write `node_modules` reuse.
+
+### Fixed
+
+- **Studio Undo (`Cmd+Z`)**: pressing Undo while drawing an open line or polygon
+  in `PictureStudio` now steps back the last point instead of reverting earlier
+  picture edits underneath and leaving orphaned handles; external source updates
+  cancel active drawing/drag handles cleanly in `PictureStudio` and `ViewStudio`.
+- **Change number (renumbering)**: renumbering an unreferenced resource now
+  restarts cleanly instead of looping on "Update and restart", renumbering a
+  currently loaded resource drops removed room caches cleanly during room
+  relaunch instead of failing with `Recorded view resource is missing`, and
+  refusal reasons surface directly in the dialog.
+- **Sound editor** now edits notes in the selected voice. Dragging a note changes
+  its pitch or timing. Clicking a resize handle leaves the length alone.
+- **Game state** keeps existing names visible while you correct an invalid or
+  duplicate flag or variable name.
+- **Studio** keeps pending updates, version names and discard actions with the
+  project that started them. Edits made while Update saves stay in the draft.
+- **Change number** keeps the new number if you close the tab just after
+  saving. Edits made during the save follow the part to its new number. If
+  you edit both numbers, the editor keeps both drafts and flags the conflict.
+- **Apply** works after you walk into a new room while the editor is still
+  opening. You can also enter the room in Play and edit it in Create.
+- **Play** lets you retry a failed room save without asking the agent to
+  generate the room again. If another tab removes and recreates the game,
+  the old game’s queued history stays out of the new timeline.
+- **Play on phones** keeps the sound hint and buttons in place while the
+  timeline loads.
+- **Project file** downloads report when draft edits stay in the browser.
+  Update the game before downloading to include those edits. The warning clears
+  when Undo returns all drafts to the saved version.
+- **Words editor**: missed sentences with an unknown word now show only
+  **Teach "<word>"…** (which already includes the inline response form) rather
+  than showing **Answer it** beside it.
+- **Place hero**: rooms with an existing `load.view(...)` and no `set.view(o0, …)`
+  no longer block guided hero installation.
+- **Studio and Play lifecycles**: fixed `PictureStudio` right-click **Delete**
+  no-op, trace-underlay final transform commit, and captured margin pointer
+  cleanup; guarded async `CreateWorkspace` refresh/draft/session-switch races
+  and duplicate listeners; cancelled pending journal frames on session dispose;
+  gated Play gamepad polling on connected gamepads with clean unmount/blur
+  input release; kept worker sound stream generations monotonic across history
+  rebuilds; and fenced async `App.vue` startup and project switches.
+
 ## [1.3.0] - 2026-12-09
 
 Special thanks to [@zephyern](https://github.com/zephyern), AGI IS HERE's first outside contributor, for ten pull requests spanning captioned phone touch keys, play controls, full screen, exact-pixel rendering, mobile audio unlock, project compiler fidelity, hosted catalog covers and test reliability.
@@ -458,6 +552,7 @@ See the [1.1.0 release notes](https://github.com/monotio/agi/releases/tag/v1.1.0
 
 See the [1.0.0 release notes](https://github.com/monotio/agi/releases/tag/v1.0.0).
 
+[1.3.1]: https://github.com/monotio/agi/releases/tag/v1.3.1
 [1.3.0]: https://github.com/monotio/agi/releases/tag/v1.3.0
 [1.2.3]: https://github.com/monotio/agi/releases/tag/v1.2.3
 [1.2.2]: https://github.com/monotio/agi/releases/tag/v1.2.2

@@ -16,6 +16,8 @@ import { Engine, type EngineHost } from "../../src/runtime/engine.ts";
 import { SOUND_LOOKAHEAD_SECONDS } from "../src/audio/soundTiming.ts";
 import type { SoundTick } from "../src/audio/soundTiming.ts";
 
+const INTRO_STREAM = { namespace: "intro", generation: 1 } as const;
+
 interface Boundary {
   time: number;
   voice: number;
@@ -155,7 +157,7 @@ for (const query of ["pq1", "pq1-amiga", "sq2", "sq2-amiga", "sq2-iigs"]) {
             }
           }
         }
-        packets.push({ stream: "intro", tick, outputs, complete: false });
+        packets.push({ stream: INTRO_STREAM, tick, outputs, complete: false });
       }
       if (query === "pq1-amiga") {
         assert.equal(sounds[0]?.number, 36, "cold boot starts the publisher sound");

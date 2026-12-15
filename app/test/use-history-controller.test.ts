@@ -450,6 +450,71 @@ test("a delayed first batch from a deleted game cannot join a recreated project"
   );
 });
 
+test("a queued boot batch cannot enter a recreated project's timeline after reload", async (t) => {
+  const project = "hc-queued-recreation";
+  const original = await savedGame(project);
+  let booted = original;
+  const state = { historyPending: 0, historyUnsaved: null };
+  const controller = useHistoryController({
+    state,
+    getBootedGame: () => booted,
+    getProfile: () => "2.936",
+    logAgent: () => {},
+  });
+  const sendBoot = (segment: string, batch: number) =>
+    controller.handleHistoryBatch({
+      epoch: 0,
+      batch: {
+        segment,
+        batch,
+        seqStart: 0,
+        seqEnd: 0,
+        events: [],
+        marks: [],
+        sync: [],
+        boot: BOOT,
+      },
+    });
+
+  // Hold the first append at its boot hash so the other tab can write before
+  // it opens a transaction and the second batch stays in the controller queue.
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const { subtle } = crypto;
+  const digest = subtle.digest.bind(subtle);
+  t.mock.method(
+    subtle,
+    "digest",
+    async (...args: Parameters<SubtleCrypto["digest"]>) => {
+      entered.resolve();
+      await release.promise;
+      return digest(...args);
+    },
+    { times: 1 },
+  );
+  t.after(() => release.resolve());
+
+  const first = sendBoot("old.s1", 1);
+  await entered.promise;
+  const queued = sendBoot("old.s2", 2);
+  await clearCachedGame(testProjectId(project));
+  booted = await savedGame(project);
+  const replacement = targetOf(booted);
+  assert.notEqual(replacement.locator, targetOf(original).locator);
+  const fresh = sendBoot("new.s1", 1);
+  release.resolve();
+
+  const outcomes = await Promise.all([first, queued, fresh]);
+  const { loadGameHistory } = await import("../src/history/historyStorage.ts");
+  const tape = await loadGameHistory(replacement.locator);
+  assert.deepEqual(
+    tape?.segments.map((segment) => segment.id),
+    ["new.s1"],
+  );
+  assert.deepEqual(outcomes, [false, false, true]);
+  assert.equal(state.historyUnsaved, null);
+});
+
 test("a removed game's timeline is not owed: nothing is retried or listed unsaved", async (t) => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const values = new Map<string, string>();
@@ -675,5 +740,106 @@ test("Tests are documents: the first test save keeps the running tape durable an
     "a native game adoption can relocate the same tape to its copy",
   );
   assert.equal((await loadGameHistory(targetOf(copy).locator))?.segments[0]!.events.length, 3);
+  controller.stopWriterRenewal();
+});
+
+test("a new worker session on the same locator clears stale refused batches and retires an in-flight retry on removal", async () => {
+  const booted = await savedGame("hc-same-locator-session");
+  const state = {
+    historyPending: 0,
+    historyUnsaved: null as { batches: number; since: number } | null,
+    historyRetry: null as
+      | { readonly status: "saving" }
+      | { readonly status: "saved" }
+      | { readonly status: "failed"; readonly reason: string }
+      | null,
+  };
+  const unsaved = () => state.historyUnsaved;
+  const retry = () => state.historyRetry;
+  const controller = useHistoryController({
+    state,
+    getBootedGame: () => booted,
+    getProfile: () => "2.936",
+    logAgent: () => {},
+  });
+
+  // Session A boots, then an unbooted segment in session A is refused.
+  assert.equal(
+    await controller.handleHistoryBatch({
+      epoch: 0,
+      batch: {
+        segment: "sA.s1",
+        batch: 1,
+        seqStart: 0,
+        seqEnd: 0,
+        events: [],
+        marks: [],
+        sync: [],
+        boot: BOOT,
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    await controller.handleHistoryBatch({
+      epoch: 0,
+      batch: {
+        segment: "sA.s9",
+        batch: 2,
+        seqStart: 0,
+        seqEnd: 1,
+        events: [{ seq: 0, tick: 1, cycle: 1, cause: { kind: "key", code: 65 } }],
+        marks: [],
+        sync: [],
+      },
+    }),
+    false,
+  );
+  assert.equal(unsaved()?.batches, 1);
+
+  // Starting an in-flight retry then forgetting the removed game must settle
+  // cleanly without overwriting historyRetry later.
+  const retryPromise = controller.retrySave();
+  assert.deepEqual(retry(), { status: "saving" });
+  controller.forgetRemovedGame();
+  await retryPromise;
+  assert.equal(retry(), null);
+  assert.equal(unsaved(), null);
+
+  // Refuse a batch in session A again, then boot a new session B on the same
+  // locator: session A's stale ledger clears once session B takes ownership.
+  assert.equal(
+    await controller.handleHistoryBatch({
+      epoch: 0,
+      batch: {
+        segment: "sA.s10",
+        batch: 3,
+        seqStart: 0,
+        seqEnd: 1,
+        events: [{ seq: 0, tick: 2, cycle: 2, cause: { kind: "key", code: 66 } }],
+        marks: [],
+        sync: [],
+      },
+    }),
+    false,
+  );
+  assert.equal(unsaved()?.batches, 1);
+  assert.equal(
+    await controller.handleHistoryBatch({
+      epoch: 0,
+      batch: {
+        segment: "sB.s1",
+        batch: 1,
+        seqStart: 0,
+        seqEnd: 0,
+        events: [],
+        marks: [],
+        sync: [],
+        boot: BOOT,
+      },
+    }),
+    true,
+  );
+  assert.equal(unsaved(), null);
   controller.stopWriterRenewal();
 });

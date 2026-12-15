@@ -55,6 +55,18 @@ import {
 } from "../project/gameStorage.ts";
 import type { GameIdentity } from "../../../src/gameIdentity.ts";
 import type { ProgressTarget } from "../project/progressTarget.ts";
+import {
+  HISTORY_WRITER_LEASE_MS,
+  startsFresh,
+  UnextendableHistoryError,
+} from "./historyStorageContract.ts";
+
+export {
+  HISTORY_WRITER_RENEW_MS,
+  HISTORY_WRITER_LEASE_MS,
+  startsFresh,
+  UnextendableHistoryError,
+} from "./historyStorageContract.ts";
 
 export type {
   HistoryBookmark,
@@ -68,10 +80,6 @@ export type {
  * Every open segment with a renewed writer lease stays protected.
  */
 const HISTORY_SEGMENTS_MAX = 64;
-
-/** Paused writers renew independently of batches; crashed writers expire. */
-export const HISTORY_WRITER_RENEW_MS = 30_000;
-export const HISTORY_WRITER_LEASE_MS = 120_000;
 
 /**
  * Total serialized bytes the tape may occupy; beyond it the oldest segments
@@ -189,22 +197,6 @@ interface StoredBatch {
 interface StoredBlob {
   projectId: string;
   data: Record<string, string>;
-}
-
-/**
- * The stored tape is in a format this version cannot extend. Permanent:
- * the record is never rewritten, so no retry can land — only a new
- * timeline beside it (`startNewTimeline`). `stored` says which side of
- * this release wrote it: a version or interpreter this app does not know
- * is "newer"; any other layout (the pre-1.0 whole-tape record) is "older".
- */
-export class UnextendableHistoryError extends Error {
-  readonly stored: "older" | "newer";
-  constructor(message: string, stored: "older" | "newer") {
-    super(message);
-    this.name = "UnextendableHistoryError";
-    this.stored = stored;
-  }
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -1116,16 +1108,6 @@ export async function loadRetainedBranches(storageKey: string): Promise<Retained
     if (checked !== null) branches.push(checked);
   }
   return branches;
-}
-
-/**
- * A boot that starts the game from its beginning: it continues no earlier
- * segment and restores no checkpoint. After an earlier segment of the same
- * tape, that may be a Start over, a Play with no checkpoint to resume or a
- * reload that could not resume one: the boot records no cause.
- */
-export function startsFresh(boot: Pick<HistoryBoot, "resumedFrom" | "image">): boolean {
-  return boot.resumedFrom === undefined && boot.image === undefined;
 }
 
 /** Each segment's opening batch — the one whose record carries its boot. */

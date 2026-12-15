@@ -137,7 +137,13 @@ function rig(
     prompt: null,
   } as unknown as EngineState;
   const hook = { rows: [] } as unknown as TextHook;
-  const audio = { stop() {}, setMuted() {}, setPaused() {}, output() {} } as unknown as AgiAudio;
+  const audio = {
+    bindStreamNamespace() {},
+    stop() {},
+    setMuted() {},
+    setPaused() {},
+    output() {},
+  } as unknown as AgiAudio;
   let game = booted;
   const link = useWorkerLink({
     state: linkState,

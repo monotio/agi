@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { frameTask } from "../ui/frameTask.ts";
 import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
 import UiIcon from "../ui/UiIcon.vue";
 import { VOCABULARY } from "../../../src/vocabulary.ts";
@@ -18,24 +17,11 @@ import type { PlacementLine, RoomPlacement } from "../../../src/authoring/roomPl
 import type { AgiProfile } from "../../../src/runtime/profile.ts";
 import { createAgentSessionState } from "../../../src/agent/agentState.ts";
 import { openContainer } from "../../../src/container/container.ts";
-import {
-  itemHandles,
-  nearestInsertion,
-  type LineHandle,
-  type PointInsertion,
-} from "../../../src/studio/editPoints.ts";
-import { footprintMask, unionMask } from "../../../src/studio/editValidation.ts";
-import {
-  groupPart,
-  parsePictureDocument,
-  pictureItemAtLine,
-} from "../../../src/studio/pictureDocument.ts";
-import { itemsInside } from "../../../src/studio/pictureQuery.ts";
-import type { ViewportPoint } from "../../../src/studio/viewport.ts";
+import { parsePictureDocument, pictureItemAtLine } from "../../../src/studio/pictureDocument.ts";
 import type { PlayHereTarget } from "../../../src/runtime/playHere.ts";
 import { followedItem } from "../../../src/studio/rules/ruleBinding.ts";
+import type { BindingKind } from "../../../src/agent/authoringState.ts";
 import type { RuleSession } from "../../../src/studio/rules/ruleEdit.ts";
-import type { Point } from "../../../src/studio/shapes.ts";
 import { engineKey } from "../engine/engineContext.ts";
 import { projectLabelContext } from "../shell/projectLabelContext.ts";
 import { useMaybeWorkspaceEditor } from "../shell/workspaceEditor.ts";
@@ -51,8 +37,8 @@ import StandInProbe from "./StandInProbe.vue";
 import StandInReadout from "./StandInReadout.vue";
 import PixelInspector from "./PixelInspector.vue";
 import ItemList from "./ItemList.vue";
-import StudioCanvas, { type MaskPaths } from "./StudioCanvas.vue";
-import StudioCanvasMenu, { type CanvasMenuItem } from "./StudioCanvasMenu.vue";
+import StudioCanvas from "./StudioCanvas.vue";
+import StudioCanvasMenu from "./StudioCanvasMenu.vue";
 import StudioCombineDialog from "./StudioCombineDialog.vue";
 import StudioGroupEditor from "./StudioGroupEditor.vue";
 import StudioItemEditor from "./StudioItemEditor.vue";
@@ -86,13 +72,10 @@ import {
   roomKeySheet,
 } from "./studioHelp.ts";
 import { explain } from "./studioTerms.ts";
-import { isWalkTool, TOOL_KEYS, type StudioTool } from "./studioTools.ts";
 import { studioKey, type StudioKeyActions } from "./studioKeys.ts";
-import { lensItemLocks, lockedPlanes, NO_UNLOCKS, type LensUnlocks } from "./studioLocks.ts";
+import { lockedPlanes, NO_UNLOCKS, type LensUnlocks } from "./studioLocks.ts";
 import {
   bandGuides,
-  maskFillPath,
-  maskOutlinePath,
   PANE_LABELS,
   panesFor,
   pictureSize,
@@ -101,14 +84,12 @@ import {
   type PriorityFilter,
   filterPriority,
   LENS_NAMES,
-  tickFor,
 } from "./studioView.ts";
 import { listGameViews, useStandInProbe } from "./useStandInProbe.ts";
 import { filterScene, resolveStudioSource, useStudioDocument } from "./useStudioDocument.ts";
 import { exposeStudioDraft, useStudioDraft } from "./useStudioDraft.ts";
 import { useStudioFocus } from "./useStudioFocus.ts";
 import { useStudioInput } from "./useStudioInput.ts";
-import { useStudioDrag } from "./useStudioDrag.ts";
 import { useStudioEditing } from "./useStudioEditing.ts";
 import { useFold } from "./useFold.ts";
 import { useStudioReadout } from "./useStudioReadout.ts";
@@ -118,6 +99,9 @@ import { useStudioViewport } from "./useStudioViewport.ts";
 import { useRoomLogicDraft } from "./useRoomLogicDraft.ts";
 import { DEFAULT_EGO, useStudioWalk, type EgoShape } from "./useStudioWalk.ts";
 import { useUndoOrder } from "./useUndoOrder.ts";
+import { usePictureCanvasMenu } from "./usePictureCanvasMenu.ts";
+import { usePictureCanvasInput } from "./usePictureMarginPointer.ts";
+import { usePictureTraceUnderlay, type PictureTraceUnderlay } from "./usePictureTraceUnderlay.ts";
 
 /**
  * PICTURE editor: one picture's items, draw order and planes, edited as a draft
@@ -136,6 +120,8 @@ import { useUndoOrder } from "./useUndoOrder.ts";
  * group ungrouped); the selection's actions dock in the options bar above
  * the canvas, so nothing covers the picture.
  */
+type RoomEditBindings = Readonly<Record<string, { kind: BindingKind; num: number }>>;
+
 const {
   pictureNumber,
   bytes,
@@ -175,18 +161,7 @@ const {
    * A prepared reference underlay (160x168 RGBA) from its project attachment,
    * blended over the art pane as a tracing guide — never a runtime bitmap.
    */
-  underlay?: {
-    pixels: Uint8Array;
-    opacity: number;
-    behindArt?: boolean;
-    transform?: import("../../../src/creative/imageAttachments.ts").TraceTransform;
-    adjust?:
-      | ((
-          transform: import("../../../src/creative/imageAttachments.ts").TraceTransform,
-          release: boolean,
-        ) => void)
-      | undefined;
-  } | null;
+  underlay?: PictureTraceUnderlay | null;
 }>();
 /** `play-here` asks the shell to play from a spot on this picture's room. */
 const emit = defineEmits<{
@@ -194,18 +169,14 @@ const emit = defineEmits<{
   "room-edit": [
     room: number,
     source: string,
-    bindings: Readonly<
-      Record<
-        string,
-        { kind: import("../../../src/agent/authoringState.ts").BindingKind; num: number }
-      >
-    >,
+    bindings: RoomEditBindings,
     pictureSource: string | undefined,
   ];
   "place-figure": [figure: RoomPlacement, x: number, y: number];
   "reveal-figure": [line: PlacementLine];
   "agent-context": [context: { label: string; text: string } | null];
   "play-here": [target: PlayHereTarget];
+  "undo-step": [step: (direction: "undo" | "redo") => boolean];
 }>();
 
 const lens = ref<StudioLens>("visual");
@@ -233,12 +204,6 @@ const side = ref("items");
 /** The Items list shows every item flat in draw order instead of grouped. */
 const listOrder = ref(false);
 const unlocks = ref<LensUnlocks>(NO_UNLOCKS);
-/** More points than this and the item shows no handles (the inspector still lists them). */
-const MAX_HANDLES = 160;
-/** How near its line, in CSS pixels, an Alt+click adds a point. */
-const INSERT_REACH = 12;
-/** The tools whose hover on the picture lights up the item under the pointer. */
-const HOVER_TOOLS: readonly StudioTool[] = ["select", "point", "fill"];
 
 let localPictureSource: string | undefined;
 const resolved = computed(() =>
@@ -441,10 +406,6 @@ function unlockNow(patch: Partial<LensUnlocks>): void {
   editing.say({ tone: "ok", text: "Unlocked until you close the editor. Try it again." });
   keepFocus();
 }
-/** The selected items the creator may edit now, when there are several. */
-const editableIds = computed(() =>
-  editing.several.value ? editing.editableItems.value.map((item) => item.id) : [],
-);
 /** Cmd+Z undoes the newest change of the picture or the doors. */
 const undoOrder = useUndoOrder([
   {
@@ -478,174 +439,33 @@ const shown = computed(() => draft.preview.value?.compiled ?? surface.value);
 const filteredPriority = computed(() => filterPriority(shown.value.priority, priorityFilter.value));
 /** The playhead stands inside the order: the canvas shows the picture only up to there. */
 const midOrder = computed(() => playhead.value < total.value);
-const editableId = computed(() => editing.editable.value?.id);
-/**
- * While new shapes draw earlier, the canvas shows the picture only up to the
- * marker: a row drawn after it is not on the canvas, so it wears no marks.
- */
-const onCanvas = (id: string): boolean =>
-  !midOrder.value ||
-  ([...model.value.rows, ...model.value.folds]
-    .find((row) => row.id === id)
-    ?.entries.every((k) => k < playhead.value) ??
-    false);
-/**
- * The selection's cells on the canvas, on both planes in every lens (a move
- * takes an item's art, priority and walk lines along); while a drag previews,
- * the moving items' footprints. Unassigned lines show under the lens.
- */
-const selectionMask = computed(() => {
-  const ids = selection.selectedIds.value.filter(onCanvas);
-  if (ids.length === 0) return null;
-  const preview = draft.preview.value;
-  const moving = editableId.value !== undefined ? [editableId.value] : editableIds.value;
-  if (preview && moving.length > 0)
-    return unionMask(...moving.map((id) => footprintMask(preview.compiled, id, "both")));
-  const items = selection.itemIds.value.filter(onCanvas);
-  if (items.length === 0) return doc.rowMask(ids[0]!, lens.value);
-  return unionMask(
-    ...items.flatMap((id) => [doc.maskFor(id, "visual"), doc.maskFor(id, "priority")]),
-  );
-});
-/** Whether `cell` shows the selection. */
-const onSelection = ({ x, y }: ViewportPoint): boolean => selectionMask.value?.[y * 160 + x] === 1;
-const pathsOf = (mask: Uint8Array | null): MaskPaths | null =>
-  mask && { fill: maskFillPath(mask), outline: maskOutlinePath(mask) };
-/** Where an Alt+click at `cell` adds a point to item `id`'s line: within reach of it only. */
-function insertionNear(id: string, cell: Point): PointInsertion | undefined {
-  const insertion = nearestInsertion(draft.document.value, id, cell, viewport.value.pixelAspect);
-  return insertion && insertion.distance * viewport.value.zoom <= INSERT_REACH
-    ? insertion
-    : undefined;
-}
-/**
- * A selection box let go: the items wholly inside it, on every plane they
- * draw, become the selection, or with Shift join it. A box that catches
- * nothing clears a plain selection and says so.
- */
-function selectInside(box: { x1: number; y1: number; x2: number; y2: number }, add: boolean): void {
-  const caught = itemsInside(doc.view.value, model.value.document, box);
-  selection.selectItems(add ? [...selection.itemIds.value, ...caught] : caught);
-  const count = selection.itemIds.value.length;
-  if (caught.length === 0) editing.say({ tone: "ok", text: "No item lies wholly inside the box." });
-  input.spoken.value =
-    caught.length === 0
-      ? "No item lies wholly inside the box"
-      : `${count} ${count === 1 ? "item" : "items"} selected`;
-}
-const selectedPoint = shallowRef<LineHandle | null>(null);
-watch(selectedId, () => {
-  selectedPoint.value = null;
-});
-function pressCanvas(press: import("./StudioCanvas.vue").PanePress): void {
-  selectedPoint.value = press.handle ?? null;
-  input.pointer.press(press);
-}
-function removePoint(): boolean {
-  const point = selectedPoint.value;
-  if (!point) return false;
-  const done = editing.removePoint(point.line, point.index);
-  if (done) {
-    selectedPoint.value = null;
-    editing.say({
-      tone: "ok",
-      text: editing.editable.value ? "Point deleted." : "Line deleted: it needed two points.",
-    });
-  }
-  return true;
-}
-const drag = useStudioDrag({
+const {
+  drag,
+  margin,
+  selectionMask,
+  movable,
+  hoverPaths,
+  selectionPaths,
+  flashPaths,
+  handleList,
+  handles,
+  insertMark,
+  insertPointAtCursor,
+} = usePictureCanvasInput({
   draft,
-  editableId: () => editableId.value,
-  editableIds: () => editableIds.value,
-  extend: (cell) => selection.pick(cell, true),
-  marquee: selectInside,
-  pick: selection.pick,
-  clear: () => selection.selectItems([]),
-  onSelection,
-  labelOf: (id) => editing.item.value?.label ?? id,
-  report: editing.report,
-  moved: editing.carried,
-  movesItems: () => tools.tool.value !== "point",
-  insertAt: insertionNear,
+  doc,
+  selection,
+  editing,
+  lens: () => lens.value,
+  stage: () => stage.value,
+  viewport: () => viewport.value,
+  tool: () => tools.tool.value,
+  panning: () => tools.panning.value,
+  input: () => input,
+  readOnly: () => readOnly,
 });
-watch(
-  () => readOnly,
-  (paused) => {
-    if (paused) drag.abort();
-  },
-  { flush: "sync" },
-);
 /** The canvas cursor is a crosshair for the tools that place points; Select and Point show the arrow. */
 const drawsOnCanvas = computed(() => !["select", "point", "hand"].includes(tools.tool.value));
-/** The move cursor: over the selection's pixels with Select, and while it is dragged. */
-const movable = computed(() => {
-  if (tools.tool.value !== "select" || editing.editableItems.value.length === 0) return false;
-  const cell = selection.canvasCell.value;
-  return drag.dragging.value || (cell !== undefined && onSelection(cell));
-});
-/**
- * The margin around the picture is empty canvas: with Select, a click there
- * clears the selection and a drag draws a selection box (useStudioDrag.ts);
- * Space or the Hand pans from it too. Cells are measured from the first
- * pane, so they lie off the picture.
- */
-const margin = (() => {
-  let pointer: number | null = null;
-  const cellOf = (event: PointerEvent): ViewportPoint | undefined => {
-    const pane = stage.value?.querySelector(".studio-pane");
-    if (!pane) return undefined;
-    const rect = pane.getBoundingClientRect();
-    const { pixelAspect, zoom } = viewport.value;
-    return {
-      x: Math.floor((event.clientX - rect.left) / (pixelAspect * zoom)),
-      y: Math.floor((event.clientY - rect.top) / zoom),
-    };
-  };
-  const pressOf = (event: PointerEvent, cell: ViewportPoint) => ({
-    event,
-    cell,
-    handle: undefined,
-  });
-  return {
-    down(event: PointerEvent): void {
-      if (event.button !== 0 || pointer !== null) return;
-      if ((event.target as Element | null)?.closest(".studio-pane")) return;
-      if (tools.tool.value !== "select" && !tools.panning.value) return;
-      const target = event.currentTarget as HTMLElement;
-      const box = target.getBoundingClientRect();
-      // A press on the stage's own scrollbars scrolls it.
-      if (
-        event.clientX - box.left >= target.clientLeft + target.clientWidth ||
-        event.clientY - box.top >= target.clientTop + target.clientHeight
-      )
-        return;
-      const cell = cellOf(event);
-      if (!cell) return;
-      pointer = event.pointerId;
-      target.setPointerCapture(event.pointerId);
-      input.pointer.press(pressOf(event, cell));
-    },
-    move(event: PointerEvent): void {
-      input.altHeld.value = event.altKey;
-      if (event.pointerId !== pointer) return;
-      const cell = cellOf(event);
-      if (cell) input.pointer.drag(pressOf(event, cell));
-    },
-    up(event: PointerEvent): void {
-      if (event.pointerId !== pointer) return;
-      pointer = null;
-      const cell = cellOf(event);
-      if (cell) input.pointer.release(pressOf(event, cell));
-      else input.pointer.abort();
-    },
-    lost(event: PointerEvent): void {
-      if (event.pointerId !== pointer) return;
-      pointer = null;
-      input.pointer.abort();
-    },
-  };
-})();
 /** Ego's size and rules as the live game holds them (the estimate's actor). */
 const ego = shallowRef<EgoShape>(DEFAULT_EGO);
 onMounted(async () => {
@@ -756,128 +576,62 @@ const describeCell = (x: number, y: number): string | undefined => {
   return id === undefined ? undefined : labelOf(id);
 };
 
-/**
- * The hovered item's pixels: an Items row's always, the picture's own only
- * under the tools that act on a whole item (Select, Points, and Fill, which
- * recolours what painted a coloured spot). A drawing tool lights nothing up.
- */
-const hoverPaths = computed(() => {
-  const id = hoveredId.value;
-  if (drag.dragging.value || id === undefined || midOrder.value) return null;
-  if (selection.listHover.value === undefined && !HOVER_TOOLS.includes(tools.tool.value))
-    return null;
-  return pathsOf(doc.rowMask(id, lens.value));
-});
-/**
- * The selection's drawing is fills only: the canvas tints the flooded area
- * and shows its fill point, not an outline that reads as a drawn line.
- */
-const selectedFill = computed(() => {
-  const row = selectedRow.value;
-  if (!row || selection.selectedIds.value.length !== 1) return false;
-  const drawing = row.entries
-    .map((k) => model.value.timeline[k]!)
-    .filter((entry) => tickFor(entry).kind !== "state");
-  return drawing.length > 0 && drawing.every((entry) => tickFor(entry).kind === "fill");
-});
-const selectionPaths = computed(() => {
-  const paths = pathsOf(selectionMask.value);
-  return paths && selectedFill.value ? { fill: paths.fill, outline: "" } : paths;
-});
-const flashPaths = computed(() => pathsOf(editing.flash.value));
-const handleList = computed(() => {
-  const id = editableId.value;
-  return id === undefined
-    ? []
-    : itemHandles(draft.preview.value?.document ?? draft.document.value, id);
-});
-/** The selected item's point handles: the Point tool's alone, as Select moves whole items. */
-const handles = computed(() => {
-  if (handleList.value.length === 0 || handleList.value.length > MAX_HANDLES) return null;
-  if (editableId.value === undefined || !onCanvas(editableId.value)) return null;
-  if (tools.tool.value === "point") return handleList.value;
-  // A fill's seed drags under Select too; a mixed item's handles are the Point tool's.
-  if (tools.tool.value === "select" && handleList.value.every((handle) => handle.kind === "seed"))
-    return handleList.value;
-  return null;
-});
-/** Alt held over the selected line with Select or Point: the "+" where a click adds a point. */
-const insertMark = computed(() => {
-  const id = editableId.value;
-  const cell = selection.canvasCell.value;
-  if (!input.altHeld.value || id === undefined || cell === undefined || drag.dragging.value)
-    return null;
-  if (tools.tool.value !== "select" && tools.tool.value !== "point") return null;
-  return insertionNear(id, cell) ?? null;
-});
-/** Insert: add a point to the selected line where the cursor is nearest it. */
-function insertPointAtCursor(): boolean {
-  const id = editableId.value;
-  if (id === undefined || (tools.tool.value !== "select" && tools.tool.value !== "point"))
-    return false;
-  const at = nearestInsertion(draft.document.value, id, input.cell.value);
-  if (!at) {
-    editing.say({ tone: "warn", text: "This item has no line to add a point to." });
-    return true;
-  }
-  if (editing.insertPoint(at.line, at.pointIndex, at.x, at.y))
-    input.spoken.value = `Point added at x ${at.x} y ${at.y}`;
-  return true;
-}
 const guides = computed(() =>
   showBands.value && lens.value !== "visual" && !midOrder.value ? bandGuides() : null,
 );
 
-/** The selection's priority picker in the options bar is open. */
-const priorityOpen = ref(false);
-/** The Select tool has something to act on: the selection's actions dock in the options bar. */
-const selectionBar = computed(
-  () =>
-    tools.tool.value === "select" &&
-    selectedRow.value !== undefined &&
-    editing.editableItems.value.length > 0,
-);
-watch(selectionBar, (shown) => {
-  if (!shown) priorityOpen.value = false;
+const {
+  menu,
+  items: menuItems,
+  open: openMenu,
+  openAtCursor: openMenuAtCursor,
+  pick: pickMenu,
+  playHere,
+  press: pressCanvas,
+  removePoint,
+  priorityOpen,
+  selectionBar,
+  combineOpen,
+  combineGap,
+  groupSelection,
+  includeBetween,
+  openCombine,
+  itemLocks,
+  groupParts,
+  detailsMore,
+  rename,
+  pickTool,
+  toolKey,
+} = usePictureCanvasMenu({
+  stage: () => stage.value,
+  viewport: () => viewport.value,
+  cursor: () => input.cell.value,
+  lens: () => lens.value,
+  unlocks: () => unlocks.value,
+  tool: () => tools.tool.value,
+  room: () => walk?.room,
+  documentLines: () => model.value.document.lines,
+  selectionMask: () => selectionMask.value,
+  handles: () => handles.value,
+  handleList: () => handleList.value,
+  selectedId,
+  pressInput: (press) => input.pointer.press(press),
+  editing,
+  selection,
+  walker,
+  drawingCursor: () => tools.cursor.value,
+  setTool: (tool) => tools.setTool(tool),
+  inputShortcut: (key) => input.shortcut(key),
+  actions: {
+    keepFocus: () => keepFocus(),
+    showWalkTools: () => {
+      lens.value = "priority";
+      side.value = "inspector";
+    },
+    playHere: (target) => emit("play-here", target),
+    say: editing.say,
+  },
 });
-const itemLocks = computed(() => lensItemLocks(lens.value, unlocks.value));
-/** How many parts the selected item was grouped from here, when it was. */
-const groupParts = computed(() => {
-  const target = editing.item.value;
-  if (!target || !editing.grouped.value) return undefined;
-  return draft.document.value.lines.slice(target.openLine, target.closeLine - 1).filter((line) => {
-    const part = groupPart(line);
-    return part !== undefined && part !== "end";
-  }).length;
-});
-/** What Details adds for the selection: an item's points, or priority for several. */
-const detailsMore = computed(() => {
-  if (editing.several.value) return editing.editableItems.value.length > 1 ? "Priority" : "";
-  return editing.editable.value && handleList.value.length > 0 ? "Points" : "";
-});
-/** Renames the one selected item, while it can be edited. */
-const rename = computed(() =>
-  editing.editable.value && !editing.several.value
-    ? (label: string) => editing.setMeta({ label })
-    : undefined,
-);
-
-/** Group: the dialog, and what lies between the selected items. */
-const combineOpen = ref(false);
-const combineGap = computed(() => editing.between.value);
-function groupSelection(name: string): void {
-  if (editing.combine(name)) combineOpen.value = false;
-}
-/** The dialog's offer: select the items drawn between the chosen ones too. */
-function includeBetween(): void {
-  const gap = combineGap.value;
-  selection.selectItems([...selection.itemIds.value, ...gap.between.map((item) => item.id)]);
-}
-function openCombine(): void {
-  if (editing.editableItems.value.length > 1) combineOpen.value = true;
-  else if (editing.editableItems.value.length === 1)
-    editing.say({ tone: "warn", text: "Select two items or more to group them." });
-}
 
 /** The fill tool's notice: what the spot holds and why a fill cannot reach it. */
 const fillAdvice = computed(() => {
@@ -931,42 +685,6 @@ const palette = useStudioPalette({
   frozen,
 });
 
-/** A walk tool in the Visual lens hands back to Select. */
-watch(lens, (next) => {
-  if (next === "visual" && isWalkTool(tools.tool.value)) tools.setTool("select");
-});
-/** While the goal is chosen, the estimate follows the pointer or the keyboard cursor. */
-watch(tools.cursor, (cell) => {
-  if (tools.tool.value === "walk" && walker.start.value && !walker.goal.value)
-    walker.aim.value = cell ?? null;
-});
-/** Picking a picture item leaves the door editor, and picking a door leaves the item. */
-watch(
-  () => selection.selectedIds.value.length,
-  (count) => {
-    if (count > 0) walker.selectedDoorId.value = null;
-  },
-);
-watch(walker.selectedDoorId, (id) => {
-  if (id !== null) selectedId.value = undefined;
-});
-/** A walk tool opens the Priority lens first, and the Inspector where its panel is. */
-function walkView(next: StudioTool): boolean {
-  if (!isWalkTool(next)) return true;
-  lens.value = "priority";
-  side.value = "inspector";
-  return true;
-}
-function pickTool(next: StudioTool): void {
-  if (walkView(next)) tools.setTool(next);
-  keepFocus();
-}
-/** A rail letter: T, D and E open the Priority lens first. */
-function toolKey(key: string): boolean {
-  const next = TOOL_KEYS[key];
-  if (next && next !== "probe" && !walkView(next)) return true;
-  return input.shortcut(key);
-}
 const flagNames = computed(() =>
   Object.entries({ ...walk?.authoring.bindings, ...logic.reserved.value })
     .filter(([, binding]) => binding.kind === "flag")
@@ -1002,100 +720,6 @@ const logicTextOpen = computed({
     if (!open) logicText.value = undefined;
   },
 });
-
-/**
- * Play here: the shell plays from the spot, in this room or, from a walk that
- * went through a door, the room it ended in.
- */
-function playHere(at: Point | PlayHereTarget): void {
-  const room = "room" in at ? at.room : (walk?.room ?? 0);
-  if (room < 1) {
-    editing.say({ tone: "warn", text: "This picture isn't shown by a room the game can enter." });
-    return;
-  }
-  emit("play-here", { room, x: at.x, y: at.y });
-}
-
-/** The canvas menu: at a cell, from a right-click or the Menu key. */
-const menu = shallowRef<{ at: { x: number; y: number }; cell: Point } | null>(null);
-/** The selection's actions, at the pointer: the same ones the options bar docks. */
-const selectionMenu = computed<CanvasMenuItem[]>(() =>
-  editing.editableItems.value.length === 0
-    ? []
-    : [
-        { id: "duplicate", label: "Duplicate" },
-        ...(editing.several.value ? [] : [{ id: "priority", label: "Priority…" }]),
-        ...(selectedPoint.value ? [{ id: "delete-point", label: "Delete point" }] : []),
-        {
-          id: "delete",
-          label:
-            tools.tool.value === "line" ||
-            (editing.editable.value?.commandLines.some((line) =>
-              /^line|^polyline|^rel/.test(model.value.document.lines[line - 1] ?? ""),
-            ) ??
-              false)
-              ? "Delete line"
-              : "Delete shape",
-        },
-      ],
-);
-const menuItems = computed<CanvasMenuItem[]>(() => [
-  ...selectionMenu.value,
-  {
-    id: "play",
-    label: "Play here",
-    disabled: !walk || walk.room < 1,
-  },
-  ...(lens.value === "priority"
-    ? [
-        { id: "walk-from", label: "Start a test walk here" },
-        { id: "walk-to", label: "Test walk to here", disabled: !walker.start.value },
-      ]
-    : []),
-]);
-/** A right-click off the selection selects what is under it first, as a click would. */
-function openMenu(cell: Point, at: { x: number; y: number }): void {
-  selectedPoint.value =
-    handles.value?.find(
-      (handle) =>
-        Math.abs(handle.x - cell.x) * 2 <= 6 / zoom.value &&
-        Math.abs(handle.y - cell.y) <= 6 / zoom.value,
-    ) ?? null;
-  if (selectionMask.value?.[cell.y * 160 + cell.x] !== 1 && tools.tool.value === "select")
-    selection.pick(cell);
-  menu.value = { cell, at };
-}
-/** The Menu key or Shift+F10 on the canvas: the menu at the keyboard cursor. */
-function openMenuAtCursor(): void {
-  const pane = stage.value?.querySelector(".studio-pane:last-child");
-  if (!pane) return;
-  const box = pane.getBoundingClientRect();
-  const cell = input.cell.value;
-  const { zoom: z, pixelAspect } = viewport.value;
-  openMenu(cell, {
-    x: box.left + (cell.x + 1) * pixelAspect * z,
-    y: box.top + (cell.y + 1) * z,
-  });
-}
-function pickMenu(id: string): void {
-  const cell = menu.value?.cell;
-  menu.value = null;
-  keepFocus();
-  if (!cell) return;
-  if (id === "duplicate") editing.duplicate();
-  else if (id === "priority") priorityOpen.value = true;
-  else if (id === "combine") openCombine();
-  else if (id === "ungroup") editing.ungroup();
-  else if (id === "delete-point") removePoint();
-  else if (id === "play") playHere(cell);
-  else if (id === "walk-from") {
-    pickTool("walk");
-    walker.setStart(cell);
-  } else if (id === "walk-to") {
-    pickTool("walk");
-    walker.walkTo(cell);
-  }
-}
 
 function seek(k: number): void {
   playhead.value = Math.min(total.value, Math.max(0, k));
@@ -1173,97 +797,13 @@ const toolHint = computed(() => {
   if (tool === "select" && editing.editableItems.value.length > 0) return ROOM_EDIT_HINT;
   return ROOM_TOOL_HINTS[tool];
 });
-type TraceTransform = import("../../../src/creative/imageAttachments.ts").TraceTransform;
-let traceDrag: {
-  pointer: number;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  from: TraceTransform;
-  kind: "move" | "scale";
-} | null = null;
-let traceKeyTimer: ReturnType<typeof setTimeout> | undefined;
-let traceKeyCommit: (() => void) | undefined;
-function flushTraceKeys(): void {
-  clearTimeout(traceKeyTimer);
-  const commit = traceKeyCommit;
-  traceKeyCommit = undefined;
-  commit?.();
-}
-onBeforeUnmount(flushTraceKeys);
-function grabTrace(event: PointerEvent, kind: "move" | "scale") {
-  if (traceDrag || event.button !== 0) return;
-  flushTraceKeys();
-  const button = event.currentTarget as HTMLButtonElement;
-  const bounds = button.parentElement!.getBoundingClientRect();
-  traceDrag = {
-    pointer: event.pointerId,
-    x: event.clientX,
-    y: event.clientY,
-    width: bounds.width,
-    height: bounds.height,
-    from: { ...(underlay?.transform ?? { x: 0, y: 0, scale: 1 }) },
-    kind,
-  };
-  button.setPointerCapture(event.pointerId);
-}
-const traceFrame = frameTask();
-onBeforeUnmount(traceFrame.cancel);
-function moveTrace(event: PointerEvent) {
-  if (traceDrag?.pointer === event.pointerId) traceFrame.schedule(() => applyTrace(event));
-}
-function applyTrace(event: PointerEvent) {
-  if (!traceDrag || traceDrag.pointer !== event.pointerId) return;
-  const { x, y, width, height, from, kind } = traceDrag;
-  const dx = (event.clientX - x) / width;
-  const dy = (event.clientY - y) / height;
-  const next =
-    kind === "move"
-      ? {
-          ...from,
-          x: Math.max(-160, Math.min(160, from.x + dx * 160)),
-          y: Math.max(-168, Math.min(168, from.y + dy * 168)),
-        }
-      : { ...from, scale: Math.max(0.25, Math.min(4, from.scale + (dx + dy) * 2)) };
-  underlay?.adjust?.(next, false);
-}
-function releaseTrace(event: PointerEvent, cancel = false) {
-  if (!traceDrag || traceDrag.pointer !== event.pointerId) return;
-  traceFrame.cancel();
-  if (cancel) underlay?.adjust?.(traceDrag.from, false);
-  else {
-    applyTrace(event);
-    underlay?.adjust?.(underlay.transform ?? traceDrag.from, true);
-  }
-  traceDrag = null;
-}
-function traceKey(event: KeyboardEvent, kind: "move" | "scale") {
-  const direction: Record<string, readonly [number, number]> = {
-    ArrowLeft: [-1, 0],
-    ArrowRight: [1, 0],
-    ArrowUp: [0, -1],
-    ArrowDown: [0, 1],
-  };
-  const step = direction[event.key];
-  if (!step) return;
-  event.preventDefault();
-  event.stopPropagation();
-  const from = underlay?.transform ?? { x: 0, y: 0, scale: 1 };
-  const next =
-    kind === "move"
-      ? {
-          ...from,
-          x: Math.max(-160, Math.min(160, from.x + step[0])),
-          y: Math.max(-168, Math.min(168, from.y + step[1])),
-        }
-      : { ...from, scale: Math.max(0.25, Math.min(4, from.scale + (step[0] - step[1]) * 0.05)) };
-  const adjust = underlay?.adjust;
-  adjust?.(next, false);
-  clearTimeout(traceKeyTimer);
-  traceKeyCommit = () => adjust?.(next, true);
-  traceKeyTimer = setTimeout(flushTraceKeys, 250);
-}
+const {
+  grab: grabTrace,
+  move: moveTrace,
+  release: releaseTrace,
+  key: traceKey,
+  flushKeys: flushTraceKeys,
+} = usePictureTraceUnderlay({ underlay: () => underlay });
 /** A tool change hands the status line back to the tool's hint (before anything it says). */
 watch(tools.tool, () => editing.say(null), { flush: "sync" });
 
@@ -1307,6 +847,23 @@ const keys: StudioKeyActions = {
   insertPoint: insertPointAtCursor,
   keySheet: () => (sheetOpen.value = true),
 };
+/** Workspace Undo first abandons the open drawing or drag; committed edits stay with workspace history. */
+function studioUndoStep(direction: "undo" | "redo"): boolean {
+  if (direction === "undo" && tools.backspace()) return true;
+  if (tools.cancel()) return true;
+  return drag.abort();
+}
+emit("undo-step", studioUndoStep);
+watch(
+  [() => bytes, () => authoredSource],
+  () => {
+    tools.cancel();
+    input.pointer.abort();
+    margin.abort();
+  },
+  { flush: "sync" },
+);
+
 /** Every key stops here so the game never sees it. */
 function onKeydown(event: KeyboardEvent): void {
   if ((event.target as HTMLElement).closest(".play-area")) return;

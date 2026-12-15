@@ -17,6 +17,101 @@ async function starter(page: Page): Promise<void> {
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
 }
 
+async function starterSoundGrid(page: Page) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await starter(page);
+  await page.getByTestId("part-sound:1").click();
+  await page.getByTestId("workspace-focus").click();
+  const panel = page.getByTestId("workspace-sound").filter({ visible: true });
+  const grid = panel.getByTestId("sound-grid");
+  await expect(grid).toBeVisible();
+  await panel.getByLabel("Snap", { exact: true }).selectOption("16");
+  return { panel, grid };
+}
+
+// Starter's E5 is row 8. At 120 BPM with 1/16 snap, a 26px step spans 7.5 ticks.
+const chimeBody = { x: 70, y: 194 };
+const chimeGrip = { x: 96, y: 194 };
+
+test("sound grid pointer edits layer and erase within the active voice @webkit-desktop", async ({
+  page,
+}) => {
+  const { panel, grid } = await starterSoundGrid(page);
+  const voice = panel.getByRole("button", { name: "Voice 2", exact: true });
+  const tracker = panel.getByRole("button", { name: "Tracker", exact: true });
+  const firstVoice = panel.getByLabel("Voice 1, tick 0, note", { exact: true });
+  const secondVoice = panel.getByLabel("Voice 2, tick 0, note", { exact: true });
+
+  await voice.click();
+  await grid.click({ position: chimeBody });
+  await tracker.click();
+  await expect(firstVoice).toHaveValue("E5");
+  await expect(secondVoice).toHaveValue("E5");
+
+  await panel.getByRole("button", { name: "Grid", exact: true }).click();
+  await voice.click();
+  // The shorter Voice 2 note leaves Voice 1's grip exposed.
+  await grid.hover({ position: chimeGrip });
+  await expect(grid).toHaveCSS("cursor", "crosshair");
+  await grid.click({ position: chimeGrip, button: "right" });
+  await expect(voice).toHaveAttribute("aria-pressed", "true");
+  await grid.click({ position: chimeBody });
+  await tracker.click();
+  await expect(firstVoice).toHaveValue("E5");
+  await expect(panel.getByLabel("Voice 1, tick 0, length in ticks", { exact: true })).toHaveValue(
+    "10",
+  );
+  await expect(secondVoice).toHaveValue("Rest");
+});
+
+test("sound grid resize keeps the off-grid end until a drag completes @webkit-desktop", async ({
+  page,
+}) => {
+  const { panel, grid } = await starterSoundGrid(page);
+  const tracker = panel.getByRole("button", { name: "Tracker", exact: true });
+  const showGrid = panel.getByRole("button", { name: "Grid", exact: true });
+  const length = panel.getByLabel("Voice 1, tick 0, length in ticks", { exact: true });
+
+  await grid.hover({ position: chimeGrip });
+  await expect(grid).toHaveCSS("cursor", "ew-resize");
+  await grid.click({ position: chimeGrip });
+  await tracker.click();
+  await expect(length).toHaveValue("10");
+
+  await showGrid.click();
+  await grid.hover({ position: chimeGrip });
+  const box = (await grid.boundingBox())!;
+  const endpoint = { x: box.x + 64 + 78, y: box.y + chimeGrip.y };
+  await page.mouse.down();
+  // Cancel in the same event as the move, while its animation frame is queued.
+  await grid.evaluate((element) => {
+    element.addEventListener(
+      "pointermove",
+      (event) => {
+        element.dispatchEvent(
+          new PointerEvent("pointercancel", { pointerId: (event as PointerEvent).pointerId }),
+        );
+      },
+      { once: true },
+    );
+  });
+  await page.mouse.move(endpoint.x, endpoint.y);
+  await page.mouse.up();
+  await tracker.click();
+  await expect(length).toHaveValue("10");
+
+  await showGrid.click();
+  await grid.hover({ position: chimeGrip });
+  const updatedBox = (await grid.boundingBox())!;
+  await page.mouse.down();
+  await page.mouse.move(updatedBox.x + 64 + 78, updatedBox.y + chimeGrip.y);
+  await page.mouse.up();
+  await tracker.click();
+  await expect(length).toHaveValue("23");
+  await page.getByTestId("workspace-undo").click();
+  await expect(length).toHaveValue("10");
+});
+
 test("SOUND drafts audition privately and play in MAIN after Update game @webkit-desktop", async ({
   page,
 }) => {

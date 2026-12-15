@@ -44,3 +44,9 @@ test("scripts/e2e-webkit-linux.sh parses cleanly with bash -n and is wired in pa
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);
 });
+
+test("the Linux WebKit script mounts the app dependency cache separately", () => {
+  const script = readFileSync(resolve(ROOT, "scripts/e2e-webkit-linux.sh"), "utf8");
+  // npm ci cleans each workspace's node_modules as well as the root install.
+  assert.match(script, /^\s*-v "\/work\/app\/node_modules"$/m);
+});

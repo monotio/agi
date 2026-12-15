@@ -621,7 +621,7 @@ export class SoundAudition {
       while (ran < Math.min(1 + overdue, MAX_WAKE_TICKS) && !this.completed) {
         const result = playback.tick(true, this.target!.adjustment);
         this.audio.outputTick({
-          stream: `audition:${this.stream}`,
+          stream: { namespace: "audition", generation: this.stream },
           tick: this.ticksRun,
           ...(this.family === "paula" ? { hz: tickHz, amigaRegion: this.amigaRegion } : {}),
           outputs: result.outputs,

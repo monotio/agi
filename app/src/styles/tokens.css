@@ -76,6 +76,7 @@
   --action-soft-hover: rgb(121 229 230 / 0.2);
   --action-line: rgb(121 229 230 / 0.4);
   --focus: #b6f5f6;
+  --focus-ring: 2px solid var(--focus);
 
   /* Status. Each has a readable foreground on surface-1 and a soft fill. */
   --ok: #7fd89a;
@@ -147,6 +148,7 @@
   --radius: 6px;
   --radius-lg: 10px;
   --radius-pill: 999px;
+  --control-h-xs: 24px;
   --control-h-sm: 32px;
   --control-h: 40px;
   --control-h-touch: 44px;
@@ -163,19 +165,11 @@
   --duration-slow: 280ms;
 
   /* Stacking for in-flow layers; dialogs use the top layer instead. */
+  --z-sticky: 2;
+  --z-floating: 6;
   --z-dock: 10;
   --z-popover: 30;
   --z-toast: 40;
-
-  /* 1.0 names, kept while components migrate to the tokens above. */
-  --ui-action: var(--action);
-  --ui-action-hover: var(--action-hover);
-  --ui-action-ink: var(--action-ink);
-  --ui-action-surface: var(--surface-2);
-  --ui-action-surface-hover: var(--surface-3);
-  --ui-danger: var(--danger);
-  --ui-danger-hover: var(--danger-hover);
-  --ui-focus: var(--focus);
 }
 
 @media (prefers-reduced-motion: reduce) {

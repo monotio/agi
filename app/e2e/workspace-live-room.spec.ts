@@ -3,6 +3,8 @@ import {
   configureAi,
   isolateStorage,
   openCreateAdventure,
+  progressStorageKey,
+  savePlayProgress,
   textHook,
   workspaceSaved,
   openWorkspaceAgent,
@@ -24,6 +26,15 @@ test("Update and agent approval work after walking into a live-built room", asyn
   await expect(page.getByTestId("parts-list")).toBeVisible();
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
   await workspaceSaved(page);
+  const projectId = await page.evaluate(() => location.hash.split("/")[1]!);
+  const locator = await progressStorageKey(page, projectId);
+  const readProgress = () =>
+    page.evaluate((key) => localStorage.getItem(`monotio_agi.autosave.${key}`), locator);
+  expect(await readProgress()).toBeNull();
+  await savePlayProgress(page);
+  const playProgress = await readProgress();
+  expect(playProgress).not.toBeNull();
+  expect(JSON.parse(playProgress!).room).toBe(1);
   await page.getByTestId("part-notes").click();
   const notes = page.getByRole("textbox", { name: "Game notes", exact: true });
   await expect(notes).toBeVisible();
@@ -68,14 +79,7 @@ test("Update and agent approval work after walking into a live-built room", asyn
         },
       });
     });
-  const playProgress = await page.evaluate(() =>
-    Object.fromEntries(
-      Object.keys(localStorage)
-        .filter((key) => key.startsWith("monotio_agi.autosave."))
-        .map((key) => [key, localStorage.getItem(key)]),
-    ),
-  );
-  expect(Object.keys(playProgress).length).toBeGreaterThan(0);
+  expect(await readProgress()).toBe(playProgress);
   await page.reload();
   // Create's new rooms leave the original Play position at its earlier revision.
   // Reload starts the latest version directly with a calm toast notice.

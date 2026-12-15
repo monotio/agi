@@ -156,9 +156,21 @@ test("a late project session checkpoints a generated room while its entry window
 });
 
 test("in-game ZIP exports the live game after a patch and reload", async ({ page }) => {
-  await bootAgentGame(page);
-  await typeCommand(page, "east");
-  await expectPrintWindow(page, "generated room 2");
+  const requested = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/src/engine/mainProjectAdmission.ts", async (route) => {
+    requested.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  try {
+    await bootAgentGame(page);
+    await requested.promise;
+    await typeCommand(page, "east");
+    await expectPrintWindow(page, "generated room 2");
+  } finally {
+    release.resolve();
+  }
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await textHook(page)).modal).toBe(null);
   await configureAi(page, { provider: "stub" });

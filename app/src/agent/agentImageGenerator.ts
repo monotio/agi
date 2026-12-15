@@ -18,9 +18,9 @@ import type {
   AgentImageGenerator,
 } from "../../../src/agent/imageGenTools.ts";
 import type {
-  OpenAiImageProvider,
-  OpenAiImageRequest,
-} from "../studio/creative/openaiImageProvider.ts";
+  CreativeImageProvider,
+  CreativeImageRequest,
+} from "../studio/creative/imageProvider.ts";
 
 interface DecodedImageData {
   readonly width: number;
@@ -91,14 +91,14 @@ function scrubSecret(message: string, secret: string): string {
 export function createAgentImageGenerator(
   options: AgentImageGeneratorOptions,
 ): AgentImageGenerator {
-  const openaiLoader = createLazySingleton(async (): Promise<OpenAiImageProvider> => {
+  const openaiLoader = createLazySingleton(async (): Promise<CreativeImageProvider> => {
     const openaiMod = await import("../studio/creative/openaiImageProvider.ts");
     return openaiMod.createOpenAiImageProvider({
       credentials: () => options.settings().profiles.openai.apiKey.trim(),
       ...(options.fetch ? { fetch: options.fetch } : {}),
     });
   });
-  const geminiLoader = createLazySingleton(async (): Promise<OpenAiImageProvider> => {
+  const geminiLoader = createLazySingleton(async (): Promise<CreativeImageProvider> => {
     const geminiMod = await import("../studio/creative/geminiImageProvider.ts");
     return geminiMod.createGeminiImageProvider({
       credentials: () => options.settings().profiles.gemini.apiKey.trim(),
@@ -108,7 +108,7 @@ export function createAgentImageGenerator(
   const spendLoader = createLazySingleton(() => import("../studio/creative/imageSpend.ts"));
   let requestSeq = 0;
 
-  function loadProvider(kind: ImageModelProvider): Promise<OpenAiImageProvider> {
+  function loadProvider(kind: ImageModelProvider): Promise<CreativeImageProvider> {
     return kind === "gemini" ? geminiLoader.load() : openaiLoader.load();
   }
 
@@ -167,7 +167,7 @@ export function createAgentImageGenerator(
             ? "medium"
             : allowedQualities[0]!;
 
-        const providerReq: OpenAiImageRequest = {
+        const providerReq: CreativeImageRequest = {
           kind: request.kind,
           role: request.role,
           model: image.model,

@@ -95,7 +95,7 @@ server is already running, give the browser tests their own port:
 | `npm run mutation`                                                                         | Stryker mutation report for picture and editor kernels                     |
 | `npm run mutation:test`                                                                    | Run the picture and editor tests used by mutation testing                  |
 | `npm run lint:fix`                                                                         | Apply ESLint fixes                                                         |
-| `npm run lint:tokens`                                                                      | Check design-token ratchet; -- --update records a reviewed baseline        |
+| `npm run lint:tokens`                                                                      | Enforce design tokens with zero raw values                                 |
 | `npm run lint:ast`                                                                         | Structural rules, suppression checks and rule tests                        |
 | `npm run format`                                                                           | Format with Prettier                                                       |
 | `npm run format:check`                                                                     | Check formatting                                                           |
@@ -663,10 +663,9 @@ other edit.
 
 The app styles itself from `app/src/styles/tokens.css`: colours, font sizes,
 spacing and radii are tokens, and the base controls (buttons, dialogs, chips,
-icon buttons) live in `app/src/ui/`. `npm run lint:tokens` is a ratchet that
-fails on new raw colours, font sizes and radii outside the tokens file, so
-new chrome should reach for a token or a `ui/` component first. After a reviewed
-cleanup, `npm run lint:tokens -- --update` records the new baseline.
+icon buttons) live in `app/src/ui/`. `npm run lint:tokens` fails on raw colours,
+font sizes and radii outside the tokens file, so new chrome should reach for a
+token or a `ui/` component first.
 `app/ui-gallery.html` and `app/studio-harness.html?probe=1`
 are dev/test pages. Run `npm run dev`, then open their corresponding URLs.
 

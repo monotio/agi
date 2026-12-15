@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import UiSelect from "../../ui/UiSelect.vue";
+import UiInput from "../../ui/UiInput.vue";
 import { frameTask } from "../../ui/frameTask.ts";
 import {
   computed,
@@ -6,6 +8,7 @@ import {
   onBeforeUnmount,
   ref,
   shallowRef,
+  useId,
   useTemplateRef,
   watch,
   watchEffect,
@@ -24,6 +27,7 @@ import UiButton from "../../ui/UiButton.vue";
 import UiIconButton from "../../ui/UiIconButton.vue";
 import UiDialog from "../../ui/UiDialog.vue";
 import UiSwitch from "../../ui/UiSwitch.vue";
+import UiTabs from "../../ui/UiTabs.vue";
 import ItemRoomPicker from "./ItemRoomPicker.vue";
 
 const props = defineProps<{
@@ -50,7 +54,17 @@ const emit = defineEmits<{
 const currentLaunchId = ref<string>("");
 const confirmRemoveOpen = ref(false);
 
+const tabIdPrefix = useId();
 const entries = computed<Launch[]>(() => props.launches?.entries ?? []);
+const launchTabs = computed(() =>
+  entries.value.map((entry) => ({
+    value: entry.id,
+    label: `${props.selectedLaunchId === entry.id ? "✓ " : ""}${entry.name || "Launch"}`,
+    id: `${tabIdPrefix}-tab-${entry.id}`,
+    controls: `${tabIdPrefix}-panel-${entry.id}`,
+    ...(props.selectedLaunchId === entry.id ? { title: "Selected to run" } : {}),
+  })),
+);
 
 watch(
   entries,
@@ -531,25 +545,14 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
         >
       </div>
 
-      <nav class="launch-editor__tabs" role="tablist" aria-label="Launches list">
-        <button
-          v-for="entry in entries"
-          :key="entry.id"
-          type="button"
-          role="tab"
-          class="launch-pill"
-          :class="{ 'launch-pill--active': entry.id === currentLaunchId }"
-          :aria-selected="entry.id === currentLaunchId"
-          @click="currentLaunchId = entry.id"
-        >
-          <span>{{ entry.name || "Launch" }}</span>
-          <span
-            v-if="selectedLaunchId === entry.id"
-            class="launch-pill__check"
-            title="Selected to run"
-            >✓</span
-          >
-        </button>
+      <nav class="launch-editor__tabs" aria-label="Launches">
+        <UiTabs
+          v-if="entries.length"
+          v-model="currentLaunchId"
+          label="Launches list"
+          size="sm"
+          :tabs="launchTabs"
+        />
         <UiButton
           size="sm"
           variant="ghost"
@@ -577,9 +580,16 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
       >
     </div>
 
-    <div v-else class="launch-editor__body">
+    <div
+      v-else
+      :id="`${tabIdPrefix}-panel-${activeLaunch.id}`"
+      role="tabpanel"
+      :aria-labelledby="`${tabIdPrefix}-tab-${activeLaunch.id}`"
+      class="launch-editor__body"
+    >
       <div class="launch-editor__toolbar">
-        <input
+        <UiInput
+          size="sm"
           type="text"
           class="launch-name-input"
           data-testid="launch-name-input"
@@ -632,7 +642,8 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
       </div>
 
       <div class="launch-editor__note-row">
-        <input
+        <UiInput
+          size="sm"
           type="text"
           class="launch-note-input"
           data-testid="launch-note-input"
@@ -652,24 +663,26 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
             <small>where the hero walked out</small>
           </div>
           <div class="launch-row__controls">
-            <select
+            <UiSelect
+              size="sm"
               class="launch-select"
               data-testid="launch-came-from-room"
               aria-label="Came from room"
-              :value="activeLaunch.cameFrom.room"
+              :model-value="activeLaunch.cameFrom.room"
               :disabled="readOnly"
               @change="updateCameFromRoom"
             >
               <option v-for="r in rooms" :key="r.room" :value="r.room">
                 {{ numberedLabel("room", r.room, labelContext, "option") }}
               </option>
-            </select>
+            </UiSelect>
 
-            <select
+            <UiSelect
+              size="sm"
               class="launch-select"
               data-testid="launch-came-from-edge"
               aria-label="Edge where the hero walked out"
-              :value="activeLaunch.cameFrom.edge ?? ''"
+              :model-value="activeLaunch.cameFrom.edge ?? ''"
               :disabled="readOnly"
               @change="updateCameFromEdge"
             >
@@ -678,7 +691,7 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
               <option :value="2">Right (where the hero walked out)</option>
               <option :value="3">Bottom (where the hero walked out)</option>
               <option :value="4">Left (where the hero walked out)</option>
-            </select>
+            </UiSelect>
           </div>
           <UiIconButton
             icon="trash"
@@ -703,11 +716,12 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
               <strong>Flag</strong>
             </div>
             <div class="launch-row__controls">
-              <select
+              <UiSelect
+                size="sm"
                 class="launch-select"
                 data-testid="launch-flag-select"
                 aria-label="Flag picker"
-                :value="Number(flagNum)"
+                :model-value="Number(flagNum)"
                 :disabled="readOnly"
                 @change="
                   updateFlagNum(String(flagNum), Number(($event.target as HTMLSelectElement).value))
@@ -716,7 +730,7 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
                 <option v-for="opt in flagOptions" :key="opt.num" :value="opt.num">
                   {{ opt.label }}
                 </option>
-              </select>
+              </UiSelect>
 
               <UiSwitch
                 size="sm"
@@ -752,11 +766,12 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
               <strong>Variable</strong>
             </div>
             <div class="launch-row__controls">
-              <select
+              <UiSelect
+                size="sm"
                 class="launch-select"
                 data-testid="launch-var-select"
                 aria-label="Variable picker"
-                :value="Number(varNum)"
+                :model-value="Number(varNum)"
                 :disabled="readOnly"
                 @change="
                   updateVarNum(String(varNum), Number(($event.target as HTMLSelectElement).value))
@@ -765,16 +780,17 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
                 <option v-for="opt in varOptions" :key="opt.num" :value="opt.num">
                   {{ opt.label }}
                 </option>
-              </select>
+              </UiSelect>
 
-              <input
+              <UiInput
+                size="sm"
                 type="number"
                 min="0"
                 max="255"
                 class="launch-number-input"
                 data-testid="launch-var-value"
                 aria-label="Variable value"
-                :value="val"
+                :model-value="val"
                 :disabled="readOnly"
                 @change="setVarValue(String(varNum), $event)"
               />
@@ -807,11 +823,12 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
               }}</small>
             </div>
             <div class="launch-row__controls">
-              <select
+              <UiSelect
+                size="sm"
                 class="launch-select"
                 data-testid="launch-item-select"
                 aria-label="Item picker"
-                :value="Number(itemNum)"
+                :model-value="Number(itemNum)"
                 :disabled="readOnly"
                 @change="
                   updateItemNum(String(itemNum), Number(($event.target as HTMLSelectElement).value))
@@ -820,7 +837,7 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
                 <option v-for="item in inventory" :key="item.num" :value="item.num">
                   {{ item.name }} ({{ item.num }})
                 </option>
-              </select>
+              </UiSelect>
 
               <ItemRoomPicker
                 test-id="launch-item-location"
@@ -854,13 +871,14 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
             <small>random seed (0–65535)</small>
           </div>
           <div class="launch-row__controls">
-            <input
+            <UiInput
+              size="sm"
               type="number"
               min="0"
               max="65535"
               class="launch-number-input"
               aria-label="Random seed"
-              :value="activeLaunch.seed"
+              :model-value="activeLaunch.seed"
               :disabled="readOnly"
               @change="setSeedValue"
             />
@@ -889,26 +907,28 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
             <div class="launch-ego-inputs">
               <label>
                 <span>X</span>
-                <input
+                <UiInput
+                  size="sm"
                   type="number"
                   min="0"
                   max="159"
                   class="launch-coord-input"
                   aria-label="Hero X position"
-                  :value="egoDraft?.x ?? activeLaunch.hero.x"
+                  :model-value="egoDraft?.x ?? activeLaunch.hero.x"
                   :disabled="readOnly"
                   @change="setEgoX"
                 />
               </label>
               <label>
                 <span>Y</span>
-                <input
+                <UiInput
+                  size="sm"
                   type="number"
                   min="0"
                   max="167"
                   class="launch-coord-input"
                   aria-label="Hero Y position"
-                  :value="egoDraft?.y ?? activeLaunch.hero.y"
+                  :model-value="egoDraft?.y ?? activeLaunch.hero.y"
                   :disabled="readOnly"
                   @change="setEgoY"
                 />
@@ -1052,36 +1072,9 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
   align-items: center;
   gap: var(--space-2);
 }
-
-.launch-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--hairline);
-  background: var(--surface-1);
-  color: var(--ink-2);
-  font: var(--weight-medium) var(--text-xs) var(--font-sans);
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.launch-pill:hover {
-  background: var(--surface-2);
-  color: var(--ink);
-}
-
-.launch-pill--active {
-  background: var(--surface-3);
-  border-color: var(--focus);
-  color: var(--ink);
-  font-weight: var(--weight-semibold);
-}
-
-.launch-pill__check {
-  color: var(--action);
-  font-weight: var(--weight-bold);
+.launch-editor__tabs .ui-tabs {
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 
 .launch-editor__empty {
@@ -1122,19 +1115,9 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
 }
 
 .launch-name-input {
-  font: var(--weight-bold) var(--text-md) var(--font-sans);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  color: var(--ink);
-  padding: var(--space-1) var(--space-2);
-  min-width: 200px;
-}
-
-.launch-name-input:hover,
-.launch-name-input:focus {
-  border-color: var(--hairline);
-  background: var(--surface-1);
+  width: 16rem;
+  max-width: 100%;
+  font-weight: var(--weight-semibold);
 }
 
 .launch-editor__actions {
@@ -1155,20 +1138,6 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
 
 .launch-note-input {
   width: 100%;
-  font: var(--text-sm) var(--font-sans);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  color: var(--ink-3);
-  padding: var(--space-1) var(--space-2);
-  box-sizing: border-box;
-}
-
-.launch-note-input:hover,
-.launch-note-input:focus {
-  border-color: var(--hairline);
-  background: var(--surface-1);
-  color: var(--ink);
 }
 
 .launch-editor__rows {
@@ -1221,24 +1190,12 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
   align-items: flex-start;
 }
 
-.launch-select,
 .launch-number-input {
-  font: var(--text-sm) var(--font-sans);
-  background: var(--surface-0);
-  color: var(--ink);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-sm);
-  padding: var(--space-1) var(--space-2);
+  width: 6rem;
 }
 
 .launch-coord-input {
-  width: 60px;
-  font: var(--text-sm) var(--font-mono, monospace);
-  background: var(--surface-0);
-  color: var(--ink);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-sm);
-  padding: var(--space-1) var(--space-2);
+  width: 4.5rem;
   margin-left: var(--space-1);
 }
 

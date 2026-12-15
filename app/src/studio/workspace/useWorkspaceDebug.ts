@@ -5,7 +5,7 @@ import type { ProfileId } from "../../../../src/runtime/profile.ts";
 import type { EngineApi } from "../../engine/engineContext.ts";
 import type { createWorkspaceEditor } from "../../shell/workspaceEditor.ts";
 import type { DebugBreakpointSpec } from "../../../../src/runtime/debugBreakpoints.ts";
-import type { WorkspaceDebug } from "./workspaceDebug.ts";
+import type { createWorkspaceDebug, WorkspaceDebug } from "./workspaceDebug.ts";
 export interface LogicEditorHandle {
   cursor(): { lineNumber: number; column: number } | null | undefined;
   displayedSource(): string | undefined;
@@ -21,7 +21,12 @@ export function useWorkspaceDebug(input: {
   const { engine, editor, snapshot } = input;
   const debug = shallowRef<WorkspaceDebug>();
   const logicEditors = new Map<string, LogicEditorHandle>();
-  let loading: Promise<WorkspaceDebug> | undefined;
+  let loading:
+    | Promise<{
+        createWorkspaceDebug: typeof createWorkspaceDebug;
+        link: Awaited<ReturnType<EngineApi["loadExecutionDebug"]>>;
+      }>
+    | undefined;
   let retired = false;
   const project = engine.currentGame()?.projectId;
   const storageKey = project ? `monotio_agi.workspaceBreakpoints.${project}` : undefined;
@@ -61,31 +66,34 @@ export function useWorkspaceDebug(input: {
     await nextTick();
     logicEditors.get(key)?.navigate(line);
   }
-  function load(): Promise<WorkspaceDebug> {
-    loading ??= import("./workspaceDebug.ts").then(async ({ createWorkspaceDebug }) => {
-      const controller = createWorkspaceDebug({
-        link: await engine.loadExecutionDebug(),
-        breakpoints: points,
-        disabled: editor.breakpointsDisabled.value,
-        remember,
-        snapshot: () => snapshot.value,
-        profile: input.profile,
-        current: () => !retired && input.creating(),
-        reveal: (at) => {
-          void reveal(at.logic, at.line);
-        },
-        stopped: () => {
-          editor.open("debug:variables");
-        },
-      });
-      debug.value = controller;
-      if (retired) controller.dispose();
-      return controller;
-    });
-    return loading;
+  async function load(current?: () => boolean): Promise<WorkspaceDebug | undefined> {
+    const owner = engine.getProjectSession();
+    loading ??= import("./workspaceDebug.ts").then(async ({ createWorkspaceDebug }) => ({
+      createWorkspaceDebug,
+      link: await engine.loadExecutionDebug(),
+    }));
+    const { createWorkspaceDebug, link } = await loading;
+    if (retired || engine.getProjectSession() !== owner || owner?.closed || current?.() === false)
+      return undefined;
+    return (debug.value ??= createWorkspaceDebug({
+      link,
+      breakpoints: points,
+      disabled: editor.breakpointsDisabled.value,
+      remember,
+      snapshot: () => snapshot.value,
+      profile: input.profile,
+      current: () => !retired && input.creating(),
+      reveal: (at) => {
+        void reveal(at.logic, at.line);
+      },
+      stopped: () => {
+        editor.open("debug:variables");
+      },
+    }));
   }
   async function toggleBreakpoint(key: string, line: number, column?: number): Promise<void> {
     const controller = await load();
+    if (!controller) return;
     if (
       controller.state.epoch &&
       logicEditors.get(key)?.displayedSource() !== controller.sources.value[key.slice(6)]
@@ -106,7 +114,7 @@ export function useWorkspaceDebug(input: {
       return;
     }
     const controller = await load();
-    if (!input.creating()) return;
+    if (!controller || !input.creating()) return;
     await controller.run(async () => {
       if (action === "start") await controller.resume("continue");
       else if (action === "stop") await controller.stop();
@@ -117,15 +125,15 @@ export function useWorkspaceDebug(input: {
     if (debug.value) await debug.value.run(() => debug.value!.setDisabled(disabled));
     else remember(points, disabled);
   };
-  async function armRun(): Promise<void> {
+  async function armRun(current: () => boolean): Promise<void> {
     if (loading) await loading;
+    if (retired || !current()) return;
     const breakpoints = debug.value?.state.breakpoints ?? points;
     if (!editor.breakpointsDisabled.value && breakpoints.some((point) => point.enabled)) {
-      const controller = await load();
-      await controller.start();
+      const controller = await load(current);
+      if (controller && !retired && current()) await controller.start();
     } else if (debug.value?.state.epoch) await debug.value.stop();
   }
-  if (points.length) void load();
   watch(
     () => debug.value?.status.value ?? "",
     (status) => {
@@ -138,7 +146,16 @@ export function useWorkspaceDebug(input: {
       editor.debugging.value = epoch > 0;
     },
   );
-  watch(snapshot, () => debug.value?.refresh());
+  // On reload the workspace can mount before its project session is attached.
+  // Start loading saved breakpoints with that session as their owner.
+  watch(
+    snapshot,
+    (current) => {
+      if (debug.value) debug.value.refresh();
+      else if (current && points.length && engine.currentGame()?.projectId === project) void load();
+    },
+    { immediate: true },
+  );
   watch(
     () => debug.value?.state.error,
     (error) => {

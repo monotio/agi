@@ -1,6 +1,7 @@
 import { waitUntil } from "./async.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { reactive } from "vue";
 import {
   STALE_SAVE_MESSAGE,
   useAuthoringController,
@@ -30,6 +31,7 @@ import { testProjectId, testRevision } from "./identity.ts";
 import {
   saveAuthoredGame,
   clearCachedGame,
+  getStorageKey,
   loadAuthoredGame,
   readHistoryLifetime,
   updateAuthoredGameFiles,
@@ -913,8 +915,9 @@ test("handleRoomAuthoring moves the booted game to the revision it saved once th
     words: [],
   };
   const room = assembleLogic("return;", { dictionary: new Map() }).payload;
-  // The running game answers with what it holds: the room once the answer landed.
-  let running = files;
+  const exported = Promise.withResolvers<Record<string, Uint8Array>>();
+  const confirming = Promise.withResolvers<void>();
+  let confirmation: Promise<string | undefined> | undefined;
   const worker = { postMessage() {} } as unknown as Worker;
   const controller = useAuthoringController({
     state: {
@@ -927,7 +930,11 @@ test("handleRoomAuthoring moves the booted game to the revision it saved once th
       planDurableRev: "",
     },
     getWorker: () => worker,
-    query: async <T>(type: string) => (type === "exportFiles" ? (running as T) : (null as T)),
+    query: async <T>(type: string) => {
+      assert.equal(type, "exportFiles");
+      confirming.resolve();
+      return (await exported.promise) as T;
+    },
     logAgent: () => {},
     readFrames: async () => [],
     pauseEngine: () => {},
@@ -950,16 +957,29 @@ test("handleRoomAuthoring moves the booted game to the revision it saved once th
       },
     },
     () => {},
+    {
+      session: null,
+      current: () => true,
+      confirming(install) {
+        confirmation = install;
+      },
+    },
   );
 
   const stored = await loadAuthoredGame(projectId);
   assert.ok(stored);
   assert.equal(bootedGame.revision, await gameRevision(files), "not before the game holds it");
-  running = stored!.files;
+  assert.ok(confirmation, "the opening can wait for confirmation before reading storage");
   controller.roomAnswered();
+  await confirming.promise;
+  assert.equal(bootedGame.revision, await gameRevision(files));
   // The next write waits the confirmation out instead of reading it as stale.
-  assert.equal(await controller.persistSessionState(), true);
-  assert.equal(bootedGame.revision, await gameRevision(stored!.files));
+  const nextWrite = controller.persistSessionState();
+  exported.resolve(stored.files);
+  const revision = await gameRevision(stored.files);
+  assert.equal(await confirmation, revision);
+  assert.equal(await nextWrite, true);
+  assert.equal(bootedGame.revision, revision);
   assert.notEqual(bootedGame.revision, await gameRevision(files));
   assert.equal(bootedGame.behindStorage, undefined);
 
@@ -992,7 +1012,8 @@ for (const delivery of ["publish", "cancel", "replace", "failure"] as const) {
     const data = (await loadAuthoredGame(projectId))!;
     const writeGate = Promise.withResolvers<void>();
     let holdWrite = false;
-    let reachedWriteDone = false;
+    const reachedWrite = Promise.withResolvers<void>();
+    const finished = Promise.withResolvers<void>();
     t.after(() => writeGate.resolve());
     const project = openProjectSession({
       data,
@@ -1009,7 +1030,7 @@ for (const delivery of ["publish", "cancel", "replace", "failure"] as const) {
       },
       async write(request) {
         if (holdWrite) {
-          reachedWriteDone = true;
+          reachedWrite.resolve();
           await writeGate.promise;
           if (delivery === "failure") throw new Error("Browser storage refused the room write.");
         }
@@ -1040,7 +1061,10 @@ for (const delivery of ["publish", "cancel", "replace", "failure"] as const) {
       getWorker: () => worker,
       query: async <T>(type: string) => (type === "exportFiles" ? (running as T) : (null as T)),
       logAgent: (kind, message) => {
-        if (kind === "error") errors.push(message);
+        if (kind === "error") {
+          errors.push(message);
+          finished.resolve();
+        }
       },
       readFrames: async () => [],
       pauseEngine: () => {},
@@ -1051,6 +1075,7 @@ for (const delivery of ["publish", "cancel", "replace", "failure"] as const) {
         assert.equal(bootedGame.revision, computeResourceRevision(running));
         assert.equal(project.saveStatus().state, "saved");
         checkpoints++;
+        finished.resolve();
       },
       getProjectSession: () => project,
       getAutosaveWrite: async () => true,
@@ -1082,7 +1107,7 @@ for (const delivery of ["publish", "cancel", "replace", "failure"] as const) {
       if (delivery === "cancel") controller.stopRoomGeneration();
       else controller.resetSession();
       controller.roomAnswered();
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await project.flush();
       assert.equal(checkpoints, 0);
       assert.equal(project.model.capture().read("logic:2"), undefined);
       await saveTests(project, test);
@@ -1090,16 +1115,10 @@ for (const delivery of ["publish", "cancel", "replace", "failure"] as const) {
       running = Object.fromEntries(controller.getSession()!.state.getFiles());
       holdWrite = true;
       controller.roomAnswered();
-      await waitUntil(
-        () => reachedWriteDone || errors.length > 0,
-        "room answer neither wrote nor reported a failure",
-      );
+      await Promise.race([reachedWrite.promise, finished.promise]);
       assert.deepEqual(errors, []);
       writeGate.resolve();
-      await waitUntil(
-        () => (delivery === "failure" ? errors.length > 0 : checkpoints > 0 || errors.length > 0),
-        "room publication did not finish its write",
-      );
+      await finished.promise;
       if (delivery === "failure") {
         assert.equal(project.saveStatus().state, "failed");
         assert.equal(checkpoints, 0);
@@ -1123,6 +1142,160 @@ for (const delivery of ["publish", "cancel", "replace", "failure"] as const) {
         await saveTests(project, test);
       }
     }
+    await clearCachedGame(projectId);
+  });
+}
+
+for (const outcome of [
+  "opened",
+  "stopped",
+  "failed",
+  "replaced",
+  "new game",
+  "new worker",
+] as const) {
+  test(`a parked room follows its own project opening (${outcome})`, async (t) => {
+    installLocalStorageMock(t);
+    const projectId = testProjectId(`parked-room-opening-${outcome.replaceAll(" ", "-")}`);
+    const container = openContainer(new Map(Object.entries(createTestFiles())));
+    const logic = assembleLogic("return;", { dictionary: new Map() }).payload;
+    container.putResource("logic", 1, logic);
+    const files = Object.fromEntries(container.files);
+    await saveAuthoredGame(projectId, {
+      title: "Room game",
+      files,
+      words: [],
+      roomGeneration: true,
+    });
+    const game: BootedGame = {
+      installed: false,
+      projectId,
+      title: "Room game",
+      revision: computeResourceRevision(files),
+      files,
+      words: [],
+    };
+    let answered = false;
+    const project = openProjectSession({
+      data: (await loadAuthoredGame(projectId))!,
+      lifetime: (await readHistoryLifetime(projectId))!,
+      admission: {
+        runToken: "owned-room",
+        admit: async () => assert.fail("the room uses its native answer"),
+        admitPreparedRoom: async () => {
+          assert.ok(answered, "prepared admission follows the native answer");
+          return { status: "committed", expected: null, current: null, patchGeneration: 1 };
+        },
+      },
+    });
+    t.after(() => project.dispose());
+    const opening = Promise.withResolvers<typeof project | null>();
+    const waiting = Promise.withResolvers<void>();
+    let mounted: typeof project | null = null;
+    let ownsOpening = true;
+    let booted = game;
+    let worker: Worker | null = null;
+    const ui = reactive({
+      phase: "running" as const,
+      powerUp: createMockPowerUp(),
+      agentTask: null,
+      agentLog: [],
+      profile: "2.936",
+      worldTick: 0,
+      planDurableRev: "",
+      roomGeneration: null as RoomGenerationUiState | null,
+    });
+    const published = Promise.withResolvers<string | undefined>();
+    const controller = useAuthoringController({
+      state: ui,
+      getWorker: () => worker,
+      query: async <T>() => null as T,
+      logAgent: (kind, message) => {
+        if (kind === "error") published.resolve(message);
+      },
+      readFrames: async () => [],
+      pauseEngine: () => {},
+      resumeEngine: () => {},
+      getBootedGame: () => booted,
+      setBootedGame: () => {},
+      flushAutosave: async () => published.resolve(undefined),
+      getProjectSession: () => mounted,
+      getAutosaveWrite: async () => true,
+      clearAutosave: () => {},
+      awaitPatched: ackPatch,
+      configForGame: (_p, config) => config,
+      getLlmConfig: () => ({ provider: "stub", apiKey: "", model: "offline-stub" }),
+    });
+    t.after(() => {
+      controller.resetSession();
+      opening.resolve(null);
+    });
+    let generated = false;
+    const result = controller.handleRoomAuthoring(
+      { op: "room", context: { room: 2 } },
+      {
+        handle: async () => {
+          generated = true;
+          controller.getSession()!.state.container.putResource("logic", 2, logic);
+          return "Room created";
+        },
+      },
+      () => {},
+      {
+        session: () => {
+          waiting.resolve();
+          return opening.promise;
+        },
+        current: (session) => ownsOpening && mounted === session,
+      },
+    );
+    assert.equal(
+      await Promise.race([waiting.promise, result]),
+      undefined,
+      "the room answer waits for the opening",
+    );
+    assert.equal(generated, false, "the agent starts from the opened project");
+    if (outcome === "opened") {
+      mounted = project;
+      opening.resolve(project);
+      assert.equal(await result, "Room created");
+      assert.equal(project.model.capture().read("logic:2"), undefined);
+      answered = true;
+      controller.roomAnswered();
+      assert.equal(await published.promise, undefined);
+      assert.ok(project.model.capture().read("logic:2"), "room 2 is editable");
+      await project.flush();
+    } else {
+      if (outcome === "stopped") {
+        controller.stopRoomGeneration();
+        assert.equal(await result, "", "Stop releases the parked request before the opening ends");
+        mounted = project;
+        opening.resolve(project);
+      } else if (outcome === "failed") {
+        opening.reject(new Error("The editor could not open."));
+        await waitUntil(
+          () => !!ui.roomGeneration?.error || ui.roomGeneration === null,
+          "the opening failure is handled",
+        );
+        assert.equal(ui.roomGeneration, null, "an opening failure releases the room without Retry");
+        assert.match(ui.powerUp.error, /reload/i);
+      } else {
+        if (outcome === "replaced") ownsOpening = false;
+        if (outcome === "new game") booted = { ...game };
+        if (outcome === "new worker") worker = { postMessage() {} } as unknown as Worker;
+        mounted = project;
+        opening.resolve(project);
+      }
+      assert.equal(await result, "");
+      controller.roomAnswered();
+      assert.equal(generated, false);
+      assert.equal(ui.roomGeneration, null);
+      assert.equal(project.model.capture().read("logic:2"), undefined);
+    }
+    const stored = (await loadAuthoredGame(projectId))!;
+    const savedRoom = openContainer(new Map(Object.entries(stored.files))).getResource("logic", 2);
+    if (outcome === "opened") assert.deepEqual(savedRoom, logic);
+    else assert.equal(savedRoom, null);
     await clearCachedGame(projectId);
   });
 }
@@ -2925,6 +3098,143 @@ for (const action of ["retry", "stop"] as const) {
     if (action === "stop") assert.equal(state.roomGeneration, null);
     controller.resetSession();
     await clearCachedGame(projectId);
+  });
+}
+
+for (const outcome of [
+  "retry",
+  "stop before commit",
+  "stop after commit",
+  "replaced",
+  "index failure",
+] as const) {
+  test(`a standalone room answers only with a saved room in its own project (${outcome})`, async (t) => {
+    const projectId = testProjectId(`standalone-room-${outcome.replaceAll(" ", "-")}`);
+    t.after(() => clearCachedGame(projectId));
+    installLocalStorageMock(t);
+    const files = createTestFiles();
+    await saveAuthoredGame(projectId, { title: "Room game", files, words: [] });
+    const game: BootedGame = {
+      installed: false,
+      projectId,
+      title: "Room game",
+      files,
+      words: [],
+      revision: await gameRevision(files),
+      historyLifetime: await readHistoryLifetime(projectId),
+    };
+    const state = {
+      phase: "running" as const,
+      powerUp: createMockPowerUp(),
+      agentTask: null,
+      agentLog: [],
+      profile: "2.936",
+      worldTick: 0,
+      planDurableRev: "",
+      roomGeneration: null as RoomGenerationUiState | null,
+    };
+    let reload = false;
+    const controller = useAuthoringController({
+      state,
+      getWorker: () => null,
+      query: async <T>() => null as T,
+      logAgent: () => {},
+      readFrames: async () => [],
+      pauseEngine: () => {},
+      resumeEngine: () => {},
+      getBootedGame: () => game,
+      setBootedGame: () => {},
+      flushAutosave: async () => {},
+      getAutosaveWrite: async () => true,
+      clearAutosave: () => {},
+      awaitPatched: ackPatch,
+      onBehindStorage: () => {
+        reload = true;
+      },
+    });
+    t.after(() => controller.resetSession());
+    const author = AgentSession.fromAuthoredData(mockConfig, () => {}, files, []);
+    controller.setSession(author);
+    const room = assembleLogic("return;", { dictionary: new Map() }).payload;
+    let generated = 0;
+    let rejected = false;
+    let lifetimeReads = 0;
+    const get = records.get.bind(records);
+    const set = records.set.bind(records);
+    t.mock.method(records, "get", (key: IDBValidKey) => {
+      // The write transaction reads the lifetime after the gate and the body read.
+      if (generated && key === `lifetime/${projectId}` && ++lifetimeReads === 3) {
+        if (outcome === "stop before commit") controller.stopRoomGeneration();
+        if (outcome === "replaced") {
+          // A second tab recreated the project at the same generation before this write.
+          set(projectId, { ...(get(projectId) as object), title: "Replacement" });
+          set(key, { projectId: key, epoch: "replacement-lifetime", deleted: false });
+        }
+      }
+      return get(key);
+    });
+    t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+      if (key === projectId && outcome === "retry" && !rejected) {
+        rejected = true;
+        throw new DOMException("Quota injected", "QuotaExceededError");
+      }
+      return set(key, value);
+    });
+    const setIndex = localStorage.setItem.bind(localStorage);
+    t.mock.method(localStorage, "setItem", (key: string, value: string) => {
+      if (key === getStorageKey(projectId)) {
+        if (outcome === "stop after commit") controller.stopRoomGeneration();
+        if (outcome === "index failure")
+          throw new DOMException("Quota injected", "QuotaExceededError");
+      }
+      setIndex(key, value);
+    });
+    let response: string | undefined;
+    const result = controller
+      .handleRoomAuthoring(
+        { op: "room", context: { room: 2 } },
+        {
+          handle: async () => {
+            generated++;
+            author.state.container.putResource("logic", 2, room);
+            return "Room created";
+          },
+        },
+        () => {},
+      )
+      .then((answer) => (response = answer));
+    if (outcome === "retry" || outcome === "replaced") {
+      await waitUntil(
+        () => Boolean(state.roomGeneration?.error) || response !== undefined,
+        "storage attempted to save the room",
+      );
+      assert.equal(response, undefined, "a refused save leaves the room request parked");
+      assert.equal(author.state.container.getResource("logic", 2), null);
+      if (outcome === "retry") controller.retryRoomGeneration();
+      else controller.stopRoomGeneration();
+    } else if (outcome === "index failure") {
+      await waitUntil(
+        () => Boolean(state.roomGeneration?.error) || response !== undefined,
+        "storage attempted to save the room",
+      );
+      assert.equal(response, "Room created", "the committed body authorizes the room answer");
+    }
+    const answered = outcome === "retry" || outcome === "index failure";
+    assert.equal(await result, answered ? "Room created" : "");
+    assert.equal(generated, 1, "Retry saves the staged room without generating again");
+    const stored = (await loadAuthoredGame(projectId))!;
+    if (outcome === "replaced") assert.equal(stored.title, "Replacement");
+    const savedRoom = openContainer(new Map(Object.entries(stored.files))).getResource("logic", 2);
+    if (answered || outcome === "stop after commit") assert.deepEqual(savedRoom, room);
+    else assert.equal(savedRoom, null);
+    if (outcome === "stop after commit") {
+      assert.equal(game.behindStorage, true);
+      assert.equal(reload, true);
+    }
+    if (!answered) {
+      assert.equal(state.roomGeneration, null);
+      assert.equal(author.state.container.getResource("logic", 2), null);
+    }
   });
 }
 

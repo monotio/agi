@@ -58,6 +58,8 @@ import type { EngineApi } from "../src/engine/engineContext.ts";
 import type { AiSettingsApi } from "../src/settings/useAiSettings.ts";
 import { createShellBridge } from "../src/shell/shellBridge.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
+import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { testProjectId } from "./identity.ts";
 
 // gameTemplates.ts loads the bundled adventure briefs as `?raw` text — a
@@ -137,6 +139,12 @@ function installLocalStorage(t: { after(callback: () => void): void }): void {
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
     value: {
+      get length() {
+        return values.size;
+      },
+      key(index: number) {
+        return [...values.keys()][index] ?? null;
+      },
       getItem(key: string): string | null {
         return values.get(key) ?? null;
       },
@@ -573,6 +581,90 @@ test("a stored project archive carries only the card's own physical sidecars", a
   assert.equal(opened.map?.notes["7"], "own map");
   assert.equal(opened.history?.recording.segments.map((s) => s.id).join(","), "imp.s1");
   assert.equal(opened.backupWarning, undefined, "a complete backup carries no warning");
+});
+
+test("a project backup warns about omitted edits until Undo restores the saved text", async (t) => {
+  const cleanup = cleanupAfter(t);
+  installLocalStorage(t);
+  const { downloads } = installDownloads(t);
+  const { files } = gameContainer();
+  const id = testProjectId("export-draft-undo");
+  const saved = "Saved notes";
+  assert.equal(
+    await saveAuthoredGame(id, {
+      title: "Draft backup",
+      provider: "stub",
+      model: "offline-stub",
+      files,
+      words: [],
+      workspace: writeProjectWorkspace({ notes: saved }),
+    }),
+    true,
+  );
+  const target = await bindSavedProgressTarget(id);
+  assert.ok(target);
+  cleanup.later(() => removeProjectWithProgress(target, []));
+  const meta = getCachedGameMeta(id);
+  assert.ok(meta);
+  const drafts = openProjectDrafts({
+    projectId: id,
+    lifetime: target.bodyEpoch,
+    read: () => saved,
+  });
+  t.after(() => drafts.dispose());
+  await drafts.ready;
+  const lib = library(fakeEngine());
+  drafts.stage([{ key: "notes", content: "Unsaved notes" }]);
+  await drafts.flush();
+  await lib.onExportLibraryGame(meta, true);
+  assert.match(lib.exportRefusal.value, /Drafts stay in this browser/);
+  assert.match((await readGameZip(await downloads[0]!.bytes())).backupWarning ?? "", /incomplete/i);
+
+  assert.equal(drafts.undo(), true);
+  const journalKey = localStorage.key(localStorage.length - 1)!;
+  const undoJournal = localStorage.getItem(journalKey);
+  assert.ok(journalKey.startsWith(`monotio_agi.part-drafts/${id}/`));
+  assert.ok(undoJournal);
+  await lib.onExportLibraryGame(meta, true);
+  assert.equal(lib.exportRefusal.value, "", "the Undo journal supersedes the older stored edit");
+  assert.equal(
+    localStorage.getItem(journalKey),
+    undoJournal,
+    "backup leaves the journal untouched",
+  );
+  await drafts.flush();
+  assert.deepEqual(drafts.changes(), [{ key: "notes", content: saved }]);
+  await lib.onExportLibraryGame(meta, true);
+  assert.equal(lib.exportRefusal.value, "");
+  assert.equal((await readGameZip(await downloads[2]!.bytes())).backupWarning, undefined);
+
+  drafts.stage([{ key: "notes", content: "New unsaved notes" }]);
+  const pendingJournal = localStorage.getItem(journalKey);
+  assert.ok(pendingJournal);
+  const draftKey = `part-drafts/${id}/notes`;
+  const get = records.get.bind(records);
+  const concurrentFlush = t.mock.method(records, "get", (key: IDBValidKey) => {
+    const snapshot = get(key);
+    if (key === draftKey && localStorage.getItem(journalKey) === pendingJournal) {
+      // Another tab publishes the pending receipt after this backup's snapshot.
+      records.set(draftKey, { ...JSON.parse(pendingJournal), content: "New unsaved notes" });
+      localStorage.removeItem(journalKey);
+    }
+    return snapshot;
+  });
+  await lib.onExportLibraryGame(meta, true);
+  concurrentFlush.mock.restore();
+  assert.equal(
+    localStorage.getItem(journalKey),
+    null,
+    "the flush removed its journal during backup",
+  );
+  assert.match(lib.exportRefusal.value, /Drafts stay in this browser/);
+  assert.match((await readGameZip(await downloads[3]!.bytes())).backupWarning ?? "", /incomplete/i);
+
+  localStorage.setItem(journalKey, JSON.stringify({ ...JSON.parse(undoJournal), version: 2 }));
+  await lib.onExportLibraryGame(meta, true);
+  assert.match(lib.exportRefusal.value, /Drafts could not be checked/);
 });
 
 test("a stored download refuses when the body is recreated while it prepares", async (t) => {

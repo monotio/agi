@@ -7,6 +7,7 @@
 import type { ProfileId } from "../../../src/runtime/profile.ts";
 import type { AgentHandler, LlmRequest } from "../agent/hostRequests.ts";
 import type { AgiAudio } from "../audio/AgiAudio.ts";
+import { WORKER_SOUND_STREAM_NAMESPACE } from "../audio/soundTiming.ts";
 import { deliverSoundTick } from "../audio/useAudioController.ts";
 import type { BootedGame, Frame } from "../project/gameTypes.ts";
 import type { HistoryBatch } from "../../../src/agent/history.ts";
@@ -109,6 +110,20 @@ export interface WorkerLinkOptions {
 export function useWorkerLink(options: WorkerLinkOptions) {
   const { state, hook, onFrame, logAgent, observationListeners } = options;
   const deps = {} as WorkerLinkDeps;
+
+  let workerSoundEpoch = 0;
+  let boundSoundAudio: AgiAudio | null = null;
+  let boundSoundEpoch = 0;
+  function bindWorkerSoundStream(epoch: number): AgiAudio | null {
+    const audio = options.audio;
+    if (!audio) return null;
+    if (boundSoundAudio !== audio || boundSoundEpoch !== epoch) {
+      audio.bindStreamNamespace({ namespace: WORKER_SOUND_STREAM_NAMESPACE, epoch });
+      boundSoundAudio = audio;
+      boundSoundEpoch = epoch;
+    }
+    return audio;
+  }
 
   /**
    * The worker's room-authoring suspension is a named audio pause owner, not
@@ -237,6 +252,8 @@ export function useWorkerLink(options: WorkerLinkOptions) {
 
   function wireWorker(w: Worker): void {
     abandonHostRequest();
+    const soundEpoch = ++workerSoundEpoch;
+    bindWorkerSoundStream(soundEpoch);
     // Trace stream instance last seen from this worker; an epoch change
     // means the worker reset or re-armed the channel, so stale records drop.
     let traceEpochSeen = -1;
@@ -244,6 +261,10 @@ export function useWorkerLink(options: WorkerLinkOptions) {
     // type error here, so deleting one fails `npm run check` at compile time.
     const handlers: WorkerOutboundHandlers = {
       missedSentence: (msg) => deps.missedSentence?.(msg),
+      // Opening inspection is answered only on the dedicated short-lived
+      // worker gamePreview spawns; a game session never consumes one.
+      gameInspection: () => {},
+      gameInspectionError: () => {},
       // Query replies — each settles its pending promise with the payload the
       // request asked for (see WorkerQueryReplies / WorkerQueryPayload).
       engineState: (msg) => workerQueries.resolveQuery(msg.id, msg.state),
@@ -431,9 +452,19 @@ export function useWorkerLink(options: WorkerLinkOptions) {
       sound: () => {
         state.soundPlaying = true;
       },
-      soundOutput: (msg) => options.audio?.output(msg.output),
+      soundOutput: (msg) => bindWorkerSoundStream(soundEpoch)?.output(msg.output),
       soundTick: (msg) => {
-        if (options.audio) deliverSoundTick(options.audio, msg);
+        const audio = bindWorkerSoundStream(soundEpoch);
+        if (audio) {
+          deliverSoundTick(audio, {
+            ...msg,
+            stream: {
+              namespace: msg.stream.namespace,
+              epoch: soundEpoch,
+              generation: msg.stream.generation,
+            },
+          });
+        }
         if (msg.complete) state.soundPlaying = false;
       },
       soundPaused: (msg) => setWorkerAudioPause(msg.paused),

@@ -20,7 +20,7 @@ export interface AgentLogEntry {
 export interface AgentLoggerState {
   agentLog: AgentLogEntry[];
   agentTask: AgentRunState | null;
-  omittedEntries?: number;
+  omittedLogEntries?: number;
   powerUp?: {
     feedStart: number;
     feedStartSeq?: number;
@@ -40,7 +40,6 @@ export interface AgentLogger {
 
 const MAX_AUDIO_PREVIEWS = 8;
 const MAX_AUDIO_PREVIEW_BYTES = 8 * 1024 * 1024;
-
 const MAX_LOG_ENTRIES = 500;
 const MAX_LOG_BYTES = 2 * 1024 * 1024;
 
@@ -116,13 +115,20 @@ function takeAudio(data: unknown): { previews: AgentLogAudio[]; serializable: un
 /** Create an isolated agent activity logger and audio preview manager. */
 export function createAgentLogger(
   state: AgentLoggerState,
-  options?: { maxEntries?: number; maxBytes?: number },
+  options?: {
+    maxEntries?: number;
+    maxBytes?: number;
+    initialOmittedEntries?: number;
+    initialSeq?: number;
+  },
 ): AgentLogger {
   const maxEntries = options?.maxEntries ?? MAX_LOG_ENTRIES;
   const maxBytes = options?.maxBytes ?? MAX_LOG_BYTES;
-  let nextSeq = 0;
-  let omittedEntries = 0;
-  let currentBytes = 0;
+  let nextSeq =
+    options?.initialSeq ?? state.agentLog.reduce((max, entry) => Math.max(max, entry.seq ?? 0), 0);
+  let omittedEntries = options?.initialOmittedEntries ?? state.omittedLogEntries ?? 0;
+  if (omittedEntries > 0) state.omittedLogEntries = omittedEntries;
+  let currentBytes = state.agentLog.reduce((sum, entry) => sum + estimateEntryBytes(entry), 0);
   const audioPreviewUrls: { entryId: string; url: string }[] = [];
 
   function estimateEntryBytes(entry: AgentLogEntry): number {
@@ -165,7 +171,7 @@ export function createAgentLogger(
         enumerable: true,
       });
     } catch {
-      (window as unknown as { __AGI_TRACE__?: AgentLogEntry[] }).__AGI_TRACE__ = traceAgentLog();
+      window.__AGI_TRACE__ = traceAgentLog();
     }
   }
 
@@ -219,7 +225,7 @@ export function createAgentLogger(
       const evicted = state.agentLog.shift()!;
       currentBytes = Math.max(0, currentBytes - estimateEntryBytes(evicted));
       omittedEntries++;
-      state.omittedEntries = omittedEntries;
+      state.omittedLogEntries = omittedEntries;
       if (state.powerUp && state.powerUp.feedStart > 0) {
         state.powerUp.feedStart = Math.max(0, state.powerUp.feedStart - 1);
       }
@@ -238,7 +244,7 @@ export function createAgentLogger(
     state.agentLog = [];
     currentBytes = 0;
     omittedEntries = 0;
-    state.omittedEntries = 0;
+    state.omittedLogEntries = 0;
     if (state.powerUp) {
       state.powerUp.feedStart = 0;
       state.powerUp.feedStartSeq = nextSeq + 1;

@@ -193,6 +193,7 @@ let downloadScanSeq = 0;
 watch(confirmDownload, (opened) => {
   const seq = ++downloadScanSeq;
   if (!opened) return;
+  libraryActionError.value = "";
   cardUnbuiltExits.value = [];
   cardScanStatus.value = "pending";
   void import("../world/unbuiltExits.ts")

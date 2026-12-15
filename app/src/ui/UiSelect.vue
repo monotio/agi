@@ -1,4 +1,5 @@
-<script setup lang="ts" generic="T extends string | number">
+<script setup lang="ts" generic="T extends string | number | undefined">
+import { useTemplateRef, watchEffect } from "vue";
 import UiIcon from "./UiIcon.vue";
 
 /**
@@ -14,11 +15,21 @@ const { size = "md", block = false } = defineProps<{
 }>();
 const model = defineModel<T>({ required: true });
 defineOptions({ inheritAttrs: false });
+const control = useTemplateRef("control");
+watchEffect(
+  () => {
+    const element = control.value;
+    if (!element) return;
+    if (model.value === undefined) element.removeAttribute("value");
+    else element.setAttribute("value", String(model.value));
+  },
+  { flush: "post" },
+);
 </script>
 
 <template>
   <span class="ui-select" :class="[`ui-select--${size}`, { 'ui-select--block': block }]">
-    <select v-model="model" class="ui-select__control" v-bind="$attrs">
+    <select ref="control" v-model="model" class="ui-select__control" v-bind="$attrs">
       <slot />
     </select>
     <UiIcon class="ui-select__chevron" name="chevron-down" :size="16" />

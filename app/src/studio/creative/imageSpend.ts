@@ -1,5 +1,5 @@
 import type { ReportedSpend } from "../../agent/reportedSpend.ts";
-import type { OpenAiImageUsage } from "./openaiImageProvider.ts";
+import type { CreativeImageUsage } from "./imageProvider.ts";
 
 /** The same token rates used to pause image requests at the shared budget. */
 function imageTokenRates(model: string) {
@@ -36,7 +36,7 @@ function imageTokenRates(model: string) {
   return null;
 }
 
-export function imageReportedSpend(model: string, usage?: OpenAiImageUsage): ReportedSpend {
+export function imageReportedSpend(model: string, usage?: CreativeImageUsage): ReportedSpend {
   const rate = imageTokenRates(model);
   if (!rate) return { amount: 0, priceKnown: false, incomplete: true };
   const cached = usage?.inputCachedTokens ?? 0;

@@ -23,7 +23,6 @@ import {
 
 import TouchControls from "./TouchControls.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
-import TransportBar from "../history/TransportBar.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { usePresentation } from "./usePresentation.ts";
 import { useShellBridge } from "../shell/shellBridge.ts";
@@ -75,6 +74,7 @@ const props = defineProps<{
 const DebugDock = defineAsyncComponent(() => import("../inspector/DebugDock.vue"));
 const GuidedPlacement = defineAsyncComponent(() => import("./GuidedPlacement.vue"));
 const InspectorOverlay = defineAsyncComponent(() => import("../inspector/InspectorOverlay.vue"));
+const TransportBar = defineAsyncComponent(() => import("../history/TransportBar.vue"));
 
 const engine = useEngineApi();
 const clickWalk = useClickWalk();
@@ -171,6 +171,7 @@ function onFocusMove(): void {
   }, 0);
 }
 let gamepadTimer: ReturnType<typeof setInterval> | null = null;
+let gamepadDiscoveryTimer: ReturnType<typeof setInterval> | null = null;
 /** The last sample posted; the worker hears only changes, never a 60 Hz stream. */
 let gamepadSent = "null";
 function postGamepad(sample: JoystickSample | null): void {
@@ -182,6 +183,11 @@ function postGamepad(sample: JoystickSample | null): void {
 function releaseGamepad(): void {
   gamepadSent = "null";
   sendJoystick(null);
+}
+function releaseWindowInput(): void {
+  releaseGamepad();
+  resetScreenPointer();
+  releaseTouchMovement();
 }
 /**
  * The pad follows the keyboard's owner (useGameKeys): while a page control,
@@ -205,6 +211,26 @@ const pollGamepad = createGamepadPoll({
   promptKey: onVirtualKey,
   presentation: () => screenPresentation.value,
 });
+function startGamepadPolling(): void {
+  if (gamepadTimer === null)
+    gamepadTimer = setInterval(() => {
+      if (!connectedGamepad()) {
+        stopGamepadPolling();
+        return;
+      }
+      pollGamepad();
+    }, 1000 / 60);
+}
+function stopGamepadPolling(): void {
+  if (gamepadTimer === null) return;
+  clearInterval(gamepadTimer);
+  gamepadTimer = null;
+  if (gamepadSent !== "null") releaseGamepad();
+}
+function updateGamepadPolling(): void {
+  if (connectedGamepad()) startGamepadPolling();
+  else stopGamepadPolling();
+}
 watch(
   () =>
     state.paused ||
@@ -224,34 +250,41 @@ onMounted(() => {
   document.addEventListener("focusout", onFocusMove);
   window.addEventListener("focus", onFocusMove);
   window.addEventListener("blur", onFocusMove);
-  window.addEventListener("blur", releaseGamepad);
-  document.addEventListener("visibilitychange", releaseGamepad);
-  window.addEventListener("blur", resetScreenPointer);
-  document.addEventListener("visibilitychange", resetScreenPointer);
+  window.addEventListener("blur", releaseWindowInput);
+  document.addEventListener("visibilitychange", releaseWindowInput);
   window.addEventListener("pointerup", onWindowPointerEnd);
   window.addEventListener("pointercancel", onWindowPointerEnd);
-  gamepadTimer = setInterval(pollGamepad, 1000 / 60);
+  window.addEventListener("gamepadconnected", updateGamepadPolling);
+  window.addEventListener("gamepaddisconnected", updateGamepadPolling);
+  updateGamepadPolling();
+  // Browsers can reveal a pad in navigator.getGamepads() on first button press
+  // without firing gamepadconnected; check cheaply until 60 Hz polling starts.
+  gamepadDiscoveryTimer = setInterval(() => {
+    if (gamepadTimer === null && connectedGamepad()) startGamepadPolling();
+  }, 250);
   readKeyboard();
 });
 onBeforeUnmount(() => {
   clearFocusMoveTimer();
   movementDriver.dispose();
-  resetScreenPointer();
+  releaseWindowInput();
   clearLongPressTimer();
   screenMoveTask.cancel();
   // The next game screen mounts its own canvas and stage.
   presentation.closeScreen();
-  releaseGamepad();
-  window.removeEventListener("blur", releaseGamepad);
-  document.removeEventListener("visibilitychange", releaseGamepad);
-  window.removeEventListener("blur", resetScreenPointer);
-  document.removeEventListener("visibilitychange", resetScreenPointer);
+  window.removeEventListener("blur", releaseWindowInput);
+  document.removeEventListener("visibilitychange", releaseWindowInput);
   window.removeEventListener("pointerup", onWindowPointerEnd);
   window.removeEventListener("pointercancel", onWindowPointerEnd);
-  if (gamepadTimer !== null) {
-    clearInterval(gamepadTimer);
-    gamepadTimer = null;
+  window.removeEventListener("gamepadconnected", updateGamepadPolling);
+  window.removeEventListener("gamepaddisconnected", updateGamepadPolling);
+  if (gamepadDiscoveryTimer !== null) {
+    clearInterval(gamepadDiscoveryTimer);
+    gamepadDiscoveryTimer = null;
   }
+  stopGamepadPolling();
+  if (bridge.focusGameInput === focusGameInputBridge) bridge.focusGameInput = () => {};
+  if (bridge.fillGameInput === fillGameInputBridge) bridge.fillGameInput = () => {};
   document.removeEventListener("keydown", onHelpEscape, true);
   document.removeEventListener("pointerdown", onHelpOutside);
   document.removeEventListener("focusin", onFocusMove);
@@ -259,7 +292,13 @@ onBeforeUnmount(() => {
   window.removeEventListener("focus", onFocusMove);
   window.removeEventListener("blur", onFocusMove);
 });
-watch(() => props.inspectorDocked, readKeyboard);
+watch(
+  () => props.inspectorDocked,
+  () => {
+    releaseTouchMovement();
+    readKeyboard();
+  },
+);
 watch(
   [gameFocused, () => props.inspectorDocked, () => props.touchControls, () => state.phase],
   ([focused, creating, touch, phase]) =>
@@ -872,6 +911,14 @@ watch(
 function claimGameFocus(): void {
   if (document.activeElement === document.body) focusInput();
 }
+function focusGameInputBridge(): void {
+  void nextTick(focusInput);
+}
+function fillGameInputBridge(command: string): void {
+  inputLine.value = command;
+  sendEdit(command);
+  void nextTick(focusInput);
+}
 
 function triggerKey(code: number): void {
   resumeAudio();
@@ -1012,14 +1059,18 @@ function onCompositionEnd(event: CompositionEvent): void {
 
 let touchMovementActive = false;
 
+function releaseTouchMovement(): void {
+  // Match the release to its press: walking may have opened a dialog, and
+  // a navigation gesture may end after that dialog has already closed.
+  const wasWalking = touchMovementActive;
+  touchMovementActive = false;
+  if (wasWalking && state.phase === "running") sendDirection(0);
+}
+
 function onTouchDirection(dir: number): void {
   resumeAudio();
   if (dir === 0) {
-    // Match the release to its press: walking may have opened a dialog, and
-    // a navigation gesture may end after that dialog has already closed.
-    const wasWalking = touchMovementActive;
-    touchMovementActive = false;
-    if (wasWalking && state.phase === "running") sendDirection(0);
+    releaseTouchMovement();
     return;
   }
   if (state.phase !== "running" || agentBlocksGame.value || state.prompt) return;
@@ -1233,12 +1284,8 @@ onMounted(() => {
   if (!props.touchControls) nextTick(claimGameFocus);
   // Callers close whatever held the keyboard first (the agent, a sheet);
   // the input re-enables on the next render, so focus lands after it.
-  bridge.focusGameInput = () => void nextTick(focusInput);
-  bridge.fillGameInput = (command) => {
-    inputLine.value = command;
-    sendEdit(command);
-    void nextTick(focusInput);
-  };
+  bridge.focusGameInput = focusGameInputBridge;
+  bridge.fillGameInput = fillGameInputBridge;
 });
 
 /** Scroll the game screen to the top of the visible viewport (keyboard up). */
@@ -1418,9 +1465,9 @@ defineExpose({
       <div class="play-hints">
         <!-- Phone browsers start sound only from a tap or key press. -->
         <span
-          v-if="state.soundLocked && !state.soundMuted && !state.paused"
           class="sound-hint"
           data-testid="sound-hint"
+          :aria-hidden="!state.soundLocked || state.soundMuted || state.paused"
         >
           {{ touchControls ? "Tap for sound" : "Click or press a key for sound" }}
         </span>
@@ -1631,7 +1678,7 @@ defineExpose({
   margin-left: -12px;
   cursor: ew-resize;
   touch-action: none;
-  z-index: 2;
+  z-index: var(--z-sticky);
 }
 .split-handle::before {
   content: "";
@@ -1687,12 +1734,19 @@ defineExpose({
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-3);
+  max-width: 100%;
   margin-left: auto;
   color: var(--ink-3);
   font: var(--text-xs) / var(--leading-tight) var(--font-sans);
 }
 .sound-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Keep the seek target steady when sound unlocks or playback pauses. */
+.sound-hint[aria-hidden="true"] {
+  visibility: hidden;
 }
 .key-help {
   position: relative;
@@ -1733,6 +1787,13 @@ defineExpose({
     gap: var(--space-2) var(--space-4);
     padding: var(--space-2) var(--space-4);
   }
+  /* Reserve the timeline row while TransportBar loads so the sound hint
+     and buttons stay under the player's finger. */
+  .play-strip:has(> .play-hints:only-child)::before {
+    content: "";
+    flex: 1 1 360px;
+    height: var(--control-h-sm);
+  }
   .play-hints {
     flex-basis: 100%;
     justify-content: flex-end;
@@ -1747,6 +1808,16 @@ defineExpose({
     right: var(--space-4);
     left: var(--space-4);
     width: auto;
+  }
+}
+@media (max-width: 900px) and (orientation: portrait) {
+  .sound-hint[aria-hidden="true"] {
+    display: none;
+  }
+}
+@media (max-width: 600px) {
+  .play-strip:has(> .play-hints:only-child)::before {
+    height: var(--control-h-touch);
   }
 }
 @media (max-width: 520px) {
@@ -1780,7 +1851,7 @@ defineExpose({
   align-items: center;
   gap: var(--space-2);
   flex: none;
-  height: 24px;
+  height: var(--control-h-xs);
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-pill);

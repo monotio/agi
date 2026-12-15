@@ -149,6 +149,9 @@ for (const [width, height] of [
     const hint = page.getByTestId("sound-hint");
     await expect(hint).toBeVisible();
     await expect(hint).toHaveText("Click or press a key for sound");
+    const timeline = page.getByTestId("history-timeline");
+    await expect(timeline).toBeVisible();
+    const lockedTimeline = await timeline.boundingBox();
     await expect.poll(() => stripHintOverlaps(page)).toEqual([]);
     const lockedGeometry = await stripGeometry(page);
     await page.screenshot({ path: test.info().outputPath(`${width}-sound-locked.png`) });
@@ -207,6 +210,9 @@ for (const [width, height] of [
     // Deliberate pause hides the hint and suppresses gesture unlock while paused.
     await page.getByTestId("btn-transport-pause").click();
     await expect(hint).toBeHidden();
+    expect(await timeline.boundingBox(), "pausing keeps the seek target in place").toEqual(
+      lockedTimeline,
+    );
     const resumeBeforePausedKey = await page.evaluate(() =>
       (
         window as unknown as { __audioUnlockProbe: AudioUnlockProbe }
@@ -253,6 +259,9 @@ for (const [width, height] of [
       )
       .toBe("running");
     expect(await stripGeometry(page)).toEqual(lockedGeometry);
+    expect(await timeline.boundingBox(), "unlocking sound keeps the seek target in place").toEqual(
+      lockedTimeline,
+    );
 
     // An OS interruption shows the hint again; clicking the hint itself exercises
     // the window capture listener directly and unlocks back to running.
@@ -348,13 +357,27 @@ test.describe("phone audio unlock", () => {
   test("phone tap-for-sound hint keeps controls still, clears via window capture, and stays clear of strip controls @phone", async ({
     page,
   }) => {
-    await bootTutorialLocked(page, 390, 844);
-
+    // Let the game start before the timeline arrives, as on a cold phone load.
+    const release = Promise.withResolvers<void>();
+    await page.route("**/TransportBar.vue*", async (route) => {
+      await release.promise;
+      await route.continue();
+    });
     const hint = page.getByTestId("sound-hint");
-    await expect(hint).toBeVisible();
-    await expect(hint).toHaveText("Tap for sound");
+    const timeline = page.getByTestId("history-transport");
+    let lockedGeometry;
+    try {
+      await bootTutorialLocked(page, 390, 844);
+      await expect(hint).toBeVisible();
+      await expect(hint).toHaveText("Tap for sound");
+      await expect(timeline).toHaveCount(0);
+      lockedGeometry = await stripGeometry(page);
+    } finally {
+      release.resolve();
+    }
+    await expect(timeline).toBeVisible();
+    expect(await stripGeometry(page)).toEqual(lockedGeometry);
     await expect.poll(() => stripHintOverlaps(page)).toEqual([]);
-    const lockedGeometry = await stripGeometry(page);
     await page.screenshot({ path: test.info().outputPath("390-sound-locked.png") });
 
     // Tapping the hint itself (no handler on the span) proves the window capture

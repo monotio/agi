@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import {
-  inspectGame,
-  type PreviewWorkerInbound,
-  type PreviewWorkerOutbound,
-} from "../src/library/gameInspection.ts";
+import type { PreviewWorkerInbound, PreviewWorkerOutbound } from "../src/library/gameInspection.ts";
+import { createWorkerContext, type WorkerPorts } from "../src/worker/context.ts";
+import { onWorkerMessage } from "../src/worker/dispatch.ts";
+import type { WorkerControl } from "../src/worker/workerProtocol.ts";
 
 /** Only the worker transport and PNG encoding are fake; inspection runs the real Engine. */
 export function installPreviewWorkerFixture(t: { after(callback: () => void): void }): void {
@@ -14,17 +13,19 @@ export function installPreviewWorkerFixture(t: { after(callback: () => void): vo
       postMessage(data: PreviewWorkerInbound) {
         assert.ok(
           Object.keys(data).every((key) =>
-            ["files", "words", "profile", "legacyRoomMemory"].includes(key),
+            ["type", "files", "words", "profile", "legacyRoomMemory"].includes(key),
           ),
           "private project data must stay outside the preview worker",
         );
-        void inspectGame(structuredClone(data)).then(
-          (result) => this.onmessage?.({ data: { result } }),
-          (error: unknown) =>
-            this.onmessage?.({
-              data: { error: error instanceof Error ? error.message : String(error) },
-            }),
-        );
+        const ports: WorkerPorts = {
+          control: (message: WorkerControl) => {
+            if (message.type === "gameInspection" || message.type === "gameInspectionError")
+              this.onmessage?.({ data: message });
+          },
+          presentation: () => {},
+          now: () => 0,
+        };
+        onWorkerMessage(createWorkerContext(ports), structuredClone(data));
       }
     },
     document: {

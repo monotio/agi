@@ -160,8 +160,8 @@ export function providerFailureDetail(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-/** The kind for an OpenAI image failure, which the image provider already sorted by reason. */
-export function openAiImageFailureKind(
+/** The kind for a creative image failure, which the image provider already sorted by reason. */
+export function creativeImageFailureKind(
   reason: string,
   status: number | undefined,
 ): ProviderFailureKind | undefined {

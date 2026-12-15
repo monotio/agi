@@ -5,7 +5,9 @@ import { readGameZip } from "../src/archive/gameZip.ts";
 import {
   downloadFromSettings,
   isolateStorage,
+  openGameDownload,
   openGameOptions,
+  savedGameCard,
   workspaceSaved,
 } from "./engineProbe.ts";
 import { openWorkspaceLogic } from "./workspaceShared.ts";
@@ -37,14 +39,11 @@ test("project download preserves the last update while LOGIC stays a draft", asy
     (window as unknown as { editExportSource(): void }).editExportSource();
   });
   await downloadFromSettings(page, true);
-  await expect
-    .poll(async () => ({
-      downloads: downloads.length,
-      refusal: (await page.getByTestId("export-refusal").count())
-        ? await page.getByTestId("export-refusal").textContent()
-        : "",
-    }))
-    .toEqual({ downloads: 1, refusal: "" });
+  await expect.poll(() => downloads.length).toBe(1);
+  const warning =
+    "Drafts stay in this browser. Update the game and download again to include them.";
+  await expect(page.getByTestId("export-refusal")).toContainText(warning);
+  await page.screenshot({ path: test.info().outputPath("studio-draft-backup.png") });
   const downloaded = await readGameZip(
     new Uint8Array(await readFile((await downloads[0]!.path())!)),
   );
@@ -53,4 +52,15 @@ test("project download preserves the last update while LOGIC stays a draft", asy
   )?.content;
   expect(logic?.type).toBe("text");
   if (logic?.type === "text") expect(logic.text).toContain("sunny clearing");
+  expect(downloaded.backupWarning).toContain("incomplete");
+
+  // Home has no editor session to tell it about the saved draft.
+  await page.goto("/");
+  const dialog = await openGameDownload(page, savedGameCard(page, "Export boundary"));
+  await dialog.getByTestId("download-library-game").click();
+  await expect.poll(() => downloads.length).toBe(2);
+  const backup = await readGameZip(new Uint8Array(await readFile((await downloads[1]!.path())!)));
+  expect(backup.backupWarning).toContain("incomplete");
+  await expect(page.getByRole("alert").filter({ hasText: warning }).first()).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("home-draft-backup.png") });
 });

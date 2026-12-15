@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiInput from "../../ui/UiInput.vue";
 import { hasCustomizedWordFeedback } from "../../../../src/authoring/scriptSizeMigration.ts";
 import { documentLabel } from "../../../../src/logic/numberedLabels.ts";
 import { layoutDragging } from "../../play/layoutDrag.ts";
@@ -718,10 +719,11 @@ defineExpose({
       @keydown.esc.stop.prevent="closeValue"
     >
       <label :for="`debug-value-${documentKey}`">Variable {{ valueEditor.slot }}</label>
-      <input
+      <UiInput
+        size="sm"
         ref="valueInput"
         :id="`debug-value-${documentKey}`"
-        v-model.number="valueEditor.value"
+        v-model="valueEditor.value"
         type="number"
         min="0"
         max="255"
@@ -774,7 +776,7 @@ defineExpose({
 }
 .logic-debug-value {
   position: absolute;
-  z-index: 60;
+  z-index: var(--z-popover);
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);

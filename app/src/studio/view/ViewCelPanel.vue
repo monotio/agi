@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import UiSelect from "../../ui/UiSelect.vue";
+import UiInput from "../../ui/UiInput.vue";
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import UiButton from "../../ui/UiButton.vue";
 import UiDisclosure from "../../ui/UiDisclosure.vue";
@@ -198,8 +200,9 @@ defineExpose({ chooseTransparent });
           <div class="cel-panel__form">
             <label>
               W
-              <input
-                v-model.number="width"
+              <UiInput
+                size="sm"
+                v-model="width"
                 :disabled="frozen"
                 :title="frozen ? PAUSED : undefined"
                 type="number"
@@ -212,8 +215,9 @@ defineExpose({ chooseTransparent });
             </label>
             <label>
               H
-              <input
-                v-model.number="height"
+              <UiInput
+                size="sm"
+                v-model="height"
                 :disabled="frozen"
                 :title="frozen ? PAUSED : undefined"
                 type="number"
@@ -298,8 +302,9 @@ defineExpose({ chooseTransparent });
           <div class="cel-panel__form">
             <label>
               Colour
-              <select
-                v-model.number="transparent"
+              <UiSelect
+                size="sm"
+                v-model="transparent"
                 :disabled="frozen"
                 :title="frozen ? PAUSED : undefined"
                 data-testid="view-transparent-colour"
@@ -307,12 +312,13 @@ defineExpose({ chooseTransparent });
                 <option v-for="(name, value) in EGA_COLOUR_NAMES" :key="value" :value="value">
                   {{ value }} · {{ name }}
                 </option>
-              </select>
+              </UiSelect>
             </label>
             <label v-if="clash">
               Pixels using it become
-              <select
-                v-model.number="remap"
+              <UiSelect
+                size="sm"
+                v-model="remap"
                 :disabled="frozen"
                 :title="frozen ? PAUSED : undefined"
               >
@@ -324,7 +330,7 @@ defineExpose({ chooseTransparent });
                 >
                   {{ value }} · {{ name }}
                 </option>
-              </select>
+              </UiSelect>
             </label>
           </div>
           <UiButton
@@ -417,16 +423,6 @@ defineExpose({ chooseTransparent });
 }
 .cel-panel__form input {
   width: 4.5em;
-}
-.cel-panel__form input,
-.cel-panel__form select {
-  height: var(--control-h-sm);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-sm);
-  color: var(--ink);
-  background: var(--surface-2);
-  font: var(--text-xs) var(--font-mono);
 }
 .cel-panel__anchors {
   display: grid;

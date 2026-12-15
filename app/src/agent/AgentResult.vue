@@ -141,7 +141,6 @@ watchEffect(async (onCleanup) => {
 .agent-result__command:focus-visible {
   border-color: var(--action-line);
   background: var(--surface-3);
-  outline: none;
 }
 .agent-result__actions {
   display: flex;

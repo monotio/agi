@@ -215,13 +215,13 @@ test("keyboard focus draws one ring on page buttons and dialog buttons alike", a
   };
   const focusColor = await page.evaluate(() => {
     const probe = document.createElement("span");
-    probe.style.color = "var(--ui-focus)";
+    probe.style.color = "var(--focus)";
     document.body.append(probe);
     const color = getComputedStyle(probe).color;
     probe.remove();
     return color;
   });
-  const expected = { focusVisible: true, width: "3px", style: "solid", color: focusColor };
+  const expected = { focusVisible: true, width: "2px", style: "solid", color: focusColor };
   const play = page.getByTestId("catalog-play-adventure-department");
   await expect(play).toBeEnabled();
   await play.focus();
