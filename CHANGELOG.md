@@ -75,6 +75,8 @@ Foundation, reliability, and Studio crafting polish release preparing the codeba
   project that started them. Edits made while Update saves stay in the draft.
 - **Play on phones** keeps the sound hint and buttons in place while the
   timeline loads.
+- **Project file** downloads report when draft edits stay in the browser.
+  Update the game before downloading to include those edits.
 - **Words editor**: missed sentences with an unknown word now show only
   **Teach "<word>"…** (which already includes the inline response form) rather
   than showing **Answer it** beside it.

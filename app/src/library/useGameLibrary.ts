@@ -1051,6 +1051,7 @@ export function createGameLibrary(
     () => state.phase,
     (phase) => {
       if (phase === "idle") freshStartNotice.value = undefined;
+      if (phase === "running") exportRefusal.value = "";
     },
   );
   function isIncompatibleProgressError(message: string): boolean {
@@ -1220,7 +1221,11 @@ export function createGameLibrary(
     // that moves while the export awaits can never redirect it to another body.
     const cardId = game.projectId;
     selectLibraryGame(game);
+    const selection = selectionContext;
+    libraryActionError.value = "";
     await onExportAgiZip(false, project, cardId);
+    if (selection === selectionContext && exportRefusal.value)
+      libraryActionError.value = exportRefusal.value;
   }
 
   async function onRemoveLibraryGame(game: CachedGameMeta): Promise<string | null | undefined> {
@@ -1798,6 +1803,19 @@ export function createGameLibrary(
             )
         : undefined;
       if (backup) {
+        if (ownerTarget?.kind === "project") {
+          try {
+            const { hasStoredPartDrafts } = await import("../project/projectPartDrafts.ts");
+            if (await hasStoredPartDrafts(ownerTarget.project, ownerTarget.bodyEpoch))
+              notes.push(
+                "Drafts stay in this browser. Update the game and download again to include them.",
+              );
+          } catch {
+            notes.push(
+              "Drafts could not be checked. Reopen this project before clearing browser storage.",
+            );
+          }
+        }
         backup.report.notes.push(...notes);
         backup.report.complete = backup.report.notes.length === 0;
       }

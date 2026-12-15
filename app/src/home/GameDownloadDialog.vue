@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * The one Download dialog: Project file (full backup) first, Playable game
+ * The one Download dialog: Project file (last update) first, Playable game
  * (standard Sierra AGI archive) second, plus a conditional alert only when
  * compiled LOGIC exits actually target unbuilt rooms.
  */
@@ -91,7 +91,8 @@ watch(
             <span class="download-choice__format">ZIP</span>
           </span>
           <small>
-            Full backup with your edits, saves, chats and history. Import it here to keep building.
+            Your last update, saves, chats and history. Update the game first to include draft
+            edits.
           </small>
         </span>
         <UiIcon name="download" :size="18" class="download-choice__icon" />

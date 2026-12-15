@@ -235,7 +235,7 @@ test("Download… offers the project file and the playable game", async ({ page 
   await expect(projectButton).toBeVisible();
   await expect(projectButton).toContainText("Project file");
   await expect(projectButton).toContainText(
-    "Full backup with your edits, saves, chats and history. Import it here to keep building.",
+    "Your last update, saves, chats and history. Update the game first to include draft edits.",
   );
   await expect(gameButton).toBeVisible();
   await expect(gameButton).toContainText("Playable game");

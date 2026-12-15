@@ -278,6 +278,27 @@ function readDraft(raw: unknown): PartDraft | undefined {
     throw new Error("This draft is damaged. Download your unsaved edits.");
   return draft;
 }
+
+/** Check the backup's own project lifetime without opening a writer or claiming recovery. */
+export async function hasStoredPartDrafts(projectId: string, lifetime: string): Promise<boolean> {
+  const manifest = `part-drafts/${projectId}`;
+  const prefix = `monotio_agi.${manifest}/`;
+  const { records } = await readBodyRecords(manifest, (raw) =>
+    readKeys(raw).map((key) => `${manifest}/${key}`),
+  );
+  for (const raw of records.values()) {
+    if (readDraft(raw)?.lifetime === lifetime) return true;
+  }
+  if (typeof localStorage === "undefined") return false;
+  for (let index = 0; index < localStorage.length; index++) {
+    const key = localStorage.key(index);
+    if (!key?.startsWith(prefix)) continue;
+    const text = localStorage.getItem(key);
+    if (text !== null && JSON.parse(text).lifetime === lifetime) return true;
+  }
+  return false;
+}
+
 interface TransferredPartDraftEntry {
   readonly key: string;
   readonly draftReceipt: string;
