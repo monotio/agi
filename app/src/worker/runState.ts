@@ -73,6 +73,7 @@ export function newRunSession(now: number): RunSession {
       lastMenuJson: "",
       lastMenuAvailable: false,
       lastPcClickWalkReady: false,
+      lastPcModalClickToken: null,
       lastInputEnabled: false,
       lastReleaseGate: 0,
       lastModal: null,

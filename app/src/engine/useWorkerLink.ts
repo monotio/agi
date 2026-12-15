@@ -222,6 +222,7 @@ export function useWorkerLink(options: WorkerLinkOptions) {
     deps.projectClosed?.();
     worker?.terminate();
     worker = null;
+    state.pcModalClickToken = null;
     // A dead worker holds no audio pause.
     setWorkerAudioPause(false);
     setDebugAudioPause(false);
@@ -237,6 +238,7 @@ export function useWorkerLink(options: WorkerLinkOptions) {
     abandonHostRequest();
     deps.projectClosed?.(preservePlayOwnership);
     worker?.terminate();
+    state.pcModalClickToken = null;
     options.audio?.stop();
     deps.resetScreenState();
     // A new session replaces the note about how the previous game ended.
@@ -388,6 +390,7 @@ export function useWorkerLink(options: WorkerLinkOptions) {
         state.holdToMove = msg.holdToMove;
         state.menuAvailable = msg.menuAvailable === true;
         state.pcClickWalkReady = msg.pcClickWalkReady === true;
+        state.pcModalClickToken = msg.pcModalClickToken;
         publishText(msg.text, (msg.modal as ModalKind | null) ?? null, msg.textMode);
         latestFrame = {
           visual: msg.visual,

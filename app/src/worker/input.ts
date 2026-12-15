@@ -6,6 +6,14 @@
 import { AGI_KEY, DIRECTION_KEYS, NAV_KEYS, isJoystickSample } from "../../../src/runtime/keys.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
 
+/** Bind the engine's eligible modal serial to this live run across engine replacements. */
+export function pcModalClickToken(ctx: WorkerContext): string | null {
+  const engine = ctx.run.engine;
+  if (!engine || !("pcDismissibleModalSerial" in engine)) return null;
+  const serial = engine.pcDismissibleModalSerial;
+  return typeof serial === "number" && serial > 0 ? `${ctx.run.generation}:${serial}` : null;
+}
+
 export function createInput(ctx: WorkerContext) {
   function setKeyWaiting(waiting: boolean): void {
     if (waiting === ctx.run.input.keyWaiting) return;
@@ -387,6 +395,26 @@ export function createInput(ctx: WorkerContext) {
     ctx.fns.postFrame();
   }
 
+  function onPcModalClick(msg: Inbound<"pcModalClick">): void {
+    const engine = ctx.run.engine;
+    if (
+      !engine ||
+      !ctx.run.owner.active ||
+      !ctx.run.cycle.initialLogicStarted ||
+      ctx.run.cycle.paused ||
+      ctx.replay.replay !== null ||
+      ctx.run.hostRequests.hostRequestOutstanding !== null ||
+      ctx.fns.debugStoppedHeld()
+    )
+      return;
+    const token = pcModalClickToken(ctx);
+    if (token === null || token !== msg.token) return;
+    ctx.run.recording.recording?.tape.record(["ack"]);
+    ctx.fns.historyRecord({ kind: "dismiss" });
+    engine.ackPrint();
+    ctx.fns.postFrame();
+  }
+
   return {
     setKeyWaiting,
     flushDeferredMovement,
@@ -400,5 +428,6 @@ export function createInput(ctx: WorkerContext) {
     onInput,
     onEdit,
     onDismissPrint,
+    onPcModalClick,
   };
 }

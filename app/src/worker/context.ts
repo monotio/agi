@@ -257,6 +257,7 @@ interface PresentationState {
   lastMenuJson: string;
   lastMenuAvailable: boolean;
   lastPcClickWalkReady: boolean;
+  lastPcModalClickToken: string | null;
   lastInputEnabled: boolean;
   lastReleaseGate: number;
   lastModal: string | null;
@@ -452,6 +453,7 @@ export interface WorkerFns {
   onInput(msg: Inbound<"input">): void;
   onEdit(msg: Inbound<"edit">): void;
   onDismissPrint(msg?: Inbound<"dismissPrint">): void;
+  onPcModalClick(msg: Inbound<"pcModalClick">): void;
   // hostRequests.ts
   postHostRequest(op: HostRequestOp, context: Record<string, unknown>): never;
   settleHostRequest(outstanding: { op: string; authoring: boolean }): void;

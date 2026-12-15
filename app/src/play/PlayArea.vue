@@ -84,6 +84,7 @@ const {
   advanceDialog,
   resumeWalkthrough,
   dismissModal,
+  dismissPcModal,
   sendInput,
   sendEdit,
   sendDirection,
@@ -141,6 +142,12 @@ function toggleKeyHelp(): void {
   keyHelpPinned.value = !keyHelpPinned.value;
   keyHelpOpen.value = keyHelpPinned.value;
 }
+function gameOwnsKeyboard(active: Element | null): boolean {
+  return (
+    document.hasFocus() &&
+    (active === inputEl.value || (!props.inspectorDocked && !active?.closest(PAGE_CONTROLS)))
+  );
+}
 function readKeyboard(): void {
   const active = document.activeElement;
   if (
@@ -150,10 +157,7 @@ function readKeyboard(): void {
     !keyHelpEl.value?.contains(active)
   )
     closeKeyHelp();
-  gameFocused.value =
-    document.hasFocus() &&
-    (active === inputEl.value ||
-      (!props.inspectorDocked && !(active instanceof Element && active.closest(PAGE_CONTROLS))));
+  gameFocused.value = gameOwnsKeyboard(active);
 }
 let focusMoveTimer: ReturnType<typeof setTimeout> | null = null;
 function clearFocusMoveTimer(): void {
@@ -491,6 +495,91 @@ let pointerState = createScreenPointerState();
 let longPressTimer: { id: number; handle: number } | null = null;
 const screenMoveTask = frameTask();
 
+const PC_MODAL_DRAG_DISTANCE = 6;
+let pcModalPress: {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  token: string | null;
+  release: { x: number; y: number } | null;
+} | null = null;
+const pcModalInputReady = computed(
+  () =>
+    screenPresentation.value === "pc" &&
+    state.phase === "running" &&
+    !state.walkthrough.active &&
+    !state.paused &&
+    !state.prompt &&
+    !inputDisabled.value,
+);
+
+function isGameCanvas(target: EventTarget | null): boolean {
+  const canvas = gpuBackend.value ? presentation.gpuCanvasEl.value : presentation.canvasEl.value;
+  return target === canvas;
+}
+
+function startPcModalPress(ev: PointerEvent): void {
+  if (!ev.isTrusted || !ev.isPrimary || ev.pointerType !== "mouse" || ev.button !== 0) return;
+  pcModalPress =
+    screenPresentation.value === "pc" && state.modal !== null && isGameCanvas(ev.target)
+      ? {
+          pointerId: ev.pointerId,
+          startX: ev.clientX,
+          startY: ev.clientY,
+          token:
+            pcModalInputReady.value && gameOwnsKeyboard(document.activeElement)
+              ? state.pcModalClickToken
+              : null,
+          release: null,
+        }
+      : null;
+}
+
+/** A cancelled modal press still owns its click if the browser emits one. */
+function cancelPcModalPress(pointerId = pcModalPress?.pointerId): void {
+  if (!pcModalPress || pcModalPress.pointerId !== pointerId) return;
+  pcModalPress.token = null;
+  pcModalPress.release = null;
+}
+
+function trackPcModalDrag(ev: PointerEvent): void {
+  if (
+    pcModalPress?.pointerId === ev.pointerId &&
+    Math.hypot(ev.clientX - pcModalPress.startX, ev.clientY - pcModalPress.startY) >
+      PC_MODAL_DRAG_DISTANCE
+  )
+    cancelPcModalPress(ev.pointerId);
+}
+
+function consumePcModalClick(ev: MouseEvent): boolean {
+  const press = pcModalPress;
+  if (!press || ev.button !== 0) return false;
+  pcModalPress = null;
+  if (
+    ev.isTrusted &&
+    ev.detail > 0 &&
+    (!(ev instanceof PointerEvent) ||
+      (ev.pointerType === "mouse" && ev.pointerId === press.pointerId)) &&
+    isGameCanvas(ev.target) &&
+    press.release !== null &&
+    Math.abs(ev.clientX - press.release.x) <= 2 &&
+    Math.abs(ev.clientY - press.release.y) <= 2 &&
+    pcModalInputReady.value &&
+    press.token !== null &&
+    press.token === state.pcModalClickToken
+  )
+    dismissPcModal(press.token);
+  return true;
+}
+
+watch(
+  [pcModalInputReady, () => state.pcModalClickToken],
+  ([ready, token]) => {
+    if (!ready || pcModalPress?.token !== token) cancelPcModalPress();
+  },
+  { flush: "sync" },
+);
+
 function clearLongPressTimer(timerId?: number): void {
   if (longPressTimer === null) return;
   if (timerId !== undefined && longPressTimer.id !== timerId) return;
@@ -568,12 +657,13 @@ function applyPointerEffects(effects: readonly ScreenPointerEffect[], ev?: Event
     } else if (effect.type === "amigaRightButton") {
       if (ev instanceof MouseEvent) onAmigaRightButton(ev);
     } else if (effect.type === "tap") {
-      handleScreenTap(effect);
+      if (ev instanceof MouseEvent) handleScreenTap(effect, ev);
     }
   }
 }
 
 function onScreenPointerDown(ev: PointerEvent): void {
+  startPcModalPress(ev);
   const ctx = pointerContext();
   const dragPoint =
     ev.button === 2 && ev.pointerType === "mouse" && !ctx.inspectorDocked && ctx.amigaMenuReady
@@ -609,6 +699,7 @@ function onScreenPointerDown(ev: PointerEvent): void {
 }
 
 function onScreenPointerMove(ev: PointerEvent): void {
+  trackPcModalDrag(ev);
   presentation.onScreenPointerMove(ev);
   const role = screenPointerMoveRole(pointerState, ev.pointerId);
   if (role === "none") return;
@@ -632,6 +723,16 @@ function onScreenPointerMove(ev: PointerEvent): void {
 }
 
 function onScreenPointerUp(ev: PointerEvent): void {
+  trackPcModalDrag(ev);
+  if (
+    pcModalPress?.pointerId === ev.pointerId &&
+    ev.isTrusted &&
+    ev.isPrimary &&
+    ev.pointerType === "mouse" &&
+    ev.button === 0 &&
+    isGameCanvas(ev.target)
+  )
+    pcModalPress.release = { x: ev.clientX, y: ev.clientY };
   const next = screenPointerUp(pointerState, {
     pointerId: ev.pointerId,
     button: ev.button,
@@ -643,12 +744,14 @@ function onScreenPointerUp(ev: PointerEvent): void {
 }
 
 function onScreenPointerCancel(ev: PointerEvent): void {
+  cancelPcModalPress(ev.pointerId);
   const next = screenPointerCancel(pointerState, ev.pointerId);
   pointerState = next.state;
   applyPointerEffects(next.effects, ev);
 }
 
 function onScreenPointerLostCapture(ev: PointerEvent): void {
+  if (pcModalPress?.release === null) cancelPcModalPress(ev.pointerId);
   const next = screenPointerLostCapture(pointerState, ev.pointerId);
   pointerState = next.state;
   applyPointerEffects(next.effects, ev);
@@ -656,6 +759,8 @@ function onScreenPointerLostCapture(ev: PointerEvent): void {
 
 /** Retire an uncaptured active pointer whose release or cancel landed outside `.screen`. */
 function onWindowPointerEnd(ev: PointerEvent): void {
+  if (ev.type === "pointercancel" || pcModalPress?.release === null)
+    cancelPcModalPress(ev.pointerId);
   if (pointerState.active === null || pointerState.active.pointerId !== ev.pointerId) return;
   const next = screenPointerCancel(pointerState, ev.pointerId);
   pointerState = next.state;
@@ -663,6 +768,7 @@ function onWindowPointerEnd(ev: PointerEvent): void {
 }
 
 function resetScreenPointer(): void {
+  cancelPcModalPress();
   const next = screenPointerCancel(pointerState);
   pointerState = next.state;
   applyPointerEffects(next.effects);
@@ -672,6 +778,7 @@ function resetScreenPointer(): void {
 watch(
   () => props.inspectorDocked,
   (docked) => {
+    cancelPcModalPress();
     const next = screenPointerModeChange(pointerState, Boolean(docked));
     pointerState = next.state;
     applyPointerEffects(next.effects);
@@ -736,12 +843,10 @@ function onScreenClick(ev: MouseEvent): void {
   applyPointerEffects(next.effects, ev);
 }
 
-function handleScreenTap(tap: {
-  readonly pointerType: string;
-  readonly button: number;
-  readonly clientX: number;
-  readonly clientY: number;
-}): void {
+function handleScreenTap(
+  tap: { pointerType: string; button: number; clientX: number; clientY: number },
+  ev: MouseEvent,
+): void {
   if (state.phase !== "running") return;
   // The tape is a recording — screen clicks can't interact with it.
   if (state.historyView.active) return;
@@ -765,12 +870,9 @@ function handleScreenTap(tap: {
     inputEl.value?.focus({ preventScroll: true });
     return;
   }
-  // A tap (touch or pen) still advances title screens and acknowledges
-  // message windows — touch devices have no hardware keyboard. A mouse click
-  // only focuses the game for typing: it must never act as Enter, or
-  // focusing the window could skip a screen, acknowledge a modal, or submit a
-  // half-typed command. The pointer type decides, not the touch-controls
-  // mode: `any-pointer: coarse` also matches hybrid laptops with a mouse.
+  // Touch and pen can advance title screens and acknowledge message windows
+  // without a keyboard. Hybrid laptops also report a coarse pointer, so a
+  // hardware mouse click still takes the separate mouse path.
   if (tap.pointerType !== "mouse") {
     if (state.modal !== null) {
       // The tap's screen pixel lets the worker select an Amiga confirmation
@@ -810,8 +912,10 @@ function handleScreenTap(tap: {
   }
   // A mouse click is also pointer input on Amiga and IIgs profiles, and walks
   // the hero on PC profiles with Click to walk on.
-  if (screenClickWalks()) sendScreenWalkClick(tap.clientX, tap.clientY);
-  else sendScreenClick(tap.clientX, tap.clientY);
+  if (!consumePcModalClick(ev)) {
+    if (screenClickWalks()) sendScreenWalkClick(tap.clientX, tap.clientY);
+    else sendScreenClick(tap.clientX, tap.clientY);
+  }
   inputEl.value?.focus({ preventScroll: true });
 }
 
@@ -1338,6 +1442,7 @@ defineExpose({
         @contextmenu="onScreenContextMenu"
         @pointerdown="onScreenPointerDown"
         @pointermove="onScreenPointerMove"
+        @pointerleave="cancelPcModalPress($event.pointerId)"
         @pointerup="onScreenPointerUp"
         @pointercancel="onScreenPointerCancel"
         @lostpointercapture="onScreenPointerLostCapture"

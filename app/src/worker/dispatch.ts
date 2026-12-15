@@ -281,7 +281,8 @@ export function onWorkerMessage(ctx: WorkerContext, msg: WorkerInbound): void {
         msg.type === "direction" ||
         msg.type === "input" ||
         msg.type === "edit" ||
-        msg.type === "dismissPrint")
+        msg.type === "dismissPrint" ||
+        msg.type === "pcModalClick")
     )
       return;
     if (msg.type === "replayAdvance") {
@@ -764,6 +765,10 @@ export function onWorkerMessage(ctx: WorkerContext, msg: WorkerInbound): void {
     }
     if (msg.type === "dismissPrint") {
       ctx.fns.onDismissPrint(msg);
+      return;
+    }
+    if (msg.type === "pcModalClick") {
+      ctx.fns.onPcModalClick(msg);
       return;
     }
     if (msg.type === "key") {

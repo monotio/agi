@@ -168,6 +168,7 @@ export function useEngine(
     holdToMove: false,
     menuAvailable: false,
     pcClickWalkReady: false,
+    pcModalClickToken: null,
     waitingForKey: false,
     gameEdit: null,
     phase: "idle",
@@ -1434,6 +1435,11 @@ export function useEngine(
       ?.postMessage({ type: "dismissPrint", ...(point ?? {}) } satisfies WorkerInbound);
   }
 
+  function dismissPcModal(token: string): void {
+    if (token !== state.pcModalClickToken) return;
+    link.getWorker()?.postMessage({ type: "pcModalClick", token } satisfies WorkerInbound);
+  }
+
   /** Player submitted (or cancelled) the blocking prompt modal. */
   function submitPrompt(value: string, cancelled = false): void {
     promptController.submitPrompt(value, cancelled);
@@ -2266,6 +2272,7 @@ export function useEngine(
       sendMenu(op, x, y, sticky);
     },
     dismissModal,
+    dismissPcModal,
     submitPrompt,
     ejectGame: lifecycle.ejectGame,
     clearAgentLog,

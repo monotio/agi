@@ -664,6 +664,7 @@ test("every WorkerOutbound member reaches its handler once", async () => {
           picRow: 1,
           statusBar: null,
           modal: null,
+          pcModalClickToken: null,
           textMode: false,
           inputEnabled: true,
           inputReady: true,

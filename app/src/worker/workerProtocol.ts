@@ -27,6 +27,7 @@ import type { ResourceRevision } from "../../../src/gameIdentity.ts";
  *   edit                live mirror of the host input widget
  *   dismissPrint        tap on the engine's open modal; with its screen pixel, a tap on an Amiga
  *                       confirmation gadget selects it, any other tap acknowledges the window
+ *   pcModalClick        focused PC mouse click acknowledging the modal in the pressed frame
  *   hostAnswer          reply to a posted hostRequest
  *   reenter             re-enter the current room after a live patch
  *   playHere            jump the live game to a room and ego spot
@@ -320,6 +321,7 @@ export type WorkerInbound =
   | { type: "input"; text: string }
   | { type: "edit"; text: string }
   | { type: "dismissPrint"; x?: number; y?: number }
+  | { type: "pcModalClick"; token: string }
   | { type: "hostAnswer"; generation: number; id: number; response: string }
   | { type: "reenter"; room?: number }
   /**
@@ -975,6 +977,8 @@ export type WorkerPresentation =
       menuAvailable?: boolean;
       /** A play-area click or tap on a PC profile can walk ego right now. */
       pcClickWalkReady?: boolean;
+      /** Identity of the PC modal that a focused mouse click can acknowledge. */
+      pcModalClickToken: string | null;
       modal: string | null;
       textMode: boolean;
       inputEnabled: boolean;
