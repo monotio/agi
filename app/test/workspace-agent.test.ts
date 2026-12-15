@@ -1022,6 +1022,7 @@ for (const mode of ["review", "auto", "before finish"] as const) {
         ],
       );
       if (mode === "review") {
+        assert.equal(agent.current().pendingReview?.label, "Revised game edits");
         assert.match(
           results.find((entry) => entry.toolCallId === "read")?.result.message ?? "",
           /print\("Blue"\)/,
@@ -1039,6 +1040,7 @@ for (const mode of ["review", "auto", "before finish"] as const) {
       assert.equal(agent.pending(), null);
       assert.equal(session.model.capture().read("logic:0")?.content, green);
       assert.equal(session.model.capture().read("words")?.content, words);
+      assert.equal(session.history.capture().commits.at(-1)?.label, "AI: Revised game edits");
       assert.match(agent.current().messages.at(-1)?.text ?? "", /The sign says Green/);
     } finally {
       first.resolve();
@@ -1140,6 +1142,7 @@ for (const end of ["disconnect", "refusal", "empty", "bare finish"] as const) {
       assert.match(reply.text, /previous changes/i);
       assert.match(reply.text, /follow-up.*unanswered/i);
       assert.doesNotMatch(reply.text, /The sign says Green/);
+      assert.equal(agent.current().pendingReview?.label, "Blue sign");
       if (end === "refusal") {
         await agent.reject();
         assert.equal(agent.reviewOutcome(reply.id), "Rejected");

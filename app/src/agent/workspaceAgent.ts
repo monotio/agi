@@ -876,13 +876,24 @@ export function createWorkspaceAgent(options: Options) {
       const offered = driver.pending();
       const label = offered?.label ?? stagedLabel ?? chatTitle(instruction);
       const candidate = staged ? staged.finish(label, offered?.changes()) : offered;
+      const changes = candidate?.changes() ?? [];
       const documents = { ...editWorkspace().documents() };
-      for (const { key, content } of candidate?.changes() ?? []) {
+      for (const { key, content } of changes) {
         if (content === null) delete documents[key];
         else documents[key] = content;
       }
       if (notes !== undefined) documents["notes"] = notes;
-      return session.model.propose(base, label, diffProjectDocuments(base.documents(), documents));
+      // A native edit can supersede the earlier proposal's title without
+      // supplying a new one. Review and History must describe the same edit.
+      const revised =
+        !offered &&
+        (awaitingFollowupAnswer || followupAnswers.length > 0) &&
+        (changes.length > 0 || notes !== undefined);
+      return session.model.propose(
+        base,
+        revised ? "Revised game edits" : label,
+        diffProjectDocuments(base.documents(), documents),
+      );
     }
     function hasHandoverDocuments(proposal: ProjectProposal) {
       if (persisted.some((entry) => entry.commit !== null)) return true;
