@@ -37,7 +37,8 @@ export function useWorkspaceRenumber(input: {
   );
   function changeNumber(): void {
     const active = project.getConnection();
-    if (!active || !numberedPart.value) return;
+    if (!active || !numberedPart.value || project.editingPaused.value || project.actionBusy.value)
+      return;
     numberResource.value = numberedPart.value;
     numberConnection = active;
     numberSnapshot.value = active.owner.workingSnapshot();
@@ -54,7 +55,8 @@ export function useWorkspaceRenumber(input: {
     if (
       !project.ownsConnection(active) ||
       project.actionBusy.value ||
-      project.writeConflict.value ||
+      project.editingPaused.value ||
+      !numberDialog.value ||
       !snapshot
     )
       return;
@@ -68,7 +70,7 @@ export function useWorkspaceRenumber(input: {
         return;
       }
       await project.flushWriteBuffers(active);
-      if (!project.ownsConnection(active)) return;
+      if (!project.ownsConnection(active) || project.editingPaused.value) return;
       if (diffProjectDocuments(snapshot.documents(), owner.workingSnapshot().documents()).length) {
         numberError.value = "This part changed. Open Change number again.";
         return;
@@ -82,7 +84,7 @@ export function useWorkspaceRenumber(input: {
         currentRoom: engine.roomMap.currentRoom.value,
         beginning: editor.actionBeginning.value,
       });
-      const saveUpdate = project.prepareUpdateSave(active);
+      const saveUpdate = project.prepareUpdateSave(active, { from: resource, to: plan.key });
       const result = await owner.update(changes, restart, restart ? launch : undefined, {
         key: resource,
         number: Number(plan.key.split(":")[1]),
@@ -100,19 +102,30 @@ export function useWorkspaceRenumber(input: {
               "The change could not apply. Try again.");
         return;
       }
-      await saveUpdate();
-      if (!project.ownsConnection(active)) return;
-      project.draftChanged(true);
-      editor.tabs.value = editor.tabs.value.map((key) => (key === resource ? plan.key : key));
-      project.editorEpoch.value++;
-      project.clearNativeTextCaches();
-      project.placementPreviews.value = {};
-      parts.openPart(plan.key);
-      numberDialog.value = false;
-      project.refresh();
-      project.draftChanged(true);
+      try {
+        await project.saveRenumber(active, async () => {
+          await saveUpdate();
+          if (!project.ownsConnection(active)) return;
+          project.draftChanged(true);
+          const moveTab = (key: string) => (key === resource ? plan.key : key);
+          editor.tabs.value = [...new Set(editor.tabs.value.map(moveTab))];
+          editor.retained.value = [...new Set(editor.retained.value.map(moveTab))];
+          project.editorEpoch.value++;
+          project.clearNativeTextCaches();
+          project.placementPreviews.value = {};
+          parts.openPart(plan.key);
+          project.refresh();
+          project.draftChanged(true);
+        });
+      } finally {
+        if (project.ownsConnection(active)) {
+          numberDialog.value = false;
+          numberSnapshot.value = undefined;
+          numberConnection = undefined;
+        }
+      }
     } catch (cause) {
-      if (project.ownsConnection(active))
+      if (project.ownsConnection(active) && numberDialog.value)
         numberError.value = cause instanceof Error ? cause.message : String(cause);
     } finally {
       finish();

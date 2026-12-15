@@ -163,7 +163,15 @@ test("session switches clear drafts, overlays and session subscriptions", async 
 const logicKey = "logic:1";
 const originalLogic = "return;";
 
-function openSession(projectId: string, runToken = projectId, currentLogic = originalLogic) {
+function openSession(
+  projectId: string,
+  runToken = projectId,
+  currentLogic = originalLogic,
+  options?: {
+    current?: () => boolean;
+    beforeWrite?: (keys: readonly string[]) => void | Promise<void>;
+  },
+) {
   const documents = { "logic:0": originalLogic, [logicKey]: currentLogic };
   const compiled = compileProjectDocuments({
     files: Object.fromEntries(createContainer().files),
@@ -180,6 +188,7 @@ function openSession(projectId: string, runToken = projectId, currentLogic = ori
       workspace: writeProjectWorkspace(documents),
     },
     lifetime: "initial",
+    ...(options?.current ? { current: options.current } : {}),
     admission: {
       runToken,
       admit: async () => ({
@@ -190,6 +199,7 @@ function openSession(projectId: string, runToken = projectId, currentLogic = ori
       }),
     },
     async write(request) {
+      await options?.beforeWrite?.(request.documents.map(({ key }) => key));
       return {
         commitId: request.commitId,
         workspaceId: request.workspaceId,
@@ -485,6 +495,71 @@ test("a write flush refuses a replacement before the workspace watcher sees it",
   }
 });
 
+test("a pending flush cannot resume after the same live game reconnects", async () => {
+  const owner = openSession("workspace-reconnect-flush");
+  const h = harness(owner);
+  try {
+    await saveDraft(owner, "// first connection\nreturn;");
+    const gate = blockDraftAction(owner, "flush");
+    const operation = h.workspace.flushWriteBuffers();
+    const refused = assert.rejects(operation, /game changed/i);
+    try {
+      await gate.waitFor(operation);
+      h.switchSession(null);
+      await nextTick();
+      assert.equal(h.workspace.session.value, null);
+      h.switchSession(owner);
+      await nextTick();
+      assert.equal(h.workspace.session.value, owner);
+      assert.equal(owner.closed, false);
+    } finally {
+      gate.release();
+      await refused;
+    }
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+for (const [label, action] of [
+  ["Exit", "flush"],
+  ["Discard and exit", "discard"],
+] as const) {
+  test(`${label} can leave a removed game while its edits are available to download`, async (t) => {
+    let removed = false;
+    const owner = openSession(`workspace-removed-${action}`, undefined, undefined, {
+      current: () => !removed,
+    });
+    const replacement = openSession(`workspace-removed-${action}-replacement`);
+    const h = harness(owner);
+    const draft = "// download before leaving\nreturn;";
+    try {
+      await saveDraft(owner, draft);
+      removed = true;
+      owner.stopWrites("removed");
+      assert.equal(h.workspace.session.value, owner);
+      assert.equal(owner.closed, true);
+      assert.equal(owner.saveStatus().state, "conflict");
+      const flush = t.mock.method(owner, "flush");
+      const clear = t.mock.method(owner.drafts(), "clear");
+      const discard = t.mock.method(owner, "discard");
+      await h.editor[action].value!();
+      assert.equal(flush.mock.callCount(), 0);
+      assert.equal(clear.mock.callCount(), 0);
+      assert.equal(discard.mock.callCount(), 0);
+      assert.equal(h.editor.unsavedEdits.value!()[logicKey], draft);
+
+      h.switchSession(replacement, false);
+      await assert.rejects(h.editor[action].value!(), /game changed/i);
+    } finally {
+      h.scope.stop();
+      owner.dispose();
+      replacement.dispose();
+    }
+  });
+}
+
 test("an earlier Update failure leaves the replacement Update busy and its notice intact", async () => {
   const first = openSession("workspace-old-update");
   const second = openSession("workspace-current-update");
@@ -593,10 +668,8 @@ test("a failed launch pause clears busy and reports the error in the current gam
   }
 });
 
-test("a finished renumber leaves the replacement game's tabs and new dialog alone", async () => {
-  const first = openSession("workspace-old-renumber");
-  const second = openSession("workspace-current-renumber");
-  const h = harness(first);
+function renumberHarness(owner: ProjectSession) {
+  const h = harness(owner);
   const opened: string[] = [];
   const numbering = h.scope.run(() =>
     useWorkspaceRenumber({
@@ -606,24 +679,180 @@ test("a finished renumber leaves the replacement game's tabs and new dialog alon
       parts: {
         openPart: (key) => {
           opened.push(key);
+          h.editor.open(key);
         },
       },
       launches: { selectedRoom: computed(() => undefined) },
     }),
   )!;
+  h.editor.open(logicKey);
+  return { ...h, numbering, opened };
+}
+
+const renumberedKey = "logic:7";
+
+function renumberPlan(owner: ProjectSession) {
+  const plan = prepareProjectRenumber({
+    key: logicKey,
+    number: 7,
+    documents: owner.workingSnapshot().documents(),
+    profile: PROFILES["2.936"],
+  });
+  assert.ok(plan.ok);
+  return plan;
+}
+
+test("Change number stays closed while another tab owns play", () => {
+  const owner = openSession("workspace-renumber-paused-entry");
+  const h = renumberHarness(owner);
+  try {
+    h.engine.state.otherTab = true;
+    h.numbering.changeNumber();
+    assert.equal(h.numbering.numberDialog.value, false);
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+for (const pause of ["before submission", "during the flush"] as const) {
+  test(`Change number preserves the draft when another tab takes play ${pause}`, async () => {
+    const owner = openSession(`workspace-renumber-paused-${pause.replaceAll(" ", "-")}`);
+    const h = renumberHarness(owner);
+    const draft = "// move this\nreturn;";
+    try {
+      await saveDraft(owner, draft);
+      h.numbering.changeNumber();
+      const plan = renumberPlan(owner);
+      if (pause === "before submission") h.engine.state.otherTab = true;
+      const gate = pause === "during the flush" ? blockDraftAction(owner, "flush") : undefined;
+      const operation = h.numbering.applyNumber(plan, false);
+      try {
+        if (gate) {
+          await gate.waitFor(operation);
+          h.engine.state.otherTab = true;
+        }
+      } finally {
+        gate?.release();
+        await operation;
+      }
+      assert.equal(h.numbering.numberDialog.value, true);
+      assert.deepEqual(h.editor.tabs.value, [logicKey]);
+      assert.equal(owner.model.capture().read(logicKey)?.content, originalLogic);
+      assert.equal(owner.workingSnapshot().read(logicKey)?.content, draft);
+      assert.equal(owner.workingSnapshot().read(renumberedKey), undefined);
+    } finally {
+      h.scope.stop();
+      owner.dispose();
+    }
+  });
+}
+
+test("Retry saves an accepted number change, clears the applied draft and opens the moved tab", async (t) => {
+  let rejectMove = true;
+  const owner = openSession("workspace-renumber-retry", undefined, undefined, {
+    beforeWrite(keys) {
+      if (rejectMove && keys.includes(renumberedKey)) throw new Error("Project write failed");
+    },
+  });
+  const h = renumberHarness(owner);
+  const draft = "// move this\nreturn;";
+  try {
+    await saveDraft(owner, draft);
+    const update = t.mock.method(owner, "update");
+    const clear = t.mock.method(owner.drafts(), "clear");
+    const appliedVersion = owner.drafts().editVersion();
+    h.numbering.changeNumber();
+    await h.numbering.applyNumber(renumberPlan(owner), false);
+
+    assert.equal(owner.saveStatus().state, "failed");
+    assert.equal(owner.model.capture().read(renumberedKey)?.content, draft);
+    assert.deepEqual(owner.drafts().changes(), [{ key: logicKey, content: draft }]);
+    assert.deepEqual(h.editor.tabs.value, [logicKey]);
+    assert.deepEqual(h.opened, []);
+    await assert.rejects(h.editor.retry.value!(), /could not save/i);
+    assert.deepEqual(owner.drafts().changes(), [{ key: logicKey, content: draft }]);
+    assert.equal(h.numbering.numberDialog.value, false);
+    assert.equal(h.editor.save.value, "Could not save. Retry");
+
+    rejectMove = false;
+    h.editor.open(renumberedKey);
+    await h.editor.retry.value!();
+    assert.equal(update.mock.callCount(), 1);
+    assert.deepEqual(
+      clear.mock.calls.map(({ arguments: args }) => args),
+      [[appliedVersion, { from: logicKey, to: renumberedKey }]],
+    );
+    assert.equal(owner.saveStatus().state, "saved");
+    assert.equal(owner.workingSnapshot().read(logicKey), undefined);
+    assert.deepEqual(owner.drafts().changes(), []);
+    assert.deepEqual(h.editor.tabs.value, [renumberedKey]);
+    assert.deepEqual(h.editor.retained.value, [renumberedKey]);
+    assert.equal(h.editor.selected.value, renumberedKey);
+    assert.deepEqual(h.opened, [renumberedKey]);
+    assert.equal(h.editor.error.value, "");
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+test("a renumber save moves a later draft to the new number and preserves an unrelated edit", async () => {
+  const saving = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const owner = openSession("workspace-renumber-continued-edit", undefined, undefined, {
+    async beforeWrite(keys) {
+      if (!keys.includes(renumberedKey)) return;
+      saving.resolve();
+      await resume.promise;
+    },
+  });
+  const h = renumberHarness(owner);
+  const applied = "// move this\nreturn;";
+  const latest = "// keep typing\nreturn;";
+  const notes = "Keep this note too.";
+  try {
+    await saveDraft(owner, applied);
+    h.numbering.changeNumber();
+    const operation = h.numbering.applyNumber(renumberPlan(owner), false);
+    try {
+      await Promise.race([
+        saving.promise,
+        operation.then(() => assert.fail("The number change did not reach the project write.")),
+      ]);
+      h.workspace.edit(logicKey, latest);
+      h.workspace.edit("notes", notes);
+    } finally {
+      resume.resolve();
+      await operation;
+    }
+    assert.equal(owner.model.capture().read(renumberedKey)?.content, applied);
+    assert.equal(owner.workingSnapshot().read(logicKey), undefined);
+    assert.equal(h.workspace.content(renumberedKey), latest);
+    assert.equal(h.workspace.content("notes"), notes);
+
+    await h.editor.update.value!(false);
+    assert.equal(owner.model.capture().read(logicKey), undefined);
+    assert.equal(owner.model.capture().read(renumberedKey)?.content, latest);
+    assert.equal(owner.model.capture().read("notes")?.content, notes);
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+test("a finished renumber leaves the replacement game's tabs and new dialog alone", async () => {
+  const first = openSession("workspace-old-renumber");
+  const second = openSession("workspace-current-renumber");
+  const h = renumberHarness(first);
+  const { numbering, opened } = h;
   try {
     await saveDraft(first, "// first\nreturn;");
     await saveDraft(second, "// second\nreturn;");
     h.editor.selected.value = logicKey;
     h.editor.tabs.value = [logicKey];
     numbering.changeNumber();
-    const plan = prepareProjectRenumber({
-      key: logicKey,
-      number: 7,
-      documents: first.workingSnapshot().documents(),
-      profile: PROFILES["2.936"],
-    });
-    assert.ok(plan.ok);
+    const plan = renumberPlan(first);
     const gate = blockDraftAction(first, "clear");
     const operation = numbering.applyNumber(plan, false);
     try {

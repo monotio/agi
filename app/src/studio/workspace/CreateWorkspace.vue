@@ -367,7 +367,7 @@ const contextSecondary = computed<ContextAction[]>(() => {
     actions.push({
       id: "number",
       label: "Change number…",
-      disabled: writeConflict.value || actionBusy.value,
+      disabled: editingPaused.value || actionBusy.value,
       run: changeNumber,
     });
   if (editor.kind.value === "logic") {
@@ -742,7 +742,7 @@ onBeforeUnmount(() => {
       :snapshot="numberSnapshot"
       :resource="numberResource"
       :profile
-      :busy="actionBusy"
+      :busy="actionBusy || editingPaused"
       :error="numberError"
       :restart-required="numberRestart"
       @change="applyNumber"
