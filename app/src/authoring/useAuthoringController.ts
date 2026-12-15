@@ -7,7 +7,7 @@ import { readProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts
 import type { AgentSession } from "../agent/agentSession.ts";
 import { loadAuthoringStack, type AuthoringLoader } from "../agent/authoringLoader.ts";
 import type { AgentHandler, LlmRequest } from "../agent/hostRequests.ts";
-type RoomAuthoringRequest = LlmRequest & { readonly signal?: AbortSignal };
+export type RoomAuthoringRequest = LlmRequest & { readonly signal?: AbortSignal };
 import type { AgentRunState } from "../agent/agentRun.ts";
 import type { AgentLogEntry } from "../agent/agentLog.ts";
 import { withFinishReport } from "../../../src/agent/finishReport.ts";

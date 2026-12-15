@@ -950,7 +950,10 @@ async function stampLibraryMetadata(
   data.library = merged;
   return changed;
 }
-async function writeBody(data: CachedGameData, options?: ProjectWriteOptions): Promise<string> {
+async function writeBody(
+  data: CachedGameData,
+  options?: ProjectWriteOptions & { allowRoomIndexFailure?: boolean },
+): Promise<string> {
   const existingIndex = localStorage.getItem(getStorageKey(data.projectId));
   if (existingIndex) {
     let index: Record<string, unknown>;
@@ -985,8 +988,9 @@ async function writeBody(data: CachedGameData, options?: ProjectWriteOptions): P
   }
   try {
     localStorage.setItem(getStorageKey(data.projectId), JSON.stringify(storedIndex(data)));
-  } catch {
-    /* The committed body stays authoritative if its index cannot be refreshed. */
+  } catch (error) {
+    // The parked room can resume from its committed body even with a stale shelf entry.
+    if (!options?.allowRoomIndexFailure) throw error;
   }
   // Committed: a tab running another revision of this project learns now,
   // and one holding other authoring content when this write changed it.
@@ -1762,7 +1766,11 @@ export function saveAuthoredGameCapture(
   }
   return serializeWrite(projectId, async () => {
     try {
-      const lifetime = await writeBody(saved, options);
+      const lifetime = await writeBody(saved, {
+        expectedGeneration: options?.expectedGeneration,
+        expectedLifetime: options?.expectedLifetime,
+        requireNew: options?.requireNew,
+      });
       const { projectHistory: savedHistory, ...savedBody } = saved;
       const captured: CachedGameData = structuredClone(savedBody);
       if (savedHistory !== undefined) captured.projectHistory = savedHistory;
@@ -1979,11 +1987,11 @@ export function updateGameConversation(
   files?: Record<string, Uint8Array>,
   expectedGeneration?: number,
   backgroundChats?: readonly AgentChat[],
-  options?: Pick<ProjectWriteOptions, "expectedLifetime" | "current">,
+  roomOwner?: Pick<ProjectWriteOptions, "expectedLifetime" | "current">,
 ): Promise<boolean> {
   return serializeWrite(projectId, async () => {
     try {
-      if (options?.current?.() === false) return false;
+      if (roomOwner?.current?.() === false) return false;
       const data = await readBody(projectId, undefined, false);
       if (!data) return false;
       const gen = expectedGeneration ?? data.generation;
@@ -1995,10 +2003,14 @@ export function updateGameConversation(
         if (files["WORDS.TOK"])
           data.words = parseWordsTok(files["WORDS.TOK"]).map(({ word, id }) => [word, id]);
       }
-      await writeBody(data, { ...options, expectedGeneration: gen });
+      await writeBody(data, {
+        ...roomOwner,
+        expectedGeneration: gen,
+        allowRoomIndexFailure: files !== undefined && roomOwner?.current !== undefined,
+      });
       return true;
     } catch (error) {
-      if (options?.current?.() !== false) console.error("Conversation save failed:", error);
+      if (roomOwner?.current?.() !== false) console.error("Conversation save failed:", error);
       return false;
     }
   });
