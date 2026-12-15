@@ -319,7 +319,8 @@ export type WorkerInbound =
       sessionId?: number;
     }
   | { type: "input"; text: string }
-  | { type: "edit"; text: string }
+  /** Browser edits carry a worker-link revision. Recorded edits replay text alone. */
+  | { type: "edit"; text: string; revision?: number }
   | { type: "dismissPrint"; x?: number; y?: number }
   | { type: "pcModalClick"; token: string }
   | { type: "hostAnswer"; generation: number; id: number; response: string }
@@ -1036,7 +1037,8 @@ export type WorkerPresentation =
     }
   | { type: "soundEnabled"; enabled: boolean }
   | { type: "controls"; controls: GameControlBinding[] }
-  | { type: "inputEdit"; text: string }
+  /** A parser update based on the last browser edit received by the worker. */
+  | { type: "inputEdit"; text: string; revision: number }
   /**
    * The liveness heartbeat: completed cycles, the room and ego's position,
    * and the game's cycle delay (v10) so the host can tell game time.

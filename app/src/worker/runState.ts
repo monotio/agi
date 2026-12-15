@@ -79,7 +79,7 @@ export function newRunSession(now: number): RunSession {
       lastModal: null,
       lastPatchGen: -1,
       lastControls: "",
-      lastInputEdit: "",
+      lastInputEdit: null,
       lastShake: "",
       lastSoundEnabled: null,
     },

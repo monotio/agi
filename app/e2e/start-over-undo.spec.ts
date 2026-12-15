@@ -209,7 +209,13 @@ test("Start over hands an installed game's title screen the keyboard", async ({ 
   await expect(keys).toBeVisible();
   await expect(keys).toHaveText("Keys go to the game");
   await page.keyboard.press("Enter");
-  await expect.poll(async () => (await textHook(page)).room).toBe(2);
+  // The room transition can arrive before the first frame from that room.
+  await expect
+    .poll(async () => {
+      const { room, rows } = await textHook(page);
+      return [room, rows[0]?.trim()];
+    })
+    .toEqual([2, "Playing"]);
   await page.keyboard.type("look");
   await expect(input).toHaveValue("look");
   await expect(page.getByTestId("settings-menu-menu")).toBeHidden();

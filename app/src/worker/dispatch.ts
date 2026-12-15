@@ -204,6 +204,9 @@ export function onWorkerMessage(ctx: WorkerContext, msg: WorkerInbound): void {
     return;
   }
   if (debugLoadGate(ctx, msg)) return;
+  // Even an edit refused by the current mode has crossed the link. A later
+  // parser update can describe what the engine kept at that point.
+  if (msg.type === "edit" && msg.revision !== undefined) ctx.hostEditRevision = msg.revision;
   const control = ctx.ports.control;
   try {
     if (msg.type === "pause") {

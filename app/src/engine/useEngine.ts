@@ -466,7 +466,7 @@ export function useEngine(
     logAgent,
     getActiveWalkthroughSession: () => activeWalkthroughSession,
   });
-  const { sendInput, sendEdit, sendDirection, sendKey, sendClick, sendMenu, sendJoystick } = input;
+  const { sendInput, sendDirection, sendKey, sendClick, sendMenu, sendJoystick } = input;
   const startOverNote = useStartOverNote(state);
 
   const executionDebugLoader = createLazySingleton(async () => {
@@ -2264,7 +2264,7 @@ export function useEngine(
     },
     sendEdit: (text: string) => {
       startOverNote.noteInput();
-      sendEdit(text);
+      link.sendEdit(text);
     },
     sendDirection: (dir: number, sessionId?: number) => {
       startOverNote.noteInput();

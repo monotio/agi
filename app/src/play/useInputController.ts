@@ -20,7 +20,6 @@ export interface InputControllerOptions {
 
 export interface InputController {
   sendInput(text: string): void;
-  sendEdit(text: string): void;
   sendDirection(dir: number, sessionId?: number): void;
   sendKey(code: number, sessionId?: number, pointer?: boolean): void;
   sendJoystick(sample: JoystickSample | null): void;
@@ -36,11 +35,6 @@ export function useInputController(options: InputControllerOptions): InputContro
       options.logAgent("input", text);
     }
     options.getWorker()?.postMessage({ type: "input", text } satisfies WorkerInbound);
-  }
-
-  /** Mirror the host input widget's live text onto the engine's input row. */
-  function sendEdit(text: string): void {
-    options.getWorker()?.postMessage({ type: "edit", text } satisfies WorkerInbound);
   }
 
   function sendDirection(dir: number, sessionId?: number): void {
@@ -102,7 +96,6 @@ export function useInputController(options: InputControllerOptions): InputContro
   return {
     sendJoystick,
     sendInput,
-    sendEdit,
     sendDirection,
     sendKey,
     sendClick,

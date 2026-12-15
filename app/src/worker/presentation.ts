@@ -23,7 +23,11 @@ export function createPresentation(ctx: WorkerContext) {
     }
     if (ctx.run.engine.inputEdit !== ctx.run.presentation.lastInputEdit) {
       ctx.run.presentation.lastInputEdit = ctx.run.engine.inputEdit;
-      ctx.ports.presentation({ type: "inputEdit", text: ctx.run.presentation.lastInputEdit });
+      ctx.ports.presentation({
+        type: "inputEdit",
+        text: ctx.run.presentation.lastInputEdit,
+        revision: ctx.hostEditRevision,
+      });
     }
     const shake = ctx.run.engine.shakeFrame;
     const shakeKey = JSON.stringify(shake);

@@ -264,7 +264,7 @@ interface PresentationState {
   /** patchGeneration of the last published frame — patches republish identity. */
   lastPatchGen: number;
   lastControls: string;
-  lastInputEdit: string;
+  lastInputEdit: string | null;
   /** Last shake step posted, as its JSON, so only changes cross the port. */
   lastShake: string;
   lastSoundEnabled: boolean | null;
@@ -657,6 +657,8 @@ export interface WorkerContext {
   imagePreviewSerial?: number;
   ports: WorkerPorts;
   run: RunSession;
+  /** Last browser edit received on this link, shared across engine replacements. */
+  hostEditRevision: number;
   /** The engine's host facade; assigned right after creation (it closes over ctx). */
   host: EngineHost;
   boot: BootState;
@@ -704,6 +706,7 @@ export function createWorkerContext(ports: WorkerPorts): WorkerContext {
       },
     },
     run: newRunSession(now),
+    hostEditRevision: 0,
     host: undefined as unknown as EngineHost,
     boot: {
       project: undefined,

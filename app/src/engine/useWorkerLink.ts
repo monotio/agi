@@ -158,6 +158,15 @@ export function useWorkerLink(options: WorkerLinkOptions) {
   };
 
   let worker: Worker | null = null;
+  let hostEditRevision = 0;
+  function sendEdit(text: string): void {
+    worker?.postMessage({
+      type: "edit",
+      text,
+      revision: ++hostEditRevision,
+    } satisfies WorkerInbound);
+  }
+
   let pendingHostRequest: { generation: number; id: number; abort: AbortController } | null = null;
   function abandonHostRequest(): void {
     const pending = pendingHostRequest;
@@ -254,6 +263,7 @@ export function useWorkerLink(options: WorkerLinkOptions) {
 
   function wireWorker(w: Worker): void {
     abandonHostRequest();
+    hostEditRevision = 0;
     const soundEpoch = ++workerSoundEpoch;
     bindWorkerSoundStream(soundEpoch);
     // Trace stream instance last seen from this worker; an epoch change
@@ -439,6 +449,8 @@ export function useWorkerLink(options: WorkerLinkOptions) {
         state.controls = msg.controls;
       },
       inputEdit: (msg) => {
+        // The player can type again before an earlier parser update reaches the page.
+        if (msg.revision !== hostEditRevision) return;
         state.gameEdit = { text: msg.text };
       },
       print: (msg) => logAgent("log", `print: ${msg.text}`),
@@ -702,6 +714,7 @@ export function useWorkerLink(options: WorkerLinkOptions) {
     deps,
     getWorker: () => worker,
     getLatestFrame: () => latestFrame,
+    sendEdit,
     clearShake,
     spawnWorker,
     terminateWorker,
