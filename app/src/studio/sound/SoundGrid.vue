@@ -128,23 +128,17 @@ function rowLabel(row: number): string {
 function cellLane(row: number): number {
   return row >= pitchRows.value && row < pitchRows.value + drums.value.length ? 3 : props.voice;
 }
-function rowLanes(row: number): readonly number[] {
-  if (row < pitchRows.value) return [0, 1, 2];
-  if (row < pitchRows.value + drums.value.length) return [3];
-  return [0, 1, 2, 3];
-}
 function hitAt(step: number, row: number, exactTick?: number): TimedSoundEvent | undefined {
   const tick = exactTick ?? gridTick(step, props.tempo, props.division);
-  return notes.value
-    .filter(
-      (n) =>
-        n.event.lane === cellLane(row) &&
-        n.event.data.kind !== "rest" &&
-        noteRow(n) === row &&
-        n.start <= tick &&
-        n.end > tick,
-    )
-    .sort((a, b) => Number(b.event.lane === props.voice) - Number(a.event.lane === props.voice))[0];
+  const lane = cellLane(row);
+  return notes.value.find(
+    (n) =>
+      n.event.lane === lane &&
+      n.event.data.kind !== "rest" &&
+      noteRow(n) === row &&
+      n.start <= tick &&
+      n.end > tick,
+  );
 }
 function noteBounds(note: TimedSoundEvent): { left: number; right: number } {
   const x = tickX(note.start),
@@ -156,15 +150,10 @@ function hitPoint(cell: {
   x: number;
   row: number;
 }): { note: TimedSoundEvent; zone: "body" | "resize" } | undefined {
-  const candidates = notes.value
-    .filter(
-      (n) =>
-        rowLanes(cell.row).includes(n.event.lane) &&
-        n.event.data.kind !== "rest" &&
-        noteRow(n) === cell.row,
-    )
-    .sort((a, b) => Number(b.event.lane === props.voice) - Number(a.event.lane === props.voice));
-  for (const note of candidates) {
+  const lane = cellLane(cell.row);
+  for (const note of notes.value) {
+    if (note.event.lane !== lane || note.event.data.kind === "rest" || noteRow(note) !== cell.row)
+      continue;
     const zone = soundGridHitZone({ x: cell.x, ...noteBounds(note) });
     if (zone) return { note, zone };
   }
@@ -346,7 +335,7 @@ function down(event: PointerEvent): void {
     return;
   }
   if (!hit && cell.row < pitchRows.value && props.voice === 3) return;
-  const lane = hit?.note.event.lane ?? cellLane(cell.row);
+  const lane = cellLane(cell.row);
   emit("voice", lane);
   emit("select", hit?.note.event.id);
   const stepStart = gridTick(cell.step, props.tempo, props.division),
@@ -372,7 +361,7 @@ function down(event: PointerEvent): void {
     originX: cell.x,
     originY: cell.y,
     grabOffsetTicks: hit ? cell.tick - hit.note.start : 0,
-    moving: mode === "resize",
+    moving: false,
   };
   target.setPointerCapture(event.pointerId);
   applyCursor();
@@ -380,14 +369,9 @@ function down(event: PointerEvent): void {
   draw();
 }
 function updateDrag(cell: { x: number; y: number; row: number; tick: number }, alt: boolean): void {
-  if (!drag) return;
+  if (!drag?.moving) return;
   if (drag.mode === "move") {
-    if (
-      !drag.moving &&
-      dragExceedsThreshold({ originX: drag.originX, originY: drag.originY, x: cell.x, y: cell.y })
-    )
-      drag.moving = true;
-    if (drag.moving && drag.hit) {
+    if (drag.hit) {
       const range = noteRowRange(drag.hit),
         moved = moveSoundGridNote({
           note: { start: drag.originStart, end: drag.originEnd, row: drag.originRow },
@@ -416,21 +400,14 @@ function updateDrag(cell: { x: number; y: number; row: number; tick: number }, a
     drag.start = resized.start;
     drag.end = resized.end;
   } else {
-    if (
-      !drag.moving &&
-      dragExceedsThreshold({ originX: drag.originX, originY: drag.originY, x: cell.x, y: cell.y })
-    )
-      drag.moving = true;
-    if (drag.moving) {
-      const drawn = drawnSoundGridInterval({
-        anchorStart: drag.originStart,
-        pointerTick: cell.tick,
-        stepTicks: stepTicks(),
-        bypassSnap: alt,
-      });
-      drag.start = drawn.start;
-      drag.end = drawn.end;
-    }
+    const drawn = drawnSoundGridInterval({
+      anchorStart: drag.originStart,
+      pointerTick: cell.tick,
+      stepTicks: stepTicks(),
+      bypassSnap: alt,
+    });
+    drag.start = drawn.start;
+    drag.end = drawn.end;
   }
 }
 function move(event: PointerEvent): void {
@@ -525,13 +502,16 @@ function finishEdit(event: PointerEvent): void {
   if (props.readOnly) return;
   if (edit.hit && edit.mode === "move" && !edit.moving)
     emit("edit", silenceSoundEvent(props.document, edit.hit.event.id));
-  else if (edit.row < pitchRows.value + drums.value.length || edit.hit) {
+  else if (
+    (edit.mode === "draw" || edit.moving) &&
+    (edit.row < pitchRows.value + drums.value.length || edit.hit)
+  ) {
     const changed =
       !edit.hit ||
       edit.start !== edit.originStart ||
       edit.end !== edit.originEnd ||
       edit.row !== edit.originRow;
-    if (changed && (edit.mode !== "move" || edit.moving)) {
+    if (changed) {
       const doc = edit.hit ? silenceSoundEvent(props.document, edit.hit.event.id) : props.document;
       const content = soundGridCommittedData({
         original: edit.hit?.event.data,
