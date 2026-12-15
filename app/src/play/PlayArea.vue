@@ -60,7 +60,6 @@ import {
   translatePlatformKey,
   type JoystickSample,
 } from "../../../src/runtime/keys.ts";
-import { GLYPH_CURSOR, TEXT_COLS } from "../../../src/runtime/textSurface.ts";
 import { pcClickWalks, useClickWalk } from "../settings/clickWalk.ts";
 
 const props = defineProps<{
@@ -1040,11 +1039,13 @@ function triggerKey(code: number): void {
  */
 watch(
   () => state.prompt,
-  (prompt) => {
+  () => {
     promptLine.value = "";
-    if (prompt && !state.walkthrough.seeking) echoPrompt();
+    echoPrompt();
   },
+  { immediate: true },
 );
+watch([() => state.walkthrough.seeking, () => state.historyView.active], echoPrompt);
 
 function handlePromptType(text: string): void {
   promptLine.value = text;
@@ -1052,25 +1053,8 @@ function handlePromptType(text: string): void {
 }
 
 function echoPrompt(): void {
-  if (state.walkthrough.seeking || state.historyView.active) return;
-  const prompt = state.prompt;
-  const lastFrame = presentation.lastFrame.value;
-  if (!prompt || !lastFrame) return;
-  const text = lastFrame.text.slice();
-  const start = prompt.col + prompt.prompt.length;
-  const a = text[(prompt.row * TEXT_COLS + prompt.col) * 2 + 1] || 0x0f;
-  for (let i = 0; i <= prompt.maxLen && start + i < TEXT_COLS; i++) {
-    const at = (prompt.row * TEXT_COLS + start + i) * 2;
-    const ch =
-      i < promptLine.value.length
-        ? promptLine.value.charCodeAt(i)
-        : i === promptLine.value.length
-          ? GLYPH_CURSOR
-          : 0x20;
-    text[at] = ch;
-    text[at + 1] = a;
-  }
-  presentation.present(lastFrame, text);
+  const prompt = state.walkthrough.seeking || state.historyView.active ? null : state.prompt;
+  presentation.presentPrompt(prompt, promptLine.value);
 }
 
 function onPromptKey(ev: KeyboardEvent): void {

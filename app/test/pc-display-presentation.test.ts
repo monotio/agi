@@ -52,7 +52,7 @@ test("a CGA frame repaints in CGA colours once the look loads, with no new frame
   const { element, painted } = canvas();
   presentation.canvasEl.value = element;
   presentation.setProfile("2.936", null);
-  presentation.present(greenFrame("cga-rgb"), undefined, true);
+  presentation.present(greenFrame("cga-rgb"), true);
   await loadAppearance("2.936", null, "cga-rgb");
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(presentation.appearance.cgaRgb, true);
@@ -66,7 +66,7 @@ test("a CGA frame repaints in CGA colours once the look loads, with no new frame
       [0, 0, 170, 255],
     ],
   );
-  presentation.present(greenFrame(), undefined, true);
+  presentation.present(greenFrame(), true);
   assert.equal(presentation.appearance, PC_APPEARANCE, "an EGA frame goes back to EGA");
 });
 

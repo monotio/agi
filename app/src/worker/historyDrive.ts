@@ -371,6 +371,9 @@ export function openHistoryDrive(
         (effectiveVersion < HISTORY_FORMAT_VERSION && segment.boot.project !== undefined),
       adoptDeclaredScriptSize: segment.boot.adoptDeclaredScriptSize === true,
       replayBehavior: segment.boot.replayBehavior ?? "1.2.5",
+      trackReleasedTextErasure: segment.sync.some(
+        (mark) => mark.text !== undefined && mark.pixelText !== true,
+      ),
     });
     // Browser sessions boot with game sound enabled; the recorded flag restores below.
     candidate.flags[9] = 1;
@@ -525,7 +528,13 @@ export function openHistoryDrive(
       // digest separately, plus room, score, patchGeneration, modal and
       // cycle.
       if (mark.state === undefined || mark.text === undefined) continue;
-      const actual = computeSyncMark(engine!, mark.seq, mark.tick, mark.cycle);
+      const actual = computeSyncMark(
+        engine!,
+        mark.seq,
+        mark.tick,
+        mark.cycle,
+        mark.pixelText === true,
+      );
       const detail =
         actual.state !== mark.state
           ? "state digest"

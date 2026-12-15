@@ -961,7 +961,7 @@ export class Engine {
   private inputRow = 22;
   private statusRow = 0;
   /** Engine-owned text surface (spec "Text geometry and surfaces"). */
-  private readonly text = new TextSurface();
+  private readonly text: TextSurface;
   private readonly trace = new TraceWindow();
   /**
    * Host-armed structured trace sink. Unlike the authentic on-screen overlay,
@@ -1225,6 +1225,8 @@ export class Engine {
        */
       adoptDeclaredScriptSize?: boolean;
       replayBehavior?: "1.2.5" | "1.2.6";
+      /** Project released cell erasures into History's text digest during scratch playback. */
+      trackReleasedTextErasure?: boolean;
       /** Pre-1.2.5 authored allocation, independent of boot code and later declarations. */
       legacyRoomMemory?: boolean;
     },
@@ -1232,6 +1234,7 @@ export class Engine {
     this.container = container;
     this.host = host;
     this.dictionary = dictionary;
+    this.text = new TextSurface(options?.trackReleasedTextErasure);
     this.adoptsDeclaredScriptSize = options?.adoptDeclaredScriptSize === true;
     this.replayBehavior = options?.replayBehavior ?? "1.2.6";
     this.legacyRoomMemory = options?.legacyRoomMemory === true;
@@ -2992,10 +2995,9 @@ export class Engine {
 
   /** The text row for a text-surface read-back (debug/test helper). */
   /** The written row, trace overlay included, before screen objects hide anything. */
-  textRow(row: number): string {
-    if (!this.traceOverlayVisible) return this.text.rowText(row);
-    this.mergeTraceText();
-    return this.tracedText.rowText(row);
+  textRow(row: number, releasedErasure = false): string {
+    const trace = this.traceOverlayVisible ? this.trace.surface : undefined;
+    return this.text.rowText(row, trace, releasedErasure);
   }
 
   /**
@@ -5855,7 +5857,7 @@ export class Engine {
       clipInPlaceAndMaskPriority: this.profile.originalCelBlitClippingAndPriorityMask,
       controlScanFallbackPriority: this.profile.presentation === "pc" ? null : 4,
       onPixel: (pixel) => {
-        this.text.maskPicturePixel(pixel, this.displayBaseRow);
+        this.text.maskPicturePixel(pixel, this.displayBaseRow, this.text.seq);
         this.text.dropPicturePixelOverlay(pixel, this.displayBaseRow);
         this.stampMask[pixel] = 1;
       },

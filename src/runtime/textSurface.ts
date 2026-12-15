@@ -123,6 +123,8 @@ export interface SavedRect {
   cells: Uint8Array;
   /** One 32-bit mask per saved cell, in the same order as `written`. */
   pixelCover?: Uint32Array;
+  /** Scratch History playback's whole-cell erasures. */
+  releasedErased?: Uint8Array;
 }
 
 const OVERLAY_WIDTH = 320;
@@ -191,6 +193,9 @@ export class TextSurface {
    */
   readonly pixelCover = new Uint32Array(TEXT_COLS * TEXT_ROWS);
   private coveredCells = 0;
+  // Used only by released split-digest playback. Released checkpoints already
+  // carry the erased cells, so the tracker starts empty at each anchor.
+  private readonly releasedErased?: Uint8Array;
   /**
    * Per-pixel write stamps across window rows 0..10 (320 * 11 = 3,520 pixels):
    * low 31 bits hold the write sequence, and `TITLE_PICTURE_BIT` distinguishes
@@ -200,11 +205,16 @@ export class TextSurface {
   readonly titleFill = new Uint32Array(TITLE_FILL_PIXELS);
   hasTitleFill = false;
 
+  constructor(trackReleasedTextErasure = false) {
+    if (trackReleasedTextErasure) this.releasedErased = new Uint8Array(TEXT_COLS * TEXT_ROWS);
+  }
+
   clear(): void {
     this.cells.fill(0);
     this.written.fill(0);
     this.pixelCover.fill(0);
     this.coveredCells = 0;
+    this.releasedErased?.fill(0);
     if (this.hasTitleFill) {
       this.titleFill.fill(0);
       this.hasTitleFill = false;
@@ -355,6 +365,7 @@ export class TextSurface {
   restorePixelCover(masks?: Uint32Array): void {
     this.pixelCover.fill(0);
     this.coveredCells = 0;
+    this.releasedErased?.fill(0);
     if (masks) {
       for (let cell = 0; cell < masks.length; cell++) this.setCellCover(cell, masks[cell]!);
     }
@@ -382,6 +393,7 @@ export class TextSurface {
     this.cells[at] = ch & 0xff;
     this.cells[at + 1] = a & 0xff;
     this.written[row * TEXT_COLS + col] = ++this.seq;
+    if (this.releasedErased) this.releasedErased[at / 2] = 0;
     if (this.coveredCells > 0) this.setCellCover(at / 2, 0);
     if (this.hasOverlay) this.clearCellOverlay(row, col);
     this.dirty++;
@@ -403,6 +415,7 @@ export class TextSurface {
         this.cells[at] = ch & 0xff;
         this.cells[at + 1] = a & 0xff;
         this.written[r * TEXT_COLS + c] = stamp;
+        if (this.releasedErased) this.releasedErased[at / 2] = 0;
         if (this.coveredCells > 0) this.setCellCover(at / 2, 0);
         if (this.hasOverlay) this.clearCellOverlay(r, c);
       }
@@ -411,15 +424,17 @@ export class TextSurface {
   }
 
   /**
-   * Permanently cover one logical pixel of text. A baked screen object
-   * covers only the text it drew over; a new picture write has no age limit.
+   * Permanently cover one logical pixel of text. A cel stamp covers through
+   * its draw age and used to erase the whole cell. An overlay picture write
+   * has no age limit and used to leave the glyph intact.
    */
-  maskPicturePixel(pixel: number, baseRow: number, upTo = this.seq): void {
+  maskPicturePixel(pixel: number, baseRow: number, upTo?: number): void {
     const y = Math.floor(pixel / SCREEN_WIDTH) + baseRow * 8;
     if (y < 0 || y >= OVERLAY_HEIGHT) return;
     const x = pixel % SCREEN_WIDTH;
     const cell = (y >> 3) * TEXT_COLS + (x >> 2);
-    if (this.cells[cell * 2] !== 0 && this.written[cell]! <= upTo) {
+    if (this.cells[cell * 2] !== 0 && this.written[cell]! <= (upTo ?? this.seq)) {
+      if (this.releasedErased && upTo !== undefined) this.releasedErased[cell] = 1;
       this.maskCellPixel(cell, x, y);
     }
   }
@@ -495,6 +510,19 @@ export class TextSurface {
     baseRow: number,
     since: number,
   ): void {
+    if (this.releasedErased) {
+      // Released restores rounded the full draw rectangle to cells before clipping.
+      const left = Math.max(0, Math.floor(x0 / CELL_PICTURE_COLS));
+      const right = Math.min(TEXT_COLS - 1, Math.floor(x1 / CELL_PICTURE_COLS));
+      const top = Math.max(0, baseRow + Math.floor(y0 / 8));
+      const bottom = Math.min(TEXT_ROWS - 1, baseRow + Math.floor(y1 / 8));
+      for (let row = top; row <= bottom; row++) {
+        for (let col = left; col <= right; col++) {
+          const cell = row * TEXT_COLS + col;
+          if (this.written[cell]! > since) this.releasedErased[cell] = 1;
+        }
+      }
+    }
     const left = Math.max(0, x0);
     const right = Math.min(SCREEN_WIDTH - 1, x1);
     const top = Math.max(0, baseRow * 8 + Math.max(0, y0));
@@ -555,11 +583,14 @@ export class TextSurface {
     const cells = new Uint8Array(w * h * 2);
     const written = new Uint32Array(w * h);
     const pixelCover = this.coveredCells > 0 ? new Uint32Array(w * h) : undefined;
+    const releasedErased = this.releasedErased ? new Uint8Array(w * h) : undefined;
     for (let y = 0; y < h; y++) {
       const src = (t + y) * TEXT_COLS + l;
       cells.set(this.cells.subarray(src * 2, (src + w) * 2), y * w * 2);
       written.set(this.written.subarray(src, src + w), y * w);
       pixelCover?.set(this.pixelCover.subarray(src, src + w), y * w);
+      if (this.releasedErased)
+        releasedErased?.set(this.releasedErased.subarray(src, src + w), y * w);
     }
     return {
       top: t,
@@ -569,6 +600,7 @@ export class TextSurface {
       cells,
       written,
       ...(pixelCover?.some((mask) => mask !== 0) ? { pixelCover } : {}),
+      ...(releasedErased ? { releasedErased } : {}),
     };
   }
 
@@ -582,6 +614,11 @@ export class TextSurface {
       const dst = (saved.top + y) * TEXT_COLS + saved.left;
       this.cells.set(saved.cells.subarray(y * w * 2, (y + 1) * w * 2), dst * 2);
       this.written.set(saved.written.subarray(y * w, (y + 1) * w), dst);
+      if (saved.releasedErased) {
+        this.releasedErased?.set(saved.releasedErased.subarray(y * w, (y + 1) * w), dst);
+      } else {
+        this.releasedErased?.fill(0, dst, dst + w);
+      }
       if (saved.pixelCover || this.coveredCells > 0) {
         for (let x = 0; x < w; x++) this.setCellCover(dst + x, saved.pixelCover?.[y * w + x] ?? 0);
       }
@@ -590,9 +627,13 @@ export class TextSurface {
   }
 
   /** The row as text; transparent cells read as spaces, glyph codes as '#'. */
-  rowText(row: number): string {
+  rowText(row: number, overlay?: TextSurface, releasedErasure = false): string {
+    const erased = releasedErasure ? this.releasedErased : undefined;
     let s = "";
-    for (let c = 0; c < TEXT_COLS; c++) s += cellChar(this.charAt(row, c));
+    for (let col = 0; col < TEXT_COLS; col++) {
+      const covered = erased?.[row * TEXT_COLS + col];
+      s += cellChar(overlay?.charAt(row, col) || (covered ? 0 : this.charAt(row, col)));
+    }
     return s;
   }
 }
