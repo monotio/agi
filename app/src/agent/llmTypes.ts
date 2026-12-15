@@ -101,9 +101,14 @@ export interface UnifiedConversation {
   /**
    * Send one player turn. `images` travel as provider image blocks on the
    * same message — the upload path's reference art reaches the model the way
-   * rendered tool previews do.
+   * rendered tool previews do. A text-only request disables tools on the
+   * provider and ends after the first response, even if it is only commentary.
    */
-  sendUserMessage(text: string, images?: readonly AgentToolImage[]): Promise<LlmTurnResult>;
+  sendUserMessage(
+    text: string,
+    images?: readonly AgentToolImage[],
+    options?: { textOnly?: boolean },
+  ): Promise<LlmTurnResult>;
   /**
    * Record tool results into the transcript without a provider request —
    * every call produced beside a terminal finish must land here too, even

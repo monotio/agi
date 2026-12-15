@@ -6,6 +6,7 @@ import type {
 } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { validateTranscript } from "../../../src/agent/transcript.ts";
 import type { AgentRun } from "./agentRun.ts";
+import { requestTextOnly } from "./textOnlyRequest.ts";
 import type { AgentToolImage } from "../../../src/agent/agentState.ts";
 import { AGENT_TOOLS, type ToolDefinition } from "../../../src/agent/tools.ts";
 import {
@@ -152,7 +153,7 @@ export function createAnthropicConversation(
       });
   }
 
-  async function step(): Promise<LlmTurnResult> {
+  async function step(textOnly = false): Promise<LlmTurnResult> {
     validateTranscript(messages, "anthropic");
     const requestIndex = ++requestCount;
     const toolContent = pendingToolContent;
@@ -216,9 +217,10 @@ export function createAnthropicConversation(
             },
           ],
           tools,
+          ...(textOnly ? { tool_choice: { type: "none" as const } } : {}),
           messages: messages.slice(contextStart),
         },
-        { ...(signal ? { signal } : {}) },
+        { ...(signal ? { signal } : {}), ...(textOnly ? { maxRetries: 0 } : {}) },
       );
       let usage: BetaUsage | undefined;
       try {
@@ -258,7 +260,7 @@ export function createAnthropicConversation(
     const response = await withProviderErrors(
       "anthropic",
       () => import("@anthropic-ai/sdk"),
-      () => (run ? run.request(send) : send()),
+      () => (textOnly ? requestTextOnly(run, send) : run ? run.request(send) : send()),
     );
 
     const usage = anthropicUsage(response.usage);
@@ -351,13 +353,14 @@ export function createAnthropicConversation(
     async sendUserMessage(
       text: string,
       images?: readonly AgentToolImage[],
+      { textOnly = false } = {},
     ): Promise<LlmTurnResult> {
       closePending("the previous turn ended before the harness executed it.");
       messages.push({
         role: "user",
         content: images?.length ? anthropicToolContent({ text, images }) : text,
       });
-      return step();
+      return step(textOnly);
     },
     appendToolResults(results): void {
       const content: BetaToolResultBlockParam[] = [];

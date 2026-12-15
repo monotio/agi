@@ -718,6 +718,274 @@ function fixture(
   });
   return { session, agent, sent, resumed, documents, projectId, saved: () => savedData! };
 }
+for (const outcome of ["final text", "reply", "empty", "offline", "cancel"] as const) {
+  test(`A follow-up at finish keeps its receipt and the review decision in chat (${outcome})`, async () => {
+    const { session, saved } = fixture();
+    const proposed = Promise.withResolvers<void>();
+    const startFollowup = Promise.withResolvers<void>();
+    const replying = Promise.withResolvers<void>();
+    const continueReply = Promise.withResolvers<void>();
+    const answer = "The sign uses the existing LOOK command.";
+    const finish = { id: "finish", name: "finish", input: { testReasons: [] } };
+    const lateFollowup = outcome === "offline";
+    const expectedRequests = outcome === "final text" || lateFollowup ? 2 : 3;
+    const prompts: string[] = [];
+    const toolResults: string[] = [];
+    let deliveryAtContinuation: string | undefined;
+    let canSteerAtContinuation: boolean | undefined;
+    let textOnly: boolean | undefined;
+    let resultsBeforeContinuation: string[] | undefined;
+    const options = {
+      session,
+      profileId: "2.936" as const,
+      config: () => ({ provider: "stub" as const, model: "stub", apiKey: "" }),
+      conversation(): UnifiedConversation {
+        return {
+          setAvailableTools() {},
+          getTranscript: () => [],
+          appendToolResults(entries) {
+            toolResults.push(
+              ...entries.map(({ toolCallId, result }) => `${toolCallId}:${result.success}`),
+            );
+          },
+          async sendUserMessage(text, _images, requestOptions) {
+            prompts.push(text);
+            if (prompts.length === 1) {
+              proposed.resolve();
+              await startFollowup.promise;
+              return {
+                text: "The sign layout is ready.",
+                toolCalls: [
+                  {
+                    id: "sign",
+                    name: "propose_changes",
+                    input: {
+                      label: "Welcome sign",
+                      changes: [{ key: "logic:0", content: 'print("Welcome"); return;' }],
+                    },
+                  },
+                  ...(lateFollowup ? [finish] : []),
+                ],
+              };
+            }
+            if (prompts.length === 2)
+              deliveryAtContinuation = agent
+                .current()
+                .messages.find((message) => message.delivery)?.delivery;
+            if (prompts.length === 2 && !lateFollowup)
+              return outcome === "final text"
+                ? {
+                    text: answer,
+                    assistantMessages: [{ phase: "final_answer", text: answer }],
+                    toolCalls: [finish],
+                  }
+                : { text: "I’ll check that.", toolCalls: [finish] };
+            textOnly = requestOptions?.textOnly;
+            resultsBeforeContinuation = [...toolResults];
+            canSteerAtContinuation = agent.canSteer;
+            replying.resolve();
+            await continueReply.promise;
+            if (outcome === "offline") throw new Error("Connection closed");
+            if (outcome === "empty" || outcome === "cancel") return { toolCalls: [] };
+            return {
+              text: answer,
+              assistantMessages: [{ phase: "final_answer", text: answer }],
+              toolCalls: [{ id: "late", name: "withdraw_changes", input: {} }],
+            };
+          },
+          async complete() {
+            return { toolCalls: [] };
+          },
+        };
+      },
+    };
+    const agent = createWorkspaceAgent(options);
+    try {
+      const running = agent.send("Add a welcome sign");
+      await proposed.promise;
+      agent.steer("Which command reads the sign?");
+      startFollowup.resolve();
+      if (outcome === "cancel") {
+        await Promise.race([replying.promise, running]);
+        assert.equal(agent.canSteer, false);
+        agent.cancel();
+        continueReply.resolve();
+        await assert.rejects(running, /cancelled/);
+        assert.equal(agent.pending(), null);
+        assert.equal(session.model.capture().read("logic:0")?.content, "return;");
+        return;
+      }
+      continueReply.resolve();
+      await running;
+      assert.equal(deliveryAtContinuation, "queued");
+      assert.equal(
+        agent.current().messages.find((message) => message.delivery)?.delivery,
+        lateFollowup ? "queued" : "received",
+      );
+      assert.equal(prompts.length, expectedRequests);
+      assert.match(prompts[1]!, /Which command reads the sign/);
+      if (outcome !== "final text") {
+        assert.equal(canSteerAtContinuation, lateFollowup);
+        assert.equal(textOnly, lateFollowup ? undefined : true);
+        assert.deepEqual(resultsBeforeContinuation, ["sign:true", "finish:true"]);
+      }
+      if (outcome === "reply") assert.equal(toolResults.at(-1), "late:false");
+      const review = agent.pending()!;
+      assert.ok(review);
+      const reply = agent.current().messages.find((message) => message.id === review.messageId)!;
+      assert.doesNotMatch(reply.text, /check that|layout is ready/);
+      if (outcome === "reply" || outcome === "final text") assert.ok(reply.text.includes(answer));
+      else assert.match(reply.text, /Send a new message/);
+      if (outcome === "offline") await agent.reject();
+      else await agent.approve();
+      await agent.retryChatSave();
+      const reopened = fixture(undefined, true, undefined, saved());
+      try {
+        assert.equal(
+          reopened.agent.current().messages.find((message) => message.id === reply.id)?.text,
+          reply.text,
+        );
+        assert.equal(reopened.agent.pending(), null);
+        assert.equal(prompts.length, expectedRequests);
+        assert.equal(reopened.sent.length, 0);
+      } finally {
+        reopened.session.dispose();
+      }
+    } finally {
+      startFollowup.resolve();
+      continueReply.resolve();
+      session.dispose();
+    }
+  });
+}
+
+test("An instruction queued before finish can still revise the candidate", async () => {
+  const { session } = fixture();
+  const first = Promise.withResolvers<void>();
+  const ready = Promise.withResolvers<void>();
+  const change = (word: string) => ({
+    id: word,
+    name: "propose_changes",
+    input: { label: word, changes: [{ key: "logic:0", content: `print("${word}"); return;` }] },
+  });
+  const finish = { id: "finish", name: "finish", input: { testReasons: [] } };
+  const prompts: string[] = [];
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+    conversation: () => ({
+      setAvailableTools() {},
+      getTranscript: () => [],
+      appendToolResults() {},
+      async sendUserMessage(text, _, options) {
+        prompts.push(text);
+        if (prompts.length === 1) {
+          ready.resolve();
+          await first.promise;
+          return { toolCalls: [change("Blue"), finish] };
+        }
+        if (options?.textOnly) return { text: "This proposal still says Blue.", toolCalls: [] };
+        return {
+          text: "Follow-up answer: The sign now says Green.",
+          toolCalls: [change("Green"), { ...finish, id: "final" }],
+        };
+      },
+      async complete() {
+        return { toolCalls: [] };
+      },
+    }),
+  });
+  try {
+    const running = agent.send("Add a sign that says Blue");
+    await Promise.race([ready.promise, running]);
+    agent.steer("Make it say Green instead");
+    first.resolve();
+    await running;
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1]!, /Make it say Green instead/);
+    assert.equal(agent.pending()?.changes()[0]?.content, 'print("Green"); return;');
+    assert.match(agent.current().messages.at(-1)!.text, /now says Green/);
+  } finally {
+    first.resolve();
+    session.dispose();
+  }
+});
+
+test("A second follow-up preserves the first answer through automatic approval", async () => {
+  const { session } = fixture();
+  const answeringFirst = Promise.withResolvers<void>();
+  const secondQueued = Promise.withResolvers<void>();
+  const firstAnswer = "The sign stands at the path entrance.";
+  const secondAnswer = "LOOK SIGN reads it.";
+  const requests: string[] = [];
+  const replies: LlmTurnResult[] = [
+    { toolCalls: [{ id: "read", name: "read_project_context", input: {} }] },
+    {
+      text: `I’ll finish the sign.\nFollow-up answer:\n${firstAnswer}`,
+      toolCalls: [
+        {
+          id: "edit",
+          name: "propose_changes",
+          input: {
+            label: "Welcome sign",
+            changes: [{ key: "logic:0", content: 'print("Welcome"); return;' }],
+          },
+        },
+      ],
+    },
+    {
+      text: "I’ll check the command.",
+      toolCalls: [{ id: "finish", name: "finish", input: { testReasons: [] } }],
+    },
+    { text: secondAnswer, toolCalls: [] },
+  ];
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+    conversation: () => ({
+      setAvailableTools() {},
+      getTranscript: () => [],
+      appendToolResults() {},
+      async sendUserMessage(text) {
+        requests.push(text);
+        if (requests.length === 2) {
+          answeringFirst.resolve();
+          await secondQueued.promise;
+        }
+        return replies[requests.length - 1]!;
+      },
+      async complete() {
+        return { toolCalls: [] };
+      },
+    }),
+  });
+  agent.autoApprove = true;
+  try {
+    const running = agent.send("Add a welcome sign");
+    agent.steer("Where will the sign be?");
+    await Promise.race([answeringFirst.promise, running]);
+    agent.steer("What do I type to read it?");
+    secondQueued.resolve();
+    await running;
+    const messages = agent.current().messages;
+    assert.deepEqual(
+      messages.filter((message) => message.delivery).map((message) => message.delivery),
+      ["received", "received"],
+    );
+    assert.equal(requests.length, 4);
+    assert.doesNotMatch(requests[3]!, /Where will the sign be|What do I type to read it/);
+    assert.equal(agent.pending(), null);
+    const result = messages.find((message) => message.result?.kind === "changes")!;
+    assert.equal(agent.reviewOutcome(result.id), "Applied automatically");
+    assert.equal(result.text, `${firstAnswer}\n\n${secondAnswer}`);
+  } finally {
+    secondQueued.resolve();
+    session.dispose();
+  }
+});
+
 test("one coordinated review selects resources, records a chat progress entry and undoes all admitted changes", async () => {
   const { session, agent, documents } = fixture();
   await agent.send("Add a welcome sign");

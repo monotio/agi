@@ -10,6 +10,7 @@ import {
 import { ProviderRequestError } from "../src/agent/providerFailure.ts";
 import { MODEL_CAPABILITIES, MODEL_OPTIONS } from "../../src/agent/modelEffort.ts";
 import { AGENT_TOOLS } from "../../src/agent/tools.ts";
+import { AgentRun } from "../src/agent/agentRun.ts";
 
 test("every selectable model has a tested capability entry", () => {
   for (const option of Object.values(MODEL_OPTIONS).flat())
@@ -89,6 +90,109 @@ test("createLlmConversation dispatches each provider with one options shape", as
   assert.equal(byProvider["openai"]?.["prompt_cache_key"], "monotio_agi.session.session-openai");
   assert.ok(Array.isArray(byProvider["gemini"]?.["contents"]));
   assert.ok(byProvider["gemini"]?.["systemInstruction"]);
+});
+
+test("A text-only continuation disables tools and spends only one provider response", async (t) => {
+  const bodies: Record<string, unknown>[] = [];
+  let provider: "anthropic" | "gemini" | "openai" = "anthropic";
+  t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    assert.ok(bodies.length <= 3, "commentary must not trigger another request");
+    const response =
+      provider === "anthropic"
+        ? {
+            id: "answer",
+            type: "message",
+            role: "assistant",
+            stop_reason: "end_turn",
+            content: [{ type: "text", text: "The path leads back to the lake." }],
+            usage: { input_tokens: 1, output_tokens: 1 },
+          }
+        : provider === "gemini"
+          ? {
+              candidates: [
+                {
+                  content: { role: "model", parts: [{ text: "The path leads back to the lake." }] },
+                  finishReason: "STOP",
+                },
+              ],
+            }
+          : {
+              id: "commentary",
+              status: "completed",
+              usage: { input_tokens: 1, output_tokens: 1 },
+              output: [
+                {
+                  type: "message",
+                  role: "assistant",
+                  phase: "commentary",
+                  content: [{ type: "output_text", text: "I’ll check the path.", annotations: [] }],
+                },
+              ],
+            };
+    return new Response(providerSse(provider, response), {
+      headers: { "content-type": "text/event-stream" },
+    });
+  });
+  const replies: (string | undefined)[] = [];
+  for (const name of ["anthropic", "gemini", "openai"] as const) {
+    provider = name;
+    const conversation = createLlmConversation({
+      config: { provider, model: "test", apiKey: "offline" },
+      catalog: AGENT_TOOLS.slice(0, 1),
+    });
+    const turn = await conversation.sendUserMessage("Where does this path lead?", undefined, {
+      textOnly: true,
+    });
+    replies.push(turn.text);
+  }
+  assert.equal(bodies.length, 3);
+  assert.deepEqual(bodies[0]?.["tool_choice"], { type: "none" });
+  assert.deepEqual(bodies[1]?.["toolConfig"], { functionCallingConfig: { mode: "NONE" } });
+  assert.equal(bodies[2]?.["tool_choice"], "none");
+  assert.deepEqual(replies, [
+    "The path leads back to the lake.",
+    "The path leads back to the lake.",
+    "",
+  ]);
+});
+
+test("Continue after Stop does not resend a text-only continuation", async (t) => {
+  const entered = Promise.withResolvers<void>();
+  const run = new AgentRun("gemini-4-neon", (state) => {
+    if (state.status === "paused") run.resume();
+  });
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
+    if (++requests > 1)
+      return new Response(
+        providerSse("gemini", {
+          candidates: [
+            {
+              content: { role: "model", parts: [{ text: "The path leads back to the lake." }] },
+              finishReason: "STOP",
+            },
+          ],
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    entered.resolve();
+    const signal = init!.signal!;
+    return new Promise<Response>((_resolve, reject) =>
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+    );
+  });
+  const conversation = createLlmConversation({
+    config: { provider: "gemini", model: "gemini-4-neon", apiKey: "offline" },
+    run,
+  });
+  const reply = run.run(() =>
+    conversation.sendUserMessage("Where does this path lead?", undefined, { textOnly: true }),
+  );
+  await entered.promise;
+  run.stop();
+  await assert.rejects(reply, { name: "AbortError" });
+  assert.equal(requests, 1);
 });
 
 test("OpenAI reports usage, keeps stable tools and refuses truncated calls before execution", async (t) => {

@@ -30,6 +30,7 @@ import {
   LlmResponseError,
   LlmRefusalError,
   type LlmConfig,
+  type LlmTurnResult,
   type UnifiedConversation,
 } from "./llmClient.ts";
 import { providerFailureDetail } from "./providerFailure.ts";
@@ -117,6 +118,23 @@ function stoppedNotice(
 }
 const HANDOFF =
   "Summarize this task for a different model using the compaction summary pattern: objective, decisions, completed changes, unresolved work, resource identifiers, and next steps. Return only the summary. Preserve user constraints. Omit thinking blocks, credentials and protocol records.";
+const FOLLOWUP_ANSWER = "Follow-up answer:";
+
+function followupReply(turn: LlmTurnResult): string {
+  const text = turn.text?.trim() ?? "";
+  const marked = text.match(/^Follow-up answer:[ \t]*([\s\S]*)/im)?.[1];
+  if (marked !== undefined) return marked.trim();
+  if (!turn.toolCalls.length) return text;
+  // Some providers attach an unphased assistant message to the terminal
+  // handover. Keep that reply, but never treat progress as a final answer.
+  const finishing = turn.toolCalls.some((call) => call.name === "finish");
+  return (turn.assistantMessages ?? [])
+    .filter((message) => message.phase === "final_answer" || (finishing && !message.phase))
+    .map((message) => message.text)
+    .join("\n")
+    .trim();
+}
+
 class CreatorTestReviewRequired extends Error {}
 export interface AgentReview {
   readonly proposal: ProjectProposal;
@@ -973,20 +991,48 @@ export function createWorkspaceAgent(options: Options) {
       for (const text of actionQueue ?? []) provider?.recordInterruption?.(text);
       actionQueue = [];
     }
-    async function receiveNextSteps() {
-      if (!nextSteps.length) return undefined;
+    let awaitingFollowupAnswer = false;
+    const followupAnswers: string[] = [];
+    function keepFollowupAnswer(turn: LlmTurnResult) {
+      if (!awaitingFollowupAnswer) return;
+      const answer = followupReply(turn);
+      if (!answer) return;
+      followupAnswers.push(answer);
+      awaitingFollowupAnswer = false;
+    }
+    async function receiveNextSteps(textOnly = false) {
       assertLive();
       const receiving = nextSteps;
       nextSteps = [];
-      chat.messages = chat.messages.map((message) =>
-        receiving.some((step) => step.id === message.id)
-          ? { ...message, delivery: "received" }
-          : message,
+      awaitingFollowupAnswer = true;
+      const instruction = textOnly
+        ? "The task has finished. Use the conversation and final tool results to answer every outstanding creator follow-up directly. Give only the answer text. Mention any requested changes still needed."
+        : `Follow-up for the current task. Keep this turn's original capabilities and context. Reconsider pending changes before handover. Give a direct written answer to every unanswered follow-up. When including the answer alongside tool calls, put it last and start it on a new line with "${FOLLOWUP_ANSWER}". Use that label only when you can answer all outstanding follow-ups. Keep progress updates separate.`;
+      const response = await provider!.sendUserMessage(
+        [instruction, ...receiving.map((step) => step.text)].join("\n\n"),
+        undefined,
+        textOnly ? { textOnly: true } : undefined,
       );
-      notify();
-      return provider!.sendUserMessage(
-        `Follow-up for the current task. Keep this turn's original capabilities and context. Reconsider pending changes before handover.\n${receiving.map((step) => step.text).join("\n\n")}`,
-      );
+      if (textOnly && response.toolCalls.length)
+        provider!.appendToolResults(
+          response.toolCalls.map((call) => ({
+            toolCallId: call.id,
+            result: {
+              success: false,
+              error: "The task finished. This request is for a written reply.",
+            },
+          })),
+        );
+      assertLive();
+      if (receiving.length) {
+        chat.messages = chat.messages.map((message) =>
+          receiving.some((step) => step.id === message.id)
+            ? { ...message, delivery: "received" }
+            : message,
+        );
+        notify();
+      }
+      return response;
     }
     let handedOver = false;
     let capturedRuntime: WorkspaceAgentRuntime = {};
@@ -1184,6 +1230,7 @@ export function createWorkspaceAgent(options: Options) {
         while (true) {
           await run.checkpoint(false);
           if (session.closed) throw new Error("The project session was closed.");
+          keepFollowupAnswer(turn);
           for (const message of turn.assistantMessages ?? [])
             if (message.phase === "commentary" && message.text) progress.push(message.text);
           if (turn.text) {
@@ -1193,19 +1240,27 @@ export function createWorkspaceAgent(options: Options) {
             notify();
           }
           if (turn.toolCalls.length === 0) {
-            const followup = await receiveNextSteps();
-            if (!followup) {
-              if (nextSteps.length) continue;
+            if (!nextSteps.length) {
               acceptingSteps = false;
               break;
             }
-            turn = followup;
+            turn = await receiveNextSteps();
             continue;
           }
           const results = unreported;
           const failed: string[] = [];
           let batchFailed = false;
           for (const call of turn.toolCalls) {
+            if (handedOver) {
+              results.push({
+                toolCallId: call.id,
+                result: {
+                  success: false,
+                  error: "Not executed: this turn ended at a successful finish.",
+                },
+              });
+              continue;
+            }
             const baseLabel =
               VOCABULARY_ACTIONS[call.name as keyof typeof VOCABULARY_ACTIONS]?.label ?? call.name;
             progress.push(formatToolProgressLabel(baseLabel, call.input));
@@ -1214,8 +1269,6 @@ export function createWorkspaceAgent(options: Options) {
             assertLive();
             let result: AgentToolResult;
             try {
-              if (handedOver)
-                throw new Error("Not executed: this turn ended at a successful finish.");
               const definition = WORKSPACE_AGENT_TOOLS.find((tool) => tool.name === call.name);
               if (!definition || !allowedTools.includes(call.name))
                 throw new Error("This tool is unavailable.");
@@ -1471,6 +1524,8 @@ export function createWorkspaceAgent(options: Options) {
                 result.success &&
                 !forceReview &&
                 nextSteps.length === 0 &&
+                !awaitingFollowupAnswer &&
+                followupAnswers.length === 0 &&
                 (autoApprove || automatic)
               ) {
                 acceptingSteps = false;
@@ -1499,6 +1554,7 @@ export function createWorkspaceAgent(options: Options) {
             }
             if (call.name === "finish" && result.success) {
               handedOver = true;
+              acceptingSteps = nextSteps.length > 0;
               stopFailure = undefined;
               finishStatus = String(result.details?.["testsVerdict"] ?? "");
               finishLines = (result.details?.["testNotes"] as readonly string[] | undefined) ?? [];
@@ -1557,17 +1613,35 @@ export function createWorkspaceAgent(options: Options) {
           provider.appendToolResults(results);
           unreported = [];
           flushActions();
-          let followup = await receiveNextSteps();
-          while (!followup && nextSteps.length) followup = await receiveNextSteps();
-          if (followup) {
+          // A queued instruction may revise or withdraw the proposal. Let the
+          // model act on it before closing the editing turn, even at finish.
+          if (nextSteps.length) {
+            try {
+              turn = await receiveNextSteps();
+            } catch (cause) {
+              if (!handedOver) throw cause;
+              assertLive();
+              acceptingSteps = false;
+              forceReview = true;
+              break;
+            }
             handedOver = false;
             finishStatus = "";
             finishLines = [];
-            turn = followup;
             continue;
           }
           if (handedOver) {
-            acceptingSteps = false;
+            if (awaitingFollowupAnswer) {
+              notify();
+              try {
+                await run.checkpoint();
+                keepFollowupAnswer(await receiveNextSteps(true));
+              } catch {
+                // Only the optional reply failed. An explicit discard or a
+                // closed project still interrupts the task as usual.
+                assertLive();
+              }
+            }
             break;
           }
           try {
@@ -1612,6 +1686,18 @@ export function createWorkspaceAgent(options: Options) {
             };
             notify();
           }
+        }
+        if (followupAnswers.length || awaitingFollowupAnswer) {
+          const text = handoverRejected ? turn.text : followupReply(turn);
+          turn = {
+            ...turn,
+            text: [
+              ...new Set([...followupAnswers, text].filter(Boolean)),
+              ...(awaitingFollowupAnswer
+                ? ["A follow-up is still unanswered. Send a new message to ask again."]
+                : []),
+            ].join("\n\n"),
+          };
         }
         if (readOnly || handoverRejected || !(await offer(turn.text ?? ""))) {
           const stopped = !formatReply && !turn.text?.trim();
@@ -1687,6 +1773,13 @@ export function createWorkspaceAgent(options: Options) {
       provider?.recordInterruption?.(
         "The task was interrupted; outstanding tools were not executed.",
       );
+      if (followupAnswers.length)
+        chat.messages.push({
+          id: id(),
+          role: "assistant",
+          taskId: request.id,
+          text: followupAnswers.join("\n\n"),
+        });
       action(chat, "interruption", {
         outcome: cause instanceof LlmRefusalError ? "refused" : "interrupted",
         error: providerFailureDetail(cause),
@@ -1727,6 +1820,8 @@ export function createWorkspaceAgent(options: Options) {
             : message,
         );
       acceptingSteps = false;
+      // Dispatched messages without a response stay queued in the saved
+      // thread. With no active task, the panel shows delivery as unconfirmed.
       const undelivered = nextSteps;
       nextSteps = [];
       chat.messages = chat.messages.map((message) =>
