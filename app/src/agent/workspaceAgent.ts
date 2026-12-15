@@ -134,6 +134,69 @@ function followupReply(turn: LlmTurnResult): string {
     .trim();
 }
 
+interface EditTarget {
+  key: string;
+  content?: string | null;
+}
+
+// Only writes with an explicit document target can establish a repair.
+function editTargets(name: string, input: Record<string, unknown>): readonly EditTarget[] {
+  if (name === "propose_changes") {
+    const changes = input["changes"];
+    return Array.isArray(changes) &&
+      changes.every(
+        (change: unknown): change is EditTarget =>
+          change !== null &&
+          typeof change === "object" &&
+          "key" in change &&
+          typeof change.key === "string" &&
+          change.key.length > 0 &&
+          "content" in change &&
+          (typeof change.content === "string" || change.content === null),
+      )
+      ? changes
+      : [];
+  }
+  if (name === "edit_source") {
+    const { kind, num } = input;
+    return (kind === "logic" || kind === "picture") &&
+      typeof num === "number" &&
+      Number.isInteger(num) &&
+      num >= 0 &&
+      num <= 255
+      ? [{ key: `${kind}:${num}` }]
+      : [];
+  }
+  const document = Object.hasOwn(DOCUMENT_WRITES, name) ? DOCUMENT_WRITES[name] : undefined;
+  if (typeof document === "string") return [{ key: document }];
+  if (!document) return [];
+  const id = input[document.parameter];
+  return typeof id === "number" && Number.isInteger(id) && id >= 0 && id <= 255
+    ? [{ key: `${document.kind}:${id}` }]
+    : [];
+}
+
+const DOCUMENT_WRITES: Readonly<Record<string, string | { kind: string; parameter: string }>> = {
+  write_logic: { kind: "logic", parameter: "room" },
+  write_picture: { kind: "picture", parameter: "room" },
+  write_view: { kind: "view", parameter: "num" },
+  write_sound: { kind: "sound", parameter: "num" },
+  write_notes: "notes",
+  write_words: "words",
+  write_objects: "inventory",
+};
+
+interface FollowupRevision {
+  readonly answerStart: number;
+  phase: "reading" | "editing" | "finish rejected";
+  readonly rejectedEdits: Map<
+    string | null,
+    { before: ProjectContent | undefined; removal: boolean; repaired?: ProjectContent | null }
+  >;
+}
+
+const REPAIR_REVISION = "Repair or withdraw the failed revision before finishing.";
+
 class CreatorTestReviewRequired extends Error {}
 export interface AgentReview {
   readonly proposal: ProjectProposal;
@@ -979,6 +1042,64 @@ export function createWorkspaceAgent(options: Options) {
     }
     let awaitingFollowupAnswer = false;
     const followupAnswers: string[] = [];
+    let revision: FollowupRevision | undefined;
+    function abandonRevision() {
+      if (!revision) return;
+      followupAnswers.length = revision.answerStart;
+      awaitingFollowupAnswer = true;
+      revision = undefined;
+    }
+    function checkRevision(proposal: ProjectProposal) {
+      if (!revision?.rejectedEdits.size) return;
+      const documents = proposal.documents();
+      for (const [key, edit] of revision.rejectedEdits) {
+        if (
+          key === null ||
+          edit.repaired === undefined ||
+          !sameProjectContent(edit.repaired, documents[key])
+        )
+          throw new Error(REPAIR_REVISION);
+      }
+    }
+    function revisionDocuments() {
+      try {
+        return stagedProposal().documents();
+      } catch {
+        // An invalid working candidate cannot establish a repair.
+        return undefined;
+      }
+    }
+    function recordRevisionEdit(
+      edits: FollowupRevision,
+      targets: readonly EditTarget[],
+      success: boolean,
+      repairBase: ReturnType<typeof revisionDocuments>,
+    ) {
+      if (edits.phase === "reading") edits.phase = "editing";
+      if (success && !repairBase) return;
+      const documents = revisionDocuments();
+      if (!success) {
+        if (!documents || !targets.length) {
+          edits.rejectedEdits.set(null, { before: undefined, removal: false });
+          return;
+        }
+        const effective = targets.filter(
+          ({ key, content }) =>
+            content === undefined || !sameProjectContent(content, documents[key]),
+        );
+        for (const { key, content } of effective.length ? effective : targets)
+          edits.rejectedEdits.set(key, { before: documents[key], removal: content === null });
+      } else if (repairBase && documents) {
+        for (const { key } of targets) {
+          const edit = edits.rejectedEdits.get(key);
+          const content = documents[key];
+          if (!edit || sameProjectContent(repairBase[key], content)) continue;
+          if (edit.removal !== (content === undefined) || sameProjectContent(edit.before, content))
+            delete edit.repaired;
+          else edit.repaired = content ?? null;
+        }
+      }
+    }
     function keepFollowupAnswer(turn: LlmTurnResult) {
       if (!awaitingFollowupAnswer || turn.stopReason === "refusal") return;
       const answer = followupReply(turn);
@@ -990,6 +1111,18 @@ export function createWorkspaceAgent(options: Options) {
       assertLive();
       const receiving = nextSteps;
       nextSteps = [];
+      // Answers stay provisional until the candidate they describe is handed over.
+      // A completed inspection can keep its answer when another follow-up starts.
+      if (
+        !textOnly &&
+        !readOnly &&
+        (!revision || (revision.phase === "reading" && validatedHandover))
+      )
+        revision = {
+          answerStart: followupAnswers.length,
+          phase: "reading",
+          rejectedEdits: new Map(),
+        };
       awaitingFollowupAnswer = true;
       const instruction = textOnly
         ? "The task has finished. Use the conversation and final tool results to answer every outstanding creator follow-up directly. Give only the answer text. Mention any requested changes still needed."
@@ -1029,8 +1162,6 @@ export function createWorkspaceAgent(options: Options) {
           selectionReview: string;
         }
       | undefined;
-    let revisionAnswerStart: number | undefined;
-    let revisionFailure: "edit" | "handover" | undefined;
     let retainedHandover = false;
     function retainPreviousHandover() {
       if (!validatedHandover) return undefined;
@@ -1041,21 +1172,13 @@ export function createWorkspaceAgent(options: Options) {
       finishStatus = validatedHandover.status;
       finishLines = validatedHandover.lines;
       selectionReview = validatedHandover.selectionReview;
-      if (revisionAnswerStart !== undefined && followupAnswers.length > revisionAnswerStart) {
-        followupAnswers.length = revisionAnswerStart;
-        awaitingFollowupAnswer = true;
-      }
+      abandonRevision();
       return validatedHandover.proposal;
     }
     function openNativeToolState(tool: string) {
-      // A late document proposal can also be followed by native edits. Load it
-      // before those tools run so their writes supersede its older source.
-      if (
-        (awaitingFollowupAnswer || followupAnswers.length) &&
-        !ASK_TOOLS.includes(tool) &&
-        driver.pending()
-      ) {
+      if (revision && driver.pending() && tool !== "read_diagnostic") {
         const proposal = stagedProposal();
+        if (ASK_TOOLS.includes(tool)) return handoverState(proposal);
         openWorkspace(proposal.documents(), proposal.label);
       }
       staged ??= editWorkspace().openToolState();
@@ -1233,8 +1356,11 @@ export function createWorkspaceAgent(options: Options) {
         while (true) {
           await run.checkpoint(false);
           if (session.closed) throw new Error("The project session was closed.");
-          if (turn.stopReason === "refusal" && retainPreviousHandover()) break;
-          const answerStart = followupAnswers.length;
+          if (
+            (turn.stopReason === "refusal" || turn.stopReason === "max_tokens") &&
+            retainPreviousHandover()
+          )
+            break;
           keepFollowupAnswer(turn);
           for (const message of turn.assistantMessages ?? [])
             if (message.phase === "commentary" && message.text) progress.push(message.text);
@@ -1266,8 +1392,14 @@ export function createWorkspaceAgent(options: Options) {
             assertLive();
             let result: AgentToolResult;
             let finishedProposal: ProjectProposal | undefined;
-            const revising = validatedHandover && !ASK_TOOLS.includes(call.name);
-            if (revising) revisionAnswerStart ??= answerStart;
+            let documentRead: Readonly<Record<string, ProjectContent>> | undefined;
+            let nativeState: ReturnType<typeof openNativeToolState> | undefined;
+            const editing =
+              call.name !== "finish" && !ASK_TOOLS.includes(call.name) ? revision : undefined;
+            const targets = editing ? editTargets(call.name, call.input) : [];
+            const repairBase = targets.some(({ key }) => editing?.rejectedEdits.has(key))
+              ? revisionDocuments()
+              : undefined;
             try {
               const definition = WORKSPACE_AGENT_TOOLS.find((tool) => tool.name === call.name);
               if (!definition || !allowedTools.includes(call.name))
@@ -1276,8 +1408,6 @@ export function createWorkspaceAgent(options: Options) {
               if (problems.length) throw new Error(problems.join(" "));
               const waiting = call.name === "finish" ? finishAfterFailures(failed) : undefined;
               if (waiting) throw new Error(waiting);
-              if (call.name === "finish" && revisionFailure === "edit")
-                throw new Error("Repair or withdraw the failed revision before finishing.");
               if (readOnly && PROJECT_AGENT_TOOLS.some((tool) => tool.name === call.name)) {
                 if (call.name === "read_document" && call.input["key"] === "world")
                   throw new Error(
@@ -1348,14 +1478,14 @@ export function createWorkspaceAgent(options: Options) {
                 };
               } else if (SELECTION_TOOL_NAMES.includes(call.name)) {
                 const proposal = stagedProposal();
-                const state = openNativeToolState(call.name);
+                nativeState = openNativeToolState(call.name);
                 selection = workspaceSelection(
                   context,
                   proposal.documents(),
                   PROFILES[profileId]!,
                   scene,
                 );
-                result = await executeAgentToolAsync(state, call.name, call.input, {
+                result = await executeAgentToolAsync(nativeState, call.name, call.input, {
                   ...runtime,
                   references,
                   readOnly,
@@ -1431,12 +1561,33 @@ export function createWorkspaceAgent(options: Options) {
                 selection = undefined;
                 result = { success: true, message: "Image changes staged for review." };
               } else if (PROJECT_AGENT_TOOLS.some((tool) => tool.name === call.name)) {
-                result = driver.execute(call.name, call.input);
+                result = driver.execute(
+                  call.name,
+                  call.input,
+                  revision
+                    ? () => {
+                        const proposal = stagedProposal();
+                        const documents = (documentRead = proposal.documents());
+                        const captured =
+                          call.name === "read_project_context" && (staged || driver.pending())
+                            ? captureWorkspace(documents)
+                            : editWorkspace();
+                        const keys = proposal.changes().map((change) => change.key);
+                        return {
+                          documents,
+                          diagnostics: captured.diagnostics,
+                          compilable: captured.compilable,
+                          pendingProposal: keys.length ? { label: proposal.label, keys } : null,
+                        };
+                      }
+                    : undefined,
+                );
                 if (result.success && call.name === "propose_changes")
                   for (const change of call.input["changes"] as ProjectChange[])
                     touched.add(change.key);
               } else if (call.name === "finish" || call.name === "run_game_tests") {
                 const candidate = stagedProposal();
+                if (call.name === "finish") checkRevision(candidate);
                 result =
                   call.name === "finish" && !hasHandoverDocuments(candidate)
                     ? { success: true, message: "Finished without document changes." }
@@ -1448,12 +1599,14 @@ export function createWorkspaceAgent(options: Options) {
                       });
                 if (call.name === "finish" && result.success) finishedProposal = candidate;
               } else {
-                result = await executeAgentToolAsync(
-                  openNativeToolState(call.name),
-                  call.name,
-                  call.input,
-                  { ...runtime, references, imageGenerator, readOnly, allowedTools },
-                );
+                nativeState = openNativeToolState(call.name);
+                result = await executeAgentToolAsync(nativeState, call.name, call.input, {
+                  ...runtime,
+                  references,
+                  imageGenerator,
+                  readOnly,
+                  allowedTools,
+                });
               }
               if (
                 call.name === "withdraw_changes" &&
@@ -1465,8 +1618,16 @@ export function createWorkspaceAgent(options: Options) {
               ) {
                 openWorkspace(base.documents());
                 validatedHandover = undefined;
-                revisionAnswerStart = undefined;
-                revisionFailure = undefined;
+                if (revision) {
+                  abandonRevision();
+                  // A response alongside a withdrawal may describe discarded edits.
+                  turn = { toolCalls: turn.toolCalls };
+                  revision = {
+                    answerStart: followupAnswers.length,
+                    phase: "reading",
+                    rejectedEdits: new Map(),
+                  };
+                }
                 finishStatus = "";
                 finishLines = [];
                 withdrew = true;
@@ -1525,12 +1686,11 @@ export function createWorkspaceAgent(options: Options) {
                 lines: finishLines,
                 selectionReview,
               };
-              revisionAnswerStart = undefined;
-              revisionFailure = undefined;
-            } else if (revising) {
-              if (call.name === "finish") revisionFailure ??= "handover";
-              else if (!result.success) revisionFailure = "edit";
-              else if (revisionFailure) revisionFailure = "handover";
+              revision = undefined;
+            } else if (revision && call.name === "finish") {
+              revision.phase = "finish rejected";
+            } else if (editing && editing === revision) {
+              recordRevisionEdit(editing, targets, result.success, repairBase);
             }
             if (!result.success) {
               // A red test run is evidence for the model, not why the turn stopped.
@@ -1555,8 +1715,8 @@ export function createWorkspaceAgent(options: Options) {
               let documents: Readonly<Record<string, ProjectContent>>;
               let dependencies: Readonly<Record<string, ProjectContent>>;
               if (call.name === "read_document") {
-                // The driver reads its captured workspace, including previously staged edits.
-                documents = readOnly ? base.documents() : editWorkspace().documents();
+                documents =
+                  documentRead ?? (readOnly ? base.documents() : editWorkspace().documents());
                 dependencies = resourceRenderingDependencies(documents, resourceKeys[0]!);
               } else {
                 // Create tools inspect the task's native state, which can contain
@@ -1564,7 +1724,7 @@ export function createWorkspaceAgent(options: Options) {
                 const native = readOnly
                   ? inspection!
                   : createProjectInspection({
-                      files: Object.fromEntries(staged!.state.getFiles()),
+                      files: Object.fromEntries(nativeState!.getFiles()),
                       documents: {},
                       readCommittedTests: () => session.model.capture().read("tests")?.content,
                       profileId,
@@ -1594,8 +1754,8 @@ export function createWorkspaceAgent(options: Options) {
             // A queued instruction can revise the proposal even when it
             // arrives during finish. Only an outstanding answer is text-only.
             if (nextSteps.length) {
-              if (handedOver && validatedHandover) {
-                const proposal = validatedHandover.proposal;
+              if (!readOnly && (handedOver || driver.pending())) {
+                const proposal = handedOver ? validatedHandover!.proposal : stagedProposal();
                 openWorkspace(proposal.documents(), proposal.label);
               }
               handedOver = false;
@@ -1616,14 +1776,17 @@ export function createWorkspaceAgent(options: Options) {
         }
         let handoverRejected = false;
         let candidate =
-          retainedHandover || revisionAnswerStart === undefined
+          retainedHandover || !revision || revision.phase === "reading"
             ? validatedHandover?.proposal
             : undefined;
-        if (revisionFailure) candidate ??= retainPreviousHandover();
+        if (revision && (revision.phase === "finish rejected" || revision.rejectedEdits.size))
+          candidate ??= retainPreviousHandover();
+        let handoverPassed = candidate !== undefined;
         if (!readOnly && !candidate) {
           let verdict: AgentToolResult | undefined;
           try {
             candidate = stagedProposal();
+            checkRevision(candidate);
             if (hasHandoverDocuments(candidate))
               verdict = validateAgentHandover(handoverState(candidate));
           } catch (cause) {
@@ -1636,12 +1799,14 @@ export function createWorkspaceAgent(options: Options) {
             };
           }
           if (verdict?.success) {
+            handoverPassed = true;
             finishStatus = String(verdict.details?.["testsVerdict"] ?? "");
             finishLines = (verdict.details?.["testNotes"] as readonly string[] | undefined) ?? [];
           } else if (verdict) {
             candidate = retainPreviousHandover();
             if (!candidate) {
               handoverRejected = true;
+              abandonRevision();
               error = verdict.error ?? "Handover rejected.";
               progress.push(error);
               delete chat.pendingReview;
@@ -1655,7 +1820,7 @@ export function createWorkspaceAgent(options: Options) {
             }
           }
         }
-        if (validatedHandover && !retainedHandover && awaitingFollowupAnswer) {
+        if (handoverPassed && !retainedHandover && awaitingFollowupAnswer) {
           notify();
           try {
             await run.checkpoint();
@@ -1714,7 +1879,7 @@ export function createWorkspaceAgent(options: Options) {
             id: id(),
             role: "assistant",
             taskId: request.id,
-            ...(Object.keys(inspectedDocuments).length
+            ...(!retainedHandover && !handoverRejected && Object.keys(inspectedDocuments).length
               ? {
                   result: {
                     kind: "resources" as const,
@@ -1734,6 +1899,7 @@ export function createWorkspaceAgent(options: Options) {
         }
       });
     } catch (cause) {
+      abandonRevision();
       const desired = new Map<string, ProjectContent | null>();
       if (workspace) {
         let changes: readonly ProjectChange[];

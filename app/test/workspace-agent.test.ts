@@ -1164,6 +1164,261 @@ for (const end of ["disconnect", "refusal", "empty", "bare finish"] as const) {
   });
 }
 
+for (const mode of ["review", "auto"] as const) {
+  for (const scenario of [
+    "inspect before finish",
+    "unrelated edit",
+    "lost reply",
+    "incomplete repair",
+    "repair",
+    "withdraw and start over",
+    "cancel",
+  ] as const) {
+    test(`Follow-ups keep the proposal and its answers in sync (${mode}, ${scenario})`, async () => {
+      const { session } = fixture();
+      const initial = Promise.withResolvers<void>();
+      const reading = Promise.withResolvers<void>();
+      const next = Promise.withResolvers<void>();
+      const blue = 'print("Blue"); return;';
+      const green = 'print("Green"); return;';
+      const yellow = 'print("Yellow"); return;';
+      const words = '[["look",1],["sign",2]]';
+      const earlierAnswer = "The sign stands at the path entrance.";
+      const abandonedAnswer = "The sign says Green.";
+      const finish = { id: "finish", name: "finish", input: { testReasons: [] } };
+      const read = {
+        id: "read",
+        name: "read_document",
+        input: { key: "logic:0", offset: null, limit: null },
+      };
+      const context = { id: "context", name: "read_project_context", input: {} };
+      const badEdit = {
+        id: "bad",
+        name: "propose_changes",
+        input: {
+          label: "Green sign",
+          changes: [
+            { key: "logic:0", content: "invalid(); return;" },
+            ...(scenario === "incomplete repair" || scenario === "repair"
+              ? [{ key: "words", content: scenario === "repair" ? '[["look",1]]' : words }]
+              : []),
+          ],
+        },
+      };
+      const results: Record<string, AgentToolResult> = {};
+      let requests = 0;
+      let completions = 0;
+      const agent = createWorkspaceAgent({
+        session,
+        profileId: "2.936",
+        config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+        conversation: () => ({
+          setAvailableTools() {},
+          getTranscript: () => [],
+          appendToolResults(entries) {
+            for (const { toolCallId, result } of entries) results[toolCallId] = result;
+          },
+          async sendUserMessage() {
+            if (++requests === 1) {
+              await initial.promise;
+              return {
+                toolCalls: [
+                  {
+                    id: "blue",
+                    name: "propose_changes",
+                    input: { label: "Blue sign", changes: [{ key: "logic:0", content: blue }] },
+                  },
+                  ...(scenario === "inspect before finish" ? [] : [finish]),
+                ],
+              };
+            }
+            if (scenario === "inspect before finish") return { toolCalls: [context, read] };
+            if (scenario === "lost reply") {
+              if (requests === 2) {
+                reading.resolve();
+                await next.promise;
+                return { text: `Follow-up answer: ${earlierAnswer}`, toolCalls: [read] };
+              }
+              return {
+                text: `Follow-up answer: ${abandonedAnswer}`,
+                toolCalls: [{ ...read, id: "recheck" }],
+              };
+            }
+            if (scenario === "cancel") {
+              return { text: `Follow-up answer: ${abandonedAnswer}`, toolCalls: [read] };
+            }
+            return {
+              toolCalls: [
+                badEdit,
+                {
+                  id: "picture",
+                  name: "write_picture",
+                  input: { room: 1, source: "vis 2\nfill 0,0\nend\n" },
+                },
+              ],
+            };
+          },
+          async complete() {
+            completions++;
+            if (scenario === "inspect before finish") {
+              const source = results["read"]?.message;
+              return {
+                text: `Follow-up answer: ${source?.split("\n").at(-1)}`,
+                toolCalls: [finish],
+              };
+            }
+            if (scenario === "lost reply") {
+              if (completions === 1) return { toolCalls: [badEdit] };
+              throw new Error("Connection closed");
+            }
+            if (scenario === "cancel") {
+              reading.resolve();
+              await next.promise;
+              return { toolCalls: [] };
+            }
+            if (scenario === "repair" || scenario === "incomplete repair") {
+              if (completions === 1)
+                return {
+                  text: `Follow-up answer: ${abandonedAnswer}`,
+                  toolCalls: [
+                    { id: "repair", name: "write_logic", input: { room: 0, source: green } },
+                    { ...read, id: "repaired-source" },
+                    { ...finish, id: "repaired" },
+                  ],
+                };
+            }
+            if (scenario === "withdraw and start over") {
+              if (completions === 1)
+                return {
+                  text: `Follow-up answer: ${abandonedAnswer}`,
+                  toolCalls: [{ id: "discard", name: "withdraw_changes", input: { reason: null } }],
+                };
+              return {
+                text: "Follow-up answer: The sign says Yellow.",
+                toolCalls: [
+                  {
+                    id: "yellow",
+                    name: "propose_changes",
+                    input: { label: "Yellow sign", changes: [{ key: "logic:0", content: yellow }] },
+                  },
+                  { ...read, id: "new-source" },
+                  {
+                    id: "new-native",
+                    name: "read_logic",
+                    input: { num: 0, offset: null, limit: null },
+                  },
+                  { ...finish, id: "new-finish" },
+                ],
+              };
+            }
+            if (completions === 1)
+              return {
+                text: `Follow-up answer: ${abandonedAnswer}`,
+                toolCalls: [{ ...finish, id: "bare" }],
+              };
+            return { toolCalls: [] };
+          },
+        }),
+      });
+      agent.autoApprove = mode === "auto";
+      try {
+        const running = agent.send("Add a Blue sign");
+        agent.steer(
+          scenario === "inspect before finish"
+            ? "What does the proposed logic say?"
+            : scenario === "lost reply"
+              ? "Where is the sign?"
+              : "Make it Green and repaint the room",
+        );
+        initial.resolve();
+        if (scenario === "lost reply") {
+          await Promise.race([reading.promise, running]);
+          agent.steer("Make the sign Green");
+          next.resolve();
+        }
+        if (scenario === "cancel") {
+          await Promise.race([reading.promise, running]);
+          agent.cancel();
+          next.resolve();
+          await assert.rejects(running, /cancelled/);
+          assert.equal(agent.pending(), null);
+          assert.equal(session.model.capture().read("logic:0")?.content, "return;");
+          assert.ok(
+            !agent.current().messages.some((message) => message.text.includes(abandonedAnswer)),
+          );
+          return;
+        }
+        await running;
+        const reply = agent
+          .current()
+          .messages.find((message) => message.result?.kind === "changes");
+        assert.ok(
+          reply?.result?.kind === "changes",
+          "the validated proposal reached review or was applied",
+        );
+        const manuallyReview =
+          scenario === "unrelated edit" ||
+          scenario === "lost reply" ||
+          scenario === "incomplete repair";
+        const source =
+          scenario === "repair" ? green : scenario === "withdraw and start over" ? yellow : blue;
+        if (mode === "auto" && !manuallyReview) {
+          assert.equal(agent.pending(), null);
+          assert.equal(session.model.capture().read("logic:0")?.content, source);
+        } else {
+          assert.equal(
+            agent
+              .pending()
+              ?.changes()
+              .find(({ key }) => key === "logic:0")?.content,
+            source,
+          );
+          assert.equal(session.model.capture().read("logic:0")?.content, "return;");
+        }
+        if (scenario === "inspect before finish") {
+          assert.deepEqual(results["context"]?.details?.["pendingProposal"], {
+            label: "Blue sign",
+            keys: ["logic:0"],
+          });
+          assert.equal(results["read"]?.success, true);
+          assert.equal(reply.text, blue);
+        } else if (scenario === "repair") {
+          assert.equal(results["repaired"]?.success, true);
+          assert.equal(results["repaired-source"]?.message?.split("\n").at(-1), green);
+          assert.ok(reply.text.includes(abandonedAnswer));
+        } else if (scenario === "withdraw and start over") {
+          assert.equal(results["discard"]?.success, true);
+          assert.equal(results["new-source"]?.message?.split("\n").at(-1), yellow);
+          assert.equal(results["new-native"]?.details?.["source"], yellow);
+          assert.match(reply.text, /The sign says Yellow/);
+          assert.ok(!reply.text.includes(abandonedAnswer));
+          assert.deepEqual(reply.result.resources, ["logic:0"]);
+        } else {
+          assert.equal(results["bad"]?.success, false);
+          if (scenario === "unrelated edit") {
+            assert.equal(results["picture"]?.success, true);
+            assert.equal(results["bare"]?.success, false);
+          } else if (scenario === "lost reply") {
+            assert.ok(reply.text.includes(earlierAnswer));
+          } else {
+            assert.equal(results["repair"]?.success, true);
+            assert.equal(results["repaired"]?.success, false);
+          }
+          assert.deepEqual(agent.pending()?.changes(), [{ key: "logic:0", content: blue }]);
+          assert.match(reply.text, /previous changes/i);
+          assert.match(reply.text, /follow-up.*unanswered/i);
+          assert.ok(!reply.text.includes(abandonedAnswer));
+          assert.equal(agent.current().pendingReview?.label, "Blue sign");
+        }
+      } finally {
+        initial.resolve();
+        next.resolve();
+        session.dispose();
+      }
+    });
+  }
+}
+
 test("A second follow-up preserves the first answer through automatic approval", async () => {
   const { session } = fixture();
   const answeringFirst = Promise.withResolvers<void>();
