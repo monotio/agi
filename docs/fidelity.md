@@ -2197,9 +2197,22 @@ over a picture filled with `42` for packed margin and priority `45`, and `05 02 
 `0x9e10+0x0c`) wrote all three pairs of output pixels at byte 10 on row 96, using EGA
 write mode 2 with masks `c0 30 0c`. Even the transparent middle received color 2.
 Moving the previous cel to x=44 produced writes spanning x=40 through 46, including the gap.
-This identifies a difference between the engine's accepted-pixel model and the display
-routine for these inputs. The probe did not run the entire opcode with a caption on screen
-or establish the same display behavior on PC 2.936.
+
+**Cross-check on PC 2.936.** The same inputs gave the same picture bytes and EGA writes
+on KQ3. The probe used the decoded `AGI` and `AGIDATA.OVL` identified below, the
+`IBM_OBJS.OVL` identified above, and the following EGA overlay.
+
+| File           | SHA-256                                                            |
+| -------------- | ------------------------------------------------------------------ |
+| `AGI`          | `4b50c681c224326e09933170823b846e7dbe340dafc76f07ee0af990ebb93400` |
+| `AGIDATA.OVL`  | `b145061a2385d65060d944ad3a2e39a421037d11970f0dcddff4049909c04bf9` |
+| `EGA_GRAF.OVL` | `1fdf25c213c081023605147b16e41e5859ed9d929b87bebd89af62c61b8e650f` |
+
+Calls at `0x2e1b` and `0x2e28` enter `0x57cf` and `0x5762`. The first calls the object
+overlay at `0x9db0+0x06` (jump to `+0x85`). The second calls the EGA overlay at
+`0x9800+0x0c` from `0x57c5`. On both builds the display routine writes a larger span
+than the engine's accepted-pixel model. Neither probe ran the whole opcode with a caption
+on screen.
 
 **Engine model.** Text writes keep their serials and permanent coverage stays attached to the
 written screen cells. Each mask holds 32 logical pixels, with two output pixels per bit. A newer
