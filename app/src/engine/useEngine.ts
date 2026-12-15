@@ -32,6 +32,7 @@ import {
 import { useInputController, type MenuOp } from "../play/useInputController.ts";
 import { useTestRecorder } from "../authoring/useTestRecorder.ts";
 import type {
+  RoomAuthoringRequest,
   RoomProjectOwner,
   useAuthoringController,
 } from "../authoring/useAuthoringController.ts";
@@ -637,6 +638,7 @@ export function useEngine(
   >;
 
   const currentSessionState = () => sessionMode.session;
+  let refusedCreateEpoch: number | undefined;
   let loadingSession: { readonly epoch: number; readonly grant: ProjectAdmissionGrant } | undefined;
   let playRoom:
     | {
@@ -879,15 +881,45 @@ export function useEngine(
     }
   }
 
-  function roomProjectOwner(): RoomProjectOwner & {
-    readonly ready?: Promise<void>;
-    finish?(): void;
-  } {
+  async function roomProjectOwner(
+    signal: AbortSignal | undefined,
+  ): Promise<(RoomProjectOwner & { readonly ready?: Promise<void>; finish?(): void }) | null> {
     const game = lifecycle.getBootedGame();
     const worker = link.getWorker();
     const initial = currentSessionState();
     const acquisition = matchConversationProjectOpening(sessionMode, game, worker);
-    const transition = matchConversationTransition(sessionMode, "create", game, worker);
+    let transition = matchConversationTransition(sessionMode, "create", game, worker);
+    const live = liveProjectSession(sessionMode);
+    const modeEpoch = sessionMode.modeEpoch;
+    const nextEpoch = sessionMode.nextSessionEpoch;
+    const sameGame = () =>
+      !engineDisposed && lifecycle.getBootedGame() === game && link.getWorker() === worker;
+    if (
+      game?.authoredGame &&
+      !game.installed &&
+      initial.phase === "idle" &&
+      !acquisition &&
+      transition
+    ) {
+      // Wait before registering a standalone room. Create itself waits for
+      // registered rooms to finish before it can open an editing session.
+      const opened = await transition;
+      if (
+        signal?.aborted ||
+        !sameGame() ||
+        !isModeEpochCurrent(sessionMode, modeEpoch, opened ? "create" : "play")
+      )
+        return null;
+      if (!opened) {
+        if (
+          refusedCreateEpoch !== modeEpoch ||
+          currentSessionState() !== initial ||
+          matchConversationProjectOpening(sessionMode, game, worker)
+        )
+          return null;
+        transition = undefined;
+      }
+    }
     if (
       game &&
       sessionMode.mode === "play" &&
@@ -909,7 +941,6 @@ export function useEngine(
         if (room.pending === pending) room.pending = null;
       });
       room.pending = pending;
-      const nextEpoch = sessionMode.nextSessionEpoch;
       let confirmed: Promise<void> | undefined;
       return {
         session: null,
@@ -931,14 +962,10 @@ export function useEngine(
         finish: () => done.resolve(confirmed),
       };
     }
-    const live = liveProjectSession(sessionMode);
-    const modeEpoch = sessionMode.modeEpoch;
     const epoch =
       (acquisition || transition) && initial.phase !== "opening" && live === null
-        ? sessionMode.nextSessionEpoch
+        ? nextEpoch
         : initial.epoch;
-    const sameGame = () =>
-      !engineDisposed && lifecycle.getBootedGame() === game && link.getWorker() === worker;
     const sameRun = () => sameGame() && isSessionEpochCurrent(sessionMode, epoch);
     const ownsOpening = () =>
       sameGame() &&
@@ -1363,9 +1390,10 @@ export function useEngine(
     handleRecoveryError: autosaveController.handleRecoveryError,
     handleSaveSlotRequest: saveSlotController.handleSaveSlotRequest,
     handlePromptRequest: promptController.handlePromptRequest,
-    handleRoomAuthoring: async (req: LlmRequest, agent: AgentHandler) => {
+    handleRoomAuthoring: async (req: RoomAuthoringRequest, agent: AgentHandler) => {
       if (engineDisposed) return "";
-      const owner = roomProjectOwner();
+      const owner = await roomProjectOwner(req.signal);
+      if (!owner) return "";
       try {
         if (owner.ready) await owner.ready;
         if (engineDisposed) return "";
@@ -2021,6 +2049,7 @@ export function useEngine(
           holdAgentPause();
           state.entryProblem = reply.reason ?? "Open this game in Create to edit it.";
           state.status = state.entryProblem;
+          refusedCreateEpoch = change;
           return false;
         }
         const existingSession = activeProjectSession(sessionMode);

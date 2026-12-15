@@ -451,67 +451,79 @@ async function bootCached(
 
 const dummyConfig: LlmConfig = { provider: "stub", apiKey: "", model: "offline-stub" };
 
-test("a parked room uses the live project while Create is being refused", async () => {
-  resetHooks();
-  const data = makeAuthoredData("live-room-during-create");
-  await saveAuthoredGame(data.projectId, data);
-  const scope = effectScope();
-  try {
-    const engine = scope.run(() => useEngine(() => {}))!;
-    const createQuery = Promise.withResolvers<number>();
-    onWorkerMessage = (worker, msg) => {
-      if (msg.type === "boot") {
+for (const project of ["live", "idle"] as const) {
+  test(`a parked room keeps its ${project} project when Create is refused`, async () => {
+    resetHooks();
+    const data = makeAuthoredData(`${project}-room-during-create`);
+    await saveAuthoredGame(data.projectId, data);
+    const scope = effectScope();
+    try {
+      const engine = scope.run(() => useEngine(() => {}))!;
+      const createQuery = Promise.withResolvers<number>();
+      onWorkerMessage = (worker, msg) => {
+        if (msg.type === "boot") {
+          worker.emit({
+            type: "booted",
+            profile: "2.936",
+            kind: "default",
+          });
+        } else if (msg.type === "projectCreate") createQuery.resolve(msg.id);
+      };
+      await bootCached(engine, data);
+      const game = engine.getBootedGame();
+      assert.ok(game?.authoredGame);
+      assert.equal(engine.getProjectSession(), null);
+      const enteringCreate = engine.setProjectMode("create");
+      const queryId = await createQuery.promise;
+      const worker = workers.at(-1)!;
+      if (project === "live") {
         worker.emit({
           type: "booted",
           profile: "2.936",
           kind: "default",
+          projectAdmission: { runToken: "live-room", identity: makeIdentity() },
         });
-      } else if (msg.type === "projectCreate") createQuery.resolve(msg.id);
-    };
-    await bootCached(engine, data);
-    const enteringCreate = engine.setProjectMode("create");
-    const queryId = await createQuery.promise;
-    const worker = workers.at(-1)!;
-    worker.emit({
-      type: "booted",
-      profile: "2.936",
-      kind: "default",
-      projectAdmission: { runToken: "live-room", identity: makeIdentity() },
-    });
-    await waitUntil(() => engine.getProjectSession() !== null, "live project opened during Create");
-    const live = engine.getProjectSession();
-    const roomStarted = Promise.withResolvers<void>();
-    hooks.roomAuthoringImpl = async (owner) => {
-      roomStarted.resolve();
-      const session = typeof owner.session === "function" ? await owner.session() : owner.session;
-      return session === live && owner.current(session) ? "Room created" : "";
-    };
-    worker.emit({ type: "hostRequest", generation: 1, id: 1, op: "room", context: { room: 2 } });
-    await roomStarted.promise;
-    worker.emit({
-      type: "projectCreated",
-      id: queryId,
-      reason: "Finish the current room request.",
-    });
-    assert.equal(await enteringCreate, false);
-    await waitUntil(
-      () => worker.posted.some((msg) => msg.type === "hostAnswer"),
-      "the parked room answered",
-    );
-    assert.deepEqual(
-      worker.posted.find((msg) => msg.type === "hostAnswer"),
-      {
-        type: "hostAnswer",
-        generation: 1,
-        id: 1,
-        response: "Room created",
-      },
-    );
-    assert.equal(engine.getProjectSession(), live);
-  } finally {
-    scope.stop();
-  }
-});
+        await waitUntil(
+          () => engine.getProjectSession() !== null,
+          "live project opened during Create",
+        );
+      }
+      const ownedSession = engine.getProjectSession();
+      const roomStarted = Promise.withResolvers<void>();
+      hooks.roomAuthoringImpl = async (owner) => {
+        roomStarted.resolve();
+        const session = typeof owner.session === "function" ? await owner.session() : owner.session;
+        return session === ownedSession && owner.current(session) && engine.getBootedGame() === game
+          ? "Room created"
+          : "";
+      };
+      worker.emit({ type: "hostRequest", generation: 1, id: 1, op: "room", context: { room: 2 } });
+      if (project === "live") await roomStarted.promise;
+      worker.emit({
+        type: "projectCreated",
+        id: queryId,
+        reason: "Finish the game's question, then open Create.",
+      });
+      assert.equal(await enteringCreate, false);
+      await waitUntil(
+        () => worker.posted.some((msg) => msg.type === "hostAnswer"),
+        "the parked room answered",
+      );
+      assert.deepEqual(
+        worker.posted.find((msg) => msg.type === "hostAnswer"),
+        {
+          type: "hostAnswer",
+          generation: 1,
+          id: 1,
+          response: "Room created",
+        },
+      );
+      assert.equal(engine.getProjectSession(), ownedSession);
+    } finally {
+      scope.stop();
+    }
+  });
+}
 
 test("disposing the engine during project opening leaves no project session", async () => {
   resetHooks();
