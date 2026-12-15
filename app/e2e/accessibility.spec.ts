@@ -3,9 +3,14 @@ import type { Page } from "@playwright/test";
 import { isolateStorage, waitForRoom } from "./engineProbe.ts";
 import { expect, test } from "./test.ts";
 
-async function openStarter(page: Page): Promise<void> {
+async function openStarter(page: Page, title?: string): Promise<void> {
   await isolateStorage(page);
   await page.goto("/#create-adventure");
+  if (title)
+    await page
+      .getByTestId("create-adventure-disclosure")
+      .getByLabel("Name", { exact: true })
+      .fill(title);
   await page.getByTestId("local-create-kind-starter").click();
   await page.getByRole("button", { name: "Start building", exact: true }).click();
   await waitForRoom(page, 1, { coldBoot: true });
@@ -114,7 +119,10 @@ test.describe("narrow and touch controls", () => {
   }) => {
     // 320 CSS pixels is the content width of a 1280px window at 400% browser zoom.
     await page.setViewportSize({ width: 320, height: 840 });
-    await openStarter(page);
+    await openStarter(page, "Meadow");
+    const title = page.getByRole("heading", { name: "Meadow", level: 1 });
+    await expect(title).toBeVisible();
+    expect(await title.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
     await page.getByTestId("workspace-parts").click();
     await page.getByTestId("part-sound:1").click();
     const sound = page.getByTestId("workspace-sound").filter({ visible: true });
