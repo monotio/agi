@@ -26,6 +26,7 @@ import { createPresentation } from "../src/play/usePresentation.ts";
 import { FRAME_WIDTH } from "../src/render/composite.ts";
 import { EGA_PALETTE } from "../src/render/palette.ts";
 import { requireResourceRevision } from "../../src/gameIdentity.ts";
+import type { BootMessage } from "../src/worker/workerProtocol.ts";
 
 installIndexedDbFixture();
 // The project index lives in localStorage; each test file runs in its own process.
@@ -456,6 +457,21 @@ function bootHarness(overrides: Partial<GameLifecycleOptions> = {}) {
 }
 
 const STUB_CONFIG = { provider: "stub" as const, apiKey: "", model: "offline-stub" };
+
+test("a new AI game starts in Create while the shell is still in Play", async (t) => {
+  const projectId = testProjectId("ai-create-boot");
+  t.after(() => clearCachedGame(projectId));
+  const { lifecycle, state, workers } = bootHarness({ getProjectMode: () => "play" });
+
+  await lifecycle.bootAuthoredGame("", STUB_CONFIG, {
+    projectId,
+    initialProgressMode: "create",
+  });
+
+  const boot = workers[0]?.posted[0] as BootMessage | undefined;
+  assert.equal(boot?.type, "boot", state.error);
+  assert.equal(boot.progressMode, "create");
+});
 
 for (const path of ["installed", "cached"] as const) {
   test(`${path} boot shows a progress entry refusal after its carrier settles`, async (t) => {
