@@ -1327,6 +1327,78 @@ test("Write tests first: runs name missing rooms even when those rooms are plann
   assert.match(run.error ?? "", /Room 3 is missing/);
 });
 
+const PLANNED_EXITS_LOGIC = `${ROOM_LOGIC.replace(/return;$/, "")}
+if (said("dont")) { new.room(2); }
+if (v2 == 2) { new.room(3); }
+if (posn(o0, 99, 120, 99, 120)) { new.room(4); }
+return;`;
+
+for (const [name, room, spawnX, steps] of [
+  ["command exit", 2, null, [{ action: "command", command: "dont" }]],
+  ["edge exit", 3, 156, [{ action: "direction", direction: 3, until: { room: 3 } }]],
+  ["position exit", 4, 99, [{ action: "wait", until: { room: 4 } }]],
+] as const) {
+  test(`a stored ${name} can prove the transition to a declared future room`, () => {
+    const state = world(PLANNED_EXITS_LOGIC);
+    state.authoring.world.rooms[String(room)] = { title: "Future", description: "", exits: {} };
+    const scenario = { name, room: 1, spawnX, steps, expect: { room } };
+    const probe = playtestRoom(state, scenario);
+    assert.equal(probe.details?.["simulation"], "reached_planned_room", probe.error);
+    assert.equal(probe.details?.["plannedRoom"], room);
+    const write = executeAgentTool(state, "write_game_tests", { tests: [scenario] });
+    assert.equal(write.success, true, write.error);
+    const run = executeAgentTool(state, "run_game_tests", { names: null });
+    assert.equal(run.success, true, run.error);
+    assert.match(run.message ?? "", /verified a planned exit/);
+    assert.deepEqual(
+      (
+        run.details?.["gameTests"] as { status: string; passed: boolean; plannedRoom: number }[]
+      ).map(({ status, passed, plannedRoom }) => [status, passed, plannedRoom]),
+      [["reached_planned_room", true, room]],
+    );
+    delete state.authoring.world.rooms[String(room)];
+    const undeclared = executeAgentTool(state, "run_game_tests", { names: null });
+    assert.equal(undeclared.success, false);
+    assert.match(undeclared.error ?? "", new RegExp(`Room ${room} is missing`));
+  });
+}
+
+test("a stored planned exit leaves unfinished actions and assertions failing", () => {
+  const state = world(PLANNED_EXITS_LOGIC);
+  state.authoring.world.rooms["2"] = { title: "Future", description: "", exits: {} };
+  state.authoring.world.rooms["3"] = { title: "Other future", description: "", exits: {} };
+  const exit = { action: "command", command: "dont" };
+  const tests = [
+    { name: "later action", steps: [exit, { action: "wait" }], expect: { room: 2 } },
+    { name: "later assertion", steps: [exit], expect: { room: 2, score: 99 } },
+    { name: "wrong destination", steps: [exit], expect: { room: 3 } },
+    { name: "interrupted action", steps: [{ ...exit, ticks: 2 }], expect: { room: 2 } },
+    { name: "unrecorded capture", steps: [{ ...exit, captureTicks: [1] }], expect: { room: 2 } },
+    {
+      name: "unused answer",
+      steps: [{ action: "answer", answer: "hello" }, exit],
+      expect: { room: 2 },
+    },
+    { name: "never reached", steps: [{ action: "wait", ticks: 1 }], expect: { room: 2 } },
+  ];
+  const write = executeAgentTool(state, "write_game_tests", {
+    tests: tests.map((scenario) => ({ ...scenario, room: 1 })),
+  });
+  assert.equal(write.success, true, write.error);
+  const run = executeAgentTool(state, "run_game_tests", { names: null });
+  assert.equal(run.success, false);
+  const outcomes = run.details?.["gameTests"] as {
+    name: string;
+    passed: boolean;
+    failure: string;
+  }[];
+  assert.deepEqual(
+    outcomes.map(({ name, passed }) => [name, passed]),
+    tests.map(({ name }) => [name, false]),
+  );
+  assert.match(outcomes.at(-1)?.failure ?? "", /Expected room 2; observed room 1/);
+});
+
 test("Write tests first: runs name inventory objects that do not exist yet", () => {
   const state = world();
   const write = executeAgentTool(state, "write_game_tests", {

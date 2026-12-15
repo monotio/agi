@@ -1,13 +1,13 @@
 /**
  * Native project reference inventory shared by editor and agent clients.
  * Literal operands are definite references, including uses in unreachable code;
- * variable operands remain explicitly unresolved. This is not a reachability or
- * whole-program data-flow proof. Source drafts, world plans and stored tests must
+ * variable operands remain unresolved unless a local picture assignment proves
+ * their target. Source drafts, world plans and stored tests must
  * contribute their own references before a caller authorizes removal.
  */
 import { resourceReferenceOperand } from "../logic/commandReference.ts";
 export { resourceReferenceOperand } from "../logic/commandReference.ts";
-import { inspectLogicResource } from "../logic/disassembler.ts";
+import { inspectLogicResource, type DecodedInsn } from "../logic/disassembler.ts";
 import { actionSpec, conditionSpec, SAID_ANY_WORD, SAID_REST } from "../logic/opcodes.ts";
 import { parseWordsTok } from "../logic/words.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
@@ -40,6 +40,35 @@ interface Diagnostic {
     | "unreadable-document";
   readonly severity: "error" | "warning";
   readonly message: string;
+}
+
+/** Prove picture IDs within straight-line runs of assignments and picture reads. */
+function localPictureTargets(instructions: readonly DecodedInsn[]): ReadonlyMap<number, number> {
+  const targets = new Map<number, number>();
+  const values = new Map<number, number>();
+  const entries = new Set(
+    instructions.filter(({ kind }) => kind === "if" || kind === "goto").map(({ target }) => target),
+  );
+  for (const instruction of instructions) {
+    if (entries.has(instruction.at)) values.clear();
+    switch (instruction.name) {
+      case "assignn":
+        values.set(instruction.args![0]!, instruction.args![1]!);
+        break;
+      case "load.pic":
+      case "draw.pic":
+      case "overlay.pic":
+      case "discard.pic": {
+        const value = values.get(instruction.args![0]!);
+        if (value !== undefined) targets.set(instruction.at, value);
+        break;
+      }
+      default:
+        // Branches and action opcodes outside this sequence may invalidate the assignment.
+        values.clear();
+    }
+  }
+  return targets;
 }
 
 export function inspectProjectReferences(input: {
@@ -112,6 +141,9 @@ export function inspectProjectReferences(input: {
         unknown.add(document);
         diagnostics.push({ document, code: "incomplete-logic", severity: "error", message });
       }
+      const pictureTargets = decoded.warnings.length
+        ? undefined
+        : localPictureTargets(decoded.instructions);
       const calls = [
         ...decoded.instructions
           .filter((instruction) => instruction.kind === "action")
@@ -131,12 +163,14 @@ export function inspectProjectReferences(input: {
         const resource = resourceReferenceOperand(call.name, profile);
         if (resource) {
           const value = call.args[resource.operand]!;
+          const picture = resource.kind === "picture" ? pictureTargets?.get(call.at) : undefined;
           add({
             ...origin,
             operand: resource.operand,
-            target: resource.variable
-              ? { kind: resource.kind, variable: value }
-              : { kind: resource.kind, num: value },
+            target:
+              resource.variable && picture === undefined
+                ? { kind: resource.kind, variable: value }
+                : { kind: resource.kind, num: picture ?? value },
           });
         }
         call.operands.forEach((operand, index) => {

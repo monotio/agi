@@ -69,6 +69,51 @@ test("variable targets remain explicitly unknown instead of being mistaken for n
   assert.deepEqual(result.dependencies["logic:0"], ["inventory"]);
 });
 
+test("a local picture assignment identifies the picture loaded and drawn in the same block", () => {
+  const container = project(
+    "if (isset(f5)) { assignn(v50, 7); load.pic(v50); draw.pic(v50); } return;",
+  );
+  container.putResource("picture", 7, Uint8Array.of(0xff));
+  const result = inspectProjectReferences({ container, profile });
+  assert.deepEqual(result.diagnostics, []);
+  assert.deepEqual(result.dependencies["logic:0"], ["picture:7"]);
+  assert.deepEqual(
+    result.references.map(({ target }) => target),
+    [
+      { kind: "picture", num: 7 },
+      { kind: "picture", num: 7 },
+    ],
+  );
+  const missing = inspectProjectReferences({
+    container: project("assignn(v50, 7); load.pic(v50); return;"),
+    profile,
+  });
+  assert.deepEqual(
+    missing.diagnostics.map(({ code, message }) => [code, message]),
+    [["missing-resource", "PICTURE 7 is absent."]],
+  );
+});
+
+test("picture targets stay unresolved across variable writes, calls and control-flow joins", () => {
+  for (const prefix of [
+    "assignn(v50, 7); increment(v50);",
+    "assignn(v50, 7); lindirectn(v51, 8);",
+    "assignn(v50, 7); call(1);",
+    "assignn(v50, 7); call.v(v51);",
+    "if (isset(f5)) { assignn(v50, 7); } else { assignn(v50, 8); }",
+    "if (isset(f5)) { goto target; } assignn(v50, 7); target:",
+  ]) {
+    const container = project(`${prefix} load.pic(v50); return;`);
+    container.putResource("picture", 7, Uint8Array.of(0xff));
+    const result = inspectProjectReferences({ container, profile });
+    assert.deepEqual(
+      result.diagnostics.filter(({ command }) => command === "load.pic").map(({ code }) => code),
+      ["unresolved-reference"],
+      prefix,
+    );
+  }
+});
+
 test("said groups and item references resolve condition operands; inventory locations are not references", () => {
   const container = project("if (said(100, 1, 9999) && has(2)) { get(1); } return;");
   container.putFile("WORDS.TOK", buildWordsTok([{ word: "look", id: 100 }]));

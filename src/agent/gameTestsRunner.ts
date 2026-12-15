@@ -7,7 +7,7 @@ import { Engine, type EngineHost } from "../runtime/engine.ts";
 import { readInventoryObjects } from "./inventory.ts";
 import { testSetupReferences } from "../authoring/renumberTestSetup.ts";
 import { decodeRecordedReplay } from "./recordedReplay.ts";
-import { decodeBase64 } from "./gameTestSteps.ts";
+import { decodeBase64, type UntilPredicate } from "./gameTestSteps.ts";
 import { playtestRoom, type PlaytestFailure } from "./playtest.ts";
 import { resourceSetHint } from "./authoringState.ts";
 import type { AgentSessionState, AgentToolResult } from "./agentState.ts";
@@ -102,12 +102,41 @@ function createCommandProbe(session: AgentSessionState) {
   };
 }
 
-/** Tests can be written first; running them names every missing game reference. */
-function missingReference(session: AgentSessionState, test: GameTest): string | null {
+/** A room-only outcome can assert the final transition to a declared room. */
+function plannedExitTarget(session: AgentSessionState, test: GameTest): number | undefined {
+  const expected = test.expect;
+  if (!expected) return undefined;
+  const room = expected["room"];
+  const step = test.steps.at(-1);
+  if (
+    typeof room !== "number" ||
+    !Object.hasOwn(session.authoring.world.rooms, String(room)) ||
+    !step ||
+    !["command", "move", "direction", "wait", "key", "enter"].includes(String(step["action"])) ||
+    Object.entries(expected).some(
+      ([key, value]) => key !== "room" && value != null && !(Array.isArray(value) && !value.length),
+    ) ||
+    // The full simulator normally checks unused replies after the steps end.
+    test.steps.some((step) => step["action"] === "answer")
+  )
+    return undefined;
+  const until = step["until"] as UntilPredicate | null;
+  if (until && (until.room !== room || until.flag !== null || until.var !== null)) return undefined;
+  return room;
+}
+
+/** Tests can be written first; running them names missing game references. */
+function missingReference(
+  session: AgentSessionState,
+  test: GameTest,
+  plannedExit: number | undefined,
+): string | null {
   const rooms = [
     test.room,
-    test.expect?.["room"],
-    ...test.steps.map((step) => (step["until"] as Record<string, unknown> | undefined)?.["room"]),
+    ...(plannedExit === undefined ? [test.expect?.["room"]] : []),
+    ...(plannedExit === undefined ? test.steps : test.steps.slice(0, -1)).map(
+      (step) => (step["until"] as UntilPredicate | null)?.room,
+    ),
   ];
   for (const room of rooms)
     if (typeof room === "number" && !session.container.getResource("logic", room))
@@ -236,14 +265,15 @@ export interface GameTestOutcome {
   nextSteps: readonly string[];
   failures: readonly PlaytestFailure[];
   failingStepIndex: number | null;
+  plannedRoom?: number;
   /** True when the verdict came from the evidence cache, not a fresh simulation. */
   reused?: boolean | undefined;
 }
 
 /**
  * Cache key of one test verdict: the whole resource tree, the test's
- * serialized definition and setup, the interpreter profile, and the fixed
- * simulation seed. A verdict is reusable only when all of them match — a
+ * serialized definition and setup, declared rooms, the interpreter profile,
+ * and the fixed simulation seed. A verdict is reusable only when all of them match — a
  * byte-identical room number says nothing.
  */
 function testEvidenceKey(session: AgentSessionState, test: GameTest): string {
@@ -254,11 +284,28 @@ function testEvidenceKey(session: AgentSessionState, test: GameTest): string {
     hash = Math.imul(hash ^ 0xff, 0x01000193) >>> 0;
   };
   feed(resourceSetHint(session));
+  feed(JSON.stringify(Object.keys(session.authoring.world.rooms).sort()));
   feed(JSON.stringify(test));
   feed(session.profile.id);
   feed("seed:123456789");
   feed(`rng:${test.rngVersion ?? 2}`);
   return hash.toString(16).padStart(8, "0");
+}
+
+/** A missing room interrupts the tick, so only a terminal transition can complete the test. */
+function completedPlannedExit(test: GameTest, details: Record<string, unknown>): boolean {
+  const step = test.steps.at(-1)!;
+  const observed = (details["steps"] as readonly Record<string, unknown>[] | undefined)?.at(-1);
+  if (observed?.["index"] !== test.steps.length - 1) return false;
+  const completedTicks = observed["completedTicks"];
+  if (typeof completedTicks !== "number") return false;
+  const captures = step["captureTicks"] as readonly number[] | null;
+  if (captures?.some((tick) => tick > completedTicks)) return false;
+  if (step["action"] === "command") {
+    const state = details["state"] as Record<string, unknown> | undefined;
+    if (state?.["lastInputLine"] !== step["command"]) return false;
+  }
+  return step["until"] != null || completedTicks + 1 === observed["ticks"];
 }
 
 function runOne(
@@ -272,9 +319,10 @@ function runOne(
       outcome: { ...(cached.outcome as GameTestOutcome), reused: true },
       result: cached.result,
     };
+  const plannedExit = plannedExitTarget(session, test);
   let missing: string | null;
   try {
-    missing = missingReference(session, test);
+    missing = missingReference(session, test, plannedExit);
   } catch (error) {
     missing = `The test could not read its game references: ${error instanceof Error ? error.message : String(error)}`;
   }
@@ -301,14 +349,19 @@ function runOne(
             }
           : { rngVersion: test.rngVersion ?? 2 },
       );
-  if (result.details?.["simulation"] === "reached_planned_room") {
-    result = {
-      ...result,
-      success: false,
-      error: `Room ${String(result.details["plannedRoom"])} is missing. Add this room before running the test.`,
-    };
-  }
   const details = result.details ?? {};
+  const plannedRoom = details["plannedRoom"];
+  if (details["simulation"] === "reached_planned_room" && typeof plannedRoom === "number") {
+    result =
+      plannedRoom === plannedExit && completedPlannedExit(test, details)
+        ? { ...result, message: `Verified the exit to planned room ${plannedRoom}.` }
+        : {
+            ...result,
+            success: false,
+            message: undefined,
+            error: `Reached the exit to planned room ${plannedRoom}. Build that room to run the rest of the test.`,
+          };
+  }
   const outcome: GameTestOutcome = {
     name: test.name,
     room: test.room,
@@ -320,6 +373,7 @@ function runOne(
     failingStepIndex:
       typeof details["failingStepIndex"] === "number" ? details["failingStepIndex"] : null,
     nextSteps: Array.isArray(details["nextSteps"]) ? (details["nextSteps"] as string[]) : [],
+    ...(typeof plannedRoom === "number" ? { plannedRoom } : {}),
   };
   session.testEvidence.set(key, { outcome, result });
   return { result, outcome };
@@ -331,11 +385,18 @@ export function verdictLine(outcomes: readonly GameTestOutcome[]): string {
   const passed = outcomes.length - failed.length;
   if (!outcomes.length) return "No game tests stored.";
   const head = `${passed} game test${passed === 1 ? "" : "s"} pass, ${failed.length} fail`;
-  if (!failed.length) return `${head}.`;
+  const exits = outcomes.filter(
+    (outcome) => outcome.passed && outcome.plannedRoom !== undefined,
+  ).length;
+  const coverage =
+    exits === 0
+      ? ""
+      : ` ${exits} test${exits === 1 ? " verified a planned exit" : "s verified planned exits"}.`;
+  if (!failed.length) return `${head}.${coverage}`;
   const first = failed[0]!;
   const where =
     first.cycles === null ? `room ${first.room}` : `room ${first.room}, cycle ${first.cycles}`;
-  return `${head}: ${JSON.stringify(first.name)} ${first.failure} (${where})${failed.length > 1 ? `; ${failed.length - 1} more` : ""}.`;
+  return `${head}: ${JSON.stringify(first.name)} ${first.failure} (${where})${failed.length > 1 ? `; ${failed.length - 1} more` : ""}.${coverage}`;
 }
 
 /** Run stored tests (all, or the named ones) and shape the verdict-first result. */
