@@ -497,7 +497,9 @@ npm run e2e:webkit:linux -- e2e/playbar-status.spec.ts
 `scripts/e2e-webkit-linux.sh` mounts the repository, keeps Linux `node_modules`
 in a named Docker volume (re-running `npm ci` only when `package-lock.json`
 changes), and runs `xvfb-run -a npm --prefix app run e2e:webkit` with `--init`
-and `--ipc=host`.
+and `--ipc=host`. A separate disposable volume for `app/node_modules` keeps
+Linux installs from clearing a host browser suite’s Vite cache. Set a distinct
+`AGI_E2E_PORT` for each suite running at the same time.
 
 If you need a one-off container run that also dereferences worktree symlinks to
 ignored local game fixtures, pipe a tar archive instead:

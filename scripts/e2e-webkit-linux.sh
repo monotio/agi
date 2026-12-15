@@ -42,6 +42,8 @@ docker_args=(
   run --rm --init --ipc=host
   -v "$repo_root:/work"
   -v "$volume:/work/node_modules"
+  # npm ci also clears the app workspace, including host Vite caches for other ports.
+  -v "/work/app/node_modules"
   -w /work
   -e CI=1
 )
