@@ -450,6 +450,71 @@ test("a delayed first batch from a deleted game cannot join a recreated project"
   );
 });
 
+test("a queued boot batch cannot enter a recreated project's timeline after reload", async (t) => {
+  const project = "hc-queued-recreation";
+  const original = await savedGame(project);
+  let booted = original;
+  const state = { historyPending: 0, historyUnsaved: null };
+  const controller = useHistoryController({
+    state,
+    getBootedGame: () => booted,
+    getProfile: () => "2.936",
+    logAgent: () => {},
+  });
+  const sendBoot = (segment: string, batch: number) =>
+    controller.handleHistoryBatch({
+      epoch: 0,
+      batch: {
+        segment,
+        batch,
+        seqStart: 0,
+        seqEnd: 0,
+        events: [],
+        marks: [],
+        sync: [],
+        boot: BOOT,
+      },
+    });
+
+  // Hold the first append at its boot hash so the other tab can write before
+  // it opens a transaction and the second batch stays in the controller queue.
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const { subtle } = crypto;
+  const digest = subtle.digest.bind(subtle);
+  t.mock.method(
+    subtle,
+    "digest",
+    async (...args: Parameters<SubtleCrypto["digest"]>) => {
+      entered.resolve();
+      await release.promise;
+      return digest(...args);
+    },
+    { times: 1 },
+  );
+  t.after(() => release.resolve());
+
+  const first = sendBoot("old.s1", 1);
+  await entered.promise;
+  const queued = sendBoot("old.s2", 2);
+  await clearCachedGame(testProjectId(project));
+  booted = await savedGame(project);
+  const replacement = targetOf(booted);
+  assert.notEqual(replacement.locator, targetOf(original).locator);
+  const fresh = sendBoot("new.s1", 1);
+  release.resolve();
+
+  const outcomes = await Promise.all([first, queued, fresh]);
+  const { loadGameHistory } = await import("../src/history/historyStorage.ts");
+  const tape = await loadGameHistory(replacement.locator);
+  assert.deepEqual(
+    tape?.segments.map((segment) => segment.id),
+    ["new.s1"],
+  );
+  assert.deepEqual(outcomes, [false, false, true]);
+  assert.equal(state.historyUnsaved, null);
+});
+
 test("a removed game's timeline is not owed: nothing is retried or listed unsaved", async (t) => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const values = new Map<string, string>();
