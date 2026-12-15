@@ -437,6 +437,40 @@ test("discard refuses a different tab's newer draft receipt", async () => {
   }
 });
 
+test("Change number refuses to replace a newer draft at the destination in another tab", async () => {
+  const projectId = "draft-renumber-destination-conflict";
+  const first = open(projectId, journal());
+  await first.ready;
+  first.stage([{ key: "logic:1", content: "applied source" }]);
+  await first.flush();
+  const version = first.editVersion();
+  const second = open(projectId, journal());
+  try {
+    await second.ready;
+    second.stage([{ key: "logic:2", content: "other tab" }]);
+    await second.flush();
+    first.stage([{ key: "logic:1", content: "later source" }]);
+    await first.flush();
+    await assert.rejects(
+      first.clear(version, { from: "logic:1", to: "logic:2" }),
+      /A draft changed in another tab/,
+    );
+    const reopened = open(projectId, journal());
+    try {
+      await reopened.ready;
+      assert.deepEqual(reopened.changes(), [
+        { key: "logic:1", content: "later source" },
+        { key: "logic:2", content: "other tab" },
+      ]);
+    } finally {
+      reopened.dispose();
+    }
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
 test("Update keeps edits made while the game save is pending and leaves them undoable", async () => {
   const projectId = "draft-update-pending";
   const drafts = open(projectId, journal());
@@ -520,6 +554,14 @@ test("a later edit to a renumbered resource follows its new number through Undo 
     await drafts.flush();
     await drafts.clear(version, { from: "logic:1", to: "logic:2" });
     assert.deepEqual(drafts.changes(), [{ key: "logic:2", content: "later source" }]);
+    // A second tab reads the committed move without the first tab's recovery journal.
+    const otherTab = open(projectId, journal());
+    try {
+      await otherTab.ready;
+      assert.deepEqual(otherTab.changes(), [{ key: "logic:2", content: "later source" }]);
+    } finally {
+      otherTab.dispose();
+    }
     assert.equal(drafts.undo(), true);
     assert.deepEqual(drafts.changes(), [{ key: "logic:2", content: "renumbered source" }]);
     assert.equal(drafts.undo(), false);

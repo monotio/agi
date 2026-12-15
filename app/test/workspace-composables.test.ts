@@ -508,6 +508,7 @@ test("a pending flush cannot resume after the same live game reconnects", async 
       h.switchSession(null);
       await nextTick();
       assert.equal(h.workspace.session.value, null);
+      assert.equal(await h.workspace.nameVersion("Between games"), false);
       h.switchSession(owner);
       await nextTick();
       assert.equal(h.workspace.session.value, owner);
