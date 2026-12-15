@@ -856,6 +856,7 @@ export function createGameLibrary(
       templateId: activeTemplate.value.id,
       title: activeTemplate.value.title,
       useCached: false,
+      initialProgressMode: "create",
       ...(isCurrent !== undefined ? { opening: { isCurrent } } : {}),
       onAccepted: () => {
         acceptedProjectId = currentGame()?.projectId;

@@ -838,6 +838,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       templateId?: string | undefined;
       title: string;
       config: LlmConfig;
+      initialProgressMode?: "create" | undefined;
     },
     epoch?: number,
     intent?: () => boolean,
@@ -981,7 +982,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       joystick: connectedGamepad(),
       amigaRegion: options.getAmigaRegion?.() ?? "ntsc",
       pcDisplay: options.getPcDisplay?.() ?? "ega",
-      progressMode: options.getProjectMode?.() ?? "play",
+      progressMode: boot.initialProgressMode ?? options.getProjectMode?.() ?? "play",
       projectMode: "create",
       sessionId: options.getSessionId(),
       soundDevice: state.soundMode === "pc-speaker" ? 0 : 1,
@@ -1017,6 +1018,8 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       title?: string;
       useCached?: boolean;
       overwrite?: boolean;
+      /** Fresh Create boots set the worker's progress mode before the editor opens. */
+      initialProgressMode?: "create";
       resumeCarrier?: ResumeBootCarrier;
       opening?: QualifiedGameOpening;
       /** The owned boot and its initial baseline have been posted to the worker. */
@@ -1322,6 +1325,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
           templateId,
           title,
           config,
+          initialProgressMode: bootOptions?.initialProgressMode,
         },
         bootEpoch,
         () =>

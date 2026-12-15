@@ -374,6 +374,7 @@ test("an AI opening reuses its requested ID and accepts the collision-safe game 
   engine.api.currentGame = () => live;
   engine.api.bootAuthoredGame = async (_template, _config, options) => {
     assert.ok(options?.projectId);
+    assert.equal(options.initialProgressMode, "create");
     const collision = await loadAuthoredGame(options.projectId);
     if (requested !== null) assert.equal(options.projectId, requested);
     requested = options.projectId;
