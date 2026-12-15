@@ -342,6 +342,7 @@ export function openProjectDrafts(input: {
   const past: { before: ProjectChange[]; after: ProjectChange[] }[] = [];
   const future: { before: ProjectChange[]; after: ProjectChange[] }[] = [];
   let typing: string | undefined;
+  let creatorEditVersion = 0;
   const observers = new Set<() => void>();
   const notify = () => {
     input.changed?.();
@@ -785,12 +786,86 @@ export function openProjectDrafts(input: {
       typing === key &&
       future.length === 0;
     stage(changes);
+    creatorEditVersion++;
     const after = changes.map(({ key }) => ({ key, content: drafts[key]!.content }));
     if (merge && past.length) past[past.length - 1]!.after = after;
     else past.push({ before, after });
     typing = groupTyping ? key : undefined;
     future.length = 0;
     notify();
+  }
+  function clear(expectedEditVersion = creatorEditVersion): Promise<void> {
+    if (expectedEditVersion !== creatorEditVersion) return Promise.resolve();
+    clearTimeout(timer);
+    const result = tail.then(async () => {
+      await ready;
+      if (expectedEditVersion !== creatorEditVersion) return;
+      checkWriter();
+      const cleared = await updateBodyRecords<PartDraft[] | undefined>(
+        manifest,
+        (raw) => ({
+          reads: Object.keys(drafts).map((key) => `${manifest}/${key}`),
+          complete(records) {
+            checkWriter();
+            if (expectedEditVersion !== creatorEditVersion) return { result: undefined };
+            const entries = Object.values(drafts);
+            for (const { key } of entries)
+              if (readDraft(records.get(`${manifest}/${key}`))?.receipt !== receipts[key])
+                throw new Error("A draft changed in another tab. Reopen before discarding.");
+            const remaining = readKeys(raw).filter((key) => !Object.hasOwn(drafts, key));
+            return {
+              result: entries,
+              deletes: entries.map(({ key }) => `${manifest}/${key}`),
+              puts: [
+                {
+                  projectId: manifest,
+                  format: "monotio.agi.part-drafts",
+                  version: 1,
+                  keys: remaining,
+                },
+              ],
+            };
+          },
+        }),
+        historyLifetimeGuard(input.projectId, input.lifetime),
+      );
+      if (cleared === undefined) return;
+      const editedDuringCommit = expectedEditVersion !== creatorEditVersion;
+      for (const { key, receipt } of cleared) {
+        delete receipts[key];
+        const latest = drafts[key];
+        if (editedDuringCommit && latest !== undefined && latest.receipt !== receipt) {
+          // A newer journal now follows a deleted receipt. Keep it recoverable
+          // even if the editor closes before its queued write starts.
+          const draft = { ...latest, parent: null };
+          drafts[key] = draft;
+          try {
+            storage?.setItem(journalKey(key), encode(draft));
+          } catch {
+            error = "Browser storage could not keep a recovery copy. Retry saving before closing.";
+            continue;
+          }
+        } else {
+          delete drafts[key];
+          pending.delete(key);
+          storage?.removeItem(journalKey(key));
+        }
+        for (const old of recoveredJournals[key] ?? []) storage?.removeItem(old);
+        delete recoveredJournals[key];
+      }
+      if (!editedDuringCommit) {
+        past.length = 0;
+        typing = undefined;
+        future.length = 0;
+        error = "";
+        blocked = false;
+        pendingRetirement?.previous.dispose();
+        pendingRetirement = undefined;
+      }
+      notify();
+    });
+    tail = result.catch(() => {});
+    return result;
   }
   return {
     ready,
@@ -921,6 +996,7 @@ export function openProjectDrafts(input: {
       const edit = past.at(-1);
       if (!edit) return false;
       stage(edit.before);
+      creatorEditVersion++;
       typing = undefined;
       past.pop();
       future.push(edit);
@@ -931,6 +1007,7 @@ export function openProjectDrafts(input: {
       const edit = future.at(-1);
       if (!edit) return false;
       stage(edit.after);
+      creatorEditVersion++;
       typing = undefined;
       future.pop();
       past.push(edit);
@@ -985,48 +1062,11 @@ export function openProjectDrafts(input: {
       };
     },
     flush,
-    async clear() {
-      clearTimeout(timer);
-      await ready;
-      await tail;
-      await updateBodyRecords(manifest, (raw) => ({
-        reads: Object.keys(drafts).map((key) => `${manifest}/${key}`),
-        complete(records) {
-          for (const key of Object.keys(drafts))
-            if (readDraft(records.get(`${manifest}/${key}`))?.receipt !== receipts[key])
-              throw new Error("A draft changed in another tab. Reopen before discarding.");
-          const remaining = readKeys(raw).filter((key) => !Object.hasOwn(drafts, key));
-          return {
-            result: undefined,
-            deletes: Object.keys(drafts).map((key) => `${manifest}/${key}`),
-            puts: [
-              {
-                projectId: manifest,
-                format: "monotio.agi.part-drafts",
-                version: 1,
-                keys: remaining,
-              },
-            ],
-          };
-        },
-      }));
-      for (const key of Object.keys(drafts)) {
-        delete drafts[key];
-        delete receipts[key];
-        storage?.removeItem(journalKey(key));
-        for (const old of recoveredJournals[key] ?? []) storage?.removeItem(old);
-        delete recoveredJournals[key];
-      }
-      pending.clear();
-      past.length = 0;
-      typing = undefined;
-      future.length = 0;
-      error = "";
-      blocked = false;
-      pendingRetirement?.previous.dispose();
-      pendingRetirement = undefined;
-      notify();
+    /** Capture immediately before Update. Storage acknowledgements and system rebases keep this version. */
+    editVersion(): number {
+      return creatorEditVersion;
     },
+    clear,
     dispose() {
       disposed = true;
       liveJournals.delete(clientKey);
