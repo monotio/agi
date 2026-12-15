@@ -1465,9 +1465,9 @@ defineExpose({
       <div class="play-hints">
         <!-- Phone browsers start sound only from a tap or key press. -->
         <span
-          v-if="state.soundLocked && !state.soundMuted && !state.paused"
           class="sound-hint"
           data-testid="sound-hint"
+          :aria-hidden="!state.soundLocked || state.soundMuted || state.paused"
         >
           {{ touchControls ? "Tap for sound" : "Click or press a key for sound" }}
         </span>
@@ -1734,12 +1734,19 @@ defineExpose({
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-3);
+  max-width: 100%;
   margin-left: auto;
   color: var(--ink-3);
   font: var(--text-xs) / var(--leading-tight) var(--font-sans);
 }
 .sound-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Keep the seek target steady when sound unlocks or playback pauses. */
+.sound-hint[aria-hidden="true"] {
+  visibility: hidden;
 }
 .key-help {
   position: relative;
@@ -1801,6 +1808,11 @@ defineExpose({
     right: var(--space-4);
     left: var(--space-4);
     width: auto;
+  }
+}
+@media (max-width: 900px) and (orientation: portrait) {
+  .sound-hint[aria-hidden="true"] {
+    display: none;
   }
 }
 @media (max-width: 600px) {
