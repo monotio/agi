@@ -279,6 +279,35 @@ test("an unknown preset and free-form commands are refused", () => {
   assert.equal(existsSync(argv), false);
 });
 
+test("restricted work and replies stay in the workspace and report blocked steps without prompting", () => {
+  const start = ["--wait", "--restricted", "safe", "sol-high", brief(), repo];
+  assert.equal(runLane(start.map((a) => (a === "sol-high" ? "neon-high" : a))).status, 1);
+  assert.equal(runLane(["--read-only", ...start]).status, 1);
+  assert.equal(existsSync(argv), false);
+  const note = "Blocked: browser launch denied. Integrator must run the affected spec.";
+  const stream = [
+    JSON.stringify({ type: "thread.started", thread_id: "safe-thread" }),
+    JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: note } }),
+  ].join("\n");
+  const result = runLane(start, { FAKE_STDOUT: stream });
+  assert.equal(result.status, 0, result.stderr);
+  const check = () => {
+    assert.ok(recorded().includes('approval_policy="never"'));
+    assert.ok(recorded().includes("--ignore-user-config"));
+    assert.ok(recorded().includes("--ignore-rules"));
+    assert.ok(!recorded().includes("--dangerously-bypass-approvals-and-sandbox"));
+  };
+  check();
+  assert.equal(recorded()[recorded().indexOf("--sandbox") + 1], "workspace-write");
+  assert.equal(readFileSync(join(notes(), "reports", "safe.md"), "utf8"), note + "\n");
+  const resumed = replyLane(["--wait", "safe", "Run the unit tests."], { FAKE_STDOUT: stream });
+  assert.equal(resumed.status, 0, resumed.stderr);
+  check();
+  assert.ok(recorded().includes('sandbox_mode="workspace-write"'));
+  rmSync(join(notes(), "pids", "safe.read-only"));
+  assert.equal(replyLane(["--wait", "safe", "Continue"]).status, 1);
+});
+
 test("--read-only runs Codex in read-only sandbox, saves the final reply to reports/<name>.md, and refuses other presets", () => {
   const rejected = runLane(["--wait", "--read-only", "bad-ro", "neon-high", brief(), repo]);
   assert.equal(rejected.status, 1);
@@ -701,6 +730,25 @@ test("lane:status reports deepest active leaf child command and elapsed time, or
     rmSync(hold);
     stopLaneCli(["with-child"], { AGI_LANE_STOP_GRACE_MS: "2000" });
   }
+});
+
+test("a managed lane can nest its checkout under the lane name", () => {
+  fakeNpm();
+  const options = (folder: string) => ({
+    cwd: repo,
+    encoding: "utf8" as const,
+    env: env({ INSTALL_LOG: join(sandbox, "installs.txt"), AGI_LANE_REPO_DIR: folder }),
+  });
+  const script = join(scripts, "new-lane.sh");
+  assert.throws(() => execFileSync(script, ["outside"], options("../outside")));
+  const path = execFileSync(script, ["nested"], options("agi")).trim();
+  assert.equal(path, join(lanes, "nested", "agi"));
+  assert.equal(
+    runLane(["--wait", "--restricted", "nested", "sol-high", brief()], {
+      AGI_LANE_REPO_DIR: "agi",
+    }).status,
+    0,
+  );
 });
 
 test("new-lane.sh still creates an isolated branch with the local game fixtures and one install", () => {
