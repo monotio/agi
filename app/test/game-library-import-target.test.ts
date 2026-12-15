@@ -45,8 +45,17 @@ import {
 import { detectProfile } from "../../src/runtime/profile.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
 import { captureDraftBackup } from "../src/project/projectDraftBackup.ts";
+import { readAgentChats } from "../../src/agent/chats.ts";
+import {
+  readProjectWorkspace,
+  writeProjectWorkspace,
+} from "../../src/authoring/projectWorkspace.ts";
+import { projectDocumentId } from "../../src/authoring/projectContent.ts";
+import { sha256Hex } from "../../src/crypto.ts";
+import { installWebLocksFixture } from "./webLocksFixture.ts";
 
 const records = installIndexedDbFixture();
+installWebLocksFixture();
 const local = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
@@ -69,6 +78,50 @@ const OPENING = {
   message: "Opening checked.",
   profile: "2.936",
 };
+
+test("importing and backing up a private copy keeps its named chat and pending review", async () => {
+  const seed = prepareLocalProject({ title: "Chat backup", kind: "starter" });
+  const data = seed.data();
+  const base = data.workspace!;
+  const documents = readProjectWorkspace(base);
+  const chats = readAgentChats({
+    format: "monotio.agi.chats",
+    version: 1,
+    active: "lamp",
+    chats: [
+      {
+        id: "lamp",
+        title: "Keep this chat",
+        provider: "stub",
+        model: "offline-stub",
+        transcript: [{ role: "user", text: "Add a lamp" }],
+        messages: [{ id: "proposal", role: "assistant", text: "Ready for review" }],
+        pendingReview: {
+          label: "Add the lamp",
+          messageId: "proposal",
+          baseRevision: 0,
+          baseDocumentId: projectDocumentId(documents, sha256Hex),
+          baseCommit: "",
+          base,
+          candidate: writeProjectWorkspace({
+            ...documents,
+            "logic:1": 'print("A lamp glows."); return;',
+          }),
+        },
+      },
+    ],
+  });
+  const opened = await readGameZip(
+    await buildProjectZip({ ...data, projectId: seed.projectId, authoredAt: "", chats }),
+  );
+  assert.deepEqual(opened.project?.chats, chats);
+  const copy = await addLibraryGame(opened, "Chat backup", "zip", OPENING);
+  const saved = await loadAuthoredGame(copy);
+  assert.ok(saved);
+  const exported = await readGameZip(await buildProjectZip(saved));
+  assert.deepEqual(exported.project?.chats, chats);
+  assert.deepEqual(saved.chats, chats);
+});
 
 async function recoveryArchive() {
   const seed = prepareLocalProject({ title: "Portable edits", kind: "starter" });

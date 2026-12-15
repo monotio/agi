@@ -7,15 +7,23 @@ import {
   isolateStorage,
   openGameDownload,
   openGameOptions,
+  refuseDraftWrites,
   savedGameCard,
   workspaceSaved,
   workspaceUpdated,
 } from "./engineProbe.ts";
 import {
+  focusWorkspaceLogic,
   openWorkspaceLogic,
+  pasteWorkspaceLogic,
   runningWorkspaceDocument,
   workspaceDocument,
 } from "./workspaceShared.ts";
+
+async function openDownloadedZip(download: Promise<Download>) {
+  const path = await (await download).path();
+  return readGameZip(new Uint8Array(await readFile(path!)));
+}
 
 test("private downloads restore unfinished LOGIC beside the last update", async ({
   page,
@@ -103,4 +111,70 @@ test("private downloads restore unfinished LOGIC beside the last update", async 
   } finally {
     await clean.close();
   }
+});
+
+test("Home warns when a second tab holds a newer draft than the recovery journal @webkit-desktop", async ({
+  page,
+  context,
+}) => {
+  const title = "Two-tab backup";
+  const key = "logic:1";
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page
+    .getByTestId("create-adventure-disclosure")
+    .getByLabel("Name", { exact: true })
+    .fill(title);
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await expect(page.getByTestId("parts-list")).toBeVisible();
+  await workspaceSaved(page);
+  await openWorkspaceLogic(page);
+  await refuseDraftWrites(page, "Injected draft write refusal");
+  const first = 'print("Earlier draft"); return;';
+  const latest = 'print("Latest draft"); return;';
+  const mac = await page.evaluate(() => navigator.userAgent.includes("Macintosh"));
+  const edit = async (source: string) => {
+    await focusWorkspaceLogic(page);
+    await page.keyboard.press(mac ? "Meta+a" : "Control+a");
+    await pasteWorkspaceLogic(page, source);
+    await expect.poll(() => workspaceDocument(page, key)).toBe(source);
+  };
+  await edit(first);
+  const draftJournal = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage)
+        .filter((name) => name.startsWith("monotio_agi.part-drafts/"))
+        .map((name) => localStorage.getItem(name)),
+    );
+  await expect.poll(draftJournal).toEqual([expect.stringContaining("Earlier draft")]);
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("monotio_agi.part-drafts/"))
+        throw new DOMException("Injected journal quota", "QuotaExceededError");
+      set.call(this, key, value);
+    };
+  });
+  await edit(latest);
+  await expect.poll(draftJournal).toEqual([expect.stringContaining("Earlier draft")]);
+
+  const home = await context.newPage();
+  await home.goto("/");
+  const dialog = await openGameDownload(home, savedGameCard(home, title));
+  const homeDownload = home.waitForEvent("download");
+  await dialog.getByTestId("download-library-game").click();
+  const homeZip = await openDownloadedZip(homeDownload);
+  expect(homeZip.backupWarning).toMatch(/incomplete/i);
+  expect(homeZip.project?.recoveryDraft).toBeUndefined();
+  await expect(dialog.getByTestId("download-error")).toContainText(/download.*from Studio/i);
+  await home.screenshot({ path: test.info().outputPath("home-unconfirmed-draft.png") });
+
+  const studioDownload = page.waitForEvent("download");
+  await downloadFromSettings(page, true);
+  const studioZip = await openDownloadedZip(studioDownload);
+  expect(studioZip.project?.recoveryDraft?.documents).toEqual([
+    expect.objectContaining({ key, content: { type: "text", text: latest } }),
+  ]);
+  expect(await draftJournal()).toEqual([expect.stringContaining("Earlier draft")]);
 });

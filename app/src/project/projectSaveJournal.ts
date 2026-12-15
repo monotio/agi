@@ -219,6 +219,15 @@ export function hasUnresolvedProjectSaveJournal(
   return false;
 }
 
+/** A backup omits any remaining accepted write, including one set aside for recovery. */
+export function hasProjectSaveJournal(storage: Storage, project: ProjectId): boolean {
+  for (let index = 0; index < storage.length; index++) {
+    const key = storage.key(index);
+    if (key !== null && journalTargetsProject(storage, key, project)) return true;
+  }
+  return false;
+}
+
 /** Only deterministic refusals retire work; storage and module-load failures retry on open. */
 function lastingFailure(error: unknown): boolean {
   return (

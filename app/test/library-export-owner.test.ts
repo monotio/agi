@@ -47,12 +47,18 @@ import {
   type ProjectProgressTarget,
 } from "../src/project/progressTarget.ts";
 import {
+  commitProject,
   getCachedGameMeta,
   loadAuthoredGameWithHistoryLifetime,
   removeProjectWithProgress,
   saveAuthoredGame,
   updateAuthoredGameFiles,
 } from "../src/project/gameStorage.ts";
+import {
+  decodeProjectSaveJournal,
+  projectSaveJournalKey,
+  writeProjectSaveJournal,
+} from "../src/project/projectSaveJournal.ts";
 import { importGameHistory, type ProjectHistory } from "../src/history/historyStorage.ts";
 import { autosaveKey, writeAutosave, type AutosaveRecord } from "../src/saves/gameProgress.ts";
 import { writeGameSave } from "../src/saves/gameSaves.ts";
@@ -62,6 +68,7 @@ import { useGameLifecycle, type GameLifecycleOptions } from "../src/engine/useGa
 import type { AiSettingsApi } from "../src/settings/useAiSettings.ts";
 import { createShellBridge } from "../src/shell/shellBridge.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { installWebLocksFixture } from "./webLocksFixture.ts";
 import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
 import {
@@ -137,6 +144,7 @@ function holdArchiveWriter(): { held(): Promise<void>; release(): void } {
 const { createGameLibrary } = await import("../src/library/useGameLibrary.ts");
 
 const records = installIndexedDbFixture();
+installWebLocksFixture();
 
 function installLocalStorage(t: { after(callback: () => void): void }): void {
   const values = new Map<string, string>();
@@ -694,6 +702,180 @@ test("a project backup keeps unfinished edits separate, including across Undo an
   await lib.onExportLibraryGame(meta, true);
   assert.match(lib.exportRefusal.value, /Drafts could not be checked/);
 });
+
+for (const duringArchive of [false, true])
+  test(`Home marks a backup incomplete when an accepted update remains in recovery${duringArchive ? " after the ZIP writer starts" : ""}`, async (t) => {
+    const cleanup = cleanupAfter(t);
+    installLocalStorage(t);
+    const { downloads } = installDownloads(t);
+    const id = testProjectId(`export-accepted-update-${duringArchive}`);
+    const before = "return;";
+    const after = 'print("Accepted but awaiting storage"); return;';
+    const initial = {
+      projectId: id,
+      commitId: "before",
+      workspaceId: "editor",
+      buildId: "a".repeat(64),
+      expected: null,
+      documents: [{ key: "logic:0", version: 1 }],
+      data: {
+        title: "Accepted update",
+        files: gameContainer(before).files,
+        words: [],
+        workspace: writeProjectWorkspace({ "logic:0": before }),
+      },
+    };
+    const committed = await commitProject(initial);
+    assert.ok(committed);
+    const target = await bindSavedProgressTarget(id);
+    assert.ok(target);
+    cleanup.later(() => removeProjectWithProgress(target, []));
+    const set = records.set.bind(records);
+    const refuse = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+      if (key === id) throw new DOMException("Project storage full", "QuotaExceededError");
+      return set(key, value);
+    });
+    const key = projectSaveJournalKey(id, "closed-tab");
+    const journalUpdate = () =>
+      writeProjectSaveJournal(localStorage, key, [
+        {
+          attempted: true,
+          request: {
+            ...initial,
+            commitId: "after",
+            expected: committed.receipt.saved,
+            documents: [{ key: "logic:0", version: 2 }],
+            data: {
+              ...initial.data,
+              files: gameContainer(after).files,
+              workspace: writeProjectWorkspace({ "logic:0": after }),
+            },
+          },
+        },
+      ]);
+    const lib = library(fakeEngine());
+    const meta = getCachedGameMeta(id)!;
+    if (duringArchive) {
+      const writer = holdArchiveWriter();
+      const exporting = lib.onExportLibraryGame(meta, true);
+      try {
+        await writer.held();
+        journalUpdate();
+      } finally {
+        writer.release();
+      }
+      await exporting;
+    } else {
+      journalUpdate();
+      await lib.onExportLibraryGame(meta, true);
+    }
+    assert.equal(downloads.length, 1, lib.exportRefusal.value);
+    const incomplete = await readGameZip(await downloads[0]!.bytes());
+    assert.deepEqual(incomplete.project?.workspace?.documents[0]?.content, {
+      type: "text",
+      text: before,
+    });
+    assert.match(incomplete.backupWarning ?? "", /incomplete/i);
+    assert.match(lib.exportRefusal.value, /pending updates.*recover/i);
+    const raw = localStorage.getItem(key);
+    assert.ok(raw);
+    assert.deepEqual(
+      decodeProjectSaveJournal(raw)[0]?.request?.data.workspace,
+      writeProjectWorkspace({ "logic:0": after }),
+    );
+
+    refuse.mock.restore();
+    await lib.onExportLibraryGame(meta, true);
+    assert.equal(downloads.length, 2, lib.exportRefusal.value);
+    const complete = await readGameZip(await downloads[1]!.bytes());
+    assert.deepEqual(complete.project?.workspace?.documents[0]?.content, {
+      type: "text",
+      text: after,
+    });
+    assert.equal(complete.backupWarning, undefined);
+    assert.equal(localStorage.getItem(key), null);
+  });
+
+for (const duringFinalRead of [false, true])
+  test(`Home omits an unconfirmed draft when another tab holds the project's editor lock${duringFinalRead ? " during the final storage reads" : ""}`, async (t) => {
+    const cleanup = cleanupAfter(t);
+    installLocalStorage(t);
+    const { downloads } = installDownloads(t);
+    const { files } = gameContainer();
+    const id = testProjectId(`export-unconfirmed-tab-draft-${duringFinalRead}`);
+    assert.equal(await saveAuthoredGame(id, { title: "Other tab", files, words: [] }), true);
+    const target = await bindSavedProgressTarget(id);
+    assert.ok(target);
+    cleanup.later(() => removeProjectWithProgress(target, []));
+    const body = await loadAuthoredGameWithHistoryLifetime(id);
+    assert.ok(body);
+    const image = projectDocumentId(
+      storedWorkspaceDocuments(body.data, inspectEditableProject(body.data)),
+      sha256Hex,
+    );
+    const writer = openProjectDrafts({
+      projectId: id,
+      lifetime: target.bodyEpoch,
+      currentImage: () => image,
+    });
+    await writer.ready;
+    writer.stage([{ key: "notes", content: "Earlier draft" }]);
+    const journal = localStorage.key(localStorage.length - 1)!;
+    const raw = localStorage.getItem(journal);
+    assert.ok(raw?.includes("Earlier draft"));
+    writer.dispose();
+    const owner = journal.slice(0, journal.lastIndexOf("/"));
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let otherTab: Promise<void> | undefined;
+    const openOtherTab = () => {
+      otherTab = navigator.locks.request(owner, () => {
+        entered.resolve();
+        return release.promise;
+      });
+    };
+    const lib = library(fakeEngine());
+    const meta = getCachedGameMeta(id)!;
+    try {
+      if (duringFinalRead) {
+        const archive = holdArchiveWriter();
+        const exporting = lib.onExportLibraryGame(meta, true);
+        try {
+          await archive.held();
+          const get = records.get.bind(records);
+          let bodyReads = 0;
+          t.mock.method(records, "get", (key: IDBValidKey) => {
+            if (key === id && ++bodyReads === 2) openOtherTab();
+            return get(key);
+          });
+        } finally {
+          archive.release();
+        }
+        await exporting;
+        assert.ok(otherTab, "the second body read opened the other editor");
+      } else {
+        openOtherTab();
+        await entered.promise;
+        await lib.onExportLibraryGame(meta, true);
+      }
+      assert.equal(downloads.length, 1, lib.exportRefusal.value);
+      const incomplete = await readGameZip(await downloads[0]!.bytes());
+      assert.match(incomplete.backupWarning ?? "", /incomplete/i);
+      assert.match(lib.exportRefusal.value, /download.*from Studio/i);
+      assert.equal(incomplete.project?.recoveryDraft, undefined);
+      assert.equal(localStorage.getItem(journal), raw);
+    } finally {
+      release.resolve();
+      await otherTab;
+    }
+    await lib.onExportLibraryGame(meta, true);
+    const complete = await readGameZip(await downloads[1]!.bytes());
+    assert.equal(complete.backupWarning, undefined);
+    assert.deepEqual(complete.project?.recoveryDraft?.documents[0]?.content, {
+      type: "text",
+      text: "Earlier draft",
+    });
+  });
 
 for (const duringArchive of [false, true])
   test(`a private backup preserves competing tab edits ${duringArchive ? "when they arrive during ZIP preparation" : "and identifies the incomplete download"}`, async (t) => {

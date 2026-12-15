@@ -180,6 +180,7 @@ export async function addLibraryGame(
     sessionId: game.project?.sessionId,
     authoringState: game.project?.authoringState,
     conversationHistory: game.project?.conversationHistory,
+    chats: game.project?.chats,
     recoveryDraft: game.project?.recoveryDraft,
     workspace: game.project?.workspace,
     projectHistory: game.project?.projectHistory,

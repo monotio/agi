@@ -1813,10 +1813,16 @@ export function createGameLibrary(
             )
         : undefined;
       let verifyDraftCapture: (() => Promise<string | undefined>) | undefined;
+      let saveJournalWarning: (() => string | undefined) | undefined;
       const pendingRecovery = data.recoveryDraft;
       if (backup) {
         if (ownerTarget?.kind === "project") {
-          const { captureDraftBackup } = await import("../project/projectDraftBackup.ts");
+          const { captureDraftBackup, projectSaveBackupWarning } =
+            await import("../project/projectDraftBackup.ts");
+          const pendingUpdate = projectSaveBackupWarning(ownerTarget.project);
+          if (pendingUpdate === undefined)
+            saveJournalWarning = () => projectSaveBackupWarning(ownerTarget.project);
+          else notes.push(pendingUpdate);
           const captured = await captureDraftBackup(
             data,
             ownerTarget.bodyEpoch,
@@ -1832,80 +1838,80 @@ export function createGameLibrary(
       // The archive readers/writers load with the download action, not the
       // menu — a Home shelf and a Play boot never fetch them.
       const { buildProjectZip, buildPublicGameZip } = await import("../archive/projectArchive.ts");
-      let zipBytes = project
-        ? await buildProjectZip(
-            data,
-            progress,
-            mapSidecar,
-            backup?.history ?? undefined,
-            backup?.report,
-          )
-        : buildPublicGameZip(data);
-      if (verifyDraftCapture !== undefined && backup !== null) {
-        const warning = await verifyDraftCapture();
-        if (warning !== undefined) {
-          backup.report.notes.push(warning);
-          backup.report.complete = false;
-          data = { ...data, recoveryDraft: pendingRecovery };
-          zipBytes = await buildProjectZip(
-            data,
-            progress,
-            mapSidecar,
-            backup.history ?? undefined,
-            backup.report,
-          );
-        }
-      }
-      // Final admission, after every awaited ZIP step and before the anchor
-      // exists: the owner the archive describes must still be the same
-      // physical one. The atomic re-read is admission proof only — archive
-      // content came from the first capture — and everything after it is a
-      // synchronous comparison, so no unguarded await can open a window.
-      if (live) {
-        const now = getBootedGame();
-        if (now !== game || game?.progressTarget !== liveTarget)
-          throw new Error("The game changed during download. Try again.");
-        if (ownerTarget?.kind === "project") {
-          const proof = await loadAuthoredGameWithHistoryLifetime(ownerTarget.project).catch(
-            (error: unknown) => {
-              if (!storedMetadataUnavailable) throw error;
-              return undefined;
-            },
-          );
+      let zipBytes: Uint8Array<ArrayBuffer>;
+      for (;;) {
+        zipBytes = project
+          ? await buildProjectZip(
+              data,
+              progress,
+              mapSidecar,
+              backup?.history ?? undefined,
+              backup?.report,
+            )
+          : buildPublicGameZip(data);
+        // Re-read the same physical owner after ZIP preparation. This can
+        // replay a late accepted update, so draft verification comes after it.
+        if (live) {
+          const now = getBootedGame();
+          if (now !== game || game?.progressTarget !== liveTarget)
+            throw new Error("The game changed during download. Try again.");
+          if (ownerTarget?.kind === "project") {
+            const proof = await loadAuthoredGameWithHistoryLifetime(ownerTarget.project).catch(
+              (error: unknown) => {
+                if (!storedMetadataUnavailable) throw error;
+                return undefined;
+              },
+            );
+            if (
+              proof !== undefined &&
+              (!proof ||
+                proof.lifetime !== ownerTarget.bodyEpoch ||
+                proof.data.generation !== data.generation)
+            )
+              throw new Error("The saved project changed during download. Try again.");
+          }
+        } else {
+          const proof = await loadAuthoredGameWithHistoryLifetime(storedId!);
           if (
-            proof !== undefined &&
-            (!proof ||
-              proof.lifetime !== ownerTarget.bodyEpoch ||
-              proof.data.generation !== data.generation)
+            !proof ||
+            proof.lifetime !== stored!.lifetime ||
+            proof.data.projectId !== data.projectId ||
+            proof.data.generation !== data.generation ||
+            proof.data.library?.profile !== data.library?.profile ||
+            proof.data.library?.source !== data.library?.source ||
+            computeResourceRevision(proof.data.files) !== storedTarget!.identity.revision
           )
             throw new Error("The saved project changed during download. Try again.");
         }
-        // The body proof above is itself awaited. Recheck the live owner and
-        // its actual bytes/profile after it, immediately before publication.
+        const draftWarning = verifyDraftCapture && (await verifyDraftCapture());
         if (
-          getBootedGame() !== game ||
-          game?.progressTarget !== liveTarget ||
-          game?.revision !== liveRevision ||
-          (game !== null && computeResourceRevision(game.files) !== liveRevision) ||
-          state.profile !== liveProfile ||
-          game?.removed !== liveRemoved ||
-          game?.behindStorage !== liveBehindStorage ||
-          state.staleTab !== liveStale ||
-          exportResult?.ownsDraftCapture?.() === false
+          live &&
+          (getBootedGame() !== game ||
+            game?.progressTarget !== liveTarget ||
+            game?.revision !== liveRevision ||
+            (game !== null && computeResourceRevision(game.files) !== liveRevision) ||
+            state.profile !== liveProfile ||
+            game?.removed !== liveRemoved ||
+            game?.behindStorage !== liveBehindStorage ||
+            state.staleTab !== liveStale ||
+            exportResult?.ownsDraftCapture?.() === false)
         )
           throw new Error("The game changed during download. Try again.");
-      } else {
-        const proof = await loadAuthoredGameWithHistoryLifetime(storedId!);
-        if (
-          !proof ||
-          proof.lifetime !== stored!.lifetime ||
-          proof.data.projectId !== data.projectId ||
-          proof.data.generation !== data.generation ||
-          proof.data.library?.profile !== data.library?.profile ||
-          proof.data.library?.source !== data.library?.source ||
-          computeResourceRevision(proof.data.files) !== storedTarget!.identity.revision
-        )
-          throw new Error("The saved project changed during download. Try again.");
+        // The final body read also replays journals. Check what it left behind,
+        // including accepted updates that arrived while the ZIP was built.
+        if (backup === null) break;
+        const lateUpdate = saveJournalWarning?.();
+        if (draftWarning === undefined && lateUpdate === undefined) break;
+        if (lateUpdate !== undefined) {
+          backup.report.notes.push(lateUpdate);
+          saveJournalWarning = undefined;
+        }
+        if (draftWarning !== undefined) {
+          backup.report.notes.push(draftWarning);
+          data = { ...data, recoveryDraft: pendingRecovery };
+          verifyDraftCapture = undefined;
+        }
+        backup.report.complete = false;
       }
       // The ZIP can contain a draft whose browser write failed. The failure
       // belongs to this tab's save status, so report it in the UI.

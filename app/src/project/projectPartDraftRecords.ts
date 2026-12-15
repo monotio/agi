@@ -105,7 +105,7 @@ export function readPartDraftKeys(raw: unknown): readonly string[] {
   return row.keys;
 }
 
-/** Receipts consumed by a committed clear whose local journal may survive a page close. */
+/** Receipts consumed by a committed draft write whose local journal may survive a page close. */
 export function readPartDraftRetirements(raw: unknown): readonly string[] {
   const retired = (raw as { retired?: unknown } | undefined)?.retired;
   if (retired === undefined) return [];

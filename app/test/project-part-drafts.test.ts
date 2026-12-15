@@ -344,6 +344,98 @@ test("discard removes a rejected draft without writing it first", async () => {
   }
 });
 
+test("retry saves the latest draft after a refused journal replacement, even when the editor closes before acknowledgment", async (t) => {
+  const projectId = "retry-refused-journal-replacement";
+  const storage = journal();
+  const drafts = open(projectId, storage);
+  t.after(() => drafts.dispose());
+  await drafts.ready;
+  drafts.stage([{ key: "notes", content: "First draft" }]);
+  const key = storage.key(0)!;
+  const full = t.mock.method(storage, "setItem", () => {
+    throw new DOMException("Journal full", "QuotaExceededError");
+  });
+  drafts.stage([{ key: "notes", content: "Second draft" }]);
+  const set = records.set.bind(records);
+  const refuse = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+    if (key === `part-drafts/${projectId}/notes`)
+      throw new DOMException("Storage full", "QuotaExceededError");
+    return set(key, value);
+  });
+  await assert.rejects(drafts.flush(), /Storage full/);
+  refuse.mock.restore();
+  const close = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+    if (key === `part-drafts/${projectId}/notes`) drafts.dispose();
+    return set(key, value);
+  });
+  await drafts.flush();
+  close.mock.restore();
+  full.mock.restore();
+  const reopened = open(projectId, storage);
+  t.after(() => reopened.dispose());
+  await reopened.ready;
+  assert.deepEqual(reopened.changes(), [{ key: "notes", content: "Second draft" }]);
+  assert.equal(reopened.status().error, "");
+  assert.equal(storage.getItem(key), null);
+});
+
+for (const closeBeforeAcknowledgment of [false, true])
+  test(`Discard retires the earlier recovery copy after a refused replacement${closeBeforeAcknowledgment ? " even when the editor closes before acknowledgment" : ""}`, async (t) => {
+    const projectId = `discard-refused-replacement-${closeBeforeAcknowledgment}`;
+    const storage = journal();
+    const drafts = open(projectId, storage);
+    const other = openProjectDrafts({
+      projectId,
+      lifetime: "initial",
+      journal: storage,
+      delay: 60_000,
+    });
+    t.after(() => {
+      drafts.dispose();
+      other.dispose();
+    });
+    await drafts.ready;
+    await other.ready;
+    drafts.stage([{ key: "notes", content: "First draft" }]);
+    const key = storage.key(0)!;
+    const raw = storage.getItem(key);
+    assert.ok(raw?.includes("First draft"));
+    const full = t.mock.method(storage, "setItem", () => {
+      throw new DOMException("Journal full", "QuotaExceededError");
+    });
+    drafts.stage([{ key: "notes", content: "Second draft" }]);
+    full.mock.restore();
+    const set = records.set.bind(records);
+    const refuse = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+      if (String(key).startsWith(`part-drafts/${projectId}`))
+        throw new DOMException("Storage full", "QuotaExceededError");
+      return set(key, value);
+    });
+    await assert.rejects(drafts.flush(), /Storage full/);
+    await assert.rejects(drafts.clear(), /Storage full/);
+    assert.equal(storage.getItem(key), raw, "a rejected Discard leaves the recovery copy");
+    assert.deepEqual(drafts.changes(), [{ key: "notes", content: "Second draft" }]);
+    refuse.mock.restore();
+    other.stage([{ key: "logic:1", content: "Independent draft" }]);
+    const independentKey = storage.key(1)!;
+    const independentRaw = storage.getItem(independentKey);
+    assert.ok(independentRaw?.includes("Independent draft"));
+    const close = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+      if (closeBeforeAcknowledgment && key === `part-drafts/${projectId}`) drafts.dispose();
+      return set(key, value);
+    });
+    await drafts.clear();
+    close.mock.restore();
+    if (!closeBeforeAcknowledgment) assert.equal(storage.getItem(key), null);
+    drafts.dispose();
+    const reopened = open(projectId, storage);
+    t.after(() => reopened.dispose());
+    await reopened.ready;
+    assert.deepEqual(reopened.changes(), []);
+    assert.equal(storage.getItem(key), null);
+    assert.equal(storage.getItem(independentKey), independentRaw);
+  });
+
 for (const disposed of [false, true])
   test(`a ${disposed ? "disposed" : "superseded"} store cannot discard the draft its successor opens`, async (t) => {
     const projectId = `draft-discard-retired-${disposed}`;
@@ -738,6 +830,9 @@ function numberChange(projectId: string, useJournal = true) {
 for (const abort of [true, false])
   for (const stored of [false, true])
     test(`late typing follows a number change with no stored source (${abort ? "abort" : "commit"}, ${stored ? "stored" : "empty"} destination)`, async (t) => {
+      const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator")!;
+      installWebLocksFixture();
+      t.after(() => Object.defineProperty(globalThis, "navigator", navigatorDescriptor));
       const projectId = `draft-renumber-absent-${abort}-${stored}`;
       const { drafts, operation, savedHistory, save, reopen, storage } = numberChange(projectId);
       t.after(() => drafts.dispose());
@@ -791,8 +886,9 @@ for (const abort of [true, false])
           blocked: false,
         }),
       );
+      assert.ok(portable && portable !== "unconfirmed");
       assert.deepEqual(
-        portable?.recovery.changes.map(({ key, content }) => ({ key, content })),
+        portable.recovery.changes.map(({ key, content }) => ({ key, content })),
         [{ key: operation.to, content: "typed during cleanup" }],
       );
       assert.equal(recovery.length, entries.size, "backup leaves each surviving journal intact");

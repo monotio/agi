@@ -11,6 +11,7 @@ import { generationOf, readProjectDraftSnapshot } from "./gameStorage.ts";
 import type { CachedGameData } from "./gameTypes.ts";
 import { capturePartDraftRecovery, type PartDraftJournalReader } from "./projectPartDrafts.ts";
 import { recoveryBaseOf } from "./projectRecoveryBase.ts";
+import { hasProjectSaveJournal } from "./projectSaveJournal.ts";
 import { inspectEditableProject, storedSessionDocuments } from "./projectWorkspaceSource.ts";
 
 function acceptedDocuments(data: CachedGameData) {
@@ -41,6 +42,18 @@ const changedDraftBackup =
   "Drafts changed in this browser or another tab. Keep the originals and download again.";
 const unreadableDraftBackup =
   "Drafts could not be checked. Keep this browser's project and download again.";
+const unconfirmedDraftBackup =
+  "Drafts may have newer edits in an open editor. Download the Project file from Studio to include the latest edits.";
+
+/** Call after journal replay to flag accepted updates left outside the offered body. */
+export function projectSaveBackupWarning(project: CachedGameData["projectId"]): string | undefined {
+  try {
+    if (typeof localStorage !== "undefined" && hasProjectSaveJournal(localStorage, project))
+      return "This file leaves out pending updates. Open the project in Studio to recover them, then download again.";
+  } catch {
+    return "Pending updates could not be checked. Keep this browser's project and download again.";
+  }
+}
 
 /** Home and Studio use the same read-only storage capture. Studio adds its pending buffers. */
 export async function captureDraftBackup(
@@ -56,13 +69,16 @@ export async function captureDraftBackup(
       capturePartDraftRecovery(
         offered.projectId,
         lifetime,
-        () => readProjectDraftSnapshot(offered.projectId),
-        (snapshot) => {
+        async () => {
+          const snapshot = await readProjectDraftSnapshot(offered.projectId);
           if (
             snapshot?.lifetime !== lifetime ||
             generationOf(snapshot.data) !== generationOf(offered)
           )
-            return undefined;
+            return null;
+          return snapshot;
+        },
+        (snapshot) => {
           const actual = recoveryBaseOf(snapshot.data);
           if (!BASE_FIELDS.every((field) => base[field] === actual[field])) return undefined;
           const { documents, history } = acceptedDocuments(snapshot.data);
@@ -71,11 +87,14 @@ export async function captureDraftBackup(
         readOwner,
       );
     const captured = await sample();
+    if (captured === "unconfirmed") return { ...retained, warning: unconfirmedDraftBackup };
     if (captured === undefined) return { ...retained, warning: changedDraftBackup };
     const { recovery, receipts } = captured;
     const verify = async () => {
       try {
-        return (await sample())?.receipts === receipts ? undefined : changedDraftBackup;
+        const latest = await sample();
+        if (latest === "unconfirmed") return unconfirmedDraftBackup;
+        return latest?.receipts === receipts ? undefined : changedDraftBackup;
       } catch {
         return unreadableDraftBackup;
       }
