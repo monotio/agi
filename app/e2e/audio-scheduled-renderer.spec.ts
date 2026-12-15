@@ -55,7 +55,12 @@ test("same-tick Paula voices start together and later ticks keep their 60 Hz spa
 test("IIgs vibrato keeps its discrete cycle through a twelve-second sustain @webkit-desktop", async ({
   page,
 }) => {
-  await page.goto("/");
+  // Give the offline render its own page. With Home starting in parallel,
+  // WebKit intermittently held a sample for thousands of frames.
+  await page.route("/test-audio.html", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+  );
+  await page.goto("/test-audio.html");
   const errors = await page.evaluate(async () => {
     const { IigsSynth } = await import("/src/audio/iigsSynth.ts");
     const byteRate = (offset: number) => {
