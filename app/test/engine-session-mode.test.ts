@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { scheduler } from "node:timers/promises";
-import { effectScope } from "vue";
+import { computed, effectScope, watch } from "vue";
 import { waitUntil } from "./async.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
@@ -23,6 +23,12 @@ import type {
 } from "../src/worker/workerProtocol.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
+import { onWorkerMessage as dispatchWorkerMessage } from "../src/worker/dispatch.ts";
+import { gameContainer, workerHarness } from "./worker-ctx.ts";
+import { createWorkspaceEditor } from "../src/shell/workspaceEditor.ts";
+import { useWorkspaceSession } from "../src/studio/workspace/useWorkspaceSession.ts";
+import { PC_APPEARANCE } from "../src/render/appearance.ts";
+import { PROFILES } from "../../src/runtime/profile.ts";
 
 interface AuthoringDepsCapture {
   ensureProjectSession: () => Promise<{ runToken: string; closed: boolean } | null>;
@@ -450,6 +456,117 @@ async function bootCached(
 }
 
 const dummyConfig: LlmConfig = { provider: "stub", apiKey: "", model: "offline-stub" };
+
+test("Save can flush a newly opened project before the workspace's pre-flush attachment", async () => {
+  resetHooks();
+  const data = makeAuthoredData("save-before-workspace-attachment");
+  await saveAuthoredGame(data.projectId, data);
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    onWorkerMessage = (worker, message) => {
+      if (message.type === "boot")
+        worker.emit({ type: "booted", profile: "2.936", kind: "default" });
+    };
+    await bootCached(engine, data);
+    const editor = createWorkspaceEditor(engine);
+    const save = Promise.withResolvers<void>();
+    const stop = scope.run(() =>
+      watch(
+        () => engine.state.patchTick,
+        () => {
+          const owner = engine.getProjectSession();
+          if (!owner) return;
+          stop();
+          // Queue a shell Save before the pre-flush watcher observes the new owner.
+          queueMicrotask(() => {
+            try {
+              assert.equal(workspace.session.value, null);
+              owner.drafts().stage([{ key: "notes", content: "Remember the lamp." }]);
+              void editor.flush.value!().then(save.resolve, save.reject);
+            } catch (error) {
+              save.reject(error);
+            }
+          });
+        },
+        { flush: "sync" },
+      ),
+    )!;
+    const workspace = scope.run(() =>
+      useWorkspaceSession({
+        engine,
+        editor,
+        profile: () => PROFILES["2.936"],
+        palette: computed(() => PC_APPEARANCE.palette),
+        updateHooks: {},
+      }),
+    )!;
+    workers.at(-1)!.emit({
+      type: "booted",
+      profile: "2.936",
+      kind: "default",
+      projectAdmission: { runToken: "save-on-open", identity: makeIdentity() },
+    });
+    await save.promise;
+    assert.ok(workspace.session.value);
+    assert.equal(workspace.text("notes"), "Remember the lamp.");
+    assert.equal(editor.save.value, "Draft saved");
+  } finally {
+    scope.stop();
+  }
+});
+
+test("after a refused Create entry, unanswered commands in Play stay out of sentence observation", async () => {
+  resetHooks();
+  const data = makeAuthoredData("refused-create-sentences");
+  await saveAuthoredGame(data.projectId, data);
+  const game = gameContainer([
+    'accept.input(); if (!isset(f200)) { set(f200); get.string(s0,"Name?",20,0,10); } if (isset(f2)) { increment(v40); } return;',
+  ]);
+  const { ctx, control } = workerHarness(game);
+  ctx.boot.createAllowed = true;
+  // A Play conversation can acquire an editing lane before the player enters Create.
+  dispatchWorkerMessage(ctx, { type: "projectCreate", id: 1, progressMode: "play" });
+  await waitUntil(
+    () => control.some((message) => message.type === "projectCreated" && !!message.grant),
+    "Play editing lane opened",
+  );
+  ctx.fns.tickEngine();
+  const question = control.find((message) => message.type === "hostRequest");
+  assert.ok(question?.op === "getstring");
+
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    onWorkerMessage = (worker, message) => {
+      if (message.type === "boot") {
+        worker.emit({ type: "booted", profile: "2.936", kind: "default" });
+      } else if (message.type === "projectCreate" || message.type === "observeSentences") {
+        const start = control.length;
+        dispatchWorkerMessage(ctx, message);
+        for (const reply of control.slice(start)) worker.emit(reply);
+      }
+    };
+    await bootCached(engine, data);
+    assert.equal(await engine.setProjectMode("create"), false);
+    assert.match(engine.state.entryProblem, /finish the game's question/i);
+    dispatchWorkerMessage(ctx, {
+      type: "hostAnswer",
+      id: question.id,
+      generation: question.generation,
+      response: "Ada",
+    });
+    dispatchWorkerMessage(ctx, { type: "input", text: "unanswered in play" });
+    ctx.fns.tickEngine();
+    assert.equal(ctx.run.engine!.vars[40], 1, "the running game processed the command");
+    assert.deepEqual(
+      control.filter((message) => message.type === "missedSentence").map((message) => message.text),
+      [],
+    );
+  } finally {
+    scope.stop();
+  }
+});
 
 for (const project of ["live", "idle"] as const) {
   test(`a parked room keeps its ${project} project when Create is refused`, async () => {
@@ -953,6 +1070,13 @@ test("Medium 4a: rejecting prepareConversationTransfer rolls back mode, sets ent
       "transfer status must be cleared on failure",
     );
     assert.equal(engine.state.conversationTransitioning, false);
+    assert.deepEqual(
+      workers.at(-1)?.posted.findLast((message) => message.type === "observeSentences"),
+      {
+        type: "observeSentences",
+        enabled: false,
+      },
+    );
   } finally {
     scope.stop();
   }
@@ -1013,6 +1137,10 @@ test("Medium 4b: same-worker remix via authoring controller setBootedGame during
     assert.equal(ok, true, "same-worker remix during transfer should complete Create transition");
     assert.equal(engine.getProjectSession()?.runToken, "remix-run");
     assert.doesNotMatch(engine.state.status, /Finishing the current conversation/);
+    assert.deepEqual(
+      workers.at(-1)?.posted.findLast((message) => message.type === "observeSentences"),
+      { type: "observeSentences", enabled: true },
+    );
   } finally {
     scope.stop();
   }

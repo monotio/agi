@@ -720,8 +720,12 @@ export function useWorkspaceSession(input: {
   editor.update.value = updateGame;
   editor.discardDrafts.value = discardChanges;
   async function saveWorkspace(retry = false): Promise<void> {
+    if (!connection && !retired) {
+      if (!engine.getProjectSession()) return;
+      // The engine can publish the first owner before the workspace watcher runs.
+      attach();
+    }
     const active = connection;
-    if (!active && !retired && !engine.getProjectSession()) return;
     if (hasMountedWriteConflict(active)) return;
     requireConnection(active);
     try {

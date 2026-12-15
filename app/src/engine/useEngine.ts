@@ -1200,6 +1200,12 @@ export function useEngine(
       playerSentences.value = tools.recordPlayerSentence(playerSentences.value, entry);
     if (triedProject) tools.savePlayerSentences(triedProject, playerSentences.value);
   }
+  function syncSentenceObservation(): void {
+    link.getWorker()?.postMessage({
+      type: "observeSentences",
+      enabled: sessionMode.mode === "create",
+    } satisfies WorkerInbound);
+  }
   link.deps.missedSentence = (msg) => {
     if (sessionMode.mode !== "create") return;
     const tools = sentenceToolsLoader.peek();
@@ -1218,10 +1224,7 @@ export function useEngine(
     pendingSentences.length = 0;
     triedProject = "";
     loadTried();
-    link.getWorker()?.postMessage({
-      type: "observeSentences",
-      enabled: sessionMode.mode === "create",
-    } satisfies WorkerInbound);
+    syncSentenceObservation();
   };
 
   // Another tab committing a newer revision of the running project marks it
@@ -1837,10 +1840,7 @@ export function useEngine(
     if (!isModeEpochCurrent(sessionMode, change, mode)) return false;
     holdAgentPause();
     loadTried();
-    link.getWorker()?.postMessage({
-      type: "observeSentences",
-      enabled: mode === "create",
-    } satisfies WorkerInbound);
+    syncSentenceObservation();
     let game = lifecycle.getBootedGame();
     const worker = link.getWorker();
     function currentGameBelongsToTransition(): boolean {
@@ -1870,6 +1870,13 @@ export function useEngine(
       game = current;
       return true;
     }
+    function rollbackMode(): void {
+      applySessionMode(
+        stepSessionMode(sessionMode, { type: "rollbackMode", modeEpoch: change, mode: prior }),
+      );
+      holdAgentPause();
+      syncSentenceObservation();
+    }
     function refuseOpening(cause: unknown): false {
       if (
         isModeEpochCurrent(sessionMode, change) &&
@@ -1883,10 +1890,7 @@ export function useEngine(
               ? PROJECT_REMOVED_MESSAGE
               : STALE_SAVE_MESSAGE
             : "Could not open Create. Reload and try again.";
-        applySessionMode(
-          stepSessionMode(sessionMode, { type: "rollbackMode", modeEpoch: change, mode: prior }),
-        );
-        holdAgentPause();
+        rollbackMode();
       }
       return false;
     }
@@ -2050,10 +2054,7 @@ export function useEngine(
         )
           return false;
         if (!reply.grant) {
-          applySessionMode(
-            stepSessionMode(sessionMode, { type: "rollbackMode", modeEpoch: change, mode: prior }),
-          );
-          holdAgentPause();
+          rollbackMode();
           state.entryProblem = reply.reason ?? "Open this game in Create to edit it.";
           state.status = state.entryProblem;
           refusedCreateEpoch = change;
