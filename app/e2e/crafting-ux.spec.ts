@@ -8,7 +8,7 @@ import {
   replaceWorkspaceDocument,
   workspaceDocument,
 } from "./workspaceShared.ts";
-import { textHook, workspaceSaved, workspaceUpdated } from "./engineProbe.ts";
+import { isolateStorage, textHook, workspaceSaved, workspaceUpdated } from "./engineProbe.ts";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -327,6 +327,81 @@ test("Game State is added and inspected in its tab, with no duplicate sidebar Bu
   await expect(variable.locator(".workspace-state__value")).toHaveText("0");
   await expect(state).not.toContainText("beside Game state");
   await expect(page.locator('.workspace-error[role="alert"]')).toHaveCount(0);
+});
+
+for (const entry of ["tab", "Parts"]) {
+  test(`Game state creation keeps the draft intact from ${entry} @webkit-desktop`, async ({
+    page,
+  }) => {
+    await start(page);
+    await open(page, "part-state");
+    const state = page.getByTestId("workspace-state");
+    await state.getByTestId("state-add-flag").click();
+    await state.getByTestId("state-add-name").fill("found_key");
+    await state.getByRole("button", { name: "Add flag", exact: true }).click();
+    const priorRow = state.getByTestId("state-flag-16");
+    await expect(priorRow).toContainText("found_key");
+    const priorDraft = await workspaceDocument(page, "bindings");
+    const inTab = entry === "tab";
+    await (
+      inTab ? state.getByTestId("state-add-flag") : page.getByTestId("add-game-state")
+    ).click();
+    const form = page.getByTestId(inTab ? "state-add-form" : "game-state-naming");
+    const name = form.getByTestId(inTab ? "state-add-name" : "game-state-name");
+    const number = form.getByRole("spinbutton");
+    const add = form.getByRole("button", { name: inTab ? "Add flag" : "Add", exact: true });
+    const alert = form.getByRole("alert");
+
+    await name.fill("Door open");
+    await add.click();
+    await expect(alert).toContainText("door_open");
+    await expect(name).toBeFocused();
+    await expect(name).toHaveValue("Door open");
+    await expect(number).toHaveValue("17");
+    await expect(priorRow).toContainText("found_key");
+    expect(await workspaceDocument(page, "bindings")).toBe(priorDraft);
+    await shot(page, `invalid-state-${entry.toLowerCase()}`);
+
+    await name.fill("door_open");
+    await number.fill("16");
+    await add.click();
+    await expect(alert).toContainText("already has a name");
+    await expect(number).toBeFocused();
+    expect(await workspaceDocument(page, "bindings")).toBe(priorDraft);
+
+    await number.fill("17");
+    await add.click();
+    await expect(form).toBeHidden();
+    await expect(state.getByTestId("state-flag-17")).toContainText("door_open");
+    await expect(priorRow).toContainText("found_key");
+  });
+}
+
+test("Game state creation from Parts validates the first name before building a room @webkit-desktop", async ({
+  page,
+}) => {
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-blank").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  const stage = page.getByTestId("empty-project-stage");
+  await stage.getByTestId("add-game-state").click();
+  const form = stage.getByTestId("game-state-naming");
+  const name = form.getByTestId("game-state-name");
+  const add = form.getByRole("button", { name: "Add", exact: true });
+  await name.fill("Door open");
+  await add.click();
+  await expect(form.getByRole("alert")).toContainText("door_open");
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue("Door open");
+  await expect(stage.getByTestId("empty-add-room")).toBeVisible();
+
+  await name.fill("door_open");
+  await add.click();
+  await expect(stage).toBeHidden();
+  await expect(page.getByTestId("workspace-state").getByTestId("state-flag-16")).toContainText(
+    "door_open",
+  );
 });
 
 test("renumbering an unreferenced VIEW can restart instead of asking forever @webkit-desktop", async ({

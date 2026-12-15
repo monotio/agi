@@ -16,6 +16,12 @@ import {
 import { readBindingsDocument } from "../../../../src/authoring/projectDocuments.ts";
 import type { AgiProfile } from "../../../../src/runtime/profile.ts";
 import type { EngineStateReport } from "../../../../src/runtime/engine.ts";
+import {
+  bindingNameError,
+  FIRST_STATE_NUMBER,
+  type StateBindingError,
+  type StateBindingInput,
+} from "./stateBindings.ts";
 
 /** The Game state tab: the flags and variables the game named, with live values. */
 const props = defineProps<{
@@ -24,9 +30,7 @@ const props = defineProps<{
   state: EngineStateReport | null;
   profile: AgiProfile;
   readOnly?: boolean;
-}>();
-const emit = defineEmits<{
-  nameState: [kind: "flag" | "variable", num: number, name: string];
+  nameState: (input: StateBindingInput) => Promise<StateBindingError | undefined>;
 }>();
 const workspace = useWorkspaceEditor();
 const engine = useEngineApi();
@@ -126,17 +130,19 @@ function value(row: { kind: string; num: number }): string {
   return String(row.kind === "flag" ? (state.flags[row.num] ? 1 : 0) : (state.vars[row.num] ?? 0));
 }
 const addingKind = shallowRef<"flag" | "variable">();
-const addNum = ref(0);
+const addNum = ref<number | string>(0);
 const addName = ref("");
 const addError = ref("");
+const addBusy = ref(false);
 const addNameInput = useTemplateRef("addNameInput");
+const addNumInput = useTemplateRef("addNumInput");
 function nextFree(kind: "flag" | "variable"): number {
   const used = new Set(
     [...groups.value.game, ...groups.value.builtin]
       .filter((row) => row.kind === kind)
       .map((row) => row.num),
   );
-  let num = kind === "flag" ? 16 : 27;
+  let num: number = FIRST_STATE_NUMBER[kind];
   while (used.has(num) && num < 255) num++;
   return num;
 }
@@ -148,30 +154,19 @@ async function openAdd(kind: "flag" | "variable"): Promise<void> {
   await nextTick();
   addNameInput.value?.focus();
 }
-function submitAdd(): void {
+async function submitAdd(): Promise<void> {
   const kind = addingKind.value;
-  if (!kind) return;
-  const name = addName.value.trim();
-  if (!name) {
-    addError.value = "Give it a name first.";
-    return;
+  if (!kind || props.readOnly || addBusy.value) return;
+  addBusy.value = true;
+  const error = await props.nameState({ kind, num: addNum.value, name: addName.value });
+  addBusy.value = false;
+  if (error) {
+    addError.value = error.message;
+    await nextTick();
+    (error.field === "number" ? addNumInput.value : addNameInput.value)?.focus();
+  } else {
+    addingKind.value = undefined;
   }
-  const firstOpen = kind === "flag" ? 16 : 27;
-  if (!Number.isInteger(addNum.value) || addNum.value < firstOpen || addNum.value > 255) {
-    addError.value = `Choose a ${kind} number from ${firstOpen} to 255.`;
-    return;
-  }
-  const rows = [...groups.value.game, ...groups.value.builtin];
-  if (bindingNames.value.has(name) || rows.some((row) => row.name === name)) {
-    addError.value = "That name is taken.";
-    return;
-  }
-  if (rows.some((row) => row.kind === kind && row.num === addNum.value)) {
-    addError.value = `That ${kind} number already has a name.`;
-    return;
-  }
-  emit("nameState", kind, addNum.value, name);
-  addingKind.value = undefined;
 }
 const renaming = ref<{
   kind: "flag" | "variable";
@@ -222,6 +217,11 @@ async function commitRename(): Promise<void> {
   const next = current.value.trim();
   if (!next || next === current.name) {
     cancelRename();
+    return;
+  }
+  const invalidName = bindingNameError(next);
+  if (invalidName) {
+    current.error = invalidName;
     return;
   }
   if (bindingNames.value.has(next)) {
@@ -279,17 +279,19 @@ function blurRename(): void {
         v-else
         class="workspace-state__add"
         data-testid="state-add-form"
+        novalidate
         @submit.prevent="submitAdd"
       >
         <strong>Add {{ addingKind }}</strong>
         <label
           >Number<input
+            ref="addNumInput"
             v-model.number="addNum"
             type="number"
-            min="0"
+            :min="FIRST_STATE_NUMBER[addingKind]"
             max="255"
             data-testid="state-add-num"
-            :disabled="readOnly"
+            :disabled="readOnly || addBusy"
         /></label>
         <label
           >Name<input
@@ -297,18 +299,25 @@ function blurRename(): void {
             v-model="addName"
             data-testid="state-add-name"
             placeholder="name_it_like_this"
-            :disabled="readOnly"
+            :disabled="readOnly || addBusy"
         /></label>
         <p v-if="addError" role="alert">{{ addError }}</p>
         <div>
           <UiButton
             size="sm"
             type="submit"
-            :disabled="readOnly"
+            :disabled="readOnly || addBusy"
             :title="readOnly ? readOnlyReason : undefined"
             >Add {{ addingKind }}</UiButton
           >
-          <UiButton size="sm" variant="ghost" @click="addingKind = undefined">Cancel</UiButton>
+          <UiButton
+            size="sm"
+            variant="ghost"
+            :disabled="addBusy"
+            :title="addBusy ? 'Adding the name…' : undefined"
+            @click="addingKind = undefined"
+            >Cancel</UiButton
+          >
         </div>
       </form>
     </div>

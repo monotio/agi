@@ -24,6 +24,11 @@ import { parseWordsTok } from "../../../../src/logic/words.ts";
 import { roomPictureNumber } from "../logic/guided/guidedPreview.ts";
 import { prepareWorkspaceAction, type WorkspaceAction } from "./workspaceGuided.ts";
 import { nextWordGroup } from "./wordGroups.ts";
+import {
+  prepareStateBinding,
+  type StateBindingError,
+  type StateBindingInput,
+} from "./stateBindings.ts";
 import type { AgiProfile } from "../../../../src/runtime/profile.ts";
 import type { EngineApi } from "../../engine/engineContext.ts";
 import type { createWorkspaceEditor } from "../../shell/workspaceEditor.ts";
@@ -90,12 +95,29 @@ export function useWorkspaceParts(input: {
       editor.partsOpen.value = false;
     }
   }
-  /** The Game state + row names a flag or variable: it joins the bindings. */
-  function nameState(kind: "flag" | "variable", num: number, name: string): void {
-    const current = content("bindings");
-    const bindings = typeof current === "string" ? readBindingsDocument(current) : {};
-    edit("bindings", JSON.stringify({ ...bindings, [name]: { kind, num } }));
-    openPart("state");
+  /** Stage a new state name against the current project's complete working bindings. */
+  async function nameState(input: StateBindingInput): Promise<StateBindingError | undefined> {
+    const owner = session.value;
+    const isCurrent = () =>
+      owner && !owner.closed && session.value === owner && engine.getProjectSession() === owner;
+    const unavailable = { field: "name", message: "Open the game to add a name." } as const;
+    if (!owner || !isCurrent()) return unavailable;
+    try {
+      await owner.drafts().ready;
+      if (!isCurrent()) return unavailable;
+      if (editingPaused.value || actionBusy.value)
+        return { field: "name", message: "Editing is paused. Try again when editing resumes." };
+      const prepared = prepareStateBinding(
+        owner.workingSnapshot().read("bindings")?.content,
+        input,
+      );
+      if ("error" in prepared) return prepared.error;
+      edit("bindings", prepared.content);
+      openPart("state");
+    } catch (cause) {
+      if (!isCurrent()) return unavailable;
+      return { field: "name", message: cause instanceof Error ? cause.message : String(cause) };
+    }
   }
   /** The Parts room row names the room in place; the world keeps everything else. */
   function renameRoom(room: number, title: string): void {
