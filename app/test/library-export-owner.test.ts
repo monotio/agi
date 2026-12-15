@@ -861,7 +861,7 @@ for (const duringFinalRead of [false, true])
       assert.equal(downloads.length, 1, lib.exportRefusal.value);
       const incomplete = await readGameZip(await downloads[0]!.bytes());
       assert.match(incomplete.backupWarning ?? "", /incomplete/i);
-      assert.match(lib.exportRefusal.value, /download.*from Studio/i);
+      assert.match(lib.exportRefusal.value, /download.*from Create/i);
       assert.equal(incomplete.project?.recoveryDraft, undefined);
       assert.equal(localStorage.getItem(journal), raw);
     } finally {

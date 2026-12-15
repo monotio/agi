@@ -5,7 +5,7 @@ import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildView } from "../../src/view/view.ts";
 import { buildZip } from "../src/archive/zip.ts";
 
-test("typing and Backspace repaint a prompt over a sprite stamp until Escape @webkit-desktop", async ({
+test("typing and Backspace repaint a prompt over a cel stamp until Escape @webkit-desktop", async ({
   page,
 }) => {
   const game = createContainer();

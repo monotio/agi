@@ -484,10 +484,10 @@ export function prepareGeneratedView(
   const { rows, columns, targetHeight, background, transparent, paletteId, palette } = options;
   checkInt(columns, 1, 8, "cel count");
   checkInt(targetHeight, 4, 96, "target height");
-  checkInt(width, columns, PREPARATION_LIMITS.maxSourceSide, "sprite sheet width");
-  checkInt(height, rows, PREPARATION_LIMITS.maxSourceSide, "sprite sheet height");
+  checkInt(width, columns, PREPARATION_LIMITS.maxSourceSide, "image sheet width");
+  checkInt(height, rows, PREPARATION_LIMITS.maxSourceSide, "image sheet height");
   if (width * height > PREPARATION_LIMITS.maxSourcePixels || rgba.length !== width * height * 4)
-    fail("sprite sheet dimensions must match its RGBA pixels and fit the source pixel limit.");
+    fail("image sheet dimensions must match its RGBA pixels and fit the source pixel limit.");
 
   const mask = new Uint8Array(width * height);
   for (let i = 0; i < mask.length; i++) {

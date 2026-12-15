@@ -43,13 +43,13 @@ const changedDraftBackup =
 const unreadableDraftBackup =
   "Drafts could not be checked. Keep this browser's project and download again.";
 const unconfirmedDraftBackup =
-  "Drafts may have newer edits in an open editor. Download the Project file from Studio to include the latest edits.";
+  "Another tab may have newer drafts. Download the Project file from Create in the tab where you made the latest edits.";
 
 /** Call after journal replay to flag accepted updates left outside the offered body. */
 export function projectSaveBackupWarning(project: CachedGameData["projectId"]): string | undefined {
   try {
     if (typeof localStorage !== "undefined" && hasProjectSaveJournal(localStorage, project))
-      return "This file leaves out pending updates. Open the project in Studio to recover them, then download again.";
+      return "This file leaves out pending updates. Open the project in Create to recover them, then download again.";
   } catch {
     return "Pending updates could not be checked. Keep this browser's project and download again.";
   }

@@ -370,7 +370,7 @@ test("Amiga status line: gated by the picture top, off leaves the status row alo
   assert.equal(gated.getPresentation().statusBar, null, "status.line.on was ignored");
 });
 
-test("restart retains the sprite pixels that covered the Amiga title fill", () => {
+test("restart retains the cel pixels that covered the Amiga title fill", () => {
   const profile = PROFILES["amiga-2.202"];
   const container = createContainer();
   container.putResource(

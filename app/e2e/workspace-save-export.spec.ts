@@ -167,7 +167,7 @@ test("Home warns when a second tab holds a newer draft than the recovery journal
   const homeZip = await openDownloadedZip(homeDownload);
   expect(homeZip.backupWarning).toMatch(/incomplete/i);
   expect(homeZip.project?.recoveryDraft).toBeUndefined();
-  await expect(dialog.getByTestId("download-error")).toContainText(/download.*from Studio/i);
+  await expect(dialog.getByTestId("download-error")).toContainText(/download.*from Create/i);
   await home.screenshot({ path: test.info().outputPath("home-unconfirmed-draft.png") });
 
   const studioDownload = page.waitForEvent("download");

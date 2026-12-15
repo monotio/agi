@@ -107,7 +107,7 @@ watch(
             <span class="download-choice__format">ZIP</span>
           </span>
           <small>
-            Your last update in standard Sierra AGI files. Share it or play it in a Sierra
+            Standard Sierra AGI files from your last update. Share them or play them in a Sierra
             interpreter or modern engine.
           </small>
         </span>

@@ -133,7 +133,7 @@ where you left off.
 
 | Settings → This game → **Download…** | What you get                                                                                                                                                                                      |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Project file**                     | A private ZIP of your last update and editable drafts, with available chats, images, sources, world notes, tests, map, history, saves and autosave. Check the backup report for anything missing. |
+| **Project file**                     | A private ZIP of your last update and editable drafts, with available chats, images, sources, world notes, tests, map, history, saves and autosave. Check the backup report for limitations.      |
 | **Playable game**                    | A ZIP of standard Sierra AGI files to share or play in original Sierra interpreters or modern engines, with automatic detection and one-click Agent sealing if any exit leads to an unbuilt room. |
 
 Either ZIP opens again with **Add game**, in any browser. The playable ZIP leaves out

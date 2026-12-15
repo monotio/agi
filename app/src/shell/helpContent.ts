@@ -330,8 +330,8 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "share",
         title: "Download and share",
         body: [
-          "Choose Settings → This game → Download…. Share the Playable game ZIP to give someone your last update. A private Project file also keeps draft edits, chats, images, notes, tests, history and saves when available. Open either ZIP with Add game.",
-          "A backup reports its limitations. Keep the original project until you see your edits in Create on the other browser. If a save fails, Download unsaved edits keeps a separate copy of the changes in that tab.",
+          "Choose Settings → This game → Download…. Share the Playable game ZIP to give someone your last update. The project file adds your editable drafts and available chats, images, notes, tests, history and saves. The backup report lists any limitations.",
+          "Open either ZIP with Add game. Keep the original project until you see your edits in Create on the other browser. If a save fails, Download unsaved edits keeps a separate copy of the changes in that tab.",
         ],
       },
       {

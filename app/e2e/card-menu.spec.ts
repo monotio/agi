@@ -240,7 +240,7 @@ test("Download… offers the project file and the playable game", async ({ page 
   await expect(gameButton).toBeVisible();
   await expect(gameButton).toContainText("Playable game");
   await expect(gameButton).toContainText(
-    "Your last update in standard Sierra AGI files. Share it or play it in a Sierra interpreter or modern engine.",
+    "Standard Sierra AGI files from your last update. Share them or play them in a Sierra interpreter or modern engine.",
   );
 
   const projectPending = page.waitForEvent("download");

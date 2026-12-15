@@ -1377,7 +1377,7 @@ export function playtestRoom(
           failure("text", null, wanted, transcribeText(rows));
           failures.push(`Expected visible text containing ${JSON.stringify(wanted)}; none shown.`);
           nextSteps.push(
-            "Compare details.text with the display call that should show it. Sprites and picture updates can cover pixels within a text cell, and an open window pauses the room.",
+            "Compare details.text with the display call that should show it. Actors and picture updates can cover pixels within a text cell, and an open window pauses the room.",
           );
         }
       }

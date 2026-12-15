@@ -127,7 +127,7 @@ test("visible text assertions reject captions occluded in the presented surface"
   }
 });
 
-test("a sprite that covers all 64 pixels of a caption cell hides its letter", () => {
+test("a cel that covers all 64 pixels of a caption cell hides its letter", () => {
   const { state, engine } = world({
     width: 4,
     height: 8,
@@ -142,7 +142,7 @@ test("a sprite that covers all 64 pixels of a caption cell hides its letter", ()
   assert.match(result.error ?? "", /Expected visible text/);
 });
 
-test("transparent sprite pixels leave neighboring caption cells readable", () => {
+test("transparent cel pixels leave neighboring caption cells readable", () => {
   const { state } = world({ width: 5, height: 1, pixels: [1, 0, 0, 0, 0] });
   const visible = playtestRoom(state, { room: 1, steps: [], expect: { text: "C" } });
   assert.equal(visible.success, true, visible.error);
@@ -151,7 +151,7 @@ test("transparent sprite pixels leave neighboring caption cells readable", () =>
   assert.match(hidden.error ?? "", /Expected visible text/);
 });
 
-test("rewriting a caption above a sprite exposes its cell while its neighbor stays masked", () => {
+test("rewriting a caption above a cel exposes its cell while its neighbor stays masked", () => {
   const { state } = world({ width: 5, height: 1, pixels: [1, 0, 0, 0, 1], rewrite: true });
   const visible = playtestRoom(state, { room: 1, steps: [], expect: { text: "AB" } });
   assert.equal(visible.success, true, visible.error);
