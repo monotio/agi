@@ -24,8 +24,8 @@ import {
 } from "../creative/imageStyle.ts";
 import { detectImageBackground } from "../creative/imageOperations.ts";
 import { prepareGeneratedView } from "../view/preparation.ts";
-import { buildView, parseView, type BuildLoopInput, type BuildViewInput } from "../view/view.ts";
-import { mirrorPixels } from "../view/viewDocument.ts";
+import { buildView, type BuildLoopInput, type BuildViewInput } from "../view/view.ts";
+import { mirrorPixels, openViewDocument } from "../view/viewDocument.ts";
 import { viewSourceWarnings } from "../view/viewSource.ts";
 import { resourceCacheHint } from "./authoringState.ts";
 import { sourceContextRevision } from "./authoringTools.ts";
@@ -490,21 +490,19 @@ async function executeGenerateViewArt(
   }
 
   const updatedLoops = new Map<number, BuildLoopInput>();
-  const serializableLoop = (loop: BuildLoopInput): BuildLoopInput =>
-    loop.cels ? { cels: loop.cels.map((cel) => ({ ...cel, pixels: [...cel.pixels] })) } : loop;
   if (fourDirection) {
-    prepared.input.loops.forEach((loop, index) => updatedLoops.set(index, serializableLoop(loop)));
+    prepared.input.loops.forEach((loop, index) => updatedLoops.set(index, loop));
   } else if (mirrorOpposite && targetLoop === 1) {
     // Store the reverse in loop 0 so the generated left-facing pose displays
     // in loop 1 without a forward mirror reference.
     const cels = prepared.input.loops[0]!.cels!.map((cel) => ({
       ...cel,
-      pixels: [...mirrorPixels(Uint8Array.from(cel.pixels), cel.width, cel.height)],
+      pixels: mirrorPixels(Uint8Array.from(cel.pixels), cel.width, cel.height),
     }));
     updatedLoops.set(0, { cels });
     updatedLoops.set(1, { mirrorLoop: 0 });
   } else {
-    updatedLoops.set(targetLoop, serializableLoop(prepared.input.loops[0]!));
+    updatedLoops.set(targetLoop, prepared.input.loops[0]!);
     if (mirrorOpposite && targetLoop === 0) {
       updatedLoops.set(1, { mirrorLoop: 0 });
     }
@@ -515,29 +513,53 @@ async function executeGenerateViewArt(
   try {
     const source = replace ? undefined : session.sources.views.get(num);
     const decoded =
-      !replace && existingBytes ? parseView(existingBytes, session.profile) : undefined;
-    const existing = source?.loops ?? decoded?.loops ?? [];
-    const loopCount = Math.max(existing.length, Math.max(...updatedLoops.keys()) + 1);
-    const loops = Array.from({ length: loopCount }, (_, index) => {
+      !replace && existingBytes ? openViewDocument(existingBytes, session.profile) : undefined;
+    const existingCount = source?.loops.length ?? decoded?.loops.length ?? 0;
+    const loopCount = Math.max(existingCount, Math.max(...updatedLoops.keys()) + 1);
+    const loops = Array.from({ length: loopCount }, (_, index): BuildLoopInput => {
       const update = updatedLoops.get(index);
       if (update) return update;
-      const old = existing[index];
-      if (!old) return { cels: [{ width: 1, height: 1, transparentColor: 0, pixels: [0] }] };
-      // Copy a linked loop's displayed cels before replacing its source.
-      if (
-        "mirrorLoop" in old &&
-        typeof old.mirrorLoop === "number" &&
-        updatedLoops.has(old.mirrorLoop)
-      ) {
-        const displayed = decoded?.loops[index];
-        if (!displayed)
-          throw new RangeError(`Existing loop ${index} is missing from the compiled VIEW.`);
-        return serializableLoop(displayed);
+      const old = source?.loops[index];
+      if (old && (typeof old.mirrorLoop !== "number" || !updatedLoops.has(old.mirrorLoop)))
+        return old;
+      const displayed = decoded?.loops[index];
+      if (!displayed) {
+        if (old) throw new RangeError(`Existing loop ${index} is missing from the compiled VIEW.`);
+        return { cels: [{ width: 1, height: 1, transparentColor: 0, pixels: [0] }] };
       }
-      return source ? old : serializableLoop(old);
+      // An untouched native alias can be authored as a mirror when all its
+      // cels face the opposite way from the loop it shares.
+      const alias = displayed.alias;
+      if (!source && alias !== null && !updatedLoops.has(alias)) {
+        const owner = decoded!.loops[alias]!;
+        if (displayed.cels.every((cel, c) => cel.mirrored !== owner.cels[c]!.mirrored))
+          return { mirrorLoop: alias };
+      }
+      // Keep the displayed facing when the loop's original source is replaced.
+      return {
+        cels: displayed.cels.map(({ width, height, transparent, pixels }) => ({
+          width,
+          height,
+          transparentColor: transparent,
+          pixels,
+        })),
+      };
     });
     const description = source?.description ?? decoded?.description;
-    spec = { loops, ...(description !== undefined ? { description } : {}) };
+    spec = {
+      loops: loops.map(({ cels, mirrorLoop }) => ({
+        cels:
+          cels?.map(({ width, height, transparentColor, mirror, pixels }) => ({
+            width,
+            height,
+            transparentColor,
+            mirror,
+            pixels: [...pixels],
+          })) ?? cels,
+        mirrorLoop,
+      })),
+      ...(description !== undefined ? { description } : {}),
+    };
     payload = buildView(spec, session.profile);
   } catch (error) {
     return {

@@ -122,7 +122,7 @@ function plannedExitTarget(session: AgentSessionState, test: GameTest): number |
     return undefined;
   const until = step["until"] as UntilPredicate | null;
   if (until && (until.room !== room || until.flag !== null || until.var !== null)) return undefined;
-  return room;
+  return session.container.getResource("logic", room) ? undefined : room;
 }
 
 /** Tests can be written first; running them names missing game references. */
@@ -319,9 +319,10 @@ function runOne(
       outcome: { ...(cached.outcome as GameTestOutcome), reused: true },
       result: cached.result,
     };
-  const plannedExit = plannedExitTarget(session, test);
+  let plannedExit: number | undefined;
   let missing: string | null;
   try {
+    plannedExit = plannedExitTarget(session, test);
     missing = missingReference(session, test, plannedExit);
   } catch (error) {
     missing = `The test could not read its game references: ${error instanceof Error ? error.message : String(error)}`;
@@ -361,11 +362,19 @@ function runOne(
             message: undefined,
             error: `Reached the exit to planned room ${plannedRoom}. Build that room to run the rest of the test.`,
           };
+  } else if (plannedExit !== undefined && result.success) {
+    result = {
+      ...result,
+      success: false,
+      message: undefined,
+      error: `Did not reach the exit to planned room ${plannedExit}.`,
+      details: { ...details, simulation: "failed" },
+    };
   }
   const outcome: GameTestOutcome = {
     name: test.name,
     room: test.room,
-    status: String(details["simulation"] ?? (result.success ? "passed" : "failed")),
+    status: String(result.details?.["simulation"] ?? (result.success ? "passed" : "failed")),
     passed: result.success,
     cycles: typeof details["cycles"] === "number" ? details["cycles"] : null,
     failure: result.success ? null : (result.error ?? "failed"),

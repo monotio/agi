@@ -1399,6 +1399,64 @@ test("a stored planned exit leaves unfinished actions and assertions failing", (
   assert.match(outcomes.at(-1)?.failure ?? "", /Expected room 2; observed room 1/);
 });
 
+test("a stored exit to an unbuilt room needs a transition request, and the built room runs its assertions", () => {
+  const state = world(PLANNED_EXITS_LOGIC.replace("new.room(2)", "assignn(v0, 2)"));
+  state.authoring.world.rooms["2"] = { title: "Future", description: "", exits: {} };
+  const scenario = {
+    name: "command exit",
+    room: 1,
+    steps: [{ action: "command", command: "dont" }],
+    expect: { room: 2 },
+  };
+  const probe = playtestRoom(state, scenario);
+  assert.equal(probe.success, true, probe.error);
+  assert.deepEqual(probe.details?.["missingRooms"], []);
+  const write = executeAgentTool(state, "write_game_tests", { tests: [scenario] });
+  assert.equal(write.success, true, write.error);
+
+  const run = executeAgentTool(state, "run_game_tests", { names: null });
+  assert.equal(run.success, false);
+  assert.match(run.error ?? "", /Did not reach the exit to planned room 2/);
+  assert.deepEqual(
+    (run.details?.["gameTests"] as { status: string; passed: boolean }[]).map(
+      ({ status, passed }) => [status, passed],
+    ),
+    [["failed", false]],
+  );
+
+  state.container.putResource(
+    "logic",
+    1,
+    assembleLogic(PLANNED_EXITS_LOGIC, {
+      dictionary: DICTIONARY,
+    }).payload,
+  );
+  state.container.putResource(
+    "logic",
+    2,
+    assembleLogic("if (isset(f5)) { assignn(v3, 9); } return;", { dictionary: DICTIONARY }).payload,
+  );
+  const built = executeAgentTool(state, "write_game_tests", {
+    mode: "replace",
+    tests: [
+      {
+        ...scenario,
+        steps: [...scenario.steps, { action: "wait" }],
+        expect: { room: 2, score: 9 },
+      },
+    ],
+  });
+  assert.equal(built.success, true, built.error);
+  const rerun = executeAgentTool(state, "run_game_tests", { names: null });
+  assert.equal(rerun.success, true, rerun.error);
+  assert.deepEqual(
+    (rerun.details?.["gameTests"] as { status: string; passed: boolean }[]).map(
+      ({ status, passed }) => [status, passed],
+    ),
+    [["passed", true]],
+  );
+});
+
 test("Write tests first: runs name inventory objects that do not exist yet", () => {
   const state = world();
   const write = executeAgentTool(state, "write_game_tests", {

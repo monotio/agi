@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createAgentSessionState } from "../src/agent/agentState.ts";
+import { createAgentSessionState, type AgentSessionState } from "../src/agent/agentState.ts";
 import {
   AGENT_TOOLS,
   ASK_TOOLS,
@@ -16,6 +16,9 @@ import {
 import { createGenesisPrompt, imageGenerationPromptNote } from "../src/agent/prompt.ts";
 import { installBoilerplateSeed } from "../src/agent/baseTemplate.ts";
 import { playtestRoom } from "../src/agent/playtest.ts";
+import { captureAgentWorkspace } from "../src/authoring/projectAgentCandidate.ts";
+import { readProjectDocuments } from "../src/authoring/projectDocuments.ts";
+import { ProjectDraft } from "../src/authoring/projectDraft.ts";
 import { buildView, parseView, type BuildViewInput } from "../src/view/view.ts";
 import { openViewDocument } from "../src/view/viewDocument.ts";
 
@@ -335,8 +338,36 @@ function existingWalker() {
   return session;
 }
 
+function openWalkerWorkspace(base: AgentSessionState) {
+  const files = Object.fromEntries(base.getFiles());
+  const profileId = base.profile.id;
+  const source = base.sources.views.get(7);
+  const { documents, diagnostics } = readProjectDocuments({
+    files,
+    profileId,
+    sources: source ? { "view:7": JSON.stringify(source) } : {},
+  });
+  assert.deepEqual(diagnostics, []);
+  const draft = new ProjectDraft(documents);
+  const candidate = captureAgentWorkspace({ draft, files, profileId }).openToolState();
+  return {
+    state: candidate.state,
+    handover() {
+      draft.apply(candidate.finish("Generate courier art"));
+      const saved = draft.select(["view:7"]).documents();
+      assert.equal(typeof saved["view:7"], "string");
+      return captureAgentWorkspace({
+        draft: new ProjectDraft(saved),
+        files,
+        profileId,
+      }).openToolState().state;
+    },
+  };
+}
+
 test("one directional sheet compiles aligned, aspect-correct cels and preserves unrelated art", async () => {
-  const session = existingWalker();
+  const workspace = openWalkerWorkspace(existingWalker());
+  const session = workspace.state;
   const calls: AgentImageGenerateRequest[] = [];
   const result = await executeAgentToolAsync(session, "generate_view_art", walkerArgs, {
     allowedTools: AUTHORING_TOOL_NAMES,
@@ -388,6 +419,10 @@ test("one directional sheet compiles aligned, aspect-correct cels and preserves 
   );
   assert.match(result.images![0]!.caption, /L0 C0 \(10x20\)/);
 
+  const reopened = workspace.handover();
+  assert.deepEqual(reopened.container.getResource("view", 7), payload);
+  assert.equal(reopened.sources.views.get(7)?.loops[1]?.mirrorLoop, 0);
+
   assert.equal(
     executeAgentTool(session, "write_logic", {
       room: 0,
@@ -421,6 +456,52 @@ test("one directional sheet compiles aligned, aspect-correct cels and preserves 
   const [step] = played.details?.["steps"] as { xAfter: number; yAfter: number }[];
   assert.equal(step?.xAfter, 80);
   assert.equal(step?.yAfter, 140, "the six-pixel front loop walks through the six-pixel gap");
+});
+
+test("directional generation hands over a native-only VIEW with retained art and mirror linkage", async () => {
+  const base = existingWalker();
+  const source = base.sources.views.get(7)!;
+  const native = buildView(
+    {
+      ...source,
+      loops: [
+        ...source.loops.slice(0, 4),
+        { mirrorLoop: 2 },
+        { cels: [{ width: 2, height: 1, transparentColor: 3, pixels: [2, 3] }] },
+        { mirrorLoop: 5 },
+      ],
+    },
+    base.profile,
+  );
+  base.container.putResource("view", 7, native);
+  base.sources.views.delete(7);
+  const before = openViewDocument(native, base.profile);
+  assert.equal(before.loops[4]?.alias, 2);
+  assert.equal(before.loops[6]?.alias, 5);
+  const workspace = openWalkerWorkspace(base);
+  assert.equal(workspace.state.sources.views.has(7), false);
+
+  const result = await executeAgentToolAsync(workspace.state, "generate_view_art", walkerArgs, {
+    allowedTools: AUTHORING_TOOL_NAMES,
+    imageGenerator: {
+      ...fakeCelSheetGenerator(),
+      async generate() {
+        return { ok: true, image: fourDirectionSheet() };
+      },
+    },
+  });
+  assert.equal(result.success, true, result.error);
+  const reopened = workspace.handover();
+  const payload = reopened.container.getResource("view", 7)!;
+  assert.deepEqual(payload, workspace.state.container.getResource("view", 7));
+  const view = openViewDocument(payload, reopened.profile);
+  assert.equal(view.description, "Courier");
+  assert.equal(view.loops[4]?.alias, null);
+  assert.deepEqual([...view.loops[4]!.cels[0]!.pixels], [0, 1]);
+  assert.equal(view.loops[6]?.alias, 5);
+  assert.equal(reopened.sources.views.get(7)?.loops[6]?.mirrorLoop, 5);
+  assert.equal(view.loops[6]?.cels[0]?.transparent, 3);
+  assert.deepEqual([...view.loops[6]!.cels[0]!.pixels], [3, 2]);
 });
 
 test("compiled cels remove fringe and isolated samples while keeping detached detail", async () => {
