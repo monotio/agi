@@ -12,12 +12,32 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 - Compare the current VIEW with the Agent’s proposed changes before applying
   them. Play both loops side by side, step through cels, or overlay the two
   poses to spot shifts in movement.
+- A private Project file can carry unfinished edits to another browser.
+  Open the copy in Create to continue editing. The game still plays your
+  last update, and Playable game downloads leave out the drafts.
+- On PC games, click a message, object description or priority screen to
+  dismiss it. The first click on an unfocused game only gives it focus.
+
+### Changed
+
+- New Starter and Boilerplate games include Inventory, Pause and sound
+  controls in the menu. When the player dies, the room freezes and the
+  game keeps the menu, keyboard shortcuts and recovery commands available.
+- The Agent can build a four-direction walk from one image. Its previews
+  show how cels line up in the game and flag large changes in width.
 
 ### Fixed
 
 - Answers to questions sent during an edit now appear alongside the changes
   and stay in the conversation after review. If the Agent cannot answer, you
   can still review the edits.
+- Home keeps the download dialog open when a download fails. A successful
+  backup also tells you if the browser could not save the latest edits locally.
+- Starter characters stop walking in place when they reach a wall.
+- A sprite crossing text no longer hides an entire letter when it covers
+  only part of it. The visible portions survive saving and reopening.
+- Keyboard users can move between the Sound editor’s Grid and Tracker tabs.
+  Pressing Space on Help opens the explanation and Esc returns focus.
 
 ## [1.3.1] - 2026-12-15
 
