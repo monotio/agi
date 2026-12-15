@@ -49,6 +49,7 @@ import {
 } from "../../../src/agent/tools.ts";
 import { referenceManifest } from "../../../src/agent/referenceTools.ts";
 import {
+  AgentCandidateError,
   captureAgentWorkspace,
   describeWorkspaceDefects,
 } from "../../../src/authoring/projectAgentCandidate.ts";
@@ -894,7 +895,7 @@ export function createWorkspaceAgent(options: Options) {
       if (!workspace) throw new Error("Editing is unavailable during inspection.");
       return workspace;
     }
-    let notes: string | undefined;
+    let stagedNotes: string | undefined;
     let finishStatus = "";
     let finishLines: readonly string[] = [];
     // Why a turn with no change and no reply stopped: the first tool failure of
@@ -906,6 +907,14 @@ export function createWorkspaceAgent(options: Options) {
     let selection = readOnly
       ? undefined
       : workspaceSelection(context, base.documents(), PROFILES[profileId]!, scene);
+    function withStagedNotes(changes: readonly ProjectChange[]) {
+      return stagedNotes === undefined
+        ? changes
+        : [
+            ...changes.filter((change) => change.key !== "notes"),
+            { key: "notes", content: stagedNotes },
+          ];
+    }
     function projectDriver() {
       if (readOnly)
         return createProjectAgentDriver({
@@ -920,14 +929,13 @@ export function createWorkspaceAgent(options: Options) {
       return createProjectAgentDriver({
         ...captured,
         propose(label, changes) {
-          const coordinated =
-            notes === undefined
-              ? changes
-              : [
-                  ...changes.filter((change) => change.key !== "notes"),
-                  { key: "notes", content: notes },
-                ];
-          return staged ? staged.finish(label, coordinated) : captured.propose(label, coordinated);
+          const replacesNotes = changes.some((change) => change.key === "notes");
+          const coordinated = replacesNotes ? changes : withStagedNotes(changes);
+          const proposal = staged
+            ? staged.finish(label, coordinated)
+            : captured.propose(label, coordinated);
+          if (replacesNotes) stagedNotes = undefined;
+          return proposal;
         },
       });
     }
@@ -938,20 +946,19 @@ export function createWorkspaceAgent(options: Options) {
     function stagedProposal() {
       const offered = driver.pending();
       const label = offered?.label ?? stagedLabel ?? chatTitle(instruction);
-      const candidate = staged ? staged.finish(label, offered?.changes()) : offered;
-      const changes = candidate?.changes() ?? [];
+      const coordinated = withStagedNotes(offered?.changes() ?? []);
+      const changes = staged?.finish(label, coordinated).changes() ?? coordinated;
       const documents = { ...editWorkspace().documents() };
       for (const { key, content } of changes) {
         if (content === null) delete documents[key];
         else documents[key] = content;
       }
-      if (notes !== undefined) documents["notes"] = notes;
       // A native edit can supersede the earlier proposal's title without
       // supplying a new one. Review and History must describe the same edit.
       const revised =
         !offered &&
         (awaitingFollowupAnswer || followupAnswers.length > 0) &&
-        (changes.length > 0 || notes !== undefined);
+        (changes.length > 0 || stagedNotes !== undefined);
       return session.model.propose(
         base,
         revised ? "Revised game edits" : label,
@@ -981,7 +988,7 @@ export function createWorkspaceAgent(options: Options) {
       workspace = next;
       stagedLabel = label;
       staged = undefined;
-      notes = undefined;
+      stagedNotes = undefined;
       selection = nextSelection;
       driver = projectDriver();
     }
@@ -1511,7 +1518,7 @@ export function createWorkspaceAgent(options: Options) {
                 }
               } else if (call.name === "write_notes") {
                 touched.add("notes");
-                notes =
+                stagedNotes =
                   [
                     ...new Set(
                       String(call.input["text"])
@@ -1613,7 +1620,7 @@ export function createWorkspaceAgent(options: Options) {
                 (result.success ||
                   staged ||
                   stagedLabel !== undefined ||
-                  notes !== undefined ||
+                  stagedNotes !== undefined ||
                   review?.chatId === chat.id)
               ) {
                 openWorkspace(base.documents());
@@ -1754,9 +1761,17 @@ export function createWorkspaceAgent(options: Options) {
             // A queued instruction can revise the proposal even when it
             // arrives during finish. Only an outstanding answer is text-only.
             if (nextSteps.length) {
-              if (!readOnly && (handedOver || driver.pending())) {
-                const proposal = handedOver ? validatedHandover!.proposal : stagedProposal();
-                openWorkspace(proposal.documents(), proposal.label);
+              if (
+                !readOnly &&
+                (handedOver || staged || stagedNotes !== undefined || driver.pending())
+              ) {
+                try {
+                  const proposal = handedOver ? validatedHandover!.proposal : stagedProposal();
+                  openWorkspace(proposal.documents(), proposal.label);
+                } catch (cause) {
+                  // A follow-up can complete a native edit whose references are still missing.
+                  if (!(cause instanceof AgentCandidateError)) throw cause;
+                }
               }
               handedOver = false;
               turn = await receiveNextSteps();
@@ -1914,7 +1929,7 @@ export function createWorkspaceAgent(options: Options) {
           desired.set(change.key, change.content);
         }
       }
-      if (notes !== undefined) desired.set("notes", notes);
+      if (stagedNotes !== undefined) desired.set("notes", stagedNotes);
       const discarded = [...touched].filter(
         (key) =>
           !persisted.some((effect) => effect.resources.includes(key)) ||
