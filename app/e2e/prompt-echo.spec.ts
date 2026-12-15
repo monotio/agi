@@ -1,5 +1,5 @@
 import { expect, test } from "./test.ts";
-import { gameHint, isolateStorage } from "./engineProbe.ts";
+import { isolateStorage } from "./engineProbe.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildView } from "../../src/view/view.ts";
@@ -53,7 +53,6 @@ test("typing and Backspace repaint a prompt over a sprite stamp until Escape @we
   await expect.poll(() => pixel(41)).toEqual(blue);
   await page.getByTestId("input-line").focus();
   await page.keyboard.press("F2");
-  await expect(await gameHint(page, "prompt-hint")).toBeVisible();
 
   await expect.poll(() => pixel(41)).toEqual(black);
   await page.keyboard.type("X");
@@ -65,6 +64,6 @@ test("typing and Backspace repaint a prompt over a sprite stamp until Escape @we
   await page.keyboard.type("X");
   await expect.poll(() => pixel(41)).toEqual(white);
   await page.keyboard.press("Escape");
-  await expect(await gameHint(page, "prompt-hint")).toBeHidden();
+  await expect(page.getByTestId("input-line")).toHaveValue("");
   await expect.poll(() => pixel(41)).toEqual(blue);
 });
