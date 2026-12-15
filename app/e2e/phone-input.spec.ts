@@ -6,6 +6,7 @@ import { buildView } from "../../src/view/view.ts";
 import { buildObjectFile } from "../../src/agent/agentState.ts";
 import { SCREEN_WIDTH } from "../../src/types.ts";
 import { buildPublicGameZip } from "../src/archive/projectArchive.ts";
+import type { WorkerInbound } from "../src/worker/workerProtocol.ts";
 import { gameHint, isolateStorage, textHook, waitForCycles } from "./engineProbe.ts";
 
 test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
@@ -379,7 +380,39 @@ for (const key of ["Enter", "Space"]) {
     await east.focus();
     await page.keyboard.down(key);
     await expect.poll(async () => (await readState())?.egoX).toBeGreaterThan(60);
+    await east.evaluate((button) => {
+      const worker = window.__AGI_PROJECT__?.getWorker();
+      if (!worker) throw new Error("The running game has no worker");
+      const post = worker.postMessage;
+      let releasePosted = false;
+      // Observe the active worker only during the keyup dispatch.
+      button.addEventListener(
+        "keyup",
+        () => {
+          worker.postMessage = ((...args: Parameters<typeof post>) => {
+            post.apply(worker, args);
+            const message = args[0] as WorkerInbound;
+            if (
+              message.type === "direction" &&
+              message.dir === 0 &&
+              message.releaseEligible === true
+            )
+              releasePosted = true;
+          }) as typeof post;
+        },
+        { capture: true, once: true },
+      );
+      window.addEventListener(
+        "keyup",
+        () => {
+          worker.postMessage = post;
+          button.setAttribute("data-release-posted", String(releasePosted));
+        },
+        { once: true },
+      );
+    });
     await page.keyboard.up(key);
+    expect(await east.getAttribute("data-release-posted")).toBe("true");
 
     let released: Awaited<ReturnType<typeof readState>>;
     await expect.poll(async () => (released = await readState())?.egoDirection).toBe(0);
