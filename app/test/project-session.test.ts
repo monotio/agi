@@ -4,7 +4,7 @@ import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import type { PreviewUpdateOutcome } from "../src/worker/workerProtocol.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { authoringFingerprint } from "../src/project/gameStorage.ts";
 import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
@@ -16,8 +16,16 @@ import { requireProjectId } from "../../src/gameIdentity.ts";
 installWebLocksFixture();
 const records = installIndexedDbFixture();
 
-test("Update saves the second tab's notes while the stale tab keeps its refused draft", async (t) => {
-  const projectId = requireProjectId("update-beside-refused-draft");
+function notesSessions(
+  t: TestContext,
+  projectId: CachedGameData["projectId"],
+  admit: () => Promise<PreviewUpdateOutcome> = async () => ({
+    status: "committed",
+    expected: null,
+    current: null,
+    patchGeneration: 1,
+  }),
+) {
   const lifetime = "initial";
   const localValues = new Map<string, string>();
   const storage = {
@@ -61,15 +69,7 @@ test("Update saves the second tab's notes while the stale tab keeps its refused 
     openProjectSession({
       data: saved,
       lifetime,
-      admission: {
-        runToken,
-        admit: async () => ({
-          status: "committed",
-          expected: null,
-          current: null,
-          patchGeneration: 1,
-        }),
-      },
+      admission: { runToken, admit },
       async write(request) {
         saved = request.data as CachedGameData;
         return {
@@ -81,6 +81,12 @@ test("Update saves the second tab's notes while the stale tab keeps its refused 
         };
       },
     });
+  return { lifetime, storage, openSession };
+}
+
+test("Update saves the second tab's notes while the stale tab keeps its refused draft", async (t) => {
+  const projectId = requireProjectId("update-beside-refused-draft");
+  const { lifetime, storage, openSession } = notesSessions(t, projectId);
   const readImage = openSession("read-image");
   const before = readImage.model.capture().documentId;
   readImage.dispose();
@@ -136,6 +142,88 @@ test("Update saves the second tab's notes while the stale tab keeps its refused 
   assert.equal(reopened.workingSnapshot().read("notes")?.content, "Local unsaved notes");
   await assert.rejects(reopened.drafts().flush(), /another tab/);
 });
+
+for (const next of ["retry", "close", "typing"] as const)
+  test(`Update preserves a newer draft saved in another tab during admission (${next})`, async (t) => {
+    const projectId = requireProjectId(`update-beside-saved-draft-${next}`);
+    const admitting = Promise.withResolvers<void>();
+    const admission = Promise.withResolvers<PreviewUpdateOutcome>();
+    const { lifetime, storage, openSession } = notesSessions(t, projectId, () => {
+      admitting.resolve();
+      return admission.promise;
+    });
+    const updater = openSession("updater");
+    t.after(() => updater.dispose());
+    const drafts = updater.drafts();
+    await drafts.ready;
+    const applied = { key: "notes", content: "Notes from the accepted Update" };
+    const newer = { key: "notes", content: "Notes saved by the second tab" };
+    const later = { key: "notes", content: "More typing in the updating tab" };
+    await updater.stage([applied]);
+    await drafts.flush();
+    const version = drafts.editVersion();
+    const second = openProjectDrafts({
+      projectId,
+      lifetime,
+      journal: storage,
+      currentImage: () => updater.model.capture().documentId,
+    });
+    t.after(() => second.dispose());
+    await second.ready;
+    const update = updater.update(drafts.changes());
+    await admitting.promise;
+    second.stage([newer]);
+    await second.flush();
+    const manifest = `part-drafts/${projectId}`;
+    const newerRow = records.get(`${manifest}/notes`);
+    assert.ok(newerRow);
+    admission.resolve({ status: "committed", expected: null, current: null, patchGeneration: 1 });
+    assert.equal((await update).status, "committed");
+    await updater.flush();
+    assert.equal(updater.saveStatus().state, "saved");
+
+    const path = storage.key(0)!;
+    assert.ok(storage.getItem(path)?.includes(applied.content), "Update journaled its rebase");
+    const set = records.set.bind(records);
+    const duringCleanup = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+      if (key === manifest) {
+        if (next === "close") updater.dispose();
+        if (next === "typing") drafts.stage([later]);
+      }
+      return set(key, value);
+    });
+    await drafts.clear(version);
+    duringCleanup.mock.restore();
+    assert.deepEqual(records.get(`${manifest}/notes`), newerRow);
+    let remainingJournal: string | null = null;
+    if (next === "typing") {
+      assert.deepEqual(drafts.changes(), [later]);
+      assert.equal(drafts.status().canUndo, true);
+      await assert.rejects(drafts.flush(), /changed in another tab/);
+      remainingJournal = storage.getItem(path);
+      assert.ok(remainingJournal?.includes(later.content));
+    } else if (next === "close") {
+      assert.ok(
+        storage.getItem(path)?.includes(applied.content),
+        "the tab closed before acknowledgment",
+      );
+    } else {
+      assert.deepEqual(drafts.changes(), []);
+      assert.equal(drafts.status().canUndo, false);
+      await drafts.flush();
+      assert.equal(drafts.status().error, "");
+      assert.equal(storage.getItem(path), null);
+    }
+    updater.dispose();
+    second.dispose();
+    const reopened = openSession("reopened");
+    t.after(() => reopened.dispose());
+    await reopened.drafts().ready;
+    assert.equal(reopened.model.capture().read("notes")?.content, applied.content);
+    assert.deepEqual(reopened.drafts().changes(), [newer]);
+    assert.equal(storage.getItem(path), remainingJournal);
+    assert.deepEqual(records.get(`${manifest}/notes`), newerRow);
+  });
 
 test("Launch edits save as metadata while room and code drafts wait for Update", async () => {
   const world = {

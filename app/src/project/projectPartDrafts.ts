@@ -1607,8 +1607,9 @@ export function openProjectDrafts(input: {
       const protectedMove = move ?? recovering;
       const previousArrival = arriving;
       const discardedJournals: { key: string; raw: string }[] = [];
-      const { cleared, moved } = await updateBodyRecords<{
+      const { cleared, replaced, moved } = await updateBodyRecords<{
         cleared: string[];
+        replaced: Set<string>;
         moved: PartDraft | undefined;
       }>(
         manifest,
@@ -1632,11 +1633,15 @@ export function openProjectDrafts(input: {
                   if (drafts[key]?.renumber?.commit === recovering.commit) checked.add(key);
               const { journals, retirements } = sampleRetirements(raw);
               const nextDiscarded = new Map<string, string>();
+              const replaced = new Set<string>();
               for (const key of checked) {
                 const previous = readDraft(records.get(`${manifest}/${key}`));
-                if (previous?.receipt !== receipts[key])
+                const matches = previous?.receipt === receipts[key];
+                if (!matches && (explicitDiscard || protectedMove !== undefined))
                   throw new Error("A draft changed in another tab. Reopen before discarding.");
                 if (!cleared.includes(key) || later(key)) continue;
+                // A saved Update can consume its own draft even after another tab replaces the row.
+                if (!matches) replaced.add(key);
                 const recovered = new Map(
                   (recoveredJournals[key] ?? []).map(({ key, raw }) => [key, raw]),
                 );
@@ -1644,6 +1649,7 @@ export function openProjectDrafts(input: {
                   const owned =
                     entry.path === journalKey(key) || recovered.get(entry.path) === entry.raw;
                   if (entry.key !== key && !owned) continue;
+                  if (!matches && !owned) continue;
                   const known =
                     owned ||
                     entry.receipt === drafts[key]?.receipt ||
@@ -1661,7 +1667,7 @@ export function openProjectDrafts(input: {
                 }
                 // The other tab can publish a child journal after this sample.
                 // Hold its parent receipt even when no journal mentions it yet.
-                if (previous !== undefined && key !== move?.from && key !== move?.to)
+                if (matches && previous !== undefined && key !== move?.from && key !== move?.to)
                   nextDiscarded.set(key, previous.receipt);
               }
               if (nextDiscarded.size > 0) {
@@ -1693,9 +1699,10 @@ export function openProjectDrafts(input: {
                   parent: receipts[move.to] ?? null,
                   receipt: moved?.receipt ?? null,
                 };
-              const remaining = readKeys(raw).filter((key) => !cleared.includes(key));
+              const deletes = cleared.filter((key) => !replaced.has(key));
+              const remaining = readKeys(raw).filter((key) => !deletes.includes(key));
               if (moved !== undefined) remaining.push(moved.key);
-              for (const key of cleared) {
+              for (const key of deletes) {
                 const parent = receipts[key] ?? null;
                 const destination =
                   key === move?.from && !later(move.to)
@@ -1715,10 +1722,10 @@ export function openProjectDrafts(input: {
               // recognize the new key when the transaction commits during close.
               if (source !== undefined && pending.has(source.key))
                 storage?.setItem(journalKey(source.key), encode(source));
-              if (!cleared.length) return { result: { cleared, moved } };
+              if (!cleared.length) return { result: { cleared, replaced, moved } };
               return {
-                result: { cleared, moved },
-                deletes: cleared.map((key) => `${manifest}/${key}`),
+                result: { cleared, replaced, moved },
+                deletes: deletes.map((key) => `${manifest}/${key}`),
                 puts: [
                   partDraftManifest(manifest, remaining.sort(), retirements),
                   ...(moved === undefined ? [] : [moved]),
@@ -1746,9 +1753,11 @@ export function openProjectDrafts(input: {
       const retiredJournals = discardedJournals;
       if (!moveConflict) arriving = undefined;
       for (const key of cleared) {
+        const latest = drafts[key];
+        // Typing after the sample keeps its original parent and the normal write conflict check.
+        if (replaced.has(key) && latest !== undefined && later(key)) continue;
         if (key !== moved?.key) delete receipts[key];
         if (moveConflict && (key === move.from || key === move.to)) continue;
-        const latest = drafts[key];
         if (latest !== undefined && later(key) && key !== move?.from) {
           const draft = { ...latest, parent: receipts[key] ?? null };
           drafts[key] = draft;
