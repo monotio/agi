@@ -566,8 +566,8 @@ export function useWorkspaceSession(input: {
       await owner.flush();
       requireConnection(active);
       const current = owner.drafts();
-      if (current === source) await source.clear(version, move);
-      // A remix adopts the old drafts. Its own creator edits start at zero.
+      if (current === source || move !== undefined) await current.clear(version, move);
+      // An ordinary Update starts a fresh draft history in the remix.
       else if (source.editVersion() === version) await current.clear(0, move);
     };
   }

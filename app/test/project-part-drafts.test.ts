@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { installWebLocksFixture } from "./webLocksFixture.ts";
 import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
 
 const records = installIndexedDbFixture();
@@ -576,6 +577,145 @@ test("a later edit to a renumbered resource follows its new number through Undo 
     assert.deepEqual(reopened.changes(), [{ key: "logic:2", content: "later source" }]);
     await reopened.flush();
     assert.equal(records.has(`part-drafts/${projectId}/logic:1`), false);
+  } finally {
+    reopened.dispose();
+  }
+});
+
+test("another tab cannot clean up a number change while a copied recovery journal is owned", async (t) => {
+  const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator")!;
+  installWebLocksFixture();
+  t.after(() => Object.defineProperty(globalThis, "navigator", navigatorDescriptor));
+  const projectId = "draft-renumber-copied-journal";
+  const storage = journal();
+  const operation = { from: "logic:1", to: "logic:2", commit: "move", before: "old", after: "new" };
+  let image = operation.before;
+  const input = { projectId, lifetime: "initial", journal: storage, currentImage: () => image };
+  const first = openProjectDrafts(input);
+  t.after(() => first.dispose());
+  await first.ready;
+  first.stage([{ key: operation.from, content: "applied source" }]);
+  await first.prepareRenumber(operation, first.editVersion());
+  image = operation.after;
+  first.stage([{ key: operation.from, content: "later source" }]);
+  const originalKey = storage.key(0)!;
+  const originalOwner = originalKey.slice(0, originalKey.lastIndexOf("/"));
+  const copiedOwner = `${originalOwner.slice(0, originalOwner.lastIndexOf("/") + 1)}${crypto.randomUUID()}`;
+  // The earlier recovery sequence could leave the copy under a different tab's lock.
+  storage.setItem(`${copiedOwner}/${operation.from}`, storage.getItem(originalKey)!);
+  storage.removeItem(originalKey);
+  first.dispose();
+  const copied = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const claim = navigator.locks.request(copiedOwner, () => {
+    copied.resolve();
+    return release.promise;
+  });
+  const reopen = () =>
+    openProjectDrafts({
+      ...input,
+      savedHistory: {
+        cursor: operation.commit,
+        commits: [
+          {
+            id: operation.commit,
+            parent: null,
+            label: "Change number",
+            origin: "logic",
+            author: "creator",
+            time: 0,
+            documents: {},
+            changed: [operation.from, operation.to],
+          },
+        ],
+      },
+    });
+  try {
+    await copied.promise;
+    const other = reopen();
+    try {
+      await other.ready;
+      assert.equal(
+        records.has(`part-drafts/${projectId}/${operation.from}`),
+        true,
+        "the owned copy still needs its stored parent",
+      );
+      await assert.rejects(other.flush(), /another tab/);
+    } finally {
+      other.dispose();
+    }
+  } finally {
+    release.resolve();
+    await claim;
+  }
+  const remove = records.delete.bind(records);
+  let originalLockWasFree: Promise<boolean> | undefined;
+  const refuse = t.mock.method(records, "delete", (key: IDBValidKey) => {
+    if (key === `part-drafts/${projectId}/${operation.from}`) {
+      originalLockWasFree = navigator.locks.request(originalOwner, { ifAvailable: true }, Boolean);
+      throw new Error("Draft cleanup failed");
+    }
+    return remove(key);
+  });
+  const recovered = reopen();
+  try {
+    await recovered.ready;
+    assert.deepEqual(recovered.changes(), [{ key: operation.to, content: "later source" }]);
+    assert.match(recovered.status().error, /Draft cleanup failed/);
+    assert.equal(await originalLockWasFree, false, "cleanup still holds the original claim");
+    recovered.stage([{ key: operation.to, content: "typed before closing" }]);
+  } finally {
+    recovered.dispose();
+    refuse.mock.restore();
+  }
+  const finished = reopen();
+  try {
+    await finished.ready;
+    assert.deepEqual(finished.changes(), [{ key: operation.to, content: "typed before closing" }]);
+    await finished.flush();
+    assert.equal(storage.length, 0);
+  } finally {
+    finished.dispose();
+  }
+});
+
+test("a refused number change reopens the world draft with its original room number", async () => {
+  const projectId = "draft-renumber-refused-world";
+  const storage = journal();
+  const before = JSON.stringify({ rooms: { "1": { title: "Home" } }, facts: {} });
+  const local = JSON.stringify({ rooms: { "1": { title: "Home" } }, facts: { clue: "Found" } });
+  const after = JSON.stringify({ rooms: { "7": { title: "Home" } }, facts: { clue: "Found" } });
+  let documentId = "before";
+  const drafts = openProjectDrafts({
+    projectId,
+    lifetime: "initial",
+    journal: storage,
+    currentImage: () => documentId,
+  });
+  try {
+    await drafts.ready;
+    drafts.stage([{ key: "world", content: local }]);
+    await drafts.prepareRenumber(
+      { from: "logic:1", to: "logic:7", commit: "number-change", before: "before", after: "after" },
+      drafts.editVersion(),
+    );
+    documentId = "after";
+    drafts.rebase({ documentId: "before", world: before }, { documentId: "after", world: after });
+    await drafts.flush();
+  } finally {
+    drafts.dispose();
+  }
+  documentId = "before";
+  const reopened = openProjectDrafts({
+    projectId,
+    lifetime: "initial",
+    journal: storage,
+    currentImage: () => documentId,
+  });
+  try {
+    await reopened.ready;
+    assert.deepEqual(reopened.changes(), [{ key: "world", content: local }]);
+    await reopened.flush();
   } finally {
     reopened.dispose();
   }

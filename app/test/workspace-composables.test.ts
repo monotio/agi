@@ -23,9 +23,15 @@ import {
 } from "../src/studio/workspace/useWorkspaceSession.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
+import type { CachedGameData } from "../src/project/gameTypes.ts";
+import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
+import {
+  loadAuthoredGameWithHistoryLifetime,
+  saveAuthoredGameCapture,
+} from "../src/project/gameStorage.ts";
 
 installWebLocksFixture();
-installIndexedDbFixture();
+const records = installIndexedDbFixture();
 
 function fakeSession(name: string, documents: Record<string, ProjectContent>) {
   const model = new ProjectModel({ documents, digest: sha256Hex });
@@ -170,6 +176,8 @@ function openSession(
   options?: {
     current?: () => boolean;
     beforeWrite?: (keys: readonly string[]) => void | Promise<void>;
+    data?: CachedGameData;
+    saved?: (data: CachedGameData) => void;
   },
 ) {
   const documents = { "logic:0": originalLogic, [logicKey]: currentLogic };
@@ -179,7 +187,7 @@ function openSession(
     profileId: "2.936",
   });
   return openProjectSession({
-    data: {
+    data: options?.data ?? {
       projectId: requireProjectId(projectId),
       title: projectId,
       authoredAt: "",
@@ -188,6 +196,14 @@ function openSession(
       workspace: writeProjectWorkspace(documents),
     },
     lifetime: "initial",
+    saved(data, _lifetime, generation) {
+      options?.saved?.({
+        ...data,
+        projectId: requireProjectId(projectId),
+        authoredAt: "",
+        generation,
+      });
+    },
     ...(options?.current ? { current: options.current } : {}),
     admission: {
       runToken,
@@ -836,6 +852,273 @@ test("a renumber save moves a later draft to the new number and preserves an unr
     assert.equal(owner.model.capture().read(logicKey), undefined);
     assert.equal(owner.model.capture().read(renumberedKey)?.content, latest);
     assert.equal(owner.model.capture().read("notes")?.content, notes);
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+for (const laterEdit of [false, true])
+  test(`reopening after a committed Change number ${laterEdit ? "moves a later edit" : "retires the applied draft"}`, async () => {
+    let saved: CachedGameData | undefined;
+    const owner = openSession(`workspace-renumber-close-${laterEdit}`, undefined, undefined, {
+      async beforeWrite(keys) {
+        if (!laterEdit || !keys.includes(renumberedKey)) return;
+        await owner.stage([{ key: logicKey, content: "// later edit\nreturn;" }]);
+        await owner.drafts().flush();
+      },
+      saved(data) {
+        if (!data.workspace?.documents.some(({ key }) => key === renumberedKey)) return;
+        saved = structuredClone(data);
+        owner.dispose();
+      },
+    });
+    const h = renumberHarness(owner);
+    try {
+      await saveDraft(owner, "// applied edit\nreturn;");
+      h.numbering.changeNumber();
+      await h.numbering.applyNumber(renumberPlan(owner), false);
+      assert.ok(saved, "the project write committed before closing");
+      const reopened = openSession(saved.projectId, "reopened", undefined, { data: saved });
+      try {
+        await reopened.drafts().ready;
+        assert.equal(reopened.workingSnapshot().read(logicKey), undefined);
+        assert.equal(
+          reopened.workingSnapshot().read(renumberedKey)?.content,
+          laterEdit ? "// later edit\nreturn;" : "// applied edit\nreturn;",
+        );
+        assert.deepEqual(
+          reopened.drafts().changes(),
+          laterEdit ? [{ key: renumberedKey, content: "// later edit\nreturn;" }] : [],
+        );
+      } finally {
+        reopened.dispose();
+      }
+    } finally {
+      h.scope.stop();
+      owner.dispose();
+    }
+  });
+
+for (const fork of [false, true])
+  test(`the stored ${fork ? "remix" : "project"} reopens a journaled edit at the committed resource number`, async (t) => {
+    const entries = new Map<string, string>();
+    const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        get length() {
+          return entries.size;
+        },
+        key: (index: number) => [...entries.keys()][index] ?? null,
+        getItem: (key: string) => entries.get(key) ?? null,
+        setItem: (key: string, value: string) => entries.set(key, value),
+        removeItem: (key: string) => entries.delete(key),
+      },
+    });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+      else Reflect.deleteProperty(globalThis, "localStorage");
+    });
+    const projectId = requireProjectId(`workspace-saved-renumber-journal-${fork}`);
+    const documents = { "logic:0": originalLogic, [logicKey]: originalLogic };
+    const compiled = compileProjectDocuments({
+      files: Object.fromEntries(createContainer().files),
+      documents,
+      profileId: "2.936",
+    });
+    const initial = await saveAuthoredGameCapture(projectId, {
+      title: "Number recovery",
+      files: Object.fromEntries(compiled.files()),
+      words: [],
+      workspace: writeProjectWorkspace(documents),
+    });
+    assert.ok(initial);
+    const admit = async () => ({
+      status: "committed" as const,
+      expected: null,
+      current: null,
+      patchGeneration: 0,
+    });
+    const latest = "// latest edit\nreturn;";
+    let savedProjectId = projectId;
+    const owner = openProjectSession({
+      ...initial,
+      ...(fork
+        ? { forkParent: { project: projectId, revision: compiled.build.identity.revision } }
+        : {}),
+      admission: { runToken: projectId, admit },
+      forked(data) {
+        savedProjectId = data.projectId;
+      },
+      saved(data) {
+        if (!data.workspace?.documents.some(({ key }) => key === renumberedKey)) return;
+        owner.drafts().stage([{ key: logicKey, content: latest }]);
+        owner.dispose();
+      },
+    });
+    const h = renumberHarness(owner);
+    try {
+      await saveDraft(owner, "// applied edit\nreturn;");
+      h.numbering.changeNumber();
+      await h.numbering.applyNumber(renumberPlan(owner), false);
+      assert.ok(owner.closed, "the owner closed immediately after its durable save");
+      assert.equal(savedProjectId !== projectId, fork);
+      const saved = await loadAuthoredGameWithHistoryLifetime(savedProjectId);
+      assert.ok(saved?.lifetime);
+      const reopened = openProjectSession({
+        data: saved.data,
+        lifetime: saved.lifetime,
+        admission: { runToken: "reopen-saved-renumber", admit },
+      });
+      const replacement = harness(reopened);
+      try {
+        await reopened.drafts().ready;
+        assert.deepEqual(reopened.drafts().changes(), [{ key: renumberedKey, content: latest }]);
+        await replacement.editor.update.value!(false);
+        assert.equal(reopened.model.capture().read(logicKey), undefined);
+        assert.equal(reopened.model.capture().read(renumberedKey)?.content, latest);
+      } finally {
+        replacement.scope.stop();
+        reopened.dispose();
+      }
+    } finally {
+      h.scope.stop();
+      owner.dispose();
+    }
+  });
+
+test("reopening after a refused project write keeps the original number and draft editable", async () => {
+  const projectId = "workspace-close-refused-number";
+  const owner = openSession(projectId, undefined, undefined, {
+    beforeWrite(keys) {
+      if (keys.includes(renumberedKey)) throw new Error("Project write failed");
+    },
+  });
+  const h = renumberHarness(owner);
+  const draft = "// applied edit\nreturn;";
+  try {
+    await saveDraft(owner, draft);
+    h.numbering.changeNumber();
+    await h.numbering.applyNumber(renumberPlan(owner), false);
+    assert.equal(owner.saveStatus().state, "failed");
+    owner.dispose();
+    const reopened = openSession(projectId, "reopened");
+    try {
+      await reopened.drafts().ready;
+      assert.equal(reopened.workingSnapshot().read(logicKey)?.content, draft);
+      assert.equal(reopened.workingSnapshot().read(renumberedKey), undefined);
+      await reopened.drafts().flush();
+    } finally {
+      reopened.dispose();
+    }
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+test("Retry finishes renumber recovery after draft cleanup fails on reopen", async (t) => {
+  const projectId = "workspace-retry-renumber-recovery";
+  const later = "// edit recovered at the new number\nreturn;";
+  const typed = "// keep typing at the new number\nreturn;";
+  let saved: CachedGameData | undefined;
+  const owner = openSession(projectId, undefined, undefined, {
+    async beforeWrite(keys) {
+      if (!keys.includes(renumberedKey)) return;
+      owner.drafts().stage([{ key: logicKey, content: later }]);
+      await owner.drafts().flush();
+    },
+    saved(data) {
+      if (!data.workspace?.documents.some(({ key }) => key === renumberedKey)) return;
+      saved = structuredClone(data);
+    },
+  });
+  const h = renumberHarness(owner);
+  try {
+    await saveDraft(owner, "// applied edit\nreturn;");
+    const remove = records.delete.bind(records);
+    const refuse = t.mock.method(records, "delete", (key: IDBValidKey) => {
+      if (key === `part-drafts/${projectId}/${logicKey}`) throw new Error("Draft cleanup failed");
+      return remove(key);
+    });
+    h.numbering.changeNumber();
+    await h.numbering.applyNumber(renumberPlan(owner), false);
+    assert.equal(owner.saveStatus().state, "saved");
+    assert.match(h.editor.error.value, /Draft cleanup failed/);
+    assert.ok(saved);
+    owner.dispose();
+    const reopened = openSession(projectId, "reopened", undefined, { data: saved });
+    const replacement = harness(reopened);
+    try {
+      await reopened.drafts().ready;
+      assert.match(reopened.drafts().status().error, /Draft cleanup failed/);
+      assert.equal(reopened.workingSnapshot().read(logicKey), undefined);
+      assert.equal(replacement.workspace.content(renumberedKey), later);
+      replacement.workspace.edit(renumberedKey, typed);
+      refuse.mock.restore();
+      await replacement.editor.retry.value!();
+      assert.deepEqual(reopened.drafts().changes(), [{ key: renumberedKey, content: typed }]);
+      assert.equal(reopened.drafts().status().error, "");
+      assert.equal(records.has(`part-drafts/${projectId}/${logicKey}`), false);
+      assert.equal(reopened.drafts().undo(), true);
+      assert.equal(replacement.workspace.content(renumberedKey), later);
+      assert.equal(reopened.drafts().redo(), true);
+      assert.equal(replacement.workspace.content(renumberedKey), typed);
+    } finally {
+      replacement.scope.stop();
+      reopened.dispose();
+    }
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+test("a second tab cannot clean up the number change while the first tab still owns its drafts", async (t) => {
+  const projectId = "workspace-renumber-second-tab";
+  const saved = Promise.withResolvers<CachedGameData>();
+  const cleanup = Promise.withResolvers<void>();
+  const owner = openSession(projectId, undefined, undefined, {
+    saved(data) {
+      if (data.workspace?.documents.some(({ key }) => key === renumberedKey)) saved.resolve(data);
+    },
+  });
+  const h = renumberHarness(owner);
+  try {
+    await saveDraft(owner, "// applied edit\nreturn;");
+    const original = owner.drafts().clear;
+    t.mock.method(owner.drafts(), "clear", async (...args: Parameters<typeof original>) => {
+      await cleanup.promise;
+      await original(...args);
+    });
+    h.numbering.changeNumber();
+    const operation = h.numbering.applyNumber(renumberPlan(owner), false);
+    try {
+      const data = await Promise.race([
+        saved.promise,
+        operation.then(() => assert.fail("The number change did not reach the project write.")),
+      ]);
+      const second = openProjectDrafts({
+        projectId,
+        lifetime: "initial",
+        currentImage: () => owner.model.capture().documentId,
+        savedHistory: data.projectHistory!,
+      });
+      try {
+        await second.ready;
+        assert.deepEqual(second.changes(), []);
+        await assert.rejects(second.flush(), /another tab/);
+        assert.equal(records.has(`part-drafts/${projectId}/${logicKey}`), true);
+      } finally {
+        second.dispose();
+      }
+    } finally {
+      cleanup.resolve();
+      await operation;
+    }
+    assert.equal(h.editor.error.value, "");
+    assert.deepEqual(owner.drafts().changes(), []);
   } finally {
     h.scope.stop();
     owner.dispose();

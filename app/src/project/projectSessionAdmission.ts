@@ -1,6 +1,6 @@
 /** Live admission of accepted project edits into the running game. */
 import { parseGameTests } from "../../../src/agent/gameTestFormat.ts";
-import type { ProjectChange } from "../../../src/authoring/projectContent.ts";
+import { projectDocumentId, type ProjectChange } from "../../../src/authoring/projectContent.ts";
 import type { ProjectDocumentsCompile } from "../../../src/authoring/projectDocuments.ts";
 import {
   prepareProjectEdit,
@@ -52,6 +52,7 @@ export interface ApplySessionEditOptions {
   readonly launch?: RoomLaunchRequest | undefined;
   readonly reviewedRenumbering?: ReviewedRenumbering | undefined;
   readonly beforeRenumber?: readonly ProjectChange[] | undefined;
+  readonly renumberDraftVersion?: number | undefined;
   readonly automatic?: boolean | undefined;
 }
 
@@ -179,6 +180,7 @@ export function createProjectSessionAdmission(input: {
       launch,
       reviewedRenumbering: offeredRenumbering,
       beforeRenumber,
+      renumberDraftVersion,
       automatic = false,
     } = options;
     let reviewedRenumbering = offeredRenumbering;
@@ -250,6 +252,8 @@ export function createProjectSessionAdmission(input: {
       workerRunToken: input.admission.runToken,
       generation: input.expected().generation,
     };
+    const renumberStore = renumberDraftVersion === undefined ? undefined : input.draftStore();
+    let prepareDrafts: (() => Promise<void>) | undefined;
     const edit = await prepareAndAdmitProjectEdit({
       model: input.model,
       proposal,
@@ -282,7 +286,24 @@ export function createProjectSessionAdmission(input: {
           // Record the candidate as prepared: preparation may transform the
           // proposal (for example pruning Launches of a removed room), and a
           // history failure must refuse the edit before any admission attempt.
-          prospective.record(preparedEdit.proposal.documents(), metadata);
+          const documents = preparedEdit.proposal.documents();
+          const recorded = prospective.record(documents, metadata);
+          if (
+            renumberStore !== undefined &&
+            renumberDraftVersion !== undefined &&
+            reviewedRenumbering !== undefined &&
+            recorded !== null
+          ) {
+            const { key, number } = reviewedRenumbering;
+            const operation = {
+              from: key,
+              to: `${key.split(":")[0]}:${number}`,
+              commit: recorded.id,
+              before: proposal.base.documentId,
+              after: projectDocumentId(documents, sha256Hex),
+            };
+            prepareDrafts = () => renumberStore.prepareRenumber(operation, renumberDraftVersion);
+          }
         }
       },
       admit: (compiled, documents) => {
@@ -292,6 +313,7 @@ export function createProjectSessionAdmission(input: {
           if (admit === undefined)
             throw new Error("This game cannot restart its room. Use Update and keep playing.");
           return (async () => {
+            if (prepareDrafts !== undefined) await prepareDrafts();
             let outcome: PreviewUpdateOutcome;
             do {
               if (!input.current() || input.writeBlock() !== undefined)
@@ -311,6 +333,9 @@ export function createProjectSessionAdmission(input: {
           ? input.admission.admitPreparedRoom(compiled, documents)
           : input.admission.admit(compiled, documents);
       },
+    }).catch((cause: unknown) => {
+      if (prepareDrafts !== undefined) renumberStore?.cancelRenumber();
+      throw cause;
     });
     const { prepared, outcome, changes } = edit;
     beforeCommit?.();
@@ -326,6 +351,7 @@ export function createProjectSessionAdmission(input: {
       (prepared.compiled === undefined ||
         (outcome !== undefined && !["committed", "unchanged"].includes(outcome.status)))
     ) {
+      if (prepareDrafts !== undefined) renumberStore?.cancelRenumber();
       input.setDiagnostics(prepared.diagnostics);
       input.notify();
       return {
@@ -515,6 +541,9 @@ export function createProjectSessionAdmission(input: {
       launch?: RoomLaunchRequest,
       reviewedRenumbering?: ReviewedRenumbering,
     ) {
+      const drafts = reviewedRenumbering === undefined ? undefined : input.draftStore();
+      const renumberDraftVersion = drafts?.editVersion();
+      const beforeRenumber = drafts?.changes();
       return input.schedule(() =>
         apply({
           proposal: input.model.propose(input.model.capture(), "Update game", changes),
@@ -522,7 +551,8 @@ export function createProjectSessionAdmission(input: {
           updateMode: restartRoom ? "reenter" : "keep",
           launch,
           reviewedRenumbering,
-          beforeRenumber: reviewedRenumbering ? input.draftStore()?.changes() : undefined,
+          beforeRenumber,
+          renumberDraftVersion,
         }),
       );
     },
