@@ -43,6 +43,7 @@ for (const [width, height, tag] of [
 ] as const) {
   test(`compare four and six cels before applying a walk at ${width} ${tag}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
+    await page.clock.install();
     await isolateStorage(page);
     await page.goto("/");
     await configureAi(page, { provider: "openai", key: "test-placeholder" });
@@ -53,14 +54,12 @@ for (const [width, height, tag] of [
           id: `walk-${++requests}`,
           output:
             requests === 1
-              ? [
-                  {
-                    type: "function_call",
-                    name: "write_view",
-                    call_id: "walk",
-                    arguments: JSON.stringify({ num: 0, source: proposal }),
-                  },
-                ]
+              ? [0, 23, 24].map((num) => ({
+                  type: "function_call" as const,
+                  name: "write_view",
+                  call_id: "walk-" + num,
+                  arguments: JSON.stringify({ num, source: proposal }),
+                }))
               : [
                   {
                     type: "message",
@@ -78,7 +77,8 @@ for (const [width, height, tag] of [
     await openWorkspaceAgent(page);
     await page.getByTestId("agent-message").fill("Give the hero a six-cel walk");
     await page.getByTestId("agent-send").click();
-    const view = page.getByTestId("agent-review").getByTestId("agent-view-review");
+    const views = page.getByTestId("agent-review").getByTestId("agent-view-review");
+    const view = views.first();
     await expect(view).toBeVisible();
     const button = (name: string) => view.getByRole("button", { name, exact: true });
     const frame = (side: string, index: number) => button(`Select ${side} cel ${index}`);
@@ -114,6 +114,21 @@ for (const [width, height, tag] of [
     await view.getByRole("combobox", { name: "Animation speed" }).selectOption({ label: "3 fps" });
     await button("Play animation").click();
     await expect(frame("After", 1)).toHaveAttribute("aria-pressed", "false");
+    // Scrolling down to another change suspends both clocks. Returning
+    // resumes the same pair of loops without another click.
+    const stages = view.getByRole("img", { name: /(?:Before|After), loop 0, cel/ });
+    await expect(stages).toHaveCount(2);
+    await expect(views).toHaveCount(3);
+    await views.last().evaluate((el) => el.scrollIntoView({ block: "end" }));
+    await expect(view.getByRole("figure").first()).not.toBeInViewport();
+    const poses = () =>
+      stages.evaluateAll((images) => images.map((img) => img.getAttribute("alt")));
+    const held = await poses();
+    await page.clock.runFor(800);
+    expect(await poses()).toEqual(held);
+    await stages.first().scrollIntoViewIfNeeded();
+    await expect(stages.first()).toBeInViewport();
+    await expect.poll(async () => (await poses()).every((p, i) => p !== held[i])).toBe(true);
     await button("Pause animation").click();
     await frame("Before", 0).press("ArrowRight");
     await selected("Before", 1);
