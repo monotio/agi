@@ -19,6 +19,12 @@ co-author, see [Building with AI](ai.md).
 Choose **Start building** to open the project in Create. **Add a room** can supply its first room.
 Every part of these starting games is editable.
 
+In a new Starter or Boilerplate game, press **Esc** for the menu, **Tab** for Inventory
+and **F2** for sound. **F3** brings back the last command and **Ctrl+X** clears the line.
+When a room calls the shared game-over code, the room freezes. Press **F7** to restore,
+**F9** to restart or **Esc** to open the menu. You can also type `restore`, `restart` or
+`quit`. Saving becomes available again when you return to play.
+
 To edit a saved game, open its library card's **Game actions → Create**. Games from the shared
 catalog need a personal copy before editing.
 
@@ -45,6 +51,12 @@ Create works best on a larger screen. Games play on phones too.
 
 Edits save automatically as drafts. **Draft saved** confirms that pending edits are stored in this
 browser, and dots mark the parts waiting for an update.
+
+To keep working in another browser, download a private **Project file** and open it with
+**Add game**. Play starts from the last update. Create opens matching drafts so you can
+edit them before you update the copy. If the backup reports missing edits, keep the original
+project and follow the message before you switch browsers. Choose **Playable game** to
+share the updated game without your drafts.
 
 If pending edits cannot be restored automatically, **Download pending edits** keeps a copy before
 **Discard edits** removes them from this browser. To put the download back, choose

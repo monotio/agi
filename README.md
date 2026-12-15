@@ -131,12 +131,13 @@ Games, saves and history live in your browser. The game's own Save and Restore k
 **Settings → This game → Save files…** imports and exports original `.SAV` files for every build except the 2.001 booter, including DOS `KQ1SG.1`, Amiga and Apple IIgs saves. The app also saves as you play, so **Resume** picks up
 where you left off.
 
-| Settings → This game → **Download…** | What you get                                                                                                                                                                                                                       |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Project file**                     | A ZIP of the project with available conversation, images, source descriptions, world notes, tests, map, history, saved games and autosave. A backup reports limitations, including omitted pending edits and unavailable progress. |
-| **Playable game**                    | A ZIP of standard Sierra AGI files to share or play in original Sierra interpreters or modern engines, with automatic detection and one-click Agent sealing if any exit leads to an unbuilt room.                                  |
+| Settings → This game → **Download…** | What you get                                                                                                                                                                                      |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Project file**                     | A private ZIP of your last update and editable drafts, with available chats, images, sources, world notes, tests, map, history, saves and autosave. Check the backup report for anything missing. |
+| **Playable game**                    | A ZIP of standard Sierra AGI files to share or play in original Sierra interpreters or modern engines, with automatic detection and one-click Agent sealing if any exit leads to an unbuilt room. |
 
-Either ZIP opens again with **Add game**, in any browser.
+Either ZIP opens again with **Add game**, in any browser. The playable ZIP leaves out
+private drafts. Open a Project file to keep editing them before your next update.
 
 ## Thirty years later
 
