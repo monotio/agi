@@ -31,9 +31,9 @@ Foundation, reliability, and Studio crafting polish release preparing the codeba
 - Consolidated opening game inspection into the main engine worker (removing the
   duplicate `preview.worker.ts` bundle), lazy-loaded built-in template briefs and
   history tape storage, deferred `TransportBar` and print-only agent logs, and
-  pruned retired legacy CSS (`.ui-button`, `--ui-*`), cutting startup workers by
-  90 kB gzip (226.8 → 136.8 kB), startup CSS by 2.0 kB gzip (15.6 → 13.6 kB),
-  and startup JavaScript by 26 kB gzip (601.7 → 575.6 kB).
+  pruned retired legacy CSS (`.ui-button`, `--ui-*`). With gzip compression,
+  startup downloads fell by about 90 kB for workers, 2 kB for CSS and 26 kB
+  for JavaScript.
 - Compacted the Sound editor header from six stacked rows into two compact rows,
   reclaiming vertical space above the piano roll and moving the info icon inline.
 - Unified Studio and shell controls (17 `<select>` pickers, inputs, notices,
@@ -73,10 +73,18 @@ Foundation, reliability, and Studio crafting polish release preparing the codeba
   duplicate flag or variable name.
 - **Studio** keeps pending updates, version names and discard actions with the
   project that started them. Edits made while Update saves stay in the draft.
+- **Change number** keeps the new number if you close the tab just after
+  saving. Any edits you made during the save follow the part to its new number.
+- **Apply** works after you walk into a new room while the editor is still
+  opening. You can also enter the room in Play and edit it in Create.
+- **Play** lets you retry a failed room save without asking the agent to
+  generate the room again. If another tab removes and recreates the game,
+  the old game’s queued history stays out of the new timeline.
 - **Play on phones** keeps the sound hint and buttons in place while the
   timeline loads.
 - **Project file** downloads report when draft edits stay in the browser.
-  Update the game before downloading to include those edits.
+  Update the game before downloading to include those edits. The warning clears
+  when Undo returns all drafts to the saved version.
 - **Words editor**: missed sentences with an unknown word now show only
   **Teach "<word>"…** (which already includes the inline response form) rather
   than showing **Answer it** beside it.
