@@ -5,7 +5,7 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 ## [Unreleased]
 
-## [1.3.2] - 2026-12-15
+## [1.3.2] - 2026-12-16
 
 ### Added
 
@@ -25,6 +25,9 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
   game keeps the menu, keyboard shortcuts and recovery commands available.
 - The Agent can build a four-direction walk from one image. Its previews
   show how cels line up in the game and flag large changes in width.
+- A game test can check an exit into a planned room before you build it.
+  The game must request the expected room. Any steps inside it still need
+  the room to exist.
 
 ### Fixed
 
@@ -33,9 +36,13 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
   can still review the edits.
 - Home keeps the download dialog open when a download fails. A successful
   backup also tells you if the browser could not save the latest edits locally.
+- Private imports keep named Agent chats and pending reviews. Home warns
+  when it cannot confirm the latest edits from another tab.
 - Starter characters stop walking in place when they reach a wall.
 - A sprite crossing text no longer hides an entire letter when it covers
   only part of it. The visible portions survive saving and reopening.
+- Text typed over a sprite stays visible in a prompt. History can still
+  replay older recordings that covered an entire letter.
 - Keyboard users can move between the Sound editor’s Grid and Tracker tabs.
   Pressing Space on Help opens the explanation and Esc returns focus.
 
