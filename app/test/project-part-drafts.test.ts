@@ -804,6 +804,74 @@ test("Update keeps edits made while the game save is pending and leaves them und
   }
 });
 
+for (const next of ["retry", "close", "renumber"] as const)
+  test(`an unapplied note in another tab survives accepted draft cleanup (${next})`, async (t) => {
+    const projectId = `update-with-other-tab-draft-${next}`;
+    const manifest = `part-drafts/${projectId}`;
+    const storage = journal();
+    const capture = captureDrafts(t, projectId, storage);
+    const updater = open(projectId, storage, "base");
+    t.after(() => updater.dispose());
+    await updater.ready;
+    const move = next === "renumber" ? { from: "view:1", to: "view:2" } : undefined;
+    updater.stageTransaction([
+      { key: "notes", content: "Accepted notes" },
+      ...(move === undefined ? [] : [{ key: move.from, content: Uint8Array.of(1) }]),
+    ]);
+    await updater.flush();
+    const version = updater.editVersion();
+
+    const other = open(projectId, storage, "base");
+    t.after(() => other.dispose());
+    await other.ready;
+    const pending = { key: "notes", content: "Another tab's continued typing" };
+    other.stage([pending]);
+    const path = storage.key(0)!;
+    const original = storage.getItem(path);
+    assert.ok(original);
+    const set = records.set.bind(records);
+    const refuse = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+      if (key === `${manifest}/notes`) throw new Error("Draft write refused");
+      return set(key, value);
+    });
+    await assert.rejects(other.flush(), /Draft write refused/);
+    refuse.mock.restore();
+
+    if (next === "close") {
+      // The accepted page can still have a journal from rebasing on the Update.
+      updater.rebase(
+        { documentId: "base", world: undefined },
+        { documentId: "update", world: undefined },
+      );
+      const close = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+        if (key === manifest) updater.dispose();
+        return set(key, value);
+      });
+      await updater.clear(version);
+      close.mock.restore();
+      assert.equal(storage.length, 2, "the page closed before removing its settled journal");
+    } else {
+      await updater.clear(version, move);
+      assert.deepEqual(updater.changes(), []);
+    }
+
+    assert.equal(storage.getItem(path), original);
+    if (next === "retry") await other.flush();
+    other.dispose();
+    const backup = await capture();
+    assert.ok(backup && backup !== "unconfirmed");
+    assert.deepEqual(
+      backup.recovery.changes.map(({ key, content }) => ({ key, content })),
+      [pending],
+    );
+    const reopened = open(projectId, storage, "base");
+    t.after(() => reopened.dispose());
+    await reopened.ready;
+    assert.deepEqual(reopened.changes(), [pending]);
+    await reopened.flush();
+    assert.equal(storage.length, 0);
+  });
+
 test("a later unrelated edit cannot bring back the drafts applied by Change number", async () => {
   const projectId = "draft-renumber-unrelated-edit";
   let image = "before";

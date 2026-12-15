@@ -1588,20 +1588,23 @@ export function openProjectDrafts(input: {
     recoveredRenumber = undefined;
   }
   function clear(
-    expectedEditVersion = creatorEditVersion,
+    appliedThrough?: number,
     requestedMove?: DraftMove,
     recovering?: RenumberReceipt,
   ): Promise<void> {
+    const explicitDiscard = appliedThrough === undefined;
+    const expectedEditVersion = appliedThrough ?? creatorEditVersion;
     const later = (key: string) => (creatorVersions.get(key) ?? 0) > expectedEditVersion;
     typing = undefined;
     clearTimeout(timer);
-    const discard = async () => {
+    const clearDrafts = async () => {
       checkWriter();
       if (requestedMove !== undefined) {
         checkProjectDocumentKey(requestedMove.from);
         checkProjectDocumentKey(requestedMove.to);
       }
       const move = requestedMove?.from === requestedMove?.to ? undefined : requestedMove;
+      const protectedMove = move ?? recovering;
       const previousArrival = arriving;
       const discardedJournals: { key: string; raw: string }[] = [];
       const { cleared, moved } = await updateBodyRecords<{
@@ -1646,8 +1649,13 @@ export function openProjectDrafts(input: {
                     entry.receipt === drafts[key]?.receipt ||
                     entry.receipt === previous?.receipt ||
                     entry.receipt === previous?.parent;
-                  if (!known && !retiredDraft(entry, retirements))
-                    throw new Error("A draft changed in another tab. Reopen before discarding.");
+                  if (!known && !retiredDraft(entry, retirements)) {
+                    if (explicitDiscard || key === protectedMove?.from || key === protectedMove?.to)
+                      throw new Error("A draft changed in another tab. Reopen before discarding.");
+                    // The saved update consumes this editor's draft. The other
+                    // journal stays available to its editor and to recovery.
+                    continue;
+                  }
                   retirements.receipts.add(entry.receipt);
                   if (owned) discardedJournals.push({ key: entry.path, raw: entry.raw });
                 }
@@ -1814,10 +1822,10 @@ export function openProjectDrafts(input: {
       notify();
       await retireJournals(retiredJournals);
     };
-    if (recovering !== undefined) return discard();
+    if (recovering !== undefined) return clearDrafts();
     const result = tail.then(async () => {
       await ready;
-      await discard();
+      await clearDrafts();
     });
     tail = result.catch(() => {});
     return result;
@@ -2091,8 +2099,9 @@ export function openProjectDrafts(input: {
       typing = undefined;
       return creatorEditVersion;
     },
-    clear(expectedEditVersion?: number, move?: DraftMove) {
-      return clear(expectedEditVersion, move);
+    /** Clear through a saved Update's edit version, or Discard when omitted. */
+    clear(appliedThrough?: number, move?: DraftMove) {
+      return clear(appliedThrough, move);
     },
     dispose() {
       disposed = true;
