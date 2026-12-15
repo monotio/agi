@@ -462,6 +462,83 @@ test("Update keeps edits made while the game save is pending and leaves them und
   }
 });
 
+test("a later unrelated edit cannot bring back the drafts applied by Change number", async () => {
+  const projectId = "draft-renumber-unrelated-edit";
+  let image = "before";
+  const drafts = openProjectDrafts({
+    projectId,
+    lifetime: "initial",
+    journal: journal(),
+    currentImage: () => image,
+  });
+  try {
+    await drafts.ready;
+    drafts.stageTransaction([
+      { key: "view:1", content: Uint8Array.of(1) },
+      { key: "logic:1", content: "applied source" },
+    ]);
+    const version = drafts.editVersion();
+    drafts.stage([{ key: "notes", content: "later notes" }]);
+    image = "after";
+    drafts.rebase(
+      { documentId: "before", world: undefined },
+      { documentId: image, world: undefined },
+    );
+    await drafts.flush();
+    await drafts.clear(version, { from: "view:1", to: "view:2" });
+    const reopened = open(projectId, journal());
+    try {
+      await reopened.ready;
+      const later = [{ key: "notes", content: "later notes" }];
+      assert.deepEqual(drafts.changes(), later);
+      assert.deepEqual(reopened.changes(), later);
+      assert.equal(drafts.undo(), true);
+      assert.equal(drafts.undo(), false);
+      assert.deepEqual(drafts.changes(), [{ key: "notes", content: null }]);
+    } finally {
+      reopened.dispose();
+    }
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("a later edit to a renumbered resource follows its new number through Undo and Redo", async () => {
+  const projectId = "draft-renumber-later-edit";
+  const storage = journal();
+  const drafts = openProjectDrafts({
+    projectId,
+    lifetime: "initial",
+    journal: storage,
+    read: (key) => (key === "logic:2" ? "renumbered source" : undefined),
+  });
+  try {
+    await drafts.ready;
+    drafts.stage([{ key: "logic:1", content: "applied source" }]);
+    const version = drafts.editVersion();
+    drafts.stage([{ key: "logic:1", content: "later source" }]);
+    await drafts.flush();
+    await drafts.clear(version, { from: "logic:1", to: "logic:2" });
+    assert.deepEqual(drafts.changes(), [{ key: "logic:2", content: "later source" }]);
+    assert.equal(drafts.undo(), true);
+    assert.deepEqual(drafts.changes(), [{ key: "logic:2", content: "renumbered source" }]);
+    assert.equal(drafts.undo(), false);
+    assert.equal(drafts.redo(), true);
+    assert.deepEqual(drafts.changes(), [{ key: "logic:2", content: "later source" }]);
+  } finally {
+    drafts.dispose();
+  }
+  const reopened = open(projectId, storage);
+  try {
+    await reopened.ready;
+    assert.deepEqual(reopened.changes(), [{ key: "logic:2", content: "later source" }]);
+    await reopened.flush();
+    assert.equal(records.has(`part-drafts/${projectId}/logic:1`), false);
+  } finally {
+    reopened.dispose();
+  }
+});
+
 test("a system rebase keeps the same Update eligible to clear the applied drafts", async () => {
   const projectId = "draft-update-rebase";
   const storage = journal();
@@ -525,8 +602,14 @@ for (const action of ["undo", "redo"] as const)
     }
   });
 
-for (const phase of ["reads", "commit", "refused commit"] as const)
-  test(`an edit during draft ${phase} survives Update and reopening`, async (t) => {
+for (const phase of [
+  "reads",
+  "commit",
+  "refused commit",
+  "another writer",
+  "renumber commit",
+] as const)
+  test(`reopening after draft cleanup preserves the correct edit (${phase})`, async (t) => {
     const projectId = `draft-update-clear-${phase.replace(" ", "-")}`;
     const storage = journal();
     const drafts = open(projectId, storage);
@@ -536,7 +619,9 @@ for (const phase of ["reads", "commit", "refused commit"] as const)
     const updateVersion = drafts.editVersion();
     const manifest = `part-drafts/${projectId}`;
     const key = `${manifest}/view:1`;
+    const move = phase === "renumber commit" ? { from: "view:1", to: "view:2" } : undefined;
     const content = Uint8Array.of(2, 3, 5);
+    const unacknowledged = journal();
     let edited = false;
     if (phase === "reads") {
       const get = records.get.bind(records);
@@ -553,6 +638,9 @@ for (const phase of ["reads", "commit", "refused commit"] as const)
         if (id === key) {
           edited = true;
           drafts.stage([{ key: "view:1", content }]);
+          // A hard close leaves only the bytes written before oncomplete.
+          const journalKey = storage.key(0)!;
+          unacknowledged.setItem(journalKey, storage.getItem(journalKey)!);
           drafts.dispose();
         }
         return remove(id);
@@ -568,18 +656,39 @@ for (const phase of ["reads", "commit", "refused commit"] as const)
         await assert.rejects(drafts.clear(updateVersion), /draft deletion refused/);
         refuse.mock.restore();
       } else {
-        await drafts.clear(updateVersion);
+        await drafts.clear(updateVersion, move);
       }
       assert.ok(edited);
     } finally {
       drafts.dispose();
     }
-    const reopened = open(projectId, storage);
+    if (phase === "another writer") {
+      const otherTab = open(projectId, journal());
+      try {
+        await otherTab.ready;
+        otherTab.stage([{ key: "view:1", content: Uint8Array.of(9) }]);
+        await otherTab.flush();
+      } finally {
+        otherTab.dispose();
+      }
+      const reopened = open(projectId, unacknowledged);
+      try {
+        await reopened.ready;
+        assert.deepEqual(reopened.changes(), [{ key: "view:1", content: Uint8Array.of(9) }]);
+        await assert.rejects(reopened.flush(), /A draft changed in another tab/);
+        assert.equal(unacknowledged.length, 1);
+      } finally {
+        reopened.dispose();
+      }
+      return;
+    }
+    const remaining = phase === "reads" ? storage : unacknowledged;
+    const reopened = open(projectId, remaining);
     try {
       await reopened.ready;
-      assert.deepEqual(reopened.changes(), [{ key: "view:1", content }]);
+      assert.deepEqual(reopened.changes(), [{ key: move?.to ?? "view:1", content }]);
       await reopened.flush();
-      assert.equal(storage.length, 0);
+      assert.equal(remaining.length, 0);
     } finally {
       reopened.dispose();
     }
