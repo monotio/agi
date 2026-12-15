@@ -864,3 +864,59 @@ test("createGeminiConversation preserves fieldViolations in ProviderRequestError
     },
   );
 });
+
+test("OpenAI marks telemetry.usageIncomplete when a terminal response omits usage", async (t) => {
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response(
+        providerSse("openai", {
+          id: "no-usage",
+          status: "completed",
+          output: [
+            {
+              type: "message",
+              id: "m1",
+              role: "assistant",
+              status: "completed",
+              content: [{ type: "output_text", text: "Done." }],
+            },
+          ],
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      ),
+  );
+  const conv = createOpenAiConversation({
+    provider: "openai",
+    model: "gpt-5.4",
+    apiKey: "sk-test-no-usage",
+  });
+  const reply = await conv.sendUserMessage("hello");
+  assert.equal(reply.telemetry?.usageIncomplete, true);
+  assert.equal(reply.usage?.input, 0);
+  assert.equal(reply.usage?.output, 0);
+});
+
+test("Gemini preserves partial usage reported before an abrupt stream close", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => {
+    const chunk = `data: ${JSON.stringify({
+      candidates: [{ content: { role: "model", parts: [{ text: "Partial" }] } }],
+      usageMetadata: { promptTokenCount: 25, candidatesTokenCount: 3 },
+    })}\n\n`;
+    return new Response(chunk, { headers: { "content-type": "text/event-stream" } });
+  });
+  const conv = createGeminiConversation({
+    provider: "gemini",
+    model: "gemini-4-neon",
+    apiKey: "gm-test-partial-usage",
+  });
+  await assert.rejects(conv.sendUserMessage("hello"), /stream ended|completion status/i);
+  assert.deepEqual(conv.getUsage?.(), {
+    input: 25,
+    output: 3,
+    cachedInput: 0,
+    cacheWriteInput: 0,
+    ordinaryInput: 25,
+  });
+});

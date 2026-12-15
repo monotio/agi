@@ -20,7 +20,7 @@ export interface AgentLogEntry {
 export interface AgentLoggerState {
   agentLog: AgentLogEntry[];
   agentTask: AgentRunState | null;
-  omittedEntries?: number;
+  omittedLogEntries?: number;
   powerUp?: {
     feedStart: number;
     feedStartSeq?: number;
@@ -126,8 +126,8 @@ export function createAgentLogger(
   const maxBytes = options?.maxBytes ?? MAX_LOG_BYTES;
   let nextSeq =
     options?.initialSeq ?? state.agentLog.reduce((max, entry) => Math.max(max, entry.seq ?? 0), 0);
-  let omittedEntries = options?.initialOmittedEntries ?? state.omittedEntries ?? 0;
-  if (omittedEntries > 0) state.omittedEntries = omittedEntries;
+  let omittedEntries = options?.initialOmittedEntries ?? state.omittedLogEntries ?? 0;
+  if (omittedEntries > 0) state.omittedLogEntries = omittedEntries;
   let currentBytes = state.agentLog.reduce((sum, entry) => sum + estimateEntryBytes(entry), 0);
   const audioPreviewUrls: { entryId: string; url: string }[] = [];
 
@@ -225,7 +225,7 @@ export function createAgentLogger(
       const evicted = state.agentLog.shift()!;
       currentBytes = Math.max(0, currentBytes - estimateEntryBytes(evicted));
       omittedEntries++;
-      state.omittedEntries = omittedEntries;
+      state.omittedLogEntries = omittedEntries;
       if (state.powerUp && state.powerUp.feedStart > 0) {
         state.powerUp.feedStart = Math.max(0, state.powerUp.feedStart - 1);
       }
@@ -244,7 +244,7 @@ export function createAgentLogger(
     state.agentLog = [];
     currentBytes = 0;
     omittedEntries = 0;
-    state.omittedEntries = 0;
+    state.omittedLogEntries = 0;
     if (state.powerUp) {
       state.powerUp.feedStart = 0;
       state.powerUp.feedStartSeq = nextSeq + 1;

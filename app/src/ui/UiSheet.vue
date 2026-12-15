@@ -210,7 +210,7 @@ defineExpose({
   padding: var(--space-3);
   font-size: var(--text-sm);
 }
-.ui-sheet__body--flush {
+.ui-sheet__body.ui-sheet__body--flush {
   padding: 0;
 }
 </style>

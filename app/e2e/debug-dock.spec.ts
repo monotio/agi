@@ -90,6 +90,20 @@ test("inspector shows live priority view, picks the drawn object, and lists stat
   await expect(screenTab).toHaveAttribute("aria-selected", "true");
   await expect(screenTab).toHaveAttribute("tabindex", "0");
   await expect(stateTab).toHaveAttribute("tabindex", "-1");
+  const screenTabId = await screenTab.getAttribute("id");
+  const screenPanelId = await screenTab.getAttribute("aria-controls");
+  expect(screenTabId).toBeTruthy();
+  expect(screenPanelId).toBeTruthy();
+  const screenPanel = dock.getByRole("tabpanel");
+  await expect(screenPanel).toHaveAttribute("id", screenPanelId!);
+  await expect(screenPanel).toHaveAttribute("aria-labelledby", screenTabId!);
+  await expect
+    .poll(() =>
+      dock
+        .locator(".ui-sheet__body--flush")
+        .evaluate((element) => getComputedStyle(element).paddingTop),
+    )
+    .toBe("0px");
   await page.keyboard.press("ArrowRight");
   await expect(stateTab).toBeFocused();
   await expect(stateTab).toHaveAttribute("aria-selected", "true");

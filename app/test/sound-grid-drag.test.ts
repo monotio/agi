@@ -16,6 +16,10 @@ test("note hit zones give the body a grab target and the right edge a resize tar
   assert.equal(soundGridHitZone({ x: 178, left: 100, right: 178 }), undefined);
   assert.equal(soundGridHitZone({ x: 101, left: 100, right: 104 }), "body");
   assert.equal(soundGridHitZone({ x: 102, left: 100, right: 104 }), "resize");
+  // Very narrow notes (< 4 px, such as a 1-tick note) keep a usable body zone.
+  assert.equal(soundGridHitZone({ x: 273, left: 273, right: 274 }), "body");
+  assert.equal(soundGridHitZone({ x: 273.5, left: 273, right: 274 }), "body");
+  assert.equal(soundGridHitZone({ x: 275.5, left: 273, right: 276 }), "body");
 });
 
 test("a drag begins after three pixels in either direction, including vertical pitch movement", () => {

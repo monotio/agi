@@ -134,8 +134,16 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
   let blockedSession = "";
   /** The pending Try now, told of every commit and renewal that settles. */
   let retryWatch: ((outcome: "committed" | "refused") => void) | null = null;
+  /** Cancels an in-flight Try now timer/waiter without writing late failure state. */
+  let cancelRetry: (() => void) | null = null;
   /** Why the last commit or renewal did not land — Try now's plain reason. */
   let lastFailure = "";
+
+  function retireRetry(): void {
+    cancelRetry?.();
+    cancelRetry = null;
+    ctx.state.historyRetry = null;
+  }
 
   function stopWriterRenewal(): void {
     cancelRenewal?.();
@@ -232,7 +240,7 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
     stopWriterRenewal();
     unsaved.clear();
     syncUnsaved();
-    ctx.state.historyRetry = null;
+    retireRetry();
   }
 
   function unblock(): void {
@@ -285,7 +293,7 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
             stopWriterRenewal();
             unsaved.clear();
             unblock();
-            ctx.state.historyRetry = null;
+            retireRetry();
             activeTarget = target;
             syncUnsaved();
           }
@@ -304,6 +312,13 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
         activeSession = sessionOf(msg.batch.segment);
         if (writerSession !== activeSession) {
           stopWriterRenewal();
+          if (writerSession !== "") {
+            // A replacement worker on the same locator cannot resend batches
+            // refused for the retired session; drop that stale ledger now.
+            unsaved.clear();
+            retireRetry();
+            syncUnsaved();
+          }
           writerSession = activeSession;
           latestBootBatch = -1;
         }
@@ -376,16 +391,18 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
   async function retrySave(): Promise<void> {
     if (retryWatch !== null) return;
     ctx.state.historyRetry = { status: "saving" };
-    const result = await new Promise<HistoryRetry>((resolve) => {
+    const result = await new Promise<HistoryRetry | null>((resolve) => {
       const timer = setTimeout(
         () => settle({ status: "failed", reason: "the game has not answered yet" }),
         RETRY_ANSWER_MS,
       );
-      const settle = (retry: HistoryRetry) => {
+      const settle = (retry: HistoryRetry | null) => {
         clearTimeout(timer);
         retryWatch = null;
+        cancelRetry = null;
         resolve(retry);
       };
+      cancelRetry = () => settle(null);
       retryWatch = (outcome) => {
         if (unsaved.size === 0) settle({ status: "saved" });
         else if (outcome === "refused") settle({ status: "failed", reason: lastFailure });
@@ -395,7 +412,7 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
       ctx.retryWorker?.();
       if (unsaved.has(`lease:${writerSegment}`)) void renewWriter();
     });
-    ctx.state.historyRetry = result;
+    if (result !== null) ctx.state.historyRetry = result;
   }
 
   async function startNewTimeline(): Promise<void> {

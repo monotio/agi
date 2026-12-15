@@ -195,7 +195,7 @@ export function usePictureCanvasInput(options: PictureCanvasInputOptions) {
   });
   /** Whether `cell` shows the selection. */
   const onSelection = ({ x, y }: ViewportPoint): boolean =>
-    selectionMask.value?.[y * 160 + x] === 1;
+    x >= 0 && x < 160 && y >= 0 && y < 168 && selectionMask.value?.[y * 160 + x] === 1;
 
   /** Where an Alt+click at `cell` adds a point to item `id`'s line: within reach of it only. */
   function insertionNear(id: string, cell: Point): PointInsertion | undefined {

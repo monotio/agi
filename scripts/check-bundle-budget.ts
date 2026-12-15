@@ -145,58 +145,22 @@ export function budgetVerdict(size: number, budget: number): "within" | "over" |
 }
 
 const BUDGETS: Record<Group, { readonly gzip: number; readonly brotli: number }> = {
-  // Both variable Latin fonts are used on Home and preloaded: 51.6 kB WOFF2,
+  // Both variable Latin fonts are used on Home and preloaded: 51.7 kB WOFF2,
   // including the UI symbols. WOFF2 is already compressed; allow 55 kB.
   fonts: { gzip: 55_000, brotli: 55_000 },
-  // The entry chunk alone after built-in template markdown moved behind its
-  // loader: measured 251.5 kB gzip, 208.2 kB brotli. The rounded budget keeps
-  // about a fifth in reserve for shell copy and shared runtime growth.
+  // Entry chunk alone with template briefs lazy-loaded: ~253 kB gzip, ~209 kB
+  // brotli, leaving ~20% headroom for shell copy and shared runtime growth.
   entry: { gzip: 300_000, brotli: 250_000 },
   home: { gzip: 300_000, brotli: 250_000 },
-  // Home through cold catalog Play: 565.0 kB gzip, 472.1 kB brotli after
-  // the agent, debugger, editor and preview boundaries, plus the shared dismiss
-  // control, first-run tip and reported-spend line in the shell. Home's GPU
-  // stage and tutorial build wait for Play. The game card's play split button
-  // and Download… dialog joined the Home path, which cannot wait for a later
-  // chunk: measured 474.5 kB brotli.
-  // Room-flow analysis starts with the map or Create in a separate worker.
-  // 1.2.1 left this group at 593.6 kB gzip, 499.5 kB brotli, and the warning
-  // recurred on main. 1.2.5's platform looks, menu strip, CGA display and
-  // screen geometry in Play bring it to 610.9 kB gzip, 514.9 kB brotli, and
-  // the release-review fixes (the CRT-warped menu pointer, the script buffer
-  // migration) to 617.2 kB gzip, 520.4 kB brotli; the warning recurred.
+  // Home through cold catalog Play (PlayArea, GPU stage, audio, room map,
+  // history transport and game library; Studio, agent and debugger stay lazy):
+  // ~576 kB gzip, ~480 kB brotli with ~8% headroom.
   js: { gzip: 620_000, brotli: 523_000 },
-  // The stylesheets of those chunks: 16.4 kB gzip, 14.3 kB brotli.
+  // Stylesheets of the startup chunks: ~13.6 kB gzip, ~12.1 kB brotli.
   css: { gzip: 16_500, brotli: 14_500 },
-  // The 1.2 engine and catalog workers share Engine's synchronous native
-  // preview staging. Debugging and source compilation load on demand.
-  // Complete document admission retains encoder exports alongside the runtime
-  // decoders in shared worker modules: 164.7 kB gzip, 138.3 kB brotli.
-  // Version 3 timeline readers synchronously verify document hashes and bounded
-  // workspaces before replay: 166.6 kB gzip, 139.9 kB brotli. Admission and its
-  // compiler remain outside the startup closure.
-  // Candidate room-entry checks share Engine's private idle/cache state and
-  // remain synchronous. Entering Create grants authority on the existing MAIN
-  // run without a reboot, through a message gate and frozen-run denial. Together
-  // they bring this closure to 167.5 kB gzip, 140.5 kB brotli; restart
-  // validation and the admission controller still load only for Create.
-  // Executable-only recording boots and the oversize rotation guard bring
-  // the closure to 168.1 kB gzip and 141.1 kB brotli. 1.2.1 left it at
-  // 178.5 kB gzip, 149.4 kB brotli, and the warning recurred on main.
-  // 1.2.5 adds interpreter behavior that stays synchronous inside the
-  // engine worker: the Amiga menu strip and its save and restore windows,
-  // the picture dissolve, and the PC display adapters with their CGA
-  // tables and cel provenance. Measured 217.2 kB gzip, 180.0 kB brotli; the
-  // authored script buffer floor brings it to 220.4 kB gzip, 182.6 kB
-  // brotli. The warning recurred on every lane of that release.
-  // 1.2.6 and 1.3 add synchronous Engine runtime behavior: authentic
-  // restart.game and restore.game state transitions, Engine .SAV capture and
-  // restore hooks (savFiles.ts itself loads on demand), and PC click-to-walk
-  // cycle stepping (pcWalkTarget, pcClickWalkReady). Measured 226.7 kB gzip,
-  // 187.7 kB brotli; the warning recurred across 1.3 lanes.
-  // 1.3.1's opening inspection shares the engine worker instead of a second
-  // worker bundle duplicating it: measured 136.8 kB gzip, 112.9 kB brotli.
-  // The budget is that closure plus about fifteen percent.
+  // Consolidated engine worker closure (live runtime + opening inspection;
+  // debugger, admission compiler and Studio stay lazy): ~136.8 kB gzip,
+  // ~113.0 kB brotli plus ~15% headroom.
   workers: { gzip: 157_000, brotli: 130_000 },
 };
 

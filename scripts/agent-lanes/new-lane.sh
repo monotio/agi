@@ -24,6 +24,7 @@ copy_primary_node_modules() {
   [ -d "$root/node_modules" ] || return 1
   [ ! -L "$root/node_modules" ] || return 1
   [ -f "$root/node_modules/.package-lock.json" ] || return 1
+  [ ! -e "$root/app/node_modules" ] && [ ! -L "$root/app/node_modules" ] || return 1
   node - "$root" "$worktree" >/dev/null 2>&1 <<'NODE' || return 1
 const assert = require("node:assert/strict");
 const { existsSync, lstatSync, readdirSync, readFileSync } = require("node:fs");
@@ -41,7 +42,15 @@ try {
     readFileSync(join(sourceRoot, "node_modules/.package-lock.json"), "utf8"),
   );
   const installedPackages = new Set();
+  for (const path of Object.keys(lock.packages ?? {})) {
+    if (path.includes("/node_modules/") && !path.startsWith("node_modules/")) {
+      throw new Error(`${path} lives outside root node_modules`);
+    }
+  }
   for (const [path, installed] of Object.entries(hidden.packages ?? {})) {
+    if (path.includes("/node_modules/") && !path.startsWith("node_modules/")) {
+      throw new Error(`${path} lives outside root node_modules`);
+    }
     if (!path.startsWith("node_modules/")) continue;
     const locked = lock.packages?.[path];
     if (!locked) throw new Error(`${path} is not in package-lock.json`);

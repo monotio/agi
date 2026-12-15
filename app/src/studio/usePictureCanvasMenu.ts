@@ -169,19 +169,18 @@ export function usePictureCanvasMenu(options: PictureCanvasMenuOptions) {
     if (id !== null) options.selectedId.value = undefined;
   });
   /** A walk tool opens the Priority lens first, and the Inspector where its panel is. */
-  function walkView(next: StudioTool): boolean {
-    if (!isWalkTool(next)) return true;
-    options.actions.showWalkTools();
-    return true;
+  function openWalkViewIfNeeded(next: StudioTool): void {
+    if (isWalkTool(next)) options.actions.showWalkTools();
   }
   function pickTool(next: StudioTool): void {
-    if (walkView(next)) options.setTool(next);
+    openWalkViewIfNeeded(next);
+    options.setTool(next);
     options.actions.keepFocus();
   }
   /** A rail letter: T, D and E open the Priority lens first. */
   function toolKey(key: string): boolean {
     const next = TOOL_KEYS[key];
-    if (next && next !== "probe" && !walkView(next)) return true;
+    if (next && next !== "probe") openWalkViewIfNeeded(next);
     return options.inputShortcut(key);
   }
 

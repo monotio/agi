@@ -15,9 +15,13 @@ export function dragExceedsThreshold(point: {
   );
 }
 
+const SOUND_GRID_MIN_RESIZE_NOTE_PX = 4;
+
 function soundGridResizeGripWidth(width: number): number {
-  if (!Number.isFinite(width) || width <= 0) return 0;
-  return Math.max(1, Math.min(SOUND_GRID_RESIZE_GRIP_PX, Math.floor(width / 2)));
+  // Keep narrow notes draggable and click-removable instead of letting a 1 px
+  // resize grip swallow the entire note body.
+  if (!Number.isFinite(width) || width < SOUND_GRID_MIN_RESIZE_NOTE_PX) return 0;
+  return Math.min(SOUND_GRID_RESIZE_GRIP_PX, Math.floor(width / 2));
 }
 
 export function soundGridHitZone(point: {

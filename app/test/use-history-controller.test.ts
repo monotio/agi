@@ -677,3 +677,104 @@ test("Tests are documents: the first test save keeps the running tape durable an
   assert.equal((await loadGameHistory(targetOf(copy).locator))?.segments[0]!.events.length, 3);
   controller.stopWriterRenewal();
 });
+
+test("a new worker session on the same locator clears stale refused batches and retires an in-flight retry on removal", async () => {
+  const booted = await savedGame("hc-same-locator-session");
+  const state = {
+    historyPending: 0,
+    historyUnsaved: null as { batches: number; since: number } | null,
+    historyRetry: null as
+      | { readonly status: "saving" }
+      | { readonly status: "saved" }
+      | { readonly status: "failed"; readonly reason: string }
+      | null,
+  };
+  const unsaved = () => state.historyUnsaved;
+  const retry = () => state.historyRetry;
+  const controller = useHistoryController({
+    state,
+    getBootedGame: () => booted,
+    getProfile: () => "2.936",
+    logAgent: () => {},
+  });
+
+  // Session A boots, then an unbooted segment in session A is refused.
+  assert.equal(
+    await controller.handleHistoryBatch({
+      epoch: 0,
+      batch: {
+        segment: "sA.s1",
+        batch: 1,
+        seqStart: 0,
+        seqEnd: 0,
+        events: [],
+        marks: [],
+        sync: [],
+        boot: BOOT,
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    await controller.handleHistoryBatch({
+      epoch: 0,
+      batch: {
+        segment: "sA.s9",
+        batch: 2,
+        seqStart: 0,
+        seqEnd: 1,
+        events: [{ seq: 0, tick: 1, cycle: 1, cause: { kind: "key", code: 65 } }],
+        marks: [],
+        sync: [],
+      },
+    }),
+    false,
+  );
+  assert.equal(unsaved()?.batches, 1);
+
+  // Starting an in-flight retry then forgetting the removed game must settle
+  // cleanly without overwriting historyRetry later.
+  const retryPromise = controller.retrySave();
+  assert.deepEqual(retry(), { status: "saving" });
+  controller.forgetRemovedGame();
+  await retryPromise;
+  assert.equal(retry(), null);
+  assert.equal(unsaved(), null);
+
+  // Refuse a batch in session A again, then boot a new session B on the same
+  // locator: session A's stale ledger clears once session B takes ownership.
+  assert.equal(
+    await controller.handleHistoryBatch({
+      epoch: 0,
+      batch: {
+        segment: "sA.s10",
+        batch: 3,
+        seqStart: 0,
+        seqEnd: 1,
+        events: [{ seq: 0, tick: 2, cycle: 2, cause: { kind: "key", code: 66 } }],
+        marks: [],
+        sync: [],
+      },
+    }),
+    false,
+  );
+  assert.equal(unsaved()?.batches, 1);
+  assert.equal(
+    await controller.handleHistoryBatch({
+      epoch: 0,
+      batch: {
+        segment: "sB.s1",
+        batch: 1,
+        seqStart: 0,
+        seqEnd: 0,
+        events: [],
+        marks: [],
+        sync: [],
+        boot: BOOT,
+      },
+    }),
+    true,
+  );
+  assert.equal(unsaved(), null);
+  controller.stopWriterRenewal();
+});

@@ -820,6 +820,20 @@ test("new-lane.sh copies a matching primary node_modules install", () => {
     `${repo}:ls --all --silent\n${extraneous}:ci --prefer-offline\n${mismatched}:ci --prefer-offline\n`,
   );
   assert.equal(existsSync(join(mismatched, "node_modules", "left-pad", "index.js")), false);
+
+  // Restore matching lockfile, then add workspace-local app/node_modules: copy
+  // shortcut must decline and fall back to npm ci rather than omitting app deps.
+  writeFileSync(join(repo, "package-lock.json"), packageLock("1.0.0"));
+  mkdirSync(join(repo, "app", "node_modules", "left-pad"), { recursive: true });
+  writeFileSync(join(repo, "app", "node_modules", "left-pad", "index.js"), "v2\n");
+  const workspaceLocal = join(lanes, "workspace-local");
+  assert.equal(run("workspace-local").trim(), workspaceLocal);
+  assert.equal(
+    readFileSync(installs, "utf8"),
+    `${repo}:ls --all --silent\n${extraneous}:ci --prefer-offline\n${mismatched}:ci --prefer-offline\n${workspaceLocal}:ci --prefer-offline\n`,
+  );
+  assert.equal(existsSync(join(workspaceLocal, "node_modules", "left-pad", "index.js")), false);
+  rmSync(join(repo, "app", "node_modules"), { recursive: true, force: true });
 });
 
 test("the lane guide and CLAUDE.md describe presets, with no free-form agent command", () => {

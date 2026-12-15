@@ -311,6 +311,7 @@ export function createGeminiConversation(
       };
 
       let streamDone = false;
+      let usageRecorded = false;
       try {
         await readServerSentEvents(response.body, activeTimeout?.signal, processEvent);
         streamDone = true;
@@ -323,6 +324,7 @@ export function createGeminiConversation(
           run?.markUsageIncomplete();
         }
         recordUsage(geminiUsage(latestUsage), totalUsage);
+        usageRecorded = true;
         return {
           parts,
           finishReason,
@@ -335,6 +337,9 @@ export function createGeminiConversation(
       } catch (error) {
         usageIncomplete = true;
         responseMs = performance.now() - startedAt;
+        if (latestUsage && !usageRecorded) {
+          recordUsage(geminiUsage(latestUsage), totalUsage);
+        }
         run?.markUsageIncomplete();
         if (activeTimeout?.signal.aborted && !signal?.aborted) {
           throw new ProviderRequestError("timeout", "gemini", "Request timed out.", {

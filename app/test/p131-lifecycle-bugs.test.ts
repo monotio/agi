@@ -123,10 +123,6 @@ const workspaceLaunchesSource = readFileSync(
   "utf8",
 );
 const playSource = readFileSync(new URL("../src/play/PlayArea.vue", import.meta.url), "utf8");
-const projectCoreSource = readFileSync(
-  new URL("../src/project/projectSessionCore.ts", import.meta.url),
-  "utf8",
-);
 
 function section(source: string, start: string, end: string): string {
   const first = source.indexOf(start);
@@ -170,12 +166,6 @@ test("disposing a project session retires its scheduled recovery-journal frame",
   assert.equal(frames.size, 0);
   paint();
   assert.equal(journals().length, 1);
-  const dispose = section(projectCoreSource, "    dispose() {", "  };");
-  assert.match(
-    dispose,
-    /cancelScheduledJournal\(\)/,
-    "dispose itself must own the scheduled-frame cancellation",
-  );
 });
 
 test("opening a LOGIC project waits for Create mode before reading the project", async () => {

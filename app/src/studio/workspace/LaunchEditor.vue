@@ -8,6 +8,7 @@ import {
   onBeforeUnmount,
   ref,
   shallowRef,
+  useId,
   useTemplateRef,
   watch,
   watchEffect,
@@ -53,11 +54,14 @@ const emit = defineEmits<{
 const currentLaunchId = ref<string>("");
 const confirmRemoveOpen = ref(false);
 
+const tabIdPrefix = useId();
 const entries = computed<Launch[]>(() => props.launches?.entries ?? []);
 const launchTabs = computed(() =>
   entries.value.map((entry) => ({
     value: entry.id,
     label: `${props.selectedLaunchId === entry.id ? "✓ " : ""}${entry.name || "Launch"}`,
+    id: `${tabIdPrefix}-tab-${entry.id}`,
+    controls: `${tabIdPrefix}-panel-${entry.id}`,
     ...(props.selectedLaunchId === entry.id ? { title: "Selected to run" } : {}),
   })),
 );
@@ -576,7 +580,13 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
       >
     </div>
 
-    <div v-else class="launch-editor__body">
+    <div
+      v-else
+      :id="`${tabIdPrefix}-panel-${activeLaunch.id}`"
+      role="tabpanel"
+      :aria-labelledby="`${tabIdPrefix}-tab-${activeLaunch.id}`"
+      class="launch-editor__body"
+    >
       <div class="launch-editor__toolbar">
         <UiInput
           size="sm"

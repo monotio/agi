@@ -7,7 +7,7 @@
  * stage; the − button collapses it to a title strip. The controls and their
  * state live in inspector/; the marks over the stage are InspectorOverlay.
  */
-import { onBeforeUnmount, ref, useTemplateRef } from "vue";
+import { onBeforeUnmount, ref, useId, useTemplateRef } from "vue";
 import InspectorView from "./InspectorView.vue";
 import { useInspector, type InspectorTab } from "./useInspector.ts";
 import UiIconButton from "../ui/UiIconButton.vue";
@@ -20,10 +20,35 @@ const { tab } = useInspector();
 const collapsed = ref(false);
 const sheetOpen = ref(true);
 const dockEl = useTemplateRef("dock");
-const TABS: readonly { value: InspectorTab; label: InspectorTab; testid: string }[] = [
-  { value: "screen", label: "screen", testid: "dbg-tab-screen" },
-  { value: "state", label: "state", testid: "dbg-tab-state" },
-  { value: "timeline", label: "timeline", testid: "dbg-tab-timeline" },
+const tabIdPrefix = useId();
+const TABS: readonly {
+  value: InspectorTab;
+  label: InspectorTab;
+  id: string;
+  controls: string;
+  testid: string;
+}[] = [
+  {
+    value: "screen",
+    label: "screen",
+    id: `${tabIdPrefix}-tab-screen`,
+    controls: `${tabIdPrefix}-panel-screen`,
+    testid: "dbg-tab-screen",
+  },
+  {
+    value: "state",
+    label: "state",
+    id: `${tabIdPrefix}-tab-state`,
+    controls: `${tabIdPrefix}-panel-state`,
+    testid: "dbg-tab-state",
+  },
+  {
+    value: "timeline",
+    label: "timeline",
+    id: `${tabIdPrefix}-tab-timeline`,
+    controls: `${tabIdPrefix}-panel-timeline`,
+    testid: "dbg-tab-timeline",
+  },
 ];
 
 // ---------- placement: docked / floating drag / collapsed ----------
@@ -153,7 +178,7 @@ onBeforeUnmount(() => {
     <div v-if="!collapsed" class="dd-tabbar">
       <UiTabs v-model="tab" label="Inspector sections" size="sm" block :tabs="TABS" />
     </div>
-    <InspectorView v-if="!collapsed" />
+    <InspectorView v-if="!collapsed" :panel-id-prefix="tabIdPrefix" />
   </UiSheet>
 </template>
 

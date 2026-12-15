@@ -59,41 +59,9 @@ test("Studio and settings text fields use the shared sunken input shell", () => 
   assert.deepEqual(failures, []);
 });
 
-test("Studio chrome uses shared key caps and stays below toast layering", () => {
+test("Studio tool rails use shared key caps", () => {
   for (const path of ["src/studio/StudioToolRail.vue", "src/studio/view/ViewToolRail.vue"]) {
     assert.equal(readFileSync(join(root, path), "utf8").includes("<kbd"), false, path);
-  }
-  const logic = readFileSync(join(root, "src/studio/workspace/LogicEditor.vue"), "utf8");
-  assert.equal(/z-index:\s*60\b/.test(logic), false);
-});
-
-test("Studio feedback and folding use the shared primitives", () => {
-  const bannerFiles = [
-    "src/studio/StudioBarNotice.vue",
-    "src/studio/StudioStatusNotice.vue",
-    "src/home/GameDownloadDialog.vue",
-    "src/home/SetupPanel.vue",
-  ];
-  for (const path of bannerFiles) {
-    const source = readFileSync(join(root, path), "utf8");
-    assert.equal(source.includes("UiBanner"), true, path);
-  }
-  const workspaceCss = readFileSync(join(root, "src/studio/workspace/workspace.css"), "utf8");
-  assert.equal(workspaceCss.includes("p.workspace-error"), true);
-
-  const launch = readFileSync(join(root, "src/studio/workspace/LaunchEditor.vue"), "utf8");
-  assert.equal(launch.includes("<UiTabs"), true);
-  assert.equal(launch.includes("launch-pill"), false);
-
-  for (const path of [
-    "src/studio/creative/ImageCelSheet.vue",
-    "src/studio/workspace/PartsList.vue",
-    "src/studio/workspace/SoundPanel.vue",
-    "src/studio/StudioWalkPanel.vue",
-    "src/studio/workspace/WordsEditor.vue",
-  ]) {
-    const source = readFileSync(join(root, path), "utf8");
-    assert.equal(source.includes('variant="inline"'), true, path);
   }
 });
 

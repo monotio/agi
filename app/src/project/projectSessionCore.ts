@@ -691,7 +691,6 @@ function createSession(
       if (failure !== undefined) throw failure;
     },
     dispose() {
-      journal.cancelScheduledJournal();
       journal.dispose(() => {
         disposePartDrafts();
         draftObservers.clear();

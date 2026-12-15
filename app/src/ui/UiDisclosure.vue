@@ -160,7 +160,8 @@ defineExpose({ show });
   padding: var(--space-1) 0 var(--space-2) var(--space-5);
 }
 @media (pointer: coarse) {
-  .ui-disclosure__toggle {
+  .ui-disclosure__toggle,
+  .ui-disclosure--inline .ui-disclosure__toggle {
     min-height: var(--control-h-touch);
   }
 }

@@ -16,6 +16,8 @@ const {
   tabs: readonly {
     value: T;
     label: string;
+    id?: string;
+    controls?: string;
     disabled?: boolean;
     title?: string;
     testid?: string;
@@ -76,10 +78,12 @@ function onKeydown(event: KeyboardEvent): void {
     <button
       v-for="(tab, index) in tabs"
       :key="tab.value"
+      :id="tab.id"
       type="button"
       role="tab"
       class="ui-tabs__tab"
       :aria-selected="tab.value === model"
+      :aria-controls="tab.controls"
       :tabindex="tab.value === model ? 0 : -1"
       :disabled="tab.disabled"
       :title="tab.title"

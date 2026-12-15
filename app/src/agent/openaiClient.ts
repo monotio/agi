@@ -200,7 +200,10 @@ export function createOpenAiConversation(
             event.type === "response.failed"
           ) {
             responseMs = performance.now() - startedAt;
-            if (!event.response.usage) run?.markUsageIncomplete();
+            if (!event.response.usage) {
+              usageIncomplete = true;
+              run?.markUsageIncomplete();
+            }
             recordUsage(openAiUsage(event.response.usage), totalUsage);
             return event.response;
           }

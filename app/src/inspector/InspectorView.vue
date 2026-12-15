@@ -30,7 +30,10 @@ import UiButton from "../ui/UiButton.vue";
 import UiSegmented from "../ui/UiSegmented.vue";
 import UiSwitch from "../ui/UiSwitch.vue";
 
-const { viewOnly = false } = defineProps<{ viewOnly?: boolean }>();
+const { viewOnly = false, panelIdPrefix = "" } = defineProps<{
+  viewOnly?: boolean;
+  panelIdPrefix?: string;
+}>();
 const labels = useProjectLabels();
 
 const engine = useEngineApi();
@@ -163,7 +166,13 @@ watch(
 
 <template>
   <!-- ================= SCREEN ================= -->
-  <section v-if="tab === 'screen'" class="dd-body">
+  <section
+    v-if="tab === 'screen'"
+    class="dd-body"
+    :role="panelIdPrefix ? 'tabpanel' : undefined"
+    :id="panelIdPrefix ? `${panelIdPrefix}-panel-screen` : undefined"
+    :aria-labelledby="panelIdPrefix ? `${panelIdPrefix}-tab-screen` : undefined"
+  >
     <div class="dd-group">
       <p id="dd-view-caption" class="dd-caption">View</p>
       <UiSegmented
@@ -244,7 +253,13 @@ watch(
   </section>
 
   <!-- ================= STATE ================= -->
-  <section v-else-if="tab === 'state'" class="dd-body">
+  <section
+    v-else-if="tab === 'state'"
+    class="dd-body"
+    :role="panelIdPrefix ? 'tabpanel' : undefined"
+    :id="panelIdPrefix ? `${panelIdPrefix}-panel-state` : undefined"
+    :aria-labelledby="panelIdPrefix ? `${panelIdPrefix}-tab-state` : undefined"
+  >
     <div class="dd-row dd-statehead">
       <span
         >room {{ report?.room ?? "?" }} · hero ({{ report?.egoX }},{{ report?.egoY }}) dir
@@ -353,7 +368,13 @@ watch(
   </section>
 
   <!-- ================= TIMELINE ================= -->
-  <section v-else class="dd-body">
+  <section
+    v-else
+    class="dd-body"
+    :role="panelIdPrefix ? 'tabpanel' : undefined"
+    :id="panelIdPrefix ? `${panelIdPrefix}-panel-timeline` : undefined"
+    :aria-labelledby="panelIdPrefix ? `${panelIdPrefix}-tab-timeline` : undefined"
+  >
     <div class="dd-row">
       <input v-model="filter" class="dd-filter" placeholder="filter…" data-testid="dbg-filter" />
       <label class="dd-check">
