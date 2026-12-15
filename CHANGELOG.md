@@ -5,6 +5,20 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-15
+
+### Added
+
+- Compare the current VIEW with the Agent’s proposed changes before applying
+  them. Play both loops side by side, step through cels, or overlay the two
+  poses to spot shifts in movement.
+
+### Fixed
+
+- Answers to questions sent during an edit now appear alongside the changes
+  and stay in the conversation after review. If the Agent cannot answer, you
+  can still review the edits.
+
 ## [1.3.1] - 2026-12-15
 
 Foundation, reliability, and Studio crafting polish release preparing the codebase for 1.4.
@@ -552,6 +566,7 @@ See the [1.1.0 release notes](https://github.com/monotio/agi/releases/tag/v1.1.0
 
 See the [1.0.0 release notes](https://github.com/monotio/agi/releases/tag/v1.0.0).
 
+[1.3.2]: https://github.com/monotio/agi/releases/tag/v1.3.2
 [1.3.1]: https://github.com/monotio/agi/releases/tag/v1.3.1
 [1.3.0]: https://github.com/monotio/agi/releases/tag/v1.3.0
 [1.2.3]: https://github.com/monotio/agi/releases/tag/v1.2.3
