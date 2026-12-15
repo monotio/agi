@@ -289,7 +289,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         body: [
           VOCABULARY.agent.help,
           VOCABULARY.review.help,
-          "Select a cel or loop and describe the change. Edit both changes mirrored loops together. Before and After show the result.",
+          "Select a cel or loop and describe the change. Edit both changes mirrored loops together. In the review, play Before and After together or pause and overlay two poses.",
         ],
       },
       {
@@ -330,7 +330,8 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "share",
         title: "Download and share",
         body: [
-          "Both files live in Settings → This game → Download…. The playable game is a ZIP of the game and its public details. The project file adds available conversation, images, notes, tests, history and saves. A backup reports its limitations. These downloads contain accepted content. Download unsaved edits keeps current editor buffers separately. Game and project downloads open with Add game.",
+          "Choose Settings → This game → Download…. Share the Playable game ZIP to give someone your last update. A private Project file also keeps draft edits, chats, images, notes, tests, history and saves when available. Open either ZIP with Add game.",
+          "A backup reports its limitations. Keep the original project until you see your edits in Create on the other browser. If a save fails, Download unsaved edits keeps a separate copy of the changes in that tab.",
         ],
       },
       {
