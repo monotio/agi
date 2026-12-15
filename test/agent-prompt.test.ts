@@ -275,7 +275,7 @@ describe("first-turn prompts", () => {
     assert.ok(prompt.includes(seed.seed.templateId), "names the seed's template identity");
     assert.ok(prompt.includes(seed.profileId), "names the seed's profile");
     assert.match(prompt, /VIEWS is empty/);
-    assert.match(prompt, /WORDS.TOK knows 0 words/);
+    assert.match(prompt, /WORDS\.TOK knows 4 words/);
     assert.match(prompt, /Your game starts here/);
     assert.doesNotMatch(prompt, /boots, walks/);
     for (const name of ["boot_logic", "first_room", "first_pic", "death_logic", "death_sound"])

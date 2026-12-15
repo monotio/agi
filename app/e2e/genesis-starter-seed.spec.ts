@@ -111,7 +111,7 @@ test("genesis through the real create entry is offered the installed Boilerplate
   expect(stored.pictureNums).toEqual([1]);
   expect(stored.viewNums).toEqual([]);
   expect(stored.soundNums).toEqual([255]);
-  expect(stored.words).toEqual([]);
+  expect(stored.words).toEqual(["quit", "restart", "restore", "save"]);
 
   // Dismiss the welcome, then try the shared parser response.
   await expect
