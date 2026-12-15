@@ -301,6 +301,7 @@ test("Play owns one connected gamepad poll and retires its handlers with the scr
         (input.listeners.get("gamepaddisconnected")?.size ?? 0),
       releasedFocus: shell.focusGameInput !== focus,
       releasedFill: shell.fillGameInput !== fill,
+      retiredGame: !window.__AGI_STATE__ && !window.__AGI_PROJECT__ && !window.__AGI_FRAME__,
     };
   });
   expect(result).toEqual({
@@ -308,6 +309,7 @@ test("Play owns one connected gamepad poll and retires its handlers with the scr
     gamepadListeners: 0,
     releasedFocus: true,
     releasedFill: true,
+    retiredGame: true,
   });
 
   await mountPlaying(page);
@@ -321,6 +323,8 @@ test("Play owns one connected gamepad poll and retires its handlers with the scr
       return shell.focusGameInput === successor && shell.fillGameInput === successor;
     }),
   ).toBe(true);
+  await mountPlaying(page);
+  await waitForCycles(page, 2);
 });
 
 test("touch walking releases once on blur, hide, Create entry and unmount @phone", async ({
@@ -389,4 +393,6 @@ test("touch walking releases once on blur, hide, Create entry and unmount @phone
       return [listeners.get("focusin")?.size ?? 0, listeners.get("focusout")?.size ?? 0];
     }),
   ).toEqual([0, 0]);
+  await mountPlaying(page);
+  await waitForCycles(page, 2);
 });

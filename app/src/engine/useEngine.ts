@@ -508,6 +508,17 @@ export function useEngine(
       getWorker: link.getWorker,
       query: link.query,
     };
+    if (getCurrentScope())
+      onScopeDispose(() => {
+        // A replacement may already have published its own inspection hooks.
+        if (window.__AGI_STATE__ !== state) return;
+        delete window.__AGI_STATE__;
+        delete window.__AGI_PROJECT__;
+        delete window.__AGI_FRAME__;
+        delete window.__AGI_REPLAY__;
+        delete window.__AGI_AUDIO__;
+        delete window.__AGI_TRACE__;
+      });
     if (typeof window !== "undefined") {
       try {
         Object.defineProperty(window, "__AGI_TRACE__", {
