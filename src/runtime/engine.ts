@@ -2113,6 +2113,24 @@ export class Engine {
     return this.modal?.serial ?? 0;
   }
 
+  /** A PC mouse click may acknowledge only the message visible when the press began. */
+  get pcDismissibleModalSerial(): number | null {
+    const modal = this.modal;
+    if (
+      this.profile.presentation !== "pc" ||
+      this.stopLatch !== null ||
+      this.saveDialogMode !== null ||
+      this.terminated ||
+      this.executionFault !== null ||
+      this.pendingInteraction !== null ||
+      !modal ||
+      (modal.kind !== "print" && modal.kind !== "showObj" && modal.kind !== "showPri") ||
+      modal.serial === this.joyCalibratingModalSerial
+    )
+      return null;
+    return modal.serial;
+  }
+
   /** Whether a modal window or persistent window is active. */
   get modalOpen(): boolean {
     return this.modalKind !== null || this.persistentWindow !== null;

@@ -8,10 +8,8 @@ import type { Inbound, WorkerContext } from "./context.ts";
 
 /** Bind the engine's eligible modal serial to this live run across engine replacements. */
 export function pcModalClickToken(ctx: WorkerContext): string | null {
-  const engine = ctx.run.engine;
-  if (!engine || !("pcDismissibleModalSerial" in engine)) return null;
-  const serial = engine.pcDismissibleModalSerial;
-  return typeof serial === "number" && serial > 0 ? `${ctx.run.generation}:${serial}` : null;
+  const serial = ctx.run.engine?.pcDismissibleModalSerial;
+  return serial === undefined || serial === null ? null : `${ctx.run.generation}:${serial}`;
 }
 
 export function createInput(ctx: WorkerContext) {
