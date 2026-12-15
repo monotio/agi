@@ -811,30 +811,36 @@ test("a patched view repaints drawn objects; a shrunken view re-clamps their ind
 // hides the older text under its painted pixels until it moves or is erased,
 // and erasing or redrawing a view restores the pixels saved at its draw, so
 // text written over it since then is gone. The engine keeps text in its own
-// cell layer and models each of these on the cells a host presents. The demo
+// cell layer and masks the exact pixels a host presents. The demo
 // pack's menu paints rows 0..9 black with clear.text.rect and then add.to.pic's
 // its game cards over them; a Mother Goose demonstration redraws its speech
 // bubble over the words it no longer wants.
-test("graphics drawn after text cover, hide or drop the cells under their pixels", () => {
+test("graphics cover only the text pixels they paint", () => {
   // Picture row 0 is text row 0, so a cel at (20,100) covers column 5, row 12.
   const cell = (engine: Engine, row: number, col: number) =>
     engine.textCells[(row * 40 + col) * 2]!;
   const raw = (engine: Engine, row: number, col: number) => engine.textRow(row).charCodeAt(col);
   const chars = (engine: Engine, row: number) =>
     Array.from({ length: 9 }, (_, col) => cell(engine, row, col));
+  const mask = (engine: Engine, y: number, x: number, width: number) =>
+    Array.from(engine.getPresentation().windowOverlay.subarray(y * 320 + x, y * 320 + x + width));
   let engine = game(
     `configure.screen(0, 23, 24); load.view(1);
-     clear.text.rect(10, 0, 14, 39, 0); add.to.pic(1, 0, 0, 20, 100, 15, 4); return;`,
+     clear.text.rect(10, 0, 14, 39, 0); add.to.pic(1, 0, 0, 20, 100, 15, 4);
+     configure.screen(1, 23, 24); return;`,
   );
   engine.execute(0);
-  assert.equal(cell(engine, 12, 5), 0, "add.to.pic covered the black cell");
+  assert.deepEqual(mask(engine, 100, 39, 6), [0, 255, 255, 255, 255, 0]);
+  assert.deepEqual(mask(engine, 108, 40, 4), [0, 0, 0, 0], "the hole stays at its screen position");
+  assert.deepEqual(mask(engine, 99, 40, 4), [0, 0, 0, 0], "the rest of the cell stays black");
+  assert.equal(cell(engine, 12, 5), 0x20, "add.to.pic leaves the underlying cell in place");
   assert.equal(cell(engine, 12, 4), 0x20, "the cell beside it stays black");
   assert.equal(cell(engine, 11, 5), 0x20, "the row above stays black");
   // Only painted pixels cover: a cel whose pixels over the cell are all
   // transparent leaves the text alone.
   engine = game(
     `configure.screen(0, 23, 24); load.view(2);
-     clear.text.rect(10, 0, 14, 39, 0); add.to.pic(2, 0, 0, 20, 100, 15, 4); return;`,
+     clear.text.rect(10, 0, 14, 39, 0); add.to.pic(2, 0, 0, 20, 100, 15, 0); return;`,
   );
   engine.patchResources([
     {
@@ -843,7 +849,7 @@ test("graphics drawn after text cover, hide or drop the cells under their pixels
       payload: buildView({
         loops: [
           {
-            cels: [{ width: 8, height: 1, pixels: [0, 0, 0, 0, 3, 3, 3, 3], transparentColor: 0 }],
+            cels: [{ width: 8, height: 1, pixels: [0, 0, 0, 0, 3, 0, 3, 3], transparentColor: 0 }],
           },
         ],
       }),
@@ -851,7 +857,45 @@ test("graphics drawn after text cover, hide or drop the cells under their pixels
   ]);
   engine.execute(0);
   assert.equal(cell(engine, 12, 5), 0x20, "transparent pixels paint nothing");
-  assert.equal(cell(engine, 12, 6), 0, "the opaque half covers its cell");
+  assert.deepEqual(
+    mask(engine, 100, 40, 16),
+    [0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0, 255, 255, 255, 255],
+    "even a transparent hole between painted pixels leaves text alone",
+  );
+  engine = game(`
+    configure.screen(0, 23, 24); display(12, 5, "AB");
+    assignn(v50, 1); load.pic(v50); overlay.pic(v50); return;
+  `);
+  engine.patchResources([
+    {
+      kind: "picture",
+      num: 1,
+      payload: Uint8Array.of(
+        0xf0,
+        6,
+        0xf6,
+        20,
+        100,
+        21,
+        100,
+        0xf1,
+        0xf2,
+        6,
+        0xf6,
+        22,
+        100,
+        23,
+        100,
+        0xff,
+      ),
+    },
+  ]);
+  engine.execute(0);
+  assert.deepEqual(
+    mask(engine, 100, 40, 8),
+    [255, 255, 255, 255, 0, 0, 0, 0],
+    "visual overlay strokes punch through text; priority-only strokes keep it",
+  );
   // A view drawn over text hides it while it stands there; the text itself
   // stays and shows again once the view is erased. Text displayed after the
   // draw lies on top of the view.
@@ -861,7 +905,8 @@ test("graphics drawn after text cover, hide or drop the cells under their pixels
      display(12, 7, "CD"); return;`,
   );
   engine.execute(0);
-  assert.deepEqual(chars(engine, 12).slice(5, 9), [0, 0x42, 0x43, 0x44]);
+  assert.deepEqual(chars(engine, 12).slice(5, 9), [0x41, 0x42, 0x43, 0x44]);
+  assert.deepEqual(mask(engine, 100, 39, 6), [0, 255, 255, 255, 255, 0]);
   assert.equal(raw(engine, 12, 5), 0x41, "the hidden cell is still written");
   engine = game(
     `configure.screen(0, 23, 24); load.view(1); animate.obj(o0); set.view(o0, 1);
@@ -869,6 +914,7 @@ test("graphics drawn after text cover, hide or drop the cells under their pixels
   );
   engine.execute(0);
   assert.deepEqual(chars(engine, 12).slice(5, 7), [0x41, 0x42], "erase uncovers older text");
+  assert.deepEqual(mask(engine, 100, 40, 4), [0, 0, 0, 0]);
   // Text written over a drawn view is lost when the view is erased: the
   // pixels saved at the draw come back without it.
   engine = game(
@@ -876,7 +922,12 @@ test("graphics drawn after text cover, hide or drop the cells under their pixels
      position(o0, 20, 100); draw(o0); stop.update(o0); display(12, 5, "AB"); erase(o0); return;`,
   );
   engine.execute(0);
-  assert.deepEqual(chars(engine, 12).slice(5, 7), [0, 0x42], "erase repaints under the view");
+  assert.deepEqual(
+    mask(engine, 100, 39, 6),
+    [0, 255, 255, 255, 255, 0],
+    "erase repaints under the view",
+  );
+  assert.deepEqual(mask(engine, 101, 40, 4), [0, 0, 0, 0]);
   // An updating view is erased and redrawn in the same cycle's object pass,
   // so text the logic writes over it never reaches the frame; text it walks
   // onto later is hidden while covered and returns behind it.
@@ -885,7 +936,11 @@ test("graphics drawn after text cover, hide or drop the cells under their pixels
      position(o0, 20, 100); draw(o0); display(12, 5, "AB"); return;`,
   );
   engine.tick();
-  assert.deepEqual(chars(engine, 12).slice(5, 7), [0, 0x42], "an updating view repaints it");
+  assert.deepEqual(
+    mask(engine, 100, 39, 6),
+    [0, 255, 255, 255, 255, 0],
+    "an updating view repaints it",
+  );
   engine = game(
     `configure.screen(0, 23, 24); load.view(1);
      if (isset(f5)) { display(12, 6, "XY"); animate.obj(o0); set.view(o0, 1); position(o0, 20, 100); ignore.blocks(o0); draw(o0); assignn(v60, 1); step.size(o0, v60); }
@@ -895,10 +950,15 @@ test("graphics drawn after text cover, hide or drop the cells under their pixels
   engine.tick();
   assert.deepEqual(chars(engine, 12).slice(6, 8), [0x58, 0x59], "not yet covered");
   for (let i = 0; i < 8 && engine.screenObjects[0]!.x < 24; i++) engine.tick();
-  assert.equal(cell(engine, 12, 6), 0, "hidden while the view stands on it");
+  assert.equal(mask(engine, 100, 48, 1)[0], 255, "hidden while the view stands on it");
   assert.equal(raw(engine, 12, 6), 0x58, "but not erased");
   for (let i = 0; i < 20 && engine.screenObjects[0]!.x < 32; i++) engine.tick();
   assert.deepEqual(chars(engine, 12).slice(6, 8), [0x58, 0x59], "back once the view has passed");
+  assert.deepEqual(
+    mask(engine, 100, 48, 16),
+    Array<number>(16).fill(0),
+    "the moving view leaves no stale holes",
+  );
 });
 
 test("views hide game text by the rules of the screen they share", () => {
@@ -920,7 +980,9 @@ test("views hide game text by the rules of the screen they share", () => {
      position(o0, 60, 100); erase(o0); return;`,
   );
   engine.execute(0);
-  assert.equal(cell(engine, 12, 5), 0, "text over the drawn rectangle is gone");
+  const overlay = engine.getPresentation().windowOverlay;
+  assert.equal(overlay[100 * 320 + 40], 255, "text over the drawn rectangle is gone");
+  assert.equal(overlay[100 * 320 + 120], 0, "no hole where the object merely moved");
   assert.equal(cell(engine, 12, 15), 0x43, "text where the object merely moved to stays");
   // A window saves and restores the cells with their age: text a view hid
   // before the window is still hidden after it.
@@ -938,7 +1000,11 @@ test("views hide game text by the rules of the screen they share", () => {
   assert.equal(engine.textRow(row).slice(col, col + 2), "Hi");
   engine.ackPrint();
   assert.equal(engine.modalKind, null);
-  assert.equal(cell(engine, row, col), 0, "still hidden under the view after the window");
+  assert.equal(
+    engine.getPresentation().windowOverlay[(row * 8 + 4) * 320 + col * 8],
+    255,
+    "still hidden under the view after the window",
+  );
   assert.equal(cell(engine, row, col + 1), 0x42);
 });
 
@@ -1018,6 +1084,11 @@ for (const [front, back] of [
     assert.deepEqual(presentation.visual, frame.visual);
     assert.deepEqual(presentation.priority, frame.priority);
     assert.deepEqual(presentation.text, engine.textCells);
+    assert.deepEqual(
+      presentation.windowOverlay.slice(100 * 320 + 40, 100 * 320 + 44),
+      Uint8Array.of(0, 0, 0, 0),
+      "the later, occluded draw leaves the text visible",
+    );
     assert.ok(presentation.visual.buffer instanceof ArrayBuffer);
     assert.ok(presentation.priority.buffer instanceof ArrayBuffer);
     assert.ok(presentation.text.buffer instanceof ArrayBuffer);

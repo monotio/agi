@@ -32,7 +32,14 @@ import {
   type JoystickReplayState,
   type ParkedContinuation,
 } from "./replayState.ts";
-import { TEXT_COLS, TEXT_ROWS, TITLE_FILL_PIXELS } from "./textSurface.ts";
+import {
+  TEXT_COLS,
+  TEXT_ROWS,
+  TITLE_FILL_PIXELS,
+  packPixelCover,
+  unpackPixelCover,
+  validatePixelCover,
+} from "./textSurface.ts";
 
 /** Bytes of the leading description header (spec "Save-file envelope"). */
 export const SAVE_DESCRIPTION_BYTES = 31;
@@ -1715,6 +1722,63 @@ export interface HostPresentation {
   seq: number;
   draws: HostDraw[];
   titleFill?: Uint32Array;
+  pixelCover?: Uint32Array;
+}
+
+/**
+ * RLE stores (mask, count) pairs in cell order. A fragmented screen uses
+ * fixed-width hex instead, bounding the field to 8,000 digits before the
+ * host image is base64-encoded into AUTOSAVE.JSON.
+ */
+function encodeHostPixelCover(
+  masks: Uint32Array,
+  cells: Uint8Array,
+): number[] | string | undefined {
+  if (masks.length !== HOST_TEXT_CELLS)
+    throw new RangeError("Host autosave pixel cover dimensions are invalid.");
+  if (!masks.some((mask) => mask !== 0)) return undefined;
+  validatePixelCover(masks, cells);
+  const runs: number[] = [];
+  for (let i = 0; i < masks.length;) {
+    const mask = masks[i]!;
+    let count = 1;
+    while (i + count < masks.length && masks[i + count] === mask) count++;
+    runs.push(mask, count);
+    i += count;
+  }
+  return JSON.stringify(runs).length <= masks.length * 8 + 2 ? runs : packPixelCover(masks);
+}
+
+function decodeHostPixelCover(value: unknown, cells: Uint8Array): Uint32Array {
+  if (typeof value === "string") {
+    const masks = unpackPixelCover(value, HOST_TEXT_CELLS);
+    validatePixelCover(masks, cells);
+    return masks;
+  }
+  if (!Array.isArray(value) || value.length > HOST_TEXT_CELLS * 2 || value.length % 2 !== 0)
+    throw new RangeError("Host autosave pixel cover runs are invalid.");
+  const masks = new Uint32Array(HOST_TEXT_CELLS);
+  let at = 0;
+  for (let i = 0; i < value.length; i += 2) {
+    const mask: unknown = value[i];
+    const count: unknown = value[i + 1];
+    if (
+      typeof mask !== "number" ||
+      !Number.isInteger(mask) ||
+      mask < 0 ||
+      mask > 0xffffffff ||
+      typeof count !== "number" ||
+      !Number.isInteger(count) ||
+      count < 1 ||
+      at + count > masks.length
+    )
+      throw new RangeError("Host autosave pixel cover runs are invalid.");
+    masks.fill(mask, at, at + count);
+    at += count;
+  }
+  if (at !== masks.length) throw new RangeError("Host autosave pixel cover runs are invalid.");
+  validatePixelCover(masks, cells);
+  return masks;
 }
 
 function validatePcWalkTarget(value: unknown): [number, number] {
@@ -1765,7 +1829,8 @@ export interface HostImage {
  * fixed-size presentation: f64 sequence, cells, u32 write stamps, and 256
  * draw records (f64 sequence and four i32 bounds). The envelope ends with a u32le
  * length and the parked-pass continuation as UTF-8 JSON (length 0: none),
- * followed by optional UTF-8 JSON region metadata. Omission means NTSC.
+ * followed by optional UTF-8 JSON presentation and region metadata. Omitted
+ * coverage means every stored text cell is intact. Omitted region means NTSC.
  * All numbers are little-endian.
  */
 export function encodeHostImage(
@@ -1804,18 +1869,23 @@ export function encodeHostImage(
     }
     if (hasNonZero) titleFillRuns = runs;
   }
+  const pixelCover = presentation?.pixelCover
+    ? encodeHostPixelCover(presentation.pixelCover, presentation.cells)
+    : undefined;
   const continuationBytes = continuation
     ? new TextEncoder().encode(JSON.stringify(continuation))
     : new Uint8Array(0);
   const timingBytes =
     amigaRegion === "pal" ||
     titleFillRuns !== undefined ||
+    pixelCover !== undefined ||
     presentation?.joystick !== undefined ||
     presentation?.pcWalkTarget !== undefined
       ? new TextEncoder().encode(
           JSON.stringify({
             ...(amigaRegion === "pal" ? { amigaRegion } : {}),
             ...(titleFillRuns !== undefined ? { titleFill: titleFillRuns } : {}),
+            ...(pixelCover !== undefined ? { pixelCover } : {}),
             ...(presentation?.joystick !== undefined
               ? { joystick: validateJoystickState(presentation.joystick) }
               : {}),
@@ -1952,7 +2022,10 @@ export function decodeHostImage(bytes: Uint8Array): HostImage {
       throw new RangeError("host autosave continuation is not valid JSON");
     }
     try {
-      result.continuation = validateContinuation(parsed, { allowWindow: version >= 2 });
+      result.continuation = validateContinuation(parsed, {
+        allowWindow: version >= 2,
+        textSequence: result.presentation?.seq ?? 0,
+      });
     } catch (error) {
       throw new RangeError(`host autosave continuation is invalid: ${(error as Error).message}`, {
         cause: error,
@@ -1967,7 +2040,12 @@ export function decodeHostImage(bytes: Uint8Array): HostImage {
       Array.isArray(timing) ||
       Object.keys(timing).length === 0 ||
       Object.keys(timing).some(
-        (k) => k !== "amigaRegion" && k !== "titleFill" && k !== "joystick" && k !== "pcWalkTarget",
+        (k) =>
+          k !== "amigaRegion" &&
+          k !== "titleFill" &&
+          k !== "joystick" &&
+          k !== "pcWalkTarget" &&
+          k !== "pixelCover",
       )
     )
       throw new RangeError("host autosave region is invalid");
@@ -1991,6 +2069,14 @@ export function decodeHostImage(bytes: Uint8Array): HostImage {
       if (!result.presentation)
         throw new RangeError("host autosave PC walk target requires presentation");
       result.presentation.pcWalkTarget = validatePcWalkTarget(timing.pcWalkTarget);
+    }
+    if ("pixelCover" in timing) {
+      if (version < 2 || !result.presentation)
+        throw new RangeError("Host autosave pixel cover requires version 2 presentation.");
+      result.presentation.pixelCover = decodeHostPixelCover(
+        timing.pixelCover,
+        result.presentation.cells,
+      );
     }
     if ("titleFill" in timing) {
       const runs = timing.titleFill;
@@ -2037,7 +2123,7 @@ export function hostImageVersion(bytes: Uint8Array): number | undefined {
 
 /**
  * Re-stamp a current host image with the released version-1 header byte when
- * its continuation carries no v2-only fields (`saved.window`), so a scratch
+ * it carries no v2-only fields, so a scratch
  * replay can verify a released anchor's or boot's semantic fingerprint
  * against the restored engine state without mutating the stored recording.
  */

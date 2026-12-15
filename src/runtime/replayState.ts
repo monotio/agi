@@ -1,6 +1,14 @@
 /** Host recording state deliberately excluded from authentic save.game images. */
 import type { InputEvent } from "./inputQueue.ts";
-import type { WindowFrameGeometry, WindowOverlay, GadgetFill } from "./textSurface.ts";
+import {
+  TEXT_COLS,
+  TEXT_ROWS,
+  unpackPixelCover,
+  validatePixelCover,
+  type WindowFrameGeometry,
+  type WindowOverlay,
+  type GadgetFill,
+} from "./textSurface.ts";
 import type { PackedViewState } from "../view/view.ts";
 
 /**
@@ -8,7 +16,8 @@ import type { PackedViewState } from "../view/view.ts";
  * pairs of the inclusive rect; `written` its per-cell write stamps — together
  * they restore both the text and its age under screen objects. `window` optionally
  * carries the active window's sub-cell pixel frame metadata so a resumed
- * continuation re-stamps its authentic border.
+ * continuation re-stamps its authentic border. `pixelCover` holds the
+ * permanent coverage as one fixed-width hex mask per cell.
  */
 export interface SerializedSavedRect {
   written: number[];
@@ -17,6 +26,7 @@ export interface SerializedSavedRect {
   bottom: number;
   right: number;
   cells: number[];
+  pixelCover?: string;
   window?: WindowOverlay | undefined;
 }
 
@@ -257,24 +267,47 @@ function gadgetFill(value: unknown): GadgetFill {
     label: { x0: px(label["x0"]), y0: px(label["y0"]), x1: px(label["x1"]), y1: px(label["y1"]) },
   };
 }
-function savedRect(value: unknown, options?: { allowWindow?: boolean }): SerializedSavedRect {
+interface ContinuationValidationOptions {
+  allowWindow?: boolean;
+  textSequence?: number;
+}
+
+function savedRect(value: unknown, options?: ContinuationValidationOptions): SerializedSavedRect {
   const hasWindow = value !== null && typeof value === "object" && Object.hasOwn(value, "window");
-  const s = record(
-    value,
-    hasWindow
-      ? ["written", "top", "left", "bottom", "right", "cells", "window"]
-      : ["written", "top", "left", "bottom", "right", "cells"],
-  );
-  const top = number(s["top"], 0, 24);
-  const left = number(s["left"], 0, 39);
-  const bottom = number(s["bottom"], 0, 24);
-  const right = number(s["right"], 0, 39);
+  const hasPixelCover =
+    value !== null && typeof value === "object" && Object.hasOwn(value, "pixelCover");
+  const s = record(value, [
+    "written",
+    "top",
+    "left",
+    "bottom",
+    "right",
+    "cells",
+    ...(hasWindow ? ["window"] : []),
+    ...(hasPixelCover ? ["pixelCover"] : []),
+  ]);
+  const top = number(s["top"], 0, TEXT_ROWS - 1);
+  const left = number(s["left"], 0, TEXT_COLS - 1);
+  const bottom = number(s["bottom"], 0, TEXT_ROWS - 1);
+  const right = number(s["right"], 0, TEXT_COLS - 1);
   const w = right - left + 1;
   const h = bottom - top + 1;
-  const cells = array(s["cells"], 25 * 40 * 2, (v) => number(v, 0, 255));
-  const written = array(s["written"], 25 * 40, (v) => number(v, 0, 4294967295));
-  if (cells.length !== w * h * 2 || written.length !== w * h)
+  const empty = top === 0 && left === 1 && bottom === 0 && right === 0;
+  const cells = array(s["cells"], TEXT_ROWS * TEXT_COLS * 2, (v) => number(v, 0, 255));
+  const written = array(s["written"], TEXT_ROWS * TEXT_COLS, (v) => number(v, 0, 0xffffffff));
+  if ((!empty && (w <= 0 || h <= 0)) || cells.length !== w * h * 2 || written.length !== w * h)
     throw new Error("Replay state saved rect dimensions are invalid.");
+  const pixelCover = s["pixelCover"];
+  if (hasPixelCover) {
+    if (options?.allowWindow === false)
+      throw new Error(
+        "Replay state saved pixel cover requires recording version 3 or host image version 2.",
+      );
+    validatePixelCover(unpackPixelCover(pixelCover, written.length), cells);
+    const textSequence = options?.textSequence;
+    if (textSequence !== undefined && written.some((stamp) => stamp > textSequence))
+      throw new Error("Replay state saved text stamp exceeds its sequence.");
+  }
   let window: WindowOverlay | undefined;
   if (hasWindow && s["window"] !== undefined) {
     if (options?.allowWindow === false)
@@ -332,11 +365,12 @@ function savedRect(value: unknown, options?: { allowWindow?: boolean }): Seriali
     bottom,
     right,
     cells,
+    ...(typeof pixelCover === "string" ? { pixelCover } : {}),
     ...(window !== undefined ? { window } : {}),
   };
 }
 
-function serializedModal(value: unknown, options?: { allowWindow?: boolean }): SerializedModal {
+function serializedModal(value: unknown, options?: ContinuationValidationOptions): SerializedModal {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Replay state requires an object.");
   const kind = (value as Record<string, unknown>)["kind"];
@@ -427,7 +461,7 @@ function serializedModal(value: unknown, options?: { allowWindow?: boolean }): S
 /** Validate a serialized parked pass, or null for a non-parked snapshot. */
 export function validateContinuation(
   value: unknown,
-  options?: { allowWindow?: boolean },
+  options?: ContinuationValidationOptions,
 ): ParkedContinuation | null {
   if (value === null) return null;
   const s = record(value, ["frames", "modals", "persistentWindow", "keyWait"]);
@@ -499,7 +533,7 @@ export function validatePlaybackState(value: unknown): PlaybackState {
 }
 export function validateEngineReplayState(
   value: unknown,
-  options?: { allowWindow?: boolean },
+  options?: ContinuationValidationOptions,
 ): EngineReplayState {
   const fields = [
     "clockRemainderMs",

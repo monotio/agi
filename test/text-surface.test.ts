@@ -91,6 +91,34 @@ test("TextSurface: write/fill/save/restore are exact cell operations", () => {
   assert.ok(s.dirty >= 4, "every mutation bumps the dirty counter");
 });
 
+test("clipped and nested saved rectangles restore permanent holes and leave neighbors intact", () => {
+  const surface = new TextSurface();
+  const overlay = new Uint8Array(320 * 200);
+  const twoPixels = () => {
+    overlay.fill(0);
+    surface.composeOverlay(overlay);
+    return Array.from(overlay.subarray(199 * 320 + 316, 200 * 320));
+  };
+  surface.put(24, 39, 0x41, WHITE_ON_BLACK);
+  surface.coverPicture(159, 167, 162, 170, 4, 0);
+  assert.deepEqual(twoPixels(), [0, 0, 255, 255]);
+  const outer = surface.save(24, 39, 27, 44);
+  surface.fill(24, 39, 24, 39, 0x42, BLACK_ON_WHITE);
+  assert.deepEqual(twoPixels(), [0, 0, 0, 0]);
+  surface.coverPicture(158, 167, 158, 167, 4, outer.written[0]!);
+  const inner = surface.save(24, 39, 24, 39);
+  surface.put(24, 39, 0x43, WHITE_ON_BLACK);
+  assert.deepEqual(twoPixels(), [0, 0, 0, 0]);
+  surface.restore(inner);
+  assert.equal(surface.charAt(24, 39), 0x42);
+  assert.deepEqual(twoPixels(), [255, 255, 0, 0]);
+  surface.restore(outer);
+  assert.equal(surface.charAt(24, 39), 0x41);
+  assert.deepEqual(twoPixels(), [0, 0, 255, 255]);
+  surface.clear();
+  assert.deepEqual(twoPixels(), [0, 0, 0, 0]);
+});
+
 test("wrapLines: greedy word wrap, explicit newlines, over-long words", () => {
   assert.deepEqual(wrapLines("The quick brown fox jumps", 10), ["The quick", "brown fox", "jumps"]);
   assert.deepEqual(wrapLines("one\ntwo three", 30), ["one", "two three"]);
@@ -340,6 +368,31 @@ test("Amiga status line: gated by the picture top, off leaves the status row alo
     "if (!isset(f200)) { set(f200); configure.screen(0, 22, 0); status.line.on(); configure.screen(1, 22, 0); } return;",
   );
   assert.equal(gated.getPresentation().statusBar, null, "status.line.on was ignored");
+});
+
+test("restart retains the sprite pixels that covered the Amiga title fill", () => {
+  const profile = PROFILES["amiga-2.202"];
+  const container = createContainer();
+  container.putResource(
+    "logic",
+    0,
+    assembleLogic(
+      `
+      if (isset(f6)) { return; }
+      configure.screen(1, 23, 24); status.line.on(); status.line.off();
+      load.view(1); animate.obj(o1); set.view(o1, 1); ignore.horizon(o1);
+      position(o1, 20, 1); draw(o1); stop.update(o1);
+      set(f16); restart.game(); return;`,
+      { dictionary: DICT, profile },
+    ).payload,
+  );
+  container.putResource("view", 1, Uint8Array.of(0, 0, 1, 0, 0, 7, 0, 1, 3, 0, 1, 1, 0, 0x31, 0));
+  const engine = new Engine(container, new Host(), DICT, { profile });
+  engine.tick();
+  const { visual, windowOverlay } = engine.getPresentation();
+  assert.equal(visual[160 + 20], 3, "the cel stays in the retained picture");
+  const at = 9 * 320 + 40;
+  assert.deepEqual(windowOverlay.slice(at - 1, at + 3), Uint8Array.of(1, 0, 0, 1));
 });
 
 test("print: solid-framed window centred in the display area, restored on acknowledgement", () => {
@@ -1197,6 +1250,21 @@ test("window border pixels compare per-pixel overlay write ages against view dra
   const ov2After = e2.getPresentation().windowOverlay;
   assert.equal(ov2After[84 * 320 + 144], 5, "print then draw then erase: border x=144 restored");
   assert.equal(ov2After[84 * 320 + 145], 5, "print then draw then erase: border x=145 restored");
+
+  // The Amiga margin ends at even x=66. Its newer fill covers the left half
+  // of logical x=33, while the view hides older text under the right half.
+  const mixed = gameWith(`
+    display(7, 8, "A"); animate.obj(o1); load.view(1); set.view(o1, 1);
+    position(o1, 33, 56); draw(o1); stop.update(o1); print.at("Hi", 7, 5, 6); return;
+  `);
+  mixed.putResource("view", 1, onePixelView);
+  const e3 = new Engine(mixed, new Host(), DICT, { profile: "amiga-2.202" });
+  e3.tick();
+  assert.deepEqual(
+    e3.getPresentation().windowOverlay.slice(56 * 320 + 65, 56 * 320 + 69),
+    Uint8Array.of(16, 16, 255, 0),
+    "a newer border wins only on its half of the logical picture pixel",
+  );
 });
 
 test("checkpoints preserve erased window border pixels across parked have.key restores and accept legacy window records", () => {

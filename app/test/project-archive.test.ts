@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import { testProjectId } from "./identity.ts";
 import { requireResourceRevision } from "../../src/gameIdentity.ts";
 import { createContainer } from "../../src/container/container.ts";
@@ -11,6 +12,10 @@ import {
 } from "../src/archive/projectArchive.ts";
 import { readGameZip } from "../src/archive/gameZip.ts";
 import { buildZip } from "../src/archive/zip.ts";
+import { Engine, type EngineHost } from "../../src/runtime/engine.ts";
+import { buildView } from "../../src/view/view.ts";
+import { compositeFrame } from "../src/render/composite.ts";
+import type { AutosaveRecord } from "../src/saves/gameProgress.ts";
 
 test("exports supply an empty OBJECT file and preserve an existing inventory", async () => {
   const container = createContainer();
@@ -430,4 +435,109 @@ test("private archive carries edit History; public export omits its commits and 
       ),
     /history version/i,
   );
+});
+
+test("project export imports fragmented caption coverage and the text saved under a large window", async () => {
+  const container = createContainer();
+  container.putResource("picture", 0, Uint8Array.of(0xff));
+  // Vary coverage inside and between cells to exercise the packed fallback.
+  const pixels = Array.from({ length: 160 * 168 }, (_, i) => {
+    const x = i % 160;
+    const y = Math.floor(i / 160);
+    return (x + y) % 2 === 0 || (x % 4 === 3 && y % 8 === 0 && (x >> 2) % 2 === 0) ? 3 : 0;
+  });
+  container.putResource(
+    "view",
+    1,
+    buildView({ loops: [{ cels: [{ width: 160, height: 168, pixels }] }] }),
+  );
+  const message = Array<string>(15).fill("a".repeat(34)).join("\n");
+  container.putResource(
+    "logic",
+    0,
+    assembleLogic(
+      `
+      if (!isset(f200)) {
+        set(f200); configure.screen(0, 23, 24); load.pic(v0); draw.pic(v0); show.pic();
+        clear.text.rect(0, 0, 20, 39, 4);
+        load.view(1); add.to.pic(1, 0, 0, 0, 167, 15, 4);
+        print.at(${JSON.stringify(message)}, 2, 1, 36);
+      } return;`,
+      { dictionary: new Map() },
+    ).payload,
+  );
+  const host: EngineHost = {
+    print() {},
+    displayAt() {},
+    statusLine() {},
+    takeKeys: () => [],
+    takeInputLine: () => null,
+  };
+  const engine = new Engine(container, host);
+  engine.tick();
+  assert.equal(engine.modalKind, "print");
+  const image = engine.autosaveImage();
+  assert.ok(image);
+  const project = {
+    projectId: testProjectId("covered-text"),
+    title: "Covered text",
+    authoredAt: "2026-01-01",
+    words: [],
+    files: { ...Object.fromEntries(container.files), "WORDS.TOK": new Uint8Array(52) },
+  };
+  const autosave: AutosaveRecord = {
+    format: "monotio.agi.autosave",
+    version: 1,
+    image: Buffer.from(image).toString("base64"),
+    cycle: 1,
+    room: 0,
+    savedAt: 1,
+    game: {
+      installed: false,
+      identity: {
+        project: project.projectId,
+        revision: requireResourceRevision("2".repeat(64)),
+      },
+    },
+  };
+  const imported = await readGameZip(await buildProjectZip(project, { saves: {}, autosave }));
+  assert.equal(imported.progress?.autosave?.image, autosave.image);
+  const resumed = new Engine(container, host);
+  resumed.restoreImage(Buffer.from(imported.progress!.autosave!.image, "base64"), {
+    preservePresentation: true,
+  });
+  assert.ok(
+    isDeepStrictEqual(resumed.getPresentation(), engine.getPresentation()),
+    "the open window and outside text survive",
+  );
+  engine.ackPrint();
+  resumed.ackPrint();
+  assert.ok(
+    isDeepStrictEqual(resumed.getPresentation(), engine.getPresentation()),
+    "closing restores the covered captions",
+  );
+  engine.tick();
+  const uncoveredImage = engine.autosaveImage();
+  assert.ok(uncoveredImage);
+  assert.match(new TextDecoder().decode(uncoveredImage), /"pixelCover":"[0-9a-f]{8000}"/);
+  const uncovered = { ...autosave, image: Buffer.from(uncoveredImage).toString("base64") };
+  const fullScreen = await readGameZip(
+    await buildProjectZip(project, { saves: {}, autosave: uncovered }),
+  );
+  assert.equal(fullScreen.progress?.autosave?.image, uncovered.image);
+
+  const rgba = new Uint8Array(320 * 200 * 4);
+  const presentation = { ...resumed.getPresentation(), picRow: resumed.displayBase };
+  const sample = (x: number) =>
+    Array.from(rgba.subarray((24 * 320 + x) * 4, (24 * 320 + x + 1) * 4));
+  compositeFrame(presentation, rgba);
+  assert.deepEqual(sample(24), [0, 170, 170, 255], "the opaque stamp shows through");
+  assert.deepEqual(sample(26), [170, 0, 0, 255], "the adjoining caption background stays red");
+  compositeFrame(presentation, rgba, "visual", 0.5, "only");
+  assert.deepEqual(
+    sample(24),
+    [0, 0, 0, 0],
+    "the exploded text layer is transparent only at the stamp",
+  );
+  assert.deepEqual(sample(26), [170, 0, 0, 255]);
 });

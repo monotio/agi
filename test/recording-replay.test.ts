@@ -949,7 +949,10 @@ test("script.size redraws every drawn object over text written since its draw", 
     takeKeys: () => [],
   });
   engine.tick();
-  assert.notEqual(engine.textRow(13).charAt(2), "X");
+  const at = 104 * 320 + 16;
+  const pixels = engine.getPresentation().windowOverlay;
+  assert.deepEqual(pixels.slice(at - 1, at + 3), Uint8Array.of(0, 255, 255, 0));
+  assert.equal(engine.textRow(13).charAt(2), "X", "the rest of the caption stays");
 });
 
 test("sync marks require the combined digest and admit the optional split state and text digests as a pair", () => {

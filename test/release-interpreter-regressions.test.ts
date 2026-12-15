@@ -45,21 +45,19 @@ function game(
 const actors = `configure.screen(0,23,24); load.view(1);
   animate.obj(o0); set.view(o0,1); position(o0,40,103); draw(o0); stop.update(o0);
   animate.obj(o1); set.view(o1,1); ignore.objs(o1); position(o1,42,103); draw(o1); stop.update(o1);`;
-const cell = (e: Engine, col: number) => e.textCells[(12 * 40 + col) * 2];
+const mask = (e: Engine, x: number, width: number) =>
+  Array.from(e.getPresentation().windowOverlay.subarray(100 * 320 + x, 100 * 320 + x + width));
 
 test("force.update restores overlapping stopped objects and stamps every redrawn rectangle", () => {
   const e = game([
     `${actors} display(12,10,"BC"); force.update(o0); return;`,
     `display(12,10,"DE"); force.update(o1); return;`,
   ]);
+  const expected = [...Array<number>(12).fill(255), 0, 0, 0, 0];
   e.execute(0);
-  assert.deepEqual(
-    [cell(e, 10), cell(e, 11)],
-    [0, 0],
-    "both objects restore their saved backgrounds",
-  );
+  assert.deepEqual(mask(e, 80, 16), expected, "both objects restore their saved backgrounds");
   e.execute(1);
-  assert.deepEqual([cell(e, 10), cell(e, 11)], [0, 0], "the next redraw consumes newer text again");
+  assert.deepEqual(mask(e, 80, 16), expected, "the next redraw consumes newer text again");
   assert.deepEqual(
     e.screenObjects.slice(0, 2).map((o) => [o.x, o.y, o.cel, o.earlierPartition]),
     [
@@ -77,11 +75,17 @@ test("force.update restores old rectangles, hides older text at new positions, a
     "erase(o0); return;",
   ]);
   e.execute(0);
-  assert.deepEqual([cell(e, 10), cell(e, 11), cell(e, 20), cell(e, 21)], [0, 0, 0, 89]);
+  assert.deepEqual(mask(e, 80, 16), [...Array<number>(12).fill(255), 0, 0, 0, 0]);
+  assert.deepEqual(mask(e, 160, 9), [...Array<number>(8).fill(255), 0]);
   e.execute(1);
   assert.deepEqual(
-    [cell(e, 20), cell(e, 21)],
-    [88, 89],
+    mask(e, 160, 9),
+    Array<number>(9).fill(0),
+    "the new position has no permanent holes",
+  );
+  assert.equal(
+    e.textRow(12).slice(20, 22),
+    "XY",
     "text older than the forced draw was saved underneath",
   );
 });

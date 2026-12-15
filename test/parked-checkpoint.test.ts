@@ -3,6 +3,15 @@ import assert from "node:assert/strict";
 import { Engine, HostWait, type EngineHost } from "../src/runtime/engine.ts";
 import { createContainer, openContainer } from "../src/container/container.ts";
 import { assembleLogic } from "../src/logic/assembler.ts";
+import {
+  asReleasedHostImage,
+  decodeHostImage,
+  encodeHostImage,
+  hostImageVersion,
+} from "../src/runtime/persistence.ts";
+import { validateEngineReplayState } from "../src/runtime/replayState.ts";
+import { PROFILES } from "../src/runtime/profile.ts";
+import { buildView } from "../src/view/view.ts";
 import { OperationRecorder } from "../src/agent/recordedReplay.ts";
 import { playtestRoom } from "../src/agent/playtest.ts";
 import { buildObjectFile, createAgentSessionState } from "../src/agent/agentState.ts";
@@ -539,4 +548,96 @@ test("2.411 add.to.pic clears window-border overlay only on painted pixels, keep
   assert.equal(overlay[84 * 320 + 144], 0);
   assert.equal(overlay[84 * 320 + 145], 0);
   assert.equal(overlay[84 * 320 + 146], 5);
+});
+
+test("show.pic preserves a persistent window and the holes in its saved text across a checkpoint", () => {
+  const container = createContainer();
+  container.putResource("picture", 0, Uint8Array.of(0xff));
+  container.putResource(
+    "view",
+    1,
+    buildView({ loops: [{ cels: [{ width: 1, height: 1, pixels: [3] }] }] }),
+  );
+  container.putResource(
+    "logic",
+    0,
+    assembleLogic(
+      `
+      configure.screen(0, 23, 24);
+      load.pic(v0); draw.pic(v0); overlay.pic(v0); show.pic();
+      display(4, 5, "AB");
+      load.view(1); add.to.pic(1, 0, 0, 20, 32, 15, 4);
+      set(f15); print.at("Hi", 4, 5, 6);
+      add.to.pic(1, 0, 0, 22, 32, 15, 4);
+      overlay.pic(v0); show.pic();
+      wait: if (!have.key()) { goto wait; }
+      reset(f15); print.at("Continue", 19, 1, 15); return;`,
+      { dictionary: new Map(), profile: PROFILES["amiga-2.082"] },
+    ).payload,
+  );
+  const host = new SuspendingHost();
+  const engine = new Engine(container, host, undefined, { profile: "amiga-2.082" });
+  engine.tick();
+  assert.equal(engine.awaitingKey, true);
+  const image = engine.autosaveImage();
+  assert.ok(image);
+  assert.equal(hostImageVersion(image), 2);
+  assert.equal(asReleasedHostImage(image), null);
+  const at = 32 * 320 + 40;
+  const pixels = (source: Engine) =>
+    Array.from(source.getPresentation().windowOverlay.subarray(at, at + 8));
+  assert.deepEqual(
+    pixels(engine),
+    [0, 0, 0, 0, 255, 255, 0, 0],
+    "the visible window retains its own hole",
+  );
+  const replay = validateEngineReplayState(engine.captureReplayState());
+  const resumedHost = new SuspendingHost();
+  const resumed = new Engine(container, resumedHost, undefined, { profile: "amiga-2.082" });
+  resumed.restoreImage(image, { preservePresentation: true });
+  resumed.restoreReplayState(replay);
+  assert.deepEqual(resumed.getPresentation(), engine.getPresentation());
+  assert.deepEqual(resumed.autosaveImage(), image, "a resumed checkpoint keeps its fingerprint");
+  engine.deliverHostAnswer(13);
+  resumed.deliverHostAnswer(13);
+  engine.tick();
+  resumed.tick();
+  assert.equal(resumed.textRow(4).slice(5, 7), "AB");
+  assert.deepEqual(
+    pixels(resumed),
+    [255, 255, 0, 0, 0, 0, 0, 0],
+    "closing restores the saved caption's own hole",
+  );
+  assert.deepEqual(resumed.getPresentation(), engine.getPresentation());
+  const decoded = decodeHostImage(image);
+  assert.ok(decoded.continuation?.persistentWindow?.pixelCover);
+  const malformedRect = structuredClone(replay);
+  malformedRect.continuation!.persistentWindow!.pixelCover = "ffffffff";
+  assert.throws(() => validateEngineReplayState(malformedRect), /pixel cover dimensions/);
+  const invalidStamp = structuredClone(decoded.continuation);
+  invalidStamp.persistentWindow!.written[0] = decoded.presentation!.seq + 1;
+  const invalidContinuation = encodeHostImage(
+    decoded.image,
+    decoded.screen!,
+    decoded.presentation,
+    invalidStamp,
+  );
+  assert.throws(
+    () => decodeHostImage(invalidContinuation),
+    /saved text stamp exceeds its sequence/,
+  );
+  const masksOnly = encodeHostImage(decoded.image, decoded.screen!, decoded.presentation);
+  assert.equal(asReleasedHostImage(masksOnly), null, "active coverage alone requires host v2");
+  const noMasks = encodeHostImage(decoded.image, decoded.screen!, {
+    ...decoded.presentation!,
+    pixelCover: new Uint32Array(1000),
+  });
+  assert.ok(asReleasedHostImage(noMasks));
+  for (const invalid of [[1, 999], [1, 1001], [1, 0], [0x100000000, 1000], [0, 1000], "1"]) {
+    const metadata = new TextEncoder().encode(JSON.stringify({ pixelCover: invalid }));
+    const malformed = new Uint8Array(noMasks.length + metadata.length);
+    malformed.set(noMasks);
+    malformed.set(metadata, noMasks.length);
+    assert.throws(() => decodeHostImage(malformed), /pixel cover/);
+  }
 });

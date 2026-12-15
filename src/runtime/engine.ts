@@ -123,16 +123,19 @@ import {
   type SaveObjectRecord,
 } from "./persistence.ts";
 import {
+  OVERLAY_PICTURE,
   TEXT_COLS,
   TEXT_ROWS,
   TextSurface,
   attr,
   captureWindowErased,
   drawWindow,
+  packPixelCover,
   placePrintWindow,
   printWindowLayout,
   stampWindow,
   stampWindowOverlayOnly,
+  unpackPixelCover,
   windowLines,
   type GadgetFill,
   type GadgetLabel,
@@ -425,6 +428,7 @@ function serializeSavedRect(saved: SavedWindow, text?: TextSurface): SerializedS
     bottom: saved.bottom,
     right: saved.right,
     cells: Array.from(saved.cells),
+    ...(saved.pixelCover ? { pixelCover: packPixelCover(saved.pixelCover) } : {}),
     ...(window !== undefined ? { window } : {}),
   };
 }
@@ -437,6 +441,9 @@ function deserializeSavedRect(saved: SerializedSavedRect): SavedWindow {
     bottom: saved.bottom,
     right: saved.right,
     cells: Uint8Array.from(saved.cells),
+    ...(saved.pixelCover
+      ? { pixelCover: unpackPixelCover(saved.pixelCover, saved.written.length) }
+      : {}),
     ...(saved.window !== undefined
       ? {
           window: {
@@ -2024,7 +2031,8 @@ export class Engine {
     return this.getPresentation().text;
   }
 
-  private mergeTraceText(game: Uint8Array): Uint8Array {
+  private mergeTraceText(pixels?: Uint8Array): Uint8Array {
+    const game = this.text.cells;
     // The trace overlay is a host surface and stays on top of everything.
     if (!this.traceOverlayVisible) return game;
     const cells = this.tracedText.cells;
@@ -2034,6 +2042,15 @@ export class Engine {
       if (overlay[i] !== 0) {
         cells[i] = overlay[i]!;
         cells[i + 1] = overlay[i + 1]!;
+        if (pixels) {
+          const index = i / 2;
+          const x = (index % TEXT_COLS) * 8;
+          const y = Math.floor(index / TEXT_COLS) * 8;
+          for (let row = y; row < y + 8; row++) {
+            const left = row * TEXT_COLS * 8 + x;
+            pixels.fill(0, left, left + 8);
+          }
+        }
       }
     }
     return cells;
@@ -2959,7 +2976,7 @@ export class Engine {
   /** The written row, trace overlay included, before screen objects hide anything. */
   textRow(row: number): string {
     if (!this.traceOverlayVisible) return this.text.rowText(row);
-    this.mergeTraceText(this.text.cells);
+    this.mergeTraceText();
     return this.tracedText.rowText(row);
   }
 
@@ -5072,6 +5089,7 @@ export class Engine {
         cells: this.text.cells,
         written: this.text.written,
         seq: this.text.seq,
+        pixelCover: this.text.pixelCover,
         ...(this.text.hasTitleFill && this.text.titleFill.some((s) => s !== 0)
           ? { titleFill: this.text.titleFill.slice() }
           : {}),
@@ -5095,13 +5113,10 @@ export class Engine {
    * restores, so the abort is caught here, exactly as `reenterRoom` catches
    * the unwind `newRoom` throws.
    *
-   * A malformed or profile-mismatched image throws out of `decodeHostImage` or
-   * `decodeSave` before any state is replaced, so a failed restore leaves the
-   * game untouched.
+   * Decode and validate the checkpoint before replacing the live game state.
    */
   restoreImage(bytes: Uint8Array, options: { preservePresentation?: boolean } = {}): void {
     this.assertExecutionBoundary();
-    this.pristine = false;
     const { image, screen, presentation, continuation, amigaRegion } = decodeHostImage(bytes);
     // Run the same restore against disposable state and a silent host first.
     // This validates both packet grammar and referenced resources before the
@@ -5140,6 +5155,7 @@ export class Engine {
       // live mutation.
       candidate.restoreContinuation(continuation, !options.preservePresentation);
     }
+    this.pristine = false;
     try {
       this.applyRestore(image, screen);
     } catch (e) {
@@ -5152,6 +5168,7 @@ export class Engine {
       this.text.written.set(presentation.written);
       this.text.seq = presentation.seq;
       this.text.restoreTitleFill(presentation.titleFill);
+      this.text.restorePixelCover(presentation.pixelCover);
       for (let i = 0; i < this.objects.length; i++)
         Object.assign(this.objects[i]!, presentation.draws[i]!);
       // Parser edits are transient, as in an authentic restore; redraw the
@@ -5815,19 +5832,16 @@ export class Engine {
       : (priority & 0x0f) === 0 && this.profile.addToPicBandForZeroPriority
         ? priorityForY(y, this.priorityBase)
         : priority;
-    const covered = new Set<number>();
     drawCel(this.surface, c, x, y, {
       priority: drawPriority,
       clipInPlaceAndMaskPriority: this.profile.originalCelBlitClippingAndPriorityMask,
       controlScanFallbackPriority: this.profile.presentation === "pc" ? null : 4,
       onPixel: (pixel) => {
-        const cell = this.textCellUnder(pixel);
-        if (cell >= 0) covered.add(cell);
+        this.text.maskPicturePixel(pixel, this.displayBaseRow);
         this.text.dropPicturePixelOverlay(pixel, this.displayBaseRow);
         this.stampMask[pixel] = 1;
       },
     });
-    this.text.dropCells(covered);
     const boxMargin = usePacking ? (packed >> 4) & 0x0f : margin;
     const drawBox = usePacking ? packed <= 0x3f : margin < 4;
     if (drawBox && y >= 0 && y < SCREEN_HEIGHT) {
@@ -5934,8 +5948,7 @@ export class Engine {
    * redrawing a cel restores the pixels saved when it was drawn, so text
    * written over the cel since then is gone; text older than the draw was
    * saved with the background and stays (hideTextUnderScreenObjects hides it
-   * meanwhile). Text lives in its own cell layer here: drop the cells under
-   * the cel's rectangle written after its last draw, then stamp the draw. A
+   * meanwhile). Mask newer text pixels in the saved rectangle. A
    * Mother Goose demonstration relies on this when it redraws its speech
    * bubble over stale words.
    */
@@ -5960,52 +5973,34 @@ export class Engine {
     o.drawnHeight = o.height;
   }
 
-  /** Text cell index under a picture pixel index, or -1 below the text rows. */
-  private textCellUnder(pixel: number): number {
-    const row = this.displayBaseRow + (((pixel / SCREEN_WIDTH) | 0) >> 3);
-    if (row >= TEXT_ROWS) return -1;
-    return row * TEXT_COLS + ((pixel % SCREEN_WIDTH) >> 2);
-  }
-
   /**
-   * A drawn cel hides the text under the pixels it paints; the interpreter
-   * saved that text with the background, so it shows again when the cel moves
-   * on or is erased. Text written after the draw lies on top and stays
-   * visible. This shapes the cells a host presents; the cells themselves are
-   * untouched.
+   * Only the final visible cel owns a picture pixel. It hides older text
+   * and overlays for this frame; the underlying screen text keeps its age.
    */
-  private hideTextUnderScreenObjects(
-    ownership: Uint16Array | null,
-    screenObjects: readonly ScreenObject[],
-    windowOverlay?: Uint8Array,
-  ): Uint8Array {
-    const cells = this.text.cells;
-    if (!ownership) return cells;
-    let out: Uint8Array | null = null;
+  private hideTextUnderScreenObjects(ownership: Uint16Array): void {
+    const windowOverlay = this.cachedWindowOverlay;
     const displayTopPx = this.displayBaseRow * 8 * (TEXT_COLS * 8);
-    for (let pixel = 0; pixel < ownership.length; pixel++) {
+    const count = Math.min(ownership.length, (windowOverlay.length - displayTopPx) / 2);
+    for (let pixel = 0; pixel < count; pixel++) {
       const owner = ownership[pixel]!;
       if (owner === 0) continue;
-      const drawSeq = screenObjects[owner - 1]!.drawSeq;
-      const index = this.textCellUnder(pixel);
-      if (index >= 0 && this.text.written[index]! <= drawSeq && (out ?? cells)[index * 2] !== 0) {
-        out ??= cells.slice();
-        out[index * 2] = 0;
-        out[index * 2 + 1] = 0;
-      }
-      if (windowOverlay) {
-        const oIdx = displayTopPx + pixel * 2;
-        if (oIdx + 1 < windowOverlay.length) {
-          if (windowOverlay[oIdx] !== 0 && this.text.overlayStampAt(oIdx) <= drawSeq) {
-            windowOverlay[oIdx] = 0;
-          }
-          if (windowOverlay[oIdx + 1] !== 0 && this.text.overlayStampAt(oIdx + 1) <= drawSeq) {
-            windowOverlay[oIdx + 1] = 0;
-          }
+      const drawSeq = this.objects[owner - 1]!.drawSeq;
+      const row = this.displayBaseRow + (Math.floor(pixel / SCREEN_WIDTH) >> 3);
+      const index = row * TEXT_COLS + ((pixel % SCREEN_WIDTH) >> 2);
+      const hidesCell = this.text.cells[index * 2] !== 0 && this.text.written[index]! <= drawSeq;
+      const oIdx = displayTopPx + pixel * 2;
+      for (let out = oIdx; out <= oIdx + 1; out++) {
+        const value = windowOverlay[out]!;
+        if (value === OVERLAY_PICTURE || (value !== 0 && this.text.overlayStampAt(out) > drawSeq))
+          continue;
+        if (hidesCell) {
+          windowOverlay[out] = OVERLAY_PICTURE;
+          this.cachedWindowOverlayDirty = true;
+        } else if (value !== 0) {
+          windowOverlay[out] = 0;
         }
       }
     }
-    return out ?? cells;
   }
 
   /**
@@ -7152,15 +7147,8 @@ export class Engine {
       this.cachedWindowOverlay.fill(0);
       this.cachedWindowOverlayDirty = false;
     }
-    const ownership = !this.textMode ? this.scratchOwnership : null;
-    const text = this.mergeTraceText(
-      this.hideTextUnderScreenObjects(
-        ownership,
-        this.objects,
-        hasOverlay ? this.cachedWindowOverlay : undefined,
-      ),
-    );
-    this.cachedText.set(text);
+    if (!this.textMode) this.hideTextUnderScreenObjects(this.scratchOwnership);
+    this.cachedText.set(this.mergeTraceText(this.cachedWindowOverlay));
     this.lastComposedTextDirty = this.text.dirty;
     this.lastComposedModal = this.modal;
     this.lastComposedTraceDirty = this.trace.surface.dirty;
@@ -8989,6 +8977,7 @@ export class Engine {
         this.startShake(a(0));
         return next;
       case 0x6f:
+        if (this.displayBaseRow !== a(0)) this.presentationDirty = true;
         this.displayBaseRow = a(0);
         this.inputRow = a(1);
         this.statusRow = a(2);
@@ -9579,6 +9568,8 @@ export class Engine {
   private overlayPicture(num: number): void {
     const stamp = this.text.hasTitleFill ? ++this.text.seq : 0;
     // Picture pixels drawn over a stamp show the picture colours again.
+    // A priority-only write keeps the existing window/title behavior. Visual
+    // writes alone replace pixels of the underlying text cells.
     const owner = this.stampMask.includes(1)
       ? {
           visual: new Int32Array(SCREEN_WIDTH * SCREEN_HEIGHT).fill(-1),
@@ -9589,6 +9580,7 @@ export class Engine {
       overlay: true,
       profile: this.profile,
       ...(owner ? { owner } : {}),
+      onVisualWrite: (pixel) => this.text.maskPicturePixel(pixel, this.displayBaseRow),
       ...(this.text.hasOverlay || this.text.hasTitleFill
         ? {
             onCellWrite: (pixel: number) =>
@@ -9894,18 +9886,15 @@ export class Engine {
   private keepShownScreen(): void {
     this.ensurePresentationCurrent();
     const ownership = this.scratchOwnership;
-    const covered = new Set<number>();
     for (let pixel = 0; pixel < ownership.length; pixel++) {
       const owner = ownership[pixel]!;
       if (owner === 0) continue;
       this.surface.visual[pixel] = this.cachedVisual[pixel]!;
       this.stampMask[pixel] = 1;
       const drawSeq = this.objects[owner - 1]!.drawSeq;
-      const cell = this.textCellUnder(pixel);
-      if (cell >= 0 && this.text.written[cell]! <= drawSeq) covered.add(cell);
+      this.text.maskPicturePixel(pixel, this.displayBaseRow, drawSeq);
       this.text.dropPicturePixelOverlayUpTo(pixel, this.displayBaseRow, drawSeq);
     }
-    this.text.dropCells(covered);
     this.presentationDirty = true;
   }
 
