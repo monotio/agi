@@ -54,7 +54,6 @@ export function useWorkspaceParts(input: {
     deletedParts,
     groupMetadata,
     sessionOpen,
-    writeConflict,
     editingPaused,
     actionBusy,
     content,
@@ -66,6 +65,9 @@ export function useWorkspaceParts(input: {
     refresh,
     draftChanged,
     flushWriteBuffers,
+    getConnection,
+    ownsConnection,
+    beginAction,
     workingSnapshot,
     revision,
     madeRoomArt,
@@ -97,14 +99,13 @@ export function useWorkspaceParts(input: {
   }
   /** Stage a new state name against the current project's complete working bindings. */
   async function nameState(input: StateBindingInput): Promise<StateBindingError | undefined> {
-    const owner = session.value;
-    const isCurrent = () =>
-      owner && !owner.closed && session.value === owner && engine.getProjectSession() === owner;
+    const active = getConnection();
     const unavailable = { field: "name", message: "Open the game to add a name." } as const;
-    if (!owner || !isCurrent()) return unavailable;
+    if (!active) return unavailable;
+    const { owner } = active;
     try {
       await owner.drafts().ready;
-      if (!isCurrent()) return unavailable;
+      if (!ownsConnection(active)) return unavailable;
       if (editingPaused.value || actionBusy.value)
         return { field: "name", message: "Editing is paused. Try again when editing resumes." };
       const prepared = prepareStateBinding(
@@ -115,7 +116,7 @@ export function useWorkspaceParts(input: {
       edit("bindings", prepared.content);
       openPart("state");
     } catch (cause) {
-      if (!isCurrent()) return unavailable;
+      if (!ownsConnection(active)) return unavailable;
       return { field: "name", message: cause instanceof Error ? cause.message : String(cause) };
     }
   }
@@ -622,13 +623,14 @@ export function useWorkspaceParts(input: {
   async function wordChange(
     action: { from: number; to: number; word?: string } | { remove: string },
   ): Promise<void> {
-    if (editingPaused.value) return;
+    const active = getConnection();
+    if (!active || editingPaused.value) return;
     try {
-      if (writeConflict.value) throw new Error(session.value!.saveStatus().message);
-      await flushWriteBuffers();
-      const captured = workingSnapshot();
-      if (!captured) return;
+      await flushWriteBuffers(active);
+      if (!ownsConnection(active)) return;
       const { changeMeaning, removeMeaningWord } = await import("./wordsAnalysis.ts");
+      if (!ownsConnection(active) || editingPaused.value) return;
+      const captured = active.owner.workingSnapshot();
       const document = captured.read("words")!.content;
       const words =
         typeof document === "string"
@@ -647,6 +649,7 @@ export function useWorkspaceParts(input: {
             ? `Removed word ${action.remove}`
             : `Changed meaning ${action.from} to ${action.to}`,
       });
+      if (!ownsConnection(active)) return;
       if (!["committed", "unchanged", "draft"].includes(result.status))
         throw new Error("Check Problems before changing this meaning.");
       draftChanged(true);
@@ -654,6 +657,7 @@ export function useWorkspaceParts(input: {
       editor.error.value = "";
       refresh();
     } catch (cause) {
+      if (!ownsConnection(active)) return;
       editor.error.value = cause instanceof Error ? cause.message : String(cause);
     }
   }
@@ -666,13 +670,14 @@ export function useWorkspaceParts(input: {
     action: WorkspaceAction,
     options: { stay?: boolean } = {},
   ): Promise<number | undefined> {
-    if (editingPaused.value || actionBusy.value) return undefined;
+    const active = getConnection();
+    if (!active || editingPaused.value || actionBusy.value) return undefined;
     let added: number | undefined;
-    actionBusy.value = true;
+    const finish = beginAction(active);
     try {
-      await flushWriteBuffers();
-      const capture = workingSnapshot();
-      if (!capture) return;
+      await flushWriteBuffers(active);
+      if (!ownsConnection(active) || editingPaused.value) return;
+      const capture = active.owner.workingSnapshot();
       const prepared = prepareWorkspaceAction(capture, profile.value.id, action);
       if (!prepared.ok) throw new Error(prepared.message);
       const result = await engine.submitProjectEdit({
@@ -681,6 +686,7 @@ export function useWorkspaceParts(input: {
         origin: "logic",
         author: "creator",
       });
+      if (!ownsConnection(active)) return;
       if (!["committed", "unchanged", "draft"].includes(result.status))
         throw new Error("The action could not build. Check Problems and retry.");
       if (action.kind === "response") {
@@ -716,26 +722,28 @@ export function useWorkspaceParts(input: {
       if (!options.stay) guidedKind.value = undefined;
       editor.error.value = "";
     } catch (cause) {
+      if (!ownsConnection(active)) return;
       editor.error.value = String(cause instanceof Error ? cause.message : cause);
     } finally {
-      actionBusy.value = false;
-      refresh();
+      finish();
+      if (ownsConnection(active)) refresh();
     }
     return added;
   }
 
   async function deletePart(key: string, room?: number): Promise<void> {
     const review = partRemovalReview.value;
-    if (!session.value || editingPaused.value || actionBusy.value) {
+    const active = getConnection();
+    if (!active || editingPaused.value || actionBusy.value) {
       partRemovalReview.value = undefined;
       return;
     }
-    const owner = session.value;
+    const { owner } = active;
     let changes: readonly ProjectChange[] | undefined;
-    actionBusy.value = true;
+    const finish = beginAction(active);
     try {
-      await flushWriteBuffers();
-      if (session.value !== owner || editingPaused.value) {
+      await flushWriteBuffers(active);
+      if (!ownsConnection(active) || editingPaused.value) {
         if (partRemovalReview.value === review) partRemovalReview.value = undefined;
         return;
       }
@@ -756,10 +764,11 @@ export function useWorkspaceParts(input: {
         };
       } else changes = plan.changes;
     } catch (cause) {
+      if (!ownsConnection(active)) return;
       if (partRemovalReview.value === review) partRemovalReview.value = undefined;
       editor.error.value = cause instanceof Error ? cause.message : String(cause);
     } finally {
-      actionBusy.value = false;
+      finish();
     }
     if (changes) {
       try {
@@ -850,15 +859,16 @@ export function useWorkspaceParts(input: {
       return;
     }
     const kind = group === "PICTURES" ? "picture" : group === "VIEWS" ? "view" : "sound";
-    const owner = session.value;
-    actionBusy.value = true;
+    const active = getConnection();
+    if (!active) return;
+    const finish = beginAction(active);
     try {
       const view = kind === "view" ? await import("../../../../src/view/view.ts") : undefined;
       const sound =
         kind === "sound" ? await import("../../../../src/sound/document.ts") : undefined;
       const presets =
         kind === "sound" ? await import("../../../../src/sound/presets.ts") : undefined;
-      if (editingPaused.value || session.value !== owner) return;
+      if (editingPaused.value || !ownsConnection(active)) return;
       // Allocate after the imports, inside the busy turn they belong to, using
       // existing resource slots so deleting and re-adding a referenced picture
       // restores its number cleanly.
@@ -906,9 +916,10 @@ export function useWorkspaceParts(input: {
       }
       openPart(`${kind}:${num}`);
     } catch (cause) {
+      if (!ownsConnection(active)) return;
       editor.error.value = cause instanceof Error ? cause.message : String(cause);
     } finally {
-      actionBusy.value = false;
+      finish();
     }
   }
 

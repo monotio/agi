@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { stripTypeScriptTypes } from "node:module";
 import { createContainer } from "../../src/container/container.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
-import { occupiedProjectNumbers } from "../../src/authoring/projectRenumber.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
 import { commitProject, loadAuthoredGameWithHistoryLifetime } from "../src/project/gameStorage.ts";
@@ -112,10 +111,6 @@ const workspaceSource = readFileSync(
 );
 const workspaceSessionSource = readFileSync(
   new URL("../src/studio/workspace/useWorkspaceSession.ts", import.meta.url),
-  "utf8",
-);
-const workspacePartsSource = readFileSync(
-  new URL("../src/studio/workspace/useWorkspaceParts.ts", import.meta.url),
   "utf8",
 );
 const workspaceLaunchesSource = readFileSync(
@@ -315,14 +310,8 @@ test("workspace session turnover fences async work and clears session-owned regi
     "function refresh(): void {",
     "function clearSessionCaches(): void {",
   );
-  assert.ok(
-    refresh.indexOf("const ticket = ++imageRefresh") < refresh.indexOf("if (!owner) return"),
-    "closing without a session must invalidate imports already in flight",
-  );
-  assert.match(refresh, /const owner = session/);
-  assert.match(refresh, /session !== owner/);
+  assert.match(refresh, /ticket !== imageRefresh \|\| !ownsConnection\(active\)/);
   const attach = section(workspaceSessionSource, "function attach(): void {", "watch(gamePalette");
-  assert.match(attach, /drafts\.ready[\s\S]*session === owner[\s\S]*draftChanged\(true\)/);
   assert.match(attach, /clearSessionCaches\(\)/);
   const unmount = section(workspaceSessionSource, "onScopeDispose(() => {", "  return {");
   assert.match(unmount, /clearSessionCaches\(\)/);
@@ -344,136 +333,6 @@ test("workspace session turnover fences async work and clears session-owned regi
     occurrences(shellUnmount, 'document.removeEventListener("focusout", trackGameFocus)'),
     1,
   );
-});
-
-function deletePartHarness(flush: Promise<void>) {
-  const body = stripTypeScriptTypes(
-    section(workspacePartsSource, "async function deletePart", "function applyPartRemoval"),
-  );
-  const editingPaused = { value: false };
-  const actionBusy = { value: false };
-  const partRemovalReview = { value: undefined };
-  const deleteRoomTests = { value: false };
-  const editor = { error: { value: "" } };
-  const applied: unknown[] = [];
-  const owner = {
-    workingSnapshot: () => ({
-      read: () => ({ content: "present" }),
-    }),
-  };
-  const evaluate = new Function(
-    "editingPaused",
-    "actionBusy",
-    "partRemovalReview",
-    "session",
-    "flushWriteBuffers",
-    "preparePartDraftRemoval",
-    "profile",
-    "deleteRoomTests",
-    "editor",
-    "applyPartRemoval",
-    `${body}; return deletePart;`,
-  );
-  const deletePart = evaluate(
-    editingPaused,
-    actionBusy,
-    partRemovalReview,
-    { value: owner },
-    () => flush,
-    () => ({ problems: [], changes: ["delete"] }),
-    { value: {} },
-    deleteRoomTests,
-    editor,
-    (changes: unknown) => applied.push(changes),
-  ) as (key: string) => Promise<void>;
-  return { deletePart, actionBusy, applied };
-}
-
-test("a second delete cannot enter the same flush and apply the part twice", async () => {
-  let releaseFlush!: () => void;
-  const flush = new Promise<void>((resolve) => {
-    releaseFlush = resolve;
-  });
-  const harness = deletePartHarness(flush);
-  const first = harness.deletePart("picture:1");
-  assert.equal(harness.actionBusy.value, true);
-  const second = harness.deletePart("picture:1");
-  await second;
-  releaseFlush();
-  await first;
-  assert.equal(harness.applied.length, 1);
-  assert.equal(harness.actionBusy.value, false);
-});
-
-function addHarness(viewModule: Promise<unknown>, documents: Record<string, string>) {
-  const body = stripTypeScriptTypes(
-    section(workspacePartsSource, "async function add", "onScopeDispose(() => {"),
-  ).replace('await import("../../../../src/view/view.ts")', "await viewModule");
-  const editingPaused = { value: false };
-  const actionBusy = { value: false };
-  const editor = { error: { value: "" } };
-  const edits: string[] = [];
-  const opened: string[] = [];
-  const evaluate = new Function(
-    "editingPaused",
-    "actionBusy",
-    "guidedAction",
-    "text",
-    "nextWordGroup",
-    "edit",
-    "openPart",
-    "occupiedProjectNumbers",
-    "workingSnapshot",
-    "profile",
-    "editor",
-    "session",
-    "viewModule",
-    `${body}; return add;`,
-  );
-  const add = evaluate(
-    editingPaused,
-    actionBusy,
-    async () => {},
-    () => undefined,
-    () => 1,
-    (key: string) => edits.push(key),
-    (key: string) => opened.push(key),
-    occupiedProjectNumbers,
-    () => ({ documents: () => documents }),
-    { value: { id: "2.936" } },
-    editor,
-    { value: {} },
-    viewModule,
-  ) as (group: string, option?: string) => Promise<void>;
-  return { add, actionBusy, edits, opened };
-}
-
-test("adding art picks the lowest absent resource number so a deleted picture can be replaced", async () => {
-  const harness = addHarness(Promise.resolve({ buildView: () => new Uint8Array([1]) }), {
-    "view:1": "present",
-    "logic:1": "load.pic(v0); draw.pic(v0); return;",
-  });
-  await harness.add("VIEWS");
-  await harness.add("PICTURES");
-  assert.deepEqual(harness.edits, ["view:2", "picture:1"]);
-  assert.deepEqual(harness.opened, ["view:2", "picture:1"]);
-  assert.equal(harness.actionBusy.value, false);
-});
-
-test("a resource add holds its busy turn across the editor module import", async () => {
-  let releaseView!: (value: unknown) => void;
-  const viewModule = new Promise<unknown>((resolve) => {
-    releaseView = resolve;
-  });
-  const harness = addHarness(viewModule, {});
-  const first = harness.add("VIEWS");
-  assert.equal(harness.actionBusy.value, true);
-  const second = harness.add("VIEWS");
-  await second;
-  releaseView({ buildView: () => new Uint8Array([1]) });
-  await first;
-  assert.equal(harness.edits.length, 1);
-  assert.equal(harness.actionBusy.value, false);
 });
 
 function gamepadPollingHarness() {

@@ -270,12 +270,17 @@ export function useWorkspaceLaunches(input: {
   editor.selectLaunch.value = selectLaunch;
   editor.showRoom.value = showRoom;
   let launchSerial = 0;
-  async function runSelectedLaunch(entry?: {
-    room: number;
-    beginning: boolean;
-    fromMyGame: boolean;
-    state?: Launch;
-  }): Promise<void> {
+  async function runSelectedLaunch(
+    entry?: {
+      room: number;
+      beginning: boolean;
+      fromMyGame: boolean;
+      state?: Launch;
+    },
+    current?: () => boolean,
+  ): Promise<void> {
+    const active = project.getConnection();
+    if (!active || current?.() === false) return;
     const serial = ++launchSerial;
     const room = entry?.room ?? editor.actionRoom.value;
     if (room === undefined) throw new Error("Open a room to play it.");
@@ -288,6 +293,7 @@ export function useWorkspaceLaunches(input: {
       fromMyGame: entry?.fromMyGame ?? editor.selectedLaunch.value === "my-game",
       ...(state ? { state } : {}),
     });
+    if (!project.ownsConnection(active) || current?.() === false) return;
     if (!result.ok) throw new Error(result.reason ?? "Launch could not start. Try again.");
     if (serial === launchSerial && input.creating()) {
       returnRoom.value = result.returnRoom;
@@ -372,6 +378,14 @@ export function useWorkspaceLaunches(input: {
   const returnRoom = ref<number>();
   const visitingRoom = ref<number>();
   const visitBusy = ref(false);
+  watch(
+    project.session,
+    () => {
+      visitBusy.value = false;
+      returnRoom.value = visitingRoom.value = undefined;
+    },
+    { flush: "sync" },
+  );
 
   watch(
     () => input.creating(),
@@ -411,10 +425,14 @@ export function useWorkspaceLaunches(input: {
     }
   });
   async function backToGame(openRoom = true): Promise<void> {
+    const active = project.getConnection();
+    if (!active || visitBusy.value) return;
     visitBusy.value = true;
     try {
       await flushWorkspace();
+      if (!project.ownsConnection(active)) return;
       const result = await engine.visitRoom("back");
+      if (!project.ownsConnection(active)) return;
       if (!result.ok) throw new Error(result.reason);
       returnRoom.value = visitingRoom.value = undefined;
       if (openRoom) {
@@ -425,9 +443,10 @@ export function useWorkspaceLaunches(input: {
         else editor.selected.value = undefined;
       }
     } catch (cause) {
+      if (!project.ownsConnection(active)) return;
       editor.error.value = cause instanceof Error ? cause.message : String(cause);
     } finally {
-      visitBusy.value = false;
+      if (project.ownsConnection(active)) visitBusy.value = false;
     }
   }
 
@@ -441,13 +460,18 @@ export function useWorkspaceLaunches(input: {
     })),
   );
   async function playHere(target: PlayHereTarget): Promise<void> {
+    const active = project.getConnection();
+    if (!active) return;
     try {
       await flushWorkspace();
+      if (!project.ownsConnection(active)) return;
       const result = await engine.playHere(target);
+      if (!project.ownsConnection(active)) return;
       if (!result.ok) throw new Error(result.reason);
       editor.focus.value = false;
       document.querySelector<HTMLInputElement>('[data-testid="input-line"]')?.focus();
     } catch (cause) {
+      if (!project.ownsConnection(active)) return;
       editor.error.value = cause instanceof Error ? cause.message : String(cause);
     }
   }

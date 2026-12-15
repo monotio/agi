@@ -154,7 +154,6 @@ export function useWorkspaceSession(input: {
     if (retired || !owner || engine.getProjectSession() !== owner) return;
     if (owner.closed) {
       busyActions.clear();
-      partsBusy.value = false;
     }
     const active = connection;
     const capture = owner.capture();
@@ -226,7 +225,6 @@ export function useWorkspaceSession(input: {
       const active = next ? { owner: next } : undefined;
       connection = active;
       busyActions.clear();
-      partsBusy.value = false;
       sessionOpen.value = session !== null;
       historySummary.update(undefined);
       optimistic.value = {};
@@ -379,15 +377,9 @@ export function useWorkspaceSession(input: {
     return [{ key, content: value }];
   }
 
-  const partsBusy = ref(false);
   const imageBusy = ref(false);
   const busyActions = shallowReactive(new Set<symbol>());
-  const actionBusy = computed({
-    get: () => busyActions.size > 0 || partsBusy.value,
-    set: (busy: boolean) => {
-      partsBusy.value = busy;
-    },
-  });
+  const actionBusy = computed(() => busyActions.size > 0);
   function beginAction(active: WorkspaceConnection): () => void {
     const token = Symbol();
     busyActions.add(token);
@@ -554,6 +546,22 @@ export function useWorkspaceSession(input: {
     if (!location) return;
     updateHooks.revealProblem?.(location.problem);
   }
+
+  /** Keep edits made after the proposal, including edits to a newly forked game. */
+  function prepareUpdateSave(active: WorkspaceConnection) {
+    const { owner } = active;
+    const source = owner.drafts();
+    const version = source.editVersion();
+    return async () => {
+      requireConnection(active);
+      await owner.flush();
+      requireConnection(active);
+      const current = owner.drafts();
+      if (current === source) await source.clear(version);
+      // A remix adopts the old drafts. Its own creator edits start at zero.
+      else if (source.editVersion() === version) await current.clear(0);
+    };
+  }
   async function updateGame(restartRoom = true, launchOverride?: "beginning"): Promise<void> {
     const active = getConnection();
     if (!active || actionBusy.value || imageBusy.value || editingPaused.value) return;
@@ -602,6 +610,7 @@ export function useWorkspaceSession(input: {
       }
       const updatedParts = pendingParts.parts(snapshot.value, changes).length;
       const waiting = engine.state.modal !== null || engine.state.waitingForKey;
+      const saveUpdate = prepareUpdateSave(active);
       const result = await owner.update(changes, restartRoom, restartRoom ? launch : undefined);
       requireConnection(active);
       if (!["committed", "unchanged", "draft"].includes(result.status)) {
@@ -620,15 +629,12 @@ export function useWorkspaceSession(input: {
               : "The game needs a fresh room. Choose Update and restart.";
         return;
       }
-      await owner.flush();
-      requireConnection(active);
-      await owner.drafts().clear();
+      await saveUpdate();
       requireConnection(active);
       if (restartRoom && fromMyGame) {
         await runSelectedLaunch(active, launch);
         requireConnection(active);
       }
-      clearDraftOverlay();
       editor.updatedParts.value = updatedParts;
       editor.updateResult.value = updatedParts
         ? restartRoom
@@ -1095,6 +1101,6 @@ export function useWorkspaceSession(input: {
     nameVersion,
     clearVersionName,
     clearNativeTextCaches,
-    clearDraftOverlay,
+    prepareUpdateSave,
   };
 }

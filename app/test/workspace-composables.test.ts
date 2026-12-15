@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { computed, effectScope, nextTick, reactive } from "vue";
+import { computed, createApp, effectScope, nextTick, onScopeDispose, reactive } from "vue";
+import { useWorkspaceParts } from "../src/studio/workspace/useWorkspaceParts.ts";
+import { createCreateWorkspace } from "../src/shell/useCreateWorkspace.ts";
 import { ProjectModel } from "../../src/authoring/projectModel.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { prepareProjectRenumber } from "../../src/authoring/projectRenumber.ts";
@@ -100,7 +102,13 @@ function harness(
   });
   const engine = {
     state,
-    roomMap: { currentRoom: computed(() => null) },
+    currentGame: () => undefined,
+    roomMap: {
+      currentRoom: computed(() => null),
+      resources: computed(() => ({ scans: new Map(), shared: new Set(), picture: new Set() })),
+      graph: computed(() => ({ nodes: [] })),
+      analysisStatus: computed(() => "ready"),
+    },
     getProjectSession: () => current,
     ...engineHooks,
   } as unknown as EngineApi;
@@ -155,8 +163,8 @@ test("session switches clear drafts, overlays and session subscriptions", async 
 const logicKey = "logic:1";
 const originalLogic = "return;";
 
-function openSession(projectId: string, runToken = projectId) {
-  const documents = { "logic:0": originalLogic, [logicKey]: originalLogic };
+function openSession(projectId: string, runToken = projectId, currentLogic = originalLogic) {
+  const documents = { "logic:0": originalLogic, [logicKey]: currentLogic };
   const compiled = compileProjectDocuments({
     files: Object.fromEntries(createContainer().files),
     documents,
@@ -227,6 +235,165 @@ function blockDraftAction(owner: ProjectSession, key: "flush" | "clear") {
     release: (error?: Error) => resume.resolve(error),
   };
 }
+
+test("Update keeps a later LOGIC edit as a draft while saving the earlier change", async (t) => {
+  const owner = openSession("workspace-continued-typing");
+  const h = harness(owner);
+  const applied = "// in the game\nreturn;";
+  const next = "// still typing\nreturn;";
+  const saving = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  try {
+    await saveDraft(owner, applied);
+    const flush = owner.flush.bind(owner);
+    t.mock.method(owner, "flush", async () => {
+      if (owner.model.capture().read(logicKey)?.content === applied) {
+        saving.resolve();
+        await resume.promise;
+      }
+      await flush();
+    });
+    const operation = h.editor.update.value!(false);
+    try {
+      await Promise.race([
+        saving.promise,
+        operation.then(() => assert.fail("Update did not reach the game save.")),
+      ]);
+      h.workspace.edit(logicKey, next);
+    } finally {
+      resume.resolve();
+      await operation;
+    }
+    await owner.drafts().flush();
+    assert.equal(owner.model.capture().read(logicKey)?.content, applied);
+    assert.equal(owner.workingSnapshot().read(logicKey)?.content, next);
+    assert.equal(h.workspace.content(logicKey), next);
+    assert.equal(h.editor.save.value, "Draft saved");
+    h.scope.stop();
+    owner.dispose();
+    const reopened = openSession("workspace-continued-typing", "reopened", applied);
+    try {
+      await reopened.ready;
+      await reopened.drafts().ready;
+      assert.equal(reopened.workingSnapshot().read(logicKey)?.content, next);
+    } finally {
+      reopened.dispose();
+    }
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+function mountParts(h: ReturnType<typeof harness>) {
+  const host = new EventTarget();
+  Object.defineProperty(globalThis, "window", { value: host, configurable: true });
+  const parts = createApp({}).runWithContext(() =>
+    h.scope.run(() =>
+      useWorkspaceParts({
+        creating: () => true,
+        engine: h.engine,
+        editor: h.editor,
+        project: h.workspace,
+        workspace: createCreateWorkspace({ panelDock: () => undefined }),
+        profile: () => PROFILES["2.936"],
+      }),
+    )!,
+  );
+  h.scope.run(() => onScopeDispose(() => Reflect.deleteProperty(globalThis, "window")));
+  return parts;
+}
+
+test("a second delete cannot enter the same flush and apply the part twice", async (t) => {
+  const owner = openSession("workspace-delete-part");
+  const h = harness(owner);
+  try {
+    await owner.ready;
+    await owner.drafts().ready;
+    h.workspace.edit("picture:1", "end\n");
+    const parts = mountParts(h);
+    const store = owner.drafts();
+    const stage = t.mock.method(store, "stageTransaction");
+    const gate = blockDraftAction(owner, "flush");
+    const operation = parts.deletePart("picture:1");
+    try {
+      await gate.waitFor(operation);
+      assert.equal(h.editor.busy.value, true);
+      await parts.deletePart("picture:1");
+    } finally {
+      gate.release();
+      await operation;
+    }
+    assert.equal(stage.mock.callCount(), 1);
+    assert.equal(owner.workingSnapshot().read("picture:1"), undefined);
+    assert.equal(h.editor.busy.value, false);
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+test("adding art uses the first free slot and holds busy until the editor module loads", async () => {
+  const owner = openSession("workspace-add-art");
+  const h = harness(owner);
+  try {
+    await owner.ready;
+    await owner.drafts().ready;
+    const parts = mountParts(h);
+    const first = parts.add("VIEWS");
+    assert.equal(h.editor.busy.value, true);
+    await parts.add("VIEWS");
+    await first;
+    assert.equal(h.editor.busy.value, false);
+    assert.equal(h.editor.selected.value, "view:1");
+    assert.equal(owner.workingSnapshot().read("view:2"), undefined);
+    await parts.add("VIEWS");
+    await parts.add("PICTURES");
+    assert.deepEqual(h.editor.tabs.value, ["view:1", "view:2", "picture:1"]);
+    assert.ok(owner.workingSnapshot().read("picture:1"));
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+test("late guided actions leave the new game's notice and busy state alone", async () => {
+  const owner = openSession("workspace-guided-old");
+  const replacement = openSession("workspace-guided-new");
+  const h = harness(owner);
+  try {
+    await saveDraft(owner, "// first\nreturn;");
+    await saveDraft(replacement, "// second\nreturn;");
+    const parts = mountParts(h);
+    const before = blockDraftAction(owner, "flush");
+    const after = blockDraftAction(replacement, "flush");
+    const oldAction = parts.guidedAction({ kind: "add-room", title: "Old room" });
+    try {
+      await before.waitFor(oldAction);
+      h.switchSession(replacement);
+      await nextTick();
+      const newAction = h.workspace.nameVersion("New");
+      try {
+        await after.waitFor(newAction);
+        h.editor.error.value = "Current notice";
+        before.release();
+        await oldAction;
+        assert.equal(h.editor.error.value, "Current notice");
+        assert.equal(h.editor.busy.value, true);
+      } finally {
+        after.release();
+        await newAction;
+      }
+    } finally {
+      before.release();
+      await oldAction;
+    }
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+    replacement.dispose();
+  }
+});
 
 test("naming a version writes to the game that started the action", async () => {
   const owner = openSession("workspace-name-control");

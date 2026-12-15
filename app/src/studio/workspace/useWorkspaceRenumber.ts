@@ -82,6 +82,7 @@ export function useWorkspaceRenumber(input: {
         currentRoom: engine.roomMap.currentRoom.value,
         beginning: editor.actionBeginning.value,
       });
+      const saveUpdate = project.prepareUpdateSave(active);
       const result = await owner.update(changes, restart, restart ? launch : undefined, {
         key: resource,
         number: Number(plan.key.split(":")[1]),
@@ -99,11 +100,9 @@ export function useWorkspaceRenumber(input: {
               "The change could not apply. Try again.");
         return;
       }
-      await owner.flush();
+      await saveUpdate();
       if (!project.ownsConnection(active)) return;
-      await owner.drafts().clear();
-      if (!project.ownsConnection(active)) return;
-      project.clearDraftOverlay();
+      project.draftChanged(true);
       editor.tabs.value = editor.tabs.value.map((key) => (key === resource ? plan.key : key));
       project.editorEpoch.value++;
       project.clearNativeTextCaches();

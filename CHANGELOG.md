@@ -5,7 +5,7 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 ## [Unreleased]
 
-## [1.3.1] - 2026-12-14
+## [1.3.1] - 2026-12-15
 
 Foundation, reliability, and Studio crafting polish release preparing the codebase for 1.4.
 
@@ -67,8 +67,12 @@ Foundation, reliability, and Studio crafting polish release preparing the codeba
   currently loaded resource drops removed room caches cleanly during room
   relaunch instead of failing with `Recorded view resource is missing`, and
   refusal reasons surface directly in the dialog.
-- **Sound editor drag**: dragging a note vertically to change its pitch moves
-  the note instead of treating the drag as a click-to-delete.
+- **Sound editor** now edits notes in the selected voice. Dragging a note changes
+  its pitch or timing. Clicking a resize handle leaves the length alone.
+- **Game state** keeps existing names visible while you correct an invalid or
+  duplicate flag or variable name.
+- **Studio** keeps pending updates, version names and discard actions with the
+  project that started them. Edits made while Update saves stay in the draft.
 - **Words editor**: missed sentences with an unknown word now show only
   **Teach "<word>"…** (which already includes the inline response form) rather
   than showing **Answer it** beside it.
