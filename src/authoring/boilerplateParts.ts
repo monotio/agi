@@ -149,13 +149,19 @@ export function deathWindowSource(bindings: Bindings = {}): string {
   return `set(${systemOperand("flag", 15, bindings)}); print("You have died.\\n\\nPress F7 to restore, F9 to restart, or ESC for the menu.");`;
 }
 
-// stop.update takes a literal object index. Every active actor must leave the
-// updating list before the print, since the renderer redraws that list each cycle.
-const STOP_ACTOR_UPDATES = Array.from({ length: 32 }, (_, row) =>
-  Array.from({ length: 8 }, (_, col) => `stop.update(o${row * 8 + col});`).join(" "),
-).join("\n  ");
-
-export function deathSetupSource(names: { dead: string; sound: string; done: string }): string {
+export function deathSetupSource(
+  names: { dead: string; sound: string; done: string },
+  maximumDrawableObjectIndex = 255,
+): string {
+  // stop.update takes a literal object index. Stop each declared actor before
+  // the print so the updating list cannot erase window pixels next cycle.
+  const count = Math.min(maximumDrawableObjectIndex, 255) + 1;
+  const stopActorUpdates = Array.from({ length: Math.ceil(count / 8) }, (_, row) =>
+    Array.from(
+      { length: Math.min(8, count - row * 8) },
+      (_, col) => `stop.update(o${row * 8 + col});`,
+    ).join(" "),
+  ).join("\n  ");
   return `set(${names.dead});
   program.control();
   stop.motion(o0);
@@ -171,7 +177,7 @@ export function deathSetupSource(names: { dead: string; sound: string; done: str
   load.sound(${names.sound});
   sound(${names.sound}, ${names.done});
   // Hold every actor in its current pose while the room logic is paused.
-  ${STOP_ACTOR_UPDATES}`;
+  ${stopActorUpdates}`;
 }
 
 export function deathInputSource(bindings: Bindings = {}): string {
@@ -207,6 +213,7 @@ ${menuDispatchSource(bindings, true)}`;
 export function gameOverSource(
   names: { gameOverLogic: string; dead: string; sound: string; done: string },
   bindings: Bindings = {},
+  maximumDrawableObjectIndex = 255,
 ): string {
   const room = systemOperand("variable", 0, bindings);
   const window = deathWindowSource(bindings);
@@ -221,7 +228,7 @@ ${MENU_CONTROLLERS}${MENU_MESSAGES}if (!isset(${names.dead})) {
     ${menuSetupSource(bindings).replaceAll("\n  ", "\n    ")}
   }
   ${MENU_KEYS}
-  ${deathSetupSource(names)}
+  ${deathSetupSource(names, maximumDrawableObjectIndex)}
   ${window}
   return;
 }

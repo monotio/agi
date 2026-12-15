@@ -9,6 +9,7 @@ import { validateAuthoringState } from "../src/authoring/authoringState.ts";
 import { ProjectDraft } from "../src/authoring/projectDraft.ts";
 import { createStarterProject, type StarterKind } from "../src/authoring/starterProject.ts";
 import { firstRoomChanges } from "../src/authoring/firstRoom.ts";
+import { buildObjectFile } from "../src/authoring/inventory.ts";
 import {
   prepareGuidedAddRoom,
   prepareGuidedBoilerplate,
@@ -46,7 +47,7 @@ function workspace(kind: StarterKind = "starter") {
 }
 
 /** A draft workspace over the blank game's first room: no template bindings. */
-function firstRoomWorkspace() {
+function firstRoomWorkspace(maximumDrawableObjectIndex?: number) {
   const blank = createStarterProject("blank");
   const documents = Object.fromEntries(
     firstRoomChanges().map((change) => [change.key, change.content!]),
@@ -58,6 +59,8 @@ function firstRoomWorkspace() {
   });
   assert.ok(built.build, "the first room documents must compile");
   const files = Object.fromEntries(built.build.files());
+  if (maximumDrawableObjectIndex !== undefined)
+    files["OBJECT"] = buildObjectFile([], PROFILE, maximumDrawableObjectIndex);
   const sources: Record<string, string> = {};
   for (const key of ["logic:0", "logic:1", "picture:1"]) sources[key] = documents[key] as string;
   const read = readProjectDocuments({
@@ -219,6 +222,22 @@ describe("boilerplate parts", () => {
     for (const name of ["game_over_logic", "dead", "game_over_sound", "death_done"])
       assert.deepEqual(Object.keys(bindings[name]).sort(), ["kind", "num"], name);
     assert.ok(bindings.dead.num >= 32, "the dead flag clears the interpreter-owned band");
+  });
+
+  test("Game over freezes every declared actor without addressing slots beyond OBJECT", () => {
+    for (const maximum of [0, 7]) {
+      const { ctx } = firstRoomWorkspace(maximum);
+      const op = mustPrepare(prepareGuidedBoilerplate(ctx, { part: "game-over" }));
+      const source = op.changes.find((change) => change.key.startsWith("logic:"))!
+        .content as string;
+      const stops = [...source.matchAll(/stop\.update\(o(\d+)\);/g)].map((match) =>
+        Number(match[1]),
+      );
+      assert.deepEqual(
+        stops,
+        Array.from({ length: maximum + 1 }, (_, index) => index),
+      );
+    }
   });
 
   test("Score screen compiles to the hand-derived bytes", () => {

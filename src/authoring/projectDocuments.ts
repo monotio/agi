@@ -590,7 +590,8 @@ export function untouchedLegacyLogicKeys(input: {
   );
 }
 
-function inventoryLimit(container: GameContainer, profile: AgiProfile): number {
+/** Maximum drawable-object index declared by the project's OBJECT header. */
+export function inventoryLimit(container: GameContainer, profile: AgiProfile): number {
   const bytes = container.files.get("OBJECT");
   if (!bytes || profile.inventoryHeaderBytes < 3) return 255;
   const decoded = decodeInventoryFile(bytes, profile);

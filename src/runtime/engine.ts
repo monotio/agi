@@ -4822,9 +4822,9 @@ export class Engine {
   }
 
   /**
-   * The suspended pass, serialized for a host checkpoint, or null when the
-   * engine is not parked at a serializable boundary. A pass parked behind a
-   * live host request (a prompt, the selector, a confirmation, room
+   * The suspended pass and any persistent window, serialized for a host
+   * checkpoint. An empty stack carries a window between passes. A pass parked
+   * behind a live host request (a prompt, the selector, a confirmation, room
    * authoring) has no resumable record: its continuation is meaningless
    * without the answer only the host can produce.
    */
@@ -4837,11 +4837,15 @@ export class Engine {
       (this.executionArmed && (this.pendingLogic !== null || this.cycleCursor !== null))
     )
       throw new Error("Instruction debugging requires a completed cycle checkpoint.");
-    if (this.pendingLogic === null) return null;
+    if (
+      this.pendingLogic === null &&
+      (this.persistentWindow === null || this.modal !== null || this.pendingInteraction !== null)
+    )
+      return null;
     if (this.parkedClockWait) return null;
     if (this.pendingInteraction !== null && this.pendingInteraction.kind !== "key") return null;
     return {
-      frames: this.pendingLogic.map((frame) => ({
+      frames: (this.pendingLogic ?? []).map((frame) => ({
         logic: frame.logic,
         pc: frame.pc,
         // The byte hash, not an instance counter: a reloaded engine holding
@@ -4910,7 +4914,7 @@ export class Engine {
   }
 
   /**
-   * Rebuild a parked pass captured by `captureContinuation`. When the
+   * Rebuild the window and any parked pass captured by `captureContinuation`. When the
    * container was patched after the snapshot, the parked pass points at
    * superseded bytecode: the windows it held open are peeled back — innermost
    * first — and the next tick starts a fresh pass on the new resources
@@ -4944,11 +4948,13 @@ export class Engine {
       return;
     }
     this.text.clearWindowOverlay();
-    this.pendingLogic = continuation.frames.map((frame) => ({
-      logic: frame.logic,
-      resource: this.loadLogic(frame.logic),
-      pc: frame.pc,
-    }));
+    if (continuation.frames.length > 0) {
+      this.pendingLogic = continuation.frames.map((frame) => ({
+        logic: frame.logic,
+        resource: this.loadLogic(frame.logic),
+        pc: frame.pc,
+      }));
+    }
     for (const m of continuation.modals) {
       const serial = ++this.modalSerialCounter;
       switch (m.kind) {
@@ -5052,10 +5058,9 @@ export class Engine {
    * boundary is not a safe one to snapshot.
    *
    * Wraps the authentic `save.game` image with the host's screen sequence,
-   * text and draw ages, plus the suspended pass when the interpreter is
-   * parked at a resumable boundary — an open window or a have.key wait — so
-   * the checkpoint restores the identical instruction. Snapshots still need
-   * a safe boundary:
+   * text and draw ages, plus any persistent window and suspended pass. At a
+   * resumable park, the checkpoint restores the identical instruction.
+   * Snapshots still need a safe boundary:
    *
    * - A suspended host request (a prompt, the selector, a confirmation, room
    *   authoring) owns an answer only the host can produce; the snapshot is
@@ -5074,16 +5079,18 @@ export class Engine {
   private captureHostImage(allowUndrawn: boolean): Uint8Array | null {
     if (this.hostRoomEntryPending) return null;
     if (this.messageUpdatePending) return null;
+    // A re-entrant print callback can see the window before the pass finishes.
+    if (this.persistentWindow !== null && this.activation !== null) return null;
     // Window and parked-pass state travels in the continuation record. A
     // boundary it cannot describe — a live host request, or surface-owning
-    // state without a parked pass to resume — still refuses the snapshot.
+    // state without a resumable record — still refuses the snapshot.
     // A record arms only once its call threw HostWait, so a snapshot taken
     // re-entrantly from a synchronous host callback stays allowed.
     const continuation = this.captureContinuation();
     if (continuation === null) {
       if (this.pendingLogic !== null) return null;
       if (this.pendingInteraction !== null) return null;
-      if (this.modal !== null || this.persistentWindow !== null) return null;
+      if (this.modal !== null) return null;
     }
     if (this.textMode || !this.hostScreenRecorded) return null;
     // Nothing to resume before the first room has drawn. The shadow record
@@ -5193,10 +5200,8 @@ export class Engine {
         Object.assign(this.objects[i]!, presentation.draws[i]!);
       // Parser edits are transient, as in an authentic restore; redraw the
       // engine-owned controls over the restored game captions.
-      if (!options.preservePresentation) {
-        this.drawStatus();
-        this.drawInputRow();
-      }
+      if (!options.preservePresentation)
+        this.restoreHostControls(candidate.persistentWindow?.window);
       this.host.setTextMode?.(false);
     }
     // The parked pass restores after presentation: a patch-mismatched
@@ -5212,6 +5217,27 @@ export class Engine {
     // Host authoring: the checkpoint's own boot block already ran, so the
     // installed LOGIC 0's script.size never runs again on this resume.
     this.raiseToAuthoredScriptFloor();
+  }
+
+  /** Refresh the controls while preserving cells the open window still covers. */
+  private restoreHostControls(window?: WindowOverlay): void {
+    const covered: SavedRect[] = [];
+    if (window) {
+      const left = Math.max(0, window.x0 >> 3);
+      const right = Math.min(TEXT_COLS - 1, window.x1 >> 3);
+      const top = window.y0 >> 3;
+      const bottom = window.y1 >> 3;
+      for (const row of new Set([this.statusRow, this.inputRow])) {
+        if (row < 0 || row >= TEXT_ROWS || row < top || row > bottom) continue;
+        for (let col = left; col <= right; col++) {
+          if (this.text.written[row * TEXT_COLS + col]! <= window.seq)
+            covered.push(this.text.save(row, col, row, col));
+        }
+      }
+    }
+    this.drawStatus();
+    this.drawInputRow();
+    for (const cell of covered) this.text.restore(cell);
   }
 
   /**

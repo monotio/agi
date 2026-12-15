@@ -1812,9 +1812,8 @@ export interface HostImage {
   screen: ReplayPair[] | null;
   presentation?: HostPresentation;
   /**
-   * The parked pass the snapshot was taken at — an open window or a have.key
-   * wait — so the resume restores the identical instruction, not a fresh pass.
-   * Absent from non-parked snapshots.
+   * Persistent window and parked pass, if present. An empty stack leaves the
+   * window open for the next logic pass.
    */
   continuation?: ParkedContinuation | null;
 }
@@ -1828,7 +1827,7 @@ export interface HostImage {
  * count, the pairs as block 4 encodes them, then a presence byte and optional
  * fixed-size presentation: f64 sequence, cells, u32 write stamps, and 256
  * draw records (f64 sequence and four i32 bounds). The envelope ends with a u32le
- * length and the parked-pass continuation as UTF-8 JSON (length 0: none),
+ * length and the continuation as UTF-8 JSON (length 0: none),
  * followed by optional UTF-8 JSON presentation and region metadata. Omitted
  * coverage means every stored text cell is intact. Omitted region means NTSC.
  * All numbers are little-endian.
@@ -2026,6 +2025,14 @@ export function decodeHostImage(bytes: Uint8Array): HostImage {
         allowWindow: version >= 2,
         textSequence: result.presentation?.seq ?? 0,
       });
+      const saved = result.continuation?.persistentWindow;
+      const seq = result.presentation?.seq;
+      if (
+        saved &&
+        seq !== undefined &&
+        ((saved.window?.seq ?? 0) > seq || saved.written.some((stamp) => stamp > seq))
+      )
+        throw new RangeError("Host autosave persistent window stamp exceeds its sequence.");
     } catch (error) {
       throw new RangeError(`host autosave continuation is invalid: ${(error as Error).message}`, {
         cause: error,

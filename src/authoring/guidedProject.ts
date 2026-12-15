@@ -71,6 +71,7 @@ import {
 import { actionSpec, conditionSpec, SAID_ANY_WORD, SAID_REST } from "../logic/opcodes.ts";
 import {
   compileProjectDocuments,
+  inventoryLimit,
   ProjectDocumentCompileError,
   readBindingsDocument,
 } from "./projectDocuments.ts";
@@ -1564,6 +1565,7 @@ export function prepareGuidedBoilerplate(
         done: done.name,
       },
       bindings,
+      inventoryLimit(env.savedContainer, env.profile),
     );
   } else {
     source = scoreSource(logicName, bindings);

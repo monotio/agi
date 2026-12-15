@@ -550,6 +550,103 @@ test("2.411 add.to.pic clears window-border overlay only on painted pixels, keep
   assert.equal(overlay[84 * 320 + 146], 5);
 });
 
+test("a nonblocking window resumes with holes in its frame and in the caption it covers", () => {
+  const container = gameWith(`
+    if (isset(f5)) {
+      configure.screen(0, 23, 24);
+      display(4, 5, "AB");
+      load.view(1); add.to.pic(1, 0, 0, 20, 32, 15, 4);
+      set(f15); print.at("Hi", 4, 5, 6);
+      add.to.pic(1, 0, 0, 20, 28, 15, 4);
+      add.to.pic(1, 0, 0, 22, 32, 15, 4);
+    }
+    if (isset(f33)) { close.window(); increment(v60); }`);
+  container.putResource(
+    "view",
+    1,
+    buildView({ loops: [{ cels: [{ width: 1, height: 1, pixels: [3] }] }] }),
+  );
+  let canSaveWhilePrinting: boolean | undefined;
+  const host = Object.assign(new SuspendingHost(), {
+    print() {
+      canSaveWhilePrinting = original.autosaveImage() !== null;
+    },
+  });
+  const original = new Engine(container, host, new Map());
+  original.tick();
+  assert.equal(canSaveWhilePrinting, false, "printing a window mid-pass is not a checkpoint");
+  assert.equal(original.continuationPending, false);
+  assert.equal(original.modalOpen, true);
+  const row = (engine: Engine, y: number, x: number, width: number) => {
+    const at = y * 320 + x;
+    return [...engine.getPresentation().windowOverlay.subarray(at, at + width)];
+  };
+  assert.deepEqual(row(original, 28, 40, 4), [0, 0, 5, 5]);
+  assert.deepEqual(row(original, 32, 40, 8), [0, 0, 0, 0, 255, 255, 0, 0]);
+
+  const image = original.autosaveImage();
+  assert.ok(image, "a persistent window can be saved between logic passes");
+  assert.equal(asReleasedHostImage(image), null);
+  const { image: save, screen, presentation, continuation } = decodeHostImage(image);
+  assert.ok(continuation?.persistentWindow);
+  const withoutStack = encodeHostImage(save, screen!, presentation, {
+    ...continuation,
+    keyWait: { condPc: 0, outcomes: [], haveKeyPolls: 0 },
+  });
+  assert.throws(() => decodeHostImage(withoutStack), /key wait requires a logic frame/);
+  const futureWindow = structuredClone(continuation);
+  futureWindow.persistentWindow!.window!.seq = presentation!.seq + 1;
+  assert.throws(
+    () => original.restoreImage(encodeHostImage(save, screen!, presentation, futureWindow)),
+    /persistent window stamp exceeds its sequence/,
+  );
+  assert.deepEqual(original.autosaveImage(), image, "a malformed image leaves the game intact");
+  const resumed = new Engine(container, new SuspendingHost(), new Map());
+  resumed.restoreImage(image);
+  assert.equal(resumed.continuationPending, false);
+  assert.equal(resumed.modalOpen, true);
+  assert.equal(resumed.textRow(4).slice(5, 7), "Hi");
+  assert.deepEqual(row(resumed, 28, 40, 4), [0, 0, 5, 5]);
+  assert.deepEqual(row(resumed, 32, 40, 8), [0, 0, 0, 0, 255, 255, 0, 0]);
+
+  const recording = original.recordingImage();
+  assert.ok(recording);
+  resumed.restoreImage(recording, { preservePresentation: true });
+  resumed.restoreReplayState(original.captureReplayState());
+  assert.deepEqual(resumed.recordingImage(), recording);
+  resumed.flags[33] = 1;
+  resumed.tick();
+  assert.equal(resumed.vars[60], 1, "the next tick starts a fresh logic pass");
+  assert.equal(resumed.modalOpen, false);
+  assert.equal(resumed.textRow(4).slice(5, 7), "AB");
+  assert.deepEqual(row(resumed, 32, 40, 8), [255, 255, 0, 0, 0, 0, 0, 0]);
+});
+
+test("a nonblocking window can cover the parser row across reload", () => {
+  const container = gameWith(`
+    if (isset(f5)) {
+      configure.screen(0, 4, 0);
+      accept.input();
+      set(f15); print.at("Hi", 4, 5, 6);
+    }`);
+  const host = new SuspendingHost();
+  const original = new Engine(container, host, new Map());
+  const resumed = new Engine(container, new SuspendingHost(), new Map());
+  original.tick();
+  const before = original.getPresentation();
+  assert.equal(original.textRow(4).slice(5, 7), "Hi");
+  resumed.restoreImage(original.autosaveImage()!);
+  assert.equal(resumed.textRow(4).slice(5, 7), "Hi");
+  assert.deepEqual(resumed.getPresentation().windowOverlay, before.windowOverlay);
+
+  host.keys.push(0x61);
+  original.tick();
+  assert.equal(original.inputEdit, "a");
+  resumed.restoreImage(original.autosaveImage()!);
+  assert.equal(resumed.inputEdit, "");
+  assert.equal(resumed.textRow(4).includes("a"), false, "reload clears the pending parser edit");
+});
+
 test("show.pic preserves a persistent window and the holes in its saved text across a checkpoint", () => {
   const container = createContainer();
   container.putResource("picture", 0, Uint8Array.of(0xff));
