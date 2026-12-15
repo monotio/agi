@@ -588,7 +588,7 @@ onBeforeUnmount(() => {
     :rename-room="renamingRoom"
     @open="(key, room) => openPart(key, room)"
     @add="add"
-    @name-state="nameState"
+    :name-state="nameState"
     @rename="renameRoom"
     @rename-cancel="renamingRoom = undefined"
     @remove="deletePart"
@@ -1029,7 +1029,7 @@ onBeforeUnmount(() => {
         :state="livePreview.state"
         :profile="profile"
         :read-only="editingPaused || actionBusy"
-        @name-state="nameState"
+        :name-state="nameState"
       />
       <MessagesTab
         v-else-if="key === 'messages'"

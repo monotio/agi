@@ -28,6 +28,12 @@ import UiSegmented from "../../ui/UiSegmented.vue";
 import type { WorkspacePartGroup } from "../host/workspaceParts.ts";
 import { readBindingsDocument } from "../../../../src/authoring/projectDocuments.ts";
 import {
+  bindingNameError,
+  FIRST_STATE_NUMBER,
+  type StateBindingError,
+  type StateBindingInput,
+} from "./stateBindings.ts";
+import {
   sameProjectContent,
   type ProjectContent,
 } from "../../../../src/authoring/projectContent.ts";
@@ -42,13 +48,13 @@ const props = defineProps<{
   views?: Readonly<Record<string, Uint8Array>>;
   profile?: AgiProfile;
   addGroups?: readonly string[];
+  nameState: (input: StateBindingInput) => Promise<StateBindingError | undefined>;
   /** A room whose name is being edited in place (a fresh add starts there). */
   renameRoom?: number | undefined;
 }>();
 const emit = defineEmits<{
   open: [key: string, room?: number];
   add: [group: string, option?: string];
-  nameState: [kind: "flag" | "variable", num: number, name: string];
   rename: [room: number, title: string];
   renameCancel: [];
   remove: [key: string, room?: number];
@@ -146,6 +152,11 @@ async function commitRename(): Promise<void> {
     cancelRename();
     return;
   }
+  const invalidName = bindingNameError(next);
+  if (invalidName) {
+    renameError.value = invalidName;
+    return;
+  }
   if (names.value.some((info) => info.name === next)) {
     renameError.value = "That name is taken. Choose another.";
     return;
@@ -176,16 +187,18 @@ function blurName(): void {
 /** The Game state + row: name a flag or variable in place. */
 const namingOpen = ref(false);
 const namingKind = ref<"flag" | "variable">("flag");
-const namingNum = ref(0);
+const namingNum = ref<number | string>(0);
 const namingName = ref("");
 const namingError = ref("");
+const namingBusy = ref(false);
+const namingNameInput = useTemplateRef("namingNameInput");
+const namingNumInput = useTemplateRef("namingNumInput");
 const nextFree = computed(() => {
   const used = new Set(
     names.value.filter((info) => info.kind === namingKind.value).map((info) => info.num),
   );
-  // Flags 0–15 and variables 0–26 belong to the interpreter.
-  let num = namingKind.value === "flag" ? 16 : 27;
-  while (used.has(num) && num < 256) num++;
+  let num: number = FIRST_STATE_NUMBER[namingKind.value];
+  while (used.has(num) && num < 255) num++;
   return num;
 });
 // Switching between Flag and Variable suggests that kind's next free number.
@@ -193,23 +206,29 @@ watch(namingKind, () => {
   if (namingOpen.value) namingNum.value = nextFree.value;
 });
 function openNaming(): void {
+  if (namingBusy.value) return;
   namingOpen.value = true;
   namingNum.value = nextFree.value;
   namingName.value = "";
   namingError.value = "";
 }
-function nameState(): void {
-  const name = namingName.value.trim();
-  if (!name) {
-    namingError.value = "Give it a name first.";
-    return;
+async function submitName(): Promise<void> {
+  if (props.readOnly || namingBusy.value) return;
+  namingBusy.value = true;
+  const error = await props.nameState({
+    kind: namingKind.value,
+    num: namingNum.value,
+    name: namingName.value,
+  });
+  namingBusy.value = false;
+  if (error) {
+    namingError.value = error.message;
+    await nextTick();
+    const fields = error.field === "number" ? namingNumInput.value : namingNameInput.value;
+    fields?.[0]?.focus();
+  } else {
+    namingOpen.value = false;
   }
-  if (names.value.some((info) => info.name === name)) {
-    namingError.value = "That name is taken.";
-    return;
-  }
-  emit("nameState", namingKind.value, namingNum.value, name);
-  namingOpen.value = false;
 }
 const DEFAULT_ADD_GROUPS = [
   "GAME STATE",
@@ -587,31 +606,36 @@ function onKey(event: KeyboardEvent): void {
         v-if="group.label === 'GAME STATE' && namingOpen"
         class="game-state-naming"
         data-testid="game-state-naming"
-        @submit.prevent="nameState"
+        novalidate
+        @submit.prevent="submitName"
       >
         <div class="game-state-naming__row">
           <UiSegmented
             v-model="namingKind"
             label="Kind"
             :options="[
-              { value: 'flag', label: 'Flag' },
-              { value: 'variable', label: 'Variable' },
+              { value: 'flag', label: 'Flag', disabled: readOnly || namingBusy },
+              { value: 'variable', label: 'Variable', disabled: readOnly || namingBusy },
             ]"
           />
         </div>
         <div class="game-state-naming__row">
           <UiInput
+            ref="namingNumInput"
             size="sm"
             v-model="namingNum"
             type="number"
-            min="0"
+            :min="FIRST_STATE_NUMBER[namingKind]"
             max="255"
+            :disabled="readOnly || namingBusy"
             data-testid="game-state-num"
             :aria-label="namingKind === 'flag' ? 'Flag number' : 'Variable number'"
           />
           <UiInput
+            ref="namingNameInput"
             size="sm"
             v-model="namingName"
+            :disabled="readOnly || namingBusy"
             data-testid="game-state-name"
             aria-label="Name"
             placeholder="name_it_like_this"
@@ -621,8 +645,21 @@ function onKey(event: KeyboardEvent): void {
           {{ namingError }}
         </UiBanner>
         <div class="game-state-naming__row">
-          <UiButton size="sm" type="submit">Add</UiButton>
-          <UiButton size="sm" variant="ghost" @click="namingOpen = false">Cancel</UiButton>
+          <UiButton
+            size="sm"
+            type="submit"
+            :disabled="readOnly || namingBusy"
+            :title="readOnly ? 'Editing is paused.' : namingBusy ? 'Adding the name…' : undefined"
+            >Add</UiButton
+          >
+          <UiButton
+            size="sm"
+            variant="ghost"
+            :disabled="namingBusy"
+            :title="namingBusy ? 'Adding the name…' : undefined"
+            @click="namingOpen = false"
+            >Cancel</UiButton
+          >
         </div>
       </form>
       <section v-if="group.label === 'GAME STATE' && creatorNames.length" class="game-state">

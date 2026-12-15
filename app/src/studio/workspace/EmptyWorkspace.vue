@@ -27,6 +27,12 @@ import UiButton from "../../ui/UiButton.vue";
 import { emptyProject } from "../../home/emptyProjectRoute.ts";
 import type { CachedGameData } from "../../project/gameTypes.ts";
 import { gameHash } from "../../shell/shellRoute.ts";
+import { sameProjectContent } from "../../../../src/authoring/projectContent.ts";
+import {
+  prepareStateBinding,
+  type StateBindingError,
+  type StateBindingInput,
+} from "./stateBindings.ts";
 const { project } = defineProps<{ project: CachedGameData }>();
 const engine = useEngineApi();
 const shell = useShell();
@@ -50,12 +56,28 @@ const OPEN_TAB: Record<string, string> = {
 async function start(
   action: "room" | "boilerplate",
   openKey?: string,
-  named?: { kind: "flag" | "variable"; num: number; name: string },
-): Promise<void> {
-  if (busy.value) return;
+  named?: StateBindingInput,
+): Promise<StateBindingError | undefined> {
+  if (busy.value) return { field: "name", message: "Wait for the game to finish opening." };
   busy.value = true;
   error.value = "";
   try {
+    const session = await emptyStageSession(project);
+    if (!session || !active) throw new Error("Open the game to continue editing.");
+    const drafts = named && session.drafts();
+    if (drafts) await drafts.ready;
+    if (!active || session.closed) throw new Error("Open the game to continue editing.");
+    const readBindings = () => session.workingSnapshot().read("bindings")?.content;
+    const existing = named ? readBindings() : undefined;
+    const changes = [...emptyWorkspaceChanges(action)];
+    let namedBindings: string | undefined;
+    if (named) {
+      const prepared = prepareStateBinding(existing, named);
+      if ("error" in prepared) return prepared.error;
+      namedBindings = prepared.content;
+      const index = changes.findIndex((change) => change.key === "bindings");
+      changes[index] = { key: "bindings", content: namedBindings };
+    }
     const openTab = openKey ?? (action === "room" ? "picture:1" : undefined);
     if (openTab) {
       localStorage.setItem(
@@ -65,31 +87,38 @@ async function start(
     }
     if (action === "room")
       localStorage.setItem(`monotio_agi.workspaceRename.${project.projectId}`, "1");
-    const session = await emptyStageSession(project);
-    if (!session || !active) return;
-    const changes = [...emptyWorkspaceChanges(action)];
-    if (named) {
-      const at = changes.findIndex((change) => change.key === "bindings");
-      const content = changes[at]?.content;
-      if (at >= 0 && typeof content === "string") {
-        const bindings = JSON.parse(content) as Record<string, unknown>;
-        bindings[named.name] = { kind: named.kind, num: named.num };
-        changes[at] = { key: "bindings", content: JSON.stringify(bindings) };
-      }
-    }
     const result = await session.submit({
       proposal: session.model.propose(session.model.capture(), "Added a room", changes),
       label: action === "room" ? "Added a room" : "Used Boilerplate",
       origin: "template",
       author: "creator",
+      ...(named && {
+        beforeCommit() {
+          if (!active || session.closed || !sameProjectContent(readBindings(), existing))
+            throw new Error("The bindings changed. Try adding the name again.");
+        },
+      }),
     });
     if (result.status !== "committed")
       throw new Error("The first room could not build. Retry to add it.");
+    if (
+      drafts &&
+      namedBindings !== undefined &&
+      drafts
+        .changes()
+        .some(({ key, content }) => key === "bindings" && sameProjectContent(content, existing))
+    ) {
+      drafts.stageTransaction([{ key: "bindings", content: namedBindings }]);
+      await drafts.flush();
+    }
     await session.flush();
     if (session.saveStatus().state !== "saved") throw new Error(session.saveStatus().message);
+    if (!active || session.closed) return;
     await openPlayableProject({ engine, library, shell, projectId: project.projectId });
   } catch (cause) {
-    error.value = String(cause instanceof Error ? cause.message : cause);
+    const message = cause instanceof Error ? cause.message : String(cause);
+    if (named) return { field: "name", message };
+    error.value = message;
   } finally {
     busy.value = false;
   }
@@ -195,7 +224,7 @@ function resize(event: PointerEvent): void {
         :thumbnails="{}"
         @open="(key) => start('room', key)"
         @add="(label) => start('room', OPEN_TAB[label])"
-        @name-state="(kind, num, name) => start('room', 'state', { kind, num, name })"
+        :name-state="(input) => start('room', 'state', input)"
       />
       <div class="play-area">
         <div class="stage">
