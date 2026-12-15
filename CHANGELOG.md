@@ -73,6 +73,8 @@ Foundation, reliability, and Studio crafting polish release preparing the codeba
   duplicate flag or variable name.
 - **Studio** keeps pending updates, version names and discard actions with the
   project that started them. Edits made while Update saves stay in the draft.
+- **Play on phones** keeps the sound hint and buttons in place while the
+  timeline loads.
 - **Words editor**: missed sentences with an unknown word now show only
   **Teach "<word>"…** (which already includes the inline response form) rather
   than showing **Answer it** beside it.

@@ -1780,6 +1780,13 @@ defineExpose({
     gap: var(--space-2) var(--space-4);
     padding: var(--space-2) var(--space-4);
   }
+  /* Reserve the timeline row while TransportBar loads so the sound hint
+     and buttons stay under the player's finger. */
+  .play-strip:has(> .play-hints:only-child)::before {
+    content: "";
+    flex: 1 1 360px;
+    height: var(--control-h-sm);
+  }
   .play-hints {
     flex-basis: 100%;
     justify-content: flex-end;
@@ -1794,6 +1801,11 @@ defineExpose({
     right: var(--space-4);
     left: var(--space-4);
     width: auto;
+  }
+}
+@media (max-width: 600px) {
+  .play-strip:has(> .play-hints:only-child)::before {
+    height: var(--control-h-touch);
   }
 }
 @media (max-width: 520px) {
