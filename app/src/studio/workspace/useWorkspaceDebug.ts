@@ -134,7 +134,6 @@ export function useWorkspaceDebug(input: {
       if (controller && !retired && current()) await controller.start();
     } else if (debug.value?.state.epoch) await debug.value.stop();
   }
-  if (points.length) void load();
   watch(
     () => debug.value?.status.value ?? "",
     (status) => {
@@ -147,7 +146,16 @@ export function useWorkspaceDebug(input: {
       editor.debugging.value = epoch > 0;
     },
   );
-  watch(snapshot, () => debug.value?.refresh());
+  // On reload the workspace can mount before its project session is attached.
+  // Start loading saved breakpoints with that session as their owner.
+  watch(
+    snapshot,
+    (current) => {
+      if (debug.value) debug.value.refresh();
+      else if (current && points.length && engine.currentGame()?.projectId === project) void load();
+    },
+    { immediate: true },
+  );
   watch(
     () => debug.value?.state.error,
     (error) => {
