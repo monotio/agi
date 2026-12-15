@@ -12,7 +12,12 @@ import {
   FIRST_STARTUP_LOGIC0_SOURCE,
   FIRST_ROOM_LOGIC_SOURCE,
 } from "../src/authoring/firstRoom.ts";
-import { menusSource, gameOverSource, scoreSource } from "../src/authoring/boilerplateParts.ts";
+import {
+  menusSource,
+  gameOverSource,
+  scoreSource,
+  TEMPLATE_COMMAND_WORDS,
+} from "../src/authoring/boilerplateParts.ts";
 import { scanLogicTokens } from "../src/logic/syntax.ts";
 
 const context = { profile: PROFILES["2.936"], dictionary: new Map<string, number>(), bindings: {} };
@@ -158,11 +163,13 @@ test("every template LOGIC uses names with identical bytes to the original numbe
     input_received: "f2",
     input_handled: "f4",
     sound_on: "f9",
+    restored: "f12",
     menus_on: "f14",
+    message_no_wait: "f15",
   };
   const parts = [
     menusSource({ menusLogic: "v40", menusReady: "f40" }),
-    gameOverSource({ gameOverLogic: "v41", dead: "f41", chosen: "f42", cursor: "v42" }),
+    gameOverSource({ gameOverLogic: "41", dead: "f41", sound: "255", done: "f42" }),
     scoreSource("43"),
   ];
   const projects = [createStarterProject("starter"), createStarterProject("boilerplate")];
@@ -170,7 +177,7 @@ test("every template LOGIC uses names with identical bytes to the original numbe
     ...[FIRST_STARTUP_LOGIC0_SOURCE, FIRST_ROOM_LOGIC_SOURCE, ...parts].map((source) => ({
       source,
       bindings: {},
-      dictionary: context.dictionary,
+      dictionary: new Map(TEMPLATE_COMMAND_WORDS.map(({ word, id }) => [word, id])),
     })),
     ...projects.flatMap((project) =>
       [...project.sources.logics.values()].map((source) => ({

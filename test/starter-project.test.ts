@@ -119,7 +119,8 @@ describe("starter project determinism and ownership", () => {
     assert.notEqual(blank.seed.digest, starter.seed.digest);
     assert.match(blank.seed.digest, /^[0-9a-f]{64}$/);
     assert.equal(blank.seed.templateRevision, 2);
-    assert.equal(starter.seed.templateRevision, 6);
+    assert.equal(starter.seed.templateRevision, 7);
+    assert.equal(createStarterProject("boilerplate").seed.templateRevision, 4);
     assert.notEqual(blank.seed.templateId, starter.seed.templateId);
   });
 });
@@ -207,7 +208,7 @@ describe("boilerplate project", () => {
     assert.deepEqual(resourceNumbers(container, "picture"), [1]);
     assert.deepEqual(resourceNumbers(container, "view"), []);
     assert.deepEqual(resourceNumbers(container, "sound"), [255]);
-    assert.equal(project.sources.words.size, 0);
+    assert.deepEqual([...project.sources.words.keys()], ["save", "restore", "restart", "quit"]);
     assert.deepEqual(project.sources.objects, []);
     const { engine, host } = boot("boilerplate");
     tick(engine, 6);
@@ -223,7 +224,7 @@ describe("boilerplate project", () => {
     assert.equal(engine.modalKind, "menu");
     assert.deepEqual(
       engine.readMenuState().headings.map((h) => h.title),
-      ["File", "Speed", "Sound", "Help"],
+      ["File", "Action", "Speed", "Sound", "Help"],
     );
     host.keys.push(0x1b);
     tick(engine, 2);
@@ -401,7 +402,7 @@ describe("starter starter project", () => {
     assert.equal(project.sources.words.get("hear"), listen, "hear is a listen synonym");
   });
 
-  test("ESC opens the seeded menu bar; a saved image restores past a death", () => {
+  test("ESC opens the seeded menu bar and typed save and restore work across death", () => {
     const { engine, host } = boot("starter");
     tick(engine, 6);
     host.keys.push(0x1b);
@@ -409,19 +410,25 @@ describe("starter starter project", () => {
     assert.equal(engine.modalKind, "menu");
     assert.deepEqual(
       engine.readMenuState().headings.map((h) => h.title),
-      ["File", "Speed", "Sound", "Help"],
+      ["File", "Action", "Speed", "Sound", "Help"],
     );
     host.keys.push(0x1b); // leave the menu
     tick(engine, 2);
     assert.equal(engine.modalKind, null);
-    const image = engine.serialize();
+    host.lines.push("save");
+    tick(engine, 2);
+    assert.equal(host.saved.length, 1, "the typed save command saves once");
     host.lines.push("die");
     tick(engine, 2);
     host.keys.push(0x0d);
     tick(engine, 3);
     assert.equal(engine.readState().flags[202], 1);
-    host.restoreImage = image;
-    host.keys.push(0x4100); // F7
+    host.lines.push("save");
+    tick(engine, 2);
+    assert.equal(host.saved.length, 1, "the typed save command is unavailable while dead");
+    assert.match(surfaceRows(engine).join("\n"), /You are dead\. Restore,\s+restart, or quit\./);
+    host.restoreImage = host.saved[0]!;
+    host.lines.push("restore");
     tick(engine, 3);
     assert.equal(engine.readState().flags[202], 0, "restore revived the player");
   });
@@ -437,10 +444,10 @@ describe("starter starter project", () => {
     tick(engine, 3);
     assert.equal(engine.readState().flags[202], 1, "the death logic marked the player dead");
     assert.deepEqual(host.sounds, [255], "the shared death sound plays once");
-    const rows = surfaceRows(engine);
-    assert.match(rows[10]!, /You have died/);
-    assert.match(rows[12]!, /> Restore/);
-    assert.equal(engine.readState().inputEnabled, false, "parser input stays off while dead");
+    const screen = surfaceRows(engine).join("\n");
+    assert.match(screen, /You have died/);
+    assert.match(screen, /Press F7 to restore/);
+    assert.equal(engine.readState().inputEnabled, true, "the parser is available while dead");
   });
 });
 
@@ -517,6 +524,13 @@ for (const [name, sideways, key, boundary] of [
       assert.ok(ego.y >= boundary, `${name} blocks the hero baseline at ${boundary}`);
     }
     assert.equal(engine.readObjects().find((o) => o.num === 0)!.y, boundary);
+    const hero = () => engine.readObjects().find((o) => o.num === 0)!;
+    assert.equal(hero().cel, 0, "the blocked hero stands on cel 0");
+    assert.equal(hero().cycling, false, "the blocked hero stops cycling");
+    host.keys.push(0x5000);
+    tick(engine, 8);
+    assert.ok(hero().y > boundary, "the hero can walk away from the obstacle");
+    assert.equal(hero().cycling, true);
   });
 }
 

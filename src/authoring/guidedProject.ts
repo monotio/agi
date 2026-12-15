@@ -21,6 +21,7 @@
  * no second serialized game model.
  */
 import { systemOperand } from "../logic/systemNames.ts";
+import { BASE_TEMPLATE_DEATH_TRACKS } from "./baseTemplate.ts";
 import { openContainer } from "../container/container.ts";
 import { AssemblerError } from "../logic/assembler.ts";
 import { quoteLogicString } from "../logic/quote.ts";
@@ -85,6 +86,7 @@ import {
   gameOverSource,
   menusSource,
   scoreSource,
+  TEMPLATE_COMMAND_WORDS,
   type BoilerplatePart,
 } from "./boilerplateParts.ts";
 // ---------- Public types ----------
@@ -368,7 +370,7 @@ function occupiedResourceIds(img: GuidedImage, kind: "logic" | "picture" | "view
 
 function allocateResourceId(
   img: GuidedImage,
-  kind: "logic" | "picture",
+  kind: "logic" | "picture" | "sound",
   requested: number | undefined,
   label: string,
   opKind: GuidedOperationKind,
@@ -1514,6 +1516,31 @@ export function prepareGuidedBoilerplate(
     return { name };
   };
 
+  const changes: GuidedChange[] = [];
+  if (input.part !== "score") {
+    const entries = [...env.words];
+    const dictionary = new Map(env.dictionary);
+    const commands = new Set([0, SAID_ANY_WORD, SAID_REST]);
+    for (const { word } of TEMPLATE_COMMAND_WORDS) {
+      if (input.part === "game-over" && word === "save") continue;
+      const result = commandWordIds([word], entries, dictionary);
+      if (result === "exhausted")
+        return refuse(kind, label, "occupied", "No free word groups remain.", "words");
+      const id = dictionary.get(word);
+      if (id === undefined || commands.has(id))
+        return refuse(
+          kind,
+          label,
+          "occupied",
+          `Give “${word}” its own word group in Vocabulary before adding this part.`,
+          "words",
+        );
+      commands.add(id);
+    }
+    if (entries.length !== env.words.length)
+      changes.push({ key: "words", content: wordsDocument(entries) });
+  }
+
   let source: string;
   if (input.part === "menus") {
     const ready = state("flag", "menus_ready");
@@ -1522,16 +1549,19 @@ export function prepareGuidedBoilerplate(
   } else if (input.part === "game-over") {
     const dead = state("flag", "dead");
     if (!("name" in dead)) return dead;
-    const chosen = state("flag", "game_over_chosen");
-    if (!("name" in chosen)) return chosen;
-    const cursor = state("variable", "game_over_cursor");
-    if (!("name" in cursor)) return cursor;
+    const done = state("flag", "death_done");
+    if (!("name" in done)) return done;
+    const sound = allocateResourceId(env, "sound", undefined, label, kind);
+    if (!("id" in sound)) return sound;
+    const soundName = freeBindingName(bindings, "game_over_sound");
+    bindings[soundName] = { kind: "sound", num: sound.id };
+    changes.push({ key: `sound:${sound.id}`, content: JSON.stringify(BASE_TEMPLATE_DEATH_TRACKS) });
     source = gameOverSource(
       {
         gameOverLogic: logicName,
         dead: dead.name,
-        chosen: chosen.name,
-        cursor: cursor.name,
+        sound: soundName,
+        done: done.name,
       },
       bindings,
     );
@@ -1540,13 +1570,11 @@ export function prepareGuidedBoilerplate(
   }
 
   const key = `logic:${logic.id}`;
+  changes.push({ key, content: source }, { key: "bindings", content: bindingsDocument(bindings) });
   return finish(
     ctx,
     env,
-    [
-      { key, content: source },
-      { key: "bindings", content: bindingsDocument(bindings) },
-    ],
+    changes,
     new Map([[key, [{ start: 0, end: source.length }]]]),
     new Map([[key, source]]),
   );

@@ -7,10 +7,11 @@ import { Engine } from "../src/runtime/engine.ts";
 import { decodeSave } from "../src/runtime/persistence.ts";
 import { ProjectHistory } from "../src/authoring/projectHistory.ts";
 import { migrateScriptSize } from "../src/authoring/scriptSizeMigration.ts";
+import { RELEASED_LOGIC0 } from "../src/authoring/releasedTemplateContract.ts";
 import { BASE_TEMPLATE_LOGIC0_SOURCE } from "../src/authoring/baseTemplate.ts";
 import { sha256Hex } from "../src/crypto.ts";
 
-const PRE_125_LOGIC0 = BASE_TEMPLATE_LOGIC0_SOURCE.replace("  script.size(200);\n", "");
+const PRE_125_LOGIC0 = RELEASED_LOGIC0;
 
 test("the base template's logic 0 raises the script buffer on its first cycle", () => {
   assert.ok(PRE_125_LOGIC0.length > 0);

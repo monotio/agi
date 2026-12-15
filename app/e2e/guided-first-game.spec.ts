@@ -352,7 +352,7 @@ test.describe("the first guided game", () => {
       .toContain("The ground gives way");
     await page.keyboard.press("Enter");
     await expect.poll(() => screenText(page), { intervals: [100] }).toContain("You have died.");
-    await page.keyboard.press("1");
+    await page.keyboard.press("F7");
     await expect
       .poll(async () => (await textHook(page)).modal, { intervals: [100] })
       .toBe("restore");
