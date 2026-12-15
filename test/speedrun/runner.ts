@@ -373,10 +373,9 @@ export class Speedrun {
     }
   }
 
-  private calculateModalDwellTicks(): number {
-    const rows = Array.from({ length: 25 }, (_, row) => this.engine.textRow(row));
-    if (!rows || rows.length <= 1) return 0;
-    const content = rows.slice(1).join(" ");
+  private calculateModalDwellTicks(
+    content = Array.from({ length: 24 }, (_, row) => this.engine.textRow(row + 1)).join(" "),
+  ): number {
     const matches = content.match(/[A-Za-z0-9']{2,}/g);
     const words = matches ? matches.length : 0;
     // ~200 words/min baseline reading pace at 60Hz: 1.8s (108 ticks) + 120ms (7.2 ticks) per word
@@ -389,7 +388,8 @@ export class Speedrun {
     return rawTicks;
   }
 
-  dismiss(): void {
+  /** Supply text to pace the reading pause for the first open dialog. */
+  dismiss(readingText?: string): void {
     for (let n = 0; this.engine.modalKind !== null || this.engine.continuationPending; n++) {
       assert.ok(n < 100, `Unsettled modal: ${this.state().text}`);
       if (this.engine.modalKind === "shake" || this.engine.modalKind === "dissolve") {
@@ -406,7 +406,7 @@ export class Speedrun {
       }
       if (this.engine.modalKind !== null) {
         if (this.dwellModals) {
-          const dwellTicks = this.calculateModalDwellTicks();
+          const dwellTicks = this.calculateModalDwellTicks(n === 0 ? readingText : undefined);
           if (dwellTicks > 0) {
             this.advance(dwellTicks);
           }
