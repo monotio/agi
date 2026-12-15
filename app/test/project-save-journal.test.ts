@@ -10,10 +10,11 @@ import {
   type ProjectCommitRequest,
 } from "../src/project/gameStorage.ts";
 import {
-  clearProjectSaveJournals,
+  observeProjectSaveJournals,
   projectSaveJournalKey,
   readProjectSaveRecoveries,
   resumeProjectSaveJournals,
+  retireProjectSaveJournals,
   writeProjectSaveJournal,
 } from "../src/project/projectSaveJournal.ts";
 
@@ -235,25 +236,42 @@ test("discard removes only the observed recovery bytes and removal clears both j
   assert.equal(storage.getItem(key), null);
   assert.equal(storage.getItem(marker), null);
   assert.equal(storage.getItem(`monotio_agi.project-write-retired.key.${key}`), null);
-  values.set(key, "pending");
-  values.set(marker, "marker");
+  const input = request("discard-recovery");
+  const { saved } = (await commitProject(input)).receipt;
+  writeProjectSaveJournal(storage, key, [
+    { request: { ...input, expected: saved }, attempted: false },
+  ]);
+  markProjectSaveRecovery(storage, key, "Pending recovery");
   values.set(projectSaveJournalKey("other" as never, "owner"), "other");
-  clearProjectSaveJournals(storage, project);
+  await retireProjectSaveJournals(
+    storage,
+    project,
+    saved.lifetime,
+    observeProjectSaveJournals(storage, project),
+  );
   assert.equal(storage.getItem(key), null);
   assert.equal(storage.getItem(marker), null);
   assert.equal(values.size, 1);
 });
 
-test("removal clears observed journal bytes without writing retirement markers", () => {
+test("removal clears observed journal bytes without writing retirement markers", async () => {
   const input = request("journal-removal-quota");
+  const { saved } = (await commitProject(input)).receipt;
   const key = projectSaveJournalKey(input.projectId, "owner");
-  writeProjectSaveJournal(cache, key, [{ request: input, attempted: false }]);
+  writeProjectSaveJournal(cache, key, [
+    { request: { ...input, expected: saved }, attempted: false },
+  ]);
   const setItem = cache.setItem;
   cache.setItem = () => {
     throw new Error("Storage write refused");
   };
   try {
-    clearProjectSaveJournals(cache, input.projectId);
+    await retireProjectSaveJournals(
+      cache,
+      input.projectId,
+      saved.lifetime,
+      observeProjectSaveJournals(cache, input.projectId),
+    );
     assert.equal(cache.getItem(key), null);
   } finally {
     cache.setItem = setItem;
@@ -275,10 +293,18 @@ test("removal retires only the exact project namespace, including dotted IDs", a
   const child = request("journal-project.child");
   const parentKey = projectSaveJournalKey(parent.projectId, "owner");
   const childKey = projectSaveJournalKey(child.projectId, "owner");
-  writeProjectSaveJournal(cache, parentKey, [{ request: parent, attempted: false }]);
+  const { saved } = (await commitProject(parent)).receipt;
+  writeProjectSaveJournal(cache, parentKey, [
+    { request: { ...parent, expected: saved }, attempted: false },
+  ]);
   writeProjectSaveJournal(cache, childKey, [{ request: child, attempted: false }]);
   const childRaw = cache.getItem(childKey);
-  clearProjectSaveJournals(cache, parent.projectId);
+  await retireProjectSaveJournals(
+    cache,
+    parent.projectId,
+    saved.lifetime,
+    observeProjectSaveJournals(cache, parent.projectId),
+  );
   assert.equal(cache.getItem(parentKey), null);
   assert.equal(cache.getItem(childKey), childRaw);
   let writes = 0;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
-import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
+import { capturePartDraftRecovery, openProjectDrafts } from "../src/project/projectPartDrafts.ts";
 
 const records = installIndexedDbFixture();
 
@@ -689,6 +689,21 @@ function copyJournal(storage: ReturnType<typeof journal>, copy: ReturnType<typeo
 function numberChange(projectId: string, useJournal = true) {
   const operation = { from: "logic:1", to: "logic:2", commit: "move", before: "old", after: "new" };
   const storage = journal();
+  const savedHistory = {
+    cursor: operation.commit,
+    commits: [
+      {
+        id: operation.commit,
+        parent: null,
+        label: "Change number",
+        origin: "logic" as const,
+        author: "creator" as const,
+        time: 0,
+        documents: {},
+        changed: [operation.from, operation.to],
+      },
+    ],
+  };
   let image = operation.before;
   const input = {
     projectId,
@@ -700,6 +715,7 @@ function numberChange(projectId: string, useJournal = true) {
   return {
     drafts,
     operation,
+    savedHistory,
     storage,
     save() {
       image = operation.after;
@@ -713,21 +729,7 @@ function numberChange(projectId: string, useJournal = true) {
         ...input,
         currentImage,
         ...(useJournal && { journal: recovery }),
-        savedHistory: {
-          cursor: operation.commit,
-          commits: [
-            {
-              id: operation.commit,
-              parent: null,
-              label: "Change number",
-              origin: "logic",
-              author: "creator",
-              time: 0,
-              documents: {},
-              changed: [operation.from, operation.to],
-            },
-          ],
-        },
+        savedHistory,
       });
     },
   };
@@ -737,7 +739,7 @@ for (const abort of [true, false])
   for (const stored of [false, true])
     test(`late typing follows a number change with no stored source (${abort ? "abort" : "commit"}, ${stored ? "stored" : "empty"} destination)`, async (t) => {
       const projectId = `draft-renumber-absent-${abort}-${stored}`;
-      const { drafts, operation, save, reopen, storage } = numberChange(projectId);
+      const { drafts, operation, savedHistory, save, reopen, storage } = numberChange(projectId);
       t.after(() => drafts.dispose());
       await drafts.ready;
       if (stored) drafts.stage([{ key: operation.to, content: "applied destination" }]);
@@ -762,6 +764,38 @@ for (const abort of [true, false])
       cleanup.mock.restore();
       assert.equal(records.has(`${manifest}/${operation.from}`), false);
       assert.equal(records.has(`${manifest}/${operation.to}`), !abort || stored);
+      const rows = [operation.from, operation.to]
+        .map((key) => ({
+          key,
+          value: records.get(`${manifest}/${key}`) as { receipt: string } | undefined,
+        }))
+        .filter(({ value }) => value !== undefined);
+      const entries = new Map(
+        Array.from({ length: recovery.length }, (_, index) => {
+          const key = recovery.key(index)!;
+          return [key, recovery.getItem(key)!];
+        }),
+      );
+      const portable = await capturePartDraftRecovery(
+        projectId,
+        "initial",
+        async () => ({ rows, retired: [] }),
+        () => ({
+          documents: { [operation.to]: "Kept LOGIC" },
+          image: operation.after,
+          history: savedHistory,
+        }),
+        () => ({
+          entries,
+          knownReceipts: new Set(rows.map(({ value }) => value!.receipt)),
+          blocked: false,
+        }),
+      );
+      assert.deepEqual(
+        portable?.recovery.changes.map(({ key, content }) => ({ key, content })),
+        [{ key: operation.to, content: "typed during cleanup" }],
+      );
+      assert.equal(recovery.length, entries.size, "backup leaves each surviving journal intact");
       const editing = reopen(recovery);
       t.after(() => editing.dispose());
       await editing.ready;
@@ -1240,6 +1274,71 @@ test("another open tab cannot adopt a journal whose draft is still being edited"
   await reopened.ready;
   assert.equal(reopened.changes()[0]?.content, "private pending edit");
   await reopened.flush();
+});
+
+test("reopening keeps the edit typed while its predecessor committed before a close", async (t) => {
+  const projectId = "draft-close-during-persist";
+  const storage = journal();
+  const beforeClose = journal();
+  const drafts = open(projectId, storage);
+  await drafts.ready;
+  drafts.stage([{ key: "notes", content: "Editing" }]);
+  const set = records.set.bind(records);
+  const close = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+    if (key === `part-drafts/${projectId}/notes`) {
+      drafts.stage([{ key: "notes", content: "Finished typing" }]);
+      copyJournal(storage, beforeClose);
+      drafts.dispose();
+    }
+    return set(key, value);
+  });
+  try {
+    await drafts.flush();
+  } finally {
+    close.mock.restore();
+    drafts.dispose();
+  }
+  const reopened = open(projectId, beforeClose);
+  try {
+    await reopened.ready;
+    assert.deepEqual(reopened.changes(), [{ key: "notes", content: "Finished typing" }]);
+    await reopened.flush();
+    assert.equal(beforeClose.length, 0);
+  } finally {
+    reopened.dispose();
+  }
+});
+
+test("closing before Discard acknowledges a never-flushed draft does not restore it", async (t) => {
+  const projectId = "discard-unflushed-before-close";
+  const storage = journal();
+  const beforeClose = journal();
+  const drafts = open(projectId, storage);
+  await drafts.ready;
+  drafts.stage([{ key: "notes", content: "Discard this edit" }]);
+  const set = records.set.bind(records);
+  const close = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+    if (key === `part-drafts/${projectId}`) {
+      copyJournal(storage, beforeClose);
+      drafts.dispose();
+    }
+    return set(key, value);
+  });
+  try {
+    await drafts.clear();
+  } finally {
+    close.mock.restore();
+    drafts.dispose();
+  }
+  assert.equal(beforeClose.length, 1, "the page closed before it could retire the journal");
+  const reopened = open(projectId, beforeClose);
+  try {
+    await reopened.ready;
+    assert.deepEqual(reopened.changes(), []);
+    assert.equal(beforeClose.length, 0);
+  } finally {
+    reopened.dispose();
+  }
 });
 
 test("a recovered draft from an older update remains available without replacing the newer game", async () => {

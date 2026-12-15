@@ -57,6 +57,8 @@ import type { LogAgentFn } from "../play/useInputController.ts";
 import type { useTestRecorder } from "../authoring/useTestRecorder.ts";
 import type { WorkerLink } from "./useWorkerLink.ts";
 import type { CachedGameData } from "../project/gameStorage.ts";
+import type { ProjectSession } from "../project/projectSession.ts";
+import type { PartDraftJournalReader } from "../project/projectPartDrafts.ts";
 import type { WorkerInbound } from "../worker/workerProtocol.ts";
 import { admitQualifiedOpening, type QualifiedGameOpening } from "./openingAdmission.ts";
 import {
@@ -123,8 +125,9 @@ export interface GameLifecycleOptions {
   readonly onScreenReset?: () => void;
   readonly onAppearance?:
     ((id: string | null, files?: ReadonlyMap<string, Uint8Array>) => void) | undefined;
-  readonly flushProject?: () => Promise<void>;
+  readonly flushProject?: (includePartDrafts?: boolean) => Promise<void>;
   readonly pendingEditorChanges?: () => boolean;
+  readonly getDraftSession?: () => ProjectSession | null;
   readonly getProjectMode?: () => "create" | "play";
   readonly getSessionId: () => number;
   readonly nextSessionId: () => number;
@@ -1466,11 +1469,13 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
    * bytes, but carries no binding: `progressKey` is then only the
    * historical storage spelling, and grants no progress write or adoption.
    */
-  async function exportCurrentGame(): Promise<{
+  async function exportCurrentGame(privateProject = false): Promise<{
     data: CachedGameData;
     progressKey: string;
     progressTarget: ProgressTarget | undefined;
     notes: string[];
+    readDraftOwner?: PartDraftJournalReader;
+    ownsDraftCapture?: () => boolean;
   }> {
     if (state.powerUp.busy || state.phase !== "running")
       throw new Error("Wait for the current authoring turn to finish before saving.");
@@ -1478,14 +1483,24 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     if (!game) throw new Error("No game is running.");
     const notes: string[] = [];
     try {
-      await options.flushProject?.();
+      await options.flushProject?.(!privateProject);
     } catch {
       notes.push(
         "The ZIP holds the game and edits already added to it. Use Download unsaved edits to keep the rest.",
       );
     }
-    if (options.pendingEditorChanges?.())
+    const draftOwner = privateProject ? options.getDraftSession?.() : null;
+    const ownsDraftCapture = () => options.getDraftSession?.() === draftOwner;
+    if (
+      (!privateProject ||
+        game.progressTarget?.kind !== "project" ||
+        game.removed ||
+        needsReload(game)) &&
+      options.pendingEditorChanges?.()
+    )
       notes.push("Your unsaved edits are not in it: use Download unsaved edits.");
+    else if (draftOwner?.pendingChanges && notes.length === 0)
+      notes.push("Some updates are still waiting to save. Save the project and download again.");
     if (game.removed) notes.push("The game is from this tab before the project was removed.");
     else if (needsReload(game)) notes.push("The game is from before the changes in the other tab.");
     if (game !== booted) throw new Error("The game changed during download. Try again.");
@@ -1541,7 +1556,21 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     const authoring = options.authoring ?? (await options.ensureAuthoring!());
     const assembled = authoring.assembleExportData(data, { ...game, words }, session, files);
     const progressKey = progressTarget?.locator ?? gameStorageKey(game);
-    return { data: assembled, progressKey, progressTarget, notes };
+    return {
+      data: assembled,
+      progressKey,
+      progressTarget,
+      notes,
+      ...(draftOwner && progressTarget?.kind === "project"
+        ? {
+            ownsDraftCapture,
+            readDraftOwner: () =>
+              ownsDraftCapture()
+                ? draftOwner.partDraftBackup(progressTarget.project, progressTarget.bodyEpoch)
+                : { entries: new Map(), knownReceipts: new Set(), blocked: true },
+          }
+        : {}),
+    };
   }
 
   /**

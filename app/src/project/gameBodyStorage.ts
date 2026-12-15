@@ -232,6 +232,7 @@ export function historyLifetimeGuard(storageKey: string, expected?: string | nul
 export async function readBodyRecords(
   key: string,
   follow: (head: unknown) => string[],
+  followRecord?: (key: string, value: unknown) => readonly string[],
 ): Promise<{ head: unknown; records: Map<string, unknown> }> {
   const db = await openDatabase();
   return new Promise<{ head: unknown; records: Map<string, unknown> }>((resolve, reject) => {
@@ -241,24 +242,27 @@ export async function readBodyRecords(
     let head: unknown;
     let contractError: Error | undefined;
     const request = store.get(key);
-    request.onsuccess = () => {
-      head = request.result;
-      let follows: string[];
+    const read = (next: string) => {
+      const each = store.get(next);
+      each.onsuccess = () => {
+        if (each.result === undefined) return;
+        records.set(next, each.result);
+        queue(() => followRecord?.(next, each.result) ?? []);
+      };
+    };
+    const queue = (keys: () => readonly string[]) => {
       try {
-        follows = head === undefined ? [] : follow(head);
+        for (const next of keys()) read(next);
       } catch (error) {
         // A format reject inside the event handler would otherwise surface as
         // an uncaught exception — abort so the caller gets the real error.
         contractError = error instanceof Error ? error : new Error(String(error));
         transaction.abort();
-        return;
       }
-      for (const next of follows) {
-        const each = store.get(next);
-        each.onsuccess = () => {
-          if (each.result !== undefined) records.set(next, each.result);
-        };
-      }
+    };
+    request.onsuccess = () => {
+      head = request.result;
+      if (head !== undefined) queue(() => follow(head));
     };
     transaction.oncomplete = () => resolve({ head, records });
     transaction.onerror = () => reject(contractError ?? transaction.error ?? request.error);

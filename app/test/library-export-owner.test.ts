@@ -27,6 +27,8 @@ import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildWordsTok } from "../../src/logic/words.ts";
 import { Engine } from "../../src/runtime/engine.ts";
 import { computeResourceRevision } from "../../src/authoring/resourceRevision.ts";
+import { projectDocumentId } from "../../src/authoring/projectContent.ts";
+import { sha256Hex } from "../../src/crypto.ts";
 import { readInventoryObjects } from "../../src/authoring/inventory.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 import { stampBoot, type HistoryBoot } from "../../src/agent/history.ts";
@@ -59,6 +61,10 @@ import type { AiSettingsApi } from "../src/settings/useAiSettings.ts";
 import { createShellBridge } from "../src/shell/shellBridge.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
+import {
+  inspectEditableProject,
+  storedWorkspaceDocuments,
+} from "../src/project/projectWorkspaceSource.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { testProjectId } from "./identity.ts";
 
@@ -583,7 +589,7 @@ test("a stored project archive carries only the card's own physical sidecars", a
   assert.equal(opened.backupWarning, undefined, "a complete backup carries no warning");
 });
 
-test("a project backup warns about omitted edits until Undo restores the saved text", async (t) => {
+test("a project backup keeps unfinished edits separate, including across Undo and a concurrent flush", async (t) => {
   const cleanup = cleanupAfter(t);
   installLocalStorage(t);
   const { downloads } = installDownloads(t);
@@ -606,9 +612,16 @@ test("a project backup warns about omitted edits until Undo restores the saved t
   cleanup.later(() => removeProjectWithProgress(target, []));
   const meta = getCachedGameMeta(id);
   assert.ok(meta);
+  const body = await loadAuthoredGameWithHistoryLifetime(id);
+  assert.ok(body);
+  const image = projectDocumentId(
+    storedWorkspaceDocuments(body.data, inspectEditableProject(body.data)),
+    sha256Hex,
+  );
   const drafts = openProjectDrafts({
     projectId: id,
     lifetime: target.bodyEpoch,
+    currentImage: () => image,
     read: () => saved,
   });
   t.after(() => drafts.dispose());
@@ -617,8 +630,15 @@ test("a project backup warns about omitted edits until Undo restores the saved t
   drafts.stage([{ key: "notes", content: "Unsaved notes" }]);
   await drafts.flush();
   await lib.onExportLibraryGame(meta, true);
-  assert.match(lib.exportRefusal.value, /Drafts stay in this browser/);
-  assert.match((await readGameZip(await downloads[0]!.bytes())).backupWarning ?? "", /incomplete/i);
+  const first = await readGameZip(await downloads[0]!.bytes());
+  assert.deepEqual(first.project?.workspace?.documents, [
+    { key: "notes", content: { type: "text", text: saved } },
+  ]);
+  assert.deepEqual(first.project?.recoveryDraft?.documents, [
+    { key: "notes", version: 1, content: { type: "text", text: "Unsaved notes" } },
+  ]);
+  assert.equal(first.backupWarning, undefined);
+  assert.equal(lib.exportRefusal.value, "");
 
   assert.equal(drafts.undo(), true);
   const journalKey = localStorage.key(localStorage.length - 1)!;
@@ -627,6 +647,7 @@ test("a project backup warns about omitted edits until Undo restores the saved t
   assert.ok(undoJournal);
   await lib.onExportLibraryGame(meta, true);
   assert.equal(lib.exportRefusal.value, "", "the Undo journal supersedes the older stored edit");
+  assert.equal((await readGameZip(await downloads[1]!.bytes())).project?.recoveryDraft, undefined);
   assert.equal(
     localStorage.getItem(journalKey),
     undoJournal,
@@ -659,13 +680,91 @@ test("a project backup warns about omitted edits until Undo restores the saved t
     null,
     "the flush removed its journal during backup",
   );
-  assert.match(lib.exportRefusal.value, /Drafts stay in this browser/);
-  assert.match((await readGameZip(await downloads[3]!.bytes())).backupWarning ?? "", /incomplete/i);
+  const flushed = await readGameZip(await downloads[3]!.bytes());
+  assert.deepEqual(flushed.project?.recoveryDraft?.documents[0]?.content, {
+    type: "text",
+    text: "New unsaved notes",
+  });
+  assert.equal(flushed.backupWarning, undefined);
 
   localStorage.setItem(journalKey, JSON.stringify({ ...JSON.parse(undoJournal), version: 2 }));
   await lib.onExportLibraryGame(meta, true);
   assert.match(lib.exportRefusal.value, /Drafts could not be checked/);
 });
+
+for (const duringArchive of [false, true])
+  test(`a private backup preserves competing tab edits ${duringArchive ? "when they arrive during ZIP preparation" : "and identifies the incomplete download"}`, async (t) => {
+    const cleanup = cleanupAfter(t);
+    installLocalStorage(t);
+    const { downloads } = installDownloads(t);
+    const { files } = gameContainer();
+    const id = testProjectId(`export-competing-drafts-${duringArchive}`);
+    assert.equal(
+      await saveAuthoredGame(id, {
+        title: "Two editors",
+        files,
+        words: [],
+        workspace: writeProjectWorkspace({ notes: "Saved" }),
+      }),
+      true,
+    );
+    const target = await bindSavedProgressTarget(id);
+    assert.ok(target);
+    const body = await loadAuthoredGameWithHistoryLifetime(id);
+    assert.ok(body);
+    const image = projectDocumentId(
+      storedWorkspaceDocuments(body.data, inspectEditableProject(body.data)),
+      sha256Hex,
+    );
+    cleanup.later(() => removeProjectWithProgress(target, []));
+    const options = { projectId: id, lifetime: target.bodyEpoch, currentImage: () => image };
+    const first = openProjectDrafts(options);
+    const second = openProjectDrafts(options);
+    t.after(() => {
+      first.dispose();
+      second.dispose();
+    });
+    await Promise.all([first.ready, second.ready]);
+    first.stage([{ key: "notes", content: "First tab" }]);
+    await first.flush();
+    const lib = library(fakeEngine());
+    const meta = getCachedGameMeta(id)!;
+    let journal: string | undefined;
+    let raw: string | null = null;
+    const compete = async () => {
+      second.stage([{ key: "notes", content: "Second tab" }]);
+      await assert.rejects(second.flush(), /another tab/);
+      journal =
+        Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).find(
+          (key) => key?.startsWith(`monotio_agi.part-drafts/${id}/`),
+        ) ?? undefined;
+      assert.ok(journal);
+      raw = localStorage.getItem(journal);
+      assert.ok(raw?.includes("Second tab"));
+    };
+    if (duringArchive) {
+      const writer = holdArchiveWriter();
+      const exporting = lib.onExportLibraryGame(meta, true);
+      try {
+        await writer.held();
+        await compete();
+      } finally {
+        writer.release();
+      }
+      await exporting;
+    } else {
+      await compete();
+      await lib.onExportLibraryGame(meta, true);
+    }
+    assert.ok(journal);
+    const archive = await readGameZip(await downloads[0]!.bytes());
+    assert.match(archive.backupWarning ?? "", /incomplete/i);
+    assert.match(lib.exportRefusal.value, /another tab/i);
+    assert.equal(archive.project?.recoveryDraft, undefined);
+    assert.equal(localStorage.getItem(journal), raw);
+    assert.deepEqual(first.changes(), [{ key: "notes", content: "First tab" }]);
+    assert.deepEqual(second.changes(), [{ key: "notes", content: "Second tab" }]);
+  });
 
 test("a stored download refuses when the body is recreated while it prepares", async (t) => {
   const cleanup = cleanupAfter(t);
@@ -1020,6 +1119,78 @@ test("an installed game's download carries only its own locator's records and it
     computeResourceRevision(opened.files),
     revision,
     "the archive's full native revision is the offered bytes' own",
+  );
+});
+
+test("Studio's private download carries edits held only in its owning editor", async (t) => {
+  const cleanup = cleanupAfter(t);
+  installLocalStorage(t);
+  const { downloads } = installDownloads(t);
+  const { files } = gameContainer();
+  const id = testProjectId("live-memory-draft");
+  assert.equal(
+    await saveAuthoredGame(id, {
+      title: "Live draft",
+      files,
+      words: [],
+      workspace: writeProjectWorkspace({ notes: "Saved" }),
+    }),
+    true,
+  );
+  const stored = await loadAuthoredGameWithHistoryLifetime(id);
+  assert.ok(stored?.lifetime);
+  const target = projectProgressTarget(id, computeResourceRevision(files), stored.lifetime);
+  assert.ok(target);
+  cleanup.later(() => removeProjectWithProgress(target, []));
+  const { engine } = liveEngine({
+    files,
+    image: checkpointImage(files),
+    target,
+    projectId: id,
+    generation: stored.data.generation ?? 0,
+  });
+  const image = projectDocumentId(
+    storedWorkspaceDocuments(stored.data, inspectEditableProject(stored.data)),
+    sha256Hex,
+  );
+  const drafts = openProjectDrafts({
+    projectId: id,
+    lifetime: stored.lifetime,
+    currentImage: () => image,
+  });
+  t.after(() => drafts.dispose());
+  await drafts.ready;
+  const set = localStorage.setItem.bind(localStorage);
+  const full = t.mock.method(localStorage, "setItem", (key: string, value: string) => {
+    if (key.startsWith(`monotio_agi.part-drafts/${id}/`)) throw new Error("Journal storage full");
+    set(key, value);
+  });
+  drafts.stage([{ key: "notes", content: "Typed while storage was full" }]);
+  full.mock.restore();
+  assert.ok(drafts.status().error);
+  assert.equal(records.has(`part-drafts/${id}/notes`), false);
+  assert.equal(
+    localStorage.key(localStorage.length - 1)?.startsWith("monotio_agi.part-drafts/"),
+    false,
+  );
+  engine.exportCurrentGame = async () => ({
+    data: stored.data,
+    progressTarget: target,
+    progressKey: target.locator,
+    notes: [],
+    readDraftOwner: () => drafts.backupJournals(),
+  });
+  const lib = library(engine);
+  await lib.onExportAgiZip(true, true);
+  const archive = await readGameZip(await downloads[0]!.bytes());
+  assert.deepEqual(archive.project?.recoveryDraft?.documents, [
+    { key: "notes", version: 1, content: { type: "text", text: "Typed while storage was full" } },
+  ]);
+  assert.equal(archive.backupWarning, undefined);
+  assert.equal(
+    records.has(`part-drafts/${id}/notes`),
+    false,
+    "download leaves the draft in the editor",
   );
 });
 

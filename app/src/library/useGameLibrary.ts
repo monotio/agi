@@ -60,12 +60,7 @@ import {
 import type { RawLocalEntry } from "../project/legacyProgressRecovery.ts";
 import { MAX_GAME_ZIP_BYTES } from "../archive/gameZipLimits.ts";
 import type { OpenedGame } from "../archive/gameZip.ts";
-import {
-  readGameProgress,
-  autosaveKey,
-  type GameProgress,
-  type ImportStorageReport,
-} from "../saves/gameProgress.ts";
+import { readGameProgress, autosaveKey, type GameProgress } from "../saves/gameProgress.ts";
 import { autosaveRecordRestores, checkpointBasisMatches } from "./exportCheckpoint.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import { PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
@@ -74,7 +69,7 @@ import type { GameDrop } from "./gameDrop.ts";
 import { GAME_CATALOG, type GameCatalogEntry } from "./gameCatalog.ts";
 import { loadHostedCatalog } from "./hostedCatalog.ts";
 import { resolveWalkthrough } from "../walkthrough/walkthrough.ts";
-import type { CheckedOpening } from "./gameLibrary.ts";
+import type { CheckedOpening, LibraryImportReport } from "./gameLibrary.ts";
 import { gameRevision, normalizeLibraryMetadata } from "../project/gameMetadata.ts";
 import type { InstalledGameDescriptor, ProjectId } from "../project/gameTypes.ts";
 import { projectId, requireProjectId, type GameIdentity } from "../../../src/gameIdentity.ts";
@@ -1244,12 +1239,17 @@ export function createGameLibrary(
     game: OpenedGame,
     title: string,
     source: "zip" | "folder",
-  ): Promise<{ stored: ImportStorageReport | null; copy: boolean; title: string }> {
+  ): Promise<{
+    stored: LibraryImportReport | null;
+    copy: boolean;
+    title: string;
+    indexed: boolean;
+  }> {
     const { addLibraryGame, OpeningCompatibilityChangedError } = await import("./gameLibrary.ts");
     const before = new Map(
       savedGames.value.map((entry) => [entry.projectId, entry.library?.revision]),
     );
-    let stored: ImportStorageReport | null = null;
+    let stored: LibraryImportReport | null = null;
     let importedProjectId: ProjectId;
     for (;;) {
       const opening = await (
@@ -1278,7 +1278,7 @@ export function createGameLibrary(
       !before.has(importedProjectId) &&
       revision !== undefined &&
       [...before.values()].includes(revision);
-    return { stored, copy, title: entry?.title ?? game.title ?? title };
+    return { stored, copy, title: entry?.title ?? game.title ?? title, indexed: entry !== null };
   }
 
   /**
@@ -1288,17 +1288,22 @@ export function createGameLibrary(
    */
   function importedNotice(
     game: OpenedGame,
-    { stored, copy, title }: { stored: ImportStorageReport | null; copy: boolean; title: string },
+    { stored, copy, title, indexed }: Awaited<ReturnType<typeof stageLibraryGame>>,
   ): string {
-    const added = copy
-      ? `Added another copy of ${title} to your library`
-      : `${title} added to your library`;
+    const added = !indexed
+      ? `${title} was saved`
+      : copy
+        ? `Added another copy of ${title} to your library`
+        : `${title} added to your library`;
     const { kept, refused, unconfirmed, warnings } = importedParts(game, stored);
     return [
       `${added}${kept.length ? `, with its ${listed(kept)}` : ""}.`,
       ...(refused.length ? [`Its ${listed(refused)} could not be stored.`] : []),
       ...(unconfirmed.length ? [`Its ${listed(unconfirmed)} may not have been stored.`] : []),
       ...warnings,
+      ...(!indexed
+        ? ["Free some browser storage and reload to see the project in your library."]
+        : []),
       ...(workInProgressNote(game) ? [workInProgressNote(game)] : []),
     ].join(" ");
   }
@@ -1322,7 +1327,7 @@ export function createGameLibrary(
   /** What a project archive brought along besides the game — and what storage refused. */
   function importedParts(
     game: OpenedGame,
-    stored: ImportStorageReport | null,
+    stored: LibraryImportReport | null,
   ): { kept: string[]; refused: string[]; unconfirmed: string[]; warnings: string[] } {
     const kept: string[] = [];
     const refused: string[] = [];
@@ -1345,7 +1350,12 @@ export function createGameLibrary(
     if (unknownSlots.length) unconfirmed.push(saves(unknownSlots));
     if (game.map) (stored?.map ? kept : refused).push("map");
     if (game.history) (stored?.history ? kept : refused).push("history");
-    const warnings = [game.mapWarning, game.backupWarning].filter(
+    if (stored?.draft === "editable") kept.push("editable draft");
+    const draftWarning =
+      stored?.draft === "saved-for-recovery"
+        ? "The draft belongs to a different project version. It stays in the Project download."
+        : undefined;
+    const warnings = [game.mapWarning, game.backupWarning, draftWarning].filter(
       (warning): warning is string => warning !== undefined,
     );
     return { kept, refused, unconfirmed, warnings };
@@ -1613,7 +1623,7 @@ export function createGameLibrary(
     exportBusy.value = true;
     if (live && project) engine.pauseEngine("backup");
     try {
-      const exportResult = live ? await exportCurrentGame() : null;
+      const exportResult = live ? await exportCurrentGame(project) : null;
       const game = live ? getBootedGame() : null;
       const liveTarget = game?.progressTarget;
       const liveRevision = game?.revision;
@@ -1803,43 +1813,19 @@ export function createGameLibrary(
               engine.roomMap?.storedSidecar(ownerTarget.locator) ?? storedMap(ownerTarget.locator),
             )
         : undefined;
+      let verifyDraftCapture: (() => Promise<string | undefined>) | undefined;
+      const pendingRecovery = data.recoveryDraft;
       if (backup) {
         if (ownerTarget?.kind === "project") {
-          try {
-            const [{ hasStoredPartDrafts }, { inspectEditableProject }, { readProjectWorkspace }] =
-              await Promise.all([
-                import("../project/projectPartDrafts.ts"),
-                import("../project/projectWorkspaceSource.ts"),
-                import("../../../src/authoring/projectWorkspace.ts"),
-              ]);
-            const saved =
-              stored ?? (await loadAuthoredGameWithHistoryLifetime(ownerTarget.project));
-            if (saved?.lifetime !== ownerTarget.bodyEpoch)
-              throw new Error("The saved project changed during download.");
-            if (
-              await hasStoredPartDrafts(
-                ownerTarget.project,
-                ownerTarget.bodyEpoch,
-                () => {
-                  const { data: accepted } = saved;
-                  if (accepted.workspace !== undefined && accepted.projectHistory !== undefined)
-                    return readProjectWorkspace(accepted.workspace);
-                  const { documents } = inspectEditableProject(accepted);
-                  return accepted.workspace === undefined
-                    ? documents
-                    : { ...documents, ...readProjectWorkspace(accepted.workspace) };
-                },
-                saved.data.projectHistory,
-              )
-            )
-              notes.push(
-                "Drafts stay in this browser. Update the game and download again to include them.",
-              );
-          } catch {
-            notes.push(
-              "Drafts could not be checked. Reopen this project before clearing browser storage.",
-            );
-          }
+          const { captureDraftBackup } = await import("../project/projectDraftBackup.ts");
+          const captured = await captureDraftBackup(
+            data,
+            ownerTarget.bodyEpoch,
+            exportResult?.readDraftOwner,
+          );
+          if (captured.warning !== undefined) notes.push(captured.warning);
+          verifyDraftCapture = captured.verify;
+          data = { ...data, recoveryDraft: captured.recovery };
         }
         backup.report.notes.push(...notes);
         backup.report.complete = backup.report.notes.length === 0;
@@ -1847,7 +1833,7 @@ export function createGameLibrary(
       // The archive readers/writers load with the download action, not the
       // menu — a Home shelf and a Play boot never fetch them.
       const { buildProjectZip, buildPublicGameZip } = await import("../archive/projectArchive.ts");
-      const zipBytes = project
+      let zipBytes = project
         ? await buildProjectZip(
             data,
             progress,
@@ -1856,6 +1842,21 @@ export function createGameLibrary(
             backup?.report,
           )
         : buildPublicGameZip(data);
+      if (verifyDraftCapture !== undefined && backup !== null) {
+        const warning = await verifyDraftCapture();
+        if (warning !== undefined) {
+          backup.report.notes.push(warning);
+          backup.report.complete = false;
+          data = { ...data, recoveryDraft: pendingRecovery };
+          zipBytes = await buildProjectZip(
+            data,
+            progress,
+            mapSidecar,
+            backup.history ?? undefined,
+            backup.report,
+          );
+        }
+      }
       // Final admission, after every awaited ZIP step and before the anchor
       // exists: the owner the archive describes must still be the same
       // physical one. The atomic re-read is admission proof only — archive
@@ -1890,7 +1891,8 @@ export function createGameLibrary(
           state.profile !== liveProfile ||
           game?.removed !== liveRemoved ||
           game?.behindStorage !== liveBehindStorage ||
-          state.staleTab !== liveStale
+          state.staleTab !== liveStale ||
+          exportResult?.ownsDraftCapture?.() === false
         )
           throw new Error("The game changed during download. Try again.");
       } else {

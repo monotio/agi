@@ -78,13 +78,51 @@ function belongsToProject(key: string | null, project: ProjectId, prefix = PREFI
 function changed(): void {
   if (typeof dispatchEvent !== "undefined") dispatchEvent(new Event(PROJECT_SAVE_JOURNAL_EVENT));
 }
-export function clearProjectSaveJournals(storage: Storage, project: ProjectId): void {
-  const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));
-  for (const key of keys)
-    if (belongsToProject(key, project) || belongsToProject(key, project, RECOVERY_PREFIX)) {
-      storage.removeItem(key);
-      delete terminal[key];
+/** Capture candidates before removal starts. A replacement under the same key has its own bytes. */
+export function observeProjectSaveJournals(storage: Storage, project: ProjectId) {
+  const observed: { key: string; raw: string }[] = [];
+  for (let index = 0; index < storage.length; index++) {
+    const key = storage.key(index);
+    if (!belongsToProject(key, project)) continue;
+    const raw = storage.getItem(key);
+    if (raw !== null) observed.push({ key, raw });
+  }
+  return observed;
+}
+
+/** Retire exact receipts only once their body has left and the writer's lock is available. */
+export async function retireProjectSaveJournals(
+  storage: Storage,
+  project: ProjectId,
+  lifetime: string,
+  observed: readonly { key: string; raw: string }[],
+): Promise<void> {
+  for (const { key, raw } of observed) {
+    if (!belongsToProject(key, project)) continue;
+    let entries: JournalEntry[];
+    try {
+      entries = decodeProjectSaveJournal(raw);
+    } catch {
+      continue;
     }
+    if (
+      entries.length === 0 ||
+      !entries.every((entry) => {
+        const base = entry.capture?.base ?? entry.request?.expected;
+        return base?.projectId === project && base.lifetime === lifetime;
+      })
+    )
+      continue;
+    await withUnownedJournal(key, () => {
+      if (storage.getItem(key) !== raw) return;
+      const marker = readRecoveryMarker(storage, key);
+      storage.removeItem(key);
+      if (marker?.raw === raw) {
+        storage.removeItem(`${RECOVERY_PREFIX}${key.slice(PREFIX.length)}`);
+        delete terminal[key];
+      }
+    });
+  }
 }
 
 export function discardProjectSaveRecoveries(

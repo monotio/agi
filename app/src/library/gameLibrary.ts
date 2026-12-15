@@ -46,6 +46,10 @@ export interface CheckedOpening {
   build?: string | undefined;
 }
 
+export interface LibraryImportReport extends ImportStorageReport {
+  draft?: "editable" | "saved-for-recovery";
+}
+
 /** Resolve the edition before inspection and again before publication. Raw reimports keep its contract. */
 export async function resolveLibraryImport(
   game: OpenedGame,
@@ -105,7 +109,7 @@ export async function addLibraryGame(
   source: "zip" | "folder" | "catalog",
   opening: CheckedOpening,
   catalog?: { id: string; version: string },
-  onProgressStored?: (report: ImportStorageReport) => void,
+  onProgressStored?: (report: LibraryImportReport) => void,
 ): Promise<ProjectId> {
   if (!isLocalGamePreview(opening.preview))
     throw new Error("The checked opening did not produce a local PNG preview.");
@@ -190,13 +194,30 @@ export async function addLibraryGame(
     words: game.words,
     imported: true,
   };
+  const importedDraft =
+    source !== "catalog" && data.recoveryDraft !== undefined
+      ? (await import("../project/projectDraftBackup.ts")).prepareImportedPartDraft({
+          ...data,
+          projectId: targetProjectId,
+          authoredAt: "",
+        })
+      : undefined;
+  // The pending envelope stays in the body unless its exact draft rows are
+  // installed by this same creation. Update and Discard only consume rows.
+  if (importedDraft !== undefined) data.recoveryDraft = undefined;
   for (;;) {
     try {
       data.references = rebindStagedReferences(game.project?.references, {
         project: targetProjectId,
         revision,
       });
-      if (!(await saveAuthoredGame(targetProjectId, data, { requireNew: true })))
+      if (
+        !(await saveAuthoredGame(targetProjectId, data, {
+          requireNew: true,
+          importedDraft,
+          allowIndexFailure: game.project !== undefined && source !== "catalog",
+        }))
+      )
         throw new Error(
           "Your browser could not save this game. Free some storage space and try again.",
         );
@@ -213,7 +234,7 @@ export async function addLibraryGame(
       ? await bindSavedProgressTarget(targetProjectId)
       : null;
   const target = bound !== null && bound.identity.revision === revision ? bound : null;
-  let report: ImportStorageReport | undefined;
+  let report: LibraryImportReport | undefined;
   if (game.progress) {
     if (target !== null) {
       const progress = game.progress;
@@ -246,6 +267,10 @@ export async function addLibraryGame(
     const { importGameHistory } = await import("../history/historyStorage.ts");
     report.history =
       target !== null && (await importGameHistory(target, game.history, target.bodyEpoch));
+  }
+  if (game.project?.recoveryDraft !== undefined) {
+    report ??= { slots: [], failedSlots: [], autosave: null };
+    report.draft = importedDraft === undefined ? "saved-for-recovery" : "editable";
   }
   if (report) onProgressStored?.(report);
   return targetProjectId;

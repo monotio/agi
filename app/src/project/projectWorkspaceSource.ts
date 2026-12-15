@@ -1,3 +1,4 @@
+import type { ProjectHistoryState } from "../../../src/authoring/projectHistoryData.ts";
 import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
 /**
  * Read-only editable-open source adapter. inspectEditableProject reads a
@@ -509,4 +510,50 @@ export function inspectEditableProject(
     diagnostics: Object.freeze(diagnostics),
     requiresSourceReview: false,
   });
+}
+
+/** Claims the Studio session opens from the saved body, before repairs. */
+export function storedWorkspaceDocuments(
+  data: CachedGameData,
+  inspection: EditableProjectInspection,
+) {
+  return data.workspace === undefined
+    ? inspection.documents
+    : data.projectHistory === undefined
+      ? { ...inspection.documents, ...readProjectWorkspace(data.workspace) }
+      : readProjectWorkspace(data.workspace);
+}
+
+/** The accepted document image used by Studio and its per-part drafts. */
+export function storedSessionDocuments(
+  data: CachedGameData,
+  inspection: EditableProjectInspection,
+  acceptedHistory: Pick<ProjectHistoryState, "commits" | "cursor" | "blobs">,
+) {
+  let openedDocuments = storedWorkspaceDocuments(data, inspection);
+  // Start with the stored native VIEWs so Undo restores their exact bytes.
+  // The author's source returns through the ordinary commit below.
+  const viewRebuilds = inspection.viewRebuilds;
+  if (Object.keys(viewRebuilds).length)
+    openedDocuments = {
+      ...openedDocuments,
+      ...Object.fromEntries(
+        Object.keys(viewRebuilds).map((key) => [key, inspection.documents[key]!]),
+      ),
+    };
+  // History owns accepted drafts even when diagnostics kept older runnable bytes.
+  // Unaccepted VIEW claims still stay inactive beside the native fallback.
+  const acceptedDocuments = acceptedHistory.commits.find(
+    (commit) => commit.id === acceptedHistory.cursor,
+  )?.documents;
+  for (const key of Object.keys(inspection.rejectedSources)) {
+    const hash = acceptedDocuments?.[key];
+    const acceptedDraft =
+      typeof hash === "string" &&
+      sameProjectContent(openedDocuments[key], acceptedHistory.blobs[hash]);
+    if (/^view:\d+$/.test(key) && inspection.documents[key] instanceof Uint8Array && !acceptedDraft)
+      openedDocuments = { ...openedDocuments, [key]: inspection.documents[key]! };
+  }
+
+  return openedDocuments;
 }

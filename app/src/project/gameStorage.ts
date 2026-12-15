@@ -29,7 +29,8 @@ import {
 } from "../../../src/agent/chats.ts";
 import { encodeJournalValue, type ProjectJournalCapture } from "./projectJournalCapture.ts";
 import {
-  clearProjectSaveJournals,
+  observeProjectSaveJournals,
+  retireProjectSaveJournals,
   hasUnresolvedProjectSaveJournal,
   resumeProjectSaveJournals,
   rebaseProjectJournalSuccessor,
@@ -51,6 +52,13 @@ import {
   readProjectRecovery,
   writeProjectRecovery,
 } from "../../../src/authoring/projectRecoveryCodec.ts";
+import {
+  importedPartDraftRows,
+  partDraftManifestKey,
+  readPartDraftKeys,
+  readPartDraftRetirements,
+  type ImportedPartDraft,
+} from "./projectPartDraftRecords.ts";
 import { parseWordsTok } from "../../../src/logic/words.ts";
 import {
   gameRevision,
@@ -519,6 +527,8 @@ interface ProjectWriteOptions {
   expectedLifetime?: string | null | undefined;
   requireNew?: boolean | undefined;
   current?: (() => boolean) | undefined;
+  importedDraft?: ImportedPartDraft | undefined;
+  allowIndexFailure?: boolean | undefined;
 }
 
 /** What a committed body write replaced and began. */
@@ -645,6 +655,17 @@ async function writeCurrentBody(
             for (const key of changes.deletes) store.delete(key);
             store.put(body);
             for (const row of changes.puts) store.put(row);
+            if (options?.importedDraft !== undefined) {
+              if (!options.requireNew) throw new Error("Imported drafts require a new project.");
+              const { baseImage, recovery } = options.importedDraft;
+              for (const row of importedPartDraftRows(
+                data.projectId,
+                lifetime,
+                baseImage,
+                recovery,
+              ))
+                store.add(row);
+            }
           };
           let remaining = keys.length;
           if (remaining === 0) finish();
@@ -897,6 +918,39 @@ async function readBody(
   data.library = readLibrary(data);
   return data;
 }
+
+/** Snapshot all storage that can establish the base and receipts of a portable draft. */
+export async function readProjectDraftSnapshot(projectId: ProjectId) {
+  const manifest = partDraftManifestKey(projectId);
+  const snapshot = await readBodyRecords(
+    projectId,
+    (raw) => [
+      `lifetime/${projectId}`,
+      manifest,
+      ...historyBlobKeys(projectId, (raw as StoredGameBody).editHistory),
+    ],
+    (key, value) =>
+      key === manifest ? readPartDraftKeys(value).map((part) => `${manifest}/${part}`) : [],
+  );
+  if (snapshot.head === undefined) return null;
+  const stored = snapshot.head as StoredGameBody;
+  const data = readStoredBody(stored, projectId);
+  if (stored.editHistory !== undefined) {
+    const { hydrateProjectHistory } = await import("./projectHistoryStorage.ts");
+    data.projectHistory = hydrateProjectHistory(projectId, stored.editHistory, snapshot.records);
+  }
+  data.library = readLibrary(data);
+  const draftManifest = snapshot.records.get(manifest);
+  return {
+    data,
+    lifetime: liveLifetime(snapshot.records.get(`lifetime/${projectId}`) as HistoryLifetime),
+    retired: readPartDraftRetirements(draftManifest),
+    rows: readPartDraftKeys(draftManifest).map((key) => ({
+      key,
+      value: snapshot.records.get(`${manifest}/${key}`),
+    })),
+  };
+}
 /**
  * Release contract: Version 1.0 is the first public archive baseline. Readers
  * check the record's shape and take the normalized values (bounded text,
@@ -950,10 +1004,7 @@ async function stampLibraryMetadata(
   data.library = merged;
   return changed;
 }
-async function writeBody(
-  data: CachedGameData,
-  options?: ProjectWriteOptions & { allowRoomIndexFailure?: boolean },
-): Promise<string> {
+async function writeBody(data: CachedGameData, options?: ProjectWriteOptions): Promise<string> {
   const existingIndex = localStorage.getItem(getStorageKey(data.projectId));
   if (existingIndex) {
     let index: Record<string, unknown>;
@@ -989,8 +1040,8 @@ async function writeBody(
   try {
     localStorage.setItem(getStorageKey(data.projectId), JSON.stringify(storedIndex(data)));
   } catch (error) {
-    // The parked room can resume from its committed body even with a stale shelf entry.
-    if (!options?.allowRoomIndexFailure) throw error;
+    // The committed body remains authoritative when the disposable shelf entry cannot be refreshed.
+    if (!options?.allowIndexFailure) throw error;
   }
   // Committed: a tab running another revision of this project learns now,
   // and one holding other authoring content when this write changed it.
@@ -1770,6 +1821,8 @@ export function saveAuthoredGameCapture(
         expectedGeneration: options?.expectedGeneration,
         expectedLifetime: options?.expectedLifetime,
         requireNew: options?.requireNew,
+        importedDraft: options?.importedDraft,
+        allowIndexFailure: options?.allowIndexFailure,
       });
       const { projectHistory: savedHistory, ...savedBody } = saved;
       const captured: CachedGameData = structuredClone(savedBody);
@@ -2006,7 +2059,7 @@ export function updateGameConversation(
       await writeBody(data, {
         ...roomOwner,
         expectedGeneration: gen,
-        allowRoomIndexFailure: files !== undefined && roomOwner?.current !== undefined,
+        allowIndexFailure: files !== undefined && roomOwner?.current !== undefined,
       });
       return true;
     } catch (error) {
@@ -2248,17 +2301,35 @@ export function clearCachedGame(projectId: ProjectId): Promise<void> {
     // deterministic, so a game added again must not inherit the removed one's
     // history — and the legacy progress under its bare id is captured into a
     // durable recovery record before any of it leaves.
+    const cleanup = captureRemovalCleanup(projectId);
     const removed = await removeProjectRecords(projectId);
+    await cleanup(removed.removedLifetime);
+  });
+}
+
+function captureRemovalCleanup(projectId: ProjectId) {
+  const index = readableIndex(projectId);
+  let observed: ReturnType<typeof observeProjectSaveJournals> = [];
+  try {
+    observed = observeProjectSaveJournals(localStorage, projectId);
+  } catch {
+    // The durable removal can proceed while the recovery storage is inaccessible.
+  }
+  return async (lifetime: string | null) => {
+    if (lifetime === null) return;
     try {
-      clearProjectSaveJournals(localStorage, projectId);
-      localStorage.removeItem(getStorageKey(projectId));
+      // The shelf cache belongs to the removed body only while the name is vacant.
+      if (
+        (await readHistoryLifetime(projectId).catch(() => undefined)) === null &&
+        localStorage.getItem(getStorageKey(projectId)) === index
+      )
+        localStorage.removeItem(getStorageKey(projectId));
+      await retireProjectSaveJournals(localStorage, projectId, lifetime, observed);
     } catch (error) {
       console.error("Project removal cleanup failed after the records left:", error);
     }
-    // The durable removal ends the owner even when localStorage refuses cleanup.
-    if (removed.removedLifetime !== null)
-      announceProjectWrite({ projectId, removed: removed.removedLifetime });
-  });
+    announceProjectWrite({ projectId, removed: lifetime });
+  };
 }
 
 /**
@@ -2277,21 +2348,12 @@ export function removeProjectWithProgress(
   observedLegacyLocal: readonly RawLocalEntry[],
 ): Promise<{ recoveryId: string | null; retiredLocator: string }> {
   return serializeWrite(target.project, async () => {
+    const cleanup = captureRemovalCleanup(target.project);
     const removed = await removeProjectRecords(target.project, {
       target,
       observedLocal: observedLegacyLocal,
     });
-    // The body is durably gone once the transaction resolves — an index or
-    // broadcast failure afterward must not read as a refusal, since the
-    // metadata index is a disposable cache reconcileGameIndex rebuilds.
-    try {
-      localStorage.removeItem(getStorageKey(target.project));
-      clearProjectSaveJournals(localStorage, target.project);
-    } catch (error) {
-      console.error("Project removal cleanup failed after the records left:", error);
-    }
-    if (removed.removedLifetime !== null)
-      announceProjectWrite({ projectId: target.project, removed: removed.removedLifetime });
+    await cleanup(removed.removedLifetime);
     return { recoveryId: removed.recoveryId, retiredLocator: target.locator };
   });
 }

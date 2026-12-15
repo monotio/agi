@@ -1343,9 +1343,10 @@ export function useEngine(
     pendingEditorChanges: () =>
       (engineOptions?.pendingEditorChanges?.() ?? false) ||
       (activeProjectSession(sessionMode)?.pendingChanges ?? false),
-    flushProject: async () => {
+    getDraftSession: () => activeProjectSession(sessionMode),
+    flushProject: async (includePartDrafts = true) => {
       if (activeProjectSession(sessionMode)?.saveStatus().state === "conflict") return;
-      await engineOptions?.flushWorkspace?.();
+      if (includePartDrafts) await engineOptions?.flushWorkspace?.();
       const session = activeProjectSession(sessionMode);
       if (session === null) return;
       await session.flush();

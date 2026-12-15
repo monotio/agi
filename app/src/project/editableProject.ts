@@ -1,3 +1,4 @@
+import { recoveryBaseOf } from "./projectRecoveryBase.ts";
 /**
  * Provider-independent editable workspace service. openEditableProject reads a
  * stored project body and its history lifetime in one storage snapshot,
@@ -38,10 +39,7 @@ import {
   readBindingsDocument,
   readMusicDocument,
 } from "../../../src/authoring/projectDocuments.ts";
-import {
-  restoreProjectRecovery,
-  type RecoveryBase,
-} from "../../../src/authoring/projectRecovery.ts";
+import { restoreProjectRecovery } from "../../../src/authoring/projectRecovery.ts";
 import { inspectProjectRemoval } from "../../../src/authoring/projectRemoval.ts";
 import { compileProjectSelection } from "../../../src/authoring/projectSelection.ts";
 import {
@@ -50,7 +48,7 @@ import {
 } from "../../../src/authoring/projectWorkspace.ts";
 import { parseWordsTok } from "../../../src/logic/words.ts";
 import type { ProjectId, ResourceRevision } from "../../../src/gameIdentity.ts";
-import { detectProfile, PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
+import { PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
 import {
   authoringFingerprint,
   commitProject,
@@ -759,22 +757,6 @@ class EditableProjectService implements EditableProject {
     );
     return pending;
   }
-}
-
-/**
- * The identity a recovery draft must have been captured against to restore
- * into a workspace opened on exactly this stored body: resource revision,
- * the editable-content fingerprint and the detected interpreter profile —
- * the same triple projectDrafts matches.
- */
-function recoveryBaseOf(data: CachedGameData): RecoveryBase {
-  const revision = data.library?.revision;
-  if (revision === undefined) throw new Error("The saved project has invalid library metadata.");
-  return Object.freeze({
-    revision,
-    authoring: authoringFingerprint(data.authoringState, data.workspace),
-    profileId: detectProfile(new Map(Object.entries(data.files)), data.library?.profile).id,
-  });
 }
 
 /**
