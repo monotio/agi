@@ -343,6 +343,248 @@ test("discard removes a rejected draft without writing it first", async () => {
   }
 });
 
+for (const disposed of [false, true])
+  test(`a ${disposed ? "disposed" : "superseded"} store cannot discard the draft its successor opens`, async (t) => {
+    const projectId = `draft-discard-retired-${disposed}`;
+    const storage = journal();
+    let successor: ReturnType<typeof open> | undefined;
+    const previous = openProjectDrafts({
+      projectId,
+      lifetime: "initial",
+      journal: storage,
+      canWrite: () => disposed || successor === undefined,
+    });
+    const content = Uint8Array.of(1, 2, 255);
+    await previous.ready;
+    previous.stage([{ key: "view:1", content }]);
+    await previous.flush();
+    const get = records.get.bind(records);
+    t.mock.method(records, "get", (key: IDBValidKey) => {
+      if (key === `part-drafts/${projectId}/view:1` && successor === undefined) {
+        if (disposed) previous.dispose();
+        successor = open(projectId, storage);
+      }
+      return get(key);
+    });
+    const result = await previous.clear().catch((error: unknown) => error);
+    assert.ok(successor);
+    await successor.ready;
+    successor.dispose();
+    const reopened = open(projectId, journal());
+    try {
+      await reopened.ready;
+      assert.deepEqual(reopened.changes(), [{ key: "view:1", content }]);
+      assert.match(String(result), disposed ? /open this project again/i : /another tab/);
+    } finally {
+      previous.dispose();
+      reopened.dispose();
+    }
+  });
+
+test("discard checks the project lifetime within its storage transaction", async (t) => {
+  const projectId = "draft-discard-lifetime";
+  const manifest = `part-drafts/${projectId}`;
+  const drafts = open(projectId, journal());
+  const content = Uint8Array.of(3, 5, 8);
+  await drafts.ready;
+  drafts.stage([{ key: "view:1", content }]);
+  await drafts.flush();
+  const get = records.get.bind(records);
+  t.mock.method(records, "get", (key: IDBValidKey) => {
+    if (key === manifest) {
+      const lifetimeKey = `lifetime/${projectId}`;
+      records.set(lifetimeKey, { projectId: lifetimeKey, epoch: "successor", deleted: false });
+    }
+    return get(key);
+  });
+  try {
+    const result = await drafts.clear().catch((error: unknown) => error);
+    const reopened = open(projectId, journal());
+    try {
+      await reopened.ready;
+      assert.deepEqual(reopened.changes(), [{ key: "view:1", content }]);
+      assert.match(String(result), /removed game/);
+    } finally {
+      reopened.dispose();
+    }
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("discard refuses a different tab's newer draft receipt", async () => {
+  const projectId = "draft-discard-conflict";
+  const first = open(projectId, journal());
+  await first.ready;
+  first.stage([{ key: "notes", content: "first draft" }]);
+  await first.flush();
+  const second = open(projectId, journal());
+  try {
+    await second.ready;
+    second.stage([{ key: "notes", content: "another tab's draft" }]);
+    await second.flush();
+    await assert.rejects(first.clear(), /A draft changed in another tab/);
+    const reopened = open(projectId, journal());
+    try {
+      await reopened.ready;
+      assert.deepEqual(reopened.changes(), [{ key: "notes", content: "another tab's draft" }]);
+    } finally {
+      reopened.dispose();
+    }
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
+test("Update keeps edits made while the game save is pending and leaves them undoable", async () => {
+  const projectId = "draft-update-pending";
+  const drafts = open(projectId, journal());
+  await drafts.ready;
+  try {
+    drafts.stage([{ key: "view:1", content: Uint8Array.of(1) }]);
+    await drafts.flush();
+    const updateVersion = drafts.editVersion();
+    drafts.stageTransaction([{ key: "view:1", content: Uint8Array.of(2) }]);
+    await drafts.flush();
+    await drafts.clear(updateVersion);
+    const reopened = open(projectId, journal());
+    try {
+      await reopened.ready;
+      assert.deepEqual(reopened.changes(), [{ key: "view:1", content: Uint8Array.of(2) }]);
+    } finally {
+      reopened.dispose();
+    }
+    assert.equal(drafts.undo(), true);
+    assert.deepEqual(drafts.changes(), [{ key: "view:1", content: Uint8Array.of(1) }]);
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("a system rebase keeps the same Update eligible to clear the applied drafts", async () => {
+  const projectId = "draft-update-rebase";
+  const storage = journal();
+  let image = "before";
+  const drafts = openProjectDrafts({
+    projectId,
+    lifetime: "initial",
+    journal: storage,
+    currentImage: () => image,
+  });
+  await drafts.ready;
+  drafts.stage([{ key: "notes", content: "updated notes" }]);
+  await drafts.flush();
+  const updateVersion = drafts.editVersion();
+  image = "after";
+  drafts.rebase(
+    { documentId: "before", world: undefined },
+    { documentId: image, world: undefined },
+  );
+  await drafts.flush();
+  await drafts.clear(updateVersion);
+  drafts.dispose();
+  const reopened = open(projectId, storage);
+  try {
+    await reopened.ready;
+    assert.deepEqual(reopened.changes(), []);
+    assert.equal(storage.length, 0);
+  } finally {
+    reopened.dispose();
+  }
+});
+
+for (const action of ["undo", "redo"] as const)
+  test(`Update preserves ${action === "undo" ? "Undo" : "Redo"} performed while the game save is pending`, async () => {
+    const projectId = `draft-update-${action}`;
+    const drafts = openProjectDrafts({
+      projectId,
+      lifetime: "initial",
+      journal: journal(),
+      read: () => "before",
+    });
+    await drafts.ready;
+    try {
+      drafts.stage([{ key: "notes", content: "after" }]);
+      if (action === "redo") drafts.undo();
+      const updateVersion = drafts.editVersion();
+      assert.equal(drafts[action](), true);
+      await drafts.flush();
+      await drafts.clear(updateVersion);
+      const reopened = open(projectId, journal());
+      try {
+        await reopened.ready;
+        assert.deepEqual(reopened.changes(), [
+          { key: "notes", content: action === "undo" ? "before" : "after" },
+        ]);
+      } finally {
+        reopened.dispose();
+      }
+    } finally {
+      drafts.dispose();
+    }
+  });
+
+for (const phase of ["reads", "commit", "refused commit"] as const)
+  test(`an edit during draft ${phase} survives Update and reopening`, async (t) => {
+    const projectId = `draft-update-clear-${phase.replace(" ", "-")}`;
+    const storage = journal();
+    const drafts = open(projectId, storage);
+    await drafts.ready;
+    drafts.stage([{ key: "view:1", content: Uint8Array.of(1) }]);
+    await drafts.flush();
+    const updateVersion = drafts.editVersion();
+    const manifest = `part-drafts/${projectId}`;
+    const key = `${manifest}/view:1`;
+    const content = Uint8Array.of(2, 3, 5);
+    let edited = false;
+    if (phase === "reads") {
+      const get = records.get.bind(records);
+      t.mock.method(records, "get", (id: IDBValidKey) => {
+        if (id === key && !edited) {
+          edited = true;
+          drafts.stage([{ key: "view:1", content }]);
+        }
+        return get(id);
+      });
+    } else {
+      const remove = records.delete.bind(records);
+      t.mock.method(records, "delete", (id: IDBValidKey) => {
+        if (id === key) {
+          edited = true;
+          drafts.stage([{ key: "view:1", content }]);
+          drafts.dispose();
+        }
+        return remove(id);
+      });
+    }
+    try {
+      if (phase === "refused commit") {
+        const set = records.set.bind(records);
+        const refuse = t.mock.method(records, "set", (id: IDBValidKey, value: unknown) => {
+          if (id === manifest) throw new Error("draft deletion refused");
+          return set(id, value);
+        });
+        await assert.rejects(drafts.clear(updateVersion), /draft deletion refused/);
+        refuse.mock.restore();
+      } else {
+        await drafts.clear(updateVersion);
+      }
+      assert.ok(edited);
+    } finally {
+      drafts.dispose();
+    }
+    const reopened = open(projectId, storage);
+    try {
+      await reopened.ready;
+      assert.deepEqual(reopened.changes(), [{ key: "view:1", content }]);
+      await reopened.flush();
+      assert.equal(storage.length, 0);
+    } finally {
+      reopened.dispose();
+    }
+  });
+
 test("unknown draft versions are rejected without rewriting their records", async () => {
   const raw = {
     projectId: "part-drafts/draft-future",
