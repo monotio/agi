@@ -1,5 +1,5 @@
 /** The Change number dialog's validation, restart choice and coordinated resource move. */
-import { computed, ref, shallowRef } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { diffProjectDocuments } from "../../../../src/authoring/projectContent.ts";
 import type { prepareProjectRenumber } from "../../../../src/authoring/projectRenumber.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
@@ -14,8 +14,8 @@ export function useWorkspaceRenumber(input: {
   engine: EngineApi;
   editor: ReturnType<typeof createWorkspaceEditor>;
   project: ReturnType<typeof useWorkspaceSession>;
-  parts: ReturnType<typeof useWorkspaceParts>;
-  launches: ReturnType<typeof useWorkspaceLaunches>;
+  parts: Pick<ReturnType<typeof useWorkspaceParts>, "openPart">;
+  launches: Pick<ReturnType<typeof useWorkspaceLaunches>, "selectedRoom">;
 }) {
   const { engine, editor, project, parts, launches } = input;
   const numberDialog = ref(false);
@@ -23,15 +23,24 @@ export function useWorkspaceRenumber(input: {
   const numberSnapshot = shallowRef<ProjectSnapshot>();
   const numberError = ref("");
   const numberRestart = ref(false);
+  let numberConnection: ReturnType<typeof project.getConnection>;
+  watch(project.session, () => {
+    if (project.ownsConnection(numberConnection)) return;
+    numberDialog.value = false;
+    numberSnapshot.value = undefined;
+    numberConnection = undefined;
+  });
   const numberedPart = computed(() =>
     /^(logic|picture|view|sound):\d+$/.test(editor.selected.value ?? "")
       ? editor.selected.value
       : undefined,
   );
   function changeNumber(): void {
-    if (!project.session.value || !numberedPart.value) return;
+    const active = project.getConnection();
+    if (!active || !numberedPart.value) return;
     numberResource.value = numberedPart.value;
-    numberSnapshot.value = project.session.value.workingSnapshot();
+    numberConnection = active;
+    numberSnapshot.value = active.owner.workingSnapshot();
     numberError.value = "";
     numberRestart.value = false;
     numberDialog.value = true;
@@ -40,46 +49,44 @@ export function useWorkspaceRenumber(input: {
     plan: Extract<ReturnType<typeof prepareProjectRenumber>, { ok: true }>,
     restart: boolean,
   ): Promise<void> {
-    const session = project.session.value;
+    const active = numberConnection;
+    const snapshot = numberSnapshot.value;
     if (
-      !session ||
+      !project.ownsConnection(active) ||
       project.actionBusy.value ||
       project.writeConflict.value ||
-      !numberSnapshot.value
+      !snapshot
     )
       return;
-    project.actionBusy.value = true;
+    const { owner } = active;
+    const resource = numberResource.value;
+    const finish = project.beginAction(active);
     numberError.value = "";
     try {
-      if (plan.key === numberResource.value) {
+      if (plan.key === resource) {
         numberDialog.value = false;
         return;
       }
-      await project.flushWriteBuffers();
-      if (project.session.value !== session) return;
-      if (
-        diffProjectDocuments(
-          numberSnapshot.value.documents(),
-          session.workingSnapshot().documents(),
-        ).length
-      ) {
+      await project.flushWriteBuffers(active);
+      if (!project.ownsConnection(active)) return;
+      if (diffProjectDocuments(snapshot.documents(), owner.workingSnapshot().documents()).length) {
         numberError.value = "This part changed. Open Change number again.";
         return;
       }
-      const changes = diffProjectDocuments(session.model.capture().documents(), plan.documents);
+      const changes = diffProjectDocuments(owner.model.capture().documents(), plan.documents);
       const launch = renumberLaunch({
-        key: numberResource.value,
+        key: resource,
         targetKey: plan.key,
         selectedRoom: launches.selectedRoom.value,
         actionRoom: editor.actionRoom.value,
         currentRoom: engine.roomMap.currentRoom.value,
         beginning: editor.actionBeginning.value,
       });
-      const result = await session.update(changes, restart, restart ? launch : undefined, {
-        key: numberResource.value,
+      const result = await owner.update(changes, restart, restart ? launch : undefined, {
+        key: resource,
         number: Number(plan.key.split(":")[1]),
       });
-      if (project.session.value !== session) return;
+      if (!project.ownsConnection(active)) return;
       if (!["committed", "unchanged"].includes(result.status)) {
         numberRestart.value = result.status === "restartRequired";
         const reason = "reason" in result && typeof result.reason === "string" ? result.reason : "";
@@ -92,12 +99,12 @@ export function useWorkspaceRenumber(input: {
               "The change could not apply. Try again.");
         return;
       }
-      await session.drafts().clear();
-      await session.flush();
+      await owner.flush();
+      if (!project.ownsConnection(active)) return;
+      await owner.drafts().clear();
+      if (!project.ownsConnection(active)) return;
       project.clearDraftOverlay();
-      editor.tabs.value = editor.tabs.value.map((key) =>
-        key === numberResource.value ? plan.key : key,
-      );
+      editor.tabs.value = editor.tabs.value.map((key) => (key === resource ? plan.key : key));
       project.editorEpoch.value++;
       project.clearNativeTextCaches();
       project.placementPreviews.value = {};
@@ -106,9 +113,10 @@ export function useWorkspaceRenumber(input: {
       project.refresh();
       project.draftChanged(true);
     } catch (cause) {
-      numberError.value = cause instanceof Error ? cause.message : String(cause);
+      if (project.ownsConnection(active))
+        numberError.value = cause instanceof Error ? cause.message : String(cause);
     } finally {
-      project.actionBusy.value = false;
+      finish();
     }
   }
   return {

@@ -25,21 +25,32 @@ import type { BindingKind } from "../../../../src/agent/authoringState.ts";
 import type { AgiProfile } from "../../../../src/runtime/profile.ts";
 import type { Launch } from "../../../../src/authoring/launches.ts";
 import type { EngineApi } from "../../engine/engineContext.ts";
+import type { RuntimePauseLease } from "../../engine/runtimePauseLease.ts";
 import type { createWorkspaceEditor } from "../../shell/workspaceEditor.ts";
 import type { Palette } from "../../render/useGamePalette.ts";
-import { computed, onScopeDispose, ref, shallowRef, watch, type ComputedRef } from "vue";
+import {
+  computed,
+  onScopeDispose,
+  ref,
+  shallowReactive,
+  shallowRef,
+  watch,
+  type ComputedRef,
+} from "vue";
 
 /** Late-bound collaborators the session needs only after the workspace finishes composing. */
 export interface WorkspaceSessionHooks {
-  runSelectedLaunch?: (entry?: {
-    room: number;
-    beginning: boolean;
-    fromMyGame: boolean;
-    state?: Launch;
-  }) => Promise<void>;
-  armRun?: () => Promise<void>;
+  runSelectedLaunch?: (
+    entry: { room: number; beginning: boolean; fromMyGame: boolean; state?: Launch } | undefined,
+    current: () => boolean,
+  ) => Promise<void>;
+  armRun?: (current: () => boolean) => Promise<void>;
   revealProblem?: (problem: ProjectEditDiagnostic) => void;
   debugStopped?: () => boolean;
+}
+
+interface WorkspaceConnection {
+  readonly owner: ProjectSession;
 }
 
 export function useWorkspaceSession(input: {
@@ -81,6 +92,7 @@ export function useWorkspaceSession(input: {
   const editorEpoch = ref(0);
   const sessionRef = shallowRef<ProjectSession | null>(null);
   let session: ProjectSession | null = null;
+  let connection: WorkspaceConnection | undefined;
   /** Notes render before the project opens; until then they have no stored text to edit. */
   const sessionOpen = ref(false);
   const madeRoomArt: Record<string, string> = {};
@@ -109,29 +121,51 @@ export function useWorkspaceSession(input: {
     { flush: "sync" },
   );
 
+  function ownsConnection(active: WorkspaceConnection | undefined): active is WorkspaceConnection {
+    return (
+      !retired &&
+      active !== undefined &&
+      active === connection &&
+      engine.getProjectSession() === active.owner &&
+      !active.owner.closed
+    );
+  }
+  function getConnection(): WorkspaceConnection | undefined {
+    return ownsConnection(connection) ? connection : undefined;
+  }
+  function requireConnection(
+    active: WorkspaceConnection | undefined,
+  ): asserts active is WorkspaceConnection {
+    if (!ownsConnection(active))
+      throw new Error("The game changed. Try again in the current game.");
+  }
   async function runSelectedLaunch(
-    entry?: Parameters<NonNullable<WorkspaceSessionHooks["runSelectedLaunch"]>>[0],
+    active: WorkspaceConnection,
+    entry: Parameters<NonNullable<WorkspaceSessionHooks["runSelectedLaunch"]>>[0],
   ): Promise<void> {
+    requireConnection(active);
     if (!updateHooks.runSelectedLaunch)
       throw new Error("The room launcher is still opening. Try again.");
-    await updateHooks.runSelectedLaunch(entry);
-  }
-  async function armRun(): Promise<void> {
-    await updateHooks.armRun?.();
+    await updateHooks.runSelectedLaunch(entry, () => ownsConnection(active));
   }
   function refresh(): void {
     const ticket = ++imageRefresh;
     const owner = session;
-    if (!owner) return;
+    if (retired || !owner || engine.getProjectSession() !== owner) return;
+    if (owner.closed) {
+      busyActions.clear();
+      partsBusy.value = false;
+    }
+    const active = connection;
     const capture = owner.capture();
     roomGeneration.value = owner.allowMissingRooms;
     snapshot.value = capture.snapshot;
     if (owner.workingSnapshot().keys.includes("images")) {
       void import("../../../../src/creative/imageOperations.ts").then(({ imageTraceUnderlay }) => {
-        if (ticket !== imageRefresh || retired || session !== owner) return;
+        if (ticket !== imageRefresh || !ownsConnection(active)) return;
         const documents = owner.workingSnapshot().documents();
         void import("../creative/tracePresentation.ts").then(({ presentTrace }) => {
-          if (ticket !== imageRefresh || retired || session !== owner) return;
+          if (ticket !== imageRefresh || !ownsConnection(active)) return;
           traceUnderlays.value = Object.fromEntries(
             capture.snapshot.keys
               .filter((key) => key.startsWith("picture:"))
@@ -184,25 +218,37 @@ export function useWorkspaceSession(input: {
       offDrafts?.();
       offDrafts = undefined;
       clearSessionCaches();
+      if (session) {
+        editor.error.value = "";
+        buildErrorLocation.value = undefined;
+      }
       session = next;
+      const active = next ? { owner: next } : undefined;
+      connection = active;
+      busyActions.clear();
+      partsBusy.value = false;
       sessionOpen.value = session !== null;
       historySummary.update(undefined);
       optimistic.value = {};
       deletedParts.value = [];
       groupMetadata.value = { world: undefined, bindings: undefined };
       draftKeys = "";
+      draftMembership.value = [];
+      draftError = "";
       sessionRef.value = next;
-      if (session) {
-        const owner = session;
+      if (active) {
+        const { owner } = active;
         unsubscribe = owner.subscribe(refresh);
         const drafts = owner.drafts();
-        offDrafts = owner.subscribeDrafts(draftChanged);
+        offDrafts = owner.subscribeDrafts(() => {
+          if (ownsConnection(active)) draftChanged();
+        });
         void drafts.ready
           .then(() => {
-            if (!retired && session === owner) draftChanged(true);
+            if (ownsConnection(active)) draftChanged(true);
           })
           .catch((cause: unknown) => {
-            if (retired || session !== owner) return;
+            if (!ownsConnection(active)) return;
             editor.error.value = cause instanceof Error ? cause.message : String(cause);
             editor.readOnly.value = writeConflict.value = true;
           });
@@ -211,9 +257,6 @@ export function useWorkspaceSession(input: {
     refresh();
   }
   watch(gamePalette, () => refresh());
-  watch(() => [engine.state.phase, engine.state.patchTick, engine.state.status], attach, {
-    immediate: true,
-  });
   function content(key: string): ProjectContent | undefined {
     return deletedParts.value.includes(key)
       ? undefined
@@ -336,8 +379,22 @@ export function useWorkspaceSession(input: {
     return [{ key, content: value }];
   }
 
-  const actionBusy = ref(false);
+  const partsBusy = ref(false);
   const imageBusy = ref(false);
+  const busyActions = shallowReactive(new Set<symbol>());
+  const actionBusy = computed({
+    get: () => busyActions.size > 0 || partsBusy.value,
+    set: (busy: boolean) => {
+      partsBusy.value = busy;
+    },
+  });
+  function beginAction(active: WorkspaceConnection): () => void {
+    const token = Symbol();
+    busyActions.add(token);
+    return () => {
+      if (ownsConnection(active)) busyActions.delete(token);
+    };
+  }
   function changedPartKeys(changes: readonly ProjectChange[], fallback = true): string[] {
     const parts = new Set<string>();
     for (const change of changes) {
@@ -397,8 +454,10 @@ export function useWorkspaceSession(input: {
     { flush: "sync" },
   );
   function draftChanged(force = false): void {
-    if (!session || retired) return;
-    const drafts = session.drafts();
+    const active = getConnection();
+    if (!active) return;
+    const { owner } = active;
+    const drafts = owner.drafts();
     const changes = pendingParts.changes(snapshot.value, drafts.changes());
     const deleted = changes.filter((change) => change.content === null).map((change) => change.key);
     if (
@@ -444,11 +503,11 @@ export function useWorkspaceSession(input: {
       context.some((value, index) => value !== languageInputs[index])
     ) {
       languageInputs = context;
-      languageSnapshot.value = session.workingSnapshot();
+      languageSnapshot.value = owner.workingSnapshot();
     }
     editor.pendingChanges.value =
-      state.pending || state.busy || !!state.error || (session.pendingChanges ?? false);
-    const gameSave = session.saveStatus();
+      state.pending || state.busy || !!state.error || owner.pendingChanges;
+    const gameSave = owner.saveStatus();
     editor.save.value =
       gameSave.state !== "saved"
         ? gameSave.state === "pending" || gameSave.state === "saving"
@@ -469,9 +528,13 @@ export function useWorkspaceSession(input: {
     }
   }
   /** Commit every staged draft byte before a validating or navigating action reads the project. */
-  async function flushWriteBuffers(): Promise<void> {
-    await session?.drafts().flush();
-    await session?.flush();
+  async function flushWriteBuffers(active = connection): Promise<void> {
+    requireConnection(active);
+    const { owner } = active;
+    await owner.drafts().flush();
+    requireConnection(active);
+    await owner.flush();
+    requireConnection(active);
     draftChanged();
   }
 
@@ -492,7 +555,9 @@ export function useWorkspaceSession(input: {
     updateHooks.revealProblem?.(location.problem);
   }
   async function updateGame(restartRoom = true, launchOverride?: "beginning"): Promise<void> {
-    if (!session || actionBusy.value || imageBusy.value || editingPaused.value) return;
+    const active = getConnection();
+    if (!active || actionBusy.value || imageBusy.value || editingPaused.value) return;
+    const { owner } = active;
     const firstError = diagnostics.value.find(
       (entry) => entry.severity === "error" && (restartRoom || entry.code !== "launch-input"),
     );
@@ -513,22 +578,32 @@ export function useWorkspaceSession(input: {
     const fromMyGame = !beginning && editor.selectedLaunch.value === "my-game";
     const launch =
       room === undefined ? undefined : { room, ...(state ? { state } : {}), beginning, fromMyGame };
-    actionBusy.value = true;
-    if (restartRoom) engine.pauseEngine("debugLaunch");
+    const finish = beginAction(active);
+    let pause: RuntimePauseLease | undefined;
     try {
-      await flushWriteBuffers();
-      if (restartRoom) await armRun();
-      const changes = pendingParts.changes(snapshot.value, session.drafts().changes());
-      if (!changes.length && !session.pendingRestart) {
+      if (restartRoom) {
+        pause = await engine.acquireRuntimePauseLease("debugLaunch");
+        requireConnection(active);
+      }
+      await flushWriteBuffers(active);
+      requireConnection(active);
+      if (restartRoom && updateHooks.armRun) {
+        await updateHooks.armRun(() => ownsConnection(active));
+        requireConnection(active);
+      }
+      const changes = pendingParts.changes(snapshot.value, owner.drafts().changes());
+      if (!changes.length && !owner.pendingRestart) {
         if (restartRoom) {
-          await runSelectedLaunch(launch);
+          await runSelectedLaunch(active, launch);
+          requireConnection(active);
         }
         editor.phonePlaytest.value = !(updateHooks.debugStopped?.() ?? false);
         return;
       }
       const updatedParts = pendingParts.parts(snapshot.value, changes).length;
       const waiting = engine.state.modal !== null || engine.state.waitingForKey;
-      const result = await session.update(changes, restartRoom, restartRoom ? launch : undefined);
+      const result = await owner.update(changes, restartRoom, restartRoom ? launch : undefined);
+      requireConnection(active);
       if (!["committed", "unchanged", "draft"].includes(result.status)) {
         editor.problemCount.value = Math.max(
           1,
@@ -545,11 +620,15 @@ export function useWorkspaceSession(input: {
               : "The game needs a fresh room. Choose Update and restart.";
         return;
       }
-      await session.flush();
-      await session.drafts().clear();
-      if (restartRoom && fromMyGame) await runSelectedLaunch(launch);
-      optimistic.value = {};
-      draftKeys = "";
+      await owner.flush();
+      requireConnection(active);
+      await owner.drafts().clear();
+      requireConnection(active);
+      if (restartRoom && fromMyGame) {
+        await runSelectedLaunch(active, launch);
+        requireConnection(active);
+      }
+      clearDraftOverlay();
       editor.updatedParts.value = updatedParts;
       editor.updateResult.value = updatedParts
         ? restartRoom
@@ -570,19 +649,25 @@ export function useWorkspaceSession(input: {
       refresh();
       draftChanged(true);
     } catch (cause) {
-      editor.error.value = cause instanceof Error ? cause.message : String(cause);
+      if (ownsConnection(active))
+        editor.error.value = cause instanceof Error ? cause.message : String(cause);
     } finally {
-      if (restartRoom) engine.resumeEngine("debugLaunch");
-      actionBusy.value = false;
+      try {
+        pause?.release();
+      } catch (cause) {
+        if (ownsConnection(active) && !editor.error.value)
+          editor.error.value = cause instanceof Error ? cause.message : String(cause);
+      } finally {
+        finish();
+      }
     }
   }
-  async function discardChanges(): Promise<void> {
-    if (!session) return;
-    actionBusy.value = true;
+  async function discardDrafts(active: WorkspaceConnection): Promise<void> {
+    const finish = beginAction(active);
     try {
-      await session.drafts().clear();
-      optimistic.value = {};
-      draftKeys = "";
+      await active.owner.drafts().clear();
+      requireConnection(active);
+      clearDraftOverlay();
       coordinatedChanges.clear();
       placementPreviews.value = {};
       editorEpoch.value++;
@@ -590,38 +675,51 @@ export function useWorkspaceSession(input: {
       editor.error.value = "";
       draftChanged(true);
     } finally {
-      actionBusy.value = false;
+      finish();
+    }
+  }
+  async function discardChanges(): Promise<void> {
+    const active = getConnection();
+    if (!active) return;
+    try {
+      await discardDrafts(active);
+    } catch (cause) {
+      if (ownsConnection(active)) throw cause;
     }
   }
   watch(snapshot, () => draftChanged());
   editor.update.value = updateGame;
   editor.discardDrafts.value = discardChanges;
-  async function flushWorkspace(): Promise<void> {
-    if (session?.saveStatus().state === "conflict") return;
+  async function saveWorkspace(retry = false): Promise<void> {
+    const active = connection;
+    if (!active && !retired && !engine.getProjectSession()) return;
+    requireConnection(active);
+    if (active.owner.saveStatus().state === "conflict") return;
     try {
-      await flushWriteBuffers();
+      await flushWriteBuffers(active);
+      requireConnection(active);
+      if (retry) {
+        editor.error.value = "";
+        refresh();
+      }
     } catch (cause) {
-      editor.error.value = cause instanceof Error ? cause.message : String(cause);
-      editor.save.value = "Could not save. Retry";
+      if (ownsConnection(active)) {
+        editor.error.value = cause instanceof Error ? cause.message : String(cause);
+        editor.save.value = "Could not save. Retry";
+      }
       throw cause;
     }
   }
   const discardCallback = async () => {
-    await discardChanges();
-    session?.discard();
+    const active = connection;
+    if (!active && !retired && !engine.getProjectSession()) return;
+    requireConnection(active);
+    await discardDrafts(active);
+    requireConnection(active);
+    active.owner.discard();
   };
-  const retryCallback = async () => {
-    if (session?.saveStatus().state === "conflict") return;
-    try {
-      await flushWriteBuffers();
-      editor.error.value = "";
-      refresh();
-    } catch (cause) {
-      editor.error.value = cause instanceof Error ? cause.message : String(cause);
-      editor.save.value = "Could not save. Retry";
-      throw cause;
-    }
-  };
+  const flushWorkspace = () => saveWorkspace();
+  const retryCallback = () => saveWorkspace(true);
   editor.flush.value = flushWorkspace;
   editor.discard.value = discardCallback;
   editor.retry.value = retryCallback;
@@ -633,7 +731,9 @@ export function useWorkspaceSession(input: {
     }
   }
   function edit(key: string, value: ProjectContent, transaction = false): void {
-    if (editingPaused.value) return;
+    const active = getConnection();
+    if (!active || editingPaused.value) return;
+    const { owner } = active;
     const before = content(key);
     if (typeof before === "string" && before === value) return;
     if (
@@ -647,11 +747,12 @@ export function useWorkspaceSession(input: {
     buildErrorLocation.value = undefined;
     const changes = editorChanges(key, value);
     if (key === "world") {
-      void session?.stage(changes).catch((cause: unknown) => {
-        editor.error.value = cause instanceof Error ? cause.message : String(cause);
+      void owner.stage(changes).catch((cause: unknown) => {
+        if (ownsConnection(active))
+          editor.error.value = cause instanceof Error ? cause.message : String(cause);
       });
-    } else if (transaction) session?.drafts().stageTransaction(changes);
-    else session?.drafts().stage(changes);
+    } else if (transaction) owner.drafts().stageTransaction(changes);
+    else owner.drafts().stage(changes);
     const next = { ...optimistic.value };
     for (const change of changes) if (change.content !== null) next[change.key] = change.content;
     optimistic.value = next;
@@ -659,15 +760,16 @@ export function useWorkspaceSession(input: {
     draftChanged(!key.startsWith("logic:") && key !== "notes");
   }
   function endTyping(): void {
-    session?.drafts().endTyping();
+    getConnection()?.owner.drafts().endTyping();
   }
   function editSound(key: string, bytes: Uint8Array, tempo: number): void {
-    if (editingPaused.value) return;
+    const active = getConnection();
+    if (!active || editingPaused.value) return;
     soundTempos.set(bytes, tempo);
     if (soundTempo(key) === tempo) edit(key, bytes);
     else {
       editor.error.value = "";
-      session?.drafts().stage(editorChanges(key, bytes));
+      active.owner.drafts().stage(editorChanges(key, bytes));
       draftChanged(true);
     }
   }
@@ -819,24 +921,31 @@ export function useWorkspaceSession(input: {
     return keys;
   });
 
-  async function historyAction(action: () => Promise<unknown>): Promise<boolean> {
-    if (editingPaused.value) return false;
-    actionBusy.value = true;
+  async function historyAction(
+    action: (owner: ProjectSession) => Promise<unknown>,
+  ): Promise<boolean> {
+    const active = getConnection();
+    if (!active || editingPaused.value) return false;
+    const { owner } = active;
+    const finish = beginAction(active);
     let applied = false;
     try {
-      if (writeConflict.value) throw new Error(session!.saveStatus().message);
-      await flushWriteBuffers();
-      await action();
+      await flushWriteBuffers(active);
+      requireConnection(active);
+      await action(owner);
+      requireConnection(active);
       applied = true;
-      await session?.flush();
+      await owner.flush();
+      requireConnection(active);
       editor.error.value = "";
     } catch (cause) {
-      editor.error.value = cause instanceof Error ? cause.message : String(cause);
+      if (ownsConnection(active))
+        editor.error.value = cause instanceof Error ? cause.message : String(cause);
     } finally {
-      actionBusy.value = false;
-      refresh();
+      finish();
+      if (ownsConnection(active)) refresh();
     }
-    return applied;
+    return ownsConnection(active) && applied;
   }
 
   /** Drop the optimistic draft overlay after the durable draft store itself was cleared. */
@@ -852,19 +961,18 @@ export function useWorkspaceSession(input: {
   }
 
   async function restoreVersion(id: string): Promise<boolean> {
-    return historyAction(async () => session?.restore(id));
+    return historyAction((owner) => owner.restore(id));
   }
 
   async function nameVersion(name: string, editing?: string): Promise<boolean> {
     if (!name.trim()) return false;
-    return historyAction(async () => {
-      if (editing === undefined) await session?.tag(name.trim());
-      else await session?.renameTag(editing, name.trim());
-    });
+    return historyAction((owner) =>
+      editing === undefined ? owner.tag(name.trim()) : owner.renameTag(editing, name.trim()),
+    );
   }
 
   async function clearVersionName(name: string): Promise<boolean> {
-    return historyAction(async () => session?.renameTag(name, null));
+    return historyAction((owner) => owner.renameTag(name, null));
   }
 
   function warnBeforeUnload(event: BeforeUnloadEvent): void {
@@ -903,12 +1011,20 @@ export function useWorkspaceSession(input: {
   };
   editor.unsavedEdits.value = unsavedEditsCallback;
 
+  watch(() => [engine.state.phase, engine.state.patchTick, engine.state.status], attach, {
+    immediate: true,
+  });
+
   onScopeDispose(() => {
     retired = true;
+    busyActions.clear();
     offDrafts?.();
     clearSessionCaches();
     unsubscribe?.();
-    if (editor.update.value === updateGame) editor.update.value = undefined;
+    if (editor.update.value === updateGame) {
+      editor.update.value = undefined;
+      editor.busy.value = false;
+    }
     if (editor.discardDrafts.value === discardChanges) editor.discardDrafts.value = undefined;
     editor.changeCount.value = 0;
     if (editor.unsavedEdits.value === unsavedEditsCallback) editor.unsavedEdits.value = undefined;
@@ -926,6 +1042,9 @@ export function useWorkspaceSession(input: {
 
   return {
     session: sessionRef,
+    getConnection,
+    ownsConnection,
+    beginAction,
     snapshot,
     languageSnapshot,
     historyState,

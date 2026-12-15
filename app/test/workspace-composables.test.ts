@@ -2,13 +2,28 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { computed, effectScope, nextTick, reactive } from "vue";
 import { ProjectModel } from "../../src/authoring/projectModel.ts";
+import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
+import { prepareProjectRenumber } from "../../src/authoring/projectRenumber.ts";
+import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
+import { createContainer } from "../../src/container/container.ts";
+import { requireProjectId } from "../../src/gameIdentity.ts";
+import { PROFILES } from "../../src/runtime/profile.ts";
 import type { ProjectChange, ProjectContent } from "../../src/authoring/projectContent.ts";
-import type { ProjectSession } from "../src/project/projectSession.ts";
+import { openProjectSession, type ProjectSession } from "../src/project/projectSession.ts";
 import { sha256Hex } from "../../src/crypto.ts";
 import type { EngineApi } from "../src/engine/engineContext.ts";
 import { createWorkspaceEditor } from "../src/shell/workspaceEditor.ts";
 import { PC_APPEARANCE } from "../src/render/appearance.ts";
-import { useWorkspaceSession } from "../src/studio/workspace/useWorkspaceSession.ts";
+import { useWorkspaceRenumber } from "../src/studio/workspace/useWorkspaceRenumber.ts";
+import {
+  useWorkspaceSession,
+  type WorkspaceSessionHooks,
+} from "../src/studio/workspace/useWorkspaceSession.ts";
+import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { installWebLocksFixture } from "./webLocksFixture.ts";
+
+installWebLocksFixture();
+installIndexedDbFixture();
 
 function fakeSession(name: string, documents: Record<string, ProjectContent>) {
   const model = new ProjectModel({ documents, digest: sha256Hex });
@@ -69,7 +84,11 @@ function fakeSession(name: string, documents: Record<string, ProjectContent>) {
   };
 }
 
-function harness(first: ProjectSession) {
+function harness(
+  first: ProjectSession,
+  updateHooks: WorkspaceSessionHooks = {},
+  engineHooks: Partial<EngineApi> = {},
+) {
   let current: ProjectSession | null = first;
   const state = reactive({
     phase: "running",
@@ -81,7 +100,9 @@ function harness(first: ProjectSession) {
   });
   const engine = {
     state,
+    roomMap: { currentRoom: computed(() => null) },
     getProjectSession: () => current,
+    ...engineHooks,
   } as unknown as EngineApi;
   const editor = createWorkspaceEditor(engine);
   const scope = effectScope();
@@ -89,9 +110,9 @@ function harness(first: ProjectSession) {
     useWorkspaceSession({
       engine,
       editor,
-      profile: () => ({ id: "2.936" }) as never,
+      profile: () => PROFILES["2.936"],
       palette: computed(() => PC_APPEARANCE.palette),
-      updateHooks: {},
+      updateHooks,
     }),
   )!;
   return {
@@ -99,9 +120,9 @@ function harness(first: ProjectSession) {
     editor,
     scope,
     workspace,
-    switchSession(next: ProjectSession | null) {
+    switchSession(next: ProjectSession | null, notify = true) {
       current = next;
-      state.patchTick++;
+      if (notify) state.patchTick++;
     },
   };
 }
@@ -129,6 +150,333 @@ test("session switches clear drafts, overlays and session subscriptions", async 
   assert.equal(first.draftListenerCount(), 0);
   assert.equal(second.listenerCount(), 1);
   assert.equal(second.draftListenerCount(), 1);
+});
+
+const logicKey = "logic:1";
+const originalLogic = "return;";
+
+function openSession(projectId: string, runToken = projectId) {
+  const documents = { "logic:0": originalLogic, [logicKey]: originalLogic };
+  const compiled = compileProjectDocuments({
+    files: Object.fromEntries(createContainer().files),
+    documents,
+    profileId: "2.936",
+  });
+  return openProjectSession({
+    data: {
+      projectId: requireProjectId(projectId),
+      title: projectId,
+      authoredAt: "",
+      files: Object.fromEntries(compiled.files()),
+      words: [],
+      workspace: writeProjectWorkspace(documents),
+    },
+    lifetime: "initial",
+    admission: {
+      runToken,
+      admit: async () => ({
+        status: "committed",
+        expected: null,
+        current: null,
+        patchGeneration: 0,
+      }),
+    },
+    async write(request) {
+      return {
+        commitId: request.commitId,
+        workspaceId: request.workspaceId,
+        candidateHash: "a",
+        documents: request.documents,
+        saved: {
+          ...request.expected!,
+          generation: request.expected!.generation + 1,
+          buildId: request.buildId,
+        },
+      };
+    },
+  });
+}
+
+async function saveDraft(owner: ProjectSession, content: string): Promise<void> {
+  await owner.ready;
+  await owner.stage([{ key: logicKey, content }]);
+  await owner.drafts().flush();
+  await owner.flush();
+}
+
+function blockDraftAction(owner: ProjectSession, key: "flush" | "clear") {
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<Error | undefined>();
+  const store = owner.drafts();
+  const original = store[key].bind(store);
+  store[key] = async () => {
+    await original();
+    entered.resolve();
+    const failure = await resume.promise;
+    if (failure) throw failure;
+  };
+  return {
+    async waitFor(operation: Promise<unknown>) {
+      await Promise.race([
+        entered.promise,
+        operation.then(() => {
+          assert.fail("The action finished before reaching the draft barrier.");
+        }),
+      ]);
+    },
+    release: (error?: Error) => resume.resolve(error),
+  };
+}
+
+test("naming a version writes to the game that started the action", async () => {
+  const owner = openSession("workspace-name-control");
+  const h = harness(owner);
+  try {
+    await saveDraft(owner, "// control\nreturn;");
+    assert.equal(await h.workspace.nameVersion("Keep this version"), true);
+    assert.ok(owner.capture().history.tags["Keep this version"]);
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+for (const action of ["name", "update", "discard"] as const) {
+  test(`a pending ${action} leaves a reopened game and its saved draft alone`, async () => {
+    const projectId = `workspace-reopen-${action}`;
+    const first = openSession(projectId);
+    const h = harness(first);
+    const replacementDraft = "// replacement\nreturn;";
+    let second: ProjectSession | undefined;
+    try {
+      await saveDraft(first, "// first\nreturn;");
+      const gate = blockDraftAction(first, action === "discard" ? "clear" : "flush");
+      const operation =
+        action === "name"
+          ? h.workspace.nameVersion("First only")
+          : action === "update"
+            ? h.editor.update.value!(false)
+            : h.editor.discard.value!();
+      const settled = Promise.allSettled([operation]);
+      try {
+        await gate.waitFor(operation);
+        first.dispose();
+        h.switchSession(null);
+        await nextTick();
+        second = openSession(projectId, "replacement");
+        await saveDraft(second, replacementDraft);
+        h.switchSession(second);
+        await nextTick();
+        assert.equal(h.workspace.session.value, second);
+      } finally {
+        gate.release();
+        await settled;
+      }
+      assert.equal(second.closed, false);
+      assert.deepEqual(second.capture().history.tags, {});
+      assert.equal(second.model.capture().read(logicKey)?.content, originalLogic);
+      assert.equal(second.workingSnapshot().read(logicKey)?.content, replacementDraft);
+      assert.equal(h.workspace.optimistic.value[logicKey], replacementDraft);
+      assert.equal(h.editor.error.value, "");
+      second.dispose();
+      const reopened = openSession(projectId, "verify-storage");
+      try {
+        await reopened.drafts().ready;
+        assert.equal(reopened.workingSnapshot().read(logicKey)?.content, replacementDraft);
+      } finally {
+        reopened.dispose();
+      }
+    } finally {
+      h.scope.stop();
+      if (!first.closed) first.dispose();
+      if (second && !second.closed) second.dispose();
+    }
+  });
+}
+
+test("a write flush refuses a replacement before the workspace watcher sees it", async () => {
+  const first = openSession("workspace-flush-before-watch");
+  const second = openSession("workspace-flush-replacement");
+  const h = harness(first);
+  try {
+    await saveDraft(first, "// first\nreturn;");
+    const gate = blockDraftAction(first, "flush");
+    const operation = h.workspace.flushWriteBuffers();
+    const refused = assert.rejects(operation, /game changed/i);
+    try {
+      await gate.waitFor(operation);
+      h.switchSession(second, false);
+      assert.equal(h.workspace.session.value, first);
+    } finally {
+      gate.release();
+      await refused;
+    }
+  } finally {
+    h.scope.stop();
+    first.dispose();
+    second.dispose();
+  }
+});
+
+test("an earlier Update failure leaves the replacement Update busy and its notice intact", async () => {
+  const first = openSession("workspace-old-update");
+  const second = openSession("workspace-current-update");
+  const h = harness(first);
+  try {
+    await saveDraft(first, "// first\nreturn;");
+    await saveDraft(second, "// second\nreturn;");
+    const oldGate = blockDraftAction(first, "flush");
+    const currentGate = blockDraftAction(second, "flush");
+    const oldUpdate = h.editor.update.value!(false);
+    let currentUpdate: Promise<void> | undefined;
+    try {
+      await oldGate.waitFor(oldUpdate);
+      h.switchSession(second);
+      await nextTick();
+      currentUpdate = h.editor.update.value!(false);
+      await currentGate.waitFor(currentUpdate);
+      h.editor.error.value = "Current game's notice";
+      oldGate.release(new Error("Earlier game's failed write"));
+      await oldUpdate;
+      assert.equal(h.editor.busy.value, true);
+      assert.equal(h.editor.error.value, "Current game's notice");
+    } finally {
+      oldGate.release();
+      currentGate.release();
+      await Promise.all([oldUpdate, currentUpdate]);
+    }
+    assert.equal(h.editor.busy.value, false);
+    assert.equal(second.model.capture().read(logicKey)?.content, "// second\nreturn;");
+  } finally {
+    h.scope.stop();
+    first.dispose();
+    second.dispose();
+  }
+});
+
+test("a failed retry in the current game keeps the write error visible", async () => {
+  const owner = openSession("workspace-current-retry");
+  const h = harness(owner);
+  try {
+    await saveDraft(owner, "// retry\nreturn;");
+    const gate = blockDraftAction(owner, "flush");
+    const operation = h.editor.retry.value!();
+    const failure = new Error("The disk write failed");
+    const refused = assert.rejects(operation, failure);
+    try {
+      await gate.waitFor(operation);
+    } finally {
+      gate.release(failure);
+      await refused;
+    }
+    assert.equal(h.editor.error.value, failure.message);
+    assert.equal(h.editor.save.value, "Could not save. Retry");
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+test("disposing a workspace during a save leaves the editor free for its next owner", async () => {
+  const first = openSession("workspace-dispose-update");
+  const h = harness(first);
+  try {
+    await saveDraft(first, "// first\nreturn;");
+    const gate = blockDraftAction(first, "flush");
+    const operation = h.editor.update.value!(false);
+    try {
+      await gate.waitFor(operation);
+      h.scope.stop();
+      assert.equal(h.editor.busy.value, false);
+      h.editor.error.value = "Next workspace";
+    } finally {
+      gate.release(new Error("Late failed write"));
+      await operation;
+    }
+    assert.equal(h.editor.error.value, "Next workspace");
+  } finally {
+    h.scope.stop();
+    first.dispose();
+  }
+});
+
+test("a failed launch pause clears busy and reports the error in the current game", async () => {
+  const owner = openSession("workspace-launch-pause-failure");
+  const failure = new Error("Could not pause the game");
+  const h = harness(
+    owner,
+    {},
+    {
+      pauseEngine: () => {
+        throw failure;
+      },
+      acquireRuntimePauseLease: async () => {
+        throw failure;
+      },
+    },
+  );
+  try {
+    await saveDraft(owner, "// first\nreturn;");
+    await h.editor.update.value!();
+    assert.equal(h.editor.busy.value, false);
+    assert.equal(h.editor.error.value, failure.message);
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+test("a finished renumber leaves the replacement game's tabs and new dialog alone", async () => {
+  const first = openSession("workspace-old-renumber");
+  const second = openSession("workspace-current-renumber");
+  const h = harness(first);
+  const opened: string[] = [];
+  const numbering = h.scope.run(() =>
+    useWorkspaceRenumber({
+      engine: h.engine,
+      editor: h.editor,
+      project: h.workspace,
+      parts: {
+        openPart: (key) => {
+          opened.push(key);
+        },
+      },
+      launches: { selectedRoom: computed(() => undefined) },
+    }),
+  )!;
+  try {
+    await saveDraft(first, "// first\nreturn;");
+    await saveDraft(second, "// second\nreturn;");
+    h.editor.selected.value = logicKey;
+    h.editor.tabs.value = [logicKey];
+    numbering.changeNumber();
+    const plan = prepareProjectRenumber({
+      key: logicKey,
+      number: 7,
+      documents: first.workingSnapshot().documents(),
+      profile: PROFILES["2.936"],
+    });
+    assert.ok(plan.ok);
+    const gate = blockDraftAction(first, "clear");
+    const operation = numbering.applyNumber(plan, false);
+    try {
+      await gate.waitFor(operation);
+      h.switchSession(second);
+      await nextTick();
+      numbering.changeNumber();
+    } finally {
+      gate.release();
+      await operation;
+    }
+    assert.deepEqual(h.editor.tabs.value, [logicKey]);
+    assert.deepEqual(opened, []);
+    assert.equal(numbering.numberDialog.value, true);
+    assert.equal(numbering.numberSnapshot.value?.read(logicKey)?.content, "// second\nreturn;");
+  } finally {
+    h.scope.stop();
+    first.dispose();
+    second.dispose();
+  }
 });
 
 test("disposing the workspace scope clears editor ownership and session subscriptions", async () => {
