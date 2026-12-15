@@ -518,6 +518,7 @@ interface ProjectWriteOptions {
   expectedGeneration?: number | undefined;
   expectedLifetime?: string | null | undefined;
   requireNew?: boolean | undefined;
+  current?: (() => boolean) | undefined;
 }
 
 /** What a committed body write replaced and began. */
@@ -630,6 +631,10 @@ async function writeCurrentBody(
           const keys = historyModule.projectHistoryWriteKeys(data.projectId, previous, history);
           const rows = new Map<string, unknown>();
           const finish = () => {
+            if (options?.current?.() === false) {
+              transaction.abort();
+              return;
+            }
             const changes = historyModule.projectHistoryWrites(
               data.projectId,
               previous,
@@ -978,7 +983,11 @@ async function writeBody(data: CachedGameData, options?: ProjectWriteOptions): P
     }
     throw err;
   }
-  localStorage.setItem(getStorageKey(data.projectId), JSON.stringify(storedIndex(data)));
+  try {
+    localStorage.setItem(getStorageKey(data.projectId), JSON.stringify(storedIndex(data)));
+  } catch {
+    /* The committed body stays authoritative if its index cannot be refreshed. */
+  }
   // Committed: a tab running another revision of this project learns now,
   // and one holding other authoring content when this write changed it.
   if (data.library && data.generation !== undefined) {
@@ -1753,12 +1762,7 @@ export function saveAuthoredGameCapture(
   }
   return serializeWrite(projectId, async () => {
     try {
-      const gen = options?.expectedGeneration;
-      const lifetime = await writeBody(saved, {
-        expectedGeneration: gen,
-        expectedLifetime: options?.expectedLifetime,
-        requireNew: options?.requireNew,
-      });
+      const lifetime = await writeBody(saved, options);
       const { projectHistory: savedHistory, ...savedBody } = saved;
       const captured: CachedGameData = structuredClone(savedBody);
       if (savedHistory !== undefined) captured.projectHistory = savedHistory;
@@ -1975,9 +1979,11 @@ export function updateGameConversation(
   files?: Record<string, Uint8Array>,
   expectedGeneration?: number,
   backgroundChats?: readonly AgentChat[],
+  options?: Pick<ProjectWriteOptions, "expectedLifetime" | "current">,
 ): Promise<boolean> {
   return serializeWrite(projectId, async () => {
     try {
+      if (options?.current?.() === false) return false;
       const data = await readBody(projectId, undefined, false);
       if (!data) return false;
       const gen = expectedGeneration ?? data.generation;
@@ -1989,10 +1995,10 @@ export function updateGameConversation(
         if (files["WORDS.TOK"])
           data.words = parseWordsTok(files["WORDS.TOK"]).map(({ word, id }) => [word, id]);
       }
-      await writeBody(data, { expectedGeneration: gen });
+      await writeBody(data, { ...options, expectedGeneration: gen });
       return true;
     } catch (error) {
-      console.error("Conversation save failed:", error);
+      if (options?.current?.() !== false) console.error("Conversation save failed:", error);
       return false;
     }
   });

@@ -9,6 +9,7 @@ import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { requireProjectId } from "../../src/gameIdentity.ts";
 import type { LlmConfig } from "../src/agent/llmClient.ts";
+import type { RoomProjectOwner } from "../src/authoring/useAuthoringController.ts";
 import {
   loadAuthoredGameWithHistoryLifetime,
   saveAuthoredGame,
@@ -44,6 +45,7 @@ interface TestFaultHooks {
   authoringUpdateCalls: number;
   authoringDeps: AuthoringDepsCapture | null;
   prepareConversationTransferImpl: (() => Promise<undefined>) | null;
+  roomAuthoringImpl: ((owner: RoomProjectOwner) => Promise<string>) | null;
   historyViewDeps: HistoryViewDepsCapture | null;
   audioGate: PromiseWithResolvers<void> | null;
   audioImportStarted: boolean;
@@ -60,6 +62,7 @@ const hooks: TestFaultHooks = {
   authoringUpdateCalls: 0,
   authoringDeps: null,
   prepareConversationTransferImpl: null,
+  roomAuthoringImpl: null,
   historyViewDeps: null,
   audioGate: null,
   audioImportStarted: false,
@@ -167,7 +170,8 @@ registerHooks({
               adoptSessionState: async () => {},
               persistSessionState: async () => {},
               buildRoomFromMap: async () => {},
-              handleRoomAuthoring: async () => "",
+              handleRoomAuthoring: async (_req, _agent, _sendDirection, owner) =>
+                (await hooks.roomAuthoringImpl?.(owner)) ?? "",
               roomAnswered: () => {},
               resetForBoot: () => {},
               stopRoomGeneration: () => {},
@@ -422,6 +426,7 @@ function resetHooks(): void {
   hooks.authoringUpdateCalls = 0;
   hooks.authoringDeps = null;
   hooks.prepareConversationTransferImpl = null;
+  hooks.roomAuthoringImpl = null;
   hooks.historyViewDeps = null;
   hooks.audioGate = null;
   hooks.audioImportStarted = false;
@@ -445,6 +450,100 @@ async function bootCached(
 }
 
 const dummyConfig: LlmConfig = { provider: "stub", apiKey: "", model: "offline-stub" };
+
+test("a parked room uses the live project while Create is being refused", async () => {
+  resetHooks();
+  const data = makeAuthoredData("live-room-during-create");
+  await saveAuthoredGame(data.projectId, data);
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    const createQuery = Promise.withResolvers<number>();
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot") {
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+        });
+      } else if (msg.type === "projectCreate") createQuery.resolve(msg.id);
+    };
+    await bootCached(engine, data);
+    const enteringCreate = engine.setProjectMode("create");
+    const queryId = await createQuery.promise;
+    const worker = workers.at(-1)!;
+    worker.emit({
+      type: "booted",
+      profile: "2.936",
+      kind: "default",
+      projectAdmission: { runToken: "live-room", identity: makeIdentity() },
+    });
+    await waitUntil(() => engine.getProjectSession() !== null, "live project opened during Create");
+    const live = engine.getProjectSession();
+    const roomStarted = Promise.withResolvers<void>();
+    hooks.roomAuthoringImpl = async (owner) => {
+      roomStarted.resolve();
+      const session = typeof owner.session === "function" ? await owner.session() : owner.session;
+      return session === live && owner.current(session) ? "Room created" : "";
+    };
+    worker.emit({ type: "hostRequest", generation: 1, id: 1, op: "room", context: { room: 2 } });
+    await roomStarted.promise;
+    worker.emit({
+      type: "projectCreated",
+      id: queryId,
+      reason: "Finish the current room request.",
+    });
+    assert.equal(await enteringCreate, false);
+    await waitUntil(
+      () => worker.posted.some((msg) => msg.type === "hostAnswer"),
+      "the parked room answered",
+    );
+    assert.deepEqual(
+      worker.posted.find((msg) => msg.type === "hostAnswer"),
+      {
+        type: "hostAnswer",
+        generation: 1,
+        id: 1,
+        response: "Room created",
+      },
+    );
+    assert.equal(engine.getProjectSession(), live);
+  } finally {
+    scope.stop();
+  }
+});
+
+test("disposing the engine during project opening leaves no project session", async () => {
+  resetHooks();
+  const data = makeAuthoredData("dispose-during-project-open");
+  await saveAuthoredGame(data.projectId, data);
+  const scope = effectScope();
+  const gate = Promise.withResolvers<void>();
+  hooks.projectSessionGate = gate;
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot") {
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+          projectAdmission: { runToken: "disposed-run", identity: makeIdentity() },
+        });
+      }
+    };
+    await bootCached(engine, data);
+    await waitUntil(() => hooks.projectSessionImports > 0, "project opening started");
+    const enteringCreate = engine.setProjectMode("create");
+    scope.stop();
+    gate.resolve();
+    assert.equal(await enteringCreate, false);
+    assert.equal(engine.getProjectSession(), null);
+  } finally {
+    gate.resolve();
+    scope.stop();
+  }
+});
 
 test("Blocker 1: a retired conversation opening cannot replace the session installed by history adoption", async () => {
   resetHooks();
