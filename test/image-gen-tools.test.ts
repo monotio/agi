@@ -5,6 +5,7 @@ import {
   AGENT_TOOLS,
   ASK_TOOLS,
   AUTHORING_TOOL_NAMES,
+  executeAgentTool,
   executeAgentToolAsync,
   IMAGE_GEN_TOOL_NAMES,
   toolCatalogWithImageGen,
@@ -14,7 +15,9 @@ import {
 } from "../src/agent/tools.ts";
 import { createGenesisPrompt, imageGenerationPromptNote } from "../src/agent/prompt.ts";
 import { installBoilerplateSeed } from "../src/agent/baseTemplate.ts";
-import { parseView } from "../src/view/view.ts";
+import { playtestRoom } from "../src/agent/playtest.ts";
+import { buildView, parseView, type BuildViewInput } from "../src/view/view.ts";
+import { openViewDocument } from "../src/view/viewDocument.ts";
 
 function solidRgba(width: number, height: number, r: number, g: number, b: number, a = 255) {
   const rgba = new Uint8Array(width * height * 4);
@@ -217,6 +220,11 @@ test("generate_view_art slices 4-frame strip, mirrors loop 1, syncs sources.view
   assert.ok(spec, "sources.views must hold BuildViewInput");
   assert.equal(spec.loops.length, 2);
   assert.equal(spec.loops[0]!.cels?.length, 4);
+  assert.deepEqual(
+    spec.loops[0]!.cels?.map(({ width, height }) => [width, height]),
+    Array.from({ length: 4 }, () => [8, 28]),
+    "native pixels are twice as wide as the square source pixels",
+  );
   assert.equal(spec.loops[1]!.mirrorLoop, 0);
 
   // Add loop 2 with replace=false and verify loops 0 and 1 are preserved.
@@ -266,6 +274,246 @@ test("generate_view_art slices 4-frame strip, mirrors loop 1, syncs sources.view
   assert.equal(leftSpec.loops.length, 2);
   assert.equal(leftSpec.loops[1]!.mirrorLoop, 0);
   assert.equal(leftSpec.loops[0]!.cels?.length, 4);
+});
+
+function fourDirectionSheet(options?: { omitBackCel?: boolean; crossBoundary?: boolean }) {
+  const width = 192;
+  const height = 192;
+  // An opaque model's key colour, deliberately close to the hat's EGA colour.
+  const rgba = solidRgba(width, height, 215, 72, 72);
+  const paint = (left: number, top: number, w: number, h: number, colour: number[]) => {
+    for (let y = top; y < top + h; y++)
+      for (let x = left; x < left + w; x++) rgba.set(colour, (y * width + x) * 4);
+  };
+  for (const [row, colour] of [
+    [170, 170, 170, 255],
+    [0, 170, 0, 255],
+    [0, 0, 170, 255],
+  ].entries()) {
+    for (let col = 0; col < 3; col++) {
+      if (row === 2 && col === 2 && options?.omitBackCel) continue;
+      const x = col * 64;
+      const y = row * 64;
+      const halfWidth = row === 0 ? (col === 1 ? 20 : 16) : row === 1 ? 12 : 8;
+      const top = 16 + 4 * col + 4 * row;
+      paint(x + 32 - halfWidth, y + top, halfWidth * 2, 56 - top, colour);
+      paint(x + 32 - halfWidth, y + top, halfWidth, 4, [255, 85, 85, 255]);
+      paint(x + 2, y + 2, 1, 1, [255, 255, 255, 255]);
+    }
+  }
+  if (options?.crossBoundary) paint(42, 24, 42, 4, [255, 255, 255, 255]);
+  return { width, height, rgba, encodedBytes: Uint8Array.of(4, 5, 6), mime: "image/png" };
+}
+
+const walkerArgs = {
+  num: 7,
+  prompt: "A courier carrying a blue satchel",
+  layout: "four_direction",
+  cels: 3,
+  height: 20,
+  loop: null,
+  replace: false,
+  mirrorOppositeLoop: false,
+  transparent: true,
+};
+
+function existingWalker() {
+  const session = createAgentSessionState();
+  const cel = { width: 2, height: 1, transparentColor: 0, pixels: [1, 0] };
+  const spec: BuildViewInput = {
+    description: "Courier",
+    loops: [
+      { cels: [cel] },
+      { mirrorLoop: 0 },
+      { cels: [cel] },
+      { cels: [cel] },
+      { mirrorLoop: 0 },
+    ],
+  };
+  session.container.putResource("view", 7, buildView(spec, session.profile));
+  session.sources.views.set(7, spec);
+  return session;
+}
+
+test("one directional sheet compiles aligned, aspect-correct cels and preserves unrelated art", async () => {
+  const session = existingWalker();
+  const calls: AgentImageGenerateRequest[] = [];
+  const result = await executeAgentToolAsync(session, "generate_view_art", walkerArgs, {
+    allowedTools: AUTHORING_TOOL_NAMES,
+    imageGenerator: {
+      ...fakeCelSheetGenerator(),
+      supportsTransparency: false,
+      async generate(request) {
+        calls.push(request);
+        return { ok: true, image: fourDirectionSheet() };
+      },
+    },
+  });
+  assert.equal(result.success, true, result.error);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.size, "1536x1024");
+  assert.match(calls[0]!.prompt, /row 1.*right.*row 2.*front.*row 3.*back/is);
+  assert.match(calls[0]!.prompt, /neutral standing/i);
+  assert.match(calls[0]!.prompt, /solid flat background/i);
+  assert.doesNotMatch(calls[0]!.prompt, /transparent background/i);
+  assert.equal(session.sources.views.get(7)?.loops[1]?.mirrorLoop, 0);
+  const payload = session.container.getResource("view", 7)!;
+  assert.equal(openViewDocument(payload, session.profile).loops[1]?.alias, 0);
+  const view = parseView(payload, session.profile);
+  assert.equal(view.description, "Courier");
+  assert.deepEqual([...view.loops[4]!.cels[0]!.pixels], [0, 1]);
+  assert.deepEqual(
+    view.loops.slice(0, 4).map(({ cels }) => cels.map(({ width, height }) => [width, height])),
+    [10, 10, 6, 4].map((width) => Array.from({ length: 3 }, () => [width, 20])),
+  );
+  const opaque = (loop: number, cel: number) => {
+    const frame = view.loops[loop]!.cels[cel]!;
+    return Array.from({ length: frame.height }, (_, y) =>
+      [...frame.pixels.slice(y * frame.width, (y + 1) * frame.width)]
+        .map((colour) => (colour === frame.transparentColor ? "." : colour.toString(16)))
+        .join(""),
+    );
+  };
+  assert.deepEqual(opaque(0, 0).slice(0, 3), [".cccc7777.", ".cccc7777.", ".77777777."]);
+  assert.deepEqual(
+    opaque(1, 0),
+    opaque(0, 0).map((row) => [...row].reverse().join("")),
+  );
+  assert.equal(opaque(0, 1)[0], "..........", "short stride keeps its original proportions");
+  assert.equal(opaque(2, 0)[2], "ccc222");
+  assert.equal(opaque(3, 0)[4], "cc11");
+  assert.deepEqual(
+    [opaque(0, 0)[19], opaque(0, 1)[19], opaque(3, 2)[19]],
+    [".77777777.", "7777777777", "1111"],
+  );
+  assert.match(result.images![0]!.caption, /L0 C0 \(10x20\)/);
+
+  assert.equal(
+    executeAgentTool(session, "write_logic", {
+      room: 0,
+      source: "if (!isset(f200)) {set(f200);new.room(1);} call.v(v0);return;",
+    }).success,
+    true,
+  );
+  session.container.putResource(
+    "picture",
+    1,
+    Uint8Array.of(0xf2, 0, 0xf6, 0, 128, 79, 128, 0xf6, 86, 128, 159, 128, 0xff),
+  );
+  const room = executeAgentTool(session, "write_room", {
+    room: 1,
+    picture: 1,
+    egoView: 7,
+    title: "Passage",
+    description: "A gap in a low wall.",
+    expectedRevision: "absent",
+    spawn: { x: 80, y: 120, horizon: 36 },
+    exits: [],
+    interactions: [],
+  });
+  assert.equal(room.success, true, room.error);
+  const played = playtestRoom(session, {
+    room: 1,
+    steps: [{ action: "move", direction: "down", ticks: 20 }],
+    expect: {},
+  });
+  assert.equal(played.success, true, played.error);
+  const [step] = played.details?.["steps"] as { xAfter: number; yAfter: number }[];
+  assert.equal(step?.xAfter, 80);
+  assert.equal(step?.yAfter, 140, "the six-pixel front loop walks through the six-pixel gap");
+});
+
+test("compiled cels remove fringe and isolated samples while keeping detached detail", async () => {
+  const width = 64;
+  const height = 64;
+  const rgba = new Uint8Array(width * height * 4);
+  const paint = (x0: number, x1: number, y0: number, y1: number, colour: number[]) => {
+    for (let y = y0; y < y1; y++)
+      for (let x = x0; x < x1; x++) rgba.set(colour, (y * width + x) * 4);
+  };
+  paint(16, 48, 16, 56, [170, 170, 170, 255]);
+  // The left fleck samples as one pixel after its low-alpha connection disappears.
+  paint(1, 6, 28, 34, [255, 255, 255, 255]);
+  paint(6, 16, 30, 31, [255, 255, 255, 150]);
+  paint(20, 21, 30, 31, [0, 0, 0, 0]);
+  paint(56, 63, 36, 44, [0, 170, 0, 255]);
+  paint(0, 1, 63, 64, [255, 255, 255, 255]);
+
+  const session = createAgentSessionState();
+  const result = await executeAgentToolAsync(
+    session,
+    "generate_view_art",
+    {
+      ...walkerArgs,
+      layout: null,
+      cels: 1,
+      height: 10,
+    },
+    {
+      allowedTools: AUTHORING_TOOL_NAMES,
+      imageGenerator: {
+        ...fakeCelSheetGenerator(),
+        async generate() {
+          return {
+            ok: true,
+            image: { width, height, rgba, encodedBytes: rgba, mime: "image/png" },
+          };
+        },
+      },
+    },
+  );
+  assert.equal(result.success, true, result.error);
+  const cel = parseView(session.container.getResource("view", 7)!).loops[0]!.cels[0]!;
+  assert.deepEqual([cel.width, cel.height], [8, 10]);
+  assert.deepEqual([...cel.pixels.slice(24, 32)], [0, 0, 0, 7, 7, 7, 0, 0]);
+  assert.deepEqual([...cel.pixels.slice(40, 48)], [0, 0, 7, 7, 7, 7, 0, 2]);
+  assert.deepEqual([...cel.pixels.slice(72)], [0, 0, 7, 7, 7, 7, 0, 0]);
+});
+
+test("directional sheet rejection leaves the previous VIEW and source intact", async () => {
+  for (const [sheet, error] of [
+    [fourDirectionSheet({ omitBackCel: true }), /row 3.*cel 2|row 3.*column 3/i],
+    [fourDirectionSheet({ crossBoundary: true }), /cross.*cell|cross.*column/i],
+  ] as const) {
+    const session = existingWalker();
+    const before = session.container.getResource("view", 7)!.slice();
+    const source = session.sources.views.get(7);
+    const result = await executeAgentToolAsync(session, "generate_view_art", walkerArgs, {
+      allowedTools: AUTHORING_TOOL_NAMES,
+      imageGenerator: {
+        ...fakeCelSheetGenerator(),
+        async generate() {
+          return { ok: true, image: sheet };
+        },
+      },
+    });
+    assert.equal(result.success, false);
+    assert.match(result.error ?? "", error);
+    assert.deepEqual(session.container.getResource("view", 7), before);
+    assert.equal(session.sources.views.get(7), source);
+  }
+});
+
+test("a rejected VIEW write leaves pending source edits out of the session", async () => {
+  const session = existingWalker();
+  const before = session.container.getResource("view", 7)!.slice();
+  const source = session.sources.views.get(7);
+  session.container.putResource = () => {
+    throw new Error("Injected volume capacity failure");
+  };
+  const result = await executeAgentToolAsync(session, "generate_view_art", walkerArgs, {
+    allowedTools: AUTHORING_TOOL_NAMES,
+    imageGenerator: {
+      ...fakeCelSheetGenerator(),
+      async generate() {
+        return { ok: true, image: fourDirectionSheet() };
+      },
+    },
+  });
+  assert.equal(result.success, false);
+  assert.match(result.error ?? "", /volume capacity failure/i);
+  assert.deepEqual(session.container.getResource("view", 7), before);
+  assert.equal(session.sources.views.get(7), source);
 });
 
 test("image generation tools refuse in Ask mode and when no imageGenerator is configured", async () => {
