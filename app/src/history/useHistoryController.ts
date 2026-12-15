@@ -259,15 +259,17 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
     batch: HistoryBatch;
     profile?: ProfileId;
   }): Promise<boolean> {
+    // Bind this batch before it waits behind writes from the running game.
+    const game = ctx.getBootedGame();
+    const target = game ? resolveProgressTarget(game) : null;
+    const lifetime = resolveProgressLifetime(game);
+    const profile = msg.profile ?? knownProfile(ctx.getProfile());
     const batchKey = `${msg.batch.segment}:${msg.batch.batch}`;
     ctx.state.historyPending++;
     const previous = batchQueue;
     const pending = previous
       .catch(() => {})
       .then(async (): Promise<"committed" | "refused" | "blocked"> => {
-        const game = ctx.getBootedGame();
-        const target = game ? resolveProgressTarget(game) : null;
-        const lifetime = resolveProgressLifetime(game);
         if ((target?.locator ?? null) !== (activeTarget?.locator ?? null)) {
           if (
             activeTarget !== null &&
@@ -331,14 +333,7 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
         armRenewal();
         try {
           const { appendHistoryBatch } = await loadHistoryStorage();
-          const committed = await appendHistoryBatch(
-            target,
-            msg.batch,
-            // The batch names the running profile; the booted one is the same
-            // interpreter once the page has heard of it.
-            msg.profile ?? knownProfile(ctx.getProfile()),
-            lifetime,
-          );
+          const committed = await appendHistoryBatch(target, msg.batch, profile, lifetime);
           return committed ? "committed" : "refused";
         } catch (error) {
           if (!(error instanceof UnextendableHistoryError)) throw error;
