@@ -130,7 +130,9 @@ for (const mode of ["refusal", "storage", "stale", "removed"] as const) {
     await page.getByTestId("btn-download-game").click();
     const downloadDialog = page.getByTestId("settings-download-dialog");
     await expect(downloadDialog).toBeVisible();
-    await downloadDialog.getByTestId("download-library-game").click();
+    const projectFile = downloadDialog.getByTestId("download-library-game");
+    await expect(projectFile).toContainText("Your last update, draft edits");
+    await projectFile.click();
     await expect
       .poll(async () => ({
         downloads: downloads.length,
@@ -155,6 +157,16 @@ for (const mode of ["refusal", "storage", "stale", "removed"] as const) {
     if (mode === "refusal") {
       expect(archive.history).toBeDefined();
       expect(archive.map).toBeDefined();
+      expect(
+        archive.project?.workspace?.documents.find(({ key }) => key === "notes")?.content,
+      ).not.toEqual({ type: "text", text: "Local recovery note" });
+      expect(
+        archive.project?.recoveryDraft?.documents.find(({ key }) => key === "notes")?.content,
+      ).toEqual({ type: "text", text: "Local recovery note" });
+      await expect(page.getByTestId("export-refusal")).toContainText(
+        "Browser storage did not save",
+      );
+      await expect(page.getByTestId("workspace-saved")).toContainText("Could not save");
     }
     expect(errors).toEqual([]);
     await page.screenshot({ path: test.info().outputPath(`backup-${mode}.png`) });

@@ -392,6 +392,14 @@ function createSession(
       if (projectId !== data.projectId || lifetime !== journal.expected.lifetime) return undefined;
       return partDrafts?.store.backupJournals();
     },
+    hasFailedDraftSave(projectId: ProjectId, lifetime: string): boolean {
+      if (projectId !== data.projectId || lifetime !== journal.expected.lifetime) return false;
+      return (
+        partDrafts !== undefined &&
+        !partDrafts.store.isBlocked() &&
+        !!partDrafts.store.status().error
+      );
+    },
     subscribeDrafts(observer: () => void) {
       draftObservers.add(observer);
       return () => {

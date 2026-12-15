@@ -1215,13 +1215,8 @@ export function createGameLibrary(
   async function onExportLibraryGame(game: CachedGameMeta, project = false): Promise<void> {
     // The card's id is the download's owner, captured at entry — a selection
     // that moves while the export awaits can never redirect it to another body.
-    const cardId = game.projectId;
     selectLibraryGame(game);
-    const selection = selectionContext;
-    libraryActionError.value = "";
-    await onExportAgiZip(false, project, cardId);
-    if (selection === selectionContext && exportRefusal.value)
-      libraryActionError.value = exportRefusal.value;
+    await onExportAgiZip(false, project, { id: game.projectId, selection: selectionContext });
   }
 
   async function onRemoveLibraryGame(game: CachedGameMeta): Promise<string | null | undefined> {
@@ -1610,21 +1605,25 @@ export function createGameLibrary(
   async function onExportAgiZip(
     live = false,
     project = false,
-    requestedProjectId?: ProjectId,
+    card?: { id: ProjectId; selection: number },
   ): Promise<void> {
     // The live capture is the runtime's own boot object — its immutable
     // progress binding and the interpreter it runs under — never a fresh
     // CurrentGame DTO, whose object identity says nothing.
-    exportRefusal.value = "";
+    const game = live ? getBootedGame() : null;
     if (exportBusy.value) {
       exportRefusal.value = "A download is already in progress.";
       return;
     }
+    exportRefusal.value = "";
+    if (card?.selection === selectionContext) libraryActionError.value = "";
     exportBusy.value = true;
+    let message = "";
     if (live && project) engine.pauseEngine("backup");
     try {
       const exportResult = live ? await exportCurrentGame(project) : null;
-      const game = live ? getBootedGame() : null;
+      if (live && getBootedGame() !== game)
+        throw new Error("The game changed during download. Try again.");
       const liveTarget = game?.progressTarget;
       const liveRevision = game?.revision;
       const liveProfile = live ? state.profile : null;
@@ -1658,7 +1657,7 @@ export function createGameLibrary(
       // atomic read — the epoch binds every sidecar to this exact
       // incarnation, so a same-id recreate after it can never inherit this
       // download's records.
-      const storedId = requestedProjectId ?? (selectedProjectId.value || undefined);
+      const storedId = card?.id ?? (selectedProjectId.value || undefined);
       const stored =
         exportResult || storedId === undefined
           ? null
@@ -1908,20 +1907,27 @@ export function createGameLibrary(
         )
           throw new Error("The saved project changed during download. Try again.");
       }
+      // The ZIP can contain a draft whose browser write failed. The failure
+      // belongs to this tab's save status, so report it in the UI.
+      const downloadNotes = [...(backup?.report.notes ?? notes)];
+      if (exportResult?.hasFailedDraftSave?.())
+        downloadNotes.push(
+          "Browser storage did not save your draft edits. Use Retry to save them in this browser.",
+        );
       const url = URL.createObjectURL(new Blob([zipBytes], { type: "application/zip" }));
       const a = document.createElement("a");
       a.href = url;
       a.download = `agi-${data.projectId}-${project ? "project" : "game"}.zip`;
       a.click();
       URL.revokeObjectURL(url);
-      if (backup && !backup.report.complete)
-        exportRefusal.value = `Downloaded the game. ${backup.report.notes.join(" ")}`;
-      else if (!project && notes.length > 0)
-        exportRefusal.value = `Downloaded the game. ${notes.join(" ")}`;
+      if (downloadNotes.length > 0) message = `Downloaded the game. ${downloadNotes.join(" ")}`;
     } catch (error) {
-      exportRefusal.value = `Download failed: ${String(error).replace(/^Error: /, "")}`;
+      message = `Download failed: ${String(error).replace(/^Error: /, "")}`;
     } finally {
       if (live && project) engine.resumeEngine("backup");
+      // The dialog evaluates the result as soon as the download stops being busy.
+      exportRefusal.value = message;
+      if (message && card?.selection === selectionContext) libraryActionError.value = message;
       exportBusy.value = false;
     }
   }

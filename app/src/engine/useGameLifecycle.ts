@@ -1476,6 +1476,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     notes: string[];
     readDraftOwner?: PartDraftJournalReader;
     ownsDraftCapture?: () => boolean;
+    hasFailedDraftSave?: () => boolean;
   }> {
     if (state.powerUp.busy || state.phase !== "running")
       throw new Error("Wait for the current authoring turn to finish before saving.");
@@ -1564,6 +1565,11 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       ...(draftOwner && progressTarget?.kind === "project"
         ? {
             ownsDraftCapture,
+            hasFailedDraftSave: () =>
+              !game.removed &&
+              !needsReload(game) &&
+              ownsDraftCapture() &&
+              draftOwner.hasFailedDraftSave(progressTarget.project, progressTarget.bodyEpoch),
             readDraftOwner: () =>
               ownsDraftCapture()
                 ? draftOwner.partDraftBackup(progressTarget.project, progressTarget.bodyEpoch)
