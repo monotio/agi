@@ -2754,15 +2754,20 @@ describe('restart keeps the screen (docs/fidelity.md "Original restart state bou
 
   test("text a cel was drawn over stays hidden; text written after it stays on top", () => {
     const engine = boot();
-    // VIEW_CEL is 3 pixels wide at (0, 39): picture row 39 is text row 5
-    // (display base 1, 8 pixel rows each), columns 0 and 1.
+    // At base row 1 the three picture pixels at (0,39) cover the left
+    // six display pixels of the U on the last scanline of text row 5.
     assert.equal(engine.textRow(5).slice(0, 5), "UNDER");
+    const coverage = () =>
+      Array.from(engine.getPresentation().windowOverlay.subarray(47 * 320, 47 * 320 + 8));
+    const stamp = [255, 255, 255, 255, 255, 255, 0, 0];
+    assert.deepEqual(coverage(), stamp);
     const before = engine.getPresentation().text.slice();
-    assert.equal(before[5 * 40 * 2], 0, "the cel hides the text it was drawn over");
+    assert.equal(before[5 * 40 * 2], 85, "the uncovered part of the U stays visible");
     assert.notEqual(before[(5 * 40 + 2) * 2], 0, "beside the cel the text shows");
     engine.flags[201] = 1;
     engine.tick();
     const after = engine.getPresentation().text;
+    assert.deepEqual(coverage(), stamp, "the restarted game keeps the same six covered pixels");
     for (let cell = 5 * 40; cell < 5 * 40 + 5; cell++)
       assert.equal(after[cell * 2], before[cell * 2], `cell ${cell} looks the same`);
     assert.match(engine.textRow(10), /^HELLO/);
