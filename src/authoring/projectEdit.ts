@@ -395,7 +395,9 @@ export function prepareProjectEdit(input: {
             : {}),
           code: finding.computedRoomJump ? "computed-room-jump" : "removal-use",
           severity:
-            (reviewedMove && finding.computedResource === renumbering?.key) ||
+            (reviewedMove &&
+              !finding.definiteReference &&
+              finding.computedResource === renumbering?.key) ||
             (finding.computedRoomJump &&
               input.policy.reviewedComputedRoomJumps?.includes(finding.computedRoomJump))
               ? "warning"
