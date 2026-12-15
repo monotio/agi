@@ -16,6 +16,7 @@ for (const inline of [false, true]) {
     const reply = {
       type: "message",
       role: "assistant",
+      phase: "final_answer",
       content: [{ type: "output_text", text: answer }],
     };
     const release = Promise.withResolvers<void>();

@@ -125,11 +125,10 @@ function followupReply(turn: LlmTurnResult): string {
   const marked = text.match(/^Follow-up answer:[ \t]*([\s\S]*)/im)?.[1];
   if (marked !== undefined) return marked.trim();
   if (!turn.toolCalls.length) return text;
-  // Some providers attach an unphased assistant message to the terminal
-  // handover. Keep that reply, but never treat progress as a final answer.
-  const finishing = turn.toolCalls.some((call) => call.name === "finish");
+  // With tools, unmarked prose can be a progress update. Providers without
+  // message phases use the requested answer label above.
   return (turn.assistantMessages ?? [])
-    .filter((message) => message.phase === "final_answer" || (finishing && !message.phase))
+    .filter((message) => message.phase === "final_answer")
     .map((message) => message.text)
     .join("\n")
     .trim();
@@ -1035,6 +1034,7 @@ export function createWorkspaceAgent(options: Options) {
       return response;
     }
     let handedOver = false;
+    let validatedBeforeFollowup = false;
     let capturedRuntime: WorkspaceAgentRuntime = {};
     let failedSave: { cause: unknown } | undefined;
     async function offer(text: string) {
@@ -1239,13 +1239,10 @@ export function createWorkspaceAgent(options: Options) {
             );
             notify();
           }
-          if (turn.toolCalls.length === 0) {
-            if (!nextSteps.length) {
-              acceptingSteps = false;
-              break;
-            }
-            turn = await receiveNextSteps();
-            continue;
+          if (!turn.toolCalls.length && !nextSteps.length) {
+            acceptingSteps = false;
+            handedOver = validatedBeforeFollowup;
+            break;
           }
           const results = unreported;
           const failed: string[] = [];
@@ -1276,6 +1273,13 @@ export function createWorkspaceAgent(options: Options) {
               if (problems.length) throw new Error(problems.join(" "));
               const waiting = call.name === "finish" ? finishAfterFailures(failed) : undefined;
               if (waiting) throw new Error(waiting);
+              // A read leaves the validated proposal intact. A potential write
+              // (including withdrawal) invalidates that earlier verdict.
+              if (validatedBeforeFollowup && !ASK_TOOLS.includes(call.name)) {
+                validatedBeforeFollowup = false;
+                finishStatus = "";
+                finishLines = [];
+              }
               if (readOnly && PROJECT_AGENT_TOOLS.some((tool) => tool.name === call.name)) {
                 if (call.name === "read_document" && call.input["key"] === "world")
                   throw new Error(
@@ -1610,27 +1614,10 @@ export function createWorkspaceAgent(options: Options) {
             run.recordTool(call.name, call.input, result, base.revision);
             results.push({ toolCallId: call.id, result });
           }
-          provider.appendToolResults(results);
+          if (results.length) provider.appendToolResults(results);
           unreported = [];
           flushActions();
-          // A queued instruction may revise or withdraw the proposal. Let the
-          // model act on it before closing the editing turn, even at finish.
-          if (nextSteps.length) {
-            try {
-              turn = await receiveNextSteps();
-            } catch (cause) {
-              if (!handedOver) throw cause;
-              assertLive();
-              acceptingSteps = false;
-              forceReview = true;
-              break;
-            }
-            handedOver = false;
-            finishStatus = "";
-            finishLines = [];
-            continue;
-          }
-          if (handedOver) {
+          if (handedOver && !nextSteps.length) {
             if (awaitingFollowupAnswer) {
               notify();
               try {
@@ -1645,8 +1632,23 @@ export function createWorkspaceAgent(options: Options) {
             break;
           }
           try {
+            // A queued instruction can revise the proposal even when it
+            // arrives during finish. Only an outstanding answer is text-only.
+            if (nextSteps.length) {
+              validatedBeforeFollowup ||= handedOver;
+              handedOver = false;
+              turn = await receiveNextSteps();
+              continue;
+            }
             turn = await provider.complete();
           } catch (cause) {
+            if (validatedBeforeFollowup) {
+              assertLive();
+              acceptingSteps = false;
+              handedOver = true;
+              forceReview = true;
+              break;
+            }
             if (cause instanceof LlmResponseError && /output limit/i.test(cause.message)) {
               run.pause(cause.message);
               await run.checkpoint();
@@ -1688,6 +1690,7 @@ export function createWorkspaceAgent(options: Options) {
           }
         }
         if (followupAnswers.length || awaitingFollowupAnswer) {
+          forceReview ||= awaitingFollowupAnswer;
           const text = handoverRejected ? turn.text : followupReply(turn);
           turn = {
             ...turn,

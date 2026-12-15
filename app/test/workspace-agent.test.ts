@@ -718,7 +718,15 @@ function fixture(
   });
   return { session, agent, sent, resumed, documents, projectId, saved: () => savedData! };
 }
-for (const outcome of ["final text", "reply", "empty", "offline", "cancel"] as const) {
+
+for (const outcome of [
+  "final text",
+  "reply",
+  "empty",
+  "offline",
+  "cancel",
+  "lost after read",
+] as const) {
   test(`A follow-up at finish keeps its receipt and the review decision in chat (${outcome})`, async () => {
     const { session, saved } = fixture();
     const proposed = Promise.withResolvers<void>();
@@ -727,7 +735,7 @@ for (const outcome of ["final text", "reply", "empty", "offline", "cancel"] as c
     const continueReply = Promise.withResolvers<void>();
     const answer = "The sign uses the existing LOOK command.";
     const finish = { id: "finish", name: "finish", input: { testReasons: [] } };
-    const lateFollowup = outcome === "offline";
+    const lateFollowup = outcome === "offline" || outcome === "lost after read";
     const expectedRequests = outcome === "final text" || lateFollowup ? 2 : 3;
     const prompts: string[] = [];
     const toolResults: string[] = [];
@@ -779,13 +787,20 @@ for (const outcome of ["final text", "reply", "empty", "offline", "cancel"] as c
                     assistantMessages: [{ phase: "final_answer", text: answer }],
                     toolCalls: [finish],
                   }
-                : { text: "I’ll check that.", toolCalls: [finish] };
+                : {
+                    text: "I’ll check that.",
+                    assistantMessages:
+                      outcome === "reply" ? [{ text: "I’ll check that.", status: "tool_use" }] : [],
+                    toolCalls: [finish],
+                  };
             textOnly = requestOptions?.textOnly;
             resultsBeforeContinuation = [...toolResults];
             canSteerAtContinuation = agent.canSteer;
             replying.resolve();
             await continueReply.promise;
             if (outcome === "offline") throw new Error("Connection closed");
+            if (outcome === "lost after read")
+              return { toolCalls: [{ id: "read", name: "read_project_context", input: {} }] };
             if (outcome === "empty" || outcome === "cancel") return { toolCalls: [] };
             return {
               text: answer,
@@ -794,12 +809,14 @@ for (const outcome of ["final text", "reply", "empty", "offline", "cancel"] as c
             };
           },
           async complete() {
+            if (outcome === "lost after read") throw new Error("Connection closed");
             return { toolCalls: [] };
           },
         };
       },
     };
     const agent = createWorkspaceAgent(options);
+    agent.autoApprove = outcome === "empty" || outcome === "lost after read";
     try {
       const running = agent.send("Add a welcome sign");
       await proposed.promise;
@@ -820,7 +837,7 @@ for (const outcome of ["final text", "reply", "empty", "offline", "cancel"] as c
       assert.equal(deliveryAtContinuation, "queued");
       assert.equal(
         agent.current().messages.find((message) => message.delivery)?.delivery,
-        lateFollowup ? "queued" : "received",
+        outcome === "offline" ? "queued" : "received",
       );
       assert.equal(prompts.length, expectedRequests);
       assert.match(prompts[1]!, /Which command reads the sign/);
@@ -832,6 +849,8 @@ for (const outcome of ["final text", "reply", "empty", "offline", "cancel"] as c
       if (outcome === "reply") assert.equal(toolResults.at(-1), "late:false");
       const review = agent.pending()!;
       assert.ok(review);
+      assert.equal(session.model.capture().read("logic:0")?.content, "return;");
+      if (outcome === "lost after read") assert.equal(toolResults.at(-1), "read:true");
       const reply = agent.current().messages.find((message) => message.id === review.messageId)!;
       assert.doesNotMatch(reply.text, /check that|layout is ready/);
       if (outcome === "reply" || outcome === "final text") assert.ok(reply.text.includes(answer));
