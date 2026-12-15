@@ -51,6 +51,7 @@ export interface WorkspaceSessionHooks {
 
 interface WorkspaceConnection {
   readonly owner: ProjectSession;
+  finishRenumber?: () => Promise<void>;
 }
 
 export function useWorkspaceSession(input: {
@@ -121,14 +122,21 @@ export function useWorkspaceSession(input: {
     { flush: "sync" },
   );
 
-  function ownsConnection(active: WorkspaceConnection | undefined): active is WorkspaceConnection {
+  function isMountedConnection(
+    active: WorkspaceConnection | undefined,
+  ): active is WorkspaceConnection {
     return (
       !retired &&
       active !== undefined &&
       active === connection &&
-      engine.getProjectSession() === active.owner &&
-      !active.owner.closed
+      engine.getProjectSession() === active.owner
     );
+  }
+  function ownsConnection(active: WorkspaceConnection | undefined): active is WorkspaceConnection {
+    return isMountedConnection(active) && !active.owner.closed;
+  }
+  function hasMountedWriteConflict(active: WorkspaceConnection | undefined): boolean {
+    return isMountedConnection(active) && active.owner.saveStatus().state === "conflict";
   }
   function getConnection(): WorkspaceConnection | undefined {
     return ownsConnection(connection) ? connection : undefined;
@@ -525,7 +533,8 @@ export function useWorkspaceSession(input: {
     const { owner } = active;
     await owner.drafts().flush();
     requireConnection(active);
-    await owner.flush();
+    if (active.finishRenumber) await active.finishRenumber();
+    else await owner.flush();
     requireConnection(active);
     draftChanged();
   }
@@ -548,7 +557,7 @@ export function useWorkspaceSession(input: {
   }
 
   /** Keep edits made after the proposal, including edits to a newly forked game. */
-  function prepareUpdateSave(active: WorkspaceConnection) {
+  function prepareUpdateSave(active: WorkspaceConnection, move?: { from: string; to: string }) {
     const { owner } = active;
     const source = owner.drafts();
     const version = source.editVersion();
@@ -557,10 +566,24 @@ export function useWorkspaceSession(input: {
       await owner.flush();
       requireConnection(active);
       const current = owner.drafts();
-      if (current === source) await source.clear(version);
+      if (current === source) await source.clear(version, move);
       // A remix adopts the old drafts. Its own creator edits start at zero.
-      else if (source.editVersion() === version) await current.clear(0);
+      else if (source.editVersion() === version) await current.clear(0, move);
     };
+  }
+  /** A failed write leaves the accepted move's cleanup available to the next flush. */
+  async function saveRenumber(active: WorkspaceConnection, complete: () => Promise<void>) {
+    requireConnection(active);
+    let saving: Promise<void> | undefined;
+    active.finishRenumber = () =>
+      (saving ??= complete()
+        .then(() => {
+          delete active.finishRenumber;
+        })
+        .finally(() => {
+          saving = undefined;
+        }));
+    await saveWorkspace();
   }
   async function updateGame(restartRoom = true, launchOverride?: "beginning"): Promise<void> {
     const active = getConnection();
@@ -699,8 +722,8 @@ export function useWorkspaceSession(input: {
   async function saveWorkspace(retry = false): Promise<void> {
     const active = connection;
     if (!active && !retired && !engine.getProjectSession()) return;
+    if (hasMountedWriteConflict(active)) return;
     requireConnection(active);
-    if (active.owner.saveStatus().state === "conflict") return;
     try {
       await flushWriteBuffers(active);
       requireConnection(active);
@@ -709,6 +732,7 @@ export function useWorkspaceSession(input: {
         refresh();
       }
     } catch (cause) {
+      if (hasMountedWriteConflict(active)) return;
       if (ownsConnection(active)) {
         editor.error.value = cause instanceof Error ? cause.message : String(cause);
         editor.save.value = "Could not save. Retry";
@@ -719,9 +743,15 @@ export function useWorkspaceSession(input: {
   const discardCallback = async () => {
     const active = connection;
     if (!active && !retired && !engine.getProjectSession()) return;
+    if (hasMountedWriteConflict(active)) return;
     requireConnection(active);
-    await discardDrafts(active);
-    requireConnection(active);
+    try {
+      await discardDrafts(active);
+      requireConnection(active);
+    } catch (cause) {
+      if (hasMountedWriteConflict(active)) return;
+      throw cause;
+    }
     active.owner.discard();
   };
   const flushWorkspace = () => saveWorkspace();
@@ -1102,5 +1132,6 @@ export function useWorkspaceSession(input: {
     clearVersionName,
     clearNativeTextCaches,
     prepareUpdateSave,
+    saveRenumber,
   };
 }
