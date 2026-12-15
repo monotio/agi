@@ -66,6 +66,9 @@ async function cell(page: Page, x: number, y: number) {
  * fraction, which at a zoom below 100% can land in the next column.
  */
 async function drag(page: Page, figure: Locator, pane: Locator, cells: number) {
+  // The copy notice can resize the fitted pane. Wait for the figure to be
+  // stable and receive pointer events before measuring the drag.
+  await figure.hover({ trial: true });
   const box = (await pane.boundingBox())!;
   const cell = box.width / 160;
   const column = Number(await figure.getAttribute("data-x"));
