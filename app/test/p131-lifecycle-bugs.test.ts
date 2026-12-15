@@ -135,6 +135,38 @@ test("disposing a project session retires its recovery frame and retains the acc
   }
 });
 
+test("disposing a project session cancels its fallback recovery task and retains the edit", async (t) => {
+  assert.equal(typeof requestAnimationFrame, "undefined");
+  const id = await storeLifecycleProject("dispose-journal-timeout");
+  const owner = await openLifecycleProject(id);
+  const content = 'print("pending"); return;';
+  const schedule = globalThis.setTimeout;
+  let scheduled = 0;
+  let ran = 0;
+  t.mock.method(globalThis, "setTimeout", (callback: () => void, delay?: number) => {
+    if (delay !== 0) return schedule(callback, delay);
+    scheduled++;
+    return schedule(() => {
+      ran++;
+      callback();
+    }, delay);
+  });
+  try {
+    assert.equal((await submitLifecycleLogic(owner, content)).status, "committed");
+    assert.equal(scheduled, 1);
+  } finally {
+    owner.dispose();
+  }
+  await new Promise<void>((resolve) => schedule(resolve, 0));
+  assert.equal(ran, 0, "the retired recovery task must not run");
+  const reopened = await openLifecycleProject(id);
+  try {
+    assert.equal(reopened.workingSnapshot().read("logic:0")?.content, content);
+  } finally {
+    reopened.dispose();
+  }
+});
+
 test("switching projects refreshes the derived LOGIC and the picture editor's native bytes", async () => {
   const open = async (label: string) =>
     openLifecycleProject(

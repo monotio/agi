@@ -457,7 +457,7 @@ async function bootCached(
 
 const dummyConfig: LlmConfig = { provider: "stub", apiKey: "", model: "offline-stub" };
 
-test("Save can flush a newly opened project before the workspace's pre-flush attachment", async () => {
+test("Save is safe while a project opens and flushes before the workspace watcher attaches", async () => {
   resetHooks();
   const data = makeAuthoredData("save-before-workspace-attachment");
   await saveAuthoredGame(data.projectId, data);
@@ -501,6 +501,8 @@ test("Save can flush a newly opened project before the workspace's pre-flush att
         updateHooks: {},
       }),
     )!;
+    assert.equal(workspace.session.value, null);
+    await editor.flush.value!();
     workers.at(-1)!.emit({
       type: "booted",
       profile: "2.936",
@@ -541,15 +543,30 @@ test("after a refused Create entry, unanswered commands in Play stay out of sent
     onWorkerMessage = (worker, message) => {
       if (message.type === "boot") {
         worker.emit({ type: "booted", profile: "2.936", kind: "default" });
-      } else if (message.type === "projectCreate" || message.type === "observeSentences") {
+      } else if (
+        message.type === "projectCreate" ||
+        message.type === "observeSentences" ||
+        message.type === "pause"
+      ) {
         const start = control.length;
         dispatchWorkerMessage(ctx, message);
         for (const reply of control.slice(start)) worker.emit(reply);
       }
     };
     await bootCached(engine, data);
+    await engine.openPowerUp(dummyConfig);
+    assert.equal(control.findLast((message) => message.type === "paused")?.paused, true);
     assert.equal(await engine.setProjectMode("create"), false);
     assert.match(engine.state.entryProblem, /finish the game's question/i);
+    assert.equal(engine.state.powerUp.open, true);
+    assert.equal(
+      control.findLast((message) => message.type === "paused")?.paused,
+      true,
+      "the open Agent keeps Play paused after Create is refused",
+    );
+    engine.closePowerUp();
+    await Promise.resolve();
+    assert.equal(control.findLast((message) => message.type === "paused")?.paused, false);
     dispatchWorkerMessage(ctx, {
       type: "hostAnswer",
       id: question.id,

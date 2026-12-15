@@ -302,6 +302,30 @@ test("a stopped writer clears a retried capture on durable receipt and retains e
   }
 });
 
+test("a save whose owner callback fails keeps the error and both edits available when stopped", async () => {
+  const error = new Error("Could not open the saved project");
+  const saver = createProjectAutosave({
+    current: () => true,
+    write: async (content: string) => content,
+    saved: () => {
+      throw error;
+    },
+    conflict: () => false,
+  });
+  try {
+    saver.enqueue("Saved edit");
+    const saving = saver.flush();
+    saver.enqueue("Later edit");
+    await saving;
+    assert.equal(saver.status().message, "Could not save. Retry");
+    assert.equal(saver.status().cause, error);
+    saver.stop();
+    assert.deepEqual(saver.captures(), ["Saved edit", "Later edit"]);
+  } finally {
+    saver.dispose();
+  }
+});
+
 test("a stopped retry clears its durably written failure if saved() rejects after stop()", async () => {
   const firstCause = new Error("Initial quota error");
   const savedError = new Error("Post-write callback error");
