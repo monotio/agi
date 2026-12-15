@@ -337,6 +337,7 @@ function createSession(
       projectId,
       lifetime,
       currentImage: () => model.capture().documentId,
+      ...(transferFrom === undefined ? { savedHistory: acceptedHistory } : {}),
       canWrite: () => current() && journal.writeBlock === undefined && partDrafts?.store === store,
       read: (key) => model.capture().read(key)?.content,
       changed() {
@@ -357,7 +358,10 @@ function createSession(
     )
       return;
     const previous = partDrafts.store;
-    if (previous.isReady() && (previous.isBlocked() || previous.changes().length === 0)) {
+    if (
+      previous.isReady() &&
+      (previous.isBlocked() || (previous.changes().length === 0 && !previous.hasPendingRenumber()))
+    ) {
       previous.dispose();
       partDrafts = undefined;
       return;

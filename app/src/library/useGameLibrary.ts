@@ -1806,8 +1806,32 @@ export function createGameLibrary(
       if (backup) {
         if (ownerTarget?.kind === "project") {
           try {
-            const { hasStoredPartDrafts } = await import("../project/projectPartDrafts.ts");
-            if (await hasStoredPartDrafts(ownerTarget.project, ownerTarget.bodyEpoch))
+            const [{ hasStoredPartDrafts }, { inspectEditableProject }, { readProjectWorkspace }] =
+              await Promise.all([
+                import("../project/projectPartDrafts.ts"),
+                import("../project/projectWorkspaceSource.ts"),
+                import("../../../src/authoring/projectWorkspace.ts"),
+              ]);
+            const saved =
+              stored ?? (await loadAuthoredGameWithHistoryLifetime(ownerTarget.project));
+            if (saved?.lifetime !== ownerTarget.bodyEpoch)
+              throw new Error("The saved project changed during download.");
+            if (
+              await hasStoredPartDrafts(
+                ownerTarget.project,
+                ownerTarget.bodyEpoch,
+                () => {
+                  const { data: accepted } = saved;
+                  if (accepted.workspace !== undefined && accepted.projectHistory !== undefined)
+                    return readProjectWorkspace(accepted.workspace);
+                  const { documents } = inspectEditableProject(accepted);
+                  return accepted.workspace === undefined
+                    ? documents
+                    : { ...documents, ...readProjectWorkspace(accepted.workspace) };
+                },
+                saved.data.projectHistory,
+              )
+            )
               notes.push(
                 "Drafts stay in this browser. Update the game and download again to include them.",
               );

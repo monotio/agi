@@ -323,32 +323,9 @@ test("F04: rebase arriving while snapshotForTransfer awaits is drained and appli
   installIndexedDbFixture();
   installWebLocksFixture();
   const storage = memoryStorage();
-  let resolveTransfer!: (value: {
-    blocked: false;
-    entries: {
-      key: string;
-      draftReceipt: string;
-      storedReceipt: null;
-      content: string;
-      baseImage: string;
-    }[];
-    past: [];
-    future: [];
-  }) => void;
-  const transferPromise = new Promise<{
-    blocked: false;
-    entries: {
-      key: string;
-      draftReceipt: string;
-      storedReceipt: null;
-      content: string;
-      baseImage: string;
-    }[];
-    past: [];
-    future: [];
-  }>((resolve) => {
-    resolveTransfer = resolve;
-  });
+  type Transfer = ReturnType<typeof openProjectDrafts>["snapshotForTransfer"];
+  const { promise: transferPromise, resolve: resolveTransfer } =
+    Promise.withResolvers<Awaited<ReturnType<Transfer>>>();
 
   const transferredWorld = JSON.stringify({
     rooms: { "1": { title: "Hall", description: "Old", exits: [] } },
@@ -391,6 +368,7 @@ test("F04: rebase arriving while snapshotForTransfer awaits is drained and appli
 
   resolveTransfer({
     blocked: false,
+    editVersion: 0,
     entries: [
       {
         key: "world",
@@ -398,6 +376,8 @@ test("F04: rebase arriving while snapshotForTransfer awaits is drained and appli
         storedReceipt: null,
         content: transferredWorld,
         baseImage: "img-1",
+        renumber: undefined,
+        editVersion: 0,
       },
     ],
     past: [],
