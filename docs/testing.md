@@ -354,7 +354,8 @@ with both production browser jobs. Chromium shards, WebKit desktop and phone,
 production browsers, timing, storage, diagnostics and deployed-site verification
 run in the official Playwright Noble image from `scripts/ci/playwright-image.txt`.
 The tag carries the Playwright version and the digest fixes the image contents.
-The image supplies browser binaries, fonts and system packages. Setup checks the
+The image supplies browser binaries, fonts and system packages. The shared CI
+setup installs Python 3.12 for the image check and browser shards. It checks the
 installed `node_modules/playwright-core` version and the image metadata before
 testing; a mismatch fails with the file to update. Setup also requires the bundled
 WebKit libsoup libraries to be at least 3.6.6. Playwright 1.63 bundled 3.6.5,
