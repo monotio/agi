@@ -56,14 +56,14 @@ test("draw, audition, track and import MIDI beside the game @webkit-desktop", as
   expect(loudPixels.corner.slice(0, 3).reduce((sum, channel) => sum + channel, 0)).toBeLessThan(
     loudPixels.center.slice(0, 3).reduce((sum, channel) => sum + channel, 0),
   );
-  await panel.getByRole("button", { name: "Tracker", exact: true }).click();
+  await panel.getByRole("tab", { name: "Tracker", exact: true }).click();
   await expect(panel.getByLabel("Voice 1, tick 120, note", { exact: true })).toHaveValue("C5");
   await expect(panel.getByLabel("Voice 1, tick 120, length in ticks", { exact: true })).toHaveValue(
     "60",
   );
   await panel.getByLabel("Voice 1, tick 120, volume in hex", { exact: true }).fill("A");
   await panel.getByLabel("Voice 1, tick 120, volume in hex", { exact: true }).press("Enter");
-  await panel.getByRole("button", { name: "Grid", exact: true }).click();
+  await panel.getByRole("tab", { name: "Grid", exact: true }).click();
   await grid.press("ArrowDown");
   const quietPixels = await readNotePixels();
   expect(quietPixels.center.slice(0, 3).reduce((sum, channel) => sum + channel, 0)).toBeLessThan(
@@ -97,12 +97,12 @@ test("draw, audition, track and import MIDI beside the game @webkit-desktop", as
       path: test.info().outputPath(`grid-${size.width}.png`),
       animations: "disabled",
     });
-    await panel.getByRole("button", { name: "Tracker", exact: true }).click();
+    await panel.getByRole("tab", { name: "Tracker", exact: true }).click();
     await page.screenshot({
       path: test.info().outputPath(`tracker-${size.width}.png`),
       animations: "disabled",
     });
-    await panel.getByRole("button", { name: "Grid", exact: true }).click();
+    await panel.getByRole("tab", { name: "Grid", exact: true }).click();
   }
   // Synthetic SMF: A4 at native tick 11 for one tick, between eighth-note cells.
   const midi = Buffer.from([
@@ -117,7 +117,7 @@ test("draw, audition, track and import MIDI beside the game @webkit-desktop", as
   await expect(
     panel.getByRole("button", { name: "Replace chime_sound (SOUND 1)", exact: true }),
   ).toBeVisible();
-  await panel.getByRole("button", { name: "Tracker", exact: true }).click();
+  await panel.getByRole("tab", { name: "Tracker", exact: true }).click();
   await expect(panel.getByLabel("Voice 1, tick 120, note", { exact: true })).toHaveValue("C5");
   await summary.getByRole("button", { name: "Replace chime_sound (SOUND 1)", exact: true }).click();
   await expect(panel.getByLabel("Voice 1, tick 11, note", { exact: true })).toHaveValue("A4");
@@ -133,10 +133,10 @@ test("draw, audition, track and import MIDI beside the game @webkit-desktop", as
     77, 84, 104, 100, 0, 0, 0, 6, 0, 1, 0, 5, 0, 60,
   ]);
   await panel.getByLabel("Voice 1, tick 11, note", { exact: true }).focus();
-  await panel.getByRole("button", { name: "Grid", exact: true }).click();
+  await panel.getByRole("tab", { name: "Grid", exact: true }).click();
   await grid.focus();
   await grid.press("Delete");
-  await panel.getByRole("button", { name: "Tracker", exact: true }).click();
+  await panel.getByRole("tab", { name: "Tracker", exact: true }).click();
   await expect(panel.getByLabel("Voice 1, tick 11, note", { exact: true })).toHaveValue("Rest");
   // Drop on the game while another editor is open creates a SOUND only after review.
   await page.getByTestId("workspace-show-game").click();

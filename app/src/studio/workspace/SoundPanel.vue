@@ -4,7 +4,7 @@ import UiInput from "../../ui/UiInput.vue";
 import { numberedLabel } from "../../../../src/logic/numberedLabels.ts";
 import { useProjectLabels } from "../../shell/useProjectLabels.ts";
 import UiIcon from "../../ui/UiIcon.vue";
-import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, useId, useTemplateRef, watch } from "vue";
 import { VOCABULARY } from "../../../../src/vocabulary.ts";
 import type { ProfileId } from "../../../../src/runtime/profile.ts";
 import {
@@ -29,6 +29,7 @@ import UiButton from "../../ui/UiButton.vue";
 import UiBanner from "../../ui/UiBanner.vue";
 import UiDisclosure from "../../ui/UiDisclosure.vue";
 import UiExplain from "../../ui/UiExplain.vue";
+import UiTabs from "../../ui/UiTabs.vue";
 import SoundGrid from "../sound/SoundGrid.vue";
 import SoundTracker from "../sound/SoundTracker.vue";
 import SoundImport from "../sound/SoundImport.vue";
@@ -58,7 +59,23 @@ const emit = defineEmits<{
   open: [sound: number];
 }>();
 const labels = useProjectLabels();
-const mode = ref("grid");
+const tabIdPrefix = useId();
+const soundTabs = [
+  {
+    value: "grid",
+    label: VOCABULARY.grid.label,
+    id: `${tabIdPrefix}-tab-grid`,
+    controls: `${tabIdPrefix}-panel-grid`,
+  },
+  {
+    value: "tracker",
+    label: VOCABULARY.tracker.label,
+    id: `${tabIdPrefix}-tab-tracker`,
+    controls: `${tabIdPrefix}-panel-tracker`,
+  },
+] as const;
+const [gridTab, trackerTab] = soundTabs;
+const mode = ref<(typeof soundTabs)[number]["value"]>("grid");
 const voice = ref(0);
 const division = ref(16);
 const drawVolume = ref(12);
@@ -292,14 +309,14 @@ function midiDownload(): void {
   }
 }
 function keys(key: KeyboardEvent): void {
-  if (!props.active || key.ctrlKey || key.metaKey) return;
-  const element = key.target as HTMLElement;
-  if (element.matches("input, select, textarea, summary")) return;
-  if (key.code === "Space") {
-    key.preventDefault();
-    key.stopPropagation();
-    if (!key.repeat) transport();
-  }
+  if (!props.active || key.defaultPrevented || key.ctrlKey || key.metaKey || key.code !== "Space")
+    return;
+  const element = key.target;
+  if (!(element instanceof Element) || element.closest("button, input, select, textarea, summary"))
+    return;
+  key.preventDefault();
+  key.stopPropagation();
+  if (!key.repeat) transport();
 }
 onBeforeUnmount(() => {
   unsubscribe();
@@ -333,22 +350,7 @@ const soundLabel = computed(() =>
         >
           <UiIcon :name="status === 'playing' ? 'square' : 'play'" :size="16" />
         </button>
-        <div v-if="tracks" class="sound-lenses" role="group" aria-label="Sound view">
-          <UiButton
-            size="sm"
-            variant="ghost"
-            :aria-pressed="mode === 'grid'"
-            @click="mode = 'grid'"
-            >{{ VOCABULARY.grid.label }}</UiButton
-          >
-          <UiButton
-            size="sm"
-            variant="ghost"
-            :aria-pressed="mode === 'tracker'"
-            @click="mode = 'tracker'"
-            >{{ VOCABULARY.tracker.label }}</UiButton
-          >
-        </div>
+        <UiTabs v-if="tracks" v-model="mode" label="Sound view" size="sm" :tabs="soundTabs" />
         <div v-if="tracks" class="sound-timing">
           <label class="sound-tempo"
             >Tempo
@@ -474,35 +476,49 @@ const soundLabel = computed(() =>
       "
     />
     <template v-if="tracks">
-      <SoundGrid
-        v-if="mode === 'grid'"
-        :read-only="readOnly"
-        :document="document"
-        :tempo="tempo"
-        :division="division"
-        :voice="voice"
-        :volume="drawVolume"
-        :position="status === 'playing' ? position : 0"
-        :selected="selected"
-        :page-start="pageStart"
-        @edit="gridEdit"
-        @select="selectNote"
-        @cursor="cursorLabel = $event"
-        @voice="voice = $event"
-        @error="notice = $event"
-        @audition="auditionGesture"
-        @update:page-start="updatePageStart"
-      />
-      <SoundTracker
-        v-else
-        :read-only="readOnly"
-        :document="document"
-        :step-ticks="gridTick(1, tempo, division)"
-        :position="status === 'playing' ? position : 0"
-        @edit="gridEdit"
-        @select="selectNote"
-        @error="notice = $event"
-      />
+      <div
+        :id="gridTab.controls"
+        role="tabpanel"
+        :aria-labelledby="gridTab.id"
+        :hidden="mode !== 'grid'"
+      >
+        <SoundGrid
+          v-if="mode === 'grid'"
+          :read-only="readOnly"
+          :document="document"
+          :tempo="tempo"
+          :division="division"
+          :voice="voice"
+          :volume="drawVolume"
+          :position="status === 'playing' ? position : 0"
+          :selected="selected"
+          :page-start="pageStart"
+          @edit="gridEdit"
+          @select="selectNote"
+          @cursor="cursorLabel = $event"
+          @voice="voice = $event"
+          @error="notice = $event"
+          @audition="auditionGesture"
+          @update:page-start="updatePageStart"
+        />
+      </div>
+      <div
+        :id="trackerTab.controls"
+        role="tabpanel"
+        :aria-labelledby="trackerTab.id"
+        :hidden="mode !== 'tracker'"
+      >
+        <SoundTracker
+          v-if="mode === 'tracker'"
+          :read-only="readOnly"
+          :document="document"
+          :step-ticks="gridTick(1, tempo, division)"
+          :position="status === 'playing' ? position : 0"
+          @edit="gridEdit"
+          @select="selectNote"
+          @error="notice = $event"
+        />
+      </div>
       <div v-if="!event" class="sound-footer">
         <span>{{ cursorLabel }}</span><label
           >{{ VOCABULARY.volume.label
@@ -805,11 +821,6 @@ p {
   gap: var(--space-3);
   margin: var(--space-3) 0;
 }
-.sound-lenses {
-  display: flex;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-sm);
-}
 .sound-snap,
 .sound-footer label {
   display: flex;
@@ -836,8 +847,7 @@ p {
 .sound-voices .voice-3 {
   --voice-colour: var(--ink-2);
 }
-.sound-voices [aria-pressed="true"],
-.sound-lenses [aria-pressed="true"] {
+.sound-voices [aria-pressed="true"] {
   background: var(--surface-3);
   outline: 1px solid var(--hairline-strong);
 }

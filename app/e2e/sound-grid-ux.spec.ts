@@ -71,12 +71,12 @@ async function expectNote(
   pitch: string,
   length: number,
 ): Promise<void> {
-  await panel.getByRole("button", { name: "Tracker", exact: true }).click();
+  await panel.getByRole("tab", { name: "Tracker", exact: true }).click();
   await expect(panel.getByLabel(`Voice 1, tick ${tick}, note`, { exact: true })).toHaveValue(pitch);
   await expect(
     panel.getByLabel(`Voice 1, tick ${tick}, length in ticks`, { exact: true }),
   ).toHaveValue(String(length));
-  await panel.getByRole("button", { name: "Grid", exact: true }).click();
+  await panel.getByRole("tab", { name: "Grid", exact: true }).click();
   await expect(panel.getByTestId("sound-grid")).toBeVisible();
   await saved(page);
 }
@@ -148,7 +148,7 @@ test("piano-roll notes move, resize, cancel and bypass snap with a compact heade
   await saved(page);
   await expectNote(page, panel, 152, "D5", 60);
 
-  await panel.getByRole("button", { name: "Grid", exact: true }).click();
+  await panel.getByRole("tab", { name: "Grid", exact: true }).click();
   box = await grid.boundingBox();
   const fineDraw = { x: box!.x + 64 + 24 * 26 + 4, y: box!.y + 24 + 8 * 20 + 10 };
   await page.keyboard.down("Alt");
@@ -175,10 +175,10 @@ test("piano-roll notes move, resize, cancel and bypass snap with a compact heade
   const click = notePoint(box!, 152, 43, 10, "body");
   await page.mouse.click(click.x, click.y);
   await saved(page);
-  await panel.getByRole("button", { name: "Tracker", exact: true }).click();
+  await panel.getByRole("tab", { name: "Tracker", exact: true }).click();
   await expect(panel.getByLabel("Voice 1, tick 152, note", { exact: true })).toHaveValue("Rest");
 
-  await panel.getByRole("button", { name: "Grid", exact: true }).click();
+  await panel.getByRole("tab", { name: "Grid", exact: true }).click();
   box = await grid.boundingBox();
   const drawRightClick = { x: box!.x + 64 + 20 * 26 + 4, y: box!.y + 24 + row * 20 + 10 };
   await page.mouse.click(drawRightClick.x, drawRightClick.y);
@@ -186,10 +186,10 @@ test("piano-roll notes move, resize, cancel and bypass snap with a compact heade
   const rightClick = notePoint(box!, 300, 15, row, "body");
   await page.mouse.click(rightClick.x, rightClick.y, { button: "right" });
   await saved(page);
-  await panel.getByRole("button", { name: "Tracker", exact: true }).click();
+  await panel.getByRole("tab", { name: "Tracker", exact: true }).click();
   await expect(panel.getByLabel("Voice 1, tick 300, note", { exact: true })).toHaveValue("Rest");
 
-  await panel.getByRole("button", { name: "Grid", exact: true }).click();
+  await panel.getByRole("tab", { name: "Grid", exact: true }).click();
   box = await grid.boundingBox();
   await page.mouse.click(box!.x + 64 + 30 * 26 + 4, box!.y + 24 + row * 20 + 10);
   await saved(page);

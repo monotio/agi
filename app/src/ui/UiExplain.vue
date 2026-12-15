@@ -74,7 +74,11 @@ async function show(how: "click" | "hover"): Promise<void> {
   place.value = undefined;
   await nextTick();
   position();
-  if (how === "click") pop.value?.focus({ preventScroll: true });
+  if (how === "click") {
+    // Applying the measured position also makes the dialog focusable.
+    await nextTick();
+    if (open.value) pop.value?.focus({ preventScroll: true });
+  }
 }
 
 function position(): void {

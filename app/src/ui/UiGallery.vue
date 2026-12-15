@@ -293,9 +293,15 @@ const inks = ["ink", "ink-2", "ink-3", "ink-disabled", "action", "ok", "warn", "
         </div>
       </div>
       <div class="row">
-        <span v-for="name in inks" :key="name" class="ink" :style="{ color: `var(--${name})` }">{{
-          name
-        }}</span>
+        <span
+          v-for="name in inks"
+          :key="name"
+          class="ink"
+          :style="name === 'ink-disabled' ? undefined : { color: `var(--${name})` }"
+        >
+          <span v-if="name === 'ink-disabled'" aria-hidden="true" class="disabled-ink-swatch" />
+          {{ name }}
+        </span>
       </div>
       <div class="row">
         <i
@@ -500,6 +506,14 @@ h2 {
 }
 .ink {
   font: var(--weight-semibold) var(--text-sm) var(--font-mono);
+}
+.disabled-ink-swatch {
+  display: inline-block;
+  width: var(--space-4);
+  height: var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--ink-disabled);
+  vertical-align: middle;
 }
 .agi {
   width: 24px;
