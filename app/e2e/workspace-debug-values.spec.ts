@@ -50,7 +50,9 @@ for (const size of [
         "if (isset(new_room)) {",
         "if (isset(new_room)) {\n  assignn(v41, 0);\n  assignn(v40, 3);\n  if (!isset(scary_sound_off)) { assignv(v41, v40); }",
       )
-      .replace("player.control();", "assignn(v49, 0);\n  player.control();");
+      // Keep the hover target near the bottom of both visible editor panes.
+      .replace("draw(o0);", "draw(o0);\n  assignn(v49, 0);");
+    expect(source).toContain("assignn(v49, 0);");
     await replaceWorkspaceDocument(page, "logic:1", source);
     await findWorkspaceLogic(page, "if (!isset(scary_sound_off))");
     await page.keyboard.press("F9");
