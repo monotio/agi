@@ -159,7 +159,7 @@ for (const provider of ["openai", "anthropic"] as const) {
     expect(viewBlocks[0]!.text!.length).toBeLessThan(1600);
     expect(JSON.parse(viewBlocks[0]!.text!).images).toBeUndefined();
     expect(viewBlocks).toHaveLength(3);
-    expect(viewBlocks[1]!.text).toContain("L0 C0, L1 C0");
+    expect(viewBlocks[1]!.text).toContain("L0 C0 (3x2), L1 C0 (3x2)");
     expect(viewBlocks[2]!.type).toBe(provider === "openai" ? "input_image" : "image");
     await page.screenshot({ path: test.info().outputPath(`${provider}-tool-transport.png`) });
   });
