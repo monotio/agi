@@ -67,6 +67,11 @@ whole-change review) before pushing, because each push reruns the whole CI matri
 Ask before pushing, opening or merging pull requests, tagging, deleting shared branches, spending on
 paid model or image APIs, or taking actions outside the repository that change or publish something.
 
+Before reporting a pull request ready to merge, check that every product decision has an answer.
+If a choice is still open, tell the owner directly what blocks the merge. A passing build or
+permission to push does not settle a product question. Follow the [pull request guide](CONTRIBUTING.md#pull-requests)
+for public descriptions and the [release notes guide](docs/hosting.md#release-notes) for releases.
+
 Before a release candidate is accepted, answer every automated review thread against the code. Then
 review the whole change once for failure paths, a second tab, and closing before a write commits;
 reviews of one push at a time miss properties of the whole system. For minor release candidates,
@@ -196,8 +201,12 @@ The audience includes children building their first game, so copy is plain and c
 - A check nobody has seen fail is only a comment: watch each new test or eval fail once, then pass.
 - A test protects a product decision, not the current code. Name the player-visible rule in the
   test or cite it in `docs/`, and assert what the player sees; internal state agreeing with itself
-  proves only the implementation. A change that rewrites an existing test's expected behavior is a
-  product decision: the pull request lists it under Decisions to confirm, and the owner approves it.
+  proves only the implementation.
+- When changing the behavior an existing test promises, get the owner's decision before changing
+  the expectation. Reuse an explicit decision already given. Otherwise ask directly in the working
+  conversation, explain the old and proposed behavior, and recommend a choice with its trade-off.
+  Capture the agreed rule in the test and update the public docs where relevant. A change to test
+  setup, timing or selectors that preserves the same guarantee needs no new product decision.
 - Assert the cheapest exact thing first: structure, bytes or pixels, then content, then an LLM judge
   whose failures get read. Renderer and bytecode expectations are hand-computed, never
   snapshot-then-trust.
@@ -267,9 +276,9 @@ to game files, disk images or ROMs, and keep these images out of the repository.
 - A plan-only request ends with the plan and handoff brief. Start implementation when the current
   request authorizes it.
 - Default to what a first-time player expects, and make the full fix. Prefer the principled fix
-  over a workaround, and remove debris as part of the change. Ask the owner only about a
-  genuine product trade-off that the code and the player's expectations cannot settle. There is
-  no time pressure unless the owner says so.
+  over a workaround, and remove debris as part of the change. Ask the owner about genuine product
+  trade-offs and changes to existing guarantees under [Tests and evals](#tests-and-evals).
+  There is no time pressure unless the owner says so.
 - Review the design before writing code for deep or cross-cutting changes (engine, worker, saves,
   shared UX): an independent reviewer reads the plan first, then reviews the whole change once
   before the pull request.

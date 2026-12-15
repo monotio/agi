@@ -769,11 +769,27 @@ files.
 
 ## Pull requests
 
-Describe the player-visible result or developer capability, then how you
-validated it. Include the interpreter profile for compatibility changes. Update
-the public docs when behavior changes, and credit any external specification or
-asset. Contribute only code and assets you have the right to distribute under
-the project's license; commercial game data belongs in local fixtures.
+Start with one paragraph explaining the problem, who it affects and what
+changes. Link the issue if there is one. Mention compatibility or migration
+steps where relevant. For interpreter changes, name the affected profile.
+
+Give reviewers a short way to verify the result. For a bug fix, describe the
+failure and the check that now catches it. Include screenshots for visual
+changes, link detailed results and flag meaningful gaps. The Checks tab
+already shows job status.
+
+Raise open design questions in an issue, a draft pull request or a review
+thread. Settle them with the maintainer before recommending a merge. Summarize
+the outcome and its rationale wherever future contributors need it, such as
+the regression test, public docs or a linked discussion. Keep private planning
+and internal review logs out of the description.
+
+Update public docs when behavior changes. Credit external specifications,
+assets and contributors. Contribute only code and assets you have the right
+to distribute under the project's license. Commercial game data belongs in
+local fixtures.
+
+For release and hotfix pull requests, follow the [release notes guide](docs/hosting.md#release-notes).
 
 ### External PR audit and fold-in (maintainers)
 
