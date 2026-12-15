@@ -186,6 +186,12 @@ running game. Write a test before building its room or adding its words: it save
 and running it reports what is missing. A failing test never blocks a game edit.
 You choose when to change or delete it.
 
+To test an exit to a room you have planned on the map, end the test at the
+transition and check only the destination room. A pass confirms the game
+requested that exit. Build the destination to check what happens inside it.
+A test that needs another action, a later frame or an additional check there
+still fails until you build the room.
+
 Deleting a room asks for confirmation with **Also delete tests that use this room**
 checked by default. Clear it to keep those tests; they will fail when run until
 the room exists again.
