@@ -240,5 +240,5 @@ test("Genesis shows live slowly-drawn room art, planned rooms, animated VIEWs an
   releaseFinish();
   await expect(showreel).toBeHidden();
   await expect(page.getByRole("heading", { name: "Neon Demo", level: 1 })).toBeVisible();
-  await expect(page.locator("canvas").first()).toBeVisible();
+  await expect(page.locator("canvas.game-surface:visible")).toBeVisible();
 });
