@@ -2179,6 +2179,28 @@ buffer writes. The `script.size` call sequence establishes a restore and redraw 
 lists (F-timing-02). F-picture-06 establishes that the `add.to.pic` control box preserves the
 visual nibble.
 
+**Display writes on PC 3.002.107.** A controlled x86 probe of the Manhunter 1 interpreter
+used these SHA-256 identities.
+
+| File           | SHA-256                                                            |
+| -------------- | ------------------------------------------------------------------ |
+| `AGI`          | `ed8b58d354e10b069a1ce137c61bfa3536b2bb9c69cc7510bc864af29daf161e` |
+| `AGIDATA.OVL`  | `bb22a87cd215ed52154d49754493e0eb2f6be5688411d8f3b7ac17c417ddae1f` |
+| `IBM_OBJS.OVL` | `ee63179fd9dacf9c8adf37b21933c8f7ad5e026cef0e2ebc2d7e7fcab622c991` |
+| `EGA_GRAF.OVL` | `717fa46283f347c4e761f71003fe062a061eda31f3c381f78fe45876bf236380` |
+
+The probe ran the two routines called at `0x30f6` and `0x3103` by `add.to.pic` separately,
+with a synthetic 3×1 cel at (40, 96) containing color 5, a transparent pixel and color 7.
+The first routine (`0x5bf9`, object overlay at `0xa3c0`, entry `+0x85`) wrote `55 42 57`
+over a picture filled with `42` for packed margin and priority `45`, and `05 02 07` for
+`05` (hex). The second routine (`0x5b8c`, call at `0x5bef` into the EGA overlay at
+`0x9e10+0x0c`) wrote all three pairs of output pixels at byte 10 on row 96, using EGA
+write mode 2 with masks `c0 30 0c`. Even the transparent middle received color 2.
+Moving the previous cel to x=44 produced writes spanning x=40 through 46, including the gap.
+This identifies a difference between the engine's accepted-pixel model and the display
+routine for these inputs. The probe did not run the entire opcode with a caption on screen
+or establish the same display behavior on PC 2.936.
+
 **Engine model.** Text writes keep their serials and permanent coverage stays attached to the
 written screen cells. Each mask holds 32 logical pixels, with two output pixels per bit. A newer
 window or title fill can cover either of those output pixels. Window snapshots preserve the
