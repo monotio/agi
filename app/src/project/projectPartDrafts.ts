@@ -21,6 +21,7 @@ import {
   type DraftMove,
   type DraftRenumber,
   type PartDraft,
+  type PartDraftRetirements,
   type RenumberReceipt,
 } from "./projectPartDraftRecords.ts";
 import { rebaseWorldDraft, sameWorldGameContent } from "./projectWorld.ts";
@@ -350,6 +351,25 @@ async function hasUnconfirmedDraftWriter(prefix: string): Promise<boolean> {
 
 type DecodedDraftJournal = ReturnType<typeof decodeDraftJournal>;
 
+function retiredDraft(
+  draft: Pick<PartDraft, "key" | "receipt">,
+  retirements: PartDraftRetirements,
+): boolean {
+  return (
+    retirements.receipts.has(draft.receipt) ||
+    retirements.discarded.get(draft.key) === draft.receipt
+  );
+}
+
+function followsDiscard(
+  key: string,
+  parent: string | null,
+  current: PartDraft | undefined,
+  retirements: PartDraftRetirements,
+): boolean {
+  return current === undefined && parent !== null && retirements.discarded.get(key) === parent;
+}
+
 function recoveredJournalPart(
   entry: DecodedDraftJournal,
   stored: ReadonlyMap<string, PartDraft>,
@@ -380,7 +400,7 @@ function relocateDraft(draft: PartDraft, key: string, parent: string | null): Pa
 export async function capturePartDraftRecovery<
   T extends {
     readonly rows: readonly { readonly key: string; readonly value: unknown }[];
-    readonly retired: readonly string[];
+    readonly retired: PartDraftRetirements;
   } | null,
 >(
   projectId: string,
@@ -416,10 +436,9 @@ export async function capturePartDraftRecovery<
   )
     return undefined;
   const journals = new Map([...before.entries, ...after.entries]);
-  const retired = new Set(captured.retired);
   const entries = [...journals].flatMap(([path, text]) => {
     const entry = decodeDraftJournal(text);
-    if (entry.draft.lifetime !== lifetime || retired.has(entry.draft.receipt)) return [];
+    if (entry.draft.lifetime !== lifetime || retiredDraft(entry.draft, captured.retired)) return [];
     if (
       !path.endsWith(`/${entry.draft.key}`) ||
       entry.draft.projectId !== `${manifest}/${entry.draft.key}`
@@ -482,6 +501,7 @@ export async function capturePartDraftRecovery<
     if (current?.parent === candidate.receipt) continue;
     if (
       (current?.receipt ?? null) !== candidate.parent &&
+      !followsDiscard(candidate.key, candidate.parent, current, captured.retired) &&
       (current === undefined ||
         (current.receipt !== entry.supersedes && current.receipt !== entry.writing))
     )
@@ -663,7 +683,7 @@ export function openProjectDrafts(input: {
       (key): key is string => key?.startsWith(prefix) === true,
     );
   const journalOwner = (key: string) => key.slice(0, key.lastIndexOf("/"));
-  function journalReceipt(raw: string | null): string | undefined {
+  function journalPart(key: string, raw: string | null) {
     if (raw === null) return undefined;
     try {
       const entry = JSON.parse(raw) as PartDraft | null;
@@ -671,31 +691,42 @@ export function openProjectDrafts(input: {
         entry?.format === "monotio.agi.part-draft" &&
         entry.version === 1 &&
         entry.lifetime === input.lifetime &&
+        entry.projectId === `${manifest}/${entry.key}` &&
+        key.endsWith(`/${entry.key}`) &&
         typeof entry.receipt === "string"
       )
-        return entry.receipt;
+        return { path: key, raw, key: entry.key, receipt: entry.receipt, parent: entry.parent };
     } catch {
       // Unreadable journals stay recoverable under their original keys.
     }
     return undefined;
   }
-  function observeOwnJournal(part: string) {
-    const key = journalKey(part);
-    const raw = storage?.getItem(key) ?? null;
-    const receipt = journalReceipt(raw);
-    return raw !== null && receipt !== undefined ? { key, raw, receipt } : undefined;
-  }
-  function journalReceipts(): Set<string> {
-    const observed = new Set<string>();
-    for (const key of journalKeys()) {
-      try {
-        const receipt = journalReceipt(storage!.getItem(key));
-        if (receipt !== undefined) observed.add(receipt);
-      } catch {
-        // Unreadable journals stay recoverable under their original keys.
-      }
+  function sampleRetirements(raw: unknown, part?: string, recoveredPaths?: ReadonlySet<string>) {
+    const retirements = readPartDraftRetirements(raw);
+    const paths = journalKeys();
+    const journals = new Map(
+      paths.flatMap((path) => {
+        if (
+          part !== undefined &&
+          retirements.receipts.size === 0 &&
+          !path.endsWith(`/${part}`) &&
+          !recoveredPaths?.has(path)
+        )
+          return [];
+        const entry = journalPart(path, storage!.getItem(path));
+        return entry === undefined ? [] : [[path, entry]];
+      }),
+    );
+    if (storage !== undefined && retirements.receipts.size > 0) {
+      const observed = new Set([...journals.values()].map(({ receipt }) => receipt));
+      // Recovery copies to its own path before removing the old one.
+      // Keep retirements if the journal list changed during the sample.
+      const after = new Set(journalKeys());
+      if (after.size === paths.length && paths.every((path) => after.has(path)))
+        for (const receipt of retirements.receipts)
+          if (!observed.has(receipt)) retirements.receipts.delete(receipt);
     }
-    return observed;
+    return { retirements, journals };
   }
   function encode(draft: PartDraft): string {
     const deletion = deleting.get(draft.key);
@@ -727,9 +758,15 @@ export function openProjectDrafts(input: {
       await withUnownedJournal(owner, recover);
     else await recover();
   }
-  function retainJournal(part: string, key: string): void {
-    const raw = storage?.getItem(key);
+  function retainJournal(part: string, key: string, raw = storage?.getItem(key)): void {
     if (raw != null) (recoveredJournals[part] ??= []).push({ key, raw });
+  }
+  function removeSettledJournal(key: string, raw: string): void {
+    try {
+      if (storage!.getItem(key) === raw) storage!.removeItem(key);
+    } catch {
+      // The durable receipt still prevents replay if the journal cannot be removed.
+    }
   }
   async function retireJournals(journals: readonly { key: string; raw: string }[]): Promise<void> {
     for (const { key, raw } of journals) {
@@ -749,9 +786,7 @@ export function openProjectDrafts(input: {
   function retireOwnJournal(part: string, receipt: string | undefined): void {
     if (disposed || receipt === undefined || storage === undefined) return;
     const key = journalKey(part);
-    const raw = storage.getItem(key);
-    if (raw === null) return;
-    if (journalReceipt(raw) === receipt) storage.removeItem(key);
+    if (journalPart(key, storage.getItem(key))?.receipt === receipt) storage.removeItem(key);
   }
   const initialTransfer = input.transferFrom?.synchronousTransferSnapshot();
   if (
@@ -824,7 +859,8 @@ export function openProjectDrafts(input: {
       return;
     }
     const destinationKeys = new Set<string>();
-    const retired = new Set(readPartDraftRetirements(snapshot.head));
+    const retirements = readPartDraftRetirements(snapshot.head);
+    const stored = new Map<string, PartDraft>();
     function inspectBase(draft: PartDraft): void {
       if (
         draft.baseImage !== undefined &&
@@ -838,6 +874,7 @@ export function openProjectDrafts(input: {
     for (const raw of snapshot.records.values()) {
       const draft = readDraft(raw);
       if (draft === undefined || draft.lifetime !== input.lifetime) continue;
+      stored.set(draft.key, draft);
       receipts[draft.key] = draft.receipt;
       destinationKeys.add(draft.key);
       if (seededTransferKeys.has(draft.key) && !localKeys.has(draft.key)) {
@@ -858,7 +895,10 @@ export function openProjectDrafts(input: {
       }
     }
     // A terminated page may have journaled a part before opening its IDB transaction.
-    const recover = (key: string, { draft, deletion, arrival, writing }: DecodedDraftJournal) => {
+    const recover = (
+      key: string,
+      { draft, deletion, arrival, writing, raw }: DecodedDraftJournal & { raw: string },
+    ) => {
       let recovered = draft;
       if (recovered.lifetime !== input.lifetime) return;
       if (arrival?.from === draft.key) {
@@ -902,10 +942,16 @@ export function openProjectDrafts(input: {
         move.applied &&
         (current === undefined ||
           (recovered.key === move.to && current.receipt !== recovered.parent));
-      if (receipts[recovered.key] === recovered.receipt || alreadyApplied) storage!.removeItem(key);
-      else if (current?.receipt === recovered.receipt) retainJournal(recovered.key, key);
+      if (
+        receipts[recovered.key] === recovered.receipt ||
+        stored.get(recovered.key)?.parent === recovered.receipt ||
+        alreadyApplied
+      )
+        removeSettledJournal(key, raw);
+      else if (current?.receipt === recovered.receipt) retainJournal(recovered.key, key, raw);
       else if (
         (current?.receipt ?? null) === recovered.parent ||
+        followsDiscard(recovered.key, recovered.parent, current, retirements) ||
         (writing !== undefined && current?.receipt === writing) ||
         (parentDeleted && deletion.move === undefined)
       ) {
@@ -914,9 +960,9 @@ export function openProjectDrafts(input: {
         pending.add(recovered.key);
         try {
           storage!.setItem(journalKey(recovered.key), encode(recovered));
-          storage!.removeItem(key);
+          if (storage!.getItem(key) === raw) storage!.removeItem(key);
         } catch {
-          retainJournal(recovered.key, key);
+          retainJournal(recovered.key, key, raw);
           error = "Browser storage could not keep a recovery copy. Retry saving before closing.";
         }
       } else {
@@ -1040,14 +1086,14 @@ export function openProjectDrafts(input: {
         );
         const copyOwners = [...new Set(keys.map(journalOwner))].filter((copy) => copy !== owner);
         const finish = async () => {
-          const entries = new Map<string, ReturnType<typeof decodeDraftJournal>>();
+          const entries = new Map<string, DecodedDraftJournal & { raw: string }>();
           for (const key of keys) {
             const text = storage!.getItem(key);
             if (text === null) continue;
             const entry = decodeDraftJournal(text);
-            if (entry.draft.lifetime === input.lifetime && retired.has(entry.draft.receipt))
-              storage!.removeItem(key);
-            else entries.set(key, entry);
+            if (entry.draft.lifetime === input.lifetime && retiredDraft(entry.draft, retirements))
+              removeSettledJournal(key, text);
+            else entries.set(key, { ...entry, raw: text });
           }
           const handled = recoverArrivals(entries);
           for (const [key, entry] of entries) if (!handled.has(key)) recover(key, entry);
@@ -1253,7 +1299,14 @@ export function openProjectDrafts(input: {
   async function persist(key: string): Promise<void> {
     checkWriter();
     const draft = drafts[key]!;
-    const journal = observeOwnJournal(key);
+    const path = journalKey(key);
+    const own = journalPart(path, storage?.getItem(path) ?? null);
+    const recovered = recoveredJournals[key] ?? [];
+    const superseded = [
+      ...recovered,
+      ...(own === undefined ? [] : [{ key: own.path, raw: own.raw }]),
+    ];
+    const recoveredPaths = new Set(recovered.map(({ key }) => key));
     const receipt = receipts[key] ?? null;
     writing.set(key, draft.receipt);
     await updateBodyRecords(
@@ -1263,23 +1316,32 @@ export function openProjectDrafts(input: {
         complete(records) {
           checkWriter();
           const previous = readDraft(records.get(`${manifest}/${key}`));
-          if ((previous?.receipt ?? null) !== receipt)
+          const { journals, retirements } = sampleRetirements(raw, key, recoveredPaths);
+          if (
+            (previous?.receipt ?? null) !== receipt &&
+            !followsDiscard(key, receipt, previous, retirements)
+          )
             throw new Error(
               "This part changed in another tab. Download your unsaved edits, then reopen.",
             );
           const keys = [...new Set([...readKeys(raw), key])].sort();
-          const retired = readPartDraftRetirements(raw);
-          // A refused journal replacement can leave an older receipt in
-          // place even when this version reaches IndexedDB.
-          const superseded = journal?.receipt !== draft.receipt ? journal?.receipt : undefined;
+          // A refused journal replacement can leave an older recovery copy,
+          // including a copy still held under the previous editor's key.
+          for (const { key: path, raw } of superseded) {
+            const entry = journals.get(path);
+            if (entry?.raw === raw && entry.receipt !== draft.receipt)
+              retirements.receipts.add(entry.receipt);
+          }
+          for (const entry of journals.values())
+            if (
+              entry.key === key &&
+              (entry.receipt === previous?.receipt || entry.receipt === previous?.parent)
+            )
+              retirements.receipts.add(entry.receipt);
           return {
             result: undefined,
             puts: [
-              partDraftManifest(
-                manifest,
-                keys,
-                superseded === undefined ? retired : [...new Set([...retired, superseded])],
-              ),
+              partDraftManifest(manifest, keys, retirements),
               { ...draft, projectId: `${manifest}/${key}` },
             ],
           };
@@ -1296,9 +1358,8 @@ export function openProjectDrafts(input: {
       drafts[key] = { ...drafts[key]!, parent: draft.receipt };
       storage?.setItem(journalKey(key), encode(drafts[key]!));
     }
-    const recovered = detachRecoveredJournals(key);
-    if (journal !== undefined) recovered.push(journal);
-    await retireJournals(recovered);
+    detachRecoveredJournals(key);
+    await retireJournals(superseded);
   }
   async function retirePending(): Promise<void> {
     if (pendingRetirement === undefined) return;
@@ -1566,9 +1627,49 @@ export function openProjectDrafts(input: {
               if (recovering !== undefined)
                 for (const key of keys)
                   if (drafts[key]?.renumber?.commit === recovering.commit) checked.add(key);
-              for (const key of checked)
-                if (readDraft(records.get(`${manifest}/${key}`))?.receipt !== receipts[key])
+              const { journals, retirements } = sampleRetirements(raw);
+              const nextDiscarded = new Map<string, string>();
+              for (const key of checked) {
+                const previous = readDraft(records.get(`${manifest}/${key}`));
+                if (previous?.receipt !== receipts[key])
                   throw new Error("A draft changed in another tab. Reopen before discarding.");
+                if (!cleared.includes(key) || later(key)) continue;
+                const recovered = new Map(
+                  (recoveredJournals[key] ?? []).map(({ key, raw }) => [key, raw]),
+                );
+                for (const entry of journals.values()) {
+                  const owned =
+                    entry.path === journalKey(key) || recovered.get(entry.path) === entry.raw;
+                  if (entry.key !== key && !owned) continue;
+                  const known =
+                    owned ||
+                    entry.receipt === drafts[key]?.receipt ||
+                    entry.receipt === previous?.receipt ||
+                    entry.receipt === previous?.parent;
+                  if (!known && !retiredDraft(entry, retirements))
+                    throw new Error("A draft changed in another tab. Reopen before discarding.");
+                  retirements.receipts.add(entry.receipt);
+                  if (owned) discardedJournals.push({ key: entry.path, raw: entry.raw });
+                }
+                // The other tab can publish a child journal after this sample.
+                // Hold its parent receipt even when no journal mentions it yet.
+                if (previous !== undefined && key !== move?.from && key !== move?.to)
+                  nextDiscarded.set(key, previous.receipt);
+              }
+              if (nextDiscarded.size > 0) {
+                for (const entry of journals.values()) {
+                  const previous = retirements.discarded.get(entry.key);
+                  if (previous === entry.receipt) retirements.receipts.add(entry.receipt);
+                  if (
+                    previous !== undefined &&
+                    previous === entry.parent &&
+                    !nextDiscarded.has(entry.key)
+                  )
+                    nextDiscarded.set(entry.key, previous);
+                }
+                retirements.discarded.clear();
+                for (const [key, receipt] of nextDiscarded) retirements.discarded.set(key, receipt);
+              }
               const source = move !== undefined && later(move.from) ? drafts[move.from] : undefined;
               if (source !== undefined && move !== undefined && later(move.to))
                 throw new Error(moveConflictError);
@@ -1585,25 +1686,6 @@ export function openProjectDrafts(input: {
                   receipt: moved?.receipt ?? null,
                 };
               const remaining = readKeys(raw).filter((key) => !cleared.includes(key));
-              const retired = new Set(readPartDraftRetirements(raw));
-              const observed = journalReceipts();
-              for (const receipt of retired) if (!observed.has(receipt)) retired.delete(receipt);
-              for (const key of cleared) {
-                if (later(key)) continue;
-                const own = observeOwnJournal(key);
-                if (own !== undefined) {
-                  retired.add(own.receipt);
-                  discardedJournals.push(own);
-                }
-                const journals = [...(recoveredJournals[key] ?? [])];
-                for (const journal of journals) {
-                  if (storage?.getItem(journal.key) !== journal.raw) continue;
-                  const receipt = journalReceipt(journal.raw);
-                  if (receipt === undefined) continue;
-                  retired.add(receipt);
-                  discardedJournals.push(journal);
-                }
-              }
               if (moved !== undefined) remaining.push(moved.key);
               for (const key of cleared) {
                 const parent = receipts[key] ?? null;
@@ -1630,7 +1712,7 @@ export function openProjectDrafts(input: {
                 result: { cleared, moved },
                 deletes: cleared.map((key) => `${manifest}/${key}`),
                 puts: [
-                  partDraftManifest(manifest, remaining.sort(), [...retired]),
+                  partDraftManifest(manifest, remaining.sort(), retirements),
                   ...(moved === undefined ? [] : [moved]),
                 ],
               };

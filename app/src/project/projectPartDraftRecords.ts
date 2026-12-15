@@ -39,14 +39,17 @@ export function partDraftManifestKey(projectId: string): string {
 export function partDraftManifest(
   projectId: string,
   keys: readonly string[],
-  retired: readonly string[] = [],
+  retirements?: PartDraftRetirements,
 ) {
+  const retired = [...(retirements?.receipts ?? [])];
+  const discarded = [...(retirements?.discarded ?? [])];
   return {
     projectId,
     format: "monotio.agi.part-drafts",
     version: 1,
     keys,
     ...(retired.length ? { retired } : {}),
+    ...(discarded.length ? { discarded } : {}),
   };
 }
 
@@ -105,13 +108,34 @@ export function readPartDraftKeys(raw: unknown): readonly string[] {
   return row.keys;
 }
 
-/** Receipts consumed by a committed draft write whose local journal may survive a page close. */
-export function readPartDraftRetirements(raw: unknown): readonly string[] {
-  const retired = (raw as { retired?: unknown } | undefined)?.retired;
-  if (retired === undefined) return [];
-  if (!Array.isArray(retired) || retired.some((receipt) => typeof receipt !== "string"))
+export interface PartDraftRetirements {
+  /** Receipts of recovery copies already consumed in a committed transaction. */
+  readonly receipts: Set<string>;
+  /** Receipts from the latest removal, plus any still needed by a sampled child journal. */
+  readonly discarded: Map<string, string>;
+}
+
+export function readPartDraftRetirements(raw: unknown): PartDraftRetirements {
+  const { retired, discarded } = (raw ?? {}) as { retired?: unknown; discarded?: unknown };
+  if (
+    (retired !== undefined &&
+      (!Array.isArray(retired) || retired.some((receipt) => typeof receipt !== "string"))) ||
+    (discarded !== undefined &&
+      (!Array.isArray(discarded) ||
+        discarded.some(
+          (entry: unknown) =>
+            !Array.isArray(entry) ||
+            entry.length !== 2 ||
+            typeof entry[0] !== "string" ||
+            typeof entry[1] !== "string",
+        )))
+  )
     throw new Error("This draft is damaged. Download your unsaved edits.");
-  return retired;
+  const byPart = new Map<string, string>(discarded);
+  if (byPart.size !== (discarded?.length ?? 0))
+    throw new Error("This draft is damaged. Download your unsaved edits.");
+  for (const key of byPart.keys()) checkProjectDocumentKey(key);
+  return { receipts: new Set<string>(retired), discarded: byPart };
 }
 export function readPartDraft(raw: unknown): PartDraft | undefined {
   if (raw === undefined) return undefined;
