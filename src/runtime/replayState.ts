@@ -60,10 +60,10 @@ type SerializedModal =
     };
 
 /**
- * A resumable window or logic pass serialized in a checkpoint. A parked pass
- * resumes at the same instruction. Between passes the stack is empty and the
- * persistent window stays open. Interactions with a live host request cannot
- * be serialized here.
+ * A logic pass parked at a resumable boundary — an open window or a have.key
+ * wait — serialized so a checkpoint resumes the identical instruction. Host
+ * interactions that hold a live request (prompts, selectors, confirmations,
+ * room authoring) never reach this record: their snapshots stay refused.
  */
 export interface ParkedContinuation {
   /**
@@ -458,24 +458,15 @@ function serializedModal(value: unknown, options?: ContinuationValidationOptions
   }
 }
 
-/** Validate a serialized window or parked pass, or null for a snapshot of neither. */
+/** Validate a serialized parked pass, or null for a non-parked snapshot. */
 export function validateContinuation(
   value: unknown,
   options?: ContinuationValidationOptions,
 ): ParkedContinuation | null {
   if (value === null) return null;
   const s = record(value, ["frames", "modals", "persistentWindow", "keyWait"]);
-  const frames = array(s["frames"], 256, (v) => {
-    const f = record(v, ["logic", "pc", "hash"]);
-    return {
-      logic: number(f["logic"], 0, 255),
-      pc: number(f["pc"], 0, 65535),
-      hash: number(f["hash"], 0, 0xffffffff),
-    };
-  });
   let keyWait: ParkedContinuation["keyWait"] = null;
   if (s["keyWait"] !== null) {
-    if (frames.length === 0) throw new Error("Replay state key wait requires a logic frame.");
     const k = record(s["keyWait"], ["condPc", "outcomes", "haveKeyPolls"]);
     keyWait = {
       condPc: number(k["condPc"], 0, 65535),
@@ -488,7 +479,14 @@ export function validateContinuation(
     };
   }
   return {
-    frames,
+    frames: array(s["frames"], 256, (v) => {
+      const f = record(v, ["logic", "pc", "hash"]);
+      return {
+        logic: number(f["logic"], 0, 255),
+        pc: number(f["pc"], 0, 65535),
+        hash: number(f["hash"], 0, 0xffffffff),
+      };
+    }),
     modals: array(s["modals"], 8, (v) => serializedModal(v, options)),
     persistentWindow:
       s["persistentWindow"] === null ? null : savedRect(s["persistentWindow"], options),

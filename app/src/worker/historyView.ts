@@ -346,16 +346,12 @@ export function createHistoryView(
   function onHistoryRetain(msg: Inbound<"historyRetain">): void {
     const h = ctx.history;
     const engine = ctx.run.engine;
-    // Progress can checkpoint a persistent window between passes. Undo still
-    // waits for the live banner to close before keeping the current game.
-    const persistentWindow =
-      engine?.modalOpen && engine.modalKind === null && !engine.continuationPending;
-    const boot = persistentWindow ? null : ctx.fns.historySnapshot(runUnstarted(ctx));
+    const boot = ctx.fns.historySnapshot(runUnstarted(ctx));
     // A room still starting (a re-entry owed, or a started game that has not
     // drawn its first room) has no moment a history boot can verify; the
     // refusal says so instead of naming a prompt.
     let starting = false;
-    if (boot === null && engine && !persistentWindow && !ctx.fns.debugCaptureBlocked()) {
+    if (boot === null && engine && !ctx.fns.debugCaptureBlocked()) {
       try {
         starting = engine.roomEntryPending || engine.recordingImage(true) !== null;
       } catch {

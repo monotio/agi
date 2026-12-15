@@ -27,8 +27,6 @@ test("autosave reload continues the host RNG word and reseed cursor", (t) => {
   assert.deepEqual(resumed.run.rng, ctx.run.rng);
 });
 import { assembleLogic } from "../../src/logic/assembler.ts";
-import { createStarterProject } from "../../src/authoring/starterProject.ts";
-import { openContainer } from "../../src/container/container.ts";
 import { gameContainer, workerHarness } from "./worker-ctx.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
 import { bytesToBase64 } from "../src/project/bytes.ts";
@@ -211,89 +209,6 @@ test("a forced flush's autosave survives a seek in flight", () => {
     1,
     "the forced autosave is not dropped",
   );
-});
-
-test("flushing a dead Starter reopens its window with the menu, parser and recovery keys", (t) => {
-  const project = createStarterProject("starter");
-  const files = Object.fromEntries(project.files());
-  const container = openContainer(new Map(Object.entries(files)));
-  const boot = { type: "boot" as const, files, words: [...project.sources.words] };
-  const live = workerHarness(container);
-  const fresh = workerHarness(container);
-  const { ctx } = live;
-  t.after(() => {
-    ctx.fns.stopTimers();
-    fresh.ctx.fns.stopTimers();
-  });
-  const screen = (run: typeof ctx) =>
-    Array.from({ length: 25 }, (_, row) => run.run.engine!.textRow(row)).join("\n");
-
-  onWorkerMessage(ctx, boot);
-  ctx.fns.stopTimers();
-  ctx.fns.tickEngine();
-  onWorkerMessage(ctx, { type: "input", text: "die" });
-  ctx.fns.tickEngine();
-  assert.match(screen(ctx), /It was lava all along/);
-  onWorkerMessage(ctx, { type: "key", code: 13 });
-  ctx.fns.tickEngine();
-  assert.equal(ctx.run.engine!.modalKind, null);
-  assert.match(screen(ctx), /You have died/);
-  const frame = ctx.run.engine!.getPresentation();
-  assert.ok(frame.windowOverlay.includes(5), "native red frame");
-
-  onWorkerMessage(ctx, { type: "flush", id: 1 });
-  const flush = live.control.findLast((message) => message.type === "flushed");
-  assert.ok(flush?.taken, "pagehide can checkpoint the visible death window");
-  const save = live.presentation.findLast((message) => message.type === "autosave");
-  assert.ok(save);
-  onWorkerMessage(fresh.ctx, { ...boot, restoreImage: save.image, restoreMenus: save.menus });
-  fresh.ctx.fns.stopTimers();
-  assert.ok(fresh.control.some((message) => message.type === "restored" && message.ok));
-  const resumed = fresh.ctx.run.engine!;
-  const key = (code: number) => onWorkerMessage(fresh.ctx, { type: "key", code });
-  const cycle = () => fresh.ctx.fns.tickEngine();
-  assert.equal(resumed.flags[202], 1, "still dead after reload");
-  assert.equal(resumed.continuationPending, false, "the next tick starts a new pass");
-  assert.match(screen(fresh.ctx), /You have died/);
-  assert.deepEqual(resumed.getPresentation().windowOverlay, frame.windowOverlay);
-  assert.deepEqual(resumed.getPresentation().visual, frame.visual);
-
-  key(27);
-  cycle();
-  cycle();
-  assert.equal(resumed.modalKind, "menu");
-  assert.equal(resumed.readMenuState().headings[0]!.items[0]!.enabled, false);
-  assert.match(screen(fresh.ctx), /Restore Game/);
-  key(27);
-  cycle();
-  onWorkerMessage(fresh.ctx, { type: "input", text: "look" });
-  cycle();
-  assert.match(screen(fresh.ctx), /You are dead\. Restore,\s+restart, or quit\./);
-
-  key(0x4100);
-  cycle();
-  assert.equal(resumed.modalKind, "restore");
-  const list = fresh.control.findLast((message) => message.type === "hostRequest");
-  assert.ok(list?.op === "saveList");
-  onWorkerMessage(fresh.ctx, {
-    type: "hostAnswer",
-    generation: fresh.ctx.run.generation,
-    id: list.id,
-    response: "[]",
-  });
-  cycle();
-  key(27);
-  cycle();
-  cycle();
-  assert.match(screen(fresh.ctx), /You have died/);
-  assert.deepEqual(resumed.getPresentation().windowOverlay, frame.windowOverlay);
-  assert.deepEqual(resumed.getPresentation().visual, frame.visual);
-
-  key(0x4300);
-  cycle();
-  cycle();
-  assert.equal(resumed.flags[202], 0, "F9 restarts after reload");
-  assert.doesNotMatch(screen(fresh.ctx), /You have died/);
 });
 
 test("a game that quits leaves no autosave of its ended interpreter", () => {
