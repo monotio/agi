@@ -74,7 +74,8 @@ Foundation, reliability, and Studio crafting polish release preparing the codeba
 - **Studio** keeps pending updates, version names and discard actions with the
   project that started them. Edits made while Update saves stay in the draft.
 - **Change number** keeps the new number if you close the tab just after
-  saving. Any edits you made during the save follow the part to its new number.
+  saving. Edits made during the save follow the part to its new number. If
+  you edit both numbers, the editor keeps both drafts and flags the conflict.
 - **Apply** works after you walk into a new room while the editor is still
   opening. You can also enter the room in Play and edit it in Create.
 - **Play** lets you retry a failed room save without asking the agent to

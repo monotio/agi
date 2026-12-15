@@ -267,8 +267,23 @@ interface DraftEdit {
 interface DraftDeletion {
   readonly parent: string | null;
   readonly version: number;
-  readonly move?: { readonly key: string; readonly receipt: string | null };
+  readonly move?: {
+    readonly key: string;
+    readonly receipt: string | null;
+    readonly parent?: string | null;
+  };
 }
+/** The two predecessors and exact destination receipt of an in-flight draft move. */
+interface DraftArrival extends DraftMove {
+  readonly owner: string;
+  readonly sourceParent: string | null;
+  readonly parent: string | null;
+  readonly receipt: string | null;
+}
+const draftConflict = "A draft changed in another tab. Download your unsaved edits, then reopen.";
+const moveConflictError =
+  "Both resource numbers have new drafts. Resolve the edits before retrying.";
+
 function readKeys(raw: unknown): readonly string[] {
   if (raw === undefined) return [];
   const row = raw as { format?: unknown; version?: unknown; keys?: unknown };
@@ -318,11 +333,27 @@ function readDraft(raw: unknown): PartDraft | undefined {
 }
 
 function decodeDraftJournal(text: string) {
-  const { deletion, ...raw } = JSON.parse(text) as PartDraft & {
+  const { deletion, arrival, ...raw } = JSON.parse(text) as PartDraft & {
     deletion?: Pick<DraftDeletion, "parent" | "move">;
+    arrival?: DraftArrival;
   };
+  if (arrival !== undefined) {
+    if (
+      arrival === null ||
+      (arrival.to !== raw.key && arrival.from !== raw.key) ||
+      arrival.from === arrival.to ||
+      typeof arrival.owner !== "string" ||
+      !/^[0-9a-f-]{36}$/.test(arrival.owner) ||
+      (arrival.receipt !== null && typeof arrival.receipt !== "string") ||
+      (arrival.parent !== null && typeof arrival.parent !== "string") ||
+      (arrival.sourceParent !== null && typeof arrival.sourceParent !== "string")
+    )
+      throw new Error("This draft is damaged. Download your unsaved edits.");
+    checkProjectDocumentKey(arrival.from);
+    checkProjectDocumentKey(arrival.to);
+  }
   const content = raw.content === null ? null : readProjectWorkspace(raw.content)[raw.key];
-  return { draft: readDraft({ ...raw, content })!, deletion };
+  return { draft: readDraft({ ...raw, content })!, deletion, arrival };
 }
 
 function savedHistoryAncestors(history: SavedHistory | undefined): ReadonlySet<string> {
@@ -459,6 +490,7 @@ export function openProjectDrafts(input: {
   const pending = new Set<string>();
   const creatorVersions = new Map<string, number>();
   const deleting = new Map<string, DraftDeletion>();
+  let arriving: DraftArrival | undefined;
   const localKeys = new Set<string>();
   const seededTransferKeys = new Set<string>();
   const unseededLocalBefore = new Map<string, { key: string; content: ProjectContent | null }>();
@@ -500,6 +532,9 @@ export function openProjectDrafts(input: {
     const deletion = deleting.get(draft.key);
     return JSON.stringify({
       ...draft,
+      ...(arriving?.to === draft.key || (blocked && arriving?.from === draft.key)
+        ? { arrival: arriving }
+        : {}),
       ...(deletion?.parent === draft.parent &&
       (creatorVersions.get(draft.key) ?? 0) > deletion.version
         ? { deletion: { parent: deletion.parent, move: deletion.move } }
@@ -630,17 +665,32 @@ export function openProjectDrafts(input: {
         (key): key is string => key?.startsWith(prefix) === true,
       );
     const journalOwner = (key: string) => key.slice(0, key.lastIndexOf("/"));
-    const recover = (key: string) => {
-      const source = storage!.getItem(key);
-      if (source === null) return;
-      const { draft, deletion } = decodeDraftJournal(source);
+    const recover = (
+      key: string,
+      { draft, deletion, arrival }: ReturnType<typeof decodeDraftJournal>,
+    ) => {
       let recovered = draft;
       if (recovered.lifetime !== input.lifetime) return;
+      if (arrival?.from === draft.key) {
+        blocked = true;
+        error = draftConflict;
+        return;
+      }
       const parentDeleted =
         deletion != null && deletion.parent === draft.parent && !Object.hasOwn(drafts, draft.key);
       if (parentDeleted && deletion.move !== undefined) {
-        checkProjectDocumentKey(deletion.move.key);
-        recovered = moveDraft(draft, deletion.move.key, deletion.move.receipt);
+        const destination = deletion.move;
+        checkProjectDocumentKey(destination.key);
+        const current = receipts[destination.key] ?? null;
+        // With the original parents still in storage, History recovery can redo the move.
+        if (draft.parent !== null || current !== destination.parent) {
+          if (current !== destination.receipt) {
+            blocked = true;
+            error = draftConflict;
+            return;
+          }
+          recovered = moveDraft(draft, destination.key, current);
+        }
       }
       destinationKeys.add(recovered.key);
       if (
@@ -655,7 +705,13 @@ export function openProjectDrafts(input: {
       const current = drafts[recovered.key];
       const move = recovered.renumber;
       const moveSaved = move !== undefined && savedCommits.has(move.commit);
-      const alreadyApplied = current === undefined && moveSaved && move.applied;
+      // History already contains the old destination. After cleanup the moved
+      // draft can occupy that slot before the page retires the old journal.
+      const alreadyApplied =
+        moveSaved &&
+        move.applied &&
+        (current === undefined ||
+          (recovered.key === move.to && current.receipt !== recovered.parent));
       const retainJournal = () => (recoveredJournals[recovered.key] ??= []).push(key);
       if (receipts[recovered.key] === recovered.receipt || alreadyApplied) storage!.removeItem(key);
       else if (current?.receipt === recovered.receipt) retainJournal();
@@ -675,8 +731,86 @@ export function openProjectDrafts(input: {
         }
       } else {
         blocked = true;
-        error = "A draft changed in another tab. Download your unsaved edits, then reopen.";
+        error = draftConflict;
       }
+    };
+    // The destination can be typed into after the transaction chose the source
+    // draft to move. Inspect both journals before consuming either one.
+    const recoverArrivals = (
+      entries: ReadonlyMap<string, ReturnType<typeof decodeDraftJournal>>,
+    ) => {
+      const handled = new Set<string>();
+      for (const [key, { draft, arrival }] of entries) {
+        if (arrival?.to !== draft.key || draft.lifetime !== input.lifetime) continue;
+        const { from, to, sourceParent, parent, receipt } = arrival;
+        const source = receipts[from] ?? null;
+        const destination = receipts[to] ?? null;
+        const couldHaveCommitted =
+          source === null &&
+          destination === receipt &&
+          (draft.parent === parent || draft.parent === receipt);
+        const originalParents =
+          source === sourceParent && destination === parent && draft.parent === parent;
+        const sources = [...entries].filter(
+          ([, { draft, deletion, arrival: sourceArrival }]) =>
+            draft.key === from &&
+            draft.lifetime === input.lifetime &&
+            draft.parent === sourceParent &&
+            ((deletion?.parent === sourceParent &&
+              deletion.move?.key === to &&
+              deletion.move.receipt === receipt &&
+              deletion.move.parent === parent) ||
+              (sourceArrival?.owner === arrival.owner &&
+                sourceArrival.from === from &&
+                sourceArrival.to === to &&
+                sourceArrival.sourceParent === sourceParent &&
+                sourceArrival.parent === parent &&
+                sourceArrival.receipt === receipt)),
+        );
+        const storedSource = drafts[from];
+        const sourceMove = storedSource?.renumber;
+        const lateOriginal =
+          originalParents &&
+          sourceMove?.from === from &&
+          sourceMove.to === to &&
+          sourceMove.owner === arrival.owner &&
+          !sourceMove.applied &&
+          savedCommits.has(sourceMove.commit);
+        const moved = couldHaveCommitted && receipt !== null ? drafts[to] : undefined;
+        const latestSource = sources[0]?.[1].draft ?? (lateOriginal ? storedSource : moved);
+        if (
+          latestSource === undefined &&
+          (originalParents || (couldHaveCommitted && receipt === null))
+        )
+          continue;
+        handled.add(key);
+        for (const [sourceKey] of sources) handled.add(sourceKey);
+        if (
+          (!originalParents && !couldHaveCommitted) ||
+          latestSource === undefined ||
+          arriving !== undefined ||
+          storedSource?.receipt !== receipts[from] ||
+          drafts[to]?.receipt !== receipts[to] ||
+          sources.some(([, { draft }]) => draft.receipt !== latestSource.receipt)
+        ) {
+          blocked = true;
+          error = draftConflict;
+          continue;
+        }
+        arriving = arrival;
+        drafts[from] = moveDraft(latestSource, from, sourceParent);
+        drafts[to] = moveDraft(draft, to, draft.parent);
+        destinationKeys.add(from);
+        destinationKeys.add(to);
+        // Keep the journal as the recovery record until the creator resolves the edits.
+        (recoveredJournals[from] ??= []).push(...sources.map(([key]) => key));
+        (recoveredJournals[to] ??= []).push(key);
+        pending.add(from);
+        pending.add(to);
+        if (!blocked) error = moveConflictError;
+        blocked = true;
+      }
+      return handled;
     };
     const savedRenumbers = () =>
       Object.values(drafts).flatMap(({ key, renumber: move }) =>
@@ -687,7 +821,10 @@ export function openProjectDrafts(input: {
     const recoveryOwner = (key: string) => {
       try {
         const text = storage!.getItem(key);
-        const draft = text === null ? undefined : decodeDraftJournal(text).draft;
+        const entry = text === null ? undefined : decodeDraftJournal(text);
+        const draft = entry?.draft;
+        if (entry?.arrival !== undefined && draft?.lifetime === input.lifetime)
+          return `${prefix}${entry.arrival.owner}`;
         const move = draft?.renumber;
         if (
           draft?.lifetime === input.lifetime &&
@@ -713,7 +850,13 @@ export function openProjectDrafts(input: {
         );
         const copyOwners = [...new Set(keys.map(journalOwner))].filter((copy) => copy !== owner);
         const finish = async () => {
-          for (const key of keys) recover(key);
+          const entries = new Map<string, ReturnType<typeof decodeDraftJournal>>();
+          for (const key of keys) {
+            const text = storage!.getItem(key);
+            if (text !== null) entries.set(key, decodeDraftJournal(text));
+          }
+          const handled = recoverArrivals(entries);
+          for (const [key, entry] of entries) if (!handled.has(key)) recover(key, entry);
           if (blocked || recoveredRenumber !== undefined) return;
           recoveredRenumber = savedRenumbers().find((move) => `${prefix}${move.owner}` === owner);
           if (recoveredRenumber === undefined) return;
@@ -735,8 +878,8 @@ export function openProjectDrafts(input: {
     const unclaimedMove = savedRenumbers()[0];
     if (recoveredRenumber === undefined && unclaimedMove !== undefined) {
       recoveredRenumber = unclaimedMove;
+      if (!blocked) error = draftConflict;
       blocked = true;
-      error = "A draft changed in another tab. Download your unsaved edits, then reopen.";
     }
     const transferRebases = [...pendingRebases];
     for (const step of pendingRebases) {
@@ -766,6 +909,7 @@ export function openProjectDrafts(input: {
     // Check the final recovered draft, after its receipt supersedes storage.
     for (const draft of Object.values(drafts)) {
       const move = draft.renumber;
+      if (move?.applied && move.commit === recoveredRenumber?.commit) continue;
       if (
         move !== undefined &&
         !savedCommits.has(move.commit) &&
@@ -1017,12 +1161,19 @@ export function openProjectDrafts(input: {
       if (creatorEdit) creatorVersions.set(key, creatorEditVersion);
       const marker = drafts[key]?.renumber;
       const recoveryMarker =
-        key === recoveredRenumber?.from &&
         marker !== undefined &&
-        marker.commit === recoveredRenumber.commit &&
-        (!creatorEdit || !marker.applied)
+        marker.commit === recoveredRenumber?.commit &&
+        (!marker.applied || (key === recoveredRenumber.from && !creatorEdit))
           ? marker
           : undefined;
+      const conflict =
+        blocked && (key === arriving?.from || key === arriving?.to) ? arriving : undefined;
+      const parent =
+        key === conflict?.from
+          ? conflict.sourceParent
+          : key === conflict?.to
+            ? conflict.parent
+            : (receipts[key] ?? null);
       const draft: PartDraft = {
         projectId: `${manifest}/${key}`,
         format: "monotio.agi.part-draft",
@@ -1030,7 +1181,7 @@ export function openProjectDrafts(input: {
         key,
         lifetime: input.lifetime,
         receipt: crypto.randomUUID(),
-        parent: receipts[key] ?? null,
+        parent,
         baseImage: input.currentImage?.(),
         ...(renumber === undefined
           ? { renumber: recoveryMarker }
@@ -1049,6 +1200,11 @@ export function openProjectDrafts(input: {
       pending.add(key);
       try {
         storage?.setItem(journalKey(key), encode(draft));
+        if (conflict !== undefined) {
+          // The replacement carries the same move parents and receipt.
+          for (const old of recoveredJournals[key] ?? []) storage?.removeItem(old);
+          delete recoveredJournals[key];
+        }
       } catch {
         error = "Browser storage could not keep a recovery copy. Retry saving before closing.";
       }
@@ -1103,32 +1259,61 @@ export function openProjectDrafts(input: {
     const sourceReceipt = source?.renumber;
     const move = sourceReceipt?.commit === operation.commit ? operation : undefined;
     const image = input.currentImage?.();
-    if (
-      sourceReceipt?.commit === operation.commit &&
-      !sourceReceipt.applied &&
-      image !== operation.after &&
-      source?.baseImage !== image
-    )
-      throw new Error("The game changed in another tab. Download your unsaved edits, then reopen.");
+    // A stale tab must leave the saved move available to the matching game.
+    const edits = Object.values(drafts);
+    for (const { renumber, baseImage } of edits) {
+      if (renumber?.commit !== operation.commit || renumber.applied || baseImage === image)
+        continue;
+      if (baseImage !== operation.before || image !== operation.after)
+        throw new Error(
+          "The game changed in another tab. Download your unsaved edits, then reopen.",
+        );
+    }
     // Let the same receipt checks and move transaction handle reopening and live cleanup.
-    for (const draft of Object.values(drafts)) {
+    for (const draft of edits) {
       if (draft.renumber?.commit === operation.commit) {
         if (draft.renumber.applied) continue;
-        if (draft.baseImage === operation.before && image === operation.after)
-          drafts[draft.key] = { ...draft, baseImage: image };
+        if (draft.baseImage === operation.before && image === operation.after) {
+          if (draft.key === move?.from) drafts[draft.key] = { ...draft, baseImage: image };
+          else {
+            drafts[draft.key] = {
+              ...draft,
+              receipt: crypto.randomUUID(),
+              parent: receipts[draft.key] ?? null,
+              baseImage: image,
+            };
+            pending.add(draft.key);
+          }
+        }
       }
       if (!creatorVersions.has(draft.key)) {
         creatorEditVersion ||= 1;
         creatorVersions.set(draft.key, creatorEditVersion);
       }
     }
-    await clear(0, move, true);
+    // Make each new base durable before cleanup consumes the History receipt.
+    // If the journal is full, wait for a receipt-checked IndexedDB write.
+    for (const key of pending) {
+      const draft = drafts[key]!;
+      const marker = draft.renumber;
+      if (key === move?.from || marker?.commit !== operation.commit || marker.applied) continue;
+      if (storage !== undefined) {
+        try {
+          storage.setItem(journalKey(key), encode(draft));
+          continue;
+        } catch {
+          // A failed fallback leaves the move and pending edit available for Retry.
+        }
+      }
+      await persist(key);
+    }
+    await clear(0, move, operation);
     recoveredRenumber = undefined;
   }
   function clear(
     expectedEditVersion = creatorEditVersion,
     requestedMove?: DraftMove,
-    recovering = false,
+    recovering?: RenumberReceipt,
   ): Promise<void> {
     const later = (key: string) => (creatorVersions.get(key) ?? 0) > expectedEditVersion;
     typing = undefined;
@@ -1140,6 +1325,7 @@ export function openProjectDrafts(input: {
         checkProjectDocumentKey(requestedMove.to);
       }
       const move = requestedMove?.from === requestedMove?.to ? undefined : requestedMove;
+      const previousArrival = arriving;
       const { cleared, moved } = await updateBodyRecords<{
         cleared: string[];
         moved: PartDraft | undefined;
@@ -1160,25 +1346,38 @@ export function openProjectDrafts(input: {
               );
               const checked = new Set(cleared);
               if (move !== undefined) checked.add(move.to);
+              if (recovering !== undefined)
+                for (const key of keys)
+                  if (drafts[key]?.renumber?.commit === recovering.commit) checked.add(key);
               for (const key of checked)
                 if (readDraft(records.get(`${manifest}/${key}`))?.receipt !== receipts[key])
                   throw new Error("A draft changed in another tab. Reopen before discarding.");
               const source = move !== undefined && later(move.from) ? drafts[move.from] : undefined;
               if (source !== undefined && move !== undefined && later(move.to))
-                throw new Error(
-                  "Both resource numbers have new drafts. Resolve the edits before retrying.",
-                );
+                throw new Error(moveConflictError);
               const moved =
                 source !== undefined && move !== undefined
                   ? moveDraft(source, move.to, null)
                   : undefined;
+              if (move !== undefined && !later(move.to))
+                arriving = {
+                  ...move,
+                  owner: recovering?.owner ?? client,
+                  sourceParent: receipts[move.from] ?? null,
+                  parent: receipts[move.to] ?? null,
+                  receipt: moved?.receipt ?? null,
+                };
               const remaining = readKeys(raw).filter((key) => !cleared.includes(key));
               if (moved !== undefined) remaining.push(moved.key);
               for (const key of cleared) {
                 const parent = receipts[key] ?? null;
                 const destination =
                   key === move?.from && !later(move.to)
-                    ? { key: move.to, receipt: moved?.receipt ?? null }
+                    ? {
+                        key: move.to,
+                        receipt: moved?.receipt ?? null,
+                        parent: receipts[move.to] ?? null,
+                      }
                     : undefined;
                 deleting.set(key, {
                   parent,
@@ -1208,15 +1407,26 @@ export function openProjectDrafts(input: {
           };
         },
         historyLifetimeGuard(input.projectId, input.lifetime),
-      ).finally(() => deleting.clear());
+      )
+        .catch((cause: unknown) => {
+          arriving = previousArrival;
+          throw cause;
+        })
+        .finally(() => deleting.clear());
+      if (disposed && move !== undefined) {
+        if (later(move.from) && later(move.to)) throw new Error(moveConflictError);
+        return;
+      }
       if (moved !== undefined) receipts[moved.key] = moved.receipt;
       const movedSource = move === undefined ? undefined : drafts[move.from];
       const sourceVersion = move === undefined ? 0 : (creatorVersions.get(move.from) ?? 0);
       const moveConflict = move !== undefined && later(move.from) && later(move.to);
+      if (!moveConflict) arriving = undefined;
       for (const key of cleared) {
         if (key !== moved?.key) delete receipts[key];
+        if (moveConflict && (key === move.from || key === move.to)) continue;
         const latest = drafts[key];
-        if (latest !== undefined && later(key) && (key !== move?.from || moveConflict)) {
+        if (latest !== undefined && later(key) && key !== move?.from) {
           const draft = { ...latest, parent: receipts[key] ?? null };
           drafts[key] = draft;
           try {
@@ -1234,10 +1444,12 @@ export function openProjectDrafts(input: {
         for (const old of recoveredJournals[key] ?? []) storage?.removeItem(old);
         delete recoveredJournals[key];
       }
-      if (moveConflict)
-        throw new Error(
-          "Both resource numbers have new drafts. Resolve the edits before retrying.",
-        );
+      if (moveConflict) {
+        blocked = true;
+        error = moveConflictError;
+        notify();
+        throw new Error(error);
+      }
       if (move !== undefined) {
         if (movedSource !== undefined && sourceVersion > expectedEditVersion) {
           const latest = moveDraft(movedSource, move.to, moved?.receipt ?? null);
@@ -1277,7 +1489,7 @@ export function openProjectDrafts(input: {
       if (expectedEditVersion === creatorEditVersion) {
         error = "";
         blocked = false;
-        if (!recovering) recoveredRenumber = undefined;
+        if (recovering === undefined) recoveredRenumber = undefined;
       }
       if (pendingRetirement !== undefined) {
         const { previous, entries } = pendingRetirement;
@@ -1288,7 +1500,7 @@ export function openProjectDrafts(input: {
       if (pending.size && !blocked && !disposed) scheduleFlush();
       notify();
     };
-    if (recovering) return discard();
+    if (recovering !== undefined) return discard();
     const result = tail.then(async () => {
       await ready;
       await discard();
