@@ -4,6 +4,7 @@ import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildView } from "../../src/view/view.ts";
 import { buildObjectFile } from "../../src/agent/agentState.ts";
+import { SCREEN_WIDTH } from "../../src/types.ts";
 import { buildPublicGameZip } from "../src/archive/projectArchive.ts";
 import { gameHint, isolateStorage, textHook, waitForCycles } from "./engineProbe.ts";
 
@@ -374,14 +375,21 @@ for (const key of ["Enter", "Space"]) {
     const east = page
       .getByTestId("touch-controls")
       .getByRole("button", { name: "Walk east", exact: true });
+    const readState = () => page.evaluate(() => window.__AGI_PROJECT__?.query("state"));
     await east.focus();
     await page.keyboard.down(key);
-    await expect.poll(async () => (await textHook(page)).egoX).toBeGreaterThan(60);
+    await expect.poll(async () => (await readState())?.egoX).toBeGreaterThan(60);
     await page.keyboard.up(key);
-    await waitForCycles(page, 2);
-    const released = (await textHook(page)).egoX;
-    await waitForCycles(page, 3);
-    expect((await textHook(page)).egoX).toBe(released);
+
+    let released: Awaited<ReturnType<typeof readState>>;
+    await expect.poll(async () => (released = await readState())?.egoDirection).toBe(0);
+    const { egoX, egoY, runtime } = released!;
+    // The room is empty and the one-pixel ego can walk east up to this edge.
+    expect(egoX).toBeLessThan(SCREEN_WIDTH - 1);
+    await expect
+      .poll(async () => (await readState())?.runtime.cycle)
+      .toBeGreaterThanOrEqual(runtime.cycle + 3);
+    expect(await readState()).toMatchObject({ egoDirection: 0, egoX, egoY });
   });
 }
 
