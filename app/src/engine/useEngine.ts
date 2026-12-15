@@ -653,6 +653,7 @@ export function useEngine(
   }
 
   async function openSession(grant: ProjectAdmissionGrant | undefined): Promise<OpenSessionResult> {
+    if (engineDisposed) return { status: "stale" };
     const openedGame = lifecycle.getBootedGame();
     const worker = link.getWorker();
     if (grant === undefined) return { status: "noop" };
@@ -661,7 +662,7 @@ export function useEngine(
       const { epoch, task } = initial;
       await task;
       const settled = currentSessionState();
-      if (settled.epoch !== epoch) return { status: "stale" };
+      if (engineDisposed || settled.epoch !== epoch) return { status: "stale" };
       if (settled.phase === "failed") return { status: "failed", error: settled.error };
       if (
         settled.phase === "open" &&
@@ -679,7 +680,7 @@ export function useEngine(
       const { epoch, session } = initial;
       await session.ready;
       const settled = currentSessionState();
-      if (settled.epoch !== epoch) return { status: "stale" };
+      if (engineDisposed || settled.epoch !== epoch) return { status: "stale" };
       if (settled.phase === "failed") return { status: "failed", error: settled.error };
       if (
         settled.phase === "open" &&
@@ -711,6 +712,7 @@ export function useEngine(
     const epoch = sessionMode.session.epoch;
     loadingSession = { epoch, grant };
     const current = () =>
+      !engineDisposed &&
       isSessionEpochCurrent(sessionMode, epoch) &&
       lifecycle.getBootedGame() === game &&
       link.getWorker() === worker &&
@@ -845,6 +847,7 @@ export function useEngine(
       if ((await opened.ready) && current()) void autosaveController.flushAutosave();
       const afterReady = currentSessionState();
       if (
+        engineDisposed ||
         afterReady.epoch !== epoch ||
         afterReady.phase !== "open" ||
         afterReady.session !== opened ||
@@ -854,6 +857,7 @@ export function useEngine(
       return { status: "open", session: opened };
     } catch (error: unknown) {
       if (
+        engineDisposed ||
         !isSessionEpochCurrent(sessionMode, epoch) ||
         lifecycle.getBootedGame() !== game ||
         link.getWorker() !== worker
@@ -911,6 +915,7 @@ export function useEngine(
         session: null,
         ...(previous ? { ready: previous } : {}),
         current: () =>
+          !engineDisposed &&
           playRoom === room &&
           lifecycle.getBootedGame() === game &&
           link.getWorker() === worker &&
@@ -926,17 +931,19 @@ export function useEngine(
         finish: () => done.resolve(confirmed),
       };
     }
+    const live = liveProjectSession(sessionMode);
     const modeEpoch = sessionMode.modeEpoch;
     const epoch =
-      (acquisition || transition) &&
-      initial.phase !== "opening" &&
-      liveProjectSession(sessionMode) === null
+      (acquisition || transition) && initial.phase !== "opening" && live === null
         ? sessionMode.nextSessionEpoch
         : initial.epoch;
-    const sameRun = () =>
-      lifecycle.getBootedGame() === game &&
-      link.getWorker() === worker &&
-      isSessionEpochCurrent(sessionMode, epoch);
+    const sameGame = () =>
+      !engineDisposed && lifecycle.getBootedGame() === game && link.getWorker() === worker;
+    const sameRun = () => sameGame() && isSessionEpochCurrent(sessionMode, epoch);
+    const ownsOpening = () =>
+      sameGame() &&
+      (isSessionEpochCurrent(sessionMode, epoch) ||
+        isSessionEpochCurrent(sessionMode, initial.epoch));
     const current = (session: ProjectSession | null) =>
       sameRun() && session !== null && liveProjectSession(sessionMode) === session;
 
@@ -944,12 +951,19 @@ export function useEngine(
     // and worker control queries, which can settle with a room request parked.
     return {
       current,
+      openingFailed(message) {
+        if (ownsOpening()) state.entryProblem = message;
+      },
       async session() {
         if (initial.phase === "opening") await initial.task;
-        else if (acquisition) {
-          const acquired = await acquisition;
+        else if (!live && acquisition) {
+          const acquired = await acquisition.catch((error: unknown) => {
+            if (ownsOpening()) throw error;
+            return null;
+          });
           if (!acquired || !current(acquired)) return null;
         } else if (
+          !live &&
           transition &&
           (!(await transition) || !isModeEpochCurrent(sessionMode, modeEpoch, "create"))
         )
@@ -957,9 +971,12 @@ export function useEngine(
         if (!sameRun()) return null;
         const settled = currentSessionState();
         if (settled.phase === "failed") throw settled.error;
-        const session = liveProjectSession(sessionMode);
+        const session = live ?? liveProjectSession(sessionMode);
         if (initial.phase === "opening" && session?.runToken !== initial.runToken) return null;
-        if (!session || !(await session.ready) || !current(session)) return null;
+        if (!session) return null;
+        const ready = await session.ready;
+        if (!current(session)) return null;
+        if (!ready) throw new Error("The project could not open for editing.");
         return session;
       },
     };
@@ -1347,10 +1364,13 @@ export function useEngine(
     handleSaveSlotRequest: saveSlotController.handleSaveSlotRequest,
     handlePromptRequest: promptController.handlePromptRequest,
     handleRoomAuthoring: async (req: LlmRequest, agent: AgentHandler) => {
+      if (engineDisposed) return "";
       const owner = roomProjectOwner();
       try {
         if (owner.ready) await owner.ready;
+        if (engineDisposed) return "";
         const controller = await loadAuthoringController();
+        if (engineDisposed) return "";
         return await controller.handleRoomAuthoring(req, agent, (dir) => sendDirection(dir), owner);
       } finally {
         owner.finish?.();
