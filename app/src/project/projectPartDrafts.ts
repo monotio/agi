@@ -236,6 +236,21 @@ interface PartDraft {
   readonly content: ProjectContent | null;
   readonly baseImage?: string | undefined;
 }
+interface DraftMove {
+  readonly from: string;
+  readonly to: string;
+}
+interface DraftEdit {
+  before: ProjectChange[];
+  after: ProjectChange[];
+  version: number;
+}
+/** Local recovery data for edits staged while their parent is being deleted. */
+interface DraftDeletion {
+  readonly parent: string | null;
+  readonly version: number;
+  readonly move?: { readonly key: string; readonly receipt: string | null };
+}
 function readKeys(raw: unknown): readonly string[] {
   if (raw === undefined) return [];
   const row = raw as { format?: unknown; version?: unknown; keys?: unknown };
@@ -315,6 +330,8 @@ export function openProjectDrafts(input: {
   const receipts: Record<string, string> = {};
   const recoveredJournals: Record<string, string[]> = {};
   const pending = new Set<string>();
+  const creatorVersions = new Map<string, number>();
+  const deleting = new Map<string, DraftDeletion>();
   const localKeys = new Set<string>();
   const seededTransferKeys = new Set<string>();
   const unseededLocalBefore = new Map<string, { key: string; content: ProjectContent | null }>();
@@ -339,8 +356,8 @@ export function openProjectDrafts(input: {
   let error = "";
   let busy = false;
   let blocked = false;
-  const past: { before: ProjectChange[]; after: ProjectChange[] }[] = [];
-  const future: { before: ProjectChange[]; after: ProjectChange[] }[] = [];
+  const past: DraftEdit[] = [];
+  const future: DraftEdit[] = [];
   let typing: string | undefined;
   let creatorEditVersion = 0;
   const observers = new Set<() => void>();
@@ -350,16 +367,26 @@ export function openProjectDrafts(input: {
   };
   const journalKey = (key: string) => `${prefix}${client}/${key}`;
   function encode(draft: PartDraft): string {
+    const deletion = deleting.get(draft.key);
     return JSON.stringify({
       ...draft,
+      ...(deletion?.parent === draft.parent &&
+      (creatorVersions.get(draft.key) ?? 0) > deletion.version
+        ? { deletion: { parent: deletion.parent, move: deletion.move } }
+        : {}),
       content:
         draft.content === null ? null : writeProjectWorkspace({ [draft.key]: draft.content }),
     });
   }
-  function decode(text: string): PartDraft {
-    const raw = JSON.parse(text) as PartDraft;
+  function decode(text: string) {
+    const { deletion, ...raw } = JSON.parse(text) as PartDraft & {
+      deletion?: Pick<DraftDeletion, "parent" | "move">;
+    };
     const content = raw.content === null ? null : readProjectWorkspace(raw.content)[raw.key]!;
-    return readDraft({ ...raw, content })!;
+    return { draft: readDraft({ ...raw, content })!, deletion };
+  }
+  function moveDraft(draft: PartDraft, key: string, parent: string | null): PartDraft {
+    return { ...draft, key, projectId: `${manifest}/${key}`, parent };
   }
   function checkWriter(): void {
     if (disposed) throw new Error("Open this project again to save changes.");
@@ -406,6 +433,7 @@ export function openProjectDrafts(input: {
         ...initialTransfer.past.map((step) => ({
           before: cloneChanges(step.before),
           after: cloneChanges(step.after),
+          version: 0,
         })),
       );
     }
@@ -414,6 +442,7 @@ export function openProjectDrafts(input: {
         ...initialTransfer.future.map((step) => ({
           before: cloneChanges(step.before),
           after: cloneChanges(step.after),
+          version: 0,
         })),
       );
     }
@@ -471,8 +500,15 @@ export function openProjectDrafts(input: {
       const recover = () => {
         const source = storage!.getItem(key);
         if (source === null) return;
-        const recovered = decode(source);
+        const { draft, deletion } = decode(source);
+        let recovered = draft;
         if (recovered.lifetime !== input.lifetime) return;
+        const parentDeleted =
+          deletion != null && deletion.parent === draft.parent && !Object.hasOwn(drafts, draft.key);
+        if (parentDeleted && deletion.move !== undefined) {
+          checkProjectDocumentKey(deletion.move.key);
+          recovered = moveDraft(draft, deletion.move.key, deletion.move.receipt);
+        }
         destinationKeys.add(recovered.key);
         if (
           seededTransferKeys.has(recovered.key) &&
@@ -485,7 +521,11 @@ export function openProjectDrafts(input: {
         }
         const current = drafts[recovered.key];
         if (current?.receipt === recovered.receipt) storage!.removeItem(key);
-        else if ((current?.receipt ?? null) === recovered.parent) {
+        else if (
+          (current?.receipt ?? null) === recovered.parent ||
+          (parentDeleted && deletion.move === undefined)
+        ) {
+          recovered = { ...recovered, parent: current?.receipt ?? null };
           drafts[recovered.key] = recovered;
           pending.add(recovered.key);
           try {
@@ -637,6 +677,7 @@ export function openProjectDrafts(input: {
                 ...transferred.past.map((step) => ({
                   before: cloneChanges(step.before),
                   after: cloneChanges(step.after),
+                  version: 0,
                 })),
               );
             }
@@ -645,6 +686,7 @@ export function openProjectDrafts(input: {
                 ...transferred.future.map((step) => ({
                   before: cloneChanges(step.before),
                   after: cloneChanges(step.after),
+                  version: 0,
                 })),
               );
             }
@@ -655,10 +697,7 @@ export function openProjectDrafts(input: {
     }
     settledReady = true;
     notify();
-    if ((pending.size || pendingRetirement !== undefined) && !blocked && !disposed)
-      timer = setTimeout(() => {
-        void flush().catch(() => {});
-      }, input.delay ?? 250);
+    if ((pending.size || pendingRetirement !== undefined) && !blocked && !disposed) scheduleFlush();
   });
   async function persist(key: string): Promise<void> {
     checkWriter();
@@ -729,10 +768,18 @@ export function openProjectDrafts(input: {
     tail = result.catch(() => {});
     return result;
   }
-  function stage(changes: readonly ProjectChange[]): void {
+  function scheduleFlush(): void {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      void flush().catch(() => {});
+    }, input.delay ?? 250);
+  }
+  function stage(changes: readonly ProjectChange[], creatorEdit = false): void {
     checkWriter();
     for (const { key } of changes) checkProjectDocumentKey(key);
+    if (creatorEdit) creatorEditVersion++;
     for (const { key, content } of changes) {
+      if (creatorEdit) creatorVersions.set(key, creatorEditVersion);
       const draft: PartDraft = {
         projectId: `${manifest}/${key}`,
         format: "monotio.agi.part-draft",
@@ -753,10 +800,7 @@ export function openProjectDrafts(input: {
         error = "Browser storage could not keep a recovery copy. Retry saving before closing.";
       }
     }
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      void flush().catch(() => {});
-    }, input.delay ?? 250);
+    scheduleFlush();
   }
   function record(changes: readonly ProjectChange[], groupTyping = false): void {
     if (changes.length === 0) return;
@@ -785,59 +829,107 @@ export function openProjectDrafts(input: {
       (key === "notes" || key.startsWith("logic:")) &&
       typing === key &&
       future.length === 0;
-    stage(changes);
-    creatorEditVersion++;
+    stage(changes, true);
     const after = changes.map(({ key }) => ({ key, content: drafts[key]!.content }));
-    if (merge && past.length) past[past.length - 1]!.after = after;
-    else past.push({ before, after });
+    if (merge && past.length) Object.assign(past.at(-1)!, { after, version: creatorEditVersion });
+    else past.push({ before, after, version: creatorEditVersion });
     typing = groupTyping ? key : undefined;
     future.length = 0;
     notify();
   }
-  function clear(expectedEditVersion = creatorEditVersion): Promise<void> {
-    if (expectedEditVersion !== creatorEditVersion) return Promise.resolve();
+  function clear(
+    expectedEditVersion = creatorEditVersion,
+    requestedMove?: DraftMove,
+  ): Promise<void> {
+    const later = (key: string) => (creatorVersions.get(key) ?? 0) > expectedEditVersion;
+    typing = undefined;
     clearTimeout(timer);
     const result = tail.then(async () => {
       await ready;
-      if (expectedEditVersion !== creatorEditVersion) return;
       checkWriter();
-      const cleared = await updateBodyRecords<PartDraft[] | undefined>(
+      if (requestedMove !== undefined) {
+        checkProjectDocumentKey(requestedMove.from);
+        checkProjectDocumentKey(requestedMove.to);
+      }
+      const move = requestedMove?.from === requestedMove?.to ? undefined : requestedMove;
+      const { cleared, moved } = await updateBodyRecords<{
+        cleared: string[];
+        moved: PartDraft | undefined;
+      }>(
         manifest,
-        (raw) => ({
-          reads: Object.keys(drafts).map((key) => `${manifest}/${key}`),
-          complete(records) {
-            checkWriter();
-            if (expectedEditVersion !== creatorEditVersion) return { result: undefined };
-            const entries = Object.values(drafts);
-            for (const { key } of entries)
-              if (readDraft(records.get(`${manifest}/${key}`))?.receipt !== receipts[key])
-                throw new Error("A draft changed in another tab. Reopen before discarding.");
-            const remaining = readKeys(raw).filter((key) => !Object.hasOwn(drafts, key));
-            return {
-              result: entries,
-              deletes: entries.map(({ key }) => `${manifest}/${key}`),
-              puts: [
-                {
-                  projectId: manifest,
-                  format: "monotio.agi.part-drafts",
-                  version: 1,
-                  keys: remaining,
-                },
-              ],
-            };
-          },
-        }),
+        (raw) => {
+          const keys = new Set(Object.keys(drafts));
+          if (move !== undefined) {
+            keys.add(move.from);
+            keys.add(move.to);
+          }
+          return {
+            reads: [...keys].map((key) => `${manifest}/${key}`),
+            complete(records) {
+              checkWriter();
+              const cleared = [...keys].filter(
+                (key) => key === move?.from || (Object.hasOwn(drafts, key) && !later(key)),
+              );
+              const checked = new Set(cleared);
+              if (move !== undefined) checked.add(move.to);
+              for (const key of checked)
+                if (readDraft(records.get(`${manifest}/${key}`))?.receipt !== receipts[key])
+                  throw new Error("A draft changed in another tab. Reopen before discarding.");
+              const source = move !== undefined && later(move.from) ? drafts[move.from] : undefined;
+              if (source !== undefined && move !== undefined && later(move.to))
+                throw new Error(
+                  "Both resource numbers have new drafts. Resolve the edits before retrying.",
+                );
+              const moved =
+                source !== undefined && move !== undefined
+                  ? moveDraft(source, move.to, null)
+                  : undefined;
+              const remaining = readKeys(raw).filter((key) => !cleared.includes(key));
+              if (moved !== undefined) remaining.push(moved.key);
+              for (const key of cleared) {
+                const parent = receipts[key] ?? null;
+                const destination =
+                  key === move?.from && !later(move.to)
+                    ? { key: move.to, receipt: moved?.receipt ?? null }
+                    : undefined;
+                deleting.set(key, {
+                  parent,
+                  version: expectedEditVersion,
+                  ...(destination && { move: destination }),
+                });
+              }
+              // If the move already has a pending edit, its journal must also
+              // recognize the new key when the transaction commits during close.
+              if (source !== undefined && pending.has(source.key))
+                storage?.setItem(journalKey(source.key), encode(source));
+              if (!cleared.length) return { result: { cleared, moved } };
+              return {
+                result: { cleared, moved },
+                deletes: cleared.map((key) => `${manifest}/${key}`),
+                puts: [
+                  {
+                    projectId: manifest,
+                    format: "monotio.agi.part-drafts",
+                    version: 1,
+                    keys: remaining.sort(),
+                  },
+                  ...(moved === undefined ? [] : [moved]),
+                ],
+              };
+            },
+          };
+        },
         historyLifetimeGuard(input.projectId, input.lifetime),
-      );
-      if (cleared === undefined) return;
-      const editedDuringCommit = expectedEditVersion !== creatorEditVersion;
-      for (const { key, receipt } of cleared) {
-        delete receipts[key];
+      ).finally(() => deleting.clear());
+      if (moved !== undefined) receipts[moved.key] = moved.receipt;
+      const movedSource = move === undefined ? undefined : drafts[move.from];
+      const sourceVersion = move === undefined ? 0 : (creatorVersions.get(move.from) ?? 0);
+      const moveConflict = move !== undefined && later(move.from) && later(move.to);
+      for (const key of cleared) {
+        if (key !== moved?.key) delete receipts[key];
         const latest = drafts[key];
-        if (editedDuringCommit && latest !== undefined && latest.receipt !== receipt) {
-          // A newer journal now follows a deleted receipt. Keep it recoverable
-          // even if the editor closes before its queued write starts.
-          const draft = { ...latest, parent: null };
+        if (latest !== undefined && later(key) && (key !== move?.from || moveConflict)) {
+          const draft = { ...latest, parent: receipts[key] ?? null };
           drafts[key] = draft;
           try {
             storage?.setItem(journalKey(key), encode(draft));
@@ -847,21 +939,63 @@ export function openProjectDrafts(input: {
           }
         } else {
           delete drafts[key];
+          creatorVersions.delete(key);
           pending.delete(key);
-          storage?.removeItem(journalKey(key));
+          if (key !== move?.from) storage?.removeItem(journalKey(key));
         }
         for (const old of recoveredJournals[key] ?? []) storage?.removeItem(old);
         delete recoveredJournals[key];
       }
-      if (!editedDuringCommit) {
-        past.length = 0;
-        typing = undefined;
-        future.length = 0;
+      if (moveConflict)
+        throw new Error(
+          "Both resource numbers have new drafts. Resolve the edits before retrying.",
+        );
+      if (move !== undefined) {
+        if (movedSource !== undefined && sourceVersion > expectedEditVersion) {
+          const latest = moveDraft(movedSource, move.to, moved?.receipt ?? null);
+          drafts[move.to] = latest;
+          creatorVersions.set(move.to, sourceVersion);
+          if (latest.receipt !== moved?.receipt) {
+            pending.add(move.to);
+            try {
+              storage?.setItem(journalKey(move.to), encode(latest));
+            } catch {
+              error =
+                "Browser storage could not keep a recovery copy. Retry saving before closing.";
+              (recoveredJournals[move.to] ??= []).push(journalKey(move.from));
+            }
+          }
+        }
+        if (!recoveredJournals[move.to]?.includes(journalKey(move.from)))
+          storage?.removeItem(journalKey(move.from));
+      }
+      for (const history of [past, future]) {
+        const remaining = history.filter((edit) => edit.version > expectedEditVersion);
+        if (move !== undefined) {
+          const beforeMove =
+            history === past
+              ? remaining.flatMap((edit) => edit.before).find((entry) => entry.key === move.from)
+              : undefined;
+          const committed = beforeMove === undefined ? undefined : input.read?.(move.to);
+          if (committed !== undefined) Object.assign(beforeMove!, { content: committed });
+          for (const edit of remaining) {
+            for (const entry of [...edit.before, ...edit.after])
+              if (entry.key === move.from) Object.assign(entry, { key: move.to });
+          }
+        }
+        history.splice(0, history.length, ...remaining);
+      }
+      if (expectedEditVersion === creatorEditVersion) {
         error = "";
         blocked = false;
-        pendingRetirement?.previous.dispose();
-        pendingRetirement = undefined;
       }
+      if (pendingRetirement !== undefined) {
+        const { previous, entries } = pendingRetirement;
+        const retained = entries.filter((entry) => Object.hasOwn(drafts, entry.key));
+        pendingRetirement = retained.length ? { previous, entries: retained } : undefined;
+        if (!retained.length) previous.dispose();
+      }
+      if (pending.size && !blocked && !disposed) scheduleFlush();
       notify();
     });
     tail = result.catch(() => {});
@@ -995,8 +1129,8 @@ export function openProjectDrafts(input: {
     undo(): boolean {
       const edit = past.at(-1);
       if (!edit) return false;
-      stage(edit.before);
-      creatorEditVersion++;
+      stage(edit.before, true);
+      edit.version = creatorEditVersion;
       typing = undefined;
       past.pop();
       future.push(edit);
@@ -1006,8 +1140,8 @@ export function openProjectDrafts(input: {
     redo(): boolean {
       const edit = future.at(-1);
       if (!edit) return false;
-      stage(edit.after);
-      creatorEditVersion++;
+      stage(edit.after, true);
+      edit.version = creatorEditVersion;
       typing = undefined;
       future.pop();
       past.push(edit);
@@ -1062,8 +1196,9 @@ export function openProjectDrafts(input: {
       };
     },
     flush,
-    /** Capture immediately before Update. Storage acknowledgements and system rebases keep this version. */
+    /** Capture the Update boundary and begin a fresh typing group for later edits. */
     editVersion(): number {
+      typing = undefined;
       return creatorEditVersion;
     },
     clear,
