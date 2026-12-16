@@ -116,8 +116,12 @@ for (const touch of [false, true]) {
       context,
       page,
     }, info) => {
-      if (info.project.name === "desktop-webkit")
+      if (info.project.name === "desktop-webkit") {
+        // Creating, exporting and reopening in two fresh browsers took up to
+        // 91 seconds under load. Keep the individual step deadlines intact.
+        info.setTimeout(270_000);
         await page.setViewportSize({ width: 1440, height: 900 });
+      }
       const screenshot = (name: string) =>
         `creator-project-${info.project.name}-${page.viewportSize()!.width}-${name}`;
       const origin = new URL(baseURL!).origin;
