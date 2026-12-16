@@ -742,7 +742,11 @@ function moveRow(id: string, target: string, edge: "before" | "after"): void {
   editing.moveTo(id, Math.min(edge === "before" ? at : at + 1, items.length - 1));
 }
 
-const keepFocus = useStudioFocus(useTemplateRef("root"));
+const keepFocus = useStudioFocus(
+  useTemplateRef("root"),
+  () => `picture:${pictureNumber}`,
+  () => active,
+);
 exposeStudioDraft(draft, () => logic.source.value);
 
 /** The workspace's one Keys sheet: `?` opens it at this editor's section. */

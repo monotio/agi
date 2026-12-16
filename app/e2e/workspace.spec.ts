@@ -741,9 +741,16 @@ test("keyboard authors all three parts, undoes across them and reloads @webkit-d
     .poll(async () => (await textHook(page)).rows.join("\n"))
     .toContain("Keyboard flower.");
   await page.keyboard.press("Enter");
+  await waitForGameInput(page);
+  const parts = page.getByTestId("parts-list");
+  await page.keyboard.press("Shift+F6");
+  await expect(page.getByTestId("workspace-editor")).toBeFocused();
+  await page.keyboard.press("Shift+F6");
+  await expect(parts).toBeFocused();
   await keyboardOpen(page, "VIEW 0");
   const view = page.getByTestId("view-studio");
   await expect(view).toBeVisible();
+  await expect(view).toBeFocused();
   await tabTo(page, view.locator('[data-loop][data-cel][tabindex="0"]'));
   const currentLoop = Number(
     await page.evaluate(() => document.activeElement?.getAttribute("data-loop")),
@@ -809,32 +816,51 @@ test("keyboard authors all three parts, undoes across them and reloads @webkit-d
   await workspaceUpdated(page);
   await checkpointEditedFiles(page);
   await page.getByRole("radio", { name: "Create", exact: true }).click();
-  await page.reload();
-  await expect(page.getByTestId("parts-list")).toBeVisible();
-  await expect
-    .poll(() => page.evaluate(() => window.__AGI_FRAME__?.()?.visual[84 * 160 + 80]))
-    .toBe(4);
-  await expect
-    .poll(() => page.evaluate((index) => window.__AGI_FRAME__?.()?.visual[index], pixel))
-    .toBe(4);
-  await focusWorkspaceGame(page);
-  await page.keyboard.type("look");
-  await expect(page.getByRole("textbox", { name: "Game command", exact: true })).toHaveValue(
-    "look",
+  const addGameState = parts.getByTestId("add-game-state");
+  const releaseView = Promise.withResolvers<void>();
+  await page.route(
+    (url) => url.pathname.endsWith("/src/studio/view/ViewStudio.vue"),
+    async (route) => {
+      await releaseView.promise;
+      await route.continue();
+    },
   );
-  await page.keyboard.press("Enter");
-  await expect
-    .poll(async () => (await textHook(page)).rows.join("\n"))
-    .toContain("Keyboard flower.");
-  await page.keyboard.press("Enter");
-  // The game takes its prompt back before the focus-zone shortcuts move focus off it.
-  await waitForGameInput(page);
-  // Use the workspace's focus-zone shortcut before the header's native Tab walk.
-  await page.keyboard.press("Shift+F6");
-  await expect(page.getByTestId("workspace-editor")).toBeFocused();
-  await page.keyboard.press("Shift+F6");
-  const parts = page.getByTestId("parts-list");
-  await expect(parts).toBeFocused();
+  try {
+    await page.reload();
+    await expect(parts).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => window.__AGI_FRAME__?.()?.visual[84 * 160 + 80]))
+      .toBe(4);
+    await expect
+      .poll(() => page.evaluate((index) => window.__AGI_FRAME__?.()?.visual[index], pixel))
+      .toBe(4);
+    await focusWorkspaceGame(page);
+    await page.keyboard.type("look");
+    await expect(page.getByRole("textbox", { name: "Game command", exact: true })).toHaveValue(
+      "look",
+    );
+    await page.keyboard.press("Enter");
+    await expect
+      .poll(async () => (await textHook(page)).rows.join("\n"))
+      .toContain("Keyboard flower.");
+    await page.keyboard.press("Enter");
+    // The game takes its prompt back before the focus-zone shortcuts move focus off it.
+    await waitForGameInput(page);
+    // Use the workspace's focus-zone shortcut before the header's native Tab walk.
+    await page.keyboard.press("Shift+F6");
+    await expect(page.getByTestId("workspace-editor")).toBeFocused();
+    await page.keyboard.press("Shift+F6");
+    await expect(parts).toBeFocused();
+    await expect(page.locator(".focus-zone-announcement")).toHaveText("Parts focused");
+    await tabTo(page, addGameState);
+    await expect(addGameState).toBeFocused();
+    await expect(view).toBeHidden();
+  } finally {
+    releaseView.resolve();
+  }
+  // The restored editor can finish loading while the player uses a Parts control.
+  await expect(view).toBeVisible();
+  await expect(addGameState).toBeFocused();
   await expect(parts).toHaveAttribute("data-focus-zone-active", "");
   await expect(page.locator(".focus-zone-announcement")).toHaveText("Parts focused");
   const exit = page.getByTestId("btn-exit");
@@ -842,6 +868,47 @@ test("keyboard authors all three parts, undoes across them and reloads @webkit-d
   await expect(exit).toBeFocused();
   await page.keyboard.press("Enter");
   await expect.poll(() => page.evaluate(() => window.__AGI_STATE__?.phase)).toBe("idle");
+});
+
+test("Quick open focuses retained studios and respects a later Tab during loading @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await starter(page);
+  const parts = page.getByTestId("parts-list");
+  const addGameState = parts.getByTestId("add-game-state");
+  const view = page.getByTestId("view-studio");
+  const releaseView = Promise.withResolvers<void>();
+  await page.route(
+    (url) => url.pathname.endsWith("/src/studio/view/ViewStudio.vue"),
+    async (route) => {
+      await releaseView.promise;
+      await route.continue();
+    },
+  );
+  try {
+    await focusWorkspaceGame(page);
+    await page.keyboard.press("Shift+F6");
+    await expect(parts).toBeFocused();
+    await keyboardOpen(page, "VIEW 0");
+    await expect(page.getByTestId("project-tab-view:0")).toHaveAttribute("aria-selected", "true");
+    await expect(parts).toBeFocused();
+    await tabTo(page, addGameState);
+    await expect(view).toBeHidden();
+  } finally {
+    releaseView.resolve();
+  }
+  await expect(view).toBeVisible();
+  await expect(addGameState).toBeFocused();
+
+  await keyboardOpen(page, "PICTURE 1");
+  await expect(page.getByTestId("picture-studio")).toBeFocused();
+  await expect(view).toBeAttached();
+  await expect(view).toBeHidden();
+  await page.keyboard.press("Shift+F6");
+  await expect(parts).toBeFocused();
+  await keyboardOpen(page, "VIEW 0");
+  await expect(view).toBeFocused();
 });
 
 test("keyboard creates a Blank game and adds its first room @webkit-desktop", async ({ page }) => {

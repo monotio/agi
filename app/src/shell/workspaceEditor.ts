@@ -8,6 +8,7 @@ import {
   ref,
   shallowReactive,
   shallowRef,
+  watch,
   type Component,
   type InjectionKey,
 } from "vue";
@@ -145,6 +146,21 @@ export function createWorkspaceEditor(engine: EngineApi) {
   }
 
   const selected = ref<string>();
+  const studioFocusRequest = shallowRef<string>();
+  watch(
+    studioFocusRequest,
+    (key, _, onCleanup) => {
+      const doc = globalThis.document;
+      if (!key || !doc?.addEventListener) return;
+      const cancel = () => {
+        studioFocusRequest.value = undefined;
+      };
+      const options = { capture: true };
+      doc.addEventListener("focusin", cancel, options);
+      onCleanup(() => doc.removeEventListener("focusin", cancel, options));
+    },
+    { flush: "sync" },
+  );
   /** The one shortcut sheet: open flag and per-tab section providers. */
   const keysOpen = ref(false);
   const keySheets = shallowRef<Record<string, () => KeySheet | undefined>>({});
@@ -320,13 +336,26 @@ export function createWorkspaceEditor(engine: EngineApi) {
     phonePlaytest.value = false;
     // Focus is a moment, not a setting: opening another part returns to the full layout.
     if (selected.value !== key) focus.value = false;
+    studioFocusRequest.value = /^(picture|view):/.test(key) ? key : undefined;
     selected.value = key;
     agentContext.value = agentContexts[key] ?? null;
     if (!tabs.value.includes(key)) tabs.value.push(key);
     if (!retained.value.includes(key)) retained.value.push(key);
   }
 
+  function hasStudioFocusRequest(key: string): boolean {
+    return studioFocusRequest.value === key && selected.value === key;
+  }
+
+  /** The selected studio can take an explicit focus request once it renders. */
+  function takeStudioFocus(key: string): boolean {
+    if (!hasStudioFocusRequest(key)) return false;
+    studioFocusRequest.value = undefined;
+    return true;
+  }
+
   function close(key: string): void {
+    if (studioFocusRequest.value === key) studioFocusRequest.value = undefined;
     const index = tabs.value.indexOf(key);
     tabs.value = tabs.value.filter((tab) => tab !== key);
     if (selected.value === key)
@@ -417,6 +446,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     stateLocation.value = undefined;
     references.value = undefined;
     studioRequests.value = {};
+    studioFocusRequest.value = undefined;
     selected.value = undefined;
     removalReview.value = undefined;
     phonePlaytest.value = false;
@@ -514,6 +544,8 @@ export function createWorkspaceEditor(engine: EngineApi) {
     setSplitAxis,
     kind,
     open,
+    hasStudioFocusRequest,
+    takeStudioFocus,
     close,
     toggleFocus,
     resize,

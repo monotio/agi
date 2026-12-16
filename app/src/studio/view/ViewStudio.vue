@@ -406,10 +406,14 @@ function history(which: "undo" | "redo"): void {
   if (which === "undo" ? draft.undo() : draft.redo()) say(null);
 }
 
-const keepFocus = useStudioFocus(useTemplateRef("root"));
 const calm = useStudioCalm();
 /** The frame's editor when the studio mounts in the workspace (the harness has none). */
 const workspaceEditor = useMaybeWorkspaceEditor();
+const keepFocus = useStudioFocus(
+  useTemplateRef("root"),
+  () => `view:${viewNumber}`,
+  () => active,
+);
 const inWorkspace = workspaceEditor !== null;
 /** The workspace's one Keys sheet: `?` opens it at this editor's section. */
 const sheetOpen = workspaceEditor?.keysOpen ?? calm.sheetOpen;

@@ -34,6 +34,8 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 - Answers to questions sent during an edit now appear alongside the changes
   and stay in the conversation after review. If the Agent cannot answer, you
   can still review the edits.
+- When the Agent retries an art change successfully, the updated artwork
+  stays in the proposal for review.
 - Closing AI settings keeps the cursor in the Agent if you’ve started typing
   a message. On phones, Type becomes available as soon as the game can take
   a command.
@@ -52,6 +54,8 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
   replay older recordings that covered an entire letter.
 - Keyboard users can move between the Sound editor’s Grid and Tracker tabs.
   Pressing Space on Help opens the explanation and Esc returns focus.
+- Quick open moves keyboard focus to a picture or animation you already
+  have open. If you move to Parts while the editor loads, focus stays there.
 
 ## [1.3.1] - 2026-12-15
 
