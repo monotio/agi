@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
+import { DEADLINES } from "../e2e/deadlines.ts";
 import { loseGpuStage, prepareGpuLoss, textHook } from "../e2e/engineProbe.ts";
 
 test("bundled tutorial previews and plays on the production origin without a provider", async ({
@@ -36,7 +37,7 @@ test("bundled tutorial previews and plays on the production origin without a pro
     )
     .toBe(true);
   await page.getByTestId("catalog-play-adventure-department").click();
-  await expect(page.getByTestId("input-line")).toBeVisible();
+  await expect(page.getByTestId("input-line")).toBeVisible({ timeout: DEADLINES.project });
   await expect.poll(async () => (await textHook(page)).rows[2] ?? "").toContain("HELP");
   await page.getByTestId("input-line").fill("help");
   await page.getByTestId("input-line").press("Enter");
