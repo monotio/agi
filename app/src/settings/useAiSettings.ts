@@ -73,6 +73,21 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
   let aiSettingsReturnFocus: HTMLElement | null = null;
   let aiSettingsOwnedPause = false;
 
+  function focusTarget(opener: HTMLElement | null, context: AiSettingsContext) {
+    if (opener?.isConnected) return opener;
+    if (context === "create") return deps.createButtonEl();
+    if (context === "agent") return deps.agentInputEl();
+    return document.querySelector<HTMLElement>('[data-testid="settings-menu"]');
+  }
+
+  function showAiSettings(): void {
+    const dialog = aiSettingsDialog.value;
+    if (!dialog) return;
+    // UiDialog remembers the active control and restores it when closing.
+    focusTarget(aiSettingsReturnFocus, aiSettingsContext.value)?.focus({ preventScroll: true });
+    dialog.show();
+  }
+
   async function openAiSettings(event: Event | null, context: AiSettingsContext): Promise<void> {
     if (aiSettingsUnavailable.value) return;
     aiSettingsContext.value = context;
@@ -86,13 +101,16 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
       pauseEngine("aiSettings");
       aiSettingsOwnedPause = true;
     }
+    const alreadyMounted = aiSettingsDialog.value !== null;
     dialogRequested.value = true;
-    await nextTick();
-    aiSettingsDialog.value?.show();
+    if (alreadyMounted) {
+      await nextTick();
+      showAiSettings();
+    }
   }
 
-  watch(aiSettingsDialog, (dialog) => {
-    if (dialogRequested.value) dialog?.show();
+  watch(aiSettingsDialog, () => {
+    if (dialogRequested.value) showAiSettings();
   });
 
   function llmConfig(): LlmConfig {
@@ -149,12 +167,13 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
       resumeEngine("aiSettings");
     }
     const returnFocus = aiSettingsReturnFocus;
+    const context = aiSettingsContext.value;
     aiSettingsReturnFocus = null;
     nextTick(() => {
-      if (returnFocus?.isConnected) returnFocus.focus();
-      else if (aiSettingsContext.value === "create") deps.createButtonEl()?.focus();
-      else if (aiSettingsContext.value === "agent") deps.agentInputEl()?.focus();
-      else document.querySelector<HTMLElement>('[data-testid="settings-menu"]')?.focus();
+      // Saving can remove the opener. Use its fallback only if focus is still on the page.
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== document.documentElement) return;
+      focusTarget(returnFocus, context)?.focus({ preventScroll: true });
     });
   }
 

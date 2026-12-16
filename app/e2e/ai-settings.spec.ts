@@ -131,6 +131,38 @@ test("AI settings pause only their own game interaction and preserve the agent d
   await expect.poll(async () => (await textHook(page)).paused).toBe(false);
 });
 
+test("typing in the Agent survives a delayed AI settings close event @webkit-desktop", async ({
+  page,
+}) => {
+  await isolateStorage(page);
+  await page.goto("/");
+  await page.getByTestId("catalog-play-adventure-department").click();
+  await waitForRoom(page, 1, { coldBoot: true });
+  await enterPlayMode(page);
+  await page.getByTestId("menu-agent").click();
+  await openAiSettings(page);
+  const dialog = page.getByTestId("ai-settings-dialog");
+  await dialog.getByTestId("provider-select").selectOption("openai");
+  await dialog.getByTestId("api-key-input").fill("test-openai-key");
+  // Deliver the queued native close after the player has started typing.
+  await dialog.evaluate((element) => {
+    element.addEventListener("close", (event) => event.stopImmediatePropagation(), {
+      capture: true,
+      once: true,
+    });
+  });
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  const message = page.getByTestId("agent-message");
+  await message.focus();
+  await page.keyboard.type("Inspect ");
+  await dialog.dispatchEvent("close");
+  await page.keyboard.type("the hero view");
+  await expect(message).toBeFocused();
+  await expect(message).toHaveValue("Inspect the hero view");
+  await expect(page.getByTestId("agent-send")).toBeEnabled();
+});
+
 test("AI settings settle a pending Agent attachment before saving @webkit-desktop", async ({
   page,
 }) => {
