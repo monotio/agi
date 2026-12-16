@@ -147,13 +147,21 @@ for (const [width, height, tag] of [
 
     // Focusing the selected cel holds the animation so the arrow keys start there.
     await button("Play animation").click();
-    const focusedCel = view
-      .getByRole("group", { name: "Before cels" })
-      .locator('button[aria-pressed="true"]');
-    await focusedCel.focus();
+    const beforeCels = view.getByRole("group", { name: "Before cels" });
+    const focusedName = await beforeCels.evaluate((group) => {
+      const cel = group.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+      const name = cel?.getAttribute("aria-label");
+      if (!cel || !name) throw new Error("Expected a selected, labelled Before cel");
+      cel.focus();
+      return name;
+    });
+    const focusedCel = beforeCels.getByRole("button", { name: focusedName, exact: true });
+    await expect(focusedCel).toHaveAttribute("aria-pressed", "true");
+    await expect(focusedCel).toBeFocused();
     const focused = await poses();
     await page.clock.runFor(800);
     await expect(button("Play animation")).toBeVisible();
+    await expect(focusedCel).toHaveAttribute("aria-pressed", "true");
     await expect(focusedCel).toBeFocused();
     expect(await poses()).toEqual(focused);
     await page.keyboard.press("Home");
