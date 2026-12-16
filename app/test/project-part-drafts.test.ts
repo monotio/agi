@@ -2313,29 +2313,166 @@ test("typing in the remix before readiness preserves a genuine competing journal
   );
 });
 
-test("a live handoff cannot replay a seed retired by the remix editor", async (t) => {
-  const storage = journal();
-  const projectId = "remix-discard-live-seed";
-  const catalog = open("catalog-with-live-seed", storage);
-  const other = open(projectId, storage);
-  t.after(() => {
-    catalog.dispose();
+for (const phase of [
+  "unchanged",
+  "flush",
+  "close",
+  "recovered seed",
+  "during readiness",
+  "creator edit",
+] as const)
+  test(`a live handoff cannot replay a seed retired by the remix editor (${phase})`, async (t) => {
+    const storage = journal();
+    const projectId = `remix-discard-live-seed-${phase}`;
+    let image = "before";
+    const capture = captureDrafts(t, projectId, storage, {
+      get image() {
+        return image;
+      },
+      documents: {},
+      history: { cursor: null, commits: [] },
+    });
+    const catalog = open(`catalog-with-live-seed-${phase}`, storage, "before");
+    const other = open(projectId, storage, "before");
+    t.after(() => {
+      catalog.dispose();
+      other.dispose();
+    });
+    await Promise.all([catalog.ready, other.ready]);
+    catalog.stage([{ key: "notes", content: "catalog Notes" }]);
+    await catalog.flush();
+    const input = { projectId, lifetime: "initial", journal: storage, currentImage: () => image };
+    let remix = openProjectDrafts({ ...input, transferFrom: catalog });
+    t.after(() => remix.dispose());
+    const recoveryRead = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    if (phase === "recovered seed" || phase === "during readiness") {
+      remix.dispose();
+      await remix.ready;
+      if (phase === "during readiness") {
+        // Pause the journal claim after the row snapshot. The remix editor
+        // can retire that journal while this opener still sees the old manifest.
+        const request = navigator.locks.request.bind(navigator.locks);
+        t.mock.method(navigator.locks, "request", (name: string, ...args: unknown[]) => {
+          const acquire = () => Reflect.apply(request, navigator.locks, [name, ...args]);
+          if (args.length === 2 && name.startsWith(`monotio_agi.part-drafts/${projectId}/`)) {
+            recoveryRead.resolve();
+            return resume.promise.then(acquire);
+          }
+          return acquire();
+        });
+      }
+      remix = openProjectDrafts(input);
+    }
+    if (phase === "during readiness") {
+      await recoveryRead.promise;
+      image = "after";
+      remix.rebase(
+        { documentId: "before", world: undefined },
+        { documentId: image, world: undefined },
+      );
+    } else await remix.ready;
+    other.stage([{ key: "notes", content: "real remix Notes" }]);
+    try {
+      await other.flush();
+      await other.clear();
+    } finally {
+      resume.resolve();
+    }
+    await remix.ready;
+    if (phase !== "unchanged" && phase !== "during readiness") {
+      image = "after";
+      remix.rebase(
+        { documentId: "before", world: undefined },
+        { documentId: image, world: undefined },
+      );
+    }
+    if (phase === "creator edit") remix.stage([{ key: "notes", content: "new remix Notes" }]);
+    if (phase === "unchanged" || phase === "flush") {
+      await assert.rejects(remix.flush(), /another tab/);
+      assert.deepEqual(catalog.changes(), [{ key: "notes", content: "catalog Notes" }]);
+      assert.equal(records.has(`part-drafts/${projectId}/notes`), false);
+    }
+    const liveBackup = await capture();
+    remix.dispose();
     other.dispose();
+    const expected = phase === "creator edit" ? [{ key: "notes", content: "new remix Notes" }] : [];
+    for (const backup of [liveBackup, await capture()]) {
+      assert.ok(backup && backup !== "unconfirmed");
+      assert.deepEqual(
+        backup.recovery.changes.map(({ key, content }) => ({ key, content })),
+        expected,
+      );
+    }
+    const reopened = openProjectDrafts(input);
+    t.after(() => reopened.dispose());
+    await reopened.ready;
+    await reopened.flush();
+    assert.deepEqual(reopened.changes(), expected);
   });
-  await Promise.all([catalog.ready, other.ready]);
-  catalog.stage([{ key: "notes", content: "catalog Notes" }]);
-  await catalog.flush();
-  const remix = openProjectDrafts({
-    projectId,
-    lifetime: "initial",
-    journal: storage,
-    transferFrom: catalog,
+
+for (const interrupt of ["commit", "abort", "replacement after acknowledgment"])
+  test(`rebase of a provisional world during its first write survives close (${interrupt})`, async (t) => {
+    const storage = journal();
+    const projectId = `fork-world-in-flight-${interrupt}`;
+    const before = '{"rooms":{"1":{"title":"Home"}}}';
+    const after = '{"rooms":{"2":{"title":"Home"}}}';
+    const edit = '{"rooms":{"1":{"title":"Home"}},"facts":{"clue":"found"}}';
+    const expected =
+      interrupt === "replacement after acknowledgment"
+        ? []
+        : [{ key: "world", content: '{"rooms":{"2":{"title":"Home"}},"facts":{"clue":"found"}}' }];
+    let image = "before";
+    const capture = captureDrafts(t, projectId, storage, {
+      image: "after",
+      documents: { world: after },
+      history: { cursor: null, commits: [] },
+    });
+    const catalog = open(`catalog-world-${interrupt}`, storage, image);
+    t.after(() => catalog.dispose());
+    await catalog.ready;
+    catalog.stage([{ key: "world", content: edit }]);
+    await catalog.flush();
+    const input = { projectId, lifetime: "initial", journal: storage, currentImage: () => image };
+    const remix = openProjectDrafts({ ...input, transferFrom: catalog });
+    t.after(() => remix.dispose());
+    await remix.ready;
+    const put = records.set.bind(records);
+    const hook = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+      if (key === `part-drafts/${projectId}/world`) {
+        if (image === "after") throw new Error("successor write refused");
+        image = "after";
+        remix.rebase({ documentId: "before", world: before }, { documentId: image, world: after });
+        if (interrupt !== "replacement after acknowledgment") remix.dispose();
+        if (interrupt === "abort") throw new Error("write interrupted");
+      }
+      return put(key, value);
+    });
+    if (interrupt === "abort") await assert.rejects(remix.flush(), /write interrupted/);
+    else if (interrupt === "commit") await remix.flush();
+    else await assert.rejects(remix.flush(), /successor write refused/);
+    hook.mock.restore();
+    if (interrupt === "replacement after acknowledgment") {
+      // A second tab reads the committed predecessor before our Retry.
+      const other = open(projectId, storage, "before");
+      t.after(() => other.dispose());
+      await other.ready;
+      other.stage([{ key: "world", content: '{"facts":{"other":true}}' }]);
+      await other.flush();
+      await other.clear();
+      other.dispose();
+      await assert.rejects(remix.flush(), /another tab/);
+      remix.dispose();
+    }
+    const backup = await capture();
+    const reopened = openProjectDrafts(input);
+    t.after(() => reopened.dispose());
+    await reopened.ready;
+    await reopened.flush();
+    assert.deepEqual(reopened.changes(), expected);
+    assert.ok(backup && backup !== "unconfirmed");
+    assert.deepEqual(
+      backup.recovery.changes.map(({ key, content }) => ({ key, content })),
+      expected,
+    );
   });
-  t.after(() => remix.dispose());
-  await remix.ready;
-  other.stage([{ key: "notes", content: "real remix Notes" }]);
-  await other.clear();
-  await assert.rejects(remix.flush(), /another tab/);
-  assert.deepEqual(catalog.changes(), [{ key: "notes", content: "catalog Notes" }]);
-  assert.equal(records.has(`part-drafts/${projectId}/notes`), false);
-});
