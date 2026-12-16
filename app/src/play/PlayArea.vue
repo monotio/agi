@@ -1689,6 +1689,10 @@ defineExpose({
     box-sizing: border-box;
     padding-right: 344px;
   }
+  .play-area.inspecting:not(.with-touch) .stage-actions {
+    right: calc(344px + var(--space-2));
+    max-width: calc(100% - 344px - 2 * var(--space-2));
+  }
 }
 .stage-actions {
   position: absolute;

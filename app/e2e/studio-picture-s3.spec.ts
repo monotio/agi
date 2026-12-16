@@ -134,7 +134,17 @@ test("Sierra's two layers: the Priority lens holds the control lines, the walk t
   const view = studio.getByRole("toolbar", { name: "View", exact: true });
   await expect(view).toBeVisible();
   await expect(view.getByRole("radio", { name: "Priority", exact: true })).toHaveCount(0);
-  await expect(view.getByRole("radio", { name: "Alone", exact: true })).toBeVisible();
+  const aloneRadio = view.getByRole("radio", { name: "Alone", exact: true });
+  const foldedView = !(await aloneRadio.isVisible());
+  if (foldedView) {
+    await view.getByRole("button", { name: "View", exact: true }).click();
+    await expect(page.getByRole("menuitemradio", { name: "Alone", exact: true })).toBeVisible();
+    for (const label of ["All priority", "Priority bands", "Walls, water, triggers, gates"])
+      await expect(page.getByRole("menuitemradio", { name: label, exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+  } else {
+    await expect(aloneRadio).toBeVisible();
+  }
   // Walls, gates, triggers and water share the Priority palette with the bands.
   await studio.locator('button[data-tool="line"]').click();
   const strip = studio.getByRole("radiogroup", { name: "Priority", exact: true });
@@ -142,11 +152,13 @@ test("Sierra's two layers: the Priority lens holds the control lines, the walk t
   for (const name of [/^Wall:/, /^Gate:/, /^Trigger:/, /^Water:/, /^Priority 4:/, /^Priority 15:/])
     await expect(strip.getByRole("radio", { name })).toBeVisible();
   // The filter offers the control lines as one choice.
-  await expect(studio.getByTestId("priority-filter").locator("option")).toContainText([
-    "All priority",
-    "Priority bands",
-    "Walls, water, triggers, gates",
-  ]);
+  if (!foldedView) {
+    await expect(studio.getByTestId("priority-filter").locator("option")).toContainText([
+      "All priority",
+      "Priority bands",
+      "Walls, water, triggers, gates",
+    ]);
+  }
   // The walk tools ride the rail in the Priority lens, and leave with it.
   for (const tool of ["walk", "door", "edge"])
     await expect(studio.locator(`button[data-tool="${tool}"]`)).toBeVisible();

@@ -671,9 +671,8 @@ const status = computed(() => {
         :outcome="lesson.outcome.value"
       />
       <ViewPalette
-        v-if="!workspaceFocus"
         v-model="color"
-        data-testid="view-palette"
+        :data-testid="workspaceFocus ? undefined : 'view-palette'"
         :transparent="currentCel?.transparent ?? 0"
         @erase="
           tools.setTool('eraser');

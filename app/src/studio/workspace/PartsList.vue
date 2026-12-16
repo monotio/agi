@@ -944,8 +944,8 @@ function onKey(event: KeyboardEvent): void {
 .state-actions {
   position: absolute;
   top: 0;
+  bottom: 0;
   right: 0;
-  height: var(--control-h-sm);
   display: flex;
   align-items: center;
   opacity: 0;
@@ -962,6 +962,11 @@ function onKey(event: KeyboardEvent): void {
 .part-row:has(.part-menu) .part,
 .state-row .part {
   padding-right: calc(var(--control-h-sm) + var(--space-1));
+}
+@media (pointer: coarse) {
+  .part {
+    min-height: var(--control-h-touch);
+  }
 }
 @media (hover: none) {
   .part-menu,
@@ -1052,6 +1057,12 @@ h2 {
 }
 .parts-add {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--ink-3);

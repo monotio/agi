@@ -818,7 +818,11 @@ function close() {
 watch(
   () => engine.state.powerUp.open,
   (open, wasOpen) => {
-    if (wasOpen && !open && !creating.value) void nextTick().then(() => bridge.focusGameInput());
+    if (wasOpen && !open) {
+      settingsOpen.value = false;
+      chatList.value = false;
+      if (!creating.value) void nextTick().then(() => bridge.focusGameInput());
+    }
   },
 );
 function showRoom(room: number): void {

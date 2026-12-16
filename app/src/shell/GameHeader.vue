@@ -891,7 +891,7 @@ a.publisher:hover > span {
 /* Notices sit between the bar and the stage; the stage re-fits around them. */
 .shell-notices {
   position: relative;
-  z-index: var(--z-toast);
+  z-index: calc(var(--z-dock) + 1);
   display: flex;
   flex-direction: column;
   align-items: center;

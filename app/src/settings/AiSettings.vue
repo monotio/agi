@@ -408,7 +408,7 @@ label {
 }
 .ai-settings-form :deep(.ui-input),
 .ai-settings-form :deep(.ui-select__control) {
-  min-height: 36px;
+  min-height: var(--control-h);
 }
 @media (pointer: coarse) {
   .ai-settings-form :deep(.ui-input),
