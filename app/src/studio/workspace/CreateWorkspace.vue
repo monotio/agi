@@ -819,7 +819,7 @@ onBeforeUnmount(() => {
       </template>
       <UiButton
         v-if="launchRecovery.repair"
-        :disabled="editingPaused"
+        :disabled="editingPaused || actionBusy"
         :title="editingPaused ? 'Editing is paused while another tab has this game.' : ''"
         @click="repairSavedLaunches"
         >Repair launches</UiButton

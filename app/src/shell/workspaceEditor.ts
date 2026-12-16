@@ -29,6 +29,11 @@ export type DockSide = "left" | "right";
 
 export type WorkspaceOpenIntent = "open" | "select-tab" | "quick-open";
 
+interface StudioFocusRequest {
+  readonly key: string;
+  readonly intent: Exclude<WorkspaceOpenIntent, "select-tab">;
+}
+
 /** A dock panel: one tab in the left or right dock. */
 export interface CreatePanel {
   /** Stable id; the tab's test id is `dock-tab-<id>`. */
@@ -148,18 +153,26 @@ export function createWorkspaceEditor(engine: EngineApi) {
   }
 
   const selected = ref<string>();
-  const studioFocusRequest = shallowRef<string>();
+  const studioFocusRequest = shallowRef<StudioFocusRequest>();
   watch(
     studioFocusRequest,
-    (key, _, onCleanup) => {
+    (request, _, onCleanup) => {
       const doc = globalThis.document;
-      if (!key || !doc?.addEventListener) return;
+      if (!request || !doc?.addEventListener) return;
       const cancel = () => {
         studioFocusRequest.value = undefined;
       };
-      const options = { capture: true };
-      doc.addEventListener("focusin", cancel, options);
-      onCleanup(() => doc.removeEventListener("focusin", cancel, options));
+      const onFocus = (event: FocusEvent) => {
+        if (event.target !== doc.body) cancel();
+      };
+      // The next interaction takes precedence even if focus stays where it is.
+      const interactions = ["input", "keydown", "pointerdown"] as const;
+      doc.addEventListener("focusin", onFocus, true);
+      for (const type of interactions) doc.addEventListener(type, cancel, true);
+      onCleanup(() => {
+        doc.removeEventListener("focusin", onFocus, true);
+        for (const type of interactions) doc.removeEventListener(type, cancel, true);
+      });
     },
     { flush: "sync" },
   );
@@ -341,27 +354,32 @@ export function createWorkspaceEditor(engine: EngineApi) {
     phonePlaytest.value = false;
     // Focus is a moment, not a setting: opening another part returns to the full layout.
     if (selectionChanged) focus.value = false;
-    const focusStudio = intent !== "select-tab" && (selectionChanged || intent === "quick-open");
-    studioFocusRequest.value = focusStudio && /^(picture|view):/.test(key) ? key : undefined;
+    studioFocusRequest.value =
+      intent !== "select-tab" &&
+      (selectionChanged || intent === "quick-open") &&
+      /^(picture|view):/.test(key)
+        ? { key, intent }
+        : undefined;
     selected.value = key;
     agentContext.value = agentContexts[key] ?? null;
     if (!tabs.value.includes(key)) tabs.value.push(key);
     if (!retained.value.includes(key)) retained.value.push(key);
   }
 
-  function hasStudioFocusRequest(key: string): boolean {
-    return studioFocusRequest.value === key && selected.value === key;
+  function studioFocusFor(key: string): StudioFocusRequest | undefined {
+    const request = studioFocusRequest.value;
+    if (request?.key === key && selected.value === key) return request;
   }
 
-  /** The selected studio can take an explicit focus request once it renders. */
-  function takeStudioFocus(key: string): boolean {
-    if (!hasStudioFocusRequest(key)) return false;
+  /** The selected studio can take its focus request once it renders. */
+  function takeStudioFocus(request: StudioFocusRequest): boolean {
+    if (studioFocusFor(request.key) !== request) return false;
     studioFocusRequest.value = undefined;
     return true;
   }
 
   function close(key: string): void {
-    if (studioFocusRequest.value === key) studioFocusRequest.value = undefined;
+    if (studioFocusRequest.value?.key === key) studioFocusRequest.value = undefined;
     const index = tabs.value.indexOf(key);
     tabs.value = tabs.value.filter((tab) => tab !== key);
     if (selected.value === key)
@@ -517,7 +535,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     setSplitAxis,
     kind,
     open,
-    hasStudioFocusRequest,
+    studioFocusFor,
     takeStudioFocus,
     close,
     toggleFocus,

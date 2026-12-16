@@ -1,6 +1,7 @@
 /**
- * An editor can focus its root after rendering when opened explicitly. Focused text
- * fields, menus and dialogs keep focus. After an editor action removes or
+ * Quick open can focus the studio after the chooser restores focus. Ordinary
+ * opens preserve focused text fields. Menus and dialogs keep focus.
+ * After an editor action removes or
  * disables its focused control, focus returns to the root so its keyboard
  * shortcuts keep working.
  */
@@ -14,13 +15,12 @@ export function useStudioFocus(
   isActive: () => boolean,
 ): () => void {
   const workspace = useMaybeWorkspaceEditor();
-  function focusOnOpen(element: HTMLElement): void {
+  function focusOnOpen(element: HTMLElement, fromQuickOpen = false): void {
     const active = document.activeElement;
     if (
       active instanceof HTMLElement &&
-      (active.matches("input, textarea, select") ||
-        active.isContentEditable ||
-        active.closest('[role="menu"], [role="dialog"]'))
+      (active.closest('dialog[open], [role="menu"], [role="dialog"]') ||
+        (!fromQuickOpen && (active.matches("input, textarea, select") || active.isContentEditable)))
     )
       return;
     element.focus({ preventScroll: true });
@@ -29,8 +29,8 @@ export function useStudioFocus(
     watchPostEffect(() => {
       const element = root.value;
       const part = key();
-      if (!element || !isActive() || !workspace.hasStudioFocusRequest(part)) return;
-      const origin = document.activeElement;
+      const request = workspace.studioFocusFor(part);
+      if (!element || !isActive() || !request) return;
       // The parent can apply v-show after this studio's post-render effect.
       void nextTick(() => {
         if (
@@ -38,10 +38,9 @@ export function useStudioFocus(
           element.isConnected &&
           isActive() &&
           key() === part &&
-          workspace.takeStudioFocus(part) &&
-          document.activeElement === origin
+          workspace.takeStudioFocus(request)
         )
-          focusOnOpen(element);
+          focusOnOpen(element, request.intent === "quick-open");
       });
     });
   } else {

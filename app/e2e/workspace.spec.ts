@@ -874,6 +874,70 @@ test("keyboard authors all three parts, undoes across them and reloads @webkit-d
   await expect.poll(() => page.evaluate(() => window.__AGI_STATE__?.phase)).toBe("idle");
 });
 
+test("Quick open moves focus from Game command into PICTURE and VIEW @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await starter(page);
+  const command = page.getByRole("textbox", { name: "Game command", exact: true });
+  for (const [query, studio] of [
+    ["VIEW 0", "view-studio"],
+    ["PICTURE 1", "picture-studio"],
+    ["VIEW 0", "view-studio"],
+  ] as const) {
+    await focusWorkspaceGame(page);
+    await expect(command).toBeFocused();
+    await keyboardOpen(page, query);
+    await expect(page.getByTestId(studio)).toBeVisible();
+    await expect(page.getByTestId(studio)).toBeFocused();
+  }
+});
+
+test("Quick open survives passive focus loss and respects later typing @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await starter(page);
+  const command = page.getByRole("textbox", { name: "Game command", exact: true });
+  for (const [query, part, file, studio, typeCommand] of [
+    ["VIEW 0", "view:0", "/src/studio/view/ViewStudio.vue", "view-studio", false],
+    ["PICTURE 1", "picture:1", "/src/studio/PictureStudio.vue", "picture-studio", true],
+  ] as const) {
+    const releaseStudio = Promise.withResolvers<void>();
+    await page.route(
+      (url) => url.pathname.endsWith(file),
+      async (route) => {
+        await releaseStudio.promise;
+        await route.continue();
+      },
+    );
+    try {
+      await focusWorkspaceGame(page);
+      await keyboardOpen(page, query);
+      await expect(page.getByTestId(`project-tab-${part}`)).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await expect(command).toBeFocused();
+      if (typeCommand) {
+        // Text input can arrive without a keydown, as it does from an input method.
+        await page.keyboard.insertText("look");
+      } else {
+        await command.blur();
+        await expect
+          .poll(() => page.evaluate(() => document.activeElement === document.body))
+          .toBe(true);
+      }
+      await expect(page.getByTestId(studio)).toBeHidden();
+    } finally {
+      releaseStudio.resolve();
+    }
+    await expect(page.getByTestId(studio)).toBeVisible();
+    await expect(typeCommand ? command : page.getByTestId(studio)).toBeFocused();
+    if (typeCommand) await expect(command).toHaveValue("look");
+  }
+});
+
 test("Quick open focuses retained studios and respects a later Tab during loading @webkit-desktop", async ({
   page,
 }) => {
