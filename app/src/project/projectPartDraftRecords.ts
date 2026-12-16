@@ -29,6 +29,8 @@ export interface DraftRenumber extends DraftMove {
 export type RenumberReceipt = DraftRenumber & {
   readonly owner: string;
   readonly applied: boolean;
+  /** Accepted world used for a three-way merge if the rebase journal write fails. */
+  readonly worldBase?: string | null;
   readonly worldBefore?: string | null;
 };
 
@@ -163,6 +165,9 @@ export function readPartDraft(raw: unknown): PartDraft | undefined {
         typeof move.owner !== "string" ||
         !/^[0-9a-f-]{36}$/.test(move.owner) ||
         typeof move.applied !== "boolean" ||
+        (move.worldBase !== undefined &&
+          (draft.key !== "world" ||
+            (move.worldBase !== null && typeof move.worldBase !== "string"))) ||
         (move.worldBefore !== undefined &&
           (draft.key !== "world" ||
             (move.worldBefore !== null && typeof move.worldBefore !== "string"))) ||

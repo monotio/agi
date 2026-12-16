@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { ProjectHistoryState } from "../../src/authoring/projectHistoryData.ts";
 import { test, type TestContext } from "node:test";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
@@ -258,7 +259,16 @@ function open(project: string, storage: ReturnType<typeof journal>, image?: stri
   });
 }
 
-function captureDrafts(t: TestContext, projectId: string, storage: ReturnType<typeof journal>) {
+function captureDrafts(
+  t: TestContext,
+  projectId: string,
+  storage: ReturnType<typeof journal>,
+  base: {
+    documents: Record<string, string>;
+    image: string;
+    history: Pick<ProjectHistoryState, "cursor" | "commits">;
+  } = { documents: {}, image: "base", history: { cursor: null, commits: [] } },
+) {
   const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator")!;
   const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   installWebLocksFixture();
@@ -285,7 +295,7 @@ function captureDrafts(t: TestContext, projectId: string, storage: ReturnType<ty
           retired: readPartDraftRetirements(head),
         };
       },
-      () => ({ documents: {}, image: "base", history: { cursor: null, commits: [] } }),
+      () => base,
     );
   };
 }
@@ -1061,7 +1071,11 @@ function copyJournal(storage: ReturnType<typeof journal>, copy: ReturnType<typeo
   }
 }
 
-function numberChange(projectId: string, useJournal = true) {
+function numberChange(
+  projectId: string,
+  useJournal = true,
+  world?: { before: string; after: string },
+) {
   const operation = { from: "logic:1", to: "logic:2", commit: "move", before: "old", after: "new" };
   const storage = journal();
   const savedHistory = {
@@ -1085,6 +1099,8 @@ function numberChange(projectId: string, useJournal = true) {
     lifetime: "initial",
     ...(useJournal && { journal: storage }),
     currentImage: () => image,
+    read: (key: string) =>
+      key === "world" ? (image === operation.before ? world?.before : world?.after) : undefined,
   };
   const drafts = openProjectDrafts(input);
   return {
@@ -1095,8 +1111,8 @@ function numberChange(projectId: string, useJournal = true) {
     save() {
       image = operation.after;
       drafts.rebase(
-        { documentId: operation.before, world: undefined },
-        { documentId: operation.after, world: undefined },
+        { documentId: operation.before, world: world?.before },
+        { documentId: operation.after, world: world?.after },
       );
     },
     reopen(recovery = storage, currentImage = input.currentImage) {
@@ -1406,7 +1422,12 @@ for (const phase of [
 
 test("a fresh destination draft survives cleanup when the source has no late edits", async (t) => {
   const projectId = "draft-renumber-only-destination";
-  const { drafts, operation, save, reopen } = numberChange(projectId);
+  const { drafts, operation, save, reopen, storage, savedHistory } = numberChange(projectId);
+  const capture = captureDrafts(t, projectId, storage, {
+    documents: {},
+    image: operation.after,
+    history: savedHistory,
+  });
   t.after(() => drafts.dispose());
   await drafts.ready;
   drafts.stage([{ key: operation.from, content: "applied source" }]);
@@ -1421,11 +1442,32 @@ test("a fresh destination draft survives cleanup when the source has no late edi
   });
   await drafts.clear(version, operation);
   cleanup.mock.restore();
+  drafts.stageTransaction([
+    { key: operation.from, content: "new source" },
+    { key: "notes", content: "about the new source" },
+  ]);
+  const changes = [
+    { key: operation.from, content: "new source" },
+    { key: operation.to, content: "only late edit" },
+    { key: "notes", content: "about the new source" },
+  ];
+  const backup = await capture();
+  assert.ok(backup && backup !== "unconfirmed");
+  assert.deepEqual(backup.recovery.groups, [[operation.from, "notes"]]);
+  assert.deepEqual(
+    backup.recovery.changes
+      .map(({ key, content }) => ({ key, content }))
+      .sort((a, b) => a.key.localeCompare(b.key)),
+    changes,
+  );
   drafts.dispose();
   const reopened = reopen();
   t.after(() => reopened.dispose());
   await reopened.ready;
-  assert.deepEqual(reopened.changes(), [{ key: operation.to, content: "only late edit" }]);
+  assert.deepEqual(
+    [...reopened.changes()].sort((a, b) => a.key.localeCompare(b.key)),
+    changes,
+  );
   await reopened.flush();
 });
 
@@ -1854,3 +1896,259 @@ test("recovery keeps the old journal until IndexedDB saves when a new journal is
     recovered.dispose();
   }
 });
+
+for (const part of ["logic:1", "logic:2"])
+  test(`Change number preserves another tab's pending edit at ${part}`, async (t) => {
+    const projectId = `draft-move-other-${part}`;
+    const { drafts, operation, save, storage } = numberChange(projectId);
+    const other = open(projectId, storage, operation.before);
+    t.after(() => {
+      drafts.dispose();
+      other.dispose();
+    });
+    await Promise.all([drafts.ready, other.ready]);
+    const version = drafts.editVersion();
+    await drafts.prepareRenumber(operation, version);
+    other.stage([{ key: part, content: "other tab" }]);
+    save();
+    drafts.stage([{ key: operation.from, content: "late source" }]);
+    if (part === operation.from) {
+      await assert.rejects(drafts.flush(), /another tab/);
+      assert.equal(records.has(`part-drafts/${projectId}/${operation.from}`), false);
+    } else await drafts.flush();
+    await assert.rejects(drafts.clear(version, operation), /another tab/);
+    assert.deepEqual(other.changes(), [{ key: part, content: "other tab" }]);
+    assert.deepEqual(drafts.changes(), [{ key: operation.from, content: "late source" }]);
+    assert.equal(records.has(`part-drafts/${projectId}/${operation.to}`), false);
+  });
+
+test("backup of a refused move keeps an unchanged world edit", async (t) => {
+  const projectId = "refused-move-world-backup";
+  const base = '{"facts":{}}';
+  const { drafts, storage, operation, save } = numberChange(projectId, true, {
+    before: base,
+    after: base,
+  });
+  t.after(() => drafts.dispose());
+  const capture = captureDrafts(t, projectId, storage, {
+    documents: { world: base },
+    image: operation.before,
+    history: { cursor: null, commits: [] },
+  });
+  await drafts.ready;
+  const content = '{"facts":{"clue":"found"}}';
+  drafts.stage([{ key: "world", content }]);
+  await drafts.prepareRenumber(operation, drafts.editVersion());
+  save();
+  drafts.dispose();
+  const backup = await capture();
+  assert.ok(backup && backup !== "unconfirmed");
+  assert.deepEqual(backup.recovery.changes, [{ key: "world", content, version: 1 }]);
+});
+
+test("committed move rebases a late world edit whose rebase journal was refused", async (t) => {
+  const projectId = "committed-move-world-backup";
+  const before = '{"rooms":{"1":{"title":"Home"}}}';
+  const after = '{"rooms":{"2":{"title":"Home"}}}';
+  const { drafts, operation, storage, save, reopen, savedHistory } = numberChange(projectId, true, {
+    before,
+    after,
+  });
+  const capture = captureDrafts(t, projectId, storage, {
+    documents: { world: after },
+    image: operation.after,
+    history: savedHistory,
+  });
+  t.after(() => drafts.dispose());
+  await drafts.ready;
+  await drafts.prepareRenumber(operation, drafts.editVersion());
+  drafts.stage([
+    { key: "world", content: '{"rooms":{"1":{"title":"Home"}},"facts":{"clue":"found"}}' },
+  ]);
+  await drafts.flush();
+  const full = t.mock.method(storage, "setItem", () => {
+    throw new DOMException("Journal full", "QuotaExceededError");
+  });
+  save();
+  drafts.dispose();
+  full.mock.restore();
+  const expected = '{"rooms":{"2":{"title":"Home"}},"facts":{"clue":"found"}}';
+  const backup = await capture();
+  assert.ok(backup && backup !== "unconfirmed");
+  assert.deepEqual(backup.recovery.changes, [{ key: "world", content: expected, version: 1 }]);
+  const reopened = reopen();
+  t.after(() => reopened.dispose());
+  await reopened.ready;
+  await reopened.flush();
+  assert.deepEqual(reopened.changes(), [{ key: "world", content: expected }]);
+});
+
+test("a retained recovery copy cannot duplicate the moved source after a second close", async (t) => {
+  const projectId = "move-source-recovery-copy";
+  const { drafts, operation, save, reopen, storage } = numberChange(projectId);
+  t.after(() => drafts.dispose());
+  await drafts.ready;
+  drafts.stage([{ key: operation.from, content: "applied" }]);
+  await drafts.prepareRenumber(operation, drafts.editVersion());
+  save();
+  drafts.stage([{ key: operation.from, content: "late source" }]);
+  drafts.dispose();
+  const remove = storage.removeItem.bind(storage);
+  const original = storage.key(0)!;
+  const refuse = t.mock.method(storage, "removeItem", (key: string) => {
+    if (key === original) throw new Error("journal removal refused");
+    remove(key);
+  });
+  const recovering = reopen();
+  t.after(() => recovering.dispose());
+  const set = records.set.bind(records);
+  const close = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+    if (key === `part-drafts/${projectId}/${operation.to}`) recovering.dispose();
+    return set(key, value);
+  });
+  await recovering.ready;
+  close.mock.restore();
+  refuse.mock.restore();
+  assert.ok(storage.getItem(original));
+  const recovered = reopen();
+  t.after(() => recovered.dispose());
+  await recovered.ready;
+  await recovered.flush();
+  assert.deepEqual(recovered.changes(), [{ key: operation.to, content: "late source" }]);
+});
+
+for (const onlyMoveMarker of [false, true])
+  test(`move recovery saves the source when the journal refuses ${onlyMoveMarker ? "move metadata" : "all writes"}`, async (t) => {
+    const projectId = `move-source-quota-${onlyMoveMarker}`;
+    const { drafts, operation, save, reopen, storage } = numberChange(projectId);
+    t.after(() => drafts.dispose());
+    await drafts.ready;
+    drafts.stage([{ key: operation.from, content: "applied" }]);
+    await drafts.prepareRenumber(operation, drafts.editVersion());
+    save();
+    drafts.stage([{ key: operation.from, content: "late source" }]);
+    drafts.dispose();
+    const set = storage.setItem.bind(storage);
+    t.mock.method(storage, "setItem", (key: string, value: string) => {
+      if (onlyMoveMarker && !JSON.parse(value).deletion) return set(key, value);
+      throw new DOMException("Journal full", "QuotaExceededError");
+    });
+    const put = records.set.bind(records);
+    const unavailable = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+      if (key === `part-drafts/${projectId}/${operation.from}`)
+        throw new DOMException("IndexedDB full", "QuotaExceededError");
+      return put(key, value);
+    });
+    const recovered = reopen();
+    t.after(() => recovered.dispose());
+    await recovered.ready;
+    await assert.rejects(recovered.flush(), /IndexedDB full/);
+    assert.deepEqual(recovered.changes(), [{ key: operation.to, content: "late source" }]);
+    unavailable.mock.restore();
+    await recovered.flush();
+    recovered.dispose();
+    const reopened = reopen();
+    t.after(() => reopened.dispose());
+    await reopened.ready;
+    assert.deepEqual(reopened.changes(), [{ key: operation.to, content: "late source" }]);
+  });
+
+test("a refused journal rewrite after acknowledgment still flushes the newer edit", async (t) => {
+  const projectId = "persist-child-full";
+  const storage = journal();
+  const drafts = open(projectId, storage);
+  t.after(() => drafts.dispose());
+  await drafts.ready;
+  drafts.stage([{ key: "notes", content: "first" }]);
+  const set = records.set.bind(records);
+  let arrived = false;
+  t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+    if (!arrived && key === `part-drafts/${projectId}/notes`) {
+      arrived = true;
+      drafts.stage([{ key: "notes", content: "second" }]);
+      t.mock.method(storage, "setItem", () => {
+        throw new DOMException("Journal full", "QuotaExceededError");
+      });
+    }
+    return set(key, value);
+  });
+  await drafts.flush();
+  drafts.dispose();
+  const reopened = open(projectId, storage);
+  t.after(() => reopened.dispose());
+  await reopened.ready;
+  assert.deepEqual(reopened.changes(), [{ key: "notes", content: "second" }]);
+});
+
+for (const stored of [false, true])
+  test(`a transferred edit stays retired after a close with a ${stored ? "stored" : "journal-only"} source`, async (t) => {
+    const projectId = `source-before-fork-${stored}`;
+    const storage = journal();
+    const source = open(projectId, storage);
+    t.after(() => source.dispose());
+    await source.ready;
+    if (stored) {
+      source.stage([{ key: "notes", content: "earlier" }]);
+      await source.flush();
+    }
+    source.stage([{ key: "notes", content: "carry this" }]);
+    const remix = openProjectDrafts({
+      projectId: `destination-after-fork-${stored}`,
+      lifetime: "initial",
+      journal: storage,
+      transferFrom: source,
+    });
+    t.after(() => remix.dispose());
+    await remix.ready;
+    const original = storage.key(0)!;
+    const put = records.set.bind(records);
+    const close = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+      if (key === `part-drafts/${projectId}`) source.dispose();
+      return put(key, value);
+    });
+    await remix.flush();
+    close.mock.restore();
+    assert.ok(storage.getItem(original), "close left the source journal in place");
+    assert.deepEqual(remix.changes(), [{ key: "notes", content: "carry this" }]);
+    remix.dispose();
+    const reopened = open(projectId, storage);
+    t.after(() => reopened.dispose());
+    await reopened.ready;
+    assert.deepEqual(reopened.changes(), []);
+  });
+
+for (const closeBeforeReady of [false, true])
+  test(`a fork preserves another tab’s journaled remix draft (${closeBeforeReady ? "close before ready" : "flush"})`, async (t) => {
+    const storage = journal();
+    const catalogId = `catalog-before-transfer-${closeBeforeReady}`;
+    const catalog = open(catalogId, storage);
+    const destination = `remix-owned-draft-${closeBeforeReady}`;
+    const other = open(destination, storage);
+    t.after(() => {
+      catalog.dispose();
+      other.dispose();
+    });
+    await Promise.all([catalog.ready, other.ready]);
+    catalog.stage([{ key: "notes", content: "catalog edit" }]);
+    await catalog.flush();
+    other.stage([{ key: "notes", content: "remix edit" }]);
+    const remix = openProjectDrafts({
+      projectId: destination,
+      lifetime: "initial",
+      journal: storage,
+      transferFrom: catalog,
+    });
+    t.after(() => remix.dispose());
+    if (closeBeforeReady) remix.dispose();
+    await remix.ready;
+    if (!closeBeforeReady) await assert.rejects(remix.flush(), /another tab/);
+    assert.equal(records.has(`part-drafts/${destination}/notes`), false);
+    assert.ok(records.has(`part-drafts/${catalogId}/notes`));
+    remix.dispose();
+    other.dispose();
+    const reopened = open(destination, storage);
+    t.after(() => reopened.dispose());
+    await reopened.ready;
+    await reopened.flush();
+    assert.deepEqual(reopened.changes(), [{ key: "notes", content: "remix edit" }]);
+  });
