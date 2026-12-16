@@ -68,7 +68,11 @@ watch(
     function fit(): void {
       if (!target.offsetParent) return;
       const top = target.getBoundingClientRect().top;
-      formHeight.value = `${Math.max(0, window.innerHeight - top - 8)}px`;
+      const status = document.querySelector(".workspace-status");
+      const floor = status
+        ? Math.min(window.innerHeight, status.getBoundingClientRect().top)
+        : window.innerHeight;
+      formHeight.value = `${Math.max(0, floor - top - 8)}px`;
     }
     const observer = new ResizeObserver(fit);
     observer.observe(element);

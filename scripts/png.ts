@@ -190,6 +190,7 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
   let height = 0;
   let bitDepth = 0;
   let colorType = -1;
+  let palette: Uint8Array | null = null;
   const idat: Uint8Array[] = [];
   let pos = 8;
   while (pos + 8 <= bytes.length) {
@@ -203,6 +204,8 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
       colorType = data[9]!;
       if (data[10] !== 0) throw new Error("compressed PNGs only (method 0)");
       if (data[12] !== 0) throw new Error("interlaced PNGs are not supported");
+    } else if (type === "PLTE") {
+      palette = data;
     } else if (type === "IDAT") {
       idat.push(data);
     } else if (type === "IEND") {
@@ -210,12 +213,15 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
     }
     pos += 12 + length;
   }
-  if (bitDepth !== 8 || (colorType !== 2 && colorType !== 6)) {
+  if (bitDepth !== 8 || (colorType !== 2 && colorType !== 3 && colorType !== 6)) {
     throw new Error(
-      `unsupported PNG: bit depth ${bitDepth}, colour type ${colorType} (need 8-bit RGB or RGBA)`,
+      `unsupported PNG: bit depth ${bitDepth}, colour type ${colorType} (need 8-bit RGB, RGBA or indexed)`,
     );
   }
-  const channels = colorType === 6 ? 4 : 3;
+  if (colorType === 3 && (!palette || palette.length < 3 || palette.length % 3 !== 0)) {
+    throw new Error("indexed PNG missing valid PLTE chunk");
+  }
+  const channels = colorType === 6 ? 4 : colorType === 3 ? 1 : 3;
   const stride = width * channels;
 
   const concat = new Uint8Array(idat.reduce((n, c) => n + c.length, 0));
@@ -272,6 +278,16 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
 
   if (channels === 4) return { width, height, rgba: out };
   const rgba = new Uint8Array(width * height * 4);
+  if (colorType === 3) {
+    for (let i = 0; i < width * height; i++) {
+      const idx = out[i]! * 3;
+      rgba[i * 4] = palette![idx] ?? 0;
+      rgba[i * 4 + 1] = palette![idx + 1] ?? 0;
+      rgba[i * 4 + 2] = palette![idx + 2] ?? 0;
+      rgba[i * 4 + 3] = 0xff;
+    }
+    return { width, height, rgba };
+  }
   for (let i = 0; i < width * height; i++) {
     rgba[i * 4] = out[i * 3]!;
     rgba[i * 4 + 1] = out[i * 3 + 1]!;

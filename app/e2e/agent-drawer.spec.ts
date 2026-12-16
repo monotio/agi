@@ -462,6 +462,16 @@ for (const boundary of ["reopened", "closed", "departed"] as const) {
   });
 }
 
+async function clickLogicLine(logic: ReturnType<Page["getByTestId"]>, line: number) {
+  const number = logic.locator(".line-numbers", { hasText: new RegExp(`^${line}$`) }).first();
+  await expect(number).toBeVisible();
+  const [lineBox, linesBox] = await Promise.all([
+    number.boundingBox(),
+    logic.locator(".view-lines").boundingBox(),
+  ]);
+  await logic.page().mouse.click(linesBox!.x + 24, lineBox!.y + lineBox!.height / 2);
+}
+
 test("drawer initialization preserves a new editor focus @webkit-desktop", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await startStarter(page);
@@ -490,10 +500,7 @@ test("drawer initialization preserves a new editor focus @webkit-desktop", async
     await openWorkspaceAgent(page);
     await expect.poll(() => waiting).toBe(true);
     await expect(page.getByTestId("agent-message")).toBeDisabled();
-    await logic
-      .locator(".view-line")
-      .nth(2)
-      .click({ position: { x: 24, y: 8 } });
+    await clickLogicLine(logic, 3);
     await expect(page.getByTestId("agent-context-chip")).toContainText("LOGIC 1 · line 3");
     release();
     await expect(page.getByTestId("agent-message")).toBeEnabled();
@@ -535,10 +542,7 @@ test("the context chip follows selection and can be removed @webkit-desktop", as
   const logic = await openWorkspaceLogic(page);
   await openWorkspaceAgent(page);
   const chip = page.getByTestId("agent-context-chip");
-  await logic
-    .locator(".view-line")
-    .nth(2)
-    .click({ position: { x: 24, y: 8 } });
+  await clickLogicLine(logic, 3);
   await expect(chip).toContainText("LOGIC 1 · line 3");
   await page.keyboard.press("ArrowDown");
   await expect(chip).toContainText("LOGIC 1 · line 4");
@@ -553,10 +557,7 @@ test("the context chip follows selection and can be removed @webkit-desktop", as
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(messages.last()).toContainText(`Answer ${sent + 1}.`);
   expect(prompts.slice(sent).join("\n")).not.toContain("Selection: LOGIC 1");
-  await logic
-    .locator(".view-line")
-    .nth(5)
-    .click({ position: { x: 24, y: 8 } });
+  await clickLogicLine(logic, 6);
   await expect(chip).toContainText("LOGIC 1 · line 6");
   sent = prompts.length;
   await composer.fill("And this line?");

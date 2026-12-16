@@ -170,9 +170,21 @@ test("draw order, Split and Priority bands are reachable in the workspace @phone
     .getByTestId("studio-options-bar")
     .getByRole("radio", { name: "Priority", exact: true })
     .click();
-  await studio.getByRole("radio", { name: "Split", exact: true }).click();
-  await expect(studio.locator(".studio-pane")).toHaveCount(2);
-  await expect(studio.getByRole("button", { name: "Band lines", exact: true })).toBeVisible();
+  const split = studio.getByRole("radio", { name: "Split", exact: true });
+  if (await split.isVisible()) {
+    await split.click();
+    await expect(studio.locator(".studio-pane")).toHaveCount(2);
+    await expect(studio.getByRole("button", { name: "Band lines", exact: true })).toBeVisible();
+  } else {
+    const viewMenu = studio.getByRole("button", { name: "View", exact: true });
+    await viewMenu.click();
+    await page.getByRole("menuitemradio", { name: "Split", exact: true }).click();
+    await expect(studio.locator(".studio-pane")).toHaveCount(2);
+    await expect(
+      page.getByRole("menuitemcheckbox", { name: "Band lines", exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
 });
 /**
  * Everything showing on the picture's rect that is not the picture's own

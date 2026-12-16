@@ -959,22 +959,14 @@ function onKey(event: KeyboardEvent): void {
 .state-actions:has([aria-expanded="true"]) {
   opacity: 1;
 }
-.part-row:has(.part-menu):hover .part,
-.part-row:has(.part-menu):focus-within .part,
-.part-row:has(.part-menu [aria-expanded="true"]) .part,
-.state-row:hover .part,
-.state-row:focus-within .part,
-.state-row:has(.state-actions [aria-expanded="true"]) .part {
+.part-row:has(.part-menu) .part,
+.state-row .part {
   padding-right: calc(var(--control-h-sm) + var(--space-1));
 }
 @media (hover: none) {
   .part-menu,
   .state-actions {
     opacity: 1;
-  }
-  .part-row:has(.part-menu) .part,
-  .state-row .part {
-    padding-right: calc(var(--control-h-sm) + var(--space-1));
   }
 }
 .part small {

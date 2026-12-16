@@ -143,7 +143,7 @@ export const IMAGE_GEN_TOOLS: readonly ToolDefinition[] = [
     name: "generate_view_art",
     description: toolDescription(
       "generate_view_art",
-      'Generate 16-colour EGA artwork for VIEW `num` and return a compiled contact sheet, cel dimensions and revision. Prefer `layout: "four_direction"` with `cels: 4` for a walking actor: one sheet writes right, mirrored left, front and back loops together with cel 0 standing. The default `strip` writes one loop or a static prop and can mirror a side loop with `mirrorOppositeLoop: true`. Prefer write_view over generate_view_art for tiny geometric props under ~14px tall (pennants, small signs, simple doors), reserving generate_view_art for characters and organic creatures. All poses share a scale at AGI\'s 2:1 pixel aspect. Use `replace: false` to preserve other loops. Follow up with `edit_cels` for concrete pixel defects.',
+      'Generate 16-colour EGA artwork for VIEW `num` and return a compiled contact sheet, cel dimensions and revision. Prefer `layout: "four_direction"` with `cels: 4` for a walking actor: one sheet writes right, mirrored left, front and back loops together with cel 0 standing. The default `strip` writes one loop or a static prop and can mirror a side loop with `mirrorOppositeLoop: true`. Prefer write_view over generate_view_art for tiny geometric props under ~14px tall (pennants, small signs, simple doors), reserving generate_view_art for actors and organic creatures. All poses share a scale at AGI\'s 2:1 pixel aspect. Use `replace: false` to preserve other loops. Follow up with `edit_cels` for concrete pixel defects.',
     ),
     parameters: parameterDescriptions("generate_view_art", {
       type: "object",

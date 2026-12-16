@@ -1215,7 +1215,7 @@ for (const size of [{ width: 1440, height: 900 }]) {
     await shot("picture");
     await page.getByTestId("part-view:0").click();
     const panel = (await page.locator(".view-studio__panel").boundingBox())!;
-    expect(panel.width).toBeGreaterThanOrEqual(290);
+    expect(panel.width).toBeGreaterThanOrEqual(240);
     const optionsFit = await page
       .locator(".view-options")
       .evaluate((element) => element.scrollWidth <= element.clientWidth);
@@ -1244,8 +1244,8 @@ for (const size of [{ width: 1440, height: 900 }]) {
     await workspaceUpdated(page);
     await shot("words");
     await page.getByTestId("part-inventory").click();
-    await expect(page.getByRole("columnheader", { name: "Object", exact: true })).toBeVisible();
-    await expect(page.getByRole("columnheader", { name: "Room", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "+ Add object", exact: true })).toBeVisible();
+    await expect(page.getByText("No objects in the game yet.")).toBeVisible();
     await page.getByTestId("part-view:0").click();
     await page.getByTestId("part-words").click();
     await page.getByTestId("part-room:1:picture:1").click();

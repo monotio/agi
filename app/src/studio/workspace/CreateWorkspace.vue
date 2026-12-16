@@ -1079,7 +1079,6 @@ onBeforeUnmount(() => {
         v-else-if="key === 'messages'"
         :container="container"
         :keys="snapshot?.keys ?? []"
-        :profile="profile"
       />
       <Suspense v-else-if="key === 'problems' || key.startsWith('debug:')">
         <DebugPanel

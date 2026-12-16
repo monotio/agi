@@ -453,7 +453,7 @@ export const CORE_AGENT_TOOLS: readonly ToolDefinition[] = [
     description: toolDescription(
       "write_view",
       `Compile and replace view \`num\` from \`source\`. ${VIEW_SOURCE_DOC}
-Returns the compiled contact sheet (a large view shows 32 sampled cels). Prefer write_view over generate_view_art for tiny geometric props under ~14px tall (pennants, small signs, simple doors), reserving generate_view_art for characters and organic creatures. To change rows or colours of an existing view, use edit_cels. Failure stores nothing.`,
+Returns the compiled contact sheet (a large view shows 32 sampled cels). Prefer write_view over generate_view_art for tiny geometric props under ~14px tall (pennants, small signs, simple doors), reserving generate_view_art for actors and organic creatures. To change rows or colours of an existing view, use edit_cels. Failure stores nothing.`,
     ),
     parameters: parameterDescriptions("write_view", {
       type: "object",

@@ -336,12 +336,23 @@ p.workspace-error,
   border-top: 0;
   padding: 0;
   background: transparent;
-  /* Fill the bar so the moved spacer pins its controls to the right edge; a
-     wider status scrolls inside __left instead of being cut. */
-  flex: 0 0 auto;
-  width: max-content;
-  min-width: 100%;
-  overflow: visible;
+  /* Fill the left status slot so zoom stays visible at the right edge while long hints trim. */
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+#workspace-status-left .studio__hint,
+#workspace-status-left .view-studio__hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#workspace-status-left .studio__spacer,
+#workspace-status-left .view-studio__spacer {
+  flex: 1 1 0;
+  min-width: 0;
 }
 /* The bar stays thin: a moved status' buttons take its small size. */
 .workspace-status .ui-icon-btn {
@@ -467,6 +478,8 @@ p.workspace-error,
   right: auto;
   z-index: var(--z-popover);
   width: min(340px, calc(100vw - var(--space-6)));
+  max-height: min(440px, calc(100dvh - 280px));
+  overflow-y: auto;
   padding: var(--space-5);
   background: var(--surface-2);
   border: 1px solid var(--hairline);
@@ -614,20 +627,17 @@ p.workspace-error,
 .shell-body--workspace:has(> .parts-list--auto-fold) {
   --workspace-parts: 0px;
 }
-/* Keep the remix notice wide and readable clear of the narrow Parts column. */
+/* Keep the remix notice wide and clear of Parts, the picture canvas, and Inspector controls. */
 @media (min-width: 601px) {
   .shell:has(.shell-body--workspace) .copy-created-note {
     position: fixed;
-    top: auto;
-    left: auto;
-    right: var(--space-4);
-    bottom: calc(26px + var(--space-3));
+    top: calc(var(--shell-bar-h) + var(--space-2));
+    left: calc(var(--workspace-parts, 0px) + var(--space-3));
+    right: auto;
+    bottom: auto;
     width: max-content;
     min-width: min(320px, calc(100vw - var(--space-8)));
-    max-width: min(440px, calc(100vw - var(--space-8)));
-  }
-  .shell:has(.shell-body--workspace.agent-open) .copy-created-note {
-    right: calc(min(var(--agent-drawer-w), 100vw) + var(--space-4));
+    max-width: min(440px, calc(100vw - var(--workspace-parts, 0px) - var(--space-6)));
   }
 }
 .workspace-note {

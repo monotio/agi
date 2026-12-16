@@ -432,7 +432,7 @@ test.describe("workspace VIEW editor", () => {
     await studio.getByTestId("view-stage").focus();
     await page.keyboard.press("Space");
     await page.keyboard.press("Space");
-    await expect(page.getByTestId("workspace-pending")).toHaveText("1 change not in the game yet");
+    await expect(page.getByTestId("workspace-pending")).toHaveText("1 pending");
     const both = open(await draftBytes(page));
     const width = both.loops[0]!.cels[0]!.width;
     expect(both.loops[1]!.alias).toBe(0);
@@ -538,7 +538,7 @@ test.describe("workspace VIEW editor", () => {
     await expect(menu.getByRole("menuitem", { name: "Loop 3 · Back" })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(menu).toHaveCount(0);
-    await expect(page.getByTestId("workspace-pending")).toHaveText("1 change not in the game yet");
+    await expect(page.getByTestId("workspace-pending")).toHaveText("1 pending");
     const copiedBytes = (await sessionViewBytes(page, 0))!;
     const copied = open(copiedBytes);
     expect(copied.loops.map((loop) => loop.cels.length)).toEqual([4, 4, 4, 5]);
@@ -559,7 +559,7 @@ test.describe("workspace VIEW editor", () => {
     await menu.getByRole("menuitem", { name: "Loop 2 · Front" }).focus();
     await page.keyboard.press("Enter");
     await expect(menu).toHaveCount(0);
-    await expect(page.getByTestId("workspace-pending")).toHaveText("1 change not in the game yet");
+    await expect(page.getByTestId("workspace-pending")).toHaveText("1 pending");
     const movedBytes = (await sessionViewBytes(page, 0))!;
     const moved = open(movedBytes);
     expect(moved.loops.map((loop) => loop.cels.length)).toEqual([4, 4, 5, 4]);
@@ -596,7 +596,7 @@ test.describe("workspace VIEW editor", () => {
     await expect(studio.locator(".view-studio__sr")).toContainText("Pen down: Space lifts it");
     await page.keyboard.press("Space");
     await expect(cue).toHaveCount(0);
-    await expect(page.getByTestId("workspace-pending")).toHaveText("1 change not in the game yet");
+    await expect(page.getByTestId("workspace-pending")).toHaveText("1 pending");
     const editedBytes = (await sessionViewBytes(page, 0))!;
     expect(at(open(editedBytes).loops[0]!.cels[0]!, CENTRE.x, CENTRE.y)).toBe(RED);
   });
@@ -613,7 +613,7 @@ test.describe("workspace VIEW editor", () => {
     await page.keyboard.press("Space");
     for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowRight");
     await page.keyboard.press("Enter");
-    await expect(page.getByTestId("workspace-pending")).toHaveText("1 change not in the game yet");
+    await expect(page.getByTestId("workspace-pending")).toHaveText("1 pending");
     const drawn = open((await sessionViewBytes(page, 0))!).loops[0]!.cels[0]!;
     const before = open(TUTORIAL_VIEW_0).loops[0]!.cels[0]!;
     expect([2, 3, 4, 5, 6].some((x) => at(before, x, 4) !== 11)).toBe(true);

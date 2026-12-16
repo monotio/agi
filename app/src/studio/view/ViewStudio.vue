@@ -746,7 +746,7 @@ const status = computed(() => {
   position: relative;
   display: grid;
   grid-template-rows: 0 40px minmax(0, 1fr) 120px 28px;
-  grid-template-columns: 44px minmax(0, 1fr) clamp(220px, 28%, 300px);
+  grid-template-columns: 44px minmax(0, 1fr) clamp(240px, 32%, 300px);
   width: 100%;
   height: 100%;
   overflow: hidden;

@@ -119,6 +119,8 @@ test("Rename lives in a keyboard reachable row menu @webkit-desktop", async ({ p
 });
 test("game state usage lives in the revealed entry", async ({ page }) => {
   await start(page);
+  const stateToggle = page.getByTestId("parts-toggle-game-state");
+  if ((await stateToggle.getAttribute("aria-expanded")) === "false") await stateToggle.click();
   const row = page
     .getByTestId("parts-list")
     .getByRole("button", { name: "chime_done Flag 204", exact: true })
@@ -141,7 +143,7 @@ for (const width of [1063, 1440])
     await picture(page);
     const layout = page.getByTestId("workspace-layout");
     await expect(layout).toBeVisible();
-    await layout.click();
+    if ((await layout.getAttribute("aria-pressed")) !== "true") await layout.click();
     await expect(layout).toHaveAttribute("aria-pressed", "true");
     const scene = page.getByTestId("studio-scene");
     const row = scene.locator('[role="treeitem"][data-row]').first();

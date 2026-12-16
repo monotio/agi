@@ -32,6 +32,8 @@ for (const viewport of [
     const flag = page.getByRole("button", { name: "chime_done Flag 204", exact: true });
     if (viewport.width === 390 && !(await flag.isVisible()))
       await page.getByTestId("workspace-parts").click();
+    const stateToggle = page.getByTestId("parts-toggle-game-state");
+    if ((await stateToggle.getAttribute("aria-expanded")) === "false") await stateToggle.click();
     await expect(flag).toBeVisible();
     await flag.click();
     const details = page.getByTestId("binding-details");
@@ -90,6 +92,8 @@ async function start(page: Page) {
 }
 test("name details closes with Escape from its Close control", async ({ page }) => {
   await start(page);
+  const stateToggle = page.getByTestId("parts-toggle-game-state");
+  if ((await stateToggle.getAttribute("aria-expanded")) === "false") await stateToggle.click();
   const flag = page.getByRole("button", { name: "chime_done Flag 204", exact: true });
   await expect(flag).toBeVisible();
   await flag.click();

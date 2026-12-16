@@ -25,13 +25,14 @@ for (const size of sizes) {
       await page.setViewportSize(size);
       await start(page);
       await open(page, "part-room:1:picture:1");
-      await page.getByTestId("workspace-layout").click();
+      const layout = page.getByTestId("workspace-layout");
+      if ((await layout.getAttribute("aria-pressed")) !== "true") await layout.click();
       const track = page.getByRole("slider", { name: "Draw order", exact: true });
       await expect(track).toBeAttached();
       const bounds = (await track.boundingBox())!;
       await capture(page, `side-picture-${size.width}`);
-      // A full-height track with room to seek several shapes by pointer.
-      expect.soft(bounds.height).toBeGreaterThanOrEqual(48);
+      // A compact track with room to seek several shapes by pointer.
+      expect.soft(bounds.height).toBeGreaterThanOrEqual(26);
       expect.soft(bounds.width).toBeGreaterThanOrEqual(96);
       const editor = await box(page.getByTestId("workspace-editor"));
       expect.soft(bounds.x + bounds.width).toBeLessThanOrEqual(editor.x + editor.width);

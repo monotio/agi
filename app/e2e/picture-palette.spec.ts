@@ -38,15 +38,14 @@ for (const width of [1063, 390]) {
     }) => {
       const studio = await picture(page);
       const strip = studio.locator(".workspace-palette");
-      await expect(strip).toBeVisible();
-      // With nothing to paint or recolour, the strip holds its place, empty.
+      // With nothing to paint or recolour, the strip collapses so the canvas keeps the space.
       await expect(strip).toHaveText("");
       await expect(strip.getByRole("radio")).toHaveCount(0);
       await expect(studio.getByTestId("studio-value-visual")).toBeDisabled();
-      const initialBox = (await strip.boundingBox())!;
+      expect((await strip.boundingBox())!.height).toBe(0);
       await studio.locator('button[data-tool="brush"]').click();
       await expect(strip.getByRole("radiogroup", { name: "Palette", exact: true })).toBeVisible();
-      expect((await strip.boundingBox())!.height).toBe(initialBox.height);
+      expect((await strip.boundingBox())!.height).toBeGreaterThan(0);
       const scrubber = studio.getByTestId("studio-scrubber");
       await expect(scrubber).toBeVisible();
       const box = (await strip.boundingBox())!;
@@ -110,7 +109,7 @@ test("lenses, rail wells and colour keys share the selection context", async ({ 
   await expect(well).toBeVisible();
   await expect(well).toHaveAttribute("data-value", "8");
   await well.click();
-  const priorityPicker = studio.getByRole("dialog", {
+  const priorityPicker = page.getByRole("dialog", {
     name: "Priority for new shapes",
     exact: true,
   });
@@ -131,7 +130,7 @@ test("lenses, rail wells and colour keys share the selection context", async ({ 
   await sun.click();
   const artWell = studio.getByTestId("studio-value-visual");
   await artWell.click();
-  const artPicker = studio.getByRole("dialog", { name: "Visual for selection", exact: true });
+  const artPicker = page.getByRole("dialog", { name: "Visual for selection", exact: true });
   await expect(artPicker).toBeVisible();
   await artPicker.getByRole("radio", { name: /^Colour 4,/ }).click();
   await workspaceUpdated(page);

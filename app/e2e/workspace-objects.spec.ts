@@ -26,7 +26,7 @@ for (const [width, height] of [
       await start(page);
       await open(page, "part-inventory");
       const table = page.getByTestId("workspace-table-editor");
-      await table.getByRole("button", { name: "+ Add", exact: true }).click();
+      await table.getByRole("button", { name: "+ Add object", exact: true }).click();
       const name = table.getByRole("textbox").first();
       await name.fill("toothbrush");
       await name.press("Tab");
@@ -96,7 +96,7 @@ for (const editor of ["Objects", "Launch"] as const) {
     await start(page);
     await open(page, "part-inventory");
     const table = page.getByTestId("workspace-table-editor");
-    await table.getByRole("button", { name: "+ Add", exact: true }).click();
+    await table.getByRole("button", { name: "+ Add object", exact: true }).click();
     if (editor === "Launch") {
       await open(page, "part-room:1:logic");
       await page.getByTestId("workspace-update-menu").click();
