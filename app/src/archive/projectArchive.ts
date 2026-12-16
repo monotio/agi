@@ -24,6 +24,7 @@ import { bytesToBase64 } from "../project/bytes.ts";
 import { validateAuthoringState } from "../../../src/agent/authoringState.ts";
 import { buildView, type BuildViewInput } from "../../../src/view/view.ts";
 import { buildSound, type SoundTrackInput } from "../../../src/agent/soundBuilder.ts";
+import { SoundDocumentError } from "../../../src/sound/document.ts";
 import {
   isSoundDocumentEnvelopeClaim,
   readSoundDocumentSource,
@@ -117,15 +118,8 @@ export async function collectProjectArchiveEntries(
   history?: ProjectHistory,
   backup?: BackupReport,
 ): Promise<ZipFileInput[]> {
-  // The offer is captured before the module import suspends: the caller
-  // keeps the original objects and may mutate them meanwhile, and a
-  // completed archive must still be the game, the save slots, map, history
-  // and backup report that were offered — not a mix observed at whichever
-  // moment the module arrived. The clones are also what the produced
-  // entries hold, so a native save buffer or sidecar offered here is
-  // detached from the caller's own objects before any write. The writer
-  // clones again on arrival, so its own capture contract holds however it
-  // was reached.
+  // Capture the entire offer before loading the writer. The writer and its
+  // entries use these snapshots, so callers can keep editing their originals.
   const captured = structuredClone(offered);
   const capturedProgress = progress === undefined ? undefined : structuredClone(progress);
   const capturedMap = map === undefined ? undefined : structuredClone(map);
@@ -291,14 +285,9 @@ export function readProjectContext(
     envelope.recoveryDraft !== undefined ? readProjectRecovery(envelope.recoveryDraft) : undefined;
   const recoveryDraft =
     recovered === undefined ? undefined : writeProjectRecovery(recovered.base, recovered.recovery);
-  // The `payload` of a claimed sound document source is one bounded byte
-  // field, not fan-out: it is accounted by length against the declared
-  // sound-source byte budget rather than inflating the generic node count
-  // (a valid 65,535-byte document would otherwise refuse like a giant
-  // conversation). Every element still faces the strict envelope reader in
-  // the sources pass below, and only arrays actually sitting in a claimed
-  // `payload` position get this accounting.
-  const soundPayloads = new Set<unknown>();
+  // Sound document payloads can exceed the generic node limit. Mark their
+  // positions so scanRaw can validate the bytes and apply the byte budget.
+  const soundPayloads = new Set<unknown[]>();
   {
     const offeredState: unknown = raw.authoringState;
     const offeredSources =
@@ -340,10 +329,20 @@ export function readProjectContext(
     }
     if (Array.isArray(value)) {
       if (soundPayloads.has(value)) {
-        soundPayloadBytes += value.length;
-        if (soundPayloadBytes > MAX_SOUND_SOURCE_PAYLOAD_BYTES) {
+        if (soundPayloadBytes + value.length > MAX_SOUND_SOURCE_PAYLOAD_BYTES) {
           throw new Error("Project sound document payloads exceed the archive's byte budget.");
         }
+        const invalidByte = value.findIndex(
+          (byte: unknown) =>
+            typeof byte !== "number" || !Number.isInteger(byte) || byte < 0 || byte > 255,
+        );
+        if (invalidByte !== -1) {
+          throw new SoundDocumentError(
+            "invalid-envelope",
+            `Envelope 'payload' byte ${invalidByte} must be an integer in 0..255.`,
+          );
+        }
+        soundPayloadBytes += value.length;
         return;
       }
       for (const item of value) {
@@ -400,7 +399,7 @@ export function readProjectContext(
   const attachmentCache = new Map<string, unknown>();
 
   function restore(value: unknown): unknown {
-    if (Array.isArray(value)) return value.map(restore);
+    if (Array.isArray(value)) return soundPayloads.has(value) ? value : value.map(restore);
     if (value && typeof value === "object") {
       const object = value as Record<string, unknown>;
       if (typeof object["projectImage"] === "string") {

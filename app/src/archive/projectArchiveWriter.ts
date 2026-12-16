@@ -43,20 +43,14 @@ import {
   validateTranscript,
 } from "./projectArchiveShared.ts";
 
-/** The complete, validated entry list for a private project download. */
+/** Prepare a private project download from snapshots owned by the public archive wrapper. */
 export async function collectProjectArchiveEntries(
-  offered: CachedGameData,
+  data: CachedGameData,
   progress?: GameProgress,
   map?: RoomMapSidecar,
   history?: ProjectHistory,
   backup?: BackupReport,
 ): Promise<ZipFileInput[]> {
-  // The offer is captured before the first await suspends the writer for
-  // image hashing: the caller keeps the original objects and may mutate them
-  // meanwhile, and a completed backup must still be the game and the source
-  // metadata that were offered — cloned native bytes and claims, not a
-  // half-mutated mix validated at one moment and serialized at another.
-  const data = structuredClone(offered);
   const entries = gameEntries(data, false);
   // A sound document source claim is admitted only when the strict reader
   // verifies it against this archive's own game — the resolved profile and
