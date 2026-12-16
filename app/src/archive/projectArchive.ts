@@ -24,7 +24,6 @@ import { bytesToBase64 } from "../project/bytes.ts";
 import { validateAuthoringState } from "../../../src/agent/authoringState.ts";
 import { buildView, type BuildViewInput } from "../../../src/view/view.ts";
 import { buildSound, type SoundTrackInput } from "../../../src/agent/soundBuilder.ts";
-import { SoundDocumentError } from "../../../src/sound/document.ts";
 import {
   isSoundDocumentEnvelopeClaim,
   readSoundDocumentSource,
@@ -41,6 +40,7 @@ import type { GameProgress } from "../saves/gameProgress.ts";
 import type { RoomMapSidecar } from "../../../src/agent/roomMap.ts";
 import type { ProjectHistory } from "./historyArchive.ts";
 import {
+  checkProjectArchiveContent,
   gameEntries,
   PROJECT_SESSION_ID_PATTERN,
   validateTranscript,
@@ -178,19 +178,6 @@ function finishArchive(entries: ZipFileInput[]): Uint8Array<ArrayBuffer> {
   return buildZip(entries);
 }
 
-const MAX_PROJECT_DEPTH = 40;
-const MAX_PROJECT_NODES = 25_000;
-const MAX_RECONSTRUCTED_CONTENT_CHARS = 8 * 1024 * 1024;
-
-/**
- * A project archive may carry `agi.sound-document` sources whose `payload`
- * is one bounded byte array — the envelope codec's own 65,535-byte resource
- * bound per claim. Declared total for all claimed payloads: the sources list
- * already caps at 256 entries, so sound bytes together can never exceed
- * 256 × 65,535 — about 16 MB — without counting each byte as a project node.
- */
-const MAX_SOUND_SOURCE_PAYLOAD_BYTES = 256 * 65_535;
-
 export function readProjectContext(
   bytes: Uint8Array,
   entries: Map<string, Uint8Array>,
@@ -285,121 +272,16 @@ export function readProjectContext(
     envelope.recoveryDraft !== undefined ? readProjectRecovery(envelope.recoveryDraft) : undefined;
   const recoveryDraft =
     recovered === undefined ? undefined : writeProjectRecovery(recovered.base, recovered.recovery);
-  // Sound document payloads can exceed the generic node limit. Mark their
-  // positions so scanRaw can validate the bytes and apply the byte budget.
-  const soundPayloads = new Set<unknown[]>();
-  {
-    const offeredState: unknown = raw.authoringState;
-    const offeredSources =
-      offeredState !== null && typeof offeredState === "object" && !Array.isArray(offeredState)
-        ? (offeredState as Record<string, unknown>)["sources"]
-        : undefined;
-    const offeredSounds =
-      offeredSources !== null &&
-      typeof offeredSources === "object" &&
-      !Array.isArray(offeredSources)
-        ? (offeredSources as Record<string, unknown>)["sounds"]
-        : undefined;
-    if (Array.isArray(offeredSounds))
-      for (const entry of offeredSounds) {
-        if (!Array.isArray(entry) || !isSoundDocumentEnvelopeClaim(entry[1])) continue;
-        const payload = (entry[1] as Record<string, unknown>)["payload"];
-        if (Array.isArray(payload)) soundPayloads.add(payload);
-      }
-  }
-
-  let nodeCount = 0;
-  let reconstructedChars = 0;
-  let soundPayloadBytes = 0;
-
-  function scanRaw(value: unknown, depth = 0): void {
-    if (depth > MAX_PROJECT_DEPTH) {
-      throw new Error("Project conversation nesting is too deep.");
-    }
-    nodeCount++;
-    if (nodeCount > MAX_PROJECT_NODES) {
-      throw new Error("Project structure exceeds node count limit.");
-    }
-    if (typeof value === "string") {
-      reconstructedChars += value.length;
-      if (reconstructedChars > MAX_RECONSTRUCTED_CONTENT_CHARS) {
-        throw new Error("Project reconstructed size exceeds content budget.");
-      }
-      return;
-    }
-    if (Array.isArray(value)) {
-      if (soundPayloads.has(value)) {
-        if (soundPayloadBytes + value.length > MAX_SOUND_SOURCE_PAYLOAD_BYTES) {
-          throw new Error("Project sound document payloads exceed the archive's byte budget.");
-        }
-        const invalidByte = value.findIndex(
-          (byte: unknown) =>
-            typeof byte !== "number" || !Number.isInteger(byte) || byte < 0 || byte > 255,
-        );
-        if (invalidByte !== -1) {
-          throw new SoundDocumentError(
-            "invalid-envelope",
-            `Envelope 'payload' byte ${invalidByte} must be an integer in 0..255.`,
-          );
-        }
-        soundPayloadBytes += value.length;
-        return;
-      }
-      for (const item of value) {
-        scanRaw(item, depth + 1);
-      }
-      return;
-    }
-    if (value && typeof value === "object") {
-      const object = value as Record<string, unknown>;
-      if (typeof object["projectImage"] === "string") {
-        if (object["geminiInlineData"] !== undefined) {
-          knownFields(object, ["projectImage", "geminiInlineData", "displayName"]);
-          if (typeof object["geminiInlineData"] !== "boolean") {
-            throw new Error("Invalid project image reference.");
-          }
-          if (object["displayName"] !== undefined && typeof object["displayName"] !== "string") {
-            throw new Error("Invalid project image reference.");
-          }
-        }
-        const path = object["projectImage"];
-        if (!/^IMAGES\/[a-f0-9]{64}\.(png|jpeg|webp)$/.test(path)) {
-          throw new Error("Invalid project image reference.");
-        }
-        const image = entries.get(`${root}${path}`.toUpperCase());
-        if (!image) {
-          throw new Error("A project image attachment is missing.");
-        }
-        const estimatedBase64Chars = Math.ceil((image.length * 4) / 3) + 64;
-        reconstructedChars += estimatedBase64Chars;
-        if (reconstructedChars > MAX_RECONSTRUCTED_CONTENT_CHARS) {
-          throw new Error("Project reconstructed size exceeds content budget.");
-        }
-        return;
-      }
-      for (const [key, child] of Object.entries(object)) {
-        if (["__proto__", "constructor", "prototype"].includes(key)) {
-          throw new Error("Invalid project data key.");
-        }
-        reconstructedChars += key.length;
-        scanRaw(child, depth + 1);
-      }
-    }
-  }
-
-  if (hasConversation) scanRaw(raw.conversation.messages);
-  scanRaw(raw.authoringState);
-  if (raw.conversationHistory) {
-    scanRaw(raw.conversationHistory);
-  }
-  if (raw.references !== undefined) scanRaw(raw.references);
-  if (envelope.chats !== undefined) scanRaw(envelope.chats);
+  const byteArrays = checkProjectArchiveContent(
+    raw,
+    (path) => entries.get(`${root}${path}`.toUpperCase())?.length,
+  );
 
   const base64Cache = new Map<string, string>();
   const attachmentCache = new Map<string, unknown>();
 
   function restore(value: unknown): unknown {
-    if (Array.isArray(value)) return soundPayloads.has(value) ? value : value.map(restore);
+    if (Array.isArray(value)) return byteArrays.has(value) ? value : value.map(restore);
     if (value && typeof value === "object") {
       const object = value as Record<string, unknown>;
       if (typeof object["projectImage"] === "string") {

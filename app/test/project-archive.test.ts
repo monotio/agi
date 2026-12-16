@@ -5,6 +5,8 @@ import { testProjectId } from "./identity.ts";
 import { requireResourceRevision } from "../../src/gameIdentity.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
+import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
+import type { AgentChat, PendingAgentReview } from "../../src/agent/chats.ts";
 import {
   buildProjectZip,
   buildPublicGameZip,
@@ -96,6 +98,121 @@ test("project round trip retains private history and deduplicates images; public
     parent: { project: testProjectId("seed"), revision: requireResourceRevision("2".repeat(64)) },
   });
   assert.equal(JSON.stringify(publicGame).includes("Private local status."), false);
+});
+
+function reviewArchiveFixture(commands = 6500) {
+  const picture = new Uint8Array(commands * 2 + 1);
+  for (let offset = 0; offset < picture.length - 1; offset += 2) {
+    picture[offset] = 0xf0;
+    picture[offset + 1] = 1;
+  }
+  picture[picture.length - 1] = 0xff;
+  const container = createContainer();
+  container.putResource("logic", 0, assembleLogic("return;", { dictionary: new Map() }).payload);
+  container.putResource("picture", 1, picture);
+  container.putFile("WORDS.TOK", new Uint8Array(52));
+  const workspace = writeProjectWorkspace({ "picture:1": picture });
+  const review: PendingAgentReview = {
+    label: "Review picture",
+    messageId: "offer",
+    baseRevision: 0,
+    baseDocumentId: "a".repeat(64),
+    baseCommit: "base",
+    base: workspace,
+    candidate: workspace,
+  };
+  const chat: AgentChat = {
+    id: "chat",
+    title: "Picture",
+    provider: "stub",
+    model: "stub",
+    transcript: [],
+    messages: [{ id: "offer", role: "assistant", text: "Review the picture." }],
+  };
+  const data = {
+    projectId: testProjectId("picture-review"),
+    title: "Picture review",
+    authoredAt: "2026-01-01",
+    files: Object.fromEntries(container.files),
+    words: [] as [string, number][],
+    chats: {
+      format: "monotio.agi.chats" as const,
+      version: 1 as const,
+      active: chat.id,
+      chats: [chat],
+    },
+  };
+  return { data, chat, review, workspace };
+}
+
+test("a Project backup reopens a pending review with a native picture in both workspaces", async () => {
+  const { data, chat, review } = reviewArchiveFixture();
+  const withoutReview = await readGameZip(await buildProjectZip(data));
+  assert.deepEqual(withoutReview.project?.chats, data.chats);
+
+  chat.pendingReview = review;
+  const opened = await readGameZip(await buildProjectZip(data));
+  assert.deepEqual(opened.project?.chats, data.chats);
+  assert.deepEqual(opened.files, withoutReview.files);
+});
+
+test("Project backups preserve base images, retained reviews and captured resource workspaces", async () => {
+  const { data, chat, review, workspace } = reviewArchiveFixture(13_000);
+  const empty = writeProjectWorkspace({});
+  chat.pendingReview = { ...review, base: empty, baseImage: workspace, candidate: empty };
+  chat.messages.push(
+    {
+      id: "retained",
+      role: "assistant",
+      text: "Review retained.",
+      review: { ...review, messageId: "retained", baseImage: workspace },
+    },
+    {
+      id: "read",
+      role: "assistant",
+      text: "Picture inspected.",
+      result: {
+        kind: "resources",
+        documentId: review.baseDocumentId,
+        resources: ["picture:1"],
+        snapshot: workspace,
+        resourceSnapshots: { "picture:1": workspace },
+      },
+    },
+  );
+  assert.deepEqual((await readGameZip(await buildProjectZip(data))).project?.chats, data.chats);
+});
+
+test("Project imports validate review bytes and count workspace lookalikes outside chats", async () => {
+  const { data, chat, review, workspace } = reviewArchiveFixture(13_000);
+  const importProject = (extra: Record<string, unknown> = {}) =>
+    readGameZip(
+      buildZip([
+        ...Object.entries(data.files).map(([name, bytes]) => ({ name, data: bytes })),
+        {
+          name: "PROJECT.JSON",
+          data: JSON.stringify({
+            format: "monotio.agi.project",
+            version: 1,
+            chats: data.chats,
+            ...extra,
+          }),
+        },
+      ]),
+    );
+
+  chat.pendingReview = review;
+  await assert.rejects(importProject({ authoringState: { extra: workspace } }), /node count limit/);
+
+  chat.pendingReview = {
+    ...review,
+    candidate: {
+      ...workspace,
+      documents: [{ key: "picture:1", content: { type: "bytes", bytes: [0xf0, 256, 0xff] } }],
+    },
+  };
+  await assert.rejects(importProject(), /picture:1.*non-byte value/);
+  await assert.rejects(buildProjectZip(data), /picture:1.*non-byte value/);
 });
 
 test("project import rejects privileged messages and remote attachments", async () => {

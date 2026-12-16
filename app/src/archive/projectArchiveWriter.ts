@@ -38,6 +38,7 @@ import { historyArchiveData, type ProjectHistory } from "./historyArchive.ts";
 import type { BackupReport } from "./historyBackup.ts";
 import type { CachedGameData } from "../project/gameTypes.ts";
 import {
+  checkProjectArchiveContent,
   gameEntries,
   PROJECT_SESSION_ID_PATTERN,
   validateTranscript,
@@ -136,7 +137,11 @@ export async function collectProjectArchiveEntries(
       const [, mime, b64] = /^data:(image\/[^;]+);base64,(.*)$/.exec(value)!;
       return { projectImage: await attach(b64!, mime!) };
     }
-    if (Array.isArray(value)) return Promise.all(value.map(visit));
+    if (Array.isArray(value)) {
+      // Native payloads are already captured and have no image references to rewrite.
+      if (value.every((item: unknown) => typeof item === "number")) return value;
+      return Promise.all(value.map(visit));
+    }
     if (value && typeof value === "object") {
       const object = value as Record<string, unknown>;
       if (
@@ -264,20 +269,21 @@ export async function collectProjectArchiveEntries(
       ? undefined
       : writeProjectHistory(readProjectHistory(data.projectHistory, sha256HexSync), sha256HexSync);
   const images = externalizeImageAttachments(workspace, projectHistory, entries);
-  entries.push({
-    name: "PROJECT.JSON",
-    data: JSON.stringify({
-      authoringConventions: projectConventions(data),
-      format: "monotio.agi.project",
-      version: 1,
-      ...(data.chats !== undefined ? { chats: await visit(readAgentChats(data.chats)) } : {}),
-      ...(images.history !== undefined ? { projectHistory: images.history } : {}),
-      ...(agent ?? {}),
-      authoringState: data.authoringState ?? {},
-      ...(recoveryDraft !== undefined ? { recoveryDraft } : {}),
-      ...(images.workspace !== undefined ? { workspace: images.workspace } : {}),
-      ...(references !== undefined ? { references } : {}),
-    }),
-  });
+  const chats = data.chats === undefined ? undefined : await visit(readAgentChats(data.chats));
+  const project = {
+    authoringConventions: projectConventions(data),
+    format: "monotio.agi.project",
+    version: 1,
+    ...(chats !== undefined ? { chats } : {}),
+    ...(images.history !== undefined ? { projectHistory: images.history } : {}),
+    ...(agent ?? {}),
+    authoringState: data.authoringState ?? {},
+    ...(recoveryDraft !== undefined ? { recoveryDraft } : {}),
+    ...(images.workspace !== undefined ? { workspace: images.workspace } : {}),
+    ...(references !== undefined ? { references } : {}),
+  };
+  const entrySizes = new Map(entries.map(({ name, data }) => [name.toUpperCase(), data.length]));
+  checkProjectArchiveContent(project, (path) => entrySizes.get(path.toUpperCase()));
+  entries.push({ name: "PROJECT.JSON", data: JSON.stringify(project) });
   return entries;
 }

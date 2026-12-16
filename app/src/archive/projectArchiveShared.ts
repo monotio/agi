@@ -13,10 +13,180 @@ import { publicGameMetadata, isPlayableFileName } from "../project/gameMetadata.
 import { buildObjectFile } from "../../../src/agent/agentState.ts";
 import { detectProfile } from "../../../src/runtime/profile.ts";
 import type { CachedGameData } from "../project/gameTypes.ts";
+import {
+  PROJECT_WORKSPACE_FORMAT,
+  PROJECT_WORKSPACE_LIMITS,
+} from "../../../src/authoring/projectWorkspace.ts";
+import { SoundDocumentError } from "../../../src/sound/document.ts";
+import { isSoundDocumentEnvelopeClaim } from "../../../src/sound/source.ts";
 
 export { validateTranscript } from "./projectConversation.ts";
 
 export const PROJECT_SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
+
+const MAX_PROJECT_DEPTH = 40;
+const MAX_PROJECT_NODES = 25_000;
+const MAX_RECONSTRUCTED_CONTENT_CHARS = 8 * 1024 * 1024;
+// Up to 256 SOUND sources with a 65,535-byte resource per source.
+const MAX_SOUND_SOURCE_PAYLOAD_BYTES = 256 * 65_535;
+
+type ArchiveField = readonly [key: string | number, value: unknown];
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** Recognize byte content only at workspace positions admitted by the chat codec. */
+function chatWorkspaceDocument(path: readonly ArchiveField[]): string | undefined {
+  if (path[0]?.[0] !== "chats" || path[1]?.[0] !== "chats" || typeof path[2]?.[0] !== "number")
+    return undefined;
+  const [workspace, documents, document, content, bytes] = path.slice(-5);
+  if (
+    record(workspace?.[1])?.["format"] !== PROJECT_WORKSPACE_FORMAT ||
+    documents?.[0] !== "documents" ||
+    typeof document?.[0] !== "number" ||
+    content?.[0] !== "content" ||
+    record(content[1])?.["type"] !== "bytes" ||
+    bytes?.[0] !== "bytes"
+  )
+    return undefined;
+  const key = record(document[1])?.["key"];
+  if (typeof key !== "string") return undefined;
+  const reviewWorkspace =
+    workspace?.[0] === "base" || workspace?.[0] === "baseImage" || workspace?.[0] === "candidate";
+  if (path.length === 9 && path[3]?.[0] === "pendingReview" && reviewWorkspace) return key;
+  if (path[3]?.[0] !== "messages" || typeof path[4]?.[0] !== "number") return undefined;
+  const field = path[5];
+  if (path.length === 11 && field?.[0] === "review" && reviewWorkspace) return key;
+  if (field?.[0] !== "result" || record(field[1])?.["kind"] !== "resources") return undefined;
+  if (path.length === 11 && workspace?.[0] === "snapshot") return key;
+  if (path.length === 12 && path[6]?.[0] === "resourceSnapshots") return key;
+  return undefined;
+}
+
+/** Check the limits of the stored content before restoring or offering a Project ZIP. */
+export function checkProjectArchiveContent(
+  project: {
+    conversation?: { messages?: unknown };
+    authoringState: unknown;
+    conversationHistory?: unknown;
+    references?: unknown;
+    chats?: unknown;
+  },
+  imageSize: (path: string) => number | undefined,
+): ReadonlySet<unknown[]> {
+  const path: ArchiveField[] = [];
+  const byteArrays = new Set<unknown[]>();
+  let nodeCount = 0;
+  let reconstructedChars = 0;
+  let soundBytes = 0;
+  let chatWorkspaceBytes = 0;
+
+  function countChars(chars: number): void {
+    reconstructedChars += chars;
+    if (reconstructedChars > MAX_RECONSTRUCTED_CONTENT_CHARS)
+      throw new Error("Project reconstructed size exceeds content budget.");
+  }
+
+  function scan(key: string | number, value: unknown): void {
+    if (path.length > MAX_PROJECT_DEPTH)
+      throw new Error("Project conversation nesting is too deep.");
+    if (++nodeCount > MAX_PROJECT_NODES)
+      throw new Error("Project structure exceeds node count limit.");
+    if (typeof value === "string") countChars(value.length);
+    if (!value || typeof value !== "object") return;
+    path.push([key, value]);
+    if (Array.isArray(value)) {
+      const soundPayload =
+        path.length === 6 &&
+        path[0]?.[0] === "authoringState" &&
+        path[1]?.[0] === "sources" &&
+        path[2]?.[0] === "sounds" &&
+        typeof path[3]?.[0] === "number" &&
+        path[4]?.[0] === 1 &&
+        isSoundDocumentEnvelopeClaim(path[4][1]) &&
+        key === "payload";
+      const document = key === "bytes" ? chatWorkspaceDocument(path) : undefined;
+      if (soundPayload || document !== undefined) {
+        if (soundPayload) {
+          soundBytes += value.length;
+          if (soundBytes > MAX_SOUND_SOURCE_PAYLOAD_BYTES)
+            throw new Error("Project sound document payloads exceed the archive's byte budget.");
+        }
+        if (document !== undefined) {
+          const limit = document.startsWith("attachment:")
+            ? PROJECT_WORKSPACE_LIMITS.maxAttachmentBytes
+            : PROJECT_WORKSPACE_LIMITS.maxDocumentBytes;
+          if (value.length > limit)
+            throw new Error(
+              `Invalid project workspace: document '${document}' payload exceeds the per-document limit.`,
+            );
+          chatWorkspaceBytes += value.length;
+          if (chatWorkspaceBytes > PROJECT_WORKSPACE_LIMITS.maxTotalBytes)
+            throw new Error("Project chat workspace payloads exceed the archive's byte budget.");
+        }
+        const invalidByte = value.findIndex(
+          (byte: unknown) =>
+            typeof byte !== "number" || !Number.isInteger(byte) || byte < 0 || byte > 255,
+        );
+        if (invalidByte !== -1) {
+          if (soundPayload)
+            throw new SoundDocumentError(
+              "invalid-envelope",
+              `Envelope 'payload' byte ${invalidByte} must be an integer in 0..255.`,
+            );
+          throw new Error(
+            `Invalid project workspace: document '${document}' byte payload holds a non-byte value.`,
+          );
+        }
+        byteArrays.add(value);
+      } else {
+        for (let index = 0; index < value.length; index++) scan(index, value[index]);
+      }
+    } else {
+      const object = value as Record<string, unknown>;
+      const image = object["projectImage"];
+      if (typeof image === "string") {
+        if (object["geminiInlineData"] !== undefined) {
+          if (
+            Object.keys(object).some(
+              (field) => !["projectImage", "geminiInlineData", "displayName"].includes(field),
+            )
+          )
+            throw new Error("Invalid or unknown project field.");
+          if (
+            typeof object["geminiInlineData"] !== "boolean" ||
+            (object["displayName"] !== undefined && typeof object["displayName"] !== "string")
+          )
+            throw new Error("Invalid project image reference.");
+        }
+        if (!/^IMAGES\/[a-f0-9]{64}\.(png|jpeg|webp)$/.test(image))
+          throw new Error("Invalid project image reference.");
+        const size = imageSize(image);
+        if (size === undefined) throw new Error("A project image attachment is missing.");
+        countChars(Math.ceil((size * 4) / 3) + 64);
+      } else {
+        for (const [field, child] of Object.entries(object)) {
+          if (["__proto__", "constructor", "prototype"].includes(field))
+            throw new Error("Invalid project data key.");
+          if (child === undefined) continue; // Omitted by the archive JSON writer.
+          countChars(field.length);
+          scan(field, child);
+        }
+      }
+    }
+    path.pop();
+  }
+
+  if (project.conversation !== undefined) scan("messages", project.conversation.messages);
+  scan("authoringState", project.authoringState);
+  if (project.conversationHistory) scan("conversationHistory", project.conversationHistory);
+  if (project.references !== undefined) scan("references", project.references);
+  if (project.chats !== undefined) scan("chats", project.chats);
+  return byteArrays;
+}
 
 /**
  * Only current game resources and interpreter identification travel publicly.
