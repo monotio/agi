@@ -128,6 +128,7 @@ function coversPart(retry: EditTarget, failed: EditTarget): boolean {
       !attempted || attempted.kind === "picture with priority" || !!retry.generatedViewReplacement
     );
   if (!attempted) return true;
+  if (failed.generatedViewReplacement && !retry.generatedViewReplacement) return false;
   switch (part.kind) {
     case "picture with priority":
       return attempted.kind === part.kind;
@@ -150,7 +151,8 @@ function touchesPart(retry: EditTarget, failed: EditTarget): boolean {
   if (coversPart(retry, failed)) return true;
   const part = failed.part;
   const attempted = retry.part;
-  if (!part || part.kind === "picture with priority") return true;
+  if (!part || part.kind === "picture with priority" || failed.generatedViewReplacement)
+    return true;
   if (part.kind === "view loops" && attempted?.kind === "view loops")
     return attempted.loops.some((loop) => part.loops.includes(loop));
   return (
@@ -186,7 +188,7 @@ function editContents(documents: Documents, profileId: ProfileId) {
     hasPriority(key: string) {
       return picture(key)?.priority.some((priority) => priority !== 4) ?? false;
     },
-    read({ key, part }: EditTarget): ProjectContent | undefined {
+    read({ key, part, generatedViewReplacement }: EditTarget): ProjectContent | undefined {
       const content = documents[key];
       if (!part || content === undefined) return content;
       if (part.kind === "picture with priority") {
@@ -231,16 +233,16 @@ function editContents(documents: Documents, profileId: ProfileId) {
         )
       )
         return undefined;
-      return JSON.stringify(
-        loops.map((cels) =>
+      const artwork = (generatedViewReplacement ? view.loops.map(({ cels }) => cels) : loops).map(
+        (cels) =>
           cels!.map(({ width, height, transparent, pixels }) => [
             width,
             height,
             transparent,
             pixels.join(","),
           ]),
-        ),
       );
+      return JSON.stringify(generatedViewReplacement ? [view.description ?? "", artwork] : artwork);
     },
   };
 }
@@ -293,11 +295,14 @@ export function createRevisionEdits(profileId: ProfileId) {
               replacement === undefined || !sameProjectContent(replacement, after[key]),
           );
           for (const target of changed.length ? changed : targets)
-            rejected.set(JSON.stringify([target.key, target.part]), {
-              target,
-              before: content.read(target),
-              removal: target.content === null,
-            });
+            rejected.set(
+              JSON.stringify([target.key, target.part, target.generatedViewReplacement]),
+              {
+                target,
+                before: content.read(target),
+                removal: target.content === null,
+              },
+            );
           return;
         }
         if (!before || !after) return;

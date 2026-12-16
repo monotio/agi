@@ -1695,6 +1695,11 @@ for (const retry of [
   "one of two failed loops",
   "both failed loops",
   "whole VIEW",
+  "in-place retry after failed replacement",
+  "in-place retry after both scopes fail",
+  "replacement with unchanged standing art",
+  "whole VIEW source fallback",
+  "whole VIEW source fallback with transparent standing art",
   "replacement with a placeholder loop",
 ] as const) {
   test(`A follow-up can finish only when generated art repairs the rejected VIEW loops (${retry})`, async () => {
@@ -1722,7 +1727,17 @@ for (const retry of [
       input: { ...art.input, loop, num, replace },
     });
     const twoFailures = retry === "one of two failed loops" || retry === "both failed loops";
-    const wholeView = retry === "whole VIEW";
+    const bothScopes = retry === "in-place retry after both scopes fail";
+    const sameStandingArt = retry === "replacement with unchanged standing art";
+    const sourceFallback =
+      retry === "whole VIEW source fallback" ||
+      retry === "whole VIEW source fallback with transparent standing art";
+    const replaceRetry = retry === "whole VIEW" || sameStandingArt;
+    const failedReplacement =
+      replaceRetry ||
+      sourceFallback ||
+      bothScopes ||
+      retry === "in-place retry after failed replacement";
     const placeholderLoop = retry === "replacement with a placeholder loop";
     const failure = "Image generator busy";
     let generations = 0;
@@ -1735,16 +1750,26 @@ for (const retry of [
           { id: "logic", name: "write_logic", input: { room: 0, source } },
         ],
         followup: [
-          artForLoop("rejected", placeholderLoop ? 2 : 0, 7, wholeView),
+          artForLoop("rejected", placeholderLoop ? 2 : 0, 7, failedReplacement),
           ...(twoFailures ? [artForLoop("rejected-loop-1", 1)] : []),
+          ...(bothScopes ? [artForLoop("rejected-in-place", 0)] : []),
         ],
         retry: () => [
-          artForLoop(
-            "retry",
-            placeholderLoop ? 3 : retry === "different loop" ? 1 : 0,
-            retry === "different VIEW" ? 8 : 7,
-            wholeView || placeholderLoop,
-          ),
+          sourceFallback
+            ? {
+                id: "retry",
+                name: "write_view",
+                input: {
+                  num: 7,
+                  source: `view\ncel standing 1 1 0\n${retry === "whole VIEW source fallback" ? "2" : "."}\nendcel\nloop 0 standing\nendview`,
+                },
+              }
+            : artForLoop(
+                "retry",
+                placeholderLoop ? 3 : retry === "different loop" ? 1 : 0,
+                retry === "different VIEW" ? 8 : 7,
+                replaceRetry || placeholderLoop,
+              ),
           ...(retry === "both failed loops" ? [artForLoop("retry-loop-1", 1)] : []),
         ],
         imageGenerator: {
@@ -1752,10 +1777,10 @@ for (const retry of [
           model: "stub",
           supportsTransparency: true,
           async generate() {
-            if (++generations === 3 || (twoFailures && generations === 4))
+            if (++generations === 3 || ((twoFailures || bothScopes) && generations === 4))
               return { ok: false, error: failure };
             const rgba = new Uint8Array(12 * 12 * 4);
-            const green = generations > 3 && retry !== "same artwork";
+            const green = generations > 3 && retry !== "same artwork" && !sameStandingArt;
             for (let y = 2; y < 10; y++) {
               for (let x = 2; x < 10; x++)
                 rgba.set(green ? [0, 170, 0, 255] : [170, 0, 0, 255], (y * 12 + x) * 4);
@@ -1775,11 +1800,13 @@ for (const retry of [
       });
       assert.equal(results["rejected"]?.error, failure);
       if (twoFailures) assert.equal(results["rejected-loop-1"]?.error, failure);
+      if (bothScopes) assert.equal(results["rejected-in-place"]?.error, failure);
       assert.equal(results["retry"]?.success, true, results["retry"]?.error);
       if (retry === "both failed loops")
         assert.equal(results["retry-loop-1"]?.success, true, results["retry-loop-1"]?.error);
 
-      const repaired = retry === "same loop" || retry === "both failed loops" || wholeView;
+      const replaced = replaceRetry || retry === "whole VIEW source fallback";
+      const repaired = retry === "same loop" || retry === "both failed loops" || replaced;
       assert.equal(results["revised-finish"]?.success, repaired, results["revised-finish"]?.error);
       const review = agent.pending();
       assert.ok(review);
@@ -1794,9 +1821,14 @@ for (const retry of [
       });
       const payload = openContainer(compiled.files()).getResource("view", 7);
       assert.ok(payload);
+      const expectedColors = replaced
+        ? [sameStandingArt ? 4 : 2]
+        : [repaired ? 2 : 4, retry === "both failed loops" ? 2 : 4];
       assert.deepEqual(
-        parseView(payload).loops.map(({ cels }) => cels[0]!.pixels[0]),
-        wholeView ? [2] : [repaired ? 2 : 4, retry === "both failed loops" ? 2 : 4],
+        parseView(payload).loops.map(({ cels }) => cels[0]!.pixels),
+        expectedColors.map((color) =>
+          new Uint8Array(retry === "whole VIEW source fallback" ? 1 : 32).fill(color),
+        ),
       );
       const reply = agent.current().messages.find((message) => message.id === review.messageId);
       assert.ok(reply);
@@ -1810,6 +1842,9 @@ for (const retry of [
       await agent.approve();
       assert.deepEqual(session.model.capture().read("view:7")?.content, view);
       assert.equal(session.model.capture().read("logic:0")?.content, source);
+      const applied = session.model.capture().lastAdmissibleBuild;
+      assert.ok(applied);
+      assert.deepEqual(openContainer(applied.files()).getResource("view", 7), payload);
     } finally {
       session.dispose();
     }
