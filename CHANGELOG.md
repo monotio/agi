@@ -5,6 +5,31 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 ## [Unreleased]
 
+## [1.3.3] - 2026-12-16
+
+Project export reliability, AI authoring ergonomics, and a 13-inch laptop UX refresh across Home, Play, and Create.
+
+### Added
+
+- Collapsible sections in the Create Parts sidebar with `ROOMS` first, a `Find part…` quick-open trigger, a desktop `Parts` toggle (`⌘B` / `Ctrl+B`), and `GAME STATE` collapsed by default.
+- Direct `All cels` and `+ Loop` controls in the View editor at laptop widths, plus a `Done` action on the contact sheet.
+- Keyboard shortcuts sheets for LOGIC and Sound editors, and `⌘I` / `Ctrl+I` to toggle the Inspector in Play mode.
+
+### Changed
+
+- Create mode defaults to Side-by-side (`38%` game / `62%` editor) at `1200 px` and wider, remembers separate split sizes for Side-by-side and Stacked layouts, and auto-folds Parts when Agent opens below `1440 px`.
+- Merged secondary actions (`Change number…`, `Format document`) into the tab bar’s `More actions` menu so `Sound` and shared `LOGIC` tabs no longer reserve an empty second toolbar row.
+- Compacted chrome across Home, Play, Picture, View, Sound, Words, Objects, Messages, Debug, History, and Settings so primary shelves, canvases, piano roll, and controls fit comfortably on `1280×720` screens.
+- Improved AI authoring tools and prompts: documented the 9-checkpoint `captureTicks` cap, returned the `# Priority` summary from `generate_picture_art`, guided `write_view` for small props under 14 px, and synced template titles when switching templates in Create.
+
+### Fixed
+
+- Fixed Project downloads failing on AI-generated games with `"Project reconstructed size exceeds content budget."`: PNG outputs now use lossless DEFLATE compression, exporting losslessly recompresses previously stored uncompressed PNGs, and the reconstructed content budget accommodates full multi-room projects.
+- Fixed a close-and-reopen race in the Play Inspector, prevented `⌘↵` / `Ctrl+Enter` from inadvertently triggering Agent approval, and fixed the blank Keyboard Shortcuts dialog in LOGIC and Sound editors.
+- Fixed Picture editor toolbar wrap detection, revealed the Stand-in readout on `Items`, teleported the drawing-color picker so it stays unclipped, kept zoom controls visible in narrow status bars, and kept the guided `Add` popover and remix notice clear of editor controls and the status bar.
+- Fixed multi-row sprite-sheet slicing to prefer the nominal grid before gutter fallbacks, removed an unused View grid row, fixed the stretched Launch hero preview canvas, and fixed a Parts sidebar hover/focus layout shift that could swallow clicks on neighboring rows.
+- Fixed the workspace splitter width beside the Agent drawer, `TableEditor` diagnostic row focusing, and an inactive `Generate` button in the Picture trace panel.
+
 ## [1.3.2] - 2026-12-16
 
 ### Added
