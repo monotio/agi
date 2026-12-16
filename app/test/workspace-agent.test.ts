@@ -1386,8 +1386,11 @@ for (const mode of ["review", "auto"] as const) {
     "lost reply",
     "incomplete repair",
     "repair",
+    "corrected answer",
     "withdraw and start over",
     "cancel",
+    "cancel after answer",
+    "cancel at review",
   ] as const) {
     test(`Follow-ups keep the proposal and its answers in sync (${mode}, ${scenario})`, async () => {
       const { session } = fixture();
@@ -1462,7 +1465,25 @@ for (const mode of ["review", "auto"] as const) {
             if (scenario === "cancel") {
               return { text: `Follow-up answer: ${abandonedAnswer}`, toolCalls: [read] };
             }
+            if (scenario === "cancel after answer" || scenario === "cancel at review") {
+              if (requests === 2) {
+                if (scenario === "cancel after answer") agent.steer("Which command reads it?");
+                return {
+                  text: `Follow-up answer: ${abandonedAnswer}`,
+                  toolCalls: [
+                    { id: "green", name: "write_logic", input: { room: 0, source: green } },
+                    { ...finish, id: "green-finish" },
+                  ],
+                };
+              }
+              reading.resolve();
+              await next.promise;
+              return { toolCalls: [] };
+            }
             return {
+              ...(scenario === "corrected answer"
+                ? { text: `Follow-up answer: ${abandonedAnswer}` }
+                : {}),
               toolCalls: [
                 badEdit,
                 {
@@ -1491,6 +1512,16 @@ for (const mode of ["review", "auto"] as const) {
               await next.promise;
               return { toolCalls: [] };
             }
+            if (scenario === "corrected answer")
+              return completions === 1
+                ? {
+                    text: "Follow-up answer: The sign says Yellow.",
+                    toolCalls: [
+                      { id: "yellow", name: "write_logic", input: { room: 0, source: yellow } },
+                      { id: "run", name: "run_game_tests", input: { names: null } },
+                    ],
+                  }
+                : { toolCalls: [{ ...finish, id: "corrected" }] };
             if (scenario === "repair" || scenario === "incomplete repair") {
               if (completions === 1)
                 return {
@@ -1536,6 +1567,9 @@ for (const mode of ["review", "auto"] as const) {
         }),
       });
       agent.autoApprove = mode === "auto";
+      const unsubscribe = agent.subscribe(() => {
+        if (scenario === "cancel at review" && agent.pending()) agent.cancel();
+      });
       try {
         const running = agent.send("Add a Blue sign");
         agent.steer(
@@ -1551,12 +1585,19 @@ for (const mode of ["review", "auto"] as const) {
           agent.steer("Make the sign Green");
           next.resolve();
         }
-        if (scenario === "cancel") {
-          await Promise.race([reading.promise, running]);
-          agent.cancel();
+        if (
+          scenario === "cancel" ||
+          scenario === "cancel after answer" ||
+          scenario === "cancel at review"
+        ) {
+          if (scenario !== "cancel at review") await Promise.race([reading.promise, running]);
+          if (scenario === "cancel after answer")
+            assert.equal(results["green-finish"]?.success, true);
+          if (scenario !== "cancel at review") agent.cancel();
           next.resolve();
           await assert.rejects(running, /cancelled/);
           assert.equal(agent.pending(), null);
+          assert.equal(agent.current().pendingReview, undefined);
           assert.equal(session.model.capture().read("logic:0")?.content, "return;");
           assert.ok(
             !agent.current().messages.some((message) => message.text.includes(abandonedAnswer)),
@@ -1576,7 +1617,11 @@ for (const mode of ["review", "auto"] as const) {
           scenario === "lost reply" ||
           scenario === "incomplete repair";
         const source =
-          scenario === "repair" ? green : scenario === "withdraw and start over" ? yellow : blue;
+          scenario === "repair"
+            ? green
+            : scenario === "withdraw and start over" || scenario === "corrected answer"
+              ? yellow
+              : blue;
         if (mode === "auto" && !manuallyReview) {
           assert.equal(agent.pending(), null);
           assert.equal(session.model.capture().read("logic:0")?.content, source);
@@ -1601,6 +1646,12 @@ for (const mode of ["review", "auto"] as const) {
           assert.equal(results["repaired"]?.success, true);
           assert.equal(results["repaired-source"]?.message?.split("\n").at(-1), green);
           assert.ok(reply.text.includes(abandonedAnswer));
+        } else if (scenario === "corrected answer") {
+          assert.equal(results["bad"]?.success, false);
+          assert.equal(results["run"]?.success, true, results["run"]?.error);
+          assert.equal(results["corrected"]?.success, true, results["corrected"]?.error);
+          assert.match(reply.text, /The sign says Yellow/);
+          assert.doesNotMatch(reply.text, /The sign says Green/);
         } else if (scenario === "withdraw and start over") {
           assert.equal(results["discard"]?.success, true);
           assert.equal(results["new-source"]?.message?.split("\n").at(-1), yellow);
@@ -1626,6 +1677,7 @@ for (const mode of ["review", "auto"] as const) {
           assert.equal(agent.current().pendingReview?.label, "Blue sign");
         }
       } finally {
+        unsubscribe();
         initial.resolve();
         next.resolve();
         session.dispose();
@@ -1634,10 +1686,56 @@ for (const mode of ["review", "auto"] as const) {
   }
 }
 
+test("A native write supersedes its part of a mixed proposal before steering", async () => {
+  const { session } = fixture();
+  const green = 'print("Green"); return;';
+  const picture = "vis 2\nfill 0,0\nend\n";
+  try {
+    const { agent, results } = await runArtFollowup({
+      session,
+      initial: [
+        {
+          id: "proposal",
+          name: "propose_changes",
+          input: {
+            label: "Sign and scene",
+            changes: [
+              { key: "logic:0", content: 'print("Blue"); return;' },
+              { key: "picture:1", content: picture },
+            ],
+          },
+        },
+        { id: "green", name: "write_logic", input: { room: 0, source: green } },
+        { id: "read", name: "read_logic", input: { num: 0, offset: null, limit: null } },
+        {
+          id: "document",
+          name: "read_document",
+          input: { key: "logic:0", offset: null, limit: null },
+        },
+      ],
+      followup: [],
+      followupText: "The sign says Green.",
+      retry: () => [],
+    });
+    assert.equal(results["proposal"]?.success, true);
+    assert.equal(results["green"]?.success, true);
+    assert.equal(results["read"]?.details?.["source"], green);
+    assert.equal(results["document"]?.message?.split("\n").at(-1), green);
+    assert.deepEqual(agent.pending()?.changes(), [
+      { key: "logic:0", content: green },
+      { key: "picture:1", content: picture },
+    ]);
+    assert.match(agent.current().messages.at(-1)?.text ?? "", /The sign says Green/);
+  } finally {
+    session.dispose();
+  }
+});
+
 async function runArtFollowup(options: {
   session: ReturnType<typeof fixture>["session"];
   initial: LlmTurnResult["toolCalls"];
   followup: LlmTurnResult["toolCalls"];
+  followupText?: string;
   retry: (results: Record<string, AgentToolResult>) => LlmTurnResult["toolCalls"];
   refine?: ((results: Record<string, AgentToolResult>) => LlmTurnResult["toolCalls"]) | undefined;
   imageGenerator?: AgentImageGenerator;
@@ -1659,7 +1757,11 @@ async function runArtFollowup(options: {
         for (const { toolCallId, result } of entries) results[toolCallId] = result;
       },
       async sendUserMessage() {
-        if (++requests === 2) return { toolCalls: options.followup };
+        if (++requests === 2)
+          return {
+            toolCalls: options.followup,
+            ...(options.followupText ? { text: options.followupText } : {}),
+          };
         assert.equal(requests, 1);
         await initial.promise;
         return { toolCalls: [...options.initial, { id: "initial-finish", ...finish }] };
@@ -1685,6 +1787,58 @@ async function runArtFollowup(options: {
   await running;
   assert.equal(results["initial-finish"]?.success, true, results["initial-finish"]?.error);
   return { agent, results };
+}
+
+for (const retry of [
+  "restore source",
+  "delete instead",
+  "edit after an unknown failure",
+] as const) {
+  test(`A PICTURE retry respects the failed operation (${retry})`, async () => {
+    const { session, documents } = fixture();
+    const write = (id: string, source: string) => ({
+      id,
+      name: "write_picture",
+      input: { room: 1, source },
+    });
+    const unknown = retry === "edit after an unknown failure";
+    const updated = "vis 2\nfill 0,0\nend\n";
+    try {
+      const { agent, results } = await runArtFollowup({
+        session,
+        initial: [write("initial", updated)],
+        followup: [
+          unknown
+            ? {
+                id: "rejected",
+                name: "trace_an_image",
+                input: { target: "picture:1", image: "0".repeat(64), opacity: 0.5 },
+              }
+            : write("rejected", "vis invalid\nend\n"),
+        ],
+        retry: () => [
+          retry === "delete instead"
+            ? {
+                id: "retry",
+                name: "propose_changes",
+                input: { label: "Delete scene", changes: [{ key: "picture:1", content: null }] },
+              }
+            : write("retry", documents["picture:1"]),
+        ],
+      });
+      assert.match(results["rejected"]?.error ?? "", unknown ? /image/i : /did not compile/i);
+      assert.equal(results["retry"]?.success, true, results["retry"]?.error);
+      if (retry === "restore source") {
+        assert.equal(results["revised-finish"]?.success, true, results["revised-finish"]?.error);
+        assert.equal(agent.pending(), null);
+      } else {
+        assert.match(results["revised-finish"]?.error ?? "", /Repair or withdraw/);
+        assert.deepEqual(agent.pending()?.changes(), [{ key: "picture:1", content: updated }]);
+      }
+    } finally {
+      session.dispose();
+    }
+  });
 }
 
 for (const retry of [
@@ -1856,6 +2010,14 @@ for (const scenario of [
   { retry: "remap transparent pixels", row: "4.44", nextRow: "4.44", key: "1", replace: false },
   { retry: "swap unused indices", row: "4444", nextRow: "4444", key: "1", replace: true },
   { retry: "change opacity", row: "4.44", nextRow: "4444", key: "0", replace: true },
+  { retry: "remap a rejected cel", row: "4.44", nextRow: "4.44", key: "1", replace: false },
+  {
+    retry: "change a rejected cel's opacity",
+    row: "4.44",
+    nextRow: "4444",
+    key: "0",
+    replace: false,
+  },
 ] as const) {
   test(`A generated VIEW follow-up requires a visible repair (${scenario.retry})`, async () => {
     const { parseView } = await import("../../src/view/view.ts");
@@ -1886,13 +2048,26 @@ for (const scenario of [
       },
     };
     const dropDescription = retry === "drop the description";
+    const celRetry = retry.includes("rejected cel");
     const failure = "Image generator busy";
     let generations = 0;
     try {
       const { agent, results } = await runArtFollowup({
         session,
         initial: [write("lantern", row, "0")],
-        followup: [{ id: "rejected", ...art }],
+        followup: [
+          celRetry
+            ? {
+                id: "rejected",
+                name: "edit_cels",
+                input: {
+                  num: 7,
+                  expectedRevision: "stale",
+                  patches: [{ loop: 0, cel: 0, rows: null, recolor: [{ from: 4, to: 2 }] }],
+                },
+              }
+            : { id: "rejected", ...art },
+        ],
         retry: () => [
           dropDescription ? { id: "retry", ...art } : write("retry", nextRow, key),
           { id: "read-retry", name: "read_view", input: { num: 7, cels: null, rows: true } },
@@ -1921,7 +2096,8 @@ for (const scenario of [
         },
       });
       assert.equal(results["lantern"]?.success, true, results["lantern"]?.error);
-      assert.equal(results["rejected"]?.error, failure);
+      if (celRetry) assert.match(results["rejected"]?.error ?? "", /Stale view/);
+      else assert.equal(results["rejected"]?.error, failure);
       assert.equal(results["retry"]?.success, true, results["retry"]?.error);
       const candidate = results["read-retry"]?.details;
       assert.ok(candidate);
@@ -1930,7 +2106,7 @@ for (const scenario of [
         { loop: 0, cel: 0, rows: Array<string>(8).fill(nextRow.replaceAll(".", key)) },
       ]);
 
-      const repaired = retry === "change opacity";
+      const repaired = retry.includes("opacity");
       assert.equal(results["revised-finish"]?.success, repaired, results["revised-finish"]?.error);
       if (!repaired) assert.match(results["revised-finish"]?.error ?? "", /Repair or withdraw/);
       const review = agent.pending();
@@ -1964,7 +2140,10 @@ for (const scenario of [
   { retry: "only the back changes", replace: false },
   { retry: "only the back changes", replace: true },
   { retry: "omitted directions", replace: false },
+  { retry: "all loops in separate writes", replace: false },
+  { retry: "all loops in separate writes", replace: true },
   { retry: "undo the repair", replace: false },
+  { retry: "undo after another rejection", replace: false },
   { retry: "incomplete replacement", replace: false },
   { retry: "refinement fails", replace: false },
 ] as const) {
@@ -1987,15 +2166,19 @@ for (const scenario of [
         quality: null,
       },
     };
-    const strip = (id: string, replace: boolean) => ({
+    const strip = (id: string, replace: boolean, loop = 3) => ({
       id,
       ...art,
-      input: { ...art.input, layout: "strip", loop: 3, replace },
+      input: { ...art.input, layout: "strip", loop, replace },
     });
-    const backOnly = retry === "only the back changes" || retry === "undo the repair";
+    const repeatFailure = retry === "undo after another rejection";
+    const splitLoops = retry === "all loops in separate writes";
+    const backOnly =
+      retry === "only the back changes" || retry === "undo the repair" || repeatFailure;
     const needsRefinement = [
       "refine a repaired sheet",
       "undo the repair",
+      "undo after another rejection",
       "incomplete replacement",
       "refinement fails",
     ].includes(retry);
@@ -2005,32 +2188,38 @@ for (const scenario of [
         session,
         initial: [{ id: "initial-sheet", ...art }],
         followup: [{ id: "rejected", ...art }],
-        retry: () => [
-          retry === "omitted directions" ? strip("retry", replace) : { id: "retry", ...art },
-        ],
+        retry: () =>
+          splitLoops
+            ? [0, 1, 2, 3].map((loop) => strip(loop ? `retry-${loop}` : "retry", false, loop))
+            : [
+                retry === "omitted directions" ? strip("retry", replace) : { id: "retry", ...art },
+                ...(repeatFailure ? [{ id: "rejected-again", ...art }] : []),
+              ],
         refine: needsRefinement
           ? (results) => [
-              retry === "incomplete replacement"
-                ? strip("refine", true)
-                : {
-                    id: "refine",
-                    name: "edit_cels",
-                    input: {
-                      num: 7,
-                      expectedRevision:
-                        retry === "refinement fails"
-                          ? "stale"
-                          : results["retry"]?.details?.["revision"],
-                      patches: [
-                        {
-                          loop: retry === "undo the repair" ? 3 : 2,
-                          cel: 0,
-                          rows: null,
-                          recolor: [{ from: 2, to: retry === "undo the repair" ? 4 : 1 }],
-                        },
-                      ],
+              repeatFailure
+                ? { id: "refine", ...art }
+                : retry === "incomplete replacement"
+                  ? strip("refine", true)
+                  : {
+                      id: "refine",
+                      name: "edit_cels",
+                      input: {
+                        num: 7,
+                        expectedRevision:
+                          retry === "refinement fails"
+                            ? "stale"
+                            : results["retry"]?.details?.["revision"],
+                        patches: [
+                          {
+                            loop: retry === "undo the repair" ? 3 : 2,
+                            cel: 0,
+                            rows: null,
+                            recolor: [{ from: 2, to: retry === "undo the repair" ? 4 : 1 }],
+                          },
+                        ],
+                      },
                     },
-                  },
             ]
           : undefined,
         imageGenerator: {
@@ -2038,13 +2227,16 @@ for (const scenario of [
           model: "stub",
           supportsTransparency: true,
           async generate({ size }) {
-            if (++generations === 2) return { ok: false, error: "Image generator busy" };
+            if (++generations === 2 || (repeatFailure && generations === 4))
+              return { ok: false, error: "Image generator busy" };
             const rows = size === "1536x1024" ? 3 : 1;
             const width = 32;
             const height = 32 * rows;
             const rgba = new Uint8Array(width * height * 4);
             for (let row = 0; row < rows; row++) {
-              const green = generations > 2 && (!backOnly || row === 2);
+              const green =
+                (generations === 3 || (generations > 3 && !repeatFailure)) &&
+                (!backOnly || row === 2);
               for (let y = row * 32 + 8; y < row * 32 + 24; y++)
                 for (let x = 8; x < 24; x++)
                   rgba.set(green ? [0, 170, 0, 255] : [170, 0, 0, 255], (y * width + x) * 4);
@@ -2058,14 +2250,21 @@ for (const scenario of [
       });
       assert.equal(results["initial-sheet"]?.success, true, results["initial-sheet"]?.error);
       assert.equal(results["rejected"]?.error, "Image generator busy");
+      if (repeatFailure) assert.equal(results["rejected-again"]?.error, "Image generator busy");
       assert.equal(results["retry"]?.success, true, results["retry"]?.error);
+      if (splitLoops)
+        for (const loop of [1, 2, 3])
+          assert.equal(results[`retry-${loop}`]?.success, true, results[`retry-${loop}`]?.error);
       if (needsRefinement)
         assert.equal(
           results["refine"]?.success,
           retry !== "refinement fails",
           results["refine"]?.error,
         );
-      const repaired = retry === "refine a repaired sheet" || retry === "only the back changes";
+      const repaired =
+        retry === "refine a repaired sheet" ||
+        retry === "only the back changes" ||
+        (splitLoops && !replace);
       assert.equal(results["revised-finish"]?.success, repaired, results["revised-finish"]?.error);
       const review = agent.pending();
       assert.ok(review);
@@ -2078,7 +2277,13 @@ for (const scenario of [
       assert.ok(payload);
       assert.deepEqual(
         parseView(payload).loops.map(({ cels }) => cels[0]!.pixels[0]),
-        repaired ? (backOnly ? [4, 4, 4, 2] : [2, 2, 1, 2]) : [4, 4, 4, 4],
+        repaired
+          ? backOnly
+            ? [4, 4, 4, 2]
+            : splitLoops
+              ? [2, 2, 2, 2]
+              : [2, 2, 1, 2]
+          : [4, 4, 4, 4],
       );
     } finally {
       session.dispose();
@@ -2315,6 +2520,8 @@ for (const retry of [
   "complete source",
   "visual-only source",
   "refined source",
+  "split repair",
+  "split repair with default Priority",
 ] as const) {
   test(`A PICTURE retry must satisfy the requested Priority (${retry})`, async () => {
     const { session } = fixture();
@@ -2328,7 +2535,9 @@ for (const retry of [
         priorityBase: null,
       },
     };
-    const sourceWrite = ["complete source", "visual-only source", "refined source"].includes(retry);
+    const splitRepair = retry.startsWith("split repair");
+    const sourceWrite =
+      splitRepair || ["complete source", "visual-only source", "refined source"].includes(retry);
     const refineDefault = retry === "refined generation with default Priority";
     const picturedTree = '# @item tree "Tree" art\nvis 2\nrect 20,20 30,30\nfill 25,25\n# @end\n';
     let generations = 0;
@@ -2352,7 +2561,9 @@ for (const retry of [
                   room: 1,
                   source:
                     picturedTree +
-                    (retry === "visual-only source" ? "" : "vis off\npri 7\nline 80,110 90,110\n") +
+                    (splitRepair || retry === "visual-only source"
+                      ? ""
+                      : "vis off\npri 7\nline 80,110 90,110\n") +
                     "end\n",
                 },
               }
@@ -2363,7 +2574,7 @@ for (const retry of [
               },
         ],
         refine:
-          retry === "refined source"
+          retry === "refined source" || splitRepair
             ? (results) => [
                 {
                   id: "refine",
@@ -2372,7 +2583,7 @@ for (const retry of [
                     num: 1,
                     itemId: "tree",
                     expectedRevision: results["retry"]?.details?.["revision"],
-                    baseY: null,
+                    baseY: retry === "split repair" ? 115 : null,
                     priorityBase: null,
                   },
                 },
@@ -2420,12 +2631,13 @@ for (const retry of [
       );
       if (refineDefault)
         assert.match(results["retry"]?.message ?? "", /Priority pass found no standing foreground/);
-      if (retry === "refined source" || refineDefault)
+      if (retry === "refined source" || refineDefault || splitRepair)
         assert.equal(results["refine"]?.success, true, results["refine"]?.error);
       const repaired =
         retry === "full generation" ||
         retry === "complete source" ||
         retry === "refined source" ||
+        retry === "split repair" ||
         refineDefault;
       assert.equal(results["revised-finish"]?.success, repaired, results["revised-finish"]?.error);
       if (!repaired) assert.match(results["revised-finish"]?.error ?? "", /Repair or withdraw/);

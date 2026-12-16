@@ -240,17 +240,11 @@ function editContents(documents: Documents, profileId: ProfileId) {
       const artworkLoops = generatedViewReplacement ? view.loops.map(({ cels }) => cels) : loops;
       return JSON.stringify(
         artworkLoops.map((cels) =>
-          cels!.map(({ width, height, transparent, pixels }) =>
-            part.kind === "view loops"
-              ? [
-                  width,
-                  height,
-                  pixels
-                    .map((pixel) => (pixel === transparent ? TRANSPARENT_PIXEL : pixel))
-                    .join(","),
-                ]
-              : [width, height, transparent, pixels.join(",")],
-          ),
+          cels!.map(({ width, height, transparent, pixels }) => [
+            width,
+            height,
+            pixels.map((pixel) => (pixel === transparent ? TRANSPARENT_PIXEL : pixel)).join(","),
+          ]),
         ),
       );
     },
@@ -261,7 +255,9 @@ interface RejectedEdit {
   target: EditTarget;
   before: ProjectContent | undefined;
   removal: boolean;
-  originalVisual: Uint8Array | undefined;
+  originalArtwork: ProjectContent | undefined;
+  pictureVisualWrite?: Uint8Array;
+  writtenLoops?: Set<number>;
   repaired?: ProjectContent | null;
 }
 
@@ -308,15 +304,19 @@ export function createRevisionEdits(profileId: ProfileId) {
           for (const target of changed.length ? changed : targets) {
             const id = JSON.stringify([target.key, target.part, target.generatedViewReplacement]);
             const prior = rejected.get(id);
+            const before = content.read(target);
             rejected.set(id, {
               target,
-              before: content.read(target),
+              before,
               removal: target.content === null,
-              // Keep the first Visual baseline across failed retries.
-              originalVisual:
-                !prior && target.part?.kind === "generated picture"
+              // Keep the first artwork baseline across failed retries.
+              originalArtwork: prior
+                ? prior.originalArtwork
+                : target.part?.kind === "generated picture"
                   ? content.picture(target.key)?.visual
-                  : prior?.originalVisual,
+                  : target.part?.kind === "view loops"
+                    ? before
+                    : undefined,
             });
           }
           return;
@@ -326,9 +326,14 @@ export function createRevisionEdits(profileId: ProfileId) {
         const current = editContents(after, profileId);
         for (const edit of candidates) {
           const writes = targets.filter(({ key }) => key === edit.target.key);
-          const covered = writes.some((target) => coversPart(target, edit.target));
+          let covered = writes.some((target) => coversPart(target, edit.target));
           const oldContent = previous.read(edit.target);
           const newContent = current.read(edit.target);
+          const part = edit.target.part;
+          const visual =
+            part?.kind === "generated picture"
+              ? current.picture(edit.target.key)?.visual
+              : undefined;
           const repaired =
             edit.repaired !== undefined && sameProjectContent(edit.repaired, oldContent);
           const partialPicture =
@@ -337,22 +342,54 @@ export function createRevisionEdits(profileId: ProfileId) {
             !covered && writes.some(({ generatedViewReplacement }) => generatedViewReplacement);
           if (partialPicture || partialView) {
             delete edit.repaired;
+            delete edit.pictureVisualWrite;
+            delete edit.writtenLoops;
             continue;
           }
-          if (edit.target.part?.kind === "generated picture") {
-            const visual = current.picture(edit.target.key)?.visual;
-            if (sameProjectContent(edit.originalVisual, visual)) {
-              delete edit.repaired;
-              continue;
+          let completesLoops = false;
+          if (part?.kind === "view loops" && !edit.target.generatedViewReplacement) {
+            if (writes.some((target) => !target.part || target.generatedViewReplacement))
+              delete edit.writtenLoops;
+            if (!covered) {
+              for (const target of writes) {
+                if (
+                  target.part?.kind !== "view loops" ||
+                  !touchesPart(target, edit.target) ||
+                  current.read(target) === undefined
+                )
+                  continue;
+                const written = (edit.writtenLoops ??= new Set());
+                for (const loop of target.part.loops) written.add(loop);
+                completesLoops = part.loops.every((loop) => written.has(loop));
+              }
+              covered ||= completesLoops;
             }
           }
-          if (edit.target.part?.kind === "generated picture" && edit.target.part.includePriority) {
+          if (
+            (part?.kind === "generated picture" &&
+              sameProjectContent(edit.originalArtwork, visual)) ||
+            (part?.kind === "view loops" && sameProjectContent(edit.originalArtwork, newContent))
+          ) {
+            if (edit.repaired !== undefined || completesLoops) delete edit.writtenLoops;
+            delete edit.repaired;
+            delete edit.pictureVisualWrite;
+            continue;
+          }
+          if (part?.kind === "generated picture" && part.includePriority) {
             const explicitPriority = writes.some(
               ({ part }) => part?.kind === "generated picture" && part.includePriority,
             );
             const completeWrite =
               name !== "edit_source" &&
               writes.some(({ part }) => !part || part.kind === "generated picture");
+            if (
+              visual &&
+              completeWrite &&
+              !sameProjectContent(previous.picture(edit.target.key)?.visual, visual)
+            )
+              edit.pictureVisualWrite = visual;
+            else if (!sameProjectContent(edit.pictureVisualWrite, visual))
+              delete edit.pictureVisualWrite;
             const hasPriority = current.hasPriority(edit.target.key);
             const preservesDefaultPriority =
               repaired && !completeWrite && !previous.hasPriority(edit.target.key);
@@ -360,11 +397,13 @@ export function createRevisionEdits(profileId: ProfileId) {
               delete edit.repaired;
               continue;
             }
-            if (!repaired && !explicitPriority && !completeWrite) continue;
+            const completesPriority = !!edit.pictureVisualWrite && hasPriority;
+            if (!repaired && !explicitPriority && !completeWrite && !completesPriority) continue;
+            covered ||= completesPriority;
           }
           if (!covered && !(repaired && writes.some((target) => touchesPart(target, edit.target))))
             continue;
-          if (sameProjectContent(oldContent, newContent)) continue;
+          if (!completesLoops && sameProjectContent(oldContent, newContent)) continue;
           if (
             edit.removal !== (newContent === undefined) ||
             sameProjectContent(edit.before, newContent)

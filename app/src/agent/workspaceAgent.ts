@@ -994,11 +994,13 @@ export function createWorkspaceAgent(options: Options) {
       actionQueue = [];
     }
     let awaitingFollowupAnswer = false;
-    const followupAnswers: string[] = [];
+    let followupAnswerStart = 0;
+    const followupAnswers: { text: string; needsHandover: boolean }[] = [];
     let revision: FollowupRevision | undefined;
     function abandonRevision() {
       if (!revision) return;
       followupAnswers.length = revision.answerStart;
+      followupAnswerStart = Math.min(followupAnswerStart, revision.answerStart);
       awaitingFollowupAnswer = true;
       revision = undefined;
     }
@@ -1014,11 +1016,22 @@ export function createWorkspaceAgent(options: Options) {
         return undefined;
       }
     }
-    function keepFollowupAnswer(turn: LlmTurnResult) {
-      if (!awaitingFollowupAnswer || turn.stopReason === "refusal") return;
+    function keepFollowupAnswer(turn: LlmTurnResult, batchFailed = false) {
+      if (!awaitingFollowupAnswer && followupAnswerStart === followupAnswers.length) return;
+      if (batchFailed) {
+        followupAnswers.length = followupAnswerStart;
+        awaitingFollowupAnswer = true;
+        return;
+      }
+      if (turn.stopReason === "refusal" || turn.stopReason === "max_tokens") return;
       const answer = followupReply(turn);
       if (!answer) return;
-      followupAnswers.push(answer);
+      const documents = readOnly ? undefined : revisionDocuments();
+      const needsHandover =
+        !readOnly &&
+        (!documents ||
+          diffProjectDocuments(session.model.capture().documents(), documents).length > 0);
+      followupAnswers[followupAnswerStart] = { text: answer, needsHandover };
       awaitingFollowupAnswer = false;
     }
     async function receiveNextSteps(textOnly = false) {
@@ -1038,6 +1051,7 @@ export function createWorkspaceAgent(options: Options) {
           edits: createRevisionEdits(profileId),
         };
       awaitingFollowupAnswer = true;
+      followupAnswerStart = followupAnswers.length;
       const instruction = textOnly
         ? "The task has finished. Use the conversation and final tool results to answer every outstanding creator follow-up directly. Give only the answer text. Mention any requested changes still needed."
         : `Follow-up for the current task. Keep this turn's original capabilities and context. Reconsider pending changes before handover. Give a direct written answer to every unanswered follow-up. When including the answer alongside tool calls, put it last and start it on a new line with "${FOLLOWUP_ANSWER}". Use that label only when you can answer all outstanding follow-ups. Keep progress updates separate.`;
@@ -1090,7 +1104,7 @@ export function createWorkspaceAgent(options: Options) {
       return validatedHandover.proposal;
     }
     function openNativeToolState(tool: string) {
-      if (revision && driver.pending() && tool !== "read_diagnostic") {
+      if (driver.pending() && tool !== "read_diagnostic") {
         const proposal = stagedProposal();
         if (ASK_TOOLS.includes(tool)) return handoverState(proposal);
         openWorkspace(proposal.documents(), proposal.label);
@@ -1275,7 +1289,6 @@ export function createWorkspaceAgent(options: Options) {
             retainPreviousHandover()
           )
             break;
-          keepFollowupAnswer(turn);
           for (const message of turn.assistantMessages ?? [])
             if (message.phase === "commentary" && message.text) progress.push(message.text);
           if (turn.text) {
@@ -1475,20 +1488,30 @@ export function createWorkspaceAgent(options: Options) {
                 result = driver.execute(
                   call.name,
                   call.input,
-                  revision
+                  revision || staged || stagedNotes !== undefined || driver.pending()
                     ? () => {
-                        const proposal = stagedProposal();
-                        const documents = (documentRead = proposal.documents());
+                        let proposal: ProjectProposal | undefined;
+                        try {
+                          proposal = stagedProposal();
+                        } catch (cause) {
+                          if (revision || !(cause instanceof AgentCandidateError)) throw cause;
+                        }
+                        const capturedWorkspace = editWorkspace();
+                        const documents = (documentRead = (
+                          proposal ?? capturedWorkspace
+                        ).documents());
                         const captured =
-                          call.name === "read_project_context" && (staged || driver.pending())
+                          call.name === "read_project_context" && proposal
                             ? captureWorkspace(documents)
-                            : editWorkspace();
-                        const keys = proposal.changes().map((change) => change.key);
+                            : capturedWorkspace;
+                        const pending = proposal ?? driver.pending();
+                        const keys = pending?.changes().map((change) => change.key);
                         return {
                           documents,
                           diagnostics: captured.diagnostics,
                           compilable: captured.compilable,
-                          pendingProposal: keys.length ? { label: proposal.label, keys } : null,
+                          pendingProposal:
+                            pending && keys?.length ? { label: pending.label, keys } : null,
                         };
                       }
                     : undefined,
@@ -1655,6 +1678,7 @@ export function createWorkspaceAgent(options: Options) {
             run.recordTool(call.name, call.input, result, base.revision);
             results.push({ toolCallId: call.id, result });
           }
+          keepFollowupAnswer(turn, batchFailed);
           if (results.length) provider.appendToolResults(results);
           unreported = [];
           flushActions();
@@ -1762,11 +1786,11 @@ export function createWorkspaceAgent(options: Options) {
                 .join(" ")
             : handoverRejected
               ? turn.text
-              : followupReply(turn);
+              : "";
           turn = {
             ...turn,
             text: [
-              ...new Set([...followupAnswers, text].filter(Boolean)),
+              ...new Set([...followupAnswers.map((answer) => answer.text), text].filter(Boolean)),
               ...(awaitingFollowupAnswer
                 ? ["A follow-up is still unanswered. Send a new message to ask again."]
                 : []),
@@ -1845,12 +1869,20 @@ export function createWorkspaceAgent(options: Options) {
       provider?.recordInterruption?.(
         "The task was interrupted; outstanding tools were not executed.",
       );
-      if (followupAnswers.length)
+      if (!readOnly && chat.pendingReview) {
+        const { messageId } = chat.pendingReview;
+        chat.messages = chat.messages.filter(
+          (message) => message.id !== messageId || message.taskId !== request.id,
+        );
+        delete chat.pendingReview;
+      }
+      const inspectionAnswers = followupAnswers.filter((answer) => !answer.needsHandover);
+      if (inspectionAnswers.length)
         chat.messages.push({
           id: id(),
           role: "assistant",
           taskId: request.id,
-          text: followupAnswers.join("\n\n"),
+          text: inspectionAnswers.map((answer) => answer.text).join("\n\n"),
         });
       action(chat, "interruption", {
         outcome: cause instanceof LlmRefusalError ? "refused" : "interrupted",
@@ -1858,7 +1890,6 @@ export function createWorkspaceAgent(options: Options) {
         discarded,
         persisted,
       });
-      if (!readOnly) delete chat.pendingReview;
       flushActions();
       if (!readOnly) {
         reviews.delete(chat.id);
