@@ -32,8 +32,8 @@ interface EditTarget {
   content?: string | null;
   part?: EditPart;
   generatedViewReplacement?: boolean;
-  // Names a rejected replacement needs to change or remove.
-  requiredTestNames?: Set<string>;
+  // Each definition as it stood when the replacement first needed to change or remove it.
+  requiredTestBaselines?: Map<string, GameTest | undefined>;
 }
 
 function validResourceIndex(value: unknown, maximum: number): value is number {
@@ -49,7 +49,7 @@ function gameTestTargets(
   const entries = mode === "remove" ? input["names"] : input["tests"];
   if (!Array.isArray(entries) || !entries.length) return [];
   const names = new Set<string>();
-  const changed = new Set<string>();
+  const changed = new Map<string, GameTest | undefined>();
   for (const entry of entries as unknown[]) {
     const name =
       mode === "remove"
@@ -68,25 +68,25 @@ function gameTestTargets(
         PROFILES[baseline.profileId],
         mode === "merge" ? previous : undefined,
       );
-      if (!sameGameTestDefinition(previous, resolved)) changed.add(name);
+      if (!sameGameTestDefinition(previous, resolved)) changed.set(name, previous);
     } catch {
       // A malformed named definition still needs a usable correction.
-      changed.add(name);
+      changed.set(name, previous);
     }
   }
   if (mode === "replace") {
-    for (const { name } of baseline?.tests ?? []) {
-      if (!names.has(name)) changed.add(name);
+    for (const previous of baseline?.tests ?? []) {
+      if (!names.has(previous.name)) changed.set(previous.name, previous);
     }
     return [
       {
         key: "tests",
         part: { kind: "game tests replacement", names: [...names].sort() },
-        requiredTestNames: changed,
+        requiredTestBaselines: changed,
       },
     ];
   }
-  return [...(changed.size ? changed : names)].map((name) => ({
+  return [...(changed.size ? changed.keys() : names)].map((name) => ({
     key: "tests",
     part: { kind: "game test", name },
     ...(mode === "remove" ? { content: null } : {}),
@@ -376,12 +376,14 @@ function repairedTestReplacement(
 ): boolean {
   if (!Array.isArray(after) || !names.every((name) => after.some((test) => test.name === name)))
     return false;
-  const before = Array.isArray(edited.before) ? edited.before : [];
-  const changes = new Set(gameTestDefinitionChanges(before, after).map(({ name }) => name));
-  for (const name of edited.target.requiredTestNames ?? []) {
-    if (names.includes(name) ? !changes.has(name) : after.some((test) => test.name === name))
+  for (const [name, baseline] of edited.target.requiredTestBaselines ?? []) {
+    const current = after.find((test) => test.name === name);
+    if (names.includes(name) ? sameGameTestDefinition(baseline, current) : current !== undefined)
       return false;
   }
+  // Even an all-echo first attempt needs a correction to its original requested scope.
+  const before = Array.isArray(edited.before) ? edited.before : [];
+  const changes = new Set(gameTestDefinitionChanges(before, after).map(({ name }) => name));
   return (
     names.some((name) => changes.has(name)) || before.some(({ name }) => !names.includes(name))
   );
@@ -442,8 +444,10 @@ export function createRevisionEdits(profileId: ProfileId) {
                 target.part?.kind === "game tests replacement") &&
               prior.removal === (target.content === null)
             ) {
-              for (const name of target.requiredTestNames ?? [])
-                prior.target.requiredTestNames?.add(name);
+              const baselines = prior.target.requiredTestBaselines;
+              if (baselines)
+                for (const [name, baseline] of target.requiredTestBaselines ?? [])
+                  if (!baselines.has(name)) baselines.set(name, baseline);
               delete prior.repaired;
               continue;
             }

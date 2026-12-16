@@ -2018,13 +2018,23 @@ for (const scenario of [
 }
 
 for (const mode of ["merge", "replace"] as const) {
-  for (const [scenario, first, second, final, complete] of [
-    ["reverting an earlier repair", [2, 2], [3, 2], [1, 2], false],
-    ["finishing both repairs", [2, 2], [3, 2], [3, 2], true],
-    ["dropping the first required change", [2, 1], [2, 2], [1, 2], false],
-    ["dropping the newly required change", [2, 1], [2, 2], [3, 1], false],
-    ["keeping the first repair and completing the second", [2, 1], [2, 2], [2, 2], true],
-    ["correcting both after alternating partial writes", [2, 2], [3, 1], [2, 2], true],
+  for (const [scenario, first, between, second, final, complete] of [
+    ["reverting an earlier repair", [2, 2], [2, 1], [3, 2], [1, 2], false],
+    ["finishing both repairs", [2, 2], [2, 1], [3, 2], [3, 2], true],
+    ["dropping the first required change", [2, 1], [2, 1], [2, 2], [1, 2], false],
+    ["dropping the newly required change", [2, 1], [2, 1], [2, 2], [3, 1], false],
+    ["keeping the first repair and completing the second", [2, 1], [2, 1], [2, 2], [2, 2], true],
+    ["correcting both after alternating partial writes", [2, 2], [2, 1], [3, 1], [2, 2], true],
+    [
+      "restoring a previously echoed test after removal",
+      [2, 1],
+      "remove Arrival",
+      [2, 1],
+      [2, 1],
+      true,
+    ],
+    ["correcting a previously echoed test", [2, 1], [1, 2], [2, 1], [2, 1], true],
+    ["keeping a previously echoed test at its new baseline", [2, 1], [1, 2], [2, 1], [2, 2], false],
   ] as const) {
     test(`Repeated ${mode} failures keep the first baseline when ${scenario}`, async () => {
       const { session } = fixture();
@@ -2055,7 +2065,13 @@ for (const mode of ["merge", "replace"] as const) {
           })),
           followup: [
             write("first", first, true),
-            write("between", [2, 1]),
+            between === "remove Arrival"
+              ? {
+                  id: "between",
+                  name: "write_game_tests",
+                  input: { mode: "remove", tests: null, names: ["Arrival"] },
+                }
+              : write("between", between),
             write("second", second, true),
             ...(alternating ? [write("repeated", second, true)] : []),
           ],
