@@ -5,6 +5,74 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-16
+
+### Added
+
+- Compare the current VIEW with the Agent’s proposed changes before applying
+  them. Play both loops side by side, step through cels, or overlay the two
+  poses to spot shifts in movement. Focusing a cel pauses playback.
+- A private Project file can carry unfinished edits to another browser.
+  Open the copy in Create to continue editing. The game still plays your
+  last update, and Playable game downloads leave out the drafts.
+- On PC games, click a message, object description or priority screen to
+  dismiss it. The first click on an unfocused game only gives it focus.
+
+### Changed
+
+- New Starter and Boilerplate games include Inventory, Pause and sound
+  controls in the menu. When the player dies, the room freezes and the
+  game keeps the menu, keyboard shortcuts and recovery commands available.
+- The Agent can build a four-direction walk from one image. Its previews
+  show how cels line up in the game and flag large changes in width.
+- A game test can check an exit into a planned room before you build it.
+  The game must accept each command, use every queued reply and request
+  the expected room. Repeating a command counts only if the game accepts it again.
+  Any steps inside it still need the room to exist.
+
+### Fixed
+
+- Answers to questions sent during an edit now appear alongside the changes
+  and stay in the conversation after review. If a follow-up fails or stops
+  before finishing, the Agent preserves the last validated proposal and
+  requires manual review instead of auto-approving.
+- Generated four-direction sheets slice along clear row and column gutters
+  when poses drift slightly across thirds, and opaque cels keep small
+  details inside the artwork.
+- Opening Agent while switching to Play now waits for the game and opens Ask.
+- Changing a flag number and switching it on right away keeps both edits.
+  Renaming a room keeps pending Launch edits. Running a Launch and undoing
+  an edit both wait for those changes to save.
+- Closing AI settings keeps the cursor in the Agent if you’ve started typing
+  a message. On phones, Type becomes available as soon as the game can take
+  a command.
+- Home keeps the download dialog open when a download fails. A successful
+  backup also tells you if the browser could not save the latest edits locally.
+- Project files keep named Agent chats and pending reviews. Reviews and
+  project history can share a single copy of a large image. Downloads
+  check the limits on archived conversations and game details before
+  saving the file. Home warns when it cannot confirm another tab’s edits.
+- Closing a remix as it opens keeps your draft. If you already edited
+  the same part in the remix, those edits take priority.
+- Backups and reopened projects keep the same world edits after a number
+  change. Moving a draft checks both numbers for edits from another tab.
+- Newer command edits stay intact when late parser updates arrive, and typing
+  works immediately after Start over and Restore.
+- Starter characters stop walking in place when they reach a wall.
+- In new Starter and Boilerplate games, the key that triggers a death leaves
+  the recovery instructions visible. Esc opens the menu even if the room
+  had turned it off.
+- A sprite crossing text no longer hides an entire letter when it covers
+  only part of it. The visible portions survive saving and reopening.
+- Text typed over a sprite stays visible in a prompt. History can still
+  replay older recordings that covered an entire letter.
+- Keyboard users can move between the Sound editor’s Grid and Tracker tabs.
+  Pressing Space on Help opens the explanation and Esc returns focus.
+- Quick open moves keyboard focus from Game command into the picture or
+  animation editor. If you start typing or move to Parts while the editor
+  loads, focus stays where you put it.
+- Pressing Enter on an editor tab keeps the arrow keys working in the tab list.
+
 ## [1.3.1] - 2026-12-15
 
 Foundation, reliability, and Studio crafting polish release preparing the codebase for 1.4.
@@ -552,6 +620,7 @@ See the [1.1.0 release notes](https://github.com/monotio/agi/releases/tag/v1.1.0
 
 See the [1.0.0 release notes](https://github.com/monotio/agi/releases/tag/v1.0.0).
 
+[1.3.2]: https://github.com/monotio/agi/releases/tag/v1.3.2
 [1.3.1]: https://github.com/monotio/agi/releases/tag/v1.3.1
 [1.3.0]: https://github.com/monotio/agi/releases/tag/v1.3.0
 [1.2.3]: https://github.com/monotio/agi/releases/tag/v1.2.3

@@ -205,6 +205,78 @@ test("write_room protects replacements with a content revision and reports stale
   assert.equal(state.authoring.world.rooms["1"]?.title, "Garden");
 });
 
+test("generated rooms return ego to cel zero on stopping or blocking and resume when walking away", () => {
+  const state = setup();
+  state.container.putResource(
+    "picture",
+    2,
+    Uint8Array.of(0xf0, 2, 0xf2, 0, 0xf6, 89, 36, 89, 167, 0xff),
+  );
+  const first = executeRoomTool(state, "write_room", {
+    ...args(),
+    exits: [{ edge: "left", destination: 2 }],
+    interactions: [],
+  })!;
+  assert.equal(first.success, true, first.error);
+  const second = executeRoomTool(state, "write_room", {
+    ...args(),
+    room: 2,
+    picture: 2,
+    exits: [],
+    interactions: [],
+  })!;
+  assert.equal(second.success, true, second.error);
+  const played = playtestRoom(state, {
+    room: 1,
+    steps: [
+      { action: "move", direction: "right", ticks: 4, captureTicks: [4] },
+      { action: "move", direction: 0, ticks: 2, captureTicks: [2] },
+      { action: "move", direction: "left", ticks: 92 },
+      { action: "move", direction: "right", ticks: 12, captureTicks: [6, 12] },
+      { action: "move", direction: "left", ticks: 5, captureTicks: [5] },
+    ],
+    expect: { room: 2 },
+  });
+  assert.equal(played.success, true, played.error);
+  const steps = played.details?.["steps"] as {
+    roomAfter: number;
+    xAfter: number;
+    objects: { celAfter: number; celChanges: number }[];
+  }[];
+  assert.equal(steps[0]!.objects[0]!.celAfter, 1, "walking selects a stride");
+  assert.equal(steps[1]!.objects[0]!.celAfter, 0, "stopping selects the neutral pose");
+  assert.equal(steps[2]!.roomAfter, 2);
+  assert.equal(steps[3]!.xAfter, 86, "the baseline stops against the wall");
+  assert.equal(steps[3]!.objects[0]!.celAfter, 0, "blocking selects the neutral pose");
+  assert.ok(steps[4]!.xAfter < steps[3]!.xAfter, "ego can walk away from the wall");
+  assert.ok(steps[4]!.objects[0]!.celChanges > 0, "the walk cycle resumes");
+});
+
+test("a generated room lets a cutscene hold an authored ego pose", () => {
+  const state = setup();
+  const room = executeRoomTool(state, "write_room", args())!;
+  assert.equal(room.success, true, room.error);
+  const flag = state.authoring.bindings["room_ego_scripted"]?.num;
+  assert.ok(flag, "the generated room exposes a flag for scripted ego control");
+  const read = state.sources.logics.get(1)!;
+  const edited = executeAgentTool(state, "write_logic", {
+    room: 1,
+    source: `${read}\nif (said("get")) { set(f${flag}); program.control(); stop.cycling(o0); set.cel(o0, 1); }`,
+  });
+  assert.equal(edited.success, true, edited.error);
+  const played = playtestRoom(state, {
+    room: 1,
+    steps: [
+      { action: "command", command: "get" },
+      { action: "wait", ticks: 5 },
+    ],
+    expect: {},
+  });
+  assert.equal(played.success, true, played.error);
+  const steps = played.details?.["steps"] as { objects: { celAfter: number }[] }[];
+  assert.equal(steps[1]!.objects[0]!.celAfter, 1);
+});
+
 test("invalid text or inventory effects leave resource bytes, words, bindings and sources unchanged", () => {
   for (const interaction of [
     { commands: ["take key"], response: "Invalid snowman ☃", setFlag: "new_flag" },

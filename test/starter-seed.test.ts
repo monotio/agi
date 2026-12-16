@@ -293,7 +293,7 @@ describe("a seeded genesis session boots and plays in the real Engine", () => {
     assert.equal(engine.modalKind, "menu");
     assert.deepEqual(
       engine.readMenuState().headings.map((h) => h.title),
-      ["File", "Speed", "Sound", "Help"],
+      ["File", "Action", "Speed", "Sound", "Help"],
     );
   });
 
@@ -309,7 +309,7 @@ describe("a seeded genesis session boots and plays in the real Engine", () => {
     tick(engine, 3);
     assert.equal(engine.readState().flags[202], 1, "the death logic marked the player dead");
     assert.deepEqual(host.sounds, [255], "the shared death cue played once");
-    assert.match(engine.textRow(10), /You have died/);
+    assert.match(surfaceRows(engine).join("\n"), /You have died/);
     host.keys.push(0x4300); // F9
     tick(engine, 4);
     const after = engine.readState();

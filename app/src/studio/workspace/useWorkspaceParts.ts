@@ -2,7 +2,6 @@
 import { numberedLabel, documentLabel } from "../../../../src/logic/numberedLabels.ts";
 import { projectLabelContext, pictureRoomTitle } from "../../shell/projectLabelContext.ts";
 import type { AuthoringState } from "../../../../src/authoring/authoringState.ts";
-import { renameRoomTitle } from "../../../../src/authoring/world.ts";
 import { gameRoomMenu } from "../../play/roomActionMenu.ts";
 import type { PlacementLine } from "../../../../src/authoring/roomPlacements.ts";
 import { lineOf } from "../../../../src/authoring/guidedSource.ts";
@@ -31,7 +30,7 @@ import {
 } from "./stateBindings.ts";
 import type { AgiProfile } from "../../../../src/runtime/profile.ts";
 import type { EngineApi } from "../../engine/engineContext.ts";
-import type { createWorkspaceEditor } from "../../shell/workspaceEditor.ts";
+import type { createWorkspaceEditor, WorkspaceOpenIntent } from "../../shell/workspaceEditor.ts";
 import type { CreateWorkspace } from "../../shell/useCreateWorkspace.ts";
 import type { useWorkspaceSession } from "./useWorkspaceSession.ts";
 
@@ -53,6 +52,7 @@ export function useWorkspaceParts(input: {
     draftMembership,
     deletedParts,
     groupMetadata,
+    pendingLaunches,
     sessionOpen,
     editingPaused,
     actionBusy,
@@ -89,10 +89,10 @@ export function useWorkspaceParts(input: {
     { flush: "sync" },
   );
   const roomHint = shallowRef<{ key: string; room: number }>();
-  function openPart(key: string, room?: number): void {
+  function openPart(key: string, room?: number, intent?: WorkspaceOpenIntent): void {
     roomHint.value = room === undefined ? undefined : { key, room };
     if ((key === "words" || key === "inventory") && text(key) === undefined) edit(key, "[]\n");
-    editor.open(key);
+    editor.open(key, intent);
     if (window.innerWidth <= 600) {
       editor.partsOpen.value = false;
     }
@@ -123,12 +123,7 @@ export function useWorkspaceParts(input: {
   /** The Parts room row names the room in place; the world keeps everything else. */
   function renameRoom(room: number, title: string): void {
     renamingRoom.value = undefined;
-    const current = content("world");
-    const world =
-      typeof current === "string"
-        ? (JSON.parse(current) as AuthoringState["world"])
-        : { rooms: {}, facts: {}, quests: {} };
-    edit("world", JSON.stringify(renameRoomTitle(world, room, title)));
+    project.renameRoom(room, title);
   }
 
   /** The room whose name is being edited in place in Parts (a fresh add starts there). */
@@ -394,7 +389,7 @@ export function useWorkspaceParts(input: {
       editor.parts.value = workspaceOpenParts(next).map((row) => ({
         id: row.key,
         title: row.label,
-        run: () => openPart(row.key),
+        run: () => openPart(row.key, undefined, "quick-open"),
       }));
     },
     { immediate: true },
@@ -402,14 +397,15 @@ export function useWorkspaceParts(input: {
 
   const parsedWorld = computed<AuthoringState["world"]>(() => {
     const worldText = groupMetadata.value.world ?? content("world");
+    let world: AuthoringState["world"] = { rooms: {}, facts: {}, quests: {} };
     if (typeof worldText === "string") {
       try {
-        return JSON.parse(worldText);
+        world = JSON.parse(worldText);
       } catch {
         /* Stored world may be unparseable during edits. */
       }
     }
-    return {};
+    return pendingLaunches.value ? { ...world, launches: pendingLaunches.value } : world;
   });
 
   function roomName(room: number): string {

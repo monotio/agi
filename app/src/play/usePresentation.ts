@@ -22,6 +22,39 @@ import {
 import type { PcDisplay } from "../../../src/runtime/display.ts";
 import type { DebugViewMode } from "../inspector/debugView.ts";
 import type { Frame } from "../engine/useEngine.ts";
+import {
+  GLYPH_CURSOR,
+  OVERLAY_PICTURE,
+  TEXT_COLS,
+  TEXT_ROWS,
+} from "../../../src/runtime/textSurface.ts";
+import type { PromptState } from "./usePromptController.ts";
+
+/** Replacing an answer cell also removes its old picture coverage. */
+function promptPreview(frame: Frame, prompt: PromptState, answer: string) {
+  const start = prompt.col + prompt.prompt.length;
+  const end = Math.min(TEXT_COLS, start + prompt.maxLen + 1);
+  if (prompt.row < 0 || prompt.row >= TEXT_ROWS || start < 0 || start >= end) return frame;
+  const text = frame.text.slice();
+  const windowOverlay = frame.windowOverlay?.slice();
+  const rowOffset = prompt.row * TEXT_COLS;
+  const attr = text[(rowOffset + prompt.col) * 2 + 1] || 0x0f;
+  for (let col = start; col < end; col++) {
+    const i = col - start;
+    const cell = (rowOffset + col) * 2;
+    text[cell] =
+      i < answer.length ? answer.charCodeAt(i) : i === answer.length ? GLYPH_CURSOR : 0x20;
+    text[cell + 1] = attr;
+  }
+  if (windowOverlay) {
+    for (let y = prompt.row * 8; y < (prompt.row + 1) * 8; y++) {
+      for (let px = y * FRAME_WIDTH + start * 8; px < y * FRAME_WIDTH + end * 8; px++) {
+        if (windowOverlay[px] === OVERLAY_PICTURE) windowOverlay[px] = 0;
+      }
+    }
+  }
+  return { text, windowOverlay };
+}
 
 export function createPresentation() {
   const testMode = import.meta.env?.MODE === "test";
@@ -61,15 +94,15 @@ export function createPresentation() {
   let cachedImageData: ImageData | null = null;
   const composedPic = new Uint8ClampedArray(FRAME_WIDTH * FRAME_HEIGHT * 4);
   let pendingPresentationFrame: Frame | null = null;
-  let pendingTextOverride: Uint8Array | undefined = undefined;
   let presentationRaf: number | null = null;
+  let promptEdit: { prompt: PromptState; answer: string } | null = null;
 
   /**
    * Present one engine frame: compose picture band + text cells into the
    * 320x200 frame, draw it on the 2D probe canvas (Playwright pixel probe and
    * no-GPU fallback) and upload it to the GPU stage when one exists.
    */
-  function renderFrameNow(frame: Frame, textOverride?: Uint8Array): void {
+  function renderFrameNow(frame: Frame): void {
     if ((frame.display ?? "ega") !== display) {
       display = frame.display ?? "ega";
       resolveLook();
@@ -83,6 +116,9 @@ export function createPresentation() {
     // Explode needs the text surface as its own texture: baked into the frame
     // it would smear across every priority band a dialog happens to cover.
     const exploded = mode === "explode" && stage !== null;
+    const { text, windowOverlay } = promptEdit
+      ? promptPreview(frame, promptEdit.prompt, promptEdit.answer)
+      : frame;
     const look = {
       appearance: shakeAppearance ?? appearance,
       statusBar: frame.statusBar,
@@ -93,8 +129,8 @@ export function createPresentation() {
       {
         visual: frame.visual,
         priority: frame.priority,
-        text: textOverride ?? frame.text,
-        windowOverlay: frame.windowOverlay,
+        text,
+        windowOverlay,
         picRow: frame.picRow,
         celPixels: frame.cel,
         ...look,
@@ -109,8 +145,8 @@ export function createPresentation() {
         {
           visual: frame.visual,
           priority: frame.priority,
-          text: textOverride ?? frame.text,
-          windowOverlay: frame.windowOverlay,
+          text,
+          windowOverlay,
           picRow: frame.picRow,
           ...look,
         },
@@ -160,30 +196,26 @@ export function createPresentation() {
     }
   }
 
-  function present(frame: Frame, textOverride?: Uint8Array, immediate = false): void {
+  function present(frame: Frame, immediate = false): void {
     lastFrame.value = frame;
     debugFrame.value = frame;
-    if (immediate || textOverride !== undefined || typeof requestAnimationFrame === "undefined") {
+    if (immediate || typeof requestAnimationFrame === "undefined") {
       if (presentationRaf !== null) {
         cancelAnimationFrame(presentationRaf);
         presentationRaf = null;
       }
       pendingPresentationFrame = null;
-      pendingTextOverride = undefined;
-      renderFrameNow(frame, textOverride);
+      renderFrameNow(frame);
       return;
     }
     pendingPresentationFrame = frame;
-    pendingTextOverride = undefined;
     if (presentationRaf === null) {
       presentationRaf = requestAnimationFrame(() => {
         presentationRaf = null;
         const targetFrame = pendingPresentationFrame;
-        const targetText = pendingTextOverride;
         pendingPresentationFrame = null;
-        pendingTextOverride = undefined;
         if (targetFrame) {
-          renderFrameNow(targetFrame, targetText);
+          renderFrameNow(targetFrame);
         }
       });
     }
@@ -257,9 +289,11 @@ export function createPresentation() {
     resolveLook();
   }
 
-  /** Re-composite with a text overlay (the live prompt echo). */
-  function presentWithText(text: Uint8Array): void {
-    if (lastFrame.value) present(lastFrame.value, text);
+  /** Echo the answer on the CRT while the engine waits for the prompt. */
+  function presentPrompt(prompt: PromptState | null, answer = ""): void {
+    if (prompt === null && promptEdit === null) return;
+    promptEdit = prompt === null ? null : { prompt, answer };
+    repaint();
   }
 
   function setCrtAmount(amount: number): void {
@@ -380,7 +414,7 @@ export function createPresentation() {
       cancelAnimationFrame(presentationRaf);
     presentationRaf = null;
     pendingPresentationFrame = null;
-    pendingTextOverride = undefined;
+    promptEdit = null;
     lastFrame.value = null;
   }
 
@@ -406,7 +440,7 @@ export function createPresentation() {
     present,
     repaint,
     setProfile,
-    presentWithText,
+    presentPrompt,
     setCrtAmount,
     setAttention,
     setExplodedMode,

@@ -38,7 +38,7 @@ test("sound grid pointer edits layer and erase within the active voice @webkit-d
 }) => {
   const { panel, grid } = await starterSoundGrid(page);
   const voice = panel.getByRole("button", { name: "Voice 2", exact: true });
-  const tracker = panel.getByRole("button", { name: "Tracker", exact: true });
+  const tracker = panel.getByRole("tab", { name: "Tracker", exact: true });
   const firstVoice = panel.getByLabel("Voice 1, tick 0, note", { exact: true });
   const secondVoice = panel.getByLabel("Voice 2, tick 0, note", { exact: true });
 
@@ -48,7 +48,7 @@ test("sound grid pointer edits layer and erase within the active voice @webkit-d
   await expect(firstVoice).toHaveValue("E5");
   await expect(secondVoice).toHaveValue("E5");
 
-  await panel.getByRole("button", { name: "Grid", exact: true }).click();
+  await panel.getByRole("tab", { name: "Grid", exact: true }).click();
   await voice.click();
   // The shorter Voice 2 note leaves Voice 1's grip exposed.
   await grid.hover({ position: chimeGrip });
@@ -68,8 +68,8 @@ test("sound grid resize keeps the off-grid end until a drag completes @webkit-de
   page,
 }) => {
   const { panel, grid } = await starterSoundGrid(page);
-  const tracker = panel.getByRole("button", { name: "Tracker", exact: true });
-  const showGrid = panel.getByRole("button", { name: "Grid", exact: true });
+  const tracker = panel.getByRole("tab", { name: "Tracker", exact: true });
+  const showGrid = panel.getByRole("tab", { name: "Grid", exact: true });
   const length = panel.getByLabel("Voice 1, tick 0, length in ticks", { exact: true });
 
   await grid.hover({ position: chimeGrip });
@@ -120,7 +120,7 @@ test("SOUND drafts audition privately and play in MAIN after Update game @webkit
   await page.getByTestId("part-sound:1").click();
   const panel = page.getByTestId("workspace-sound");
   await expect(panel).toBeVisible();
-  await panel.getByRole("button", { name: "Tracker", exact: true }).click();
+  await panel.getByRole("tab", { name: "Tracker", exact: true }).click();
   await panel.locator("[data-note-id] input.note").first().focus();
   await panel.getByText("Details", { exact: true }).click();
   await panel.getByLabel("Note", { exact: true }).fill("A4");
@@ -209,7 +209,7 @@ test("SOUND drafts audition privately and play in MAIN after Update game @webkit
   await page.reload();
   await expect(page.getByTestId("parts-list")).toBeVisible();
   await page.getByTestId("part-sound:1").click();
-  await panel.getByRole("button", { name: "Tracker", exact: true }).click();
+  await panel.getByRole("tab", { name: "Tracker", exact: true }).click();
   await panel.locator("[data-note-id] input.note").first().focus();
   await panel.getByText("Details", { exact: true }).click();
   await expect(panel.getByLabel("Note", { exact: true })).toHaveValue("A4");
@@ -229,7 +229,7 @@ test("sound presets, note keyboard edits and guided cue creation share the works
   await expect(page.getByRole("region", { name: "SOUND 2", exact: true })).toBeVisible();
   // The tab already names the sound; the editor does not repeat it as a heading.
   await expect(panel.getByRole("heading", { name: "SOUND 2" })).toHaveCount(0);
-  await panel.getByRole("button", { name: "Tracker", exact: true }).click();
+  await panel.getByRole("tab", { name: "Tracker", exact: true }).click();
   await expect(panel.locator("[data-note-id]")).toHaveCount(3);
   await panel.getByRole("button", { name: "Choose preset", exact: true }).click();
   const picker = panel.getByRole("group", { name: "New sound from a recipe", exact: true });
@@ -239,7 +239,7 @@ test("sound presets, note keyboard edits and guided cue creation share the works
   await expect(page.getByRole("region", { name: "SOUND 3", exact: true })).toBeVisible();
   // The tab already names the sound; the editor does not repeat it as a heading.
   await expect(panel.getByRole("heading", { name: "SOUND 3" })).toHaveCount(0);
-  await panel.getByRole("button", { name: "Tracker", exact: true }).click();
+  await panel.getByRole("tab", { name: "Tracker", exact: true }).click();
   await expect(panel.locator("[data-note-id]")).toHaveCount(4);
   const note = panel.getByLabel("Voice 1, tick 34, note", { exact: true });
   await note.fill("A4");
@@ -269,7 +269,7 @@ test("sound presets, note keyboard edits and guided cue creation share the works
   await expect(page.getByTestId("workspace-saved")).toHaveText(/^(?:Saved|Draft saved)$/);
   await page.getByTestId("part-sound:4").click();
   const success = page.getByTestId("workspace-sound").filter({ visible: true });
-  await success.getByRole("button", { name: "Tracker", exact: true }).click();
+  await success.getByRole("tab", { name: "Tracker", exact: true }).click();
   await expect(success.locator("[data-note-id]")).toHaveCount(5);
   await reviewShot(page, "sound-preset-success");
   await page.getByTestId("part-sound:3").click();

@@ -1,11 +1,4 @@
-import { STUDIO_MODULES } from "./scripts/deferred-modules.mjs";
-
-// Modules of the AI authoring stack that reach Studio kernels. The app loads
-// the stack through one dynamic import (app/src/agent/authoringLoader.ts), and
-// scripts/check-bundle-budget.ts fails a build that puts these on the Play
-// boot path, so their static edges into src/studio never reach it.
-const LAZY_AUTHORING_MODULES =
-  "^(src/agent/(selectionTools|pictureTools|referenceTools)|app/src/agent/workspaceSelection)\\.ts$";
+import { STUDIO_AUTHORING_MODULES, STUDIO_MODULES } from "./scripts/deferred-modules.mjs";
 
 /** @type {import('dependency-cruiser').IConfiguration} */
 export default {
@@ -63,13 +56,14 @@ export default {
       // fails a build that puts it there. Type-only imports are erased at
       // build time and exempt. Helpers Play shares with the Studios live in
       // neutral modules (src/view, src/runtime, src/agent, app/src/world). The
-      // lazy AI authoring stack (LAZY_AUTHORING_MODULES) is exempt as a source.
+      // Studio callers in the lazy authoring stack use the same allowlist as
+      // the emitted bundle check.
       name: "studio-reached-dynamically-only",
       severity: "error",
       from: {
         pathNot: [
           "^(?:app/src/studio/|src/studio/|test/|app/test/|app/e2e/|app/production/|evals/|games/|scripts/)",
-          LAZY_AUTHORING_MODULES,
+          STUDIO_AUTHORING_MODULES.source,
         ],
       },
       to: {

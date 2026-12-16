@@ -10,7 +10,7 @@ import {
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-test("Starter stands still for 60 cycles, walks and returns to its standing pose", async ({
+test("Starter stands still, walks, and returns to its standing pose at a wall", async ({
   page,
 }) => {
   await isolateStorage(page);
@@ -63,6 +63,17 @@ test("Starter stands still for 60 cycles, walks and returns to its standing pose
     )
     .toBeGreaterThanOrEqual(stopped + 60);
   expect([...hashes]).toEqual([standing]);
+
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(async () => (await textHook(page)).egoY, { timeout: 15_000 }).toBe(75);
+  const wallCycle = (await textHook(page)).cycle;
+  await expect.poll(async () => (await textHook(page)).cycle).toBeGreaterThan(wallCycle + 2);
+  const wallPose = (await settled(page)).picHash;
+  const stillAtWall = (await textHook(page)).cycle;
+  await expect.poll(async () => (await textHook(page)).cycle).toBeGreaterThan(stillAtWall + 8);
+  expect(await canvasPicHash(page)).toBe(wallPose);
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(async () => (await textHook(page)).egoY).toBeGreaterThan(75);
 
   await enterCreateMode(page);
   const createCycle = (await textHook(page)).cycle;

@@ -7,7 +7,8 @@
  * "no text here": the presentation shows the picture through the cell. Every
  * other byte — including a space — is an opaque cell painted with its
  * background colour, which is how clear.lines / clear.text.rect / the
- * alternate text mode cover the picture.
+ * alternate text mode cover the picture. Later picture writes can cover
+ * individual pixels of an otherwise opaque cell.
  *
  * Glyph bitmaps are a font input (spec "Font boundary"); the engine deals
  * only in codes. A game's own text bytes are stored as they are, 0x80..0xff
@@ -22,6 +23,8 @@
  * assignments below; 0x08/0x09 were never assigned (a 1.x checkpoint cannot
  * contain them); the window-frame glyphs added later live at 0x0A upward.
  */
+
+import { SCREEN_HEIGHT, SCREEN_WIDTH } from "../types.ts";
 
 export const TEXT_COLS = 40;
 export const TEXT_ROWS = 25;
@@ -118,6 +121,10 @@ export interface SavedRect {
   bottom: number;
   right: number;
   cells: Uint8Array;
+  /** One 32-bit mask per saved cell, in the same order as `written`. */
+  pixelCover?: Uint32Array;
+  /** Scratch History playback's whole-cell erasures. */
+  releasedErased?: Uint8Array;
 }
 
 const OVERLAY_WIDTH = 320;
@@ -125,7 +132,38 @@ const OVERLAY_HEIGHT = 200;
 const TITLE_FILL_HEIGHT = 11;
 export const TITLE_FILL_PIXELS = OVERLAY_WIDTH * TITLE_FILL_HEIGHT;
 const TITLE_PICTURE_BIT = 0x80000000;
-const OVERLAY_PICTURE = 0xff;
+/** Leave the picture visible through both the text cell and its overlay. */
+export const OVERLAY_PICTURE = 0xff;
+const CELL_PICTURE_COLS = 4;
+
+/** Fixed-width fallback for fragmented coverage, eight hex digits per cell. */
+export function packPixelCover(masks: Uint32Array): string {
+  return Array.from(masks, (mask) => mask.toString(16).padStart(8, "0")).join("");
+}
+
+/** Decode the mask of the cells it covers, checking bounds before allocation. */
+export function unpackPixelCover(packed: unknown, cellCount: number): Uint32Array {
+  if (
+    typeof packed !== "string" ||
+    packed.length !== cellCount * 8 ||
+    packed.length === 0 ||
+    /[^0-9a-f]/.test(packed)
+  ) {
+    throw new RangeError("Text pixel cover dimensions or encoding are invalid.");
+  }
+  const masks = new Uint32Array(cellCount);
+  for (let i = 0; i < cellCount; i++)
+    masks[i] = Number.parseInt(packed.slice(i * 8, i * 8 + 8), 16);
+  return masks;
+}
+
+/** Coverage is owned by a written cell and an empty mask is omitted. */
+export function validatePixelCover(masks: Uint32Array, cells: ArrayLike<number>): void {
+  if (masks.length * 2 !== cells.length || !masks.some((mask) => mask !== 0))
+    throw new RangeError("Text pixel cover dimensions or contents are invalid.");
+  if (masks.some((mask, i) => mask !== 0 && !cells[i * 2]))
+    throw new RangeError("Text pixel cover belongs to a transparent cell.");
+}
 
 export class TextSurface {
   /** Row-major cells: [char, attr] per cell, TEXT_COLS * TEXT_ROWS pairs. */
@@ -143,11 +181,21 @@ export class TextSurface {
    * The interpreters draw text into the same screen as the graphics, so a cel
    * drawn later repaints the pixels under it, text included. This layer keeps
    * text apart from the graphics; `seq` counts writes and `written` stamps
-   * every cell with the write that set it, so `coverPicture` can drop exactly
-   * the cells a later drawing would have painted over.
+   * every cell with the write that set it. A graphics write compares its
+   * order with this stamp before changing coverage.
    */
   seq = 0;
   readonly written = new Uint32Array(TEXT_COLS * TEXT_ROWS);
+  /**
+   * Permanent holes in screen coordinates. Each 4×8 logical-pixel mask
+   * belongs to the cell's current write. Replacing the cell clears its mask;
+   * saving the cell carries its mask and write stamp together.
+   */
+  readonly pixelCover = new Uint32Array(TEXT_COLS * TEXT_ROWS);
+  private coveredCells = 0;
+  // Used only by released split-digest playback. Released checkpoints already
+  // carry the erased cells, so the tracker starts empty at each anchor.
+  private readonly releasedErased?: Uint8Array;
   /**
    * Per-pixel write stamps across window rows 0..10 (320 * 11 = 3,520 pixels):
    * low 31 bits hold the write sequence, and `TITLE_PICTURE_BIT` distinguishes
@@ -157,9 +205,16 @@ export class TextSurface {
   readonly titleFill = new Uint32Array(TITLE_FILL_PIXELS);
   hasTitleFill = false;
 
+  constructor(trackReleasedTextErasure = false) {
+    if (trackReleasedTextErasure) this.releasedErased = new Uint8Array(TEXT_COLS * TEXT_ROWS);
+  }
+
   clear(): void {
     this.cells.fill(0);
     this.written.fill(0);
+    this.pixelCover.fill(0);
+    this.coveredCells = 0;
+    this.releasedErased?.fill(0);
     if (this.hasTitleFill) {
       this.titleFill.fill(0);
       this.hasTitleFill = false;
@@ -187,6 +242,9 @@ export class TextSurface {
     this.hasTitleFill = true;
     this.cells.fill(0, 0, TEXT_COLS * 2);
     this.written.fill(0, 0, TEXT_COLS);
+    if (this.coveredCells > 0) {
+      for (let col = 0; col < TEXT_COLS; col++) this.setCellCover(col, 0);
+    }
     if (this.hasOverlay) {
       this.overlay.fill(0, 0, TITLE_FILL_PIXELS);
       this.overlayWritten.fill(0, 0, TITLE_FILL_PIXELS);
@@ -228,11 +286,11 @@ export class TextSurface {
   }
 
   /**
-   * Compose the active window overlay and any uncovered Amiga title-bar fill
-   * into `target` (320x200). Returns true when any overlay pixel is active.
+   * Compose the window, uncovered Amiga title fill and permanent holes
+   * into `target` (320x200). Returns true when an overlay was composed.
    */
   composeOverlay(target: Uint8Array): boolean {
-    if (!this.hasOverlay && !this.hasTitleFill) return false;
+    if (!this.hasOverlay && !this.hasTitleFill && this.coveredCells === 0) return false;
     if (this.hasOverlay) target.set(this.overlay);
     else target.fill(0);
     if (this.hasTitleFill) {
@@ -256,6 +314,20 @@ export class TextSurface {
                 (raw & TITLE_PICTURE_BIT) === 0 ? 1 : cellStamp > 0 ? OVERLAY_PICTURE : 0;
             }
           }
+        }
+      }
+    }
+    if (this.coveredCells > 0) {
+      for (let cell = 0; cell < this.pixelCover.length; cell++) {
+        const mask = this.pixelCover[cell]!;
+        if (mask === 0) continue;
+        const top = Math.floor(cell / TEXT_COLS) * 8 * OVERLAY_WIDTH;
+        const left = (cell % TEXT_COLS) * 8;
+        for (let bit = 0; bit < 32; bit++) {
+          if ((mask & (1 << bit)) === 0) continue;
+          const idx = top + (bit >> 2) * OVERLAY_WIDTH + left + (bit & 3) * 2;
+          if (target[idx] === 0) target[idx] = OVERLAY_PICTURE;
+          if (target[idx + 1] === 0) target[idx + 1] = OVERLAY_PICTURE;
         }
       }
     }
@@ -284,17 +356,27 @@ export class TextSurface {
     }
   }
 
-  private clearCellTitleFillBefore(row: number, col: number, stamp: number): void {
-    const y0 = row * 8;
-    if (y0 >= TITLE_FILL_HEIGHT) return;
-    const y1 = Math.min(TITLE_FILL_HEIGHT, y0 + 8);
-    const x0 = col * 8;
-    for (let y = y0; y < y1; y++) {
-      const base = y * OVERLAY_WIDTH + x0;
-      for (let dx = 0; dx < 8; dx++) {
-        if ((this.titleFill[base + dx]! & 0x7fffffff) < stamp) this.titleFill[base + dx] = 0;
-      }
+  private setCellCover(cell: number, mask: number): void {
+    this.coveredCells += Number(mask !== 0) - Number(this.pixelCover[cell] !== 0);
+    this.pixelCover[cell] = mask;
+  }
+
+  /** Restore screen-anchored coverage after checkpoint cells and stamps are in place. */
+  restorePixelCover(masks?: Uint32Array): void {
+    this.pixelCover.fill(0);
+    this.coveredCells = 0;
+    this.releasedErased?.fill(0);
+    if (masks) {
+      for (let cell = 0; cell < masks.length; cell++) this.setCellCover(cell, masks[cell]!);
     }
+    this.dirty++;
+  }
+
+  private maskCellPixel(cell: number, x: number, y: number): void {
+    const mask = (this.pixelCover[cell]! | (1 << ((y & 7) * CELL_PICTURE_COLS + (x & 3)))) >>> 0;
+    if (mask === this.pixelCover[cell]) return;
+    this.setCellCover(cell, mask);
+    this.dirty++;
   }
 
   charAt(row: number, col: number): number {
@@ -311,6 +393,8 @@ export class TextSurface {
     this.cells[at] = ch & 0xff;
     this.cells[at + 1] = a & 0xff;
     this.written[row * TEXT_COLS + col] = ++this.seq;
+    if (this.releasedErased) this.releasedErased[at / 2] = 0;
+    if (this.coveredCells > 0) this.setCellCover(at / 2, 0);
     if (this.hasOverlay) this.clearCellOverlay(row, col);
     this.dirty++;
   }
@@ -331,45 +415,48 @@ export class TextSurface {
         this.cells[at] = ch & 0xff;
         this.cells[at + 1] = a & 0xff;
         this.written[r * TEXT_COLS + c] = stamp;
+        if (this.releasedErased) this.releasedErased[at / 2] = 0;
+        if (this.coveredCells > 0) this.setCellCover(at / 2, 0);
         if (this.hasOverlay) this.clearCellOverlay(r, c);
       }
     }
     this.dirty++;
   }
 
-  /** Drop the given cells (row * TEXT_COLS + col); graphics painted over them for good. */
-  dropCells(indices: Iterable<number>): void {
-    let changed = false;
-    for (const i of indices) {
-      if (i < 0 || i >= TEXT_COLS * TEXT_ROWS) continue;
-      if (this.cells[i * 2] === 0) continue;
-      const cellStamp = this.written[i]!;
-      this.cells[i * 2] = 0;
-      this.cells[i * 2 + 1] = 0;
-      this.written[i] = 0;
-      if (this.hasTitleFill && i < TEXT_COLS * 2) {
-        this.clearCellTitleFillBefore((i / TEXT_COLS) | 0, i % TEXT_COLS, cellStamp);
-      }
-      changed = true;
+  /**
+   * Permanently cover one logical pixel of text. A cel stamp covers through
+   * its draw age and used to erase the whole cell. An overlay picture write
+   * has no age limit and used to leave the glyph intact.
+   */
+  maskPicturePixel(pixel: number, baseRow: number, upTo?: number): void {
+    const y = Math.floor(pixel / SCREEN_WIDTH) + baseRow * 8;
+    if (y < 0 || y >= OVERLAY_HEIGHT) return;
+    const x = pixel % SCREEN_WIDTH;
+    const cell = (y >> 3) * TEXT_COLS + (x >> 2);
+    if (this.cells[cell * 2] !== 0 && this.written[cell]! <= (upTo ?? this.seq)) {
+      if (this.releasedErased && upTo !== undefined) this.releasedErased[cell] = 1;
+      this.maskCellPixel(cell, x, y);
     }
-    if (changed) this.dirty++;
   }
 
-  /**
-   * Drop the two window-overlay pixels over a 160x168 picture pixel that were
-   * written at or before `stamp`: a cel drawn after them covers them, and
-   * window pixels written later stay on top.
-   */
+  /** Remove older window and title pixels when a visible cel is baked into the picture. */
   dropPicturePixelOverlayUpTo(pixel: number, baseRow: number, stamp: number): void {
-    if (!this.hasOverlay) return;
+    if (!this.hasOverlay && !this.hasTitleFill) return;
     const oIdx = baseRow * 8 * OVERLAY_WIDTH + pixel * 2;
+    if (oIdx < 0 || oIdx + 1 >= this.overlay.length) return;
     let changed = false;
-    for (const idx of [oIdx, oIdx + 1]) {
-      if (idx < 0 || idx >= this.overlay.length) continue;
-      if (this.overlay[idx] !== 0 && this.overlayWritten[idx]! <= stamp) {
+    for (let idx = oIdx; idx <= oIdx + 1; idx++) {
+      if (this.hasOverlay && this.overlay[idx] !== 0 && this.overlayWritten[idx]! <= stamp) {
         this.overlay[idx] = 0;
         this.overlayWritten[idx] = 0;
         changed = true;
+      }
+      if (this.hasTitleFill && idx < TITLE_FILL_PIXELS) {
+        const fill = this.titleFill[idx]!;
+        if (fill !== 0 && (fill & TITLE_PICTURE_BIT) === 0 && fill <= stamp) {
+          this.titleFill[idx] = 0;
+          changed = true;
+        }
       }
     }
     if (changed) this.dirty++;
@@ -411,10 +498,9 @@ export class TextSurface {
   }
 
   /**
-   * Drop the cells and window-overlay pixels written after `since` whose area
-   * meets the picture-space rectangle (x0..x1, y0..y1), the graphics having
-   * been repainted there. Picture row 0 lies on text row `baseRow`; a cell
-   * spans 4 by 8 logical pixels.
+   * Restore a cel's previous draw rectangle. Text and window pixels written
+   * after that draw are replaced inside the rectangle. The text cell and its
+   * mask still describe the surviving pixels outside it.
    */
   coverPicture(
     x0: number,
@@ -424,45 +510,48 @@ export class TextSurface {
     baseRow: number,
     since: number,
   ): void {
-    const c0 = Math.max(0, Math.floor(x0 / 4));
-    const c1 = Math.min(TEXT_COLS - 1, Math.floor(x1 / 4));
-    const r0 = Math.max(0, baseRow + Math.floor(y0 / 8));
-    const r1 = Math.min(TEXT_ROWS - 1, baseRow + Math.floor(y1 / 8));
-    let changed = false;
-    for (let r = r0; r <= r1; r++) {
-      for (let c = c0; c <= c1; c++) {
-        const i = r * TEXT_COLS + c;
-        if (this.written[i]! <= since || this.cells[i * 2] === 0) continue;
-        const cellStamp = this.written[i]!;
-        this.cells[i * 2] = 0;
-        this.cells[i * 2 + 1] = 0;
-        this.written[i] = 0;
-        if (this.hasTitleFill && r < 2) this.clearCellTitleFillBefore(r, c, cellStamp);
-        changed = true;
+    if (this.releasedErased) {
+      // Released restores rounded the full draw rectangle to cells before clipping.
+      const left = Math.max(0, Math.floor(x0 / CELL_PICTURE_COLS));
+      const right = Math.min(TEXT_COLS - 1, Math.floor(x1 / CELL_PICTURE_COLS));
+      const top = Math.max(0, baseRow + Math.floor(y0 / 8));
+      const bottom = Math.min(TEXT_ROWS - 1, baseRow + Math.floor(y1 / 8));
+      for (let row = top; row <= bottom; row++) {
+        for (let col = left; col <= right; col++) {
+          const cell = row * TEXT_COLS + col;
+          if (this.written[cell]! > since) this.releasedErased[cell] = 1;
+        }
       }
     }
-    if (this.hasOverlay || this.hasTitleFill) {
-      const px0 = Math.max(0, x0 * 2);
-      const px1 = Math.min(OVERLAY_WIDTH - 1, x1 * 2 + 1);
-      const py0 = Math.max(0, baseRow * 8 + y0);
-      const py1 = Math.min(OVERLAY_HEIGHT - 1, baseRow * 8 + y1);
-      for (let py = py0; py <= py1; py++) {
-        const rowBase = py * OVERLAY_WIDTH;
-        for (let px = px0; px <= px1; px++) {
-          const idx = rowBase + px;
-          if (this.hasOverlay && this.overlayWritten[idx]! > since && this.overlay[idx] !== 0) {
-            this.overlay[idx] = 0;
-            this.overlayWritten[idx] = 0;
+    const left = Math.max(0, x0);
+    const right = Math.min(SCREEN_WIDTH - 1, x1);
+    const top = Math.max(0, baseRow * 8 + Math.max(0, y0));
+    const bottom = Math.min(OVERLAY_HEIGHT - 1, baseRow * 8 + Math.min(SCREEN_HEIGHT - 1, y1));
+    let changed = false;
+    for (let y = top; y <= bottom; y++) {
+      for (let x = left; x <= right; x++) {
+        const cell = (y >> 3) * TEXT_COLS + (x >> 2);
+        const cellStamp = this.written[cell]!;
+        const coversText = cellStamp > since && this.cells[cell * 2] !== 0;
+        if (coversText) this.maskCellPixel(cell, x, y);
+        if (!this.hasOverlay && !this.hasTitleFill) continue;
+        const idx = y * OVERLAY_WIDTH + x * 2;
+        for (let out = idx; out <= idx + 1; out++) {
+          if (this.hasOverlay && this.overlayWritten[out]! > since && this.overlay[out] !== 0) {
+            this.overlay[out] = 0;
+            this.overlayWritten[out] = 0;
             changed = true;
           }
-          if (
-            this.hasTitleFill &&
-            idx < TITLE_FILL_PIXELS &&
-            (this.titleFill[idx]! & TITLE_PICTURE_BIT) === 0 &&
-            this.titleFill[idx]! > since
-          ) {
-            this.titleFill[idx] = 0;
-            changed = true;
+          if (this.hasTitleFill && out < TITLE_FILL_PIXELS) {
+            const raw = this.titleFill[out]!;
+            if (
+              raw !== 0 &&
+              ((coversText && (raw & 0x7fffffff) < cellStamp) ||
+                ((raw & TITLE_PICTURE_BIT) === 0 && raw > since))
+            ) {
+              this.titleFill[out] = 0;
+              changed = true;
+            }
           }
         }
       }
@@ -493,15 +582,26 @@ export class TextSurface {
     const h = b - t + 1;
     const cells = new Uint8Array(w * h * 2);
     const written = new Uint32Array(w * h);
+    const pixelCover = this.coveredCells > 0 ? new Uint32Array(w * h) : undefined;
+    const releasedErased = this.releasedErased ? new Uint8Array(w * h) : undefined;
     for (let y = 0; y < h; y++) {
-      const src = ((t + y) * TEXT_COLS + l) * 2;
-      cells.set(this.cells.subarray(src, src + w * 2), y * w * 2);
-      written.set(
-        this.written.subarray((t + y) * TEXT_COLS + l, (t + y) * TEXT_COLS + r + 1),
-        y * w,
-      );
+      const src = (t + y) * TEXT_COLS + l;
+      cells.set(this.cells.subarray(src * 2, (src + w) * 2), y * w * 2);
+      written.set(this.written.subarray(src, src + w), y * w);
+      pixelCover?.set(this.pixelCover.subarray(src, src + w), y * w);
+      if (this.releasedErased)
+        releasedErased?.set(this.releasedErased.subarray(src, src + w), y * w);
     }
-    return { top: t, left: l, bottom: b, right: r, cells, written };
+    return {
+      top: t,
+      left: l,
+      bottom: b,
+      right: r,
+      cells,
+      written,
+      ...(pixelCover?.some((mask) => mask !== 0) ? { pixelCover } : {}),
+      ...(releasedErased ? { releasedErased } : {}),
+    };
   }
 
   restore(saved: SavedRect): void {
@@ -511,20 +611,29 @@ export class TextSurface {
     // The restored text keeps its age: what a screen object hid before the window
     // stays hidden after it, and what lay on top stays on top.
     for (let y = 0; y <= saved.bottom - saved.top; y++) {
-      const dst = ((saved.top + y) * TEXT_COLS + saved.left) * 2;
-      this.cells.set(saved.cells.subarray(y * w * 2, (y + 1) * w * 2), dst);
-      this.written.set(
-        saved.written.subarray(y * w, (y + 1) * w),
-        (saved.top + y) * TEXT_COLS + saved.left,
-      );
+      const dst = (saved.top + y) * TEXT_COLS + saved.left;
+      this.cells.set(saved.cells.subarray(y * w * 2, (y + 1) * w * 2), dst * 2);
+      this.written.set(saved.written.subarray(y * w, (y + 1) * w), dst);
+      if (saved.releasedErased) {
+        this.releasedErased?.set(saved.releasedErased.subarray(y * w, (y + 1) * w), dst);
+      } else {
+        this.releasedErased?.fill(0, dst, dst + w);
+      }
+      if (saved.pixelCover || this.coveredCells > 0) {
+        for (let x = 0; x < w; x++) this.setCellCover(dst + x, saved.pixelCover?.[y * w + x] ?? 0);
+      }
     }
     this.dirty++;
   }
 
   /** The row as text; transparent cells read as spaces, glyph codes as '#'. */
-  rowText(row: number): string {
+  rowText(row: number, overlay?: TextSurface, releasedErasure = false): string {
+    const erased = releasedErasure ? this.releasedErased : undefined;
     let s = "";
-    for (let c = 0; c < TEXT_COLS; c++) s += cellChar(this.charAt(row, c));
+    for (let col = 0; col < TEXT_COLS; col++) {
+      const covered = erased?.[row * TEXT_COLS + col];
+      s += cellChar(overlay?.charAt(row, col) || (covered ? 0 : this.charAt(row, col)));
+    }
     return s;
   }
 }

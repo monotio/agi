@@ -174,7 +174,7 @@ function onHelpAction(request: HelpRequest): void {
       engine.roomMap?.openMap({ experience: shell.mode.value });
       return;
     case "hint":
-      if (!state.powerUp.open) bridge.togglePowerUp("ask");
+      bridge.openAsk();
       return;
     case "remix":
       shell.openRemix();

@@ -535,8 +535,11 @@ export function mumgComplete(run: Speedrun): void {
   run.until(() => run.state().room === 102, 20000, "the goose carries the child away");
   run.checkpoint("Mother Goose Land said goodbye", { room: 102, score: 18 });
   run.until(() => run.engine.vars[240] === 25, 20000, "morning comes");
-  assert.match(run.messages.at(-1) ?? "", /Congratulations on a job well done/);
-  run.dismiss();
+  const congratulations = run.messages.at(-1) ?? "";
+  assert.match(congratulations, /Congratulations on a job well done/);
+  assert.equal(run.engine.modalKind, "print", "the congratulations window is open");
+  // The cutscene leaves text elsewhere on the screen. Pace the dialog from its own words.
+  run.dismiss(congratulations);
   run.checkpoint("Woke up at home to Mother Goose's congratulations", { room: 102, score: 18 });
 }
 

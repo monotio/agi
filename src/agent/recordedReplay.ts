@@ -1,6 +1,10 @@
 import type { JoystickSample } from "../runtime/keys.ts";
 /** Exact host/interpreter operation tape. Authored step ticks keep their existing meaning. */
-import { validateEngineReplayState, type EngineReplayState } from "../runtime/replayState.ts";
+import {
+  MAX_PARSER_INPUT_LENGTH,
+  validateEngineReplayState,
+  type EngineReplayState,
+} from "../runtime/replayState.ts";
 
 export type RecordedHostCall =
   | ["clock", number]
@@ -131,8 +135,8 @@ function integer(v: unknown, min: number, max: number): number {
     throw new Error("Recorded operation number is out of range.");
   return v;
 }
-function string(v: unknown): string {
-  if (typeof v !== "string" || v.length > 1000)
+function string(v: unknown, maxLength = 1000): string {
+  if (typeof v !== "string" || v.length > maxLength)
     throw new Error("Recorded operation text is invalid.");
   return v;
 }
@@ -191,7 +195,7 @@ function host(value: unknown): RecordedHostCall {
       ];
     }
     case "line":
-      return ["line", v[1] === null ? null : string(v[1])];
+      return ["line", v[1] === null ? null : string(v[1], MAX_PARSER_INPUT_LENGTH)];
     case "string":
     case "version":
       return [v[0], string(v[1])];
@@ -230,7 +234,7 @@ export function validateRecordedReplay(value: unknown): RecordedReplay {
       clocks += n;
       return ["clock", n];
     }
-    if (v[0] === "edit") return ["edit", string(v[1])];
+    if (v[0] === "edit") return ["edit", string(v[1], MAX_PARSER_INPUT_LENGTH)];
     if (v[0] === "soundEnabled") return ["soundEnabled", integer(v[1], 0, 1)];
     if (v[0] === "navigate") return ["navigate", integer(v[1], 1, 8)];
     if (v[0] === "menu") {

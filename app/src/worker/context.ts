@@ -161,6 +161,7 @@ interface ReplayState {
    * a walkthrough replay drives the engine's own dialogs with recorded keys.
    */
   historyReplay: boolean;
+  /** Whether the recorded restore answer drains raw-only queues. */
   /**
    * Restore points the runner asked for at walkthrough checkpoints — the
    * same payload a history anchor carries, held in memory for backward
@@ -257,13 +258,14 @@ interface PresentationState {
   lastMenuJson: string;
   lastMenuAvailable: boolean;
   lastPcClickWalkReady: boolean;
+  lastPcModalClickToken: string | null;
   lastInputEnabled: boolean;
   lastReleaseGate: number;
   lastModal: string | null;
   /** patchGeneration of the last published frame — patches republish identity. */
   lastPatchGen: number;
   lastControls: string;
-  lastInputEdit: string;
+  lastInputEdit: string | null;
   /** Last shake step posted, as its JSON, so only changes cross the port. */
   lastShake: string;
   lastSoundEnabled: boolean | null;
@@ -452,6 +454,7 @@ export interface WorkerFns {
   onInput(msg: Inbound<"input">): void;
   onEdit(msg: Inbound<"edit">): void;
   onDismissPrint(msg?: Inbound<"dismissPrint">): void;
+  onPcModalClick(msg: Inbound<"pcModalClick">): void;
   // hostRequests.ts
   postHostRequest(op: HostRequestOp, context: Record<string, unknown>): never;
   settleHostRequest(outstanding: { op: string; authoring: boolean }): void;
@@ -655,6 +658,8 @@ export interface WorkerContext {
   imagePreviewSerial?: number;
   ports: WorkerPorts;
   run: RunSession;
+  /** Last browser edit received on this link, shared across engine replacements. */
+  hostEditRevision: number;
   /** The engine's host facade; assigned right after creation (it closes over ctx). */
   host: EngineHost;
   boot: BootState;
@@ -702,6 +707,7 @@ export function createWorkerContext(ports: WorkerPorts): WorkerContext {
       },
     },
     run: newRunSession(now),
+    hostEditRevision: 0,
     host: undefined as unknown as EngineHost,
     boot: {
       project: undefined,

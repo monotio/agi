@@ -679,7 +679,7 @@ onBeforeUnmount(() => {
         pending
         :tabs="tabRows"
         :selected-key="editor.selected.value ?? null"
-        @select="(key) => openPart(key)"
+        @select="(key) => openPart(key, undefined, 'select-tab')"
         @close="editor.close"
       />
       <div class="workspace-frame-controls">
@@ -809,9 +809,17 @@ onBeforeUnmount(() => {
       role="alert"
       data-testid="launch-recovery-error"
     >
-      {{ launchRecovery.error }} Repair launches to remove the inputs set by a room transition.
+      {{ launchRecovery.error }}
+      <template v-if="launchRecovery.repair === 'room-keys'">
+        Repair launches to remove leading zeros from room keys and clear the inputs set by a room
+        transition.
+      </template>
+      <template v-else-if="launchRecovery.repair === 'inputs'">
+        Repair launches to remove the inputs set by a room transition.
+      </template>
       <UiButton
-        :disabled="editingPaused"
+        v-if="launchRecovery.repair"
+        :disabled="editingPaused || actionBusy"
         :title="editingPaused ? 'Editing is paused while another tab has this game.' : ''"
         @click="repairSavedLaunches"
         >Repair launches</UiButton

@@ -1,4 +1,4 @@
-// Saves the final reply as the report for a read-only lane.
+// Saves the final reply as the report for a sandboxed lane.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";

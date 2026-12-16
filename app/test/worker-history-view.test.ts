@@ -2332,3 +2332,114 @@ test("Undo rewind of a noncold released original uses current restart rules acro
   assert.equal(boot.replayBehavior, undefined);
   assert.deepEqual(live.segments, before, "historical playback preserves the released recording");
 });
+
+test("Resume here verifies a pre-mask tape from boot and keeps the surviving text pixels", (t) => {
+  const h = viewHarness(
+    gameContainer(
+      [
+        `if (v40 == 0) {
+           configure.screen(1, 22, 0);
+           load.pic(v250); draw.pic(v250); show.pic();
+           load.view(1);
+           display(12, 5, "AB");
+           add.to.pic(1, 0, 0, 20, 92, 15, 4);
+           display(12, 8, "C");
+           assignn(v251, 1); load.pic(v251); overlay.pic(v251);
+           accept.input(); set.key(0, 59, 1);
+         }
+         if (controller(c1)) { print.at("Window", 11, 3, 10); }
+         increment(v40);
+         return;`,
+      ],
+      (c) => {
+        c.putResource("picture", 0, Uint8Array.of(0xff));
+        c.putResource("picture", 1, Uint8Array.of(0xf0, 0x02, 0xf6, 32, 92, 33, 92, 0xff));
+        c.putResource(
+          "view",
+          1,
+          buildView({ loops: [{ cels: [{ width: 1, height: 1, pixels: [1] }] }] }),
+        );
+      },
+    ),
+    { profile: "2.936" },
+  );
+  t.after(() => h.ctx.fns.stopTimers());
+  // Split digests, input and poll observations captured with the ec851f2b worker.
+  // Leave out its anchors so the scratch engine has to rerun both picture writes
+  // and save/restore the erased row when the print window opens and closes.
+  const { boot } = collectSegments(h.control)[0]!;
+  assert.equal(boot.fingerprint.hash, "423a5daa67b2d2a2");
+  const mark = { room: 0, score: 0, patchGeneration: 0, modal: null, text: "f96ee3f7" };
+  const segment: HistorySegment = {
+    id: "pre-mask",
+    boot,
+    anchors: [],
+    events: [
+      { seq: 0, tick: 1, cycle: 1, cause: { kind: "key", code: 0x3b00 } },
+      { seq: 1, tick: 5, cycle: 2, cause: { kind: "key", code: 13 } },
+    ],
+    marks: [],
+    sync: [
+      { ...mark, seq: 0, tick: 1, cycle: 1, digest: "14b15b6d", state: "f046ff8b" },
+      { ...mark, seq: 2, tick: 9, cycle: 5, digest: "44dec011", state: "fc4ad28f" },
+    ],
+    clock: [
+      { tick: 1, n: 1, sound: 1, cycle: true },
+      { tick: 2, n: 1, sound: 1, cycle: true },
+      { tick: 3, n: 4, sound: 1, cycle: false },
+      { tick: 7, n: 3, sound: 1, cycle: true },
+    ],
+  };
+  const recording = asRecording([segment]);
+  const before = structuredClone(recording);
+  h.tick(12);
+  h.send({ type: "pause", paused: true });
+  h.send({ type: "historyViewStart", id: 1, recording, segment: 0, tick: 9 });
+  const opened = finalView(h.control, 1);
+  assert.equal(opened.diverged, null);
+  assert.equal(opened.canResume, true);
+  assert.equal(opened.tick, 9);
+  const viewed = h.ctx.view.drive!.ctx.run.engine!;
+  assert.equal(viewed.vars[40], 5);
+  assert.equal(viewed.textRow(12).slice(5, 9), "AB C");
+  const shown = viewed.getPresentation();
+  assert.equal(shown.windowOverlay?.[100 * 320 + 40], 0xff, "stamped picture pixel");
+  assert.equal(shown.windowOverlay?.[100 * 320 + 42], 0, "neighbor still shows the letter");
+
+  h.send({
+    type: "historyViewTake",
+    id: 2,
+    generation: opened.generation,
+    segment: 0,
+    tick: opened.tick,
+    seq: opened.seq,
+  });
+  const taken = h.control.find((m) => m.type === "historyTaken" && m.id === 2);
+  assert.ok(taken?.type === "historyTaken" && taken.ok);
+  const adopted = h.ctx.run.engine!;
+  assert.equal(adopted.vars[40], 5);
+  assert.deepEqual(adopted.getPresentation().windowOverlay, shown.windowOverlay);
+  h.send({ type: "pause", paused: false });
+  h.tick(4);
+  assert.ok(adopted.vars[40]! > 5);
+  h.send({ type: "pause", paused: true });
+
+  const branch = collectSegments(h.control).at(-1)!;
+  assert.equal(branch.boot.resumedFrom?.segment, segment.id);
+  const savedBranch = validateHistoryRecording(asRecording([branch])).segments[0]!;
+  assert.ok(savedBranch.sync.length > 0 && savedBranch.sync.every((mark) => mark.pixelText));
+  const resumed = replayHistorySegment(savedBranch);
+  assert.equal(resumed.error, null);
+  assert.equal(resumed.diverged, null);
+  assert.equal(resumed.ctx.run.engine!.vars[40], adopted.vars[40]);
+  assert.deepEqual(recording, before);
+
+  const wrong = structuredClone(segment);
+  wrong.sync[1]!.text = "525d44e2"; // The new backing-text digest for this scene.
+  const rejected = replayHistorySegment(wrong);
+  assert.equal(rejected.diverged?.at.tick, 9, "a legacy mark must match released erasure exactly");
+  assert.match(rejected.diverged.detail, /text digest/);
+
+  savedBranch.sync[0]!.text = "f96ee3f7";
+  assert.match(replayHistorySegment(savedBranch).diverged?.detail ?? "", /text digest/);
+});

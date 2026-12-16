@@ -4,8 +4,9 @@ import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import type { PreviewUpdateOutcome } from "../src/worker/workerProtocol.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { authoringFingerprint } from "../src/project/gameStorage.ts";
+import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { createContainer } from "../../src/container/container.ts";
@@ -13,7 +14,216 @@ import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { requireProjectId } from "../../src/gameIdentity.ts";
 
 installWebLocksFixture();
-installIndexedDbFixture();
+const records = installIndexedDbFixture();
+
+function notesSessions(
+  t: TestContext,
+  projectId: CachedGameData["projectId"],
+  admit: () => Promise<PreviewUpdateOutcome> = async () => ({
+    status: "committed",
+    expected: null,
+    current: null,
+    patchGeneration: 1,
+  }),
+) {
+  const lifetime = "initial";
+  const localValues = new Map<string, string>();
+  const storage = {
+    get length() {
+      return localValues.size;
+    },
+    key(index: number) {
+      return [...localValues.keys()][index] ?? null;
+    },
+    getItem(key: string) {
+      return localValues.get(key) ?? null;
+    },
+    setItem(key: string, value: string) {
+      localValues.set(key, value);
+    },
+    removeItem(key: string) {
+      localValues.delete(key);
+    },
+  };
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
+  t.after(() => {
+    if (descriptor === undefined) Reflect.deleteProperty(globalThis, "localStorage");
+    else Object.defineProperty(globalThis, "localStorage", descriptor);
+  });
+  const documents = { "logic:0": "return;" };
+  const compiled = compileProjectDocuments({
+    files: Object.fromEntries(createContainer().files),
+    documents,
+    profileId: "2.936",
+  });
+  let saved: CachedGameData = {
+    projectId,
+    title: "Recovery proof",
+    authoredAt: "",
+    files: Object.fromEntries(compiled.files()),
+    words: [],
+    workspace: writeProjectWorkspace(documents),
+  };
+  const openSession = (runToken: string) =>
+    openProjectSession({
+      data: saved,
+      lifetime,
+      admission: { runToken, admit },
+      async write(request) {
+        saved = request.data as CachedGameData;
+        return {
+          commitId: request.commitId,
+          workspaceId: request.workspaceId,
+          candidateHash: "a",
+          documents: request.documents,
+          saved: { ...request.expected!, generation: request.expected!.generation + 1 },
+        };
+      },
+    });
+  return { lifetime, storage, openSession };
+}
+
+test("Update saves the second tab's notes while the stale tab keeps its refused draft", async (t) => {
+  const projectId = requireProjectId("update-beside-refused-draft");
+  const { lifetime, storage, openSession } = notesSessions(t, projectId);
+  const readImage = openSession("read-image");
+  const before = readImage.model.capture().documentId;
+  readImage.dispose();
+  // Sessions share one owner per JS realm. The first tab uses its own draft store.
+  let stale = false;
+  const first = openProjectDrafts({
+    projectId,
+    lifetime,
+    journal: storage,
+    currentImage: () => before,
+    canWrite: () => !stale,
+  });
+  t.after(() => first.dispose());
+  await first.ready;
+  first.stage([{ key: "notes", content: "Local unsaved notes" }]);
+  const path = storage.key(0)!;
+  const journal = storage.getItem(path);
+  assert.ok(journal?.includes("Local unsaved notes"));
+  const set = records.set.bind(records);
+  const refuse = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+    if (key === `part-drafts/${projectId}/notes`) throw new Error("Retained buffer");
+    return set(key, value);
+  });
+  await assert.rejects(first.flush(), /Retained buffer/);
+  refuse.mock.restore();
+
+  const second = openSession("second-tab");
+  t.after(() => second.dispose());
+  const drafts = second.drafts();
+  await drafts.ready;
+  assert.deepEqual(drafts.changes(), []);
+  await second.stage([{ key: "notes", content: "From the other tab" }]);
+  await drafts.flush();
+  const version = drafts.editVersion();
+  assert.equal((await second.update(drafts.changes())).status, "committed");
+  await second.flush();
+  stale = true;
+  await drafts.clear(version);
+
+  assert.deepEqual(drafts.changes(), []);
+  assert.equal(second.saveStatus().state, "saved");
+  assert.equal(second.model.capture().read("notes")?.content, "From the other tab");
+  assert.deepEqual(first.changes(), [{ key: "notes", content: "Local unsaved notes" }]);
+  assert.equal(storage.getItem(path), journal);
+  await assert.rejects(first.flush(), /another tab/);
+
+  first.dispose();
+  second.dispose();
+  const reopened = openSession("reopened");
+  t.after(() => reopened.dispose());
+  await reopened.drafts().ready;
+  assert.equal(reopened.model.capture().read("notes")?.content, "From the other tab");
+  assert.equal(reopened.workingSnapshot().read("notes")?.content, "Local unsaved notes");
+  await assert.rejects(reopened.drafts().flush(), /another tab/);
+});
+
+for (const next of ["retry", "close", "typing"] as const)
+  test(`Update preserves a newer draft saved in another tab during admission (${next})`, async (t) => {
+    const projectId = requireProjectId(`update-beside-saved-draft-${next}`);
+    const admitting = Promise.withResolvers<void>();
+    const admission = Promise.withResolvers<PreviewUpdateOutcome>();
+    const { lifetime, storage, openSession } = notesSessions(t, projectId, () => {
+      admitting.resolve();
+      return admission.promise;
+    });
+    const updater = openSession("updater");
+    t.after(() => updater.dispose());
+    const drafts = updater.drafts();
+    await drafts.ready;
+    const applied = { key: "notes", content: "Notes from the accepted Update" };
+    const newer = { key: "notes", content: "Notes saved by the second tab" };
+    const later = { key: "notes", content: "More typing in the updating tab" };
+    await updater.stage([applied]);
+    await drafts.flush();
+    const version = drafts.editVersion();
+    const second = openProjectDrafts({
+      projectId,
+      lifetime,
+      journal: storage,
+      currentImage: () => updater.model.capture().documentId,
+    });
+    t.after(() => second.dispose());
+    await second.ready;
+    const update = updater.update(drafts.changes());
+    await admitting.promise;
+    second.stage([newer]);
+    await second.flush();
+    const manifest = `part-drafts/${projectId}`;
+    const newerRow = records.get(`${manifest}/notes`);
+    assert.ok(newerRow);
+    admission.resolve({ status: "committed", expected: null, current: null, patchGeneration: 1 });
+    assert.equal((await update).status, "committed");
+    await updater.flush();
+    assert.equal(updater.saveStatus().state, "saved");
+
+    const path = storage.key(0)!;
+    assert.ok(storage.getItem(path)?.includes(applied.content), "Update journaled its rebase");
+    const set = records.set.bind(records);
+    const duringCleanup = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+      if (key === manifest) {
+        if (next === "close") updater.dispose();
+        if (next === "typing") drafts.stage([later]);
+      }
+      return set(key, value);
+    });
+    await drafts.clear(version);
+    duringCleanup.mock.restore();
+    assert.deepEqual(records.get(`${manifest}/notes`), newerRow);
+    let remainingJournal: string | null = null;
+    if (next === "typing") {
+      assert.deepEqual(drafts.changes(), [later]);
+      assert.equal(drafts.status().canUndo, true);
+      await assert.rejects(drafts.flush(), /changed in another tab/);
+      remainingJournal = storage.getItem(path);
+      assert.ok(remainingJournal?.includes(later.content));
+    } else if (next === "close") {
+      assert.ok(
+        storage.getItem(path)?.includes(applied.content),
+        "the tab closed before acknowledgment",
+      );
+    } else {
+      assert.deepEqual(drafts.changes(), []);
+      assert.equal(drafts.status().canUndo, false);
+      await drafts.flush();
+      assert.equal(drafts.status().error, "");
+      assert.equal(storage.getItem(path), null);
+    }
+    updater.dispose();
+    second.dispose();
+    const reopened = openSession("reopened");
+    t.after(() => reopened.dispose());
+    await reopened.drafts().ready;
+    assert.equal(reopened.model.capture().read("notes")?.content, applied.content);
+    assert.deepEqual(reopened.drafts().changes(), [newer]);
+    assert.equal(storage.getItem(path), remainingJournal);
+    assert.deepEqual(records.get(`${manifest}/notes`), newerRow);
+  });
 
 test("Launch edits save as metadata while room and code drafts wait for Update", async () => {
   const world = {

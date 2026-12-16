@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * The one Download dialog: Project file (last update) first, Playable game
+ * The one Download dialog: Project file (including drafts) first, Playable game
  * (standard Sierra AGI archive) second, plus a conditional alert only when
  * compiled LOGIC exits actually target unbuilt rooms.
  */
@@ -90,10 +90,7 @@ watch(
             <strong>Project file</strong>
             <span class="download-choice__format">ZIP</span>
           </span>
-          <small>
-            Your last update, saves, chats and history. Update the game first to include draft
-            edits.
-          </small>
+          <small>Your last update, draft edits, saves, chats and history.</small>
         </span>
         <UiIcon name="download" :size="18" class="download-choice__icon" />
       </button>
@@ -110,8 +107,8 @@ watch(
             <span class="download-choice__format">ZIP</span>
           </span>
           <small>
-            Standard Sierra AGI files to share or play in original Sierra interpreters or modern
-            engines.
+            Standard Sierra AGI files from your last update. Share them or play them in a Sierra
+            interpreter or modern engine.
           </small>
         </span>
         <UiIcon name="download" :size="18" class="download-choice__icon" />

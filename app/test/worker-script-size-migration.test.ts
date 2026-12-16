@@ -23,7 +23,7 @@ import {
 } from "../../src/authoring/projectWorkspace.ts";
 import { sha256Hex } from "../../src/crypto.ts";
 import { bytesToBase64 } from "../src/project/bytes.ts";
-import { BASE_TEMPLATE_LOGIC0_SOURCE } from "../../src/authoring/baseTemplate.ts";
+import { RELEASED_LOGIC0 } from "../../src/authoring/releasedTemplateContract.ts";
 import { migrateScriptSize } from "../../src/authoring/scriptSizeMigration.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { requireProjectId } from "../../src/gameIdentity.ts";
@@ -50,7 +50,7 @@ Object.defineProperty(globalThis, "localStorage", {
   value: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
 });
 
-const PRE_125_LOGIC0 = BASE_TEMPLATE_LOGIC0_SOURCE.replace("  script.size(200);\n", "");
+const PRE_125_LOGIC0 = RELEASED_LOGIC0;
 // Room 1 draws on entry; with f220 set it bakes a dozen view details:
 // 12 add.to.pic calls record 48 pairs on top of the picture and view loads,
 // past the authentic 50-pair buffer.

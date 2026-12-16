@@ -24,6 +24,8 @@ import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildWordsTok } from "../../src/logic/words.ts";
 import { requireProjectId } from "../../src/gameIdentity.ts";
 import type { UnifiedConversation, LlmTurnResult } from "../src/agent/llmClient.ts";
+import { LlmRefusalError } from "../src/agent/llmClient.ts";
+import type { AgentToolResult } from "../../src/agent/agentState.ts";
 import { gameTestReviewLines } from "../../src/agent/gameTestReview.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 import { capturedResourceDocuments } from "../src/agent/agentResultPreview.ts";
@@ -718,6 +720,1171 @@ function fixture(
   });
   return { session, agent, sent, resumed, documents, projectId, saved: () => savedData! };
 }
+
+for (const outcome of [
+  "final text",
+  "reply",
+  "empty",
+  "late empty",
+  "offline",
+  "cancel",
+  "lost after read",
+] as const) {
+  test(`A follow-up at finish keeps its receipt and the review decision in chat (${outcome})`, async () => {
+    const { session, saved } = fixture();
+    const proposed = Promise.withResolvers<void>();
+    const startFollowup = Promise.withResolvers<void>();
+    const replying = Promise.withResolvers<void>();
+    const continueReply = Promise.withResolvers<void>();
+    const answer = "The sign uses the existing LOOK command.";
+    const finish = { id: "finish", name: "finish", input: { testReasons: [] } };
+    const lateFollowup =
+      outcome === "offline" || outcome === "lost after read" || outcome === "late empty";
+    const expectedRequests =
+      outcome === "final text" || (lateFollowup && outcome !== "late empty") ? 2 : 3;
+    const prompts: string[] = [];
+    const toolResults: string[] = [];
+    let deliveryAtContinuation: string | undefined;
+    let canSteerAtContinuation: boolean | undefined;
+    let textOnly: boolean | undefined;
+    let resultsBeforeContinuation: string[] | undefined;
+    const options = {
+      session,
+      profileId: "2.936" as const,
+      config: () => ({ provider: "stub" as const, model: "stub", apiKey: "" }),
+      conversation(): UnifiedConversation {
+        return {
+          setAvailableTools() {},
+          getTranscript: () => [],
+          appendToolResults(entries) {
+            toolResults.push(
+              ...entries.map(({ toolCallId, result }) => `${toolCallId}:${result.success}`),
+            );
+          },
+          async sendUserMessage(text, _images, requestOptions) {
+            prompts.push(text);
+            if (prompts.length === 1) {
+              proposed.resolve();
+              await startFollowup.promise;
+              return {
+                text: "The sign layout is ready.",
+                toolCalls: [
+                  {
+                    id: "sign",
+                    name: "propose_changes",
+                    input: {
+                      label: "Welcome sign",
+                      changes: [{ key: "logic:0", content: 'print("Welcome"); return;' }],
+                    },
+                  },
+                  ...(lateFollowup ? [finish] : []),
+                ],
+              };
+            }
+            if (prompts.length === 2)
+              deliveryAtContinuation = agent
+                .current()
+                .messages.find((message) => message.delivery)?.delivery;
+            if (prompts.length === 2 && outcome === "late empty")
+              return { text: "  ", toolCalls: [], stopReason: "end_turn" };
+            if (prompts.length === 2 && !lateFollowup)
+              return outcome === "final text"
+                ? {
+                    text: answer,
+                    assistantMessages: [{ phase: "final_answer", text: answer }],
+                    toolCalls: [finish],
+                  }
+                : {
+                    text: "I’ll check that.",
+                    assistantMessages:
+                      outcome === "reply" ? [{ text: "I’ll check that.", status: "tool_use" }] : [],
+                    toolCalls: [finish],
+                  };
+            textOnly = requestOptions?.textOnly;
+            resultsBeforeContinuation = [...toolResults];
+            canSteerAtContinuation = agent.canSteer;
+            replying.resolve();
+            await continueReply.promise;
+            if (outcome === "offline") throw new Error("Connection closed");
+            if (outcome === "lost after read")
+              return { toolCalls: [{ id: "read", name: "read_project_context", input: {} }] };
+            if (outcome === "empty" || outcome === "cancel") return { toolCalls: [] };
+            return {
+              text: answer,
+              assistantMessages: [{ phase: "final_answer", text: answer }],
+              toolCalls: [{ id: "late", name: "withdraw_changes", input: {} }],
+            };
+          },
+          async complete() {
+            if (outcome === "lost after read") throw new Error("Connection closed");
+            return { toolCalls: [] };
+          },
+        };
+      },
+    };
+    const agent = createWorkspaceAgent(options);
+    agent.autoApprove = outcome === "empty" || outcome === "lost after read";
+    try {
+      const running = agent.send("Add a welcome sign");
+      await proposed.promise;
+      agent.steer("Which command reads the sign?");
+      startFollowup.resolve();
+      if (outcome === "cancel") {
+        await Promise.race([replying.promise, running]);
+        assert.equal(agent.canSteer, false);
+        agent.cancel();
+        continueReply.resolve();
+        await assert.rejects(running, /cancelled/);
+        assert.equal(agent.pending(), null);
+        assert.equal(session.model.capture().read("logic:0")?.content, "return;");
+        return;
+      }
+      continueReply.resolve();
+      await running;
+      assert.equal(deliveryAtContinuation, "queued");
+      assert.equal(
+        agent.current().messages.find((message) => message.delivery)?.delivery,
+        outcome === "offline" ? "queued" : "received",
+      );
+      assert.equal(prompts.length, expectedRequests);
+      assert.match(prompts[1]!, /Which command reads the sign/);
+      if (outcome !== "final text") {
+        assert.equal(canSteerAtContinuation, lateFollowup && outcome !== "late empty");
+        assert.equal(textOnly, !lateFollowup || outcome === "late empty" ? true : undefined);
+        assert.deepEqual(resultsBeforeContinuation, ["sign:true", "finish:true"]);
+      }
+      if (outcome === "reply") assert.equal(toolResults.at(-1), "late:false");
+      const review = agent.pending()!;
+      assert.ok(review);
+      assert.equal(session.model.capture().read("logic:0")?.content, "return;");
+      if (outcome === "lost after read") assert.equal(toolResults.at(-1), "read:true");
+      const reply = agent.current().messages.find((message) => message.id === review.messageId)!;
+      assert.doesNotMatch(reply.text, /check that|layout is ready/);
+      if (outcome === "reply" || outcome === "final text" || outcome === "late empty")
+        assert.ok(reply.text.includes(answer));
+      else assert.match(reply.text, /Send a new message/);
+      if (outcome === "offline") await agent.reject();
+      else await agent.approve();
+      await agent.retryChatSave();
+      const reopened = fixture(undefined, true, undefined, saved());
+      try {
+        assert.equal(
+          reopened.agent.current().messages.find((message) => message.id === reply.id)?.text,
+          reply.text,
+        );
+        assert.equal(reopened.agent.pending(), null);
+        assert.equal(prompts.length, expectedRequests);
+        assert.equal(reopened.sent.length, 0);
+      } finally {
+        reopened.session.dispose();
+      }
+    } finally {
+      startFollowup.resolve();
+      continueReply.resolve();
+      session.dispose();
+    }
+  });
+}
+
+test("An instruction queued before finish can still revise the candidate", async () => {
+  const { session } = fixture();
+  const first = Promise.withResolvers<void>();
+  const ready = Promise.withResolvers<void>();
+  const change = (word: string) => ({
+    id: word,
+    name: "propose_changes",
+    input: { label: word, changes: [{ key: "logic:0", content: `print("${word}"); return;` }] },
+  });
+  const finish = { id: "finish", name: "finish", input: { testReasons: [] } };
+  const prompts: string[] = [];
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+    conversation: () => ({
+      setAvailableTools() {},
+      getTranscript: () => [],
+      appendToolResults() {},
+      async sendUserMessage(text, _, options) {
+        prompts.push(text);
+        if (prompts.length === 1) {
+          ready.resolve();
+          await first.promise;
+          return { toolCalls: [change("Blue"), finish] };
+        }
+        if (options?.textOnly) return { text: "This proposal still says Blue.", toolCalls: [] };
+        return {
+          text: "Follow-up answer: The sign now says Green.",
+          toolCalls: [change("Green"), { ...finish, id: "final" }],
+        };
+      },
+      async complete() {
+        return { toolCalls: [] };
+      },
+    }),
+  });
+  try {
+    const running = agent.send("Add a sign that says Blue");
+    await Promise.race([ready.promise, running]);
+    agent.steer("Make it say Green instead");
+    first.resolve();
+    await running;
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1]!, /Make it say Green instead/);
+    assert.equal(agent.pending()?.changes()[0]?.content, 'print("Green"); return;');
+    assert.match(agent.current().messages.at(-1)!.text, /now says Green/);
+  } finally {
+    first.resolve();
+    session.dispose();
+  }
+});
+
+for (const mode of ["review", "auto", "before finish"] as const) {
+  test(`A late native revision starts from the validated proposal and applies the latest source (${mode})`, async () => {
+    const { session } = fixture();
+    const first = Promise.withResolvers<void>();
+    const blue = 'print("Blue"); return;';
+    const green =
+      mode === "review"
+        ? 'if (said("sign")) { print("Green"); } return;'
+        : 'print("Green"); return;';
+    const words = '[["look",1],["sign",2]]';
+    const finish = { id: "finish", name: "finish", input: { testReasons: [] } };
+    const results: { toolCallId: string; result: AgentToolResult }[] = [];
+    let requests = 0;
+    const agent = createWorkspaceAgent({
+      session,
+      profileId: "2.936",
+      config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+      conversation: () => ({
+        setAvailableTools() {},
+        getTranscript: () => [],
+        appendToolResults(entries) {
+          results.push(...entries);
+        },
+        async sendUserMessage() {
+          if (++requests === 1) {
+            await first.promise;
+            return {
+              toolCalls: [
+                {
+                  id: "blue",
+                  name: "propose_changes",
+                  input: {
+                    label: "Blue sign",
+                    changes: [
+                      { key: "logic:0", content: blue },
+                      { key: "words", content: words },
+                    ],
+                  },
+                },
+                ...(mode === "before finish" ? [] : [finish]),
+              ],
+            };
+          }
+          return {
+            text: "Follow-up answer: The sign says Green.",
+            toolCalls: [
+              ...(mode === "review"
+                ? [
+                    {
+                      id: "read",
+                      name: "read_document",
+                      input: { key: "logic:0", offset: null, limit: null },
+                    },
+                  ]
+                : []),
+              { id: "green", name: "write_logic", input: { room: 0, source: green } },
+              { ...finish, id: "revised" },
+            ],
+          };
+        },
+        async complete() {
+          throw new Error("The revised finish should end the task.");
+        },
+      }),
+    });
+    agent.autoApprove = mode !== "review";
+    try {
+      const running = agent.send("Add a Blue sign that responds to SIGN");
+      agent.steer("Make it Green");
+      first.resolve();
+      await running;
+      assert.equal(requests, 2);
+      assert.deepEqual(
+        results.map(({ toolCallId, result }) => `${toolCallId}:${result.success}`),
+        [
+          "blue:true",
+          ...(mode === "before finish" ? [] : ["finish:true"]),
+          ...(mode === "review" ? ["read:true"] : []),
+          "green:true",
+          "revised:true",
+        ],
+      );
+      if (mode === "review") {
+        assert.equal(agent.current().pendingReview?.label, "Revised game edits");
+        assert.match(
+          results.find((entry) => entry.toolCallId === "read")?.result.message ?? "",
+          /print\("Blue"\)/,
+        );
+        assert.equal(
+          agent
+            .pending()
+            ?.changes()
+            .find((change) => change.key === "logic:0")?.content,
+          green,
+        );
+        assert.equal(session.model.capture().read("logic:0")?.content, "return;");
+        await agent.approve();
+      }
+      assert.equal(agent.pending(), null);
+      assert.equal(session.model.capture().read("logic:0")?.content, green);
+      assert.equal(session.model.capture().read("words")?.content, words);
+      assert.equal(session.history.capture().commits.at(-1)?.label, "AI: Revised game edits");
+      assert.match(agent.current().messages.at(-1)?.text ?? "", /The sign says Green/);
+    } finally {
+      first.resolve();
+      session.dispose();
+    }
+  });
+}
+
+for (const mode of ["review", "auto"] as const) {
+  for (const initialEdit of ["write_notes", "propose_changes", "incomplete LOGIC"] as const) {
+    test(`A pre-finish follow-up carries the latest Notes through ${mode} (${initialEdit} first)`, async () => {
+      const { session, saved } = fixture();
+      const initial = Promise.withResolvers<void>();
+      const blue = "The sign is Blue.\n";
+      const green = "The sign is Green.\n";
+      const picture = "vis 3\nfill 0,0\nend\n";
+      const partial = initialEdit === "incomplete LOGIC";
+      const callingLogic = { key: "logic:0", content: "call(5); return;" };
+      const calledLogic = { key: "logic:5", content: "return;" };
+      const notes = (id: string, text: string) => ({
+        id,
+        name: "write_notes",
+        input: { text },
+      });
+      const proposal = (id: string, content: string) => ({
+        id,
+        name: "propose_changes",
+        input: {
+          label: `${id} sign`,
+          changes: [{ key: "notes", content }, ...(partial ? [calledLogic] : [])],
+        },
+      });
+      const readNotes = (id: string) => ({
+        id,
+        name: "read_document",
+        input: { key: "notes", offset: null, limit: null },
+      });
+      const results: Record<string, AgentToolResult> = {};
+      let requests = 0;
+      const agent = createWorkspaceAgent({
+        session,
+        profileId: "2.936",
+        config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+        conversation: () => ({
+          setAvailableTools() {},
+          getTranscript: () => [],
+          appendToolResults(entries) {
+            for (const { toolCallId, result } of entries) results[toolCallId] = result;
+          },
+          async sendUserMessage() {
+            if (++requests === 1) {
+              await initial.promise;
+              return {
+                toolCalls: [
+                  { id: "picture", name: "write_picture", input: { room: 1, source: picture } },
+                  ...(partial
+                    ? [
+                        {
+                          id: "logic",
+                          name: "write_logic",
+                          input: { room: 0, source: callingLogic.content },
+                        },
+                      ]
+                    : []),
+                  initialEdit === "propose_changes" ? proposal("Blue", blue) : notes("Blue", blue),
+                ],
+              };
+            }
+            return {
+              text: "Follow-up answer: The Notes now say Green.",
+              toolCalls: [
+                ...(partial ? [] : [readNotes("before")]),
+                initialEdit === "propose_changes"
+                  ? notes("Green", green)
+                  : proposal("Green", green),
+                readNotes("after"),
+                { id: "finish", name: "finish", input: { testReasons: [] } },
+              ],
+            };
+          },
+          async complete() {
+            throw new Error("The revised finish should end the task.");
+          },
+        }),
+      });
+      agent.autoApprove = mode === "auto";
+      try {
+        const running = agent.send("Paint the room and add Notes about a Blue sign");
+        agent.steer("Change the Notes to say Green");
+        initial.resolve();
+        await running;
+
+        assert.equal(requests, 2);
+        assert.deepEqual(
+          Object.entries(results).map(([id, result]) => [id, result.success]),
+          [
+            "picture",
+            ...(partial ? ["logic", "Blue"] : ["Blue", "before"]),
+            "Green",
+            "after",
+            "finish",
+          ].map((id) => [id, true]),
+        );
+        if (!partial) assert.ok(results["before"]?.message?.endsWith(blue));
+        assert.equal(results["after"]?.message?.split("\n").slice(1).join("\n"), green);
+        const reply = agent
+          .current()
+          .messages.find((message) => message.result?.kind === "changes");
+        assert.ok(reply?.result?.kind === "changes");
+        const changes = [
+          ...(partial ? [callingLogic, calledLogic] : []),
+          { key: "notes", content: green },
+          { key: "picture:1", content: picture },
+        ];
+        assert.equal(reply.text, "The Notes now say Green.");
+        assert.deepEqual(
+          reply.result.resources,
+          changes.map(({ key }) => key),
+        );
+        if (mode === "review") {
+          const review = agent.pending()!;
+          assert.equal(review.messageId, reply.id);
+          assert.deepEqual(review.changes(), changes);
+          assert.equal(readProjectWorkspace(agent.reviewFor(reply.id)!.candidate)["notes"], green);
+          assert.equal(session.model.capture().read("notes"), undefined);
+          await agent.approve();
+          await session.flush();
+        }
+        assert.equal(agent.pending(), null);
+        assert.equal(
+          agent.reviewOutcome(reply.id),
+          mode === "auto" ? "Applied automatically" : "Applied",
+        );
+        assert.equal(
+          agent.current().messages.find((message) => message.id === reply.id)?.text,
+          reply.text,
+        );
+        assert.equal(readProjectWorkspace(agent.reviewFor(reply.id)!.candidate)["notes"], green);
+        const committed = session.model.capture();
+        const savedDocuments = readProjectWorkspace(saved().workspace!);
+        for (const { key, content } of changes) {
+          assert.equal(committed.read(key)?.content, content);
+          assert.equal(savedDocuments[key], content);
+        }
+        const history = session.history.capture();
+        assert.equal(history.commits.length, 2);
+        const commit = history.commits.at(-1)!;
+        assert.equal(commit.messageId, reply.id);
+        if (initialEdit !== "propose_changes") assert.equal(commit.label, "AI: Green sign");
+        assert.equal(history.blobs[commit.documents["notes"]!], green);
+      } finally {
+        initial.resolve();
+        session.dispose();
+      }
+    });
+  }
+}
+
+test("A pre-finish follow-up can restore a native edit to the committed source", async () => {
+  const { session, documents } = fixture();
+  const initial = Promise.withResolvers<void>();
+  const results: Record<string, AgentToolResult> = {};
+  let requests = 0;
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+    conversation: () => ({
+      setAvailableTools() {},
+      getTranscript: () => [],
+      appendToolResults(entries) {
+        for (const { toolCallId, result } of entries) results[toolCallId] = result;
+      },
+      async sendUserMessage() {
+        if (++requests === 1) {
+          await initial.promise;
+          return {
+            toolCalls: [
+              {
+                id: "write",
+                name: "write_logic",
+                input: { room: 0, source: 'print("Blue"); return;' },
+              },
+            ],
+          };
+        }
+        return {
+          text: "Follow-up answer: The original LOGIC is restored.",
+          toolCalls: [
+            {
+              id: "restore",
+              name: "propose_changes",
+              input: {
+                label: "Restore the original LOGIC",
+                changes: [{ key: "logic:0", content: documents["logic:0"] }],
+              },
+            },
+            { id: "finish", name: "finish", input: { testReasons: [] } },
+          ],
+        };
+      },
+      async complete() {
+        return { toolCalls: [] };
+      },
+    }),
+  });
+  try {
+    const running = agent.send("Make the sign Blue");
+    agent.steer("Keep the original LOGIC");
+    initial.resolve();
+    await running;
+    assert.equal(results["restore"]?.success, true, results["restore"]?.error);
+    assert.equal(results["finish"]?.success, true);
+    assert.equal(agent.pending(), null);
+    assert.equal(session.history.capture().commits.length, 1);
+    assert.equal(session.model.capture().read("logic:0")?.content, documents["logic:0"]);
+  } finally {
+    initial.resolve();
+    session.dispose();
+  }
+});
+
+for (const end of ["disconnect", "refusal", "empty"] as const) {
+  test(`A failed late revision preserves the validated proposal for manual review (${end})`, async () => {
+    const { session } = fixture();
+    const first = Promise.withResolvers<void>();
+    const blue = 'print("Blue"); return;';
+    const finish = { id: "finish", name: "finish", input: { testReasons: [] } };
+    const results: string[] = [];
+    let requests = 0;
+    const agent = createWorkspaceAgent({
+      session,
+      profileId: "2.936",
+      config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+      conversation: () => ({
+        setAvailableTools() {},
+        getTranscript: () => [],
+        appendToolResults(entries) {
+          results.push(
+            ...entries.map(({ toolCallId, result }) => `${toolCallId}:${result.success}`),
+          );
+        },
+        async sendUserMessage(_text, _images, options) {
+          if (++requests === 1) {
+            await first.promise;
+            return {
+              toolCalls: [
+                {
+                  id: "blue",
+                  name: "propose_changes",
+                  input: { label: "Blue sign", changes: [{ key: "logic:0", content: blue }] },
+                },
+                finish,
+              ],
+            };
+          }
+          if (options?.textOnly) return { text: "The sign still says Blue.", toolCalls: [] };
+          return {
+            toolCalls: [
+              {
+                id: "partial",
+                name: "write_picture",
+                input: { room: 1, source: "vis 2\nfill 0,0\nend\n" },
+              },
+              {
+                id: "bad",
+                name: "propose_changes",
+                input: {
+                  label: "Green sign",
+                  changes: [{ key: "logic:0", content: "invalid(); return;" }],
+                },
+              },
+            ],
+          };
+        },
+        async complete() {
+          if (end === "refusal")
+            throw new LlmRefusalError("The model declined the revision.", {
+              input: 0,
+              output: 0,
+              cachedInput: 0,
+              cacheWriteInput: 0,
+            });
+          if (end === "disconnect") throw new Error("Connection closed");
+          return { toolCalls: [], stopReason: "end_turn" };
+        },
+      }),
+    });
+    agent.autoApprove = true;
+    try {
+      const running = agent.send("Add a Blue sign");
+      agent.steer("Make it Green and repaint the room");
+      first.resolve();
+      await running;
+      assert.deepEqual(results, ["blue:true", "finish:true", "partial:true", "bad:false"]);
+      assert.equal(requests, 2);
+      assert.deepEqual(agent.pending()?.changes(), [{ key: "logic:0", content: blue }]);
+      assert.equal(session.model.capture().read("logic:0")?.content, "return;");
+      const review = agent.pending()!;
+      const reply = agent.current().messages.find((message) => message.id === review.messageId)!;
+      assert.match(reply.text, /previous changes/i);
+      assert.match(reply.text, /follow-up.*unanswered/i);
+      assert.doesNotMatch(reply.text, /The sign says Green/);
+      assert.equal(agent.current().pendingReview?.label, "Blue sign");
+      if (end === "refusal") {
+        await agent.reject();
+        assert.equal(agent.reviewOutcome(reply.id), "Rejected");
+        assert.equal(session.model.capture().read("logic:0")?.content, "return;");
+      } else {
+        await agent.approve();
+        assert.equal(session.model.capture().read("logic:0")?.content, blue);
+      }
+      assert.equal(agent.pending(), null);
+      assert.equal(
+        agent.current().messages.find((message) => message.id === reply.id)?.text,
+        reply.text,
+      );
+      assert.equal(requests, 2);
+    } finally {
+      first.resolve();
+      session.dispose();
+    }
+  });
+}
+
+test("A follow-up that passes finish after an earlier failed write requires manual review even in auto-approve", async () => {
+  const { session } = fixture();
+  const first = Promise.withResolvers<void>();
+  const blue = 'print("Blue"); return;';
+  const finish = { id: "finish", name: "finish", input: { testReasons: [] } };
+  const results: string[] = [];
+  let requests = 0;
+  let completions = 0;
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+    conversation: () => ({
+      setAvailableTools() {},
+      getTranscript: () => [],
+      appendToolResults(entries) {
+        results.push(...entries.map(({ toolCallId, result }) => `${toolCallId}:${result.success}`));
+      },
+      async sendUserMessage() {
+        if (++requests === 1) {
+          await first.promise;
+          return {
+            toolCalls: [
+              {
+                id: "blue",
+                name: "propose_changes",
+                input: { label: "Blue sign", changes: [{ key: "logic:0", content: blue }] },
+              },
+              finish,
+            ],
+          };
+        }
+        return {
+          toolCalls: [
+            {
+              id: "partial",
+              name: "write_picture",
+              input: { room: 1, source: "vis 2\nfill 0,0\nend\n" },
+            },
+            {
+              id: "bad",
+              name: "propose_changes",
+              input: {
+                label: "Green sign",
+                changes: [{ key: "logic:0", content: "invalid(); return;" }],
+              },
+            },
+          ],
+        };
+      },
+      async complete() {
+        if (++completions === 1)
+          return {
+            text: "Follow-up answer: Room 1 was repainted; logic:0 still says Blue.",
+            toolCalls: [{ ...finish, id: "later-finish" }],
+          };
+        return { toolCalls: [], stopReason: "end_turn" };
+      },
+    }),
+  });
+  agent.autoApprove = true;
+  try {
+    const running = agent.send("Add a Blue sign");
+    agent.steer("Make it Green and repaint the room");
+    first.resolve();
+    await running;
+    assert.deepEqual(results, [
+      "blue:true",
+      "finish:true",
+      "partial:true",
+      "bad:false",
+      "later-finish:true",
+    ]);
+    // Must stay in manual review rather than silently auto-approving after an error.
+    assert.ok(agent.pending(), "proposal held for manual review after failed follow-up tool");
+    assert.equal(session.model.capture().read("logic:0")?.content, "return;");
+    assert.deepEqual(
+      agent
+        .pending()
+        ?.changes()
+        .map(({ key }) => key)
+        .sort(),
+      ["logic:0", "picture:1"],
+    );
+  } finally {
+    first.resolve();
+    session.dispose();
+  }
+});
+
+for (const mode of ["review", "auto"] as const) {
+  for (const scenario of [
+    "inspect before finish",
+    "lost reply",
+    "repair",
+    "corrected answer",
+    "withdraw and start over",
+    "cancel",
+    "cancel after answer",
+    "cancel at review",
+  ] as const) {
+    test(`Follow-ups keep the proposal and its answers in sync (${mode}, ${scenario})`, async () => {
+      const { session } = fixture();
+      const initial = Promise.withResolvers<void>();
+      const reading = Promise.withResolvers<void>();
+      const next = Promise.withResolvers<void>();
+      const blue = 'print("Blue"); return;';
+      const green = 'print("Green"); return;';
+      const yellow = 'print("Yellow"); return;';
+      const earlierAnswer = "The sign stands at the path entrance.";
+      const abandonedAnswer = "The sign says Green.";
+      const finish = { id: "finish", name: "finish", input: { testReasons: [] } };
+      const read = {
+        id: "read",
+        name: "read_document",
+        input: { key: "logic:0", offset: null, limit: null },
+      };
+      const context = { id: "context", name: "read_project_context", input: {} };
+      const badEdit = {
+        id: "bad",
+        name: "propose_changes",
+        input: {
+          label: "Green sign",
+          changes: [{ key: "logic:0", content: "invalid(); return;" }],
+        },
+      };
+      const results: Record<string, AgentToolResult> = {};
+      let requests = 0;
+      let completions = 0;
+      const agent = createWorkspaceAgent({
+        session,
+        profileId: "2.936",
+        config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+        conversation: () => ({
+          setAvailableTools() {},
+          getTranscript: () => [],
+          appendToolResults(entries) {
+            for (const { toolCallId, result } of entries) results[toolCallId] = result;
+          },
+          async sendUserMessage() {
+            if (++requests === 1) {
+              await initial.promise;
+              return {
+                toolCalls: [
+                  {
+                    id: "blue",
+                    name: "propose_changes",
+                    input: { label: "Blue sign", changes: [{ key: "logic:0", content: blue }] },
+                  },
+                  ...(scenario === "inspect before finish" ? [] : [finish]),
+                ],
+              };
+            }
+            if (scenario === "inspect before finish") return { toolCalls: [context, read] };
+            if (scenario === "lost reply") {
+              if (requests === 2) {
+                reading.resolve();
+                await next.promise;
+                return { text: `Follow-up answer: ${earlierAnswer}`, toolCalls: [read] };
+              }
+              return {
+                text: `Follow-up answer: ${abandonedAnswer}`,
+                toolCalls: [{ ...read, id: "recheck" }],
+              };
+            }
+            if (scenario === "cancel") {
+              return { text: `Follow-up answer: ${abandonedAnswer}`, toolCalls: [read] };
+            }
+            if (scenario === "cancel after answer" || scenario === "cancel at review") {
+              if (requests === 2) {
+                if (scenario === "cancel after answer") agent.steer("Which command reads it?");
+                return {
+                  text: `Follow-up answer: ${abandonedAnswer}`,
+                  toolCalls: [
+                    { id: "green", name: "write_logic", input: { room: 0, source: green } },
+                    { ...finish, id: "green-finish" },
+                  ],
+                };
+              }
+              reading.resolve();
+              await next.promise;
+              return { toolCalls: [] };
+            }
+            return {
+              ...(scenario === "corrected answer"
+                ? { text: `Follow-up answer: ${abandonedAnswer}` }
+                : {}),
+              toolCalls: [
+                badEdit,
+                {
+                  id: "picture",
+                  name: "write_picture",
+                  input: { room: 1, source: "vis 2\nfill 0,0\nend\n" },
+                },
+              ],
+            };
+          },
+          async complete() {
+            completions++;
+            if (scenario === "inspect before finish") {
+              const source = results["read"]?.message;
+              return {
+                text: `Follow-up answer: ${source?.split("\n").at(-1)}`,
+                toolCalls: [finish],
+              };
+            }
+            if (scenario === "lost reply") {
+              if (completions === 1) return { toolCalls: [badEdit] };
+              throw new Error("Connection closed");
+            }
+            if (scenario === "cancel") {
+              reading.resolve();
+              await next.promise;
+              return { toolCalls: [] };
+            }
+            if (scenario === "corrected answer")
+              return completions === 1
+                ? {
+                    text: "Follow-up answer: The sign says Yellow.",
+                    toolCalls: [
+                      { id: "yellow", name: "write_logic", input: { room: 0, source: yellow } },
+                      { id: "run", name: "run_game_tests", input: { names: null } },
+                    ],
+                  }
+                : { toolCalls: [{ ...finish, id: "corrected" }] };
+            if (scenario === "repair") {
+              if (completions === 1)
+                return {
+                  text: `Follow-up answer: ${abandonedAnswer}`,
+                  toolCalls: [
+                    { id: "repair", name: "write_logic", input: { room: 0, source: green } },
+                    { ...read, id: "repaired-source" },
+                    { ...finish, id: "repaired" },
+                  ],
+                };
+            }
+            if (scenario === "withdraw and start over") {
+              if (completions === 1)
+                return {
+                  text: `Follow-up answer: ${abandonedAnswer}`,
+                  toolCalls: [{ id: "discard", name: "withdraw_changes", input: { reason: null } }],
+                };
+              return {
+                text: "Follow-up answer: The sign says Yellow.",
+                toolCalls: [
+                  {
+                    id: "yellow",
+                    name: "propose_changes",
+                    input: { label: "Yellow sign", changes: [{ key: "logic:0", content: yellow }] },
+                  },
+                  { ...read, id: "new-source" },
+                  {
+                    id: "new-native",
+                    name: "read_logic",
+                    input: { num: 0, offset: null, limit: null },
+                  },
+                  { ...finish, id: "new-finish" },
+                ],
+              };
+            }
+            return { toolCalls: [] };
+          },
+        }),
+      });
+      agent.autoApprove = mode === "auto";
+      const unsubscribe = agent.subscribe(() => {
+        if (scenario === "cancel at review" && agent.pending()) agent.cancel();
+      });
+      try {
+        const running = agent.send("Add a Blue sign");
+        agent.steer(
+          scenario === "inspect before finish"
+            ? "What does the proposed logic say?"
+            : scenario === "lost reply"
+              ? "Where is the sign?"
+              : "Make it Green and repaint the room",
+        );
+        initial.resolve();
+        if (scenario === "lost reply") {
+          await Promise.race([reading.promise, running]);
+          agent.steer("Make the sign Green");
+          next.resolve();
+        }
+        if (
+          scenario === "cancel" ||
+          scenario === "cancel after answer" ||
+          scenario === "cancel at review"
+        ) {
+          if (scenario !== "cancel at review") await Promise.race([reading.promise, running]);
+          if (scenario === "cancel after answer")
+            assert.equal(results["green-finish"]?.success, true);
+          if (scenario !== "cancel at review") agent.cancel();
+          next.resolve();
+          await assert.rejects(running, /cancelled/);
+          assert.equal(agent.pending(), null);
+          assert.equal(agent.current().pendingReview, undefined);
+          assert.equal(session.model.capture().read("logic:0")?.content, "return;");
+          assert.ok(
+            !agent.current().messages.some((message) => message.text.includes(abandonedAnswer)),
+          );
+          return;
+        }
+        await running;
+        const reply = agent
+          .current()
+          .messages.find((message) => message.result?.kind === "changes");
+        assert.ok(
+          reply?.result?.kind === "changes",
+          "the validated proposal reached review or was applied",
+        );
+        // Any failed mutating tool during a follow-up holds for manual review.
+        const manuallyReview =
+          scenario === "lost reply" || scenario === "repair" || scenario === "corrected answer";
+        const source =
+          scenario === "repair"
+            ? green
+            : scenario === "withdraw and start over" || scenario === "corrected answer"
+              ? yellow
+              : blue;
+        if (mode === "auto" && !manuallyReview) {
+          assert.equal(agent.pending(), null);
+          assert.equal(session.model.capture().read("logic:0")?.content, source);
+        } else {
+          assert.equal(
+            agent
+              .pending()
+              ?.changes()
+              .find(({ key }) => key === "logic:0")?.content,
+            source,
+          );
+          assert.equal(session.model.capture().read("logic:0")?.content, "return;");
+        }
+        if (scenario === "inspect before finish") {
+          assert.deepEqual(results["context"]?.details?.["pendingProposal"], {
+            label: "Blue sign",
+            keys: ["logic:0"],
+          });
+          assert.equal(results["read"]?.success, true);
+          assert.equal(reply.text, blue);
+        } else if (scenario === "repair") {
+          assert.equal(results["repaired"]?.success, true);
+          assert.equal(results["repaired-source"]?.message?.split("\n").at(-1), green);
+          assert.ok(reply.text.includes(abandonedAnswer));
+        } else if (scenario === "corrected answer") {
+          assert.equal(results["bad"]?.success, false);
+          assert.equal(results["run"]?.success, true, results["run"]?.error);
+          assert.equal(results["corrected"]?.success, true, results["corrected"]?.error);
+          assert.match(reply.text, /The sign says Yellow/);
+          assert.doesNotMatch(reply.text, /The sign says Green/);
+        } else if (scenario === "withdraw and start over") {
+          assert.equal(results["discard"]?.success, true);
+          assert.equal(results["new-source"]?.message?.split("\n").at(-1), yellow);
+          assert.equal(results["new-native"]?.details?.["source"], yellow);
+          assert.match(reply.text, /The sign says Yellow/);
+          assert.ok(!reply.text.includes(abandonedAnswer));
+          assert.deepEqual(reply.result.resources, ["logic:0"]);
+        } else {
+          assert.equal(results["bad"]?.success, false);
+          assert.ok(reply.text.includes(earlierAnswer));
+          assert.deepEqual(agent.pending()?.changes(), [{ key: "logic:0", content: blue }]);
+          assert.match(reply.text, /previous changes/i);
+          assert.match(reply.text, /follow-up.*unanswered/i);
+          assert.ok(!reply.text.includes(abandonedAnswer));
+          assert.equal(agent.current().pendingReview?.label, "Blue sign");
+        }
+      } finally {
+        unsubscribe();
+        initial.resolve();
+        next.resolve();
+        session.dispose();
+      }
+    });
+  }
+}
+
+test("A native write supersedes its part of a mixed proposal before steering", async () => {
+  const { session } = fixture();
+  const initial = Promise.withResolvers<void>();
+  const green = 'print("Green"); return;';
+  const picture = "vis 2\nfill 0,0\nend\n";
+  const results: Record<string, AgentToolResult> = {};
+  let requests = 0;
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+    conversation: () => ({
+      setAvailableTools() {},
+      getTranscript: () => [],
+      appendToolResults(entries) {
+        for (const { toolCallId, result } of entries) results[toolCallId] = result;
+      },
+      async sendUserMessage() {
+        if (++requests === 1) {
+          await initial.promise;
+          return {
+            toolCalls: [
+              {
+                id: "proposal",
+                name: "propose_changes",
+                input: {
+                  label: "Sign and scene",
+                  changes: [
+                    { key: "logic:0", content: 'print("Blue"); return;' },
+                    { key: "picture:1", content: picture },
+                  ],
+                },
+              },
+              { id: "green", name: "write_logic", input: { room: 0, source: green } },
+              { id: "read", name: "read_logic", input: { num: 0, offset: null, limit: null } },
+              {
+                id: "document",
+                name: "read_document",
+                input: { key: "logic:0", offset: null, limit: null },
+              },
+              { id: "finish", name: "finish", input: { testReasons: [] } },
+            ],
+          };
+        }
+        return { text: "Follow-up answer: The sign says Green.", toolCalls: [] };
+      },
+      async complete() {
+        return { toolCalls: [] };
+      },
+    }),
+  });
+  try {
+    const running = agent.send("Add a sign and repaint the room");
+    agent.steer("What does the sign say?");
+    initial.resolve();
+    await running;
+    assert.equal(results["proposal"]?.success, true);
+    assert.equal(results["green"]?.success, true);
+    assert.equal(results["read"]?.details?.["source"], green);
+    assert.equal(results["document"]?.message?.split("\n").at(-1), green);
+    assert.deepEqual(agent.pending()?.changes(), [
+      { key: "logic:0", content: green },
+      { key: "picture:1", content: picture },
+    ]);
+    assert.match(agent.current().messages.at(-1)?.text ?? "", /The sign says Green/);
+  } finally {
+    initial.resolve();
+    session.dispose();
+  }
+});
+
+test("A second follow-up preserves the first answer through automatic approval", async () => {
+  const { session } = fixture();
+  const answeringFirst = Promise.withResolvers<void>();
+  const secondQueued = Promise.withResolvers<void>();
+  const firstAnswer = "The sign stands at the path entrance.";
+  const secondAnswer = "LOOK SIGN reads it.";
+  const requests: string[] = [];
+  const replies: LlmTurnResult[] = [
+    { toolCalls: [{ id: "read", name: "read_project_context", input: {} }] },
+    {
+      text: `I’ll finish the sign.\nFollow-up answer:\n${firstAnswer}`,
+      toolCalls: [
+        {
+          id: "edit",
+          name: "propose_changes",
+          input: {
+            label: "Welcome sign",
+            changes: [{ key: "logic:0", content: 'print("Welcome"); return;' }],
+          },
+        },
+      ],
+    },
+    {
+      text: "I’ll check the command.",
+      toolCalls: [{ id: "finish", name: "finish", input: { testReasons: [] } }],
+    },
+    { text: secondAnswer, toolCalls: [] },
+  ];
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+    conversation: () => ({
+      setAvailableTools() {},
+      getTranscript: () => [],
+      appendToolResults() {},
+      async sendUserMessage(text) {
+        requests.push(text);
+        if (requests.length === 2) {
+          answeringFirst.resolve();
+          await secondQueued.promise;
+        }
+        return replies[requests.length - 1]!;
+      },
+      async complete() {
+        return { toolCalls: [] };
+      },
+    }),
+  });
+  agent.autoApprove = true;
+  try {
+    const running = agent.send("Add a welcome sign");
+    agent.steer("Where will the sign be?");
+    await Promise.race([answeringFirst.promise, running]);
+    agent.steer("What do I type to read it?");
+    secondQueued.resolve();
+    await running;
+    const messages = agent.current().messages;
+    assert.deepEqual(
+      messages.filter((message) => message.delivery).map((message) => message.delivery),
+      ["received", "received"],
+    );
+    assert.equal(requests.length, 4);
+    assert.equal(agent.pending(), null);
+    const result = messages.find((message) => message.result?.kind === "changes")!;
+    assert.equal(agent.reviewOutcome(result.id), "Applied automatically");
+    assert.equal(result.text, `${firstAnswer}\n\n${secondAnswer}`);
+  } finally {
+    secondQueued.resolve();
+    session.dispose();
+  }
+});
+
 test("one coordinated review selects resources, records a chat progress entry and undoes all admitted changes", async () => {
   const { session, agent, documents } = fixture();
   await agent.send("Add a welcome sign");

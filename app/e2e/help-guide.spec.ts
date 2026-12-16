@@ -58,6 +58,6 @@ test("the guide fits a phone without sideways scrolling", async ({ page }) => {
   await guide.getByTestId("help-section-games").click();
   const sharing = guide.locator('[data-topic="share"]');
   await sharing.evaluate((topic) => topic.scrollIntoView({ block: "center" }));
-  await expect(sharing).toContainText("A backup reports its limitations.");
+  await expect(sharing).toContainText("The backup report lists any limitations.");
   await page.screenshot({ path: test.info().outputPath("help-backup-phone.png") });
 });

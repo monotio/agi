@@ -4,7 +4,14 @@
  * context — importable under Node for unit tests.
  */
 import { AGI_KEY, DIRECTION_KEYS, NAV_KEYS, isJoystickSample } from "../../../src/runtime/keys.ts";
+import { MAX_PARSER_INPUT_LENGTH } from "../../../src/runtime/replayState.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
+
+/** Bind the engine's eligible modal serial to this live run across engine replacements. */
+export function pcModalClickToken(ctx: WorkerContext): string | null {
+  const serial = ctx.run.engine?.pcDismissibleModalSerial;
+  return serial === undefined || serial === null ? null : `${ctx.run.generation}:${serial}`;
+}
 
 export function createInput(ctx: WorkerContext) {
   function setKeyWaiting(waiting: boolean): void {
@@ -90,12 +97,13 @@ export function createInput(ctx: WorkerContext) {
     flushDeferredMovement();
     const key = Number(msg.code) & 0xffff;
     if (msg.pointer && (key !== 0x0401 || !ctx.run.engine?.pointerRightDoubleClickAllowed)) return;
-    ctx.fns.historyRecord({ kind: "key", code: key });
     if (ctx.run.engine?.consumePlatformKey(key)) {
+      ctx.fns.historyRecord({ kind: "key", code: key });
       ctx.run.recording.recording?.tape.recordSound(ctx.run.engine.flags[9] !== 0);
       ctx.fns.postFrame();
       return;
     }
+    ctx.fns.historyRecord({ kind: "key", code: key });
     // A parked key wait answers from the queue directly — any key,
     // including a navigation key that would otherwise defer.
     const keyWaitParked = ctx.run.engine?.awaitingKey === true;
@@ -337,18 +345,21 @@ export function createInput(ctx: WorkerContext) {
 
   function onInput(msg: Inbound<"input">): void {
     if (!ctx.run.owner.active || ctx.fns.debugStoppedHeld()) return;
-    const text = String(msg.text);
+    const raw = String(msg.text);
+    const text = ctx.replay.replay === null ? raw.slice(0, MAX_PARSER_INPUT_LENGTH) : raw;
     ctx.fns.historyRecord({ kind: "input", text });
     ctx.run.input.inputBuffer.push(text);
   }
 
   function onEdit(msg: Inbound<"edit">): void {
     if (!ctx.run.engine || !ctx.run.owner.active || ctx.fns.debugStoppedHeld()) return;
-    // Live mirror of the host's input widget onto the engine's input row.
-    ctx.fns.historyRecord({ kind: "edit", text: String(msg.text) });
-    ctx.run.recording.recording?.tape.record(["edit", String(msg.text)]);
-    ctx.run.engine.setEditLine(String(msg.text));
-    // Host typing is already in the input widget. Publish only edits made by game logic.
+    const raw = String(msg.text);
+    const text = ctx.replay.replay === null ? raw.slice(0, MAX_PARSER_INPUT_LENGTH) : raw;
+    ctx.run.recording.recording?.tape.record(["edit", text]);
+    ctx.fns.historyRecord({ kind: "edit", text });
+    ctx.run.engine.setEditLine(text);
+    // The browser already owns this draft; keep its mirror aligned even if the
+    // AGI row is narrower.
     ctx.run.presentation.lastInputEdit = ctx.run.engine.inputEdit;
     ctx.fns.postFrame();
   }
@@ -387,6 +398,26 @@ export function createInput(ctx: WorkerContext) {
     ctx.fns.postFrame();
   }
 
+  function onPcModalClick(msg: Inbound<"pcModalClick">): void {
+    const engine = ctx.run.engine;
+    if (
+      !engine ||
+      !ctx.run.owner.active ||
+      !ctx.run.cycle.initialLogicStarted ||
+      ctx.run.cycle.paused ||
+      ctx.replay.replay !== null ||
+      ctx.run.hostRequests.hostRequestOutstanding !== null ||
+      ctx.fns.debugStoppedHeld()
+    )
+      return;
+    const token = pcModalClickToken(ctx);
+    if (token === null || token !== msg.token) return;
+    ctx.run.recording.recording?.tape.record(["ack"]);
+    ctx.fns.historyRecord({ kind: "dismiss" });
+    engine.ackPrint();
+    ctx.fns.postFrame();
+  }
+
   return {
     setKeyWaiting,
     flushDeferredMovement,
@@ -400,5 +431,6 @@ export function createInput(ctx: WorkerContext) {
     onInput,
     onEdit,
     onDismissPrint,
+    onPcModalClick,
   };
 }

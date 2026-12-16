@@ -87,6 +87,10 @@ directories are resolved from the repository root where the script is invoked.
 Names start with a letter or digit and contain letters, digits, underscores or
 hyphens.
 
+For hosts that group checkouts by repository, set `AGI_LANE_REPO_DIR=agi`
+for both creation and launch. The path becomes `<lanes-dir>/<name>/agi`.
+An explicit checkout path still points directly to the repository.
+
 ## Write the brief
 
 Write one brief per lane under `.local/` (the runner refuses any other location).
@@ -183,7 +187,7 @@ lane contract that the logs, PID files and checks rely on. There is no free-form
 command: a new preset is a reviewed edit to `run-lane.sh`.
 
 ```sh
-npm run lane:run -- [--wait] [--rerun] [--read-only] <name> <preset> <brief.md> [worktree]
+npm run lane:run -- [--wait] [--rerun] [--read-only | --restricted] <name> <preset> <brief.md> [worktree]
 npm run lane:run -- parser-fix neon-high .local/agent-lanes/briefs/parser-fix.md
 # Sandboxed read-only review that saves its reply to reports/<name>.md:
 npm run lane:run -- --wait --read-only pr-review astra-high .local/agent-lanes/briefs/pr-review.md .
@@ -203,12 +207,15 @@ Codex lanes to `--sandbox read-only` and writes the final reply to `reports/<nam
 "Read and follow the brief at <absolute path> exactly." Configure paid usage limits in your chosen
 tool before launching it.
 
-An implementation lane must commit in its worktree, and a lane running browser
-checks must launch Playwright browsers. Codex's workspace sandbox blocks both
-(it keeps `.git` read-only, and Chromium cannot start inside it), so implementation Codex
-presets pass `--dangerously-bypass-approvals-and-sandbox`. Read-only Codex reviews pass
-`--read-only` instead, which keeps them inside `--sandbox read-only`.
-Only the person who owns the machine can approve running unsandboxed presets.
+Use `--restricted` for unattended Sol or Astra implementation. It runs with
+`--sandbox workspace-write`, disables approval prompts and preserves that mode
+on replies. Host restrictions still apply. The lane continues independent work
+and lists blocked steps in its final reply, saved to `reports/<name>.md`.
+The integrator reviews the diff, runs any blocked browser checks and commits
+the changes in the lane if Git was read-only. Use `--read-only` for reviews.
+
+The default implementation presets run without sandboxing. Only the person
+who owns the machine can approve running those presets.
 
 The worktree defaults to `<lanes-dir>/<name>` and must be on branch `lane/<name>`.
 An explicit worktree (relative paths resolve from the invoking directory) may be

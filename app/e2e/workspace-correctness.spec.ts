@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import type { AuthoringState } from "../../src/authoring/authoringState.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
 import { enterCreateMode, isolateStorage, waitForRoom, workspaceSaved } from "./engineProbe.ts";
@@ -396,19 +397,37 @@ for (const [width, height] of [
     await expect(picker).toBeVisible();
     await shot(page, `launch-${width}`);
     await expect(picker.locator('option[value="0"], option[value="2"]')).toHaveCount(0);
+    const readWorld = async (): Promise<AuthoringState["world"]> =>
+      JSON.parse((await draftText(page, "world")) ?? "{}");
+    const initialVariable = await picker.inputValue();
+    const variableValue = Number(await page.getByTestId("launch-var-value").inputValue());
+    await expect
+      .poll(async () => (await readWorld()).launches?.["1"]?.entries[0]?.variables)
+      .toEqual({ [initialVariable]: variableValue });
     const before = await draftText(page, "world");
     await picker.evaluate((element) => element.append(new Option("Injected variable 0", "0")));
     await picker.selectOption("0");
     const refusal = page.getByRole("alert").filter({ hasText: "set by the room transition" });
     await expect(refusal).toBeVisible();
+    await workspaceSaved(page);
     expect(await draftText(page, "world")).toBe(before);
     await picker.selectOption("30");
     await page.getByTestId("launch-add-row-menu").click();
     await page.getByRole("menuitem", { name: "Flag", exact: true }).click();
-    await expect(page.getByTestId("launch-flag-select")).toBeVisible();
-    await expect(page.getByTestId("launch-flag-select").locator('option[value="5"]')).toHaveCount(
-      0,
-    );
+    const flagPicker = page.getByTestId("launch-flag-select");
+    await expect(flagPicker).toBeVisible();
+    await expect(flagPicker.locator('option[value="5"]')).toHaveCount(0);
+    const flag = await flagPicker.inputValue();
+    const flagValue =
+      (await page.getByTestId("launch-flag-toggle").getAttribute("aria-checked")) === "true";
+    // The editor can show the new rows before the queued Launch edits reach the world.
+    await expect
+      .poll(async () => {
+        const launch = (await readWorld()).launches?.["1"]?.entries[0];
+        return { variables: launch?.variables, flags: launch?.flags };
+      })
+      .toEqual({ variables: { "30": variableValue }, flags: { [flag]: flagValue } });
+    await workspaceSaved(page);
     await page.evaluate(async () => {
       const session = (
         window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
@@ -437,11 +456,16 @@ for (const [width, height] of [
     await shot(page, `recovery-${width}`);
     await error.getByRole("button", { name: "Repair launches", exact: true }).click();
     await expect(error).toBeHidden();
-    const repaired = JSON.parse((await draftText(page, "world"))!);
-    expect(repaired.rooms["1"].title).toBe("Recovery room");
-    expect(repaired.launches["1"].entries[0]).toMatchObject({
-      variables: { "30": 7 },
-      flags: { "40": true },
-    });
+    await expect
+      .poll(async () => {
+        const repaired = await readWorld();
+        const launch = repaired.launches?.["1"]?.entries[0];
+        return {
+          title: repaired.rooms?.["1"]?.title,
+          variables: launch?.variables,
+          flags: launch?.flags,
+        };
+      })
+      .toEqual({ title: "Recovery room", variables: { "30": 7 }, flags: { "40": true } });
   });
 }

@@ -6,12 +6,13 @@ set -eu
 umask 077
 
 presets='sol-low sol-medium sol-high sol-xhigh sol-max astra-high astra-xhigh astra-max carbon-low carbon-medium carbon-high neon-low neon-medium neon-high neon-xhigh hydrogen-low hydrogen-medium hydrogen-high hydrogen-xhigh opus-low opus-medium opus-high opus-xhigh opus-max fable-low fable-medium fable-high fable-xhigh fable-max agy-opus-low agy-opus-medium agy-opus-high agy-sonnet-high swe21-high swe21-xhigh swe21-max kimi-high kimi-max'
-usage="Usage: npm run lane:run -- [--wait] [--rerun] [--read-only] <name> <preset> <brief.md> [worktree]
+usage="Usage: npm run lane:run -- [--wait] [--rerun] [--read-only | --restricted] <name> <preset> <brief.md> [worktree]
   Presets: $presets
   <brief.md> must be a readable file under <primary>/.local/ (AGI_LANE_NOTES_DIR overrides the notes root, default <primary>/.local/agent-lanes).
   <worktree> defaults to <lanes>/<name> (AGI_LANES_DIR, default ~/repos/agi-wt), which must be on branch lane/<name>.
   An explicit <worktree> may be any directory on any branch. One live run per lane name.
   --read-only restricts Sol/Astra to the Codex read-only sandbox and saves its final reply to reports/<name>.md.
+  --restricted runs Sol/Astra with workspace writes and no approval prompts, and saves the final reply.
   Log: <notes>/reports/<name>.log (refused if it exists; --rerun archives stopped runs). Pid: <notes>/pids/<name>.pid.
   --wait blocks until the agent exits and returns its status.
   npm run lane:reply -- [--wait] <name> \"<message>\" resumes a stopped lane's recorded session.
@@ -35,12 +36,15 @@ fi
 
 wait_for_exit=0
 rerun=0
-read_only=0
+mode=default
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --wait) wait_for_exit=1 ;;
     --rerun) rerun=1 ;;
-    --read-only) read_only=1 ;;
+    --read-only | --restricted)
+      [ "$mode" = default ] || fail 'Choose one sandbox mode.'
+      case "$1" in --read-only) mode=read-only ;; --restricted) mode=workspace-write ;; esac
+      ;;
     *) break ;;
   esac
   shift
@@ -51,7 +55,7 @@ if [ "$reply" -eq 0 ]; then
     exit 2
   fi
 else
-  if [ "$#" -ne 2 ] || [ "$rerun" -eq 1 ] || [ "$read_only" -eq 1 ]; then
+  if [ "$#" -ne 2 ] || [ "$rerun" -eq 1 ] || [ "$mode" != default ]; then
     printf '%s\n' "$usage" >&2
     exit 2
   fi
@@ -79,10 +83,11 @@ if [ "$reply" -eq 0 ]; then
     *" $preset "*) ;;
     *) fail "Unknown preset: $preset. Presets: $presets" ;;
   esac
-  if [ "$read_only" -eq 1 ]; then
+  if [ "$mode" != default ]; then
     case "$preset" in
       sol-* | astra-*) ;;
-      *) fail "Read-only mode is supported for Codex presets (sol-*, astra-*) only; got $preset." ;;
+      *) [ "$mode" != workspace-write ] || fail "Restricted mode requires a Codex preset."
+           fail "Read-only mode is supported for Codex presets (sol-*, astra-*) only; got $preset." ;;
     esac
   fi
 
@@ -101,6 +106,11 @@ if [ "$reply" -eq 0 ]; then
     lanes=${AGI_LANES_DIR:-$HOME/repos/agi-wt}
     [ -d "$lanes" ] || fail "Lanes directory missing: $lanes (pass the worktree explicitly to use the main checkout)"
     worktree=$(cd "$lanes" && pwd -P)/$name
+    case "${AGI_LANE_REPO_DIR:-}" in
+      "") ;;
+      *[!a-zA-Z0-9_-]*) fail 'Invalid AGI_LANE_REPO_DIR.' ;;
+      *) worktree=$worktree/$AGI_LANE_REPO_DIR ;;
+    esac
     [ -d "$worktree" ] || fail "Worktree directory missing: $worktree"
     [ "$(git -C "$worktree" symbolic-ref --quiet --short HEAD || true)" = "lane/$name" ] || fail "Expected branch lane/$name in worktree: $worktree"
   fi
@@ -119,7 +129,8 @@ identity_file=$pids/$name.identity
 exit_file=$pids/$name.exit
 worktree_file=$pids/$name.worktree
 preset_file=$pids/$name.preset
-read_only_file=$pids/$name.read-only
+# Preserve the original metadata path and accept existing 0/1 sessions.
+mode_file=$pids/$name.read-only
 brief_file=$pids/$name.brief
 session_file=$pids/$name.session
 
@@ -168,8 +179,17 @@ if [ "$reply" -eq 1 ]; then
   [ -f "$preset_file" ] && [ -f "$worktree_file" ] || fail "Lane $name has no launch metadata; cannot resume."
   preset=$(cat "$preset_file")
   worktree=$(cat "$worktree_file")
-  read_only=$(cat "$read_only_file" 2> /dev/null || printf 0)
-  case "$read_only" in 0 | 1) ;; *) fail "Invalid read-only metadata for $name." ;; esac
+  mode=$(cat "$mode_file" 2> /dev/null) || fail "Missing sandbox mode for $name."
+  case "$mode" in
+    0) mode=default ;;
+    1) mode=read-only ;;
+    default | read-only | workspace-write) ;;
+    *) fail "Invalid sandbox mode for $name." ;;
+  esac
+  case "$mode:$preset" in
+    default:* | *:sol-* | *:astra-*) ;;
+    *) fail "Cannot resume a sandboxed lane with $preset." ;;
+  esac
   case " $presets " in
     *" $preset "*) ;;
     *) fail "Lane $name has unknown preset: $preset" ;;
@@ -185,7 +205,7 @@ if [ "$reply" -eq 0 ] && [ -e "$log" ]; then
   [ ! -e "$report" ] || mv "$report" "$reports/$name.$stamp.md"
   sent=$inbox/$name.sent.md
   [ ! -e "$sent" ] || mv "$sent" "$inbox/$name.$stamp.sent.md"
-  for file in "$pid_file" "$identity_file" "$exit_file" "$worktree_file" "$preset_file" "$read_only_file" "$brief_file" "$session_file"; do
+  for file in "$pid_file" "$identity_file" "$exit_file" "$worktree_file" "$preset_file" "$mode_file" "$brief_file" "$session_file"; do
     [ ! -e "$file" ] || mv "$file" "${file%.*}.$stamp.${file##*.}"
   done
 fi
@@ -200,9 +220,12 @@ if [ "$reply" -eq 1 ]; then
 else
   prompt="Read and follow the brief at $brief exactly."
 fi
-if [ "$read_only" -eq 1 ]; then
+if [ "$mode" = read-only ]; then
   prompt="$prompt
 You are a read-only reviewer. Return your report as your reply; the runner saves it as the lane's report file."
+elif [ "$mode" = workspace-write ]; then
+  prompt="$prompt
+Work inside the workspace sandbox. Never request elevation or bypass restrictions. If an operation is denied, continue independent work and name the blocked command and remaining checks in your final reply. Leave changes for the integrator to commit if Git is read-only. The runner saves your final reply as your report."
 fi
 
 case "$preset" in
@@ -217,11 +240,11 @@ case "$preset" in
     # Pin standard service tier (never priority/fast) and allow AGENTS.md past 32 KiB.
     set -- "$@" -m "$model" -c "model_reasoning_effort=\"$effort\"" \
       -c 'service_tier="default"' -c 'project_doc_max_bytes=65536'
-    if [ "$read_only" -eq 1 ]; then
+    if [ "$mode" != default ]; then
       if [ "$reply" -eq 0 ]; then
-        set -- "$@" --sandbox read-only
+        set -- "$@" --sandbox "$mode"
       else
-        set -- "$@" -c 'sandbox_mode="read-only"'
+        set -- "$@" -c "sandbox_mode=\"$mode\""
       fi
       set -- "$@" -c 'approval_policy="never"' --ignore-user-config --ignore-rules --json
     else
@@ -291,7 +314,7 @@ else
   (set -C; : > "$log") || fail "Lane log already exists: $log"
   printf '%s\n' "$worktree" > "$worktree_file"
   printf '%s\n' "$preset" > "$preset_file"
-  printf '%s\n' "$read_only" > "$read_only_file"
+  printf '%s\n' "$mode" > "$mode_file"
   printf '%s\n' "$brief" > "$brief_file"
 fi
 
@@ -306,6 +329,8 @@ if [ "$reply" -eq 1 ]; then
 fi
 
 rm -f "$identity_file" "$exit_file"
+# Read the log for the reply only after the agent has finished appending to it.
+# shellcheck disable=SC2094
 nohup sh -c '
   identity_file=$1
   exit_file=$2
@@ -314,7 +339,7 @@ nohup sh -c '
   session_script=$4
   preset=$5
   session_file=$6
-  read_only=$7
+  mode=$7
   reply_script=$8
   log_file=$9
   report_file=${10}
@@ -336,12 +361,12 @@ nohup sh -c '
   fi
   child=
   trap "" TERM INT
-  [ "$read_only" -eq 1 ] && node "$reply_script" "$log_file" "$report_file" "$preset"
+  [ "$mode" != default ] && node "$reply_script" "$log_file" "$report_file" "$preset"
   printf "\nexit %s\n" "$status"
   printf "%s\n" "$status" > "$exit_file.$$.tmp"
   mv "$exit_file.$$.tmp" "$exit_file"
   exit "$status"
-' lane-agent "$identity_file" "$exit_file" "$worktree" "$script_dir/session.mjs" "$preset" "$session_file" "$read_only" "$script_dir/reply.mjs" "$log" "$reports/$name.md" "$@" < /dev/null >> "$log" 2>&1 &
+' lane-agent "$identity_file" "$exit_file" "$worktree" "$script_dir/session.mjs" "$preset" "$session_file" "$mode" "$script_dir/reply.mjs" "$log" "$reports/$name.md" "$@" < /dev/null >> "$log" 2>&1 &
 pid=$!
 printf '%s\n' "$pid" > "$pid_file"
 release_claim

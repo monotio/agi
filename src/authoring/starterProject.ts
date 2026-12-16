@@ -27,10 +27,11 @@ import { compileViewSource } from "../view/viewSource.ts";
 import {
   BASE_TEMPLATE_DEATH_LOGIC_SOURCE,
   BASE_TEMPLATE_DEATH_TRACKS,
-  BASE_TEMPLATE_LOGIC0_SOURCE,
+  SEEDED_TEMPLATE_LOGIC0_SOURCE,
   TEMPLATE_DEATH_LOGIC,
   TEMPLATE_DEATH_SOUND,
 } from "./baseTemplate.ts";
+import { TEMPLATE_COMMAND_WORDS } from "./boilerplateParts.ts";
 import { buildObjectFile } from "./inventory.ts";
 import { compileProjectLogic } from "./projectLogic.ts";
 import { computeResourceRevision } from "./resourceRevision.ts";
@@ -73,8 +74,8 @@ const STARTER_PROFILE_ID: ProfileId = "2.936";
 const STARTER_PROFILE: AgiProfile = PROFILES[STARTER_PROFILE_ID]!;
 /** Bump the revision of each template whose contents change. */
 const STARTER_TEMPLATE_REVISION: Record<StarterKind, number> = {
-  starter: 6,
-  boilerplate: 3,
+  starter: 8,
+  boilerplate: 5,
   blank: 2,
 };
 
@@ -111,8 +112,6 @@ const BOILERPLATE_BINDINGS: Record<string, StarterBinding> = {
   death_sound: { kind: "sound", num: TEMPLATE_DEATH_SOUND },
   dead: { kind: "flag", num: 202 },
   death_done: { kind: "flag", num: 201 },
-  death_choice: { kind: "flag", num: 203 },
-  death_cursor: { kind: "variable", num: 250 },
 };
 
 // ---------- starter ----------
@@ -130,16 +129,26 @@ if (isset(new_room)) {
   set.loop(o0, 2);
   position(o0, 80, 140);
   draw(o0);
+  assignn(hero_cycle_time, 3);
+  cycle.time(o0, hero_cycle_time);
+  assignn(hero_previous_direction, 0);
   player.control();
   accept.input();
 }
-// Stand on cel 0 when still; show walking poses while moving.
-if (equaln(ego_direction, 0)) {
+// Compare consecutive positions in the same direction. Begin cycling on a
+// new direction and return to cel 0 when the hero stops or meets an obstacle.
+get.posn(o0, hero_x, hero_y);
+if (equaln(ego_direction, 0) ||
+    (equalv(ego_direction, hero_previous_direction) &&
+     equalv(hero_x, hero_previous_x) && equalv(hero_y, hero_previous_y))) {
   stop.cycling(o0);
   set.cel(o0, 0);
 } else {
   start.cycling(o0);
 }
+assignv(hero_previous_x, hero_x);
+assignv(hero_previous_y, hero_y);
+assignv(hero_previous_direction, ego_direction);
 // Reply to the commands the player types.
 if (said("look")) { print("You stand in a sunny clearing. A path leads past a grey cottage and a big leafy tree."); }
 if (said("look", "cottage")) { print("The grey cottage has a red roof, green shutters and a red door."); }
@@ -451,6 +460,12 @@ const STARTER_BINDINGS: Record<string, StarterBinding> = {
   hero_view: { kind: "view", num: STARTER_EGO_VIEW },
   chime_sound: { kind: "sound", num: STARTER_CHIME_SOUND },
   chime_done: { kind: "flag", num: STARTER_CHIME_FLAG },
+  hero_cycle_time: { kind: "variable", num: 51 },
+  hero_x: { kind: "variable", num: 52 },
+  hero_y: { kind: "variable", num: 53 },
+  hero_previous_x: { kind: "variable", num: 54 },
+  hero_previous_y: { kind: "variable", num: 55 },
+  hero_previous_direction: { kind: "variable", num: 56 },
 };
 
 /**
@@ -492,7 +507,10 @@ export function createStarterProject(kind: StarterKind): StarterProject {
       kind === "starter" ? STARTER_BINDINGS : kind === "boilerplate" ? BOILERPLATE_BINDINGS : {},
     ).map(([name, binding]) => [name, { ...binding }]),
   );
-  const wordEntries = kind === "starter" ? STARTER_WORD_ENTRIES : [];
+  const wordEntries =
+    kind === "blank"
+      ? []
+      : [...(kind === "starter" ? STARTER_WORD_ENTRIES : []), ...TEMPLATE_COMMAND_WORDS];
   const dictionary = new Map<string, number>(wordEntries.map((e) => [e.word, e.id]));
   const objects: { name: string; startingRoom: number }[] = [];
 
@@ -502,7 +520,7 @@ export function createStarterProject(kind: StarterKind): StarterProject {
   const sounds = new Map<number, SoundSourceBody>();
 
   if (kind !== "blank") {
-    logics.set(0, BASE_TEMPLATE_LOGIC0_SOURCE);
+    logics.set(0, SEEDED_TEMPLATE_LOGIC0_SOURCE);
     if (kind === "starter") {
       logics.set(1, STARTER_ROOM1_SOURCE);
       pictures.set(1, STARTER_PIC1_SOURCE);

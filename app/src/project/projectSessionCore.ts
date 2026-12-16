@@ -16,10 +16,13 @@ import {
 } from "../../../src/authoring/projectEdit.ts";
 import type { ProjectDocumentsCompile } from "../../../src/authoring/projectDocuments.ts";
 import type { RoomLaunchRequest } from "../worker/roomLaunch.ts";
-import { readProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts";
 import { sha256Hex } from "../../../src/crypto.ts";
 import type { GameIdentity, ProjectId } from "../../../src/gameIdentity.ts";
-import { inspectEditableProject } from "./projectWorkspaceSource.ts";
+import {
+  inspectEditableProject,
+  storedSessionDocuments,
+  storedWorkspaceDocuments,
+} from "./projectWorkspaceSource.ts";
 import type { ProjectCommitRequest, ProjectCommitReceipt } from "./gameStorage.ts";
 import type { CachedGameData } from "./gameTypes.ts";
 import { journalCandidate, type ProjectJournalCapture } from "./projectJournalCapture.ts";
@@ -121,16 +124,12 @@ function createSession(
       ? undefined
       : readProjectHistory(data.projectHistory, sha256Hex),
   );
-  let openedDocuments =
-    data.workspace === undefined
-      ? inspection.documents
-      : data.projectHistory === undefined
-        ? { ...inspection.documents, ...readProjectWorkspace(data.workspace) }
-        : readProjectWorkspace(data.workspace);
+  const acceptedHistory = history.capture();
+  const documents = storedSessionDocuments(data, inspection, acceptedHistory);
   const conventions = projectConventions(data);
   const scriptSizeMigration =
     updateDue && isLegacyAuthoredProject(data)
-      ? migrateScriptSize(openedDocuments, data.files)
+      ? migrateScriptSize(storedWorkspaceDocuments(data, inspection), data.files)
       : null;
   const viewRebuilds = inspection.viewRebuilds;
   const updateChanges = [
@@ -139,31 +138,6 @@ function createSession(
       : [{ key: "logic:0", content: scriptSizeMigration["logic:0"]! }]),
     ...Object.entries(viewRebuilds).map(([key, content]) => ({ key, content })),
   ];
-  // Start with the stored native VIEWs so Undo restores their exact bytes.
-  // The author's source returns through the ordinary commit below.
-  if (Object.keys(viewRebuilds).length)
-    openedDocuments = {
-      ...openedDocuments,
-      ...Object.fromEntries(
-        Object.keys(viewRebuilds).map((key) => [key, inspection.documents[key]!]),
-      ),
-    };
-  // History owns accepted drafts even when diagnostics kept older runnable bytes.
-  // Unaccepted VIEW claims still stay inactive beside the native fallback.
-  const acceptedHistory = history.capture();
-  const acceptedDocuments = acceptedHistory.commits.find(
-    (commit) => commit.id === acceptedHistory.cursor,
-  )?.documents;
-  for (const key of Object.keys(inspection.rejectedSources)) {
-    const hash = acceptedDocuments?.[key];
-    const acceptedDraft =
-      typeof hash === "string" &&
-      sameProjectContent(openedDocuments[key], acceptedHistory.blobs[hash]);
-    if (/^view:\d+$/.test(key) && inspection.documents[key] instanceof Uint8Array && !acceptedDraft)
-      openedDocuments = { ...openedDocuments, [key]: inspection.documents[key]! };
-  }
-
-  const documents = openedDocuments;
   const build = compileWorkingProjectImage({
     files: data.files,
     documents,
@@ -413,6 +387,18 @@ function createSession(
       adoptPartDraftsOnFork();
       partDrafts ??= openOwnedPartDrafts(data.projectId, journal.expected.lifetime);
       return partDrafts.store;
+    },
+    partDraftBackup(projectId: ProjectId, lifetime: string) {
+      if (projectId !== data.projectId || lifetime !== journal.expected.lifetime) return undefined;
+      return partDrafts?.store.backupJournals();
+    },
+    hasFailedDraftSave(projectId: ProjectId, lifetime: string): boolean {
+      if (projectId !== data.projectId || lifetime !== journal.expected.lifetime) return false;
+      return (
+        partDrafts !== undefined &&
+        !partDrafts.store.isBlocked() &&
+        !!partDrafts.store.status().error
+      );
     },
     subscribeDrafts(observer: () => void) {
       draftObservers.add(observer);

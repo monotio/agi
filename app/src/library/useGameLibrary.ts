@@ -60,12 +60,7 @@ import {
 import type { RawLocalEntry } from "../project/legacyProgressRecovery.ts";
 import { MAX_GAME_ZIP_BYTES } from "../archive/gameZipLimits.ts";
 import type { OpenedGame } from "../archive/gameZip.ts";
-import {
-  readGameProgress,
-  autosaveKey,
-  type GameProgress,
-  type ImportStorageReport,
-} from "../saves/gameProgress.ts";
+import { readGameProgress, autosaveKey, type GameProgress } from "../saves/gameProgress.ts";
 import { autosaveRecordRestores, checkpointBasisMatches } from "./exportCheckpoint.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import { PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
@@ -74,7 +69,7 @@ import type { GameDrop } from "./gameDrop.ts";
 import { GAME_CATALOG, type GameCatalogEntry } from "./gameCatalog.ts";
 import { loadHostedCatalog } from "./hostedCatalog.ts";
 import { resolveWalkthrough } from "../walkthrough/walkthrough.ts";
-import type { CheckedOpening } from "./gameLibrary.ts";
+import type { CheckedOpening, LibraryImportReport } from "./gameLibrary.ts";
 import { gameRevision, normalizeLibraryMetadata } from "../project/gameMetadata.ts";
 import type { InstalledGameDescriptor, ProjectId } from "../project/gameTypes.ts";
 import { projectId, requireProjectId, type GameIdentity } from "../../../src/gameIdentity.ts";
@@ -1220,13 +1215,8 @@ export function createGameLibrary(
   async function onExportLibraryGame(game: CachedGameMeta, project = false): Promise<void> {
     // The card's id is the download's owner, captured at entry — a selection
     // that moves while the export awaits can never redirect it to another body.
-    const cardId = game.projectId;
     selectLibraryGame(game);
-    const selection = selectionContext;
-    libraryActionError.value = "";
-    await onExportAgiZip(false, project, cardId);
-    if (selection === selectionContext && exportRefusal.value)
-      libraryActionError.value = exportRefusal.value;
+    await onExportAgiZip(false, project, { id: game.projectId, selection: selectionContext });
   }
 
   async function onRemoveLibraryGame(game: CachedGameMeta): Promise<string | null | undefined> {
@@ -1244,12 +1234,17 @@ export function createGameLibrary(
     game: OpenedGame,
     title: string,
     source: "zip" | "folder",
-  ): Promise<{ stored: ImportStorageReport | null; copy: boolean; title: string }> {
+  ): Promise<{
+    stored: LibraryImportReport | null;
+    copy: boolean;
+    title: string;
+    indexed: boolean;
+  }> {
     const { addLibraryGame, OpeningCompatibilityChangedError } = await import("./gameLibrary.ts");
     const before = new Map(
       savedGames.value.map((entry) => [entry.projectId, entry.library?.revision]),
     );
-    let stored: ImportStorageReport | null = null;
+    let stored: LibraryImportReport | null = null;
     let importedProjectId: ProjectId;
     for (;;) {
       const opening = await (
@@ -1278,7 +1273,7 @@ export function createGameLibrary(
       !before.has(importedProjectId) &&
       revision !== undefined &&
       [...before.values()].includes(revision);
-    return { stored, copy, title: entry?.title ?? game.title ?? title };
+    return { stored, copy, title: entry?.title ?? game.title ?? title, indexed: entry !== null };
   }
 
   /**
@@ -1288,17 +1283,22 @@ export function createGameLibrary(
    */
   function importedNotice(
     game: OpenedGame,
-    { stored, copy, title }: { stored: ImportStorageReport | null; copy: boolean; title: string },
+    { stored, copy, title, indexed }: Awaited<ReturnType<typeof stageLibraryGame>>,
   ): string {
-    const added = copy
-      ? `Added another copy of ${title} to your library`
-      : `${title} added to your library`;
+    const added = !indexed
+      ? `${title} was saved`
+      : copy
+        ? `Added another copy of ${title} to your library`
+        : `${title} added to your library`;
     const { kept, refused, unconfirmed, warnings } = importedParts(game, stored);
     return [
       `${added}${kept.length ? `, with its ${listed(kept)}` : ""}.`,
       ...(refused.length ? [`Its ${listed(refused)} could not be stored.`] : []),
       ...(unconfirmed.length ? [`Its ${listed(unconfirmed)} may not have been stored.`] : []),
       ...warnings,
+      ...(!indexed
+        ? ["Free some browser storage and reload to see the project in your library."]
+        : []),
       ...(workInProgressNote(game) ? [workInProgressNote(game)] : []),
     ].join(" ");
   }
@@ -1322,7 +1322,7 @@ export function createGameLibrary(
   /** What a project archive brought along besides the game — and what storage refused. */
   function importedParts(
     game: OpenedGame,
-    stored: ImportStorageReport | null,
+    stored: LibraryImportReport | null,
   ): { kept: string[]; refused: string[]; unconfirmed: string[]; warnings: string[] } {
     const kept: string[] = [];
     const refused: string[] = [];
@@ -1345,7 +1345,12 @@ export function createGameLibrary(
     if (unknownSlots.length) unconfirmed.push(saves(unknownSlots));
     if (game.map) (stored?.map ? kept : refused).push("map");
     if (game.history) (stored?.history ? kept : refused).push("history");
-    const warnings = [game.mapWarning, game.backupWarning].filter(
+    if (stored?.draft === "editable") kept.push("editable draft");
+    const draftWarning =
+      stored?.draft === "saved-for-recovery"
+        ? "The draft belongs to a different project version. It stays in the Project download."
+        : undefined;
+    const warnings = [game.mapWarning, game.backupWarning, draftWarning].filter(
       (warning): warning is string => warning !== undefined,
     );
     return { kept, refused, unconfirmed, warnings };
@@ -1600,21 +1605,25 @@ export function createGameLibrary(
   async function onExportAgiZip(
     live = false,
     project = false,
-    requestedProjectId?: ProjectId,
+    card?: { id: ProjectId; selection: number },
   ): Promise<void> {
     // The live capture is the runtime's own boot object — its immutable
     // progress binding and the interpreter it runs under — never a fresh
     // CurrentGame DTO, whose object identity says nothing.
-    exportRefusal.value = "";
+    const game = live ? getBootedGame() : null;
     if (exportBusy.value) {
       exportRefusal.value = "A download is already in progress.";
       return;
     }
+    exportRefusal.value = "";
+    if (card?.selection === selectionContext) libraryActionError.value = "";
     exportBusy.value = true;
+    let message = "";
     if (live && project) engine.pauseEngine("backup");
     try {
-      const exportResult = live ? await exportCurrentGame() : null;
-      const game = live ? getBootedGame() : null;
+      const exportResult = live ? await exportCurrentGame(project) : null;
+      if (live && getBootedGame() !== game)
+        throw new Error("The game changed during download. Try again.");
       const liveTarget = game?.progressTarget;
       const liveRevision = game?.revision;
       const liveProfile = live ? state.profile : null;
@@ -1648,7 +1657,7 @@ export function createGameLibrary(
       // atomic read — the epoch binds every sidecar to this exact
       // incarnation, so a same-id recreate after it can never inherit this
       // download's records.
-      const storedId = requestedProjectId ?? (selectedProjectId.value || undefined);
+      const storedId = card?.id ?? (selectedProjectId.value || undefined);
       const stored =
         exportResult || storedId === undefined
           ? null
@@ -1803,43 +1812,25 @@ export function createGameLibrary(
               engine.roomMap?.storedSidecar(ownerTarget.locator) ?? storedMap(ownerTarget.locator),
             )
         : undefined;
+      let verifyDraftCapture: (() => Promise<string | undefined>) | undefined;
+      let saveJournalWarning: (() => string | undefined) | undefined;
+      const pendingRecovery = data.recoveryDraft;
       if (backup) {
         if (ownerTarget?.kind === "project") {
-          try {
-            const [{ hasStoredPartDrafts }, { inspectEditableProject }, { readProjectWorkspace }] =
-              await Promise.all([
-                import("../project/projectPartDrafts.ts"),
-                import("../project/projectWorkspaceSource.ts"),
-                import("../../../src/authoring/projectWorkspace.ts"),
-              ]);
-            const saved =
-              stored ?? (await loadAuthoredGameWithHistoryLifetime(ownerTarget.project));
-            if (saved?.lifetime !== ownerTarget.bodyEpoch)
-              throw new Error("The saved project changed during download.");
-            if (
-              await hasStoredPartDrafts(
-                ownerTarget.project,
-                ownerTarget.bodyEpoch,
-                () => {
-                  const { data: accepted } = saved;
-                  if (accepted.workspace !== undefined && accepted.projectHistory !== undefined)
-                    return readProjectWorkspace(accepted.workspace);
-                  const { documents } = inspectEditableProject(accepted);
-                  return accepted.workspace === undefined
-                    ? documents
-                    : { ...documents, ...readProjectWorkspace(accepted.workspace) };
-                },
-                saved.data.projectHistory,
-              )
-            )
-              notes.push(
-                "Drafts stay in this browser. Update the game and download again to include them.",
-              );
-          } catch {
-            notes.push(
-              "Drafts could not be checked. Reopen this project before clearing browser storage.",
-            );
-          }
+          const { captureDraftBackup, projectSaveBackupWarning } =
+            await import("../project/projectDraftBackup.ts");
+          const pendingUpdate = projectSaveBackupWarning(ownerTarget.project);
+          if (pendingUpdate === undefined)
+            saveJournalWarning = () => projectSaveBackupWarning(ownerTarget.project);
+          else notes.push(pendingUpdate);
+          const captured = await captureDraftBackup(
+            data,
+            ownerTarget.bodyEpoch,
+            exportResult?.readDraftOwner,
+          );
+          if (captured.warning !== undefined) notes.push(captured.warning);
+          verifyDraftCapture = captured.verify;
+          data = { ...data, recoveryDraft: captured.recovery };
         }
         backup.report.notes.push(...notes);
         backup.report.complete = backup.report.notes.length === 0;
@@ -1847,79 +1838,102 @@ export function createGameLibrary(
       // The archive readers/writers load with the download action, not the
       // menu — a Home shelf and a Play boot never fetch them.
       const { buildProjectZip, buildPublicGameZip } = await import("../archive/projectArchive.ts");
-      const zipBytes = project
-        ? await buildProjectZip(
-            data,
-            progress,
-            mapSidecar,
-            backup?.history ?? undefined,
-            backup?.report,
-          )
-        : buildPublicGameZip(data);
-      // Final admission, after every awaited ZIP step and before the anchor
-      // exists: the owner the archive describes must still be the same
-      // physical one. The atomic re-read is admission proof only — archive
-      // content came from the first capture — and everything after it is a
-      // synchronous comparison, so no unguarded await can open a window.
-      if (live) {
-        const now = getBootedGame();
-        if (now !== game || game?.progressTarget !== liveTarget)
-          throw new Error("The game changed during download. Try again.");
-        if (ownerTarget?.kind === "project") {
-          const proof = await loadAuthoredGameWithHistoryLifetime(ownerTarget.project).catch(
-            (error: unknown) => {
-              if (!storedMetadataUnavailable) throw error;
-              return undefined;
-            },
-          );
+      let zipBytes: Uint8Array<ArrayBuffer>;
+      for (;;) {
+        zipBytes = project
+          ? await buildProjectZip(
+              data,
+              progress,
+              mapSidecar,
+              backup?.history ?? undefined,
+              backup?.report,
+            )
+          : buildPublicGameZip(data);
+        // Re-read the same physical owner after ZIP preparation. This can
+        // replay a late accepted update, so draft verification comes after it.
+        if (live) {
+          const now = getBootedGame();
+          if (now !== game || game?.progressTarget !== liveTarget)
+            throw new Error("The game changed during download. Try again.");
+          if (ownerTarget?.kind === "project") {
+            const proof = await loadAuthoredGameWithHistoryLifetime(ownerTarget.project).catch(
+              (error: unknown) => {
+                if (!storedMetadataUnavailable) throw error;
+                return undefined;
+              },
+            );
+            if (
+              proof !== undefined &&
+              (!proof ||
+                proof.lifetime !== ownerTarget.bodyEpoch ||
+                proof.data.generation !== data.generation)
+            )
+              throw new Error("The saved project changed during download. Try again.");
+          }
+        } else {
+          const proof = await loadAuthoredGameWithHistoryLifetime(storedId!);
           if (
-            proof !== undefined &&
-            (!proof ||
-              proof.lifetime !== ownerTarget.bodyEpoch ||
-              proof.data.generation !== data.generation)
+            !proof ||
+            proof.lifetime !== stored!.lifetime ||
+            proof.data.projectId !== data.projectId ||
+            proof.data.generation !== data.generation ||
+            proof.data.library?.profile !== data.library?.profile ||
+            proof.data.library?.source !== data.library?.source ||
+            computeResourceRevision(proof.data.files) !== storedTarget!.identity.revision
           )
             throw new Error("The saved project changed during download. Try again.");
         }
-        // The body proof above is itself awaited. Recheck the live owner and
-        // its actual bytes/profile after it, immediately before publication.
+        const draftWarning = verifyDraftCapture && (await verifyDraftCapture());
         if (
-          getBootedGame() !== game ||
-          game?.progressTarget !== liveTarget ||
-          game?.revision !== liveRevision ||
-          (game !== null && computeResourceRevision(game.files) !== liveRevision) ||
-          state.profile !== liveProfile ||
-          game?.removed !== liveRemoved ||
-          game?.behindStorage !== liveBehindStorage ||
-          state.staleTab !== liveStale
+          live &&
+          (getBootedGame() !== game ||
+            game?.progressTarget !== liveTarget ||
+            game?.revision !== liveRevision ||
+            (game !== null && computeResourceRevision(game.files) !== liveRevision) ||
+            state.profile !== liveProfile ||
+            game?.removed !== liveRemoved ||
+            game?.behindStorage !== liveBehindStorage ||
+            state.staleTab !== liveStale ||
+            exportResult?.ownsDraftCapture?.() === false)
         )
           throw new Error("The game changed during download. Try again.");
-      } else {
-        const proof = await loadAuthoredGameWithHistoryLifetime(storedId!);
-        if (
-          !proof ||
-          proof.lifetime !== stored!.lifetime ||
-          proof.data.projectId !== data.projectId ||
-          proof.data.generation !== data.generation ||
-          proof.data.library?.profile !== data.library?.profile ||
-          proof.data.library?.source !== data.library?.source ||
-          computeResourceRevision(proof.data.files) !== storedTarget!.identity.revision
-        )
-          throw new Error("The saved project changed during download. Try again.");
+        // The final body read also replays journals. Check what it left behind,
+        // including accepted updates that arrived while the ZIP was built.
+        if (backup === null) break;
+        const lateUpdate = saveJournalWarning?.();
+        if (draftWarning === undefined && lateUpdate === undefined) break;
+        if (lateUpdate !== undefined) {
+          backup.report.notes.push(lateUpdate);
+          saveJournalWarning = undefined;
+        }
+        if (draftWarning !== undefined) {
+          backup.report.notes.push(draftWarning);
+          data = { ...data, recoveryDraft: pendingRecovery };
+          verifyDraftCapture = undefined;
+        }
+        backup.report.complete = false;
       }
+      // The ZIP can contain a draft whose browser write failed. The failure
+      // belongs to this tab's save status, so report it in the UI.
+      const downloadNotes = [...(backup?.report.notes ?? notes)];
+      if (exportResult?.hasFailedDraftSave?.())
+        downloadNotes.push(
+          "Browser storage did not save your draft edits. Use Retry to save them in this browser.",
+        );
       const url = URL.createObjectURL(new Blob([zipBytes], { type: "application/zip" }));
       const a = document.createElement("a");
       a.href = url;
       a.download = `agi-${data.projectId}-${project ? "project" : "game"}.zip`;
       a.click();
       URL.revokeObjectURL(url);
-      if (backup && !backup.report.complete)
-        exportRefusal.value = `Downloaded the game. ${backup.report.notes.join(" ")}`;
-      else if (!project && notes.length > 0)
-        exportRefusal.value = `Downloaded the game. ${notes.join(" ")}`;
+      if (downloadNotes.length > 0) message = `Downloaded the game. ${downloadNotes.join(" ")}`;
     } catch (error) {
-      exportRefusal.value = `Download failed: ${String(error).replace(/^Error: /, "")}`;
+      message = `Download failed: ${String(error).replace(/^Error: /, "")}`;
     } finally {
       if (live && project) engine.resumeEngine("backup");
+      // The dialog evaluates the result as soon as the download stops being busy.
+      exportRefusal.value = message;
+      if (message && card?.selection === selectionContext) libraryActionError.value = message;
       exportBusy.value = false;
     }
   }

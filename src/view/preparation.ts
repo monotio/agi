@@ -318,6 +318,320 @@ interface ResolvedLoop {
 
 const FACING_VALUES: readonly ViewFacing[] = ["right", "left", "down", "up"];
 
+interface GeneratedSampling {
+  /** Source pixels per logical output row. Each logical column is twice as wide. */
+  readonly numerator: number;
+  readonly denominator: number;
+}
+
+function gridRegions(width: number, height: number, rows: number, columns: number): CelRegion[] {
+  return Array.from({ length: rows * columns }, (_, i) => {
+    const column = i % columns;
+    const row = Math.floor(i / columns);
+    const x = Math.floor((column * width) / columns);
+    const y = Math.floor((row * height) / rows);
+    return {
+      x,
+      y,
+      width: Math.floor(((column + 1) * width) / columns) - x,
+      height: Math.floor(((row + 1) * height) / rows) - y,
+    };
+  });
+}
+
+function foregroundBounds(mask: Uint8Array, stride: number, area: CelRegion) {
+  let left = area.x + area.width;
+  let right = area.x;
+  let top = area.y + area.height;
+  let bottom = area.y;
+  let count = 0;
+  let sumX = 0;
+  for (let y = area.y; y < area.y + area.height; y++) {
+    for (let x = area.x; x < area.x + area.width; x++) {
+      if (mask[y * stride + x] !== 1) continue;
+      left = Math.min(left, x);
+      right = Math.max(right, x + 1);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y + 1);
+      count++;
+      sumX += x;
+    }
+  }
+  return {
+    count,
+    centerX: Math.round(sumX / count + 0.5),
+    region: { x: left, y: top, width: right - left, height: bottom - top },
+  };
+}
+
+/** Erase small components while retaining diagonal connections in the source drawing. */
+function removeSourceSpeckles(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  minimum: number,
+): CelRegion[] {
+  const regions: CelRegion[] = [];
+  const queue = new Uint32Array(mask.length);
+  for (let i = 0; i < mask.length; i++) {
+    if (mask[i] !== 1) continue;
+    let size = 1;
+    let left = width;
+    let right = 0;
+    let top = height;
+    let bottom = 0;
+    queue[0] = i;
+    mask[i] = 2;
+    for (let cursor = 0; cursor < size; cursor++) {
+      const current = queue[cursor]!;
+      const x = current % width;
+      const y = Math.floor(current / width);
+      left = Math.min(left, x);
+      right = Math.max(right, x + 1);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y + 1);
+      for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny++) {
+        for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx++) {
+          const next = ny * width + nx;
+          if (mask[next] !== 1) continue;
+          mask[next] = 2;
+          queue[size++] = next;
+        }
+      }
+    }
+    if (size >= minimum) {
+      regions.push({ x: left, y: top, width: right - left, height: bottom - top });
+    } else {
+      for (let p = 0; p < size; p++) mask[queue[p]!] = 0;
+    }
+  }
+  for (let i = 0; i < mask.length; i++) if (mask[i] === 2) mask[i] = 1;
+  return regions;
+}
+
+/** Merge overlapping 1D intervals into separated bands, returning midpoint split edges when the count matches. */
+function bandEdges(
+  intervals: readonly (readonly [number, number])[],
+  expected: number,
+  extent: number,
+): number[] | null {
+  const bands: { start: number; end: number }[] = [];
+  for (const [start, end] of [...intervals].sort((a, b) => a[0] - b[0])) {
+    const last = bands.at(-1);
+    if (last && last.end >= start) last.end = Math.max(last.end, end);
+    else bands.push({ start, end });
+  }
+  if (bands.length !== expected) return null;
+  return [
+    0,
+    ...bands.slice(1).map(({ start }, i) => Math.floor((bands[i]!.end + start) / 2)),
+    extent,
+  ];
+}
+
+/** Keep sheets with uneven spacing when rows and poses are separated by clear gutters. */
+function sheetRegions(
+  components: readonly CelRegion[],
+  width: number,
+  height: number,
+  rows: number,
+  columns: number,
+  grid: CelRegion[],
+): CelRegion[] {
+  const rowEdges =
+    rows === 1
+      ? [0, height]
+      : bandEdges(
+          components.map(({ y, height: h }) => [y, y + h] as const),
+          rows,
+          height,
+        );
+  if (!rowEdges) return grid;
+  const regions: CelRegion[] = [];
+  for (let row = 0; row < rows; row++) {
+    const y0 = rowEdges[row]!;
+    const y1 = rowEdges[row + 1]!;
+    const rowComponents =
+      rows === 1 ? components : components.filter(({ y, height: h }) => y >= y0 && y + h <= y1);
+    const colEdges =
+      bandEdges(
+        rowComponents.map(({ x, width: w }) => [x, x + w] as const),
+        columns,
+        width,
+      ) ??
+      Array.from({ length: columns + 1 }, (_, col) =>
+        col === columns ? width : Math.floor((col * width) / columns),
+      );
+    for (let col = 0; col < columns; col++) {
+      regions.push({
+        x: colEdges[col]!,
+        y: y0,
+        width: colEdges[col + 1]! - colEdges[col]!,
+        height: y1 - y0,
+      });
+    }
+  }
+  return regions;
+}
+
+function cleanGeneratedCel(mask: Uint8Array, rgba: Uint8Array, width: number) {
+  const opaque = (i: number) => mask[i] === 1;
+  const solid = (i: number) => opaque(i) && rgba[i * 4 + 3]! >= 192;
+  const neighbours = (i: number) =>
+    [
+      i % width > 0 ? i - 1 : -1,
+      (i % width) + 1 < width ? i + 1 : -1,
+      i - width,
+      i + width,
+    ] as const;
+  const remove: number[] = [];
+  for (let i = 0; i < mask.length; i++) {
+    if (!opaque(i) || rgba[i * 4 + 3]! >= 192) continue;
+    const adjacent = neighbours(i);
+    const [left, right, up, down] = adjacent;
+    if (
+      adjacent.some(solid) &&
+      !adjacent.every(opaque) &&
+      !(solid(left) && solid(right)) &&
+      !(solid(up) && solid(down))
+    )
+      remove.push(i);
+  }
+  for (const i of remove) mask[i] = 0;
+  const singles: number[] = [];
+  let hasConnectedArt = false;
+  for (let i = 0; i < mask.length; i++) {
+    if (!opaque(i)) continue;
+    if (neighbours(i).some(opaque)) hasConnectedArt = true;
+    else singles.push(i);
+  }
+  // A tiny intentional cel may be one dot or a thin diagonal.
+  if (hasConnectedArt) for (const i of singles) mask[i] = 0;
+}
+
+/** Normalize model artwork on a shared square-pixel grid before packing native cels. */
+export function prepareGeneratedView(
+  image: Pick<SourceRaster, "width" | "height" | "rgba">,
+  options: {
+    rows: 1 | 3;
+    columns: number;
+    targetHeight: number;
+    background: readonly [number, number, number] | null;
+    transparent: boolean;
+    paletteId: string;
+    palette: readonly (readonly [number, number, number])[];
+  },
+  profile: AgiProfile,
+): PreparedView {
+  const { width, height, rgba } = image;
+  const { rows, columns, targetHeight, background, transparent, paletteId, palette } = options;
+  checkInt(columns, 1, 8, "cel count");
+  checkInt(targetHeight, 4, 96, "target height");
+  checkInt(width, columns, PREPARATION_LIMITS.maxSourceSide, "image sheet width");
+  checkInt(height, rows, PREPARATION_LIMITS.maxSourceSide, "image sheet height");
+  if (width * height > PREPARATION_LIMITS.maxSourcePixels || rgba.length !== width * height * 4)
+    fail("image sheet dimensions must match its RGBA pixels and fit the source pixel limit.");
+
+  const mask = new Uint8Array(width * height);
+  for (let i = 0; i < mask.length; i++) {
+    const offset = i * 4;
+    if (
+      rgba[offset + 3]! >= 128 &&
+      (background === null || background.some((c, ch) => Math.abs(rgba[offset + ch]! - c) > 24))
+    )
+      mask[i] = 1;
+  }
+  const grid = gridRegions(width, height, rows, columns);
+  const areas = grid
+    .map((region) => foregroundBounds(mask, width, region).count)
+    .filter((count) => count > 0)
+    .sort((a, b) => a - b);
+  const median =
+    ((areas[Math.floor(areas.length / 2)] ?? 0) +
+      (areas[Math.floor((areas.length - 1) / 2)] ?? 0)) /
+    2;
+  const components = removeSourceSpeckles(mask, width, height, median * 0.02);
+  const regions = sheetRegions(components, width, height, rows, columns, grid);
+  if (
+    components.some(
+      (part) =>
+        !regions.some(
+          (cell) =>
+            part.x >= cell.x &&
+            part.y >= cell.y &&
+            part.x + part.width <= cell.x + cell.width &&
+            part.y + part.height <= cell.y + cell.height,
+        ),
+    )
+  )
+    fail("a figure crosses a cell boundary. Generate a sheet with empty gutters between poses.");
+
+  const frames = regions.map((region, i) => {
+    const id = `row ${Math.floor(i / columns) + 1} column ${(i % columns) + 1}`;
+    const { count, centerX, region: bounds } = foregroundBounds(mask, width, region);
+    if (!count) fail(`${id} is empty. Generate a visible pose for every cell.`);
+    const halfWidth = Math.max(centerX - bounds.x, bounds.x + bounds.width - centerX);
+    return { id, region: transparent ? region : bounds, centerX, bounds, halfWidth };
+  });
+  const tallest = Math.max(...frames.map((frame) => frame.bounds.height));
+  const widestHalf = Math.max(...frames.map((frame) => frame.halfWidth));
+  const numerator = Math.max(tallest, Math.ceil((widestHalf * targetHeight) / SCREEN_WIDTH));
+  const outputHeight = Math.ceil((tallest * targetHeight) / numerator);
+  const outputWidths = Array.from({ length: rows }, (_, row) => {
+    const rowHalf = Math.max(
+      ...frames.slice(row * columns, (row + 1) * columns).map((frame) => frame.halfWidth),
+    );
+    return 2 * Math.ceil((rowHalf * targetHeight) / (2 * numerator));
+  });
+
+  // Key the original RGB rather than a palette index, so a nearby foreground
+  // colour can quantize to the same EGA index without disappearing.
+  const cleaned = new Uint8Array(rgba);
+  for (let i = 0; i < mask.length; i++) {
+    if (!transparent) cleaned[i * 4 + 3] = 255;
+    else if (mask[i] !== 1) cleaned[i * 4 + 3] = 0;
+  }
+  const identity = { id: "generated-sheet", incarnation: "image", revision: 0 };
+  const loops: ViewRecipeLoop[] = outputWidths.map((_, row) => ({
+    id: `row-${row + 1}`,
+    frameIds: frames.slice(row * columns, (row + 1) * columns).map((frame) => frame.id),
+  }));
+  if (rows === 3) loops.splice(1, 0, { id: "left", mirrorOf: "row-1", explicitlyApproved: true });
+
+  return prepareViewRasters(
+    [{ identity, width, height, rgba: cleaned }],
+    {
+      format: "agi.preparation",
+      version: 1,
+      kind: "view",
+      algorithm: VIEW_PREPARATION_ALGORITHM,
+      sources: [identity],
+      palette: "ega-weighted-243-v1",
+      paletteId,
+      mask: { alphaThreshold: 128, key: null },
+      frames: frames.map(({ id, region, centerX, bounds }, i) => {
+        const outputWidth = outputWidths[Math.floor(i / columns)]!;
+        return {
+          id,
+          source: identity,
+          region,
+          outputWidth,
+          outputHeight,
+          sourceAnchor: { x: centerX, baselineEdgeY: bounds.y + bounds.height },
+          outputAnchorX: Math.floor(outputWidth / 2),
+          sample: "nearest-centre-v1",
+          allowCropBelowBaseline: false,
+          allowCropOutsideCanvas: false,
+        };
+      }),
+      loops,
+    },
+    profile,
+    { [paletteId]: palette },
+    { numerator, denominator: targetHeight },
+  );
+}
+
 /**
  * Prepare a native VIEW from canonical rasters and an explicit recipe.
  *
@@ -331,6 +645,16 @@ export function prepareView(
   profile: AgiProfile,
   /** Tables for the recipe's `paletteId` when it is not EGA, keyed by id. */
   palettes: Readonly<Record<string, readonly (readonly [number, number, number])[]>> = {},
+): PreparedView {
+  return prepareViewRasters(rasters, recipe, profile, palettes);
+}
+
+function prepareViewRasters(
+  rasters: readonly SourceRaster[],
+  recipe: ViewPreparationRecipe,
+  profile: AgiProfile,
+  palettes: Readonly<Record<string, readonly (readonly [number, number, number])[]>>,
+  generated?: GeneratedSampling,
 ): PreparedView {
   // ---- Phase 1: recipe shape, pinned algorithms and static native bounds ----
   if (recipe === null || typeof recipe !== "object") fail("recipe must be an object");
@@ -643,7 +967,15 @@ export function prepareView(
   const cels: PreparedCel[] = [];
   const sheetCels: SheetCel[] = [];
   for (const { spec: cel, raster } of resolvedCels) {
-    const prepared = prepareCel(cel, raster, alphaThreshold, keyIndex, keyColor, palette);
+    const prepared = prepareCel(
+      cel,
+      raster,
+      alphaThreshold,
+      keyIndex,
+      keyColor,
+      palette,
+      generated,
+    );
     if (referencedCels.has(celIndexById.get(cel.id)!) && prepared.transparentIndex === null) {
       fail(
         `cel "${cel.id}" uses all 16 EGA colours in opaque pixels; no index remains ` +
@@ -716,16 +1048,22 @@ function prepareCel(
   keyIndex: number | null,
   keyColor: readonly [number, number, number] | null,
   palette: readonly (readonly [number, number, number])[] | undefined,
+  generated?: GeneratedSampling,
 ): PreparedCel {
-  const { x: rx, y: ry, width: sw, height: sh } = cel.region;
+  const { x: rx, y: ry, width: rw, height: rh } = cel.region;
   const ow = cel.outputWidth;
   const oh = cel.outputHeight;
   const baseline = cel.sourceAnchor.baselineEdgeY;
-  const wTop = baseline - sh;
-  // W_left is rational: keep it as numerator over ow so every comparison and
-  // sample is exact integer arithmetic.
-  const wLeftNum = ow * cel.sourceAnchor.x - cel.outputAnchorX * sw;
+  // Use rational window edges even when the generated sheet has fractional
+  // source pixels per logical row or column.
+  const denominator = generated?.denominator ?? 1;
+  const sw = generated ? ow * 2 * generated.numerator : rw;
+  const sh = generated ? oh * generated.numerator : rh;
+  const xDenominator = ow * denominator;
+  const yDenominator = oh * denominator;
+  const wLeftNum = xDenominator * cel.sourceAnchor.x - cel.outputAnchorX * sw;
   const wRightNum = wLeftNum + sw * ow;
+  const wTopNum = baseline * denominator - sh;
 
   const rgba = raster.rgba;
   const srcWidth = raster.width;
@@ -737,18 +1075,19 @@ function prepareCel(
   const belowBaseline: { opaque: number; transparent: number } = { opaque: 0, transparent: 0 };
   const outsideCanvas: { opaque: number; transparent: number } = { opaque: 0, transparent: 0 };
   let windowOpaque = 0;
-  for (let sy = ry; sy < ry + sh; sy++) {
+  for (let sy = ry; sy < ry + rh; sy++) {
     if (sy >= baseline) {
-      for (let sx = rx; sx < rx + sw; sx++) {
+      for (let sx = rx; sx < rx + rw; sx++) {
         belowBaseline[isOpaque((sy * srcWidth + sx) * 4) ? "opaque" : "transparent"]++;
       }
       continue;
     }
-    const aboveWindow = sy < wTop;
-    for (let sx = rx; sx < rx + sw; sx++) {
+    const aboveWindow = (sy + 1) * denominator <= wTopNum;
+    for (let sx = rx; sx < rx + rw; sx++) {
       // Pixel interval [sx, sx+1) is inside the window iff it intersects
       // [W_left, W_right): (sx+1)*ow > wLeftNum && sx*ow < wRightNum.
-      const inside = !aboveWindow && (sx + 1) * ow > wLeftNum && sx * ow < wRightNum;
+      const inside =
+        !aboveWindow && (sx + 1) * xDenominator > wLeftNum && sx * xDenominator < wRightNum;
       if (!inside) {
         outsideCanvas[isOpaque((sy * srcWidth + sx) * 4) ? "opaque" : "transparent"]++;
       } else if (isOpaque((sy * srcWidth + sx) * 4)) {
@@ -774,11 +1113,11 @@ function prepareCel(
   const canvas = new Uint8Array(ow * oh * 4);
   const sampled = new Uint8Array(ow * oh);
   for (let oy = 0; oy < oh; oy++) {
-    const sy = wTop + Math.floor(((2 * oy + 1) * sh) / (2 * oh));
-    const inY = sy >= ry && sy < ry + sh;
+    const sy = Math.floor((2 * oh * wTopNum + (2 * oy + 1) * sh) / (2 * yDenominator));
+    const inY = sy >= ry && sy < ry + rh;
     for (let ox = 0; ox < ow; ox++) {
-      const sx = Math.floor((2 * wLeftNum + (2 * ox + 1) * sw) / (2 * ow));
-      if (!inY || sx < rx || sx >= rx + sw) continue;
+      const sx = Math.floor((2 * wLeftNum + (2 * ox + 1) * sw) / (2 * xDenominator));
+      if (!inY || sx < rx || sx >= rx + rw) continue;
       const src = (sy * srcWidth + sx) * 4;
       const dst = (oy * ow + ox) * 4;
       canvas[dst] = rgba[src]!;
@@ -797,6 +1136,7 @@ function prepareCel(
   for (let i = 0; i < ow * oh; i++) {
     if (sampled[i] === 0) sheet.mask[i] = 0;
   }
+  if (generated) cleanGeneratedCel(sheet.mask, canvas, ow);
 
   let opaque = 0;
   let alphaErased = 0;
@@ -809,10 +1149,11 @@ function prepareCel(
     } else if (sampled[i] === 1) {
       // Mask losses count source pixels the recipe erased; padding that never
       // sampled the region is not a loss.
-      if (canvas[i * 4 + 3]! >= alphaThreshold) keyErased++;
-      else alphaErased++;
+      if (canvas[i * 4 + 3]! < alphaThreshold) alphaErased++;
+      else if (keyIndex !== null) keyErased++;
     }
   }
+  if (generated && opaque === 0) fail(`${cel.id} has no visible pixels at the requested size.`);
   let transparentIndex: number | null = keyIndex;
   if (transparentIndex === null) {
     for (let i = 0; i < 16; i++) {
@@ -840,12 +1181,12 @@ function prepareCel(
     transparentIndex,
     diagnostics: {
       window: {
-        left: wLeftNum / ow,
-        top: wTop,
-        right: wRightNum / ow,
+        left: wLeftNum / xDenominator,
+        top: wTopNum / denominator,
+        right: wRightNum / xDenominator,
         bottom: baseline,
       },
-      regionPixels: sw * sh,
+      regionPixels: rw * rh,
       canvasPixels: ow * oh,
       windowOpaque,
       opaque,

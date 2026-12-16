@@ -10,7 +10,13 @@ import { Engine, HostWait, type EngineHost } from "../runtime/engine.ts";
 import type { PcDisplay } from "../runtime/display.ts";
 import { AGI_KEY, type JoystickSample } from "../runtime/keys.ts";
 import { parseView } from "../view/view.ts";
-import { frameToPng, framesToContactSheet, textRows, type AgentFrame } from "./frames.ts";
+import {
+  FRAME_WIDTH,
+  frameToPng,
+  framesToContactSheet,
+  textRows,
+  type AgentFrame,
+} from "./frames.ts";
 import {
   DIRECTION_SYNONYMS,
   DIRECTION_KEYS,
@@ -64,6 +70,35 @@ const MAX_SCENARIO_CYCLES = 60000;
  */
 const GENESIS_CYCLES = 120;
 const GENESIS_CYCLES_PER_ACK = 30;
+
+// Keep masked cells distinct from spaces so an assertion cannot match across a gap.
+const OCCLUDED_CELL = "\0";
+
+function isTextCellOccluded(overlay: Uint8Array, row: number, col: number): boolean {
+  const top = row * 8 * FRAME_WIDTH + col * 8;
+  for (let y = 0; y < 8; y++) {
+    const start = top + y * FRAME_WIDTH;
+    for (let x = 0; x < 8; x++) {
+      // Both picture holes and painted window pixels replace the cell's pixel.
+      if (overlay[start + x] !== 0) return true;
+    }
+  }
+  return false;
+}
+
+function playtestTextRows(frame: AgentFrame & { windowOverlay: Uint8Array }): string[] {
+  return textRows(frame).map((line, row) =>
+    line.replace(/./g, (char: string, col: number) =>
+      isTextCellOccluded(frame.windowOverlay, row, col) ? OCCLUDED_CELL : char,
+    ),
+  );
+}
+
+function transcribeText(rows: string[]): string[] {
+  const transcript = rows.map((row) => row.replaceAll(OCCLUDED_CELL, " ").trimEnd());
+  while (transcript[transcript.length - 1] === "") transcript.pop();
+  return transcript;
+}
 
 const DIRECTION_DELTAS: Readonly<Record<number, readonly [number, number]>> = {
   1: [0, -1],
@@ -205,6 +240,12 @@ export class Simulation {
         if (this.recordedCalls) return this.recordedValue("line") as string | null;
         const line = this.line;
         this.line = null;
+        if (line !== null) {
+          // The Engine polls even with input disabled, then checks this gate
+          // immediately before accepting the returned line.
+          const step = this.steps.at(-1);
+          if (step?.["action"] === "command") step["commandAccepted"] = this.engine.inputEnabled;
+        }
         return line;
       },
       takeKeys: () => {
@@ -449,12 +490,10 @@ export class Simulation {
   ): AgentToolResult {
     const engine = this.engine;
     const state = engine.readState();
-    const raw = engine.getFrame();
     const frame = {
-      ...raw,
+      ...engine.getPresentation(),
       cycle: this.cycles,
       picRow: engine.displayBase,
-      text: engine.textCells.slice(),
     };
     const checkpointSheet = this.checkpoints.length
       ? framesToContactSheet(
@@ -568,7 +607,7 @@ export class Simulation {
         objects: engine.readObjects(),
         messages: this.messages.slice(-32).map((message) => message.slice(0, 1000)),
         ...(this.messages.length > 32 ? { messagesPrinted: this.messages.length } : {}),
-        text: textRows(frame).filter((row) => row.trim()),
+        text: transcribeText(playtestTextRows(frame)).filter((row) => row.trim()),
         checkpoints,
         recentActions: this.actionHistory.slice(-5),
         ...extra,
@@ -1009,7 +1048,10 @@ export function playtestRoom(
         xBefore: engine.screenObjects[0]!.x,
         yBefore: engine.screenObjects[0]!.y,
       };
-      if (action === "command") observed["command"] = step["command"];
+      if (action === "command") {
+        observed["command"] = step["command"];
+        observed["commandAccepted"] = false;
+      }
       if (action === "move" || action === "direction") observed["direction"] = step["direction"];
       if (action === "key") observed["key"] = step["key"];
       if (walkTarget !== null) observed["walkTo"] = walkTarget;
@@ -1203,11 +1245,7 @@ export function playtestRoom(
         engine.vars[6] = 0;
         engine.screenObjects[0]!.direction = 0;
       }
-      if (
-        action === "command" &&
-        engine.lastInputLine !== step["command"] &&
-        engine.vars[0] === room
-      )
+      if (action === "command" && observed["commandAccepted"] !== true)
         throw new Error(`steps[${index}]: the game did not accept the supplied command.`);
     }
     failingStepIndex = null;
@@ -1335,13 +1373,16 @@ export function playtestRoom(
         if (typeof assertions["text"] !== "string" || assertions["text"].length > 200)
           throw new Error("expect.text must be text of at most 200 characters.");
         const wanted = assertions["text"];
-        const frame = engine.getPresentation();
-        const rows = textRows({ ...frame, cycle: simulation.cycles, picRow: engine.displayBase });
-        if (!rows.some((row) => row.includes(wanted))) {
-          failure("text", null, wanted, rows);
+        const rows = playtestTextRows({
+          ...engine.getPresentation(),
+          cycle: simulation.cycles,
+          picRow: engine.displayBase,
+        });
+        if (!rows.some((row) => row.split(OCCLUDED_CELL).some((run) => run.includes(wanted)))) {
+          failure("text", null, wanted, transcribeText(rows));
           failures.push(`Expected visible text containing ${JSON.stringify(wanted)}; none shown.`);
           nextSteps.push(
-            "Compare details.text with the display call that should show it; text shows only while nothing repaints its rows, and an open window pauses the room.",
+            "Compare details.text with the display call that should show it. Actors and picture updates can cover pixels within a text cell, and an open window pauses the room.",
           );
         }
       }
@@ -1465,7 +1506,10 @@ export function playtestRoom(
       reached !== undefined &&
       Object.hasOwn(state.authoring.world.rooms, String(reached))
     )
-      return simulation.result(true, "reached_planned_room", undefined, { plannedRoom: reached });
+      return simulation.result(true, "reached_planned_room", undefined, {
+        plannedRoom: reached,
+        pendingAnswers: simulation.answers.length,
+      });
     const details = {
       failures: [
         stepFailure ??

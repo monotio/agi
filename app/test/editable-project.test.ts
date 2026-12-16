@@ -120,7 +120,8 @@ test("a picture-only commit excludes an unrelated malformed logic draft", async 
 });
 
 test("a vocabulary edit pulls the needing source into the kept closure", async () => {
-  const projectId = await seedProject("ws-vocabulary");
+  // Start without built-in commands so this test can replace the entire vocabulary.
+  const projectId = await seedProject("ws-vocabulary", "blank");
   const ws = await openEditableProject(projectId);
   const said = (word: string) =>
     `// room\nif (isset(f5)) {\n  accept.input();\n}\nif (said("${word}")) { set(f100); }\nreturn;`;

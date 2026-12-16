@@ -260,14 +260,23 @@ export function viewSourceWarnings(input: BuildViewInput): string[] {
   // per-cel timing; only a loop whose cels are all the same never moves.
   input.loops.forEach((loop, index) => {
     const cels = loop.cels ?? [];
-    const first = cels[0]?.pixels;
+    if (cels.length < 2) return;
+    const widths = cels.map((cel) => cel.width);
+    const narrowest = Math.min(...widths);
+    const widest = Math.max(...widths);
+    if (widest - narrowest >= 3)
+      warnings.push(
+        `Loop ${index}: cel widths vary from ${narrowest} to ${widest} logical pixels. AGI draws from the left edge and uses the full width for walking. Give the cels a common canvas to keep the figure and footprint steady.`,
+      );
+    const first = cels[0]!;
     if (
-      first &&
-      cels.length > 1 &&
       cels.every(
         (cel) =>
-          cel.pixels.length === first.length &&
-          Array.prototype.every.call(cel.pixels, (value, i) => value === first[i]),
+          cel.width === first.width &&
+          cel.height === first.height &&
+          (cel.transparentColor ?? 0) === (first.transparentColor ?? 0) &&
+          cel.pixels.length === first.pixels.length &&
+          Array.prototype.every.call(cel.pixels, (value, i) => value === first.pixels[i]),
       )
     )
       warnings.push(

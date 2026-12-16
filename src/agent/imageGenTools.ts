@@ -22,15 +22,10 @@ import {
   SIERRA_DEPTH_MAP_PROMPT,
   viewCelSheetPrompt,
 } from "../creative/imageStyle.ts";
-import {
-  detectImageBackground,
-  prepareImageCels,
-  scaleImageCel,
-  suggestImageCels,
-  type ImageCel,
-} from "../creative/imageOperations.ts";
-import type { Rect } from "../creative/catalog.ts";
-import { buildView, parseView, type BuildViewInput } from "../view/view.ts";
+import { detectImageBackground } from "../creative/imageOperations.ts";
+import { prepareGeneratedView } from "../view/preparation.ts";
+import { buildView, type BuildLoopInput, type BuildViewInput } from "../view/view.ts";
+import { mirrorPixels, openViewDocument } from "../view/viewDocument.ts";
 import { viewSourceWarnings } from "../view/viewSource.ts";
 import { resourceCacheHint } from "./authoringState.ts";
 import { sourceContextRevision } from "./authoringTools.ts";
@@ -131,7 +126,7 @@ export const IMAGE_GEN_TOOLS: readonly ToolDefinition[] = [
     name: "generate_view_art",
     description: toolDescription(
       "generate_view_art",
-      "Generate a 16-colour EGA VIEW cel or evenly spaced horizontal animation strip (`cels` 1..8) with native transparency when supported, slice and quantize it into native AGI VIEW `num` cels, write loop `loop` (default 0) and optionally mirror loop 0/1 (`mirrorOppositeLoop: true`), and return the compiled contact sheet, cel dimensions and revision. Prefer `cels: 4` with `mirrorOppositeLoop: true` for side-walking screen objects, set `replace: false` when updating one loop of an existing VIEW (such as ego VIEW 0) so its other loops remain valid, and follow up with `edit_cels` only for concrete pixel defects.",
+      'Generate 16-colour EGA artwork for VIEW `num` and return a compiled contact sheet, cel dimensions and revision. Prefer `layout: "four_direction"` with `cels: 4` for a walking actor: one sheet writes right, mirrored left, front and back loops together with cel 0 standing. The default `strip` writes one loop or a static prop and can mirror a side loop with `mirrorOppositeLoop: true`. All poses share a scale at AGI\'s 2:1 pixel aspect. Use `replace: false` to preserve other loops. Follow up with `edit_cels` for concrete pixel defects.',
     ),
     parameters: parameterDescriptions("generate_view_art", {
       type: "object",
@@ -150,41 +145,46 @@ export const IMAGE_GEN_TOOLS: readonly ToolDefinition[] = [
           description:
             "Screen object, prop or animation description with bold EGA colours and silhouette details. Sierra EGA cel-sheet layout and transparency instructions are applied automatically.",
         },
+        layout: {
+          type: ["string", "null"],
+          enum: ["strip", "four_direction", null],
+          description:
+            "Null defaults to strip. A four_direction sheet writes loops 0–3 together from one 1536x1024 image.",
+        },
         cels: {
           type: "integer",
           minimum: 1,
           maximum: 8,
-          description:
-            "Number of sequential animation cels in a horizontal strip (1 for a static prop, 4 for a walk cycle).",
+          description: "Number of cels per loop (1 for a static prop, 4 for a walk cycle).",
         },
         height: {
           type: ["integer", "null"],
           minimum: 4,
           maximum: 96,
           description:
-            "Target logical height in AGI pixels (null defaults to 28 for multi-cel VIEWs or 20 for single props).",
+            "Target logical height in AGI pixels. Null defaults to 28 for four-direction sheets and animated strips, and 20 for a single-cel strip.",
         },
         loop: {
           type: ["integer", "null"],
           minimum: 0,
           maximum: 254,
           description:
-            "Loop index to write (null defaults to 0: right-facing for standard 4-loop screen objects).",
+            "Loop index for a strip. Null defaults to 0. Use null or 0 for four_direction.",
         },
         replace: {
           type: "boolean",
           description:
-            "When true, replaces the whole VIEW; when false, preserves other loops and replaces only the target loop.",
+            "When true, replaces the whole VIEW. When false, preserves the description and artwork in other loops.",
         },
         mirrorOppositeLoop: {
           type: "boolean",
           description:
-            "When true on loop 0 (or 1), sets loop 1 (or 0) as its AGI mirrored opposite.",
+            "For a strip, mirrors loop 0 or 1 to its opposite. Four-direction sheets always mirror loop 0 to loop 1.",
         },
         transparent: {
           type: "boolean",
           description:
-            "When true, requests a transparent background (or keys the corner colour on opaque-only models).",
+            "True requests alpha or keys the background colour on opaque-only models. False keeps the source background inside the artwork bounds.",
         },
         quality: {
           type: ["string", "null"],
@@ -195,6 +195,7 @@ export const IMAGE_GEN_TOOLS: readonly ToolDefinition[] = [
       required: [
         "num",
         "prompt",
+        "layout",
         "cels",
         "height",
         "loop",
@@ -223,70 +224,6 @@ function createPictureSurface(): PictureSurface {
 function parseQuality(value: unknown): AgentImageQuality {
   if (value === "low" || value === "medium" || value === "high") return value;
   return "medium";
-}
-
-function tightForegroundBox(
-  image: Pick<GeneratedImageBitmap, "width" | "height" | "rgba">,
-  bounds: Rect,
-  background: readonly [number, number, number] | null,
-): Rect | null {
-  let left = bounds.x + bounds.width;
-  let right = bounds.x - 1;
-  let top = bounds.y + bounds.height;
-  let bottom = bounds.y - 1;
-  for (let y = bounds.y; y < bounds.y + bounds.height; y++) {
-    for (let x = bounds.x; x < bounds.x + bounds.width; x++) {
-      const off = (y * image.width + x) * 4;
-      const opaque =
-        image.rgba[off + 3]! >= 128 &&
-        (background === null ||
-          background.some((c, ch) => Math.abs(image.rgba[off + ch]! - c) > 24));
-      if (!opaque) continue;
-      if (x < left) left = x;
-      if (x > right) right = x;
-      if (y < top) top = y;
-      if (y > bottom) bottom = y;
-    }
-  }
-  if (right < left || bottom < top) return null;
-  return { x: left, y: top, width: right - left + 1, height: bottom - top + 1 };
-}
-
-function extractFrameRegions(
-  image: Pick<GeneratedImageBitmap, "width" | "height" | "rgba">,
-  frames: number,
-  background: readonly [number, number, number] | null,
-): readonly Rect[] {
-  const suggested = suggestImageCels(image);
-  if (frames === 1) {
-    if (suggested.length === 1) return [suggested[0]!.region];
-    const boxed = tightForegroundBox(
-      image,
-      { x: 0, y: 0, width: image.width, height: image.height },
-      background,
-    );
-    return boxed ? [boxed] : [];
-  }
-  if (suggested.length === frames) return suggested.map((cel) => cel.region);
-  // Fallback: equal horizontal strips tightly cropped around each strip's foreground.
-  const strips = suggestImageCels(image, frames);
-  return strips.map((strip) => tightForegroundBox(image, strip.region, background) ?? strip.region);
-}
-
-function flipCelHorizontally(cel: {
-  width: number;
-  height: number;
-  transparentColor: number;
-  pixels: number[];
-}) {
-  const pixels = new Array<number>(cel.pixels.length);
-  for (let y = 0; y < cel.height; y++) {
-    const row = y * cel.width;
-    for (let x = 0; x < cel.width; x++) {
-      pixels[row + (cel.width - 1 - x)] = cel.pixels[row + x]!;
-    }
-  }
-  return { ...cel, pixels };
 }
 
 export async function executeImageGenTool(
@@ -475,65 +412,81 @@ async function executeGenerateViewArt(
   if (!Number.isInteger(targetLoop) || targetLoop < 0 || targetLoop > 254) {
     return { success: false, error: "loop must be an integer 0..254 or null." };
   }
+  const layout = args["layout"] ?? "strip";
+  if (layout !== "strip" && layout !== "four_direction") {
+    return { success: false, error: "Choose strip or four_direction for layout, or use null." };
+  }
+  const fourDirection = layout === "four_direction";
+  if (fourDirection && targetLoop !== 0) {
+    return {
+      success: false,
+      error: "Four-direction sheets write loops 0–3. Set loop to null or 0.",
+    };
+  }
+  const mirrorOpposite = args["mirrorOppositeLoop"] === true;
+  if (!fourDirection && mirrorOpposite && targetLoop > 1) {
+    return {
+      success: false,
+      error: `mirrorOppositeLoop requires loop 0 or 1 for strips. Set mirrorOppositeLoop to false to write loop ${targetLoop} on its own.`,
+    };
+  }
   const targetHeight =
     typeof args["height"] === "number" && Number.isInteger(args["height"])
       ? args["height"]
-      : celCount > 1
+      : fourDirection || celCount > 1
         ? 28
         : 20;
   const replace = args["replace"] === true;
-  const mirrorOpposite = args["mirrorOppositeLoop"] === true;
   const transparent = args["transparent"] !== false;
   const quality = parseQuality(args["quality"]);
   const requestTransparent = transparent && generator.supportsTransparency;
+  const baseRevision = resourceCacheHint(session.container.getResource("view", num));
 
   const outcome = await generator.generate({
     toolName: "generate_view_art",
     kind: "generate",
-    role: celCount > 1 ? "character" : "object",
-    prompt: viewCelSheetPrompt(intent, celCount, requestTransparent),
-    size: celCount > 1 ? "1536x1024" : "1024x1024",
+    role: fourDirection || celCount > 1 ? "character" : "object",
+    prompt: viewCelSheetPrompt(intent, celCount, requestTransparent, layout),
+    size: fourDirection || celCount > 1 ? "1536x1024" : "1024x1024",
     quality,
     transparent: requestTransparent,
   });
   if (!outcome.ok) return { success: false, error: outcome.error };
   const sheet = outcome.image;
-
-  const background = detectImageBackground(sheet);
-  const regions = extractFrameRegions(sheet, celCount, background);
-  if (regions.length === 0) {
+  if (
+    !Number.isInteger(sheet.width) ||
+    sheet.width < 1 ||
+    !Number.isInteger(sheet.height) ||
+    sheet.height < 1 ||
+    sheet.rgba.length !== sheet.width * sheet.height * 4
+  ) {
     return {
       success: false,
-      error: `View ${num} generated a blank transparent image with no visible pixels.`,
+      error: `View ${num} returned invalid image sheet dimensions or RGBA pixels.`,
     };
   }
-  const cels: ImageCel[] = regions.map((region) => ({
-    region,
-    ...scaleImageCel(region, targetHeight),
-    loop: 0,
-  }));
+  const existingBytes = session.container.getResource("view", num);
+  if (resourceCacheHint(existingBytes) !== baseRevision) {
+    return {
+      success: false,
+      error: `View ${num} changed during image generation. Read the current VIEW before trying again.`,
+    };
+  }
 
   let prepared;
   try {
-    prepared = prepareImageCels(
+    prepared = prepareGeneratedView(
+      sheet,
       {
-        title: `View ${num}`,
-        mime: sheet.mime,
-        encoded: sheet.encodedBytes,
-        width: sheet.width,
-        height: sheet.height,
-        rgba: sheet.rgba,
+        rows: fourDirection ? 3 : 1,
+        columns: celCount,
+        targetHeight,
+        background: detectImageBackground(sheet),
+        transparent,
+        paletteId: colourIdForProfile(session.profile),
+        palette: colourTableForProfile(session.profile),
       },
-      cels,
       session.profile,
-      background,
-      transparent,
-      {
-        look: {
-          id: colourIdForProfile(session.profile),
-          table: colourTableForProfile(session.profile),
-        },
-      },
     );
   } catch (error) {
     return {
@@ -542,83 +495,75 @@ async function executeGenerateViewArt(
     };
   }
 
-  const generatedCels = prepared.input.loops[0]?.cels ?? [];
-  if (generatedCels.length === 0) {
-    return {
-      success: false,
-      error: `View ${num} produced no visible cels from the generated image.`,
-    };
-  }
-
-  // Merge into existing BuildViewInput when replace=false so Create-mode source sync stays exact.
-  const existingSource = !replace ? session.sources.views.get(num) : undefined;
-  const existingBytes =
-    !replace && existingSource === undefined ? session.container.getResource("view", num) : null;
-  const parsedExisting = existingBytes ? parseView(existingBytes, session.profile) : undefined;
-  const loops: {
-    cels?: { width: number; height: number; transparentColor: number; pixels: number[] }[];
-    mirrorLoop?: number;
-  }[] =
-    existingSource?.loops.map((loop) =>
-      typeof loop.mirrorLoop === "number"
-        ? { mirrorLoop: loop.mirrorLoop }
-        : {
-            cels: (loop.cels ?? []).map((cel) => ({
-              width: cel.width,
-              height: cel.height,
-              transparentColor: cel.transparentColor ?? 0,
-              pixels: [...cel.pixels],
-            })),
-          },
-    ) ??
-    parsedExisting?.loops.map((loop) => ({
-      cels: loop.cels.map((cel) => ({
-        width: cel.width,
-        height: cel.height,
-        transparentColor: cel.transparentColor,
-        pixels: [...cel.pixels],
-      })),
-    })) ??
-    [];
-
-  while (loops.length <= targetLoop) loops.push({});
-  const normalizedCels = generatedCels.map((cel) => ({
-    width: cel.width,
-    height: cel.height,
-    transparentColor: cel.transparentColor ?? 0,
-    pixels: [...cel.pixels],
-  }));
-
-  if (mirrorOpposite && targetLoop === 1) {
-    // Sierra AGI forbids forward mirror references (loop 0 cannot mirror loop 1).
-    // Store horizontally flipped cels in loop 0 and mirror loop 1 from loop 0 so
-    // loop 1 displays the generated left-facing orientation verbatim!
-    loops[0] = { cels: normalizedCels.map(flipCelHorizontally) };
-    loops[1] = { mirrorLoop: 0 };
+  const updatedLoops = new Map<number, BuildLoopInput>();
+  if (fourDirection) {
+    prepared.input.loops.forEach((loop, index) => updatedLoops.set(index, loop));
+  } else if (mirrorOpposite && targetLoop === 1) {
+    // Store the reverse in loop 0 so the generated left-facing pose displays
+    // in loop 1 without a forward mirror reference.
+    const cels = prepared.input.loops[0]!.cels!.map((cel) => ({
+      ...cel,
+      pixels: mirrorPixels(Uint8Array.from(cel.pixels), cel.width, cel.height),
+    }));
+    updatedLoops.set(0, { cels });
+    updatedLoops.set(1, { mirrorLoop: 0 });
   } else {
-    loops[targetLoop] = { cels: normalizedCels };
-    if (mirrorOpposite && targetLoop === 0) {
-      while (loops.length <= 1) loops.push({});
-      loops[1] = { mirrorLoop: 0 };
-    }
+    updatedLoops.set(targetLoop, prepared.input.loops[0]!);
+    if (mirrorOpposite) updatedLoops.set(1, { mirrorLoop: 0 });
   }
 
-  // Ensure every non-mirrored loop has at least one cel for valid AGI encoding.
-  for (let i = 0; i < loops.length; i++) {
-    const entry = loops[i]!;
-    if (entry.mirrorLoop === undefined && (!entry.cels || entry.cels.length === 0)) {
-      entry.cels = [{ width: 1, height: 1, transparentColor: 0, pixels: [0] }];
-    }
-  }
-
-  const existingDescription = existingSource?.description ?? parsedExisting?.description;
-  const spec: BuildViewInput = {
-    loops,
-    ...(existingDescription ? { description: existingDescription } : {}),
-  };
-
+  let spec: BuildViewInput;
   let payload: Uint8Array;
   try {
+    const source = replace ? undefined : session.sources.views.get(num);
+    const decoded =
+      !replace && existingBytes ? openViewDocument(existingBytes, session.profile) : undefined;
+    const existingCount = source?.loops.length ?? decoded?.loops.length ?? 0;
+    const loopCount = Math.max(existingCount, Math.max(...updatedLoops.keys()) + 1);
+    const loops = Array.from({ length: loopCount }, (_, index): BuildLoopInput => {
+      const update = updatedLoops.get(index);
+      if (update) return update;
+      const old = source?.loops[index];
+      if (old && (typeof old.mirrorLoop !== "number" || !updatedLoops.has(old.mirrorLoop)))
+        return old;
+      const displayed = decoded?.loops[index];
+      if (!displayed) {
+        if (old) throw new RangeError(`Existing loop ${index} is missing from the compiled VIEW.`);
+        return { cels: [{ width: 1, height: 1, transparentColor: 0, pixels: [0] }] };
+      }
+      // An untouched native alias can be authored as a mirror when all its
+      // cels face the opposite way from the loop it shares.
+      const alias = displayed.alias;
+      if (!source && alias !== null && !updatedLoops.has(alias)) {
+        const owner = decoded!.loops[alias]!;
+        if (displayed.cels.every((cel, c) => cel.mirrored !== owner.cels[c]!.mirrored))
+          return { mirrorLoop: alias };
+      }
+      // Keep the displayed facing when the loop's original source is replaced.
+      return {
+        cels: displayed.cels.map(({ width, height, transparent, pixels }) => ({
+          width,
+          height,
+          transparentColor: transparent,
+          pixels,
+        })),
+      };
+    });
+    const description = source?.description ?? decoded?.description;
+    spec = {
+      loops: loops.map(({ cels, mirrorLoop }) => ({
+        cels:
+          cels?.map(({ width, height, transparentColor, mirror, pixels }) => ({
+            width,
+            height,
+            transparentColor,
+            mirror,
+            pixels: [...pixels],
+          })) ?? cels,
+        mirrorLoop,
+      })),
+      ...(description !== undefined ? { description } : {}),
+    };
     payload = buildView(spec, session.profile);
   } catch (error) {
     return {
@@ -634,14 +579,26 @@ async function executeGenerateViewArt(
   }
 
   const { png, caption, ...preview } = viewFeedback(payload, session.profile, num);
-  session.container.putResource("view", num, payload);
-  session.sources.views.set(num, spec);
   const revision = resourceCacheHint(payload);
   const warnings = viewSourceWarnings(spec);
+  try {
+    session.container.putResource("view", num, payload);
+  } catch (error) {
+    return {
+      success: false,
+      error: `View ${num} could not be saved: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  session.sources.views.set(num, spec);
+  const loopNumbers = [...updatedLoops.keys()];
+  const scope =
+    loopNumbers.length === 1
+      ? `loop ${loopNumbers[0]} has ${celCount} cels`
+      : `loops ${loopNumbers[0]}–${loopNumbers.at(-1)} have ${celCount} cels each`;
 
   return {
     success: true,
-    message: `View ${num} generated with ${generator.model} (${spec.loops.length} loops, loop ${targetLoop} has ${generatedCels.length} cels, ${payload.length} bytes). Inspect the attached contact sheet; use edit_cels (expectedRevision: "${revision}") only for concrete pixel defects.${warnings.length ? ` ${warnings.join(" ")}` : ""}`,
+    message: `View ${num} generated with ${generator.model} (${spec.loops.length} loops, ${scope}, ${payload.length} bytes). Inspect the attached contact sheet; use edit_cels (expectedRevision: "${revision}") only for concrete pixel defects.${warnings.length ? ` ${warnings.join(" ")}` : ""}`,
     images: [{ png, caption }],
     details: {
       view: num,
@@ -649,7 +606,9 @@ async function executeGenerateViewArt(
       bytes: payload.length,
       loops: spec.loops.length,
       loop: targetLoop,
-      celCount: generatedCels.length,
+      celCount,
+      layout,
+      updatedLoops: loopNumbers,
       revision,
       preview,
       writtenResources: [{ kind: "view", num }],

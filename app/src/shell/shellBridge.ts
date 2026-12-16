@@ -13,6 +13,8 @@ export interface ShellBridge {
    * the capability captured when a request is sent.
    */
   togglePowerUp(mode?: "ask" | "remix"): void;
+  /** Show Ask for a hint request. */
+  openAsk(): void;
   /** Start a playtest recording (registered by GameHeader). */
   startPlaytest(): void;
   /** Open the create-adventure section (registered by CreatePanel). */
@@ -58,6 +60,7 @@ export const shellBridgeKey: InjectionKey<ShellBridge> = Symbol("agi-shell-bridg
 export function createShellBridge(): ShellBridge {
   return {
     togglePowerUp: () => {},
+    openAsk: () => {},
     startPlaytest: () => {},
     openCreateSection: () => {},
     closeNavMenus: () => {},

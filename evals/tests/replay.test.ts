@@ -21,6 +21,7 @@ import { compileEditDocument } from "../../src/studio/editValidation.ts";
 import { parsePictureDocument } from "../../src/studio/pictureDocument.ts";
 import type { LensUnlocks, StudioLens } from "../../src/studio/lensRules.ts";
 import { openViewDocument } from "../../src/view/viewDocument.ts";
+import { replayWalker } from "./walker-replay.ts";
 import {
   anthropicToolContent,
   openAiToolContent,
@@ -123,9 +124,13 @@ describe("stored bad cases regression suite (evals/fixtures/bad-cases)", () => {
     const filePath = join(badCasesDir, file);
     const content = JSON.parse(readFileSync(filePath, "utf-8"));
 
-    it(`replays bad case: ${content.name} (${file})`, async () => {
+    it(`replays bad case: ${content.name} (${file})`, async (t) => {
       // Complete-project tasks have their own real session replay driver.
       if (content.projectAgent) return;
+      if (content.walker) {
+        await replayWalker(t, content.walker);
+        return;
+      }
       // A turn's tool log and reply, graded by the under-fetch rule.
       if (content.referenceTurn) {
         assert.deepEqual(

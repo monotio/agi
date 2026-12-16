@@ -1,5 +1,5 @@
 import { expect, test } from "./test.ts";
-import type { Page } from "@playwright/test";
+import type { Page, Request } from "@playwright/test";
 import { AgentSession } from "../src/agent/agentSession.ts";
 import { buildProjectZip } from "../src/archive/projectArchive.ts";
 import { testProjectId } from "../test/identity.ts";
@@ -157,25 +157,40 @@ for (const mode of ["Play", "Create"] as const) {
     page,
   }) => {
     await openGame(page, mode);
-    let release!: () => void;
-    const pending = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    await page.route("**/api/openai/v1/responses", async (route) => {
-      await pending;
-      await route.fulfill(roomReply("stopped"));
+    const release = Promise.withResolvers<void>();
+    let intercepted: { request: Request; reply: Promise<void> } | undefined;
+    await page.route("**/api/openai/v1/responses", (route) => {
+      const reply = release.promise.then(() => route.fulfill(roomReply("stopped")));
+      intercepted ??= { request: route.request(), reply };
+      return reply;
     });
     try {
       await walkEast(page);
       await expect(page.getByTestId("room-generation")).toBeVisible();
-      await expect(page.getByTestId("room-generation-stop")).toBeVisible();
-      await page.getByTestId("room-generation-stop").click();
+      const stop = page.getByTestId("room-generation-stop");
+      await expect(stop).toBeVisible();
+      await expect.poll(() => intercepted?.request.method()).toBe("POST");
+      const { request, reply } = intercepted!;
+      expect(request.failure()).toBeNull();
+      await stop.click();
       await expect(page.getByTestId("room-generation")).toBeHidden();
-      release();
-      await expect.poll(async () => (await textHook(page)).room).toBe(1);
+      await expect
+        .poll(() => request.failure(), { message: "Stop aborts the held room request" })
+        .toBeTruthy();
+      release.resolve();
+      await reply;
+      // The worker opens a print window when it resumes a declined room change.
+      await expect
+        .poll(() =>
+          page.evaluate(async () => {
+            const state = await window.__AGI_PROJECT__?.query("state");
+            return { modal: state?.modalKind, room: state?.room };
+          }),
+        )
+        .toEqual({ modal: "print", room: 1 });
       await expect(page.getByTestId("input-line")).toBeEnabled();
     } finally {
-      release();
+      release.resolve();
     }
   });
 }
@@ -214,7 +229,7 @@ for (const size of [
       const spend = page.getByTestId("room-generation-spent");
       await expect(spend).toBeVisible();
       await expect(spend).toHaveText("$0.47 of $5 spent");
-      expect(requests).toBe(2);
+      await expect.poll(() => requests).toBe(2);
       await expect(page.getByTestId("room-generation-continue")).toBeHidden();
       release();
       await expect(page.getByTestId("room-generation-continue")).toBeVisible();

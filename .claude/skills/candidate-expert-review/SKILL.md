@@ -113,5 +113,6 @@ one triage ledger at `.local/expert-review/<candidate>/ledger.md` with a row per
   (fixing commit, doc/rule/skill update, follow-up issue, or reason it was left).
 - For each taken finding, name the earliest step that should have caught it (plan, brief,
   implementation, lane review, whole-change review, or gate) and tighten that step when warranted.
-- Summarize the consultation outcomes in the release PR description so the value of the review
-  stays in repository history without committing `.local/` working files.
+- Bring each remaining owner's call to the maintainer directly before recommending a merge.
+  Preserve the agreed behavior and rationale in the relevant tests, docs or review discussion.
+  Describe the resulting improvements in the release notes. Keep the packets and ledger local.

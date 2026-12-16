@@ -7,12 +7,39 @@ import {
   workerStaticClosure,
   type GraphChunk,
 } from "../scripts/check-bundle-budget.ts";
-import { isStudioModule, isHomeDeferredModule } from "../scripts/deferred-modules.mjs";
+import {
+  AUTHORING_MODULES,
+  STUDIO_AUTHORING_MODULES,
+  isStudioModule,
+  isHomeDeferredModule,
+} from "../scripts/deferred-modules.mjs";
 
 test("editor code under the studio folders counts as lazy Studio code", () => {
   assert.equal(isStudioModule("src/vocabulary.ts"), false);
   assert.equal(isStudioModule("src/studio/editOperations.ts"), true);
   assert.equal(isStudioModule("app/src/studio/studioTerms.ts"), true);
+});
+
+test("the emitted bundle classifies Studio-consuming authoring tools as lazy", () => {
+  for (const module of [
+    "src/agent/selectionTools.ts",
+    "src/agent/pictureTools.ts",
+    "src/agent/referenceTools.ts",
+    "app/src/agent/workspaceSelection.ts",
+  ]) {
+    assert.ok(
+      AUTHORING_MODULES.some((pattern) => pattern.test(module)),
+      module,
+    );
+    assert.ok(STUDIO_AUTHORING_MODULES.test(module), module);
+  }
+  for (const module of ["app/src/agent/agentRun.ts"])
+    assert.equal(
+      AUTHORING_MODULES.some((pattern) => pattern.test(module)),
+      false,
+      module,
+    );
+  assert.equal(STUDIO_AUTHORING_MODULES.test("app/src/agent/workspaceAgent.ts"), false);
 });
 
 test("Home excludes agent, debugger, editor, words analysis and sound preview code", () => {

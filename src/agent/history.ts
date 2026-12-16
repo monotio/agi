@@ -19,7 +19,11 @@ import { isJoystickSample, type JoystickSample } from "../runtime/keys.ts";
  * take structural types so both the live worker and a scratch replayer can
  * feed them.
  */
-import { validateEngineReplayState, type EngineReplayState } from "../runtime/replayState.ts";
+import {
+  MAX_PARSER_INPUT_LENGTH,
+  validateEngineReplayState,
+  type EngineReplayState,
+} from "../runtime/replayState.ts";
 import type { EngineMenuState } from "../runtime/engine.ts";
 import { sha256Hex } from "../crypto.ts";
 import { projectDocumentId } from "../authoring/projectContent.ts";
@@ -229,6 +233,8 @@ export interface HistorySyncMark {
   state?: string;
   /** Current writer extension: FNV-1a over the 25 text rows. */
   text?: string;
+  /** Omission selects the earlier whole-cell erasure rules for the text digest. */
+  pixelText?: true;
   room: number;
   score: number;
   patchGeneration: number;
@@ -423,7 +429,7 @@ export interface HistorySyncSource {
   vars: ArrayLike<number>;
   flags: ArrayLike<number>;
   readObjects(): readonly { num: number; x: number; y: number }[];
-  textRow(row: number): string;
+  textRow(row: number, releasedErasure?: boolean): string;
   patchGeneration: number;
   modalKind: string | null;
 }
@@ -447,9 +453,13 @@ function feedState(engine: HistorySyncSource, feed: (v: number) => void): void {
   }
 }
 
-function feedText(engine: HistorySyncSource, feed: (v: number) => void): void {
+function feedText(
+  engine: HistorySyncSource,
+  feed: (v: number) => void,
+  releasedErasure = false,
+): void {
   for (let row = 0; row < 25; row++) {
-    const text = engine.textRow(row);
+    const text = engine.textRow(row, releasedErasure);
     for (let i = 0; i < text.length; i++) feed(text.charCodeAt(i));
     feed(0x10000);
   }
@@ -473,6 +483,7 @@ export function computeSyncMark(
   seq: number,
   tick: number,
   cycle: number,
+  pixelText = true,
 ): HistorySyncMark & { state: string; text: string } {
   return {
     seq,
@@ -480,7 +491,8 @@ export function computeSyncMark(
     cycle,
     digest: historySyncDigest(engine),
     state: digestOf((feed) => feedState(engine, feed)),
-    text: digestOf((feed) => feedText(engine, feed)),
+    text: digestOf((feed) => feedText(engine, feed, !pixelText)),
+    ...(pixelText ? { pixelText: true as const } : {}),
     room: engine.vars[V_ROOM] ?? 0,
     score: engine.vars[V_SCORE] ?? 0,
     patchGeneration: engine.patchGeneration,
@@ -717,7 +729,7 @@ function numberList(value: unknown, name: string, max = 4096): number[] {
 
 function stringList(value: unknown, name: string, max = 1024): string[] {
   if (!Array.isArray(value) || value.length > max) fail(`${name} must be a bounded list.`);
-  return value.map((v) => text(v, name, 1024));
+  return value.map((v) => text(v, name, MAX_PARSER_INPUT_LENGTH));
 }
 
 function clickPairs(value: unknown, name: string): [number, number][] {
@@ -887,9 +899,9 @@ function eventCause(
       };
     }
     case "input":
-      return { kind: "input", text: text(value["text"], "input text", 1024) };
+      return { kind: "input", text: text(value["text"], "input text", MAX_PARSER_INPUT_LENGTH) };
     case "edit":
-      return { kind: "edit", text: text(value["text"], "edit text", 1024) };
+      return { kind: "edit", text: text(value["text"], "edit text", MAX_PARSER_INPUT_LENGTH) };
     case "dismiss":
       return { kind: "dismiss" };
     case "answer": {
@@ -1034,6 +1046,8 @@ function syncMarks(value: unknown): HistorySyncMark[] {
     const hasState = m["state"] !== undefined;
     const hasText = m["text"] !== undefined;
     if (hasState !== hasText) fail("sync mark must carry both state and text digests or neither.");
+    if (m["pixelText"] !== undefined && (m["pixelText"] !== true || !hasText))
+      fail("sync pixelText requires split digests and must be true.");
     // Key order preserves the released bytes on re-export.
     const out: HistorySyncMark = {
       seq: int(m["seq"], "sync seq"),
@@ -1046,6 +1060,7 @@ function syncMarks(value: unknown): HistorySyncMark[] {
             text: text(m["text"], "sync text digest", 64),
           }
         : {}),
+      ...(m["pixelText"] === true ? { pixelText: true as const } : {}),
       room: int(m["room"], "sync room", 255),
       score: int(m["score"], "sync score", 0xffff),
       patchGeneration: int(m["patchGeneration"], "sync patchGeneration"),

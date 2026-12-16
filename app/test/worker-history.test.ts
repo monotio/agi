@@ -1471,27 +1471,21 @@ test("a template session — menu save, death box, death restore — replays to 
   tick(3);
   assert.equal(ctx.run.engine!.modalKind, null, "the selector dismissed");
 
-  // "die" reaches logic 255: the box draws on the text surface and f202
-  // parks the player dead. SPACE steps the choice; ENTER accepts Restart,
-  // which f16 runs without a confirmation.
+  // The native death window leaves immediate F9 restart and F7 restore active.
   send({ type: "input", text: "die" });
   tick(3);
   assert.equal(ctx.run.engine!.flags[202], 1, "the death ritual armed");
-  assert.match(ctx.run.engine!.textRow(10), /You have died/);
-  send({ type: "key", code: 32 });
-  tick(2);
-  assert.match(ctx.run.engine!.textRow(13), />/, "SPACE stepped onto Restart");
-  send({ type: "key", code: 13 });
+  assert.ok(ctx.run.engine!.modalOpen, "the native death window is visible");
+  assert.equal(ctx.run.engine!.modalKind, null, "the window leaves input active");
+  send({ type: "key", code: 0x4300 }); // F9
   tick(4);
   assert.equal(ctx.run.engine!.flags[202], 0, "restart left the death loop");
   assert.equal(ctx.run.engine!.vars[0], 1, "restart re-entered room 1");
 
-  // Die again; this time ENTER on Restore consumes the menu save image and
-  // the player stands back in room 1, alive.
   send({ type: "input", text: "die" });
   tick(3);
   assert.equal(ctx.run.engine!.flags[202], 1);
-  send({ type: "key", code: 13 });
+  send({ type: "key", code: 0x4100 }); // F7
   tick(2);
   answer("saveList", JSON.stringify([{ slot: 1, image: savedImage }]));
   send({ type: "key", code: 13 });

@@ -507,7 +507,11 @@ for (const size of [
 ]) {
   test(`stage storyboard ${size.width}${size.width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
     page,
-  }) => {
+  }, info) => {
+    if (size.width === 1440 && info.project.name === "desktop-webkit") {
+      // Under load, the 17-capture storyboard reached 60 seconds at the final screenshot.
+      info.setTimeout(135_000);
+    }
     await page.setViewportSize(size);
     await start(page);
     await shot(page, "stage");

@@ -168,6 +168,7 @@ export function useEngine(
     holdToMove: false,
     menuAvailable: false,
     pcClickWalkReady: false,
+    pcModalClickToken: null,
     waitingForKey: false,
     gameEdit: null,
     phase: "idle",
@@ -465,7 +466,7 @@ export function useEngine(
     logAgent,
     getActiveWalkthroughSession: () => activeWalkthroughSession,
   });
-  const { sendInput, sendEdit, sendDirection, sendKey, sendClick, sendMenu, sendJoystick } = input;
+  const { sendInput, sendDirection, sendKey, sendClick, sendMenu, sendJoystick } = input;
   const startOverNote = useStartOverNote(state);
 
   const executionDebugLoader = createLazySingleton(async () => {
@@ -507,6 +508,17 @@ export function useEngine(
       getWorker: link.getWorker,
       query: link.query,
     };
+    if (getCurrentScope())
+      onScopeDispose(() => {
+        // A replacement may already have published its own inspection hooks.
+        if (window.__AGI_STATE__ !== state) return;
+        delete window.__AGI_STATE__;
+        delete window.__AGI_PROJECT__;
+        delete window.__AGI_FRAME__;
+        delete window.__AGI_REPLAY__;
+        delete window.__AGI_AUDIO__;
+        delete window.__AGI_TRACE__;
+      });
     if (typeof window !== "undefined") {
       try {
         Object.defineProperty(window, "__AGI_TRACE__", {
@@ -1199,6 +1211,12 @@ export function useEngine(
       playerSentences.value = tools.recordPlayerSentence(playerSentences.value, entry);
     if (triedProject) tools.savePlayerSentences(triedProject, playerSentences.value);
   }
+  function syncSentenceObservation(): void {
+    link.getWorker()?.postMessage({
+      type: "observeSentences",
+      enabled: sessionMode.mode === "create",
+    } satisfies WorkerInbound);
+  }
   link.deps.missedSentence = (msg) => {
     if (sessionMode.mode !== "create") return;
     const tools = sentenceToolsLoader.peek();
@@ -1217,10 +1235,7 @@ export function useEngine(
     pendingSentences.length = 0;
     triedProject = "";
     loadTried();
-    link.getWorker()?.postMessage({
-      type: "observeSentences",
-      enabled: sessionMode.mode === "create",
-    } satisfies WorkerInbound);
+    syncSentenceObservation();
   };
 
   // Another tab committing a newer revision of the running project marks it
@@ -1343,9 +1358,10 @@ export function useEngine(
     pendingEditorChanges: () =>
       (engineOptions?.pendingEditorChanges?.() ?? false) ||
       (activeProjectSession(sessionMode)?.pendingChanges ?? false),
-    flushProject: async () => {
+    getDraftSession: () => activeProjectSession(sessionMode),
+    flushProject: async (includePartDrafts = true) => {
       if (activeProjectSession(sessionMode)?.saveStatus().state === "conflict") return;
-      await engineOptions?.flushWorkspace?.();
+      if (includePartDrafts) await engineOptions?.flushWorkspace?.();
       const session = activeProjectSession(sessionMode);
       if (session === null) return;
       await session.flush();
@@ -1431,6 +1447,11 @@ export function useEngine(
     link
       .getWorker()
       ?.postMessage({ type: "dismissPrint", ...(point ?? {}) } satisfies WorkerInbound);
+  }
+
+  function dismissPcModal(token: string): void {
+    if (token !== state.pcModalClickToken) return;
+    link.getWorker()?.postMessage({ type: "pcModalClick", token } satisfies WorkerInbound);
   }
 
   /** Player submitted (or cancelled) the blocking prompt modal. */
@@ -1830,10 +1851,7 @@ export function useEngine(
     if (!isModeEpochCurrent(sessionMode, change, mode)) return false;
     holdAgentPause();
     loadTried();
-    link.getWorker()?.postMessage({
-      type: "observeSentences",
-      enabled: mode === "create",
-    } satisfies WorkerInbound);
+    syncSentenceObservation();
     let game = lifecycle.getBootedGame();
     const worker = link.getWorker();
     function currentGameBelongsToTransition(): boolean {
@@ -1863,6 +1881,13 @@ export function useEngine(
       game = current;
       return true;
     }
+    function rollbackMode(): void {
+      applySessionMode(
+        stepSessionMode(sessionMode, { type: "rollbackMode", modeEpoch: change, mode: prior }),
+      );
+      holdAgentPause();
+      syncSentenceObservation();
+    }
     function refuseOpening(cause: unknown): false {
       if (
         isModeEpochCurrent(sessionMode, change) &&
@@ -1876,10 +1901,7 @@ export function useEngine(
               ? PROJECT_REMOVED_MESSAGE
               : STALE_SAVE_MESSAGE
             : "Could not open Create. Reload and try again.";
-        applySessionMode(
-          stepSessionMode(sessionMode, { type: "rollbackMode", modeEpoch: change, mode: prior }),
-        );
-        holdAgentPause();
+        rollbackMode();
       }
       return false;
     }
@@ -2043,10 +2065,7 @@ export function useEngine(
         )
           return false;
         if (!reply.grant) {
-          applySessionMode(
-            stepSessionMode(sessionMode, { type: "rollbackMode", modeEpoch: change, mode: prior }),
-          );
-          holdAgentPause();
+          rollbackMode();
           state.entryProblem = reply.reason ?? "Open this game in Create to edit it.";
           state.status = state.entryProblem;
           refusedCreateEpoch = change;
@@ -2245,7 +2264,7 @@ export function useEngine(
     },
     sendEdit: (text: string) => {
       startOverNote.noteInput();
-      sendEdit(text);
+      link.sendEdit(text);
     },
     sendDirection: (dir: number, sessionId?: number) => {
       startOverNote.noteInput();
@@ -2265,6 +2284,7 @@ export function useEngine(
       sendMenu(op, x, y, sticky);
     },
     dismissModal,
+    dismissPcModal,
     submitPrompt,
     ejectGame: lifecycle.ejectGame,
     clearAgentLog,

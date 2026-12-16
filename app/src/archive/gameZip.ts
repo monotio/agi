@@ -1,6 +1,12 @@
 import type { AuthoringConventions } from "../../../src/authoring/projectConventions.ts";
-import { MAX_AUXILIARY_BYTES } from "./gameZipLimits.ts";
-import { MAX_GAME_ZIP_BYTES } from "./gameZipLimits.ts";
+import {
+  checkGameMetadataSize,
+  MAX_AUXILIARY_BYTES,
+  MAX_ENTRY_BYTES,
+  MAX_EXPANDED_BYTES,
+  MAX_GAME_ZIP_BYTES,
+  MAX_GAME_ZIP_ENTRIES,
+} from "./gameZipLimits.ts";
 import { readProjectContext, type ProjectContext } from "./projectArchive.ts";
 import { readProgressEntries } from "../saves/gameProgressImport.ts";
 import type { GameProgress } from "../saves/gameProgress.ts";
@@ -22,9 +28,6 @@ import { createDiskExtractionBudget, reserveDiskBytes } from "../../../src/conta
 import { unshippedDiskVolumes } from "../../../src/container/disk/volumes.ts";
 import { parseWordsTok } from "../../../src/logic/words.ts";
 import { parseLogicResource } from "../../../src/logic/resource.ts";
-
-const MAX_EXPANDED_BYTES = 256 * 1024 * 1024;
-const MAX_ENTRY_BYTES = 64 * 1024 * 1024;
 
 /** Read stored/deflated ZIPs into memory; no paths are written to disk. */
 export interface OpenedGame {
@@ -80,7 +83,7 @@ export async function readZipEntries(bytes: Uint8Array): Promise<Map<string, Uin
     view.getUint16(end + 4, true) ||
     view.getUint16(end + 6, true) ||
     view.getUint16(end + 8, true) !== count ||
-    count > 1024
+    count > MAX_GAME_ZIP_ENTRIES
   )
     throw new Error("Use a single ZIP with at most 1024 files; ZIP64 is not supported.");
   const directorySize = view.getUint32(end + 12, true);
@@ -247,7 +250,8 @@ function checkDiskVolumes(files: Record<string, Uint8Array>, profile?: ProfileId
 }
 /** Shared folder/ZIP boundary: normalize paths, select one root, then validate AGI resources. */
 export function readGameFiles(input: ReadonlyMap<string, Uint8Array>): OpenedGame {
-  if (input.size > 1024) throw new Error("Choose one AGI game with at most 1024 files.");
+  if (input.size > MAX_GAME_ZIP_ENTRIES)
+    throw new Error("Choose one AGI game with at most 1024 files.");
   const entries = new Map<string, Uint8Array>();
   let expanded = 0;
   for (const [path, bytes] of input) {
@@ -310,7 +314,7 @@ export function readGameFiles(input: ReadonlyMap<string, Uint8Array>): OpenedGam
   // ships — is validated before any directory entry is read: the declared
   // edition, not detection over the bytes, decides which entries exist.
   const metadata = entries.get(`${root}GAME.JSON`);
-  if (metadata && metadata.length >= 16384) throw new Error("GAME.JSON is too large.");
+  if (metadata) checkGameMetadataSize(metadata.byteLength);
   let rawMetadata: unknown;
   if (metadata) {
     try {

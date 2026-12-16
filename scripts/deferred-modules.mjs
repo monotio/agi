@@ -50,6 +50,10 @@ const HOME_DEFERRED_MODULES = [
  */
 export const STUDIO_MODULES = [/^app\/src\/studio\//, /^src\/studio\//];
 
+/** Lazy authoring modules allowed to import Studio kernels statically. */
+export const STUDIO_AUTHORING_MODULES =
+  /^(?:src\/agent\/(?:selectionTools|pictureTools|referenceTools)|app\/src\/agent\/workspaceSelection)\.ts$/;
+
 /** Test editing loads on Save; execution loads in its own worker on Run. */
 export const TESTS_MODULES = [
   /^src\/agent\/gameTests(Edit|Runner)\.ts$/,
@@ -94,9 +98,10 @@ export const DEBUGGER_MODULES = [
  * agent tools drive. A player who never uses AI never downloads it.
  */
 export const AUTHORING_MODULES = [
-  /^app\/src\/agent\/(authoringStack|agentSession|agentImageGenerator|llmClient|llmTypes|llmShared|anthropicClient|openaiClient|geminiClient|stubAgent|selectionStub|referenceStub|workspaceAgent|workspaceAgentTools|workspaceSelection)\.ts$/,
+  STUDIO_AUTHORING_MODULES,
+  /^app\/src\/agent\/(authoringStack|agentSession|agentImageGenerator|llmClient|llmTypes|llmShared|anthropicClient|openaiClient|geminiClient|stubAgent|selectionStub|referenceStub|workspaceAgent|workspaceAgentTools)\.ts$/,
   /^app\/src\/references\/referenceHandles\.ts$/,
-  /^src\/agent\/(tools|selectionTools|namingTools|authoringTools|roomTools|pictureTools|imageGenTools|referenceTools|prompt|playtest)\.ts$/,
+  /^src\/agent\/(tools|namingTools|authoringTools|roomTools|imageGenTools|prompt|playtest)\.ts$/,
   /^src\/picture\/vectorize\.ts$/,
   /^src\/studio\/(editOperations|editValidation|pictureDocument|probe|lensRules|agentScope)\.ts$/,
   /^src\/studio\/view\/(viewOperations|viewCels)\.ts$/,

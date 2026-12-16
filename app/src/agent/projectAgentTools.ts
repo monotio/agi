@@ -46,7 +46,7 @@ export const PROJECT_AGENT_TOOLS: readonly ToolDefinition[] = [
     name: "read_project_context",
     description: toolDescription(
       "read_project_context",
-      "List the captured draft's complete document set: every key, its kind and size, the interpreter profile, the compile/reference diagnostics and this request's pending proposal. Reads always describe the captured base, never an unissued edit.",
+      "List the current document set: every key, its kind and size, the interpreter profile, compile/reference diagnostics and this request's pending proposal. A follow-up can inspect staged changes.",
     ),
     parameters: parameterDescriptions("read_project_context", {
       type: "object",
@@ -123,11 +123,22 @@ export const PROJECT_AGENT_TOOL_NAMES: readonly string[] = PROJECT_AGENT_TOOLS.m
   (tool) => tool.name,
 );
 
+interface ProjectAgentReadView {
+  documents: ReturnType<AgentWorkspace["documents"]>;
+  diagnostics: AgentWorkspace["diagnostics"];
+  compilable: boolean | undefined;
+  pendingProposal: { label: string; keys: readonly string[] } | null;
+}
+
 /** One request's proposal bookkeeping behind the tool surface. */
 export interface ProjectAgentDriver {
   readonly baseRevision: number;
   /** Dispatch one provider tool call. Names outside the catalog are denied. */
-  execute(name: string, args: Record<string, unknown>): AgentToolResult;
+  execute(
+    name: string,
+    args: Record<string, unknown>,
+    readView?: () => ProjectAgentReadView,
+  ): AgentToolResult;
   /** The currently pending issued proposal, or null. */
   pending(): WorkspaceProposal | null;
   /** Successful propose_changes calls this request. */
@@ -171,8 +182,12 @@ export function createProjectAgentDriver(
   let lastDiagnostics: readonly AgentCandidateDiagnostic[] = [];
   const profile = PROFILES[workspace.profileId]!;
 
-  function context(): AgentToolResult {
-    const documents = workspace.documents();
+  function context({
+    documents,
+    diagnostics,
+    compilable,
+    pendingProposal,
+  }: ProjectAgentReadView): AgentToolResult {
     const keys = Object.keys(documents).sort();
     const listing = keys.map((key) => ({
       key,
@@ -183,46 +198,41 @@ export function createProjectAgentDriver(
           : (documents[key] as Uint8Array).byteLength,
       version: workspace.base.version(key),
     }));
-    const diagnostics = workspace.diagnostics.slice(0, 32).map((d) => ({ ...d }));
     return {
       success: true,
       message:
         `Profile ${workspace.profileId}; ${keys.length} documents; ` +
-        `${workspace.compilable === undefined ? "inspection reads the captured draft" : workspace.compilable ? "the captured set compiles" : "the captured set does not compile"}; ` +
-        `${workspace.diagnostics.length} diagnostic(s). ` +
-        (pending
-          ? `A proposal is pending: ${pending.label} (${pending
-              .changes()
-              .map((c) => c.key)
-              .join(", ")}).`
+        `${compilable === undefined ? "inspection reads the captured draft" : compilable ? "the captured set compiles" : "the captured set does not compile"}; ` +
+        `${diagnostics.length} diagnostic(s). ` +
+        (pendingProposal
+          ? `A proposal is pending: ${pendingProposal.label} (${pendingProposal.keys.join(", ")}).`
           : "No proposal is pending."),
       details: {
         profileId: workspace.profileId,
         baseRevision: workspace.base.revision,
-        compilable: workspace.compilable ?? null,
+        compilable: compilable ?? null,
         documentCount: keys.length,
         documents: listing,
-        diagnostics,
-        ...(diagnostics.length < workspace.diagnostics.length
-          ? { diagnosticsOmitted: workspace.diagnostics.length - diagnostics.length }
-          : {}),
-        pendingProposal: pending
-          ? { label: pending.label, keys: pending.changes().map((c) => c.key) }
-          : null,
+        diagnostics: diagnostics.slice(0, 32).map((d) => ({ ...d })),
+        ...(diagnostics.length > 32 ? { diagnosticsOmitted: diagnostics.length - 32 } : {}),
+        pendingProposal,
       },
     };
   }
 
-  function readDocument(args: Record<string, unknown>): AgentToolResult {
+  function readDocument(
+    args: Record<string, unknown>,
+    documents: ReturnType<AgentWorkspace["documents"]>,
+  ): AgentToolResult {
     const key = String(args["key"] ?? "");
     try {
       checkProjectDocumentKey(key);
     } catch {
       return { success: false, error: `'${key}' is not a project document key.` };
     }
-    const content = workspace.documents()[key];
+    const content = documents[key];
     if (content === undefined) {
-      const keys = Object.keys(workspace.documents()).sort();
+      const keys = Object.keys(documents).sort();
       return {
         success: false,
         error: `No document '${key}'. Documents: ${keys.slice(0, 48).join(", ")}${keys.length > 48 ? ", …" : ""}.`,
@@ -358,7 +368,7 @@ export function createProjectAgentDriver(
 
   return {
     baseRevision: workspace.base.revision,
-    execute(name, args) {
+    execute(name, args, readView) {
       const definition = PROJECT_AGENT_TOOLS.find((tool) => tool.name === name);
       if (!definition)
         return {
@@ -377,9 +387,18 @@ export function createProjectAgentDriver(
         };
       switch (name) {
         case "read_project_context":
-          return context();
+          return context(
+            readView?.() ?? {
+              documents: workspace.documents(),
+              diagnostics: workspace.diagnostics,
+              compilable: workspace.compilable,
+              pendingProposal: pending
+                ? { label: pending.label, keys: pending.changes().map((c) => c.key) }
+                : null,
+            },
+          );
         case "read_document":
-          return readDocument(normalized);
+          return readDocument(normalized, readView?.().documents ?? workspace.documents());
         case "propose_changes":
           return propose(normalized);
         case "withdraw_changes":

@@ -44,6 +44,8 @@ export interface RemovalFinding {
   readonly message: string;
   readonly computedRoomJump?: string;
   readonly computedResource?: string;
+  /** A definite native reference that must be repaired even for a reviewed renumbering. */
+  readonly definiteReference?: true;
   readonly pc?: number;
   readonly operand?: number;
   readonly start?: number;
@@ -87,12 +89,20 @@ type Report = (
   message: string,
   computedRoomJump?: string,
   computedResource?: string,
-  origin?: Pick<RemovalFinding, "pc" | "operand" | "start" | "end" | "path" | "command">,
+  origin?: Pick<
+    RemovalFinding,
+    "pc" | "operand" | "start" | "end" | "path" | "command" | "definiteReference"
+  >,
 ) => void;
+
+function referenceKey(document: string, pc: number, operand: number, resource: string): string {
+  return JSON.stringify([document, pc, operand, resource]);
+}
 
 function inspectFlowTargets(
   input: ProjectRemovalInput,
   removed: readonly RemovedResource[],
+  definiteReferences: ReadonlySet<string>,
   report: Report,
 ): void {
   const resources = removed.filter(({ kind }) => kind === "logic" || kind === "picture");
@@ -122,17 +132,19 @@ function inspectFlowTargets(
     for (const use of scan.resourceUses)
       for (const { key, kind, num } of resources) {
         const document = `logic:${use.logic}`;
-        if (use.kind === kind && use.targets.includes(num))
+        const resource = resourceReferenceOperand(use.command, input.profile);
+        const operand = resource?.operand ?? 0;
+        if (
+          use.kind === kind &&
+          use.targets.includes(num) &&
+          !definiteReferences.has(referenceKey(document, use.offset, operand, key))
+        )
           report(
             document,
             `${key} is still used by ${document} at offset ${use.offset} (${use.command}).`,
             undefined,
-            resourceReferenceOperand(use.command, input.profile)?.variable ? key : undefined,
-            {
-              pc: use.offset,
-              command: use.command,
-              operand: resourceReferenceOperand(use.command, input.profile)?.operand ?? 0,
-            },
+            resource?.variable ? key : undefined,
+            { pc: use.offset, command: use.command, operand },
           );
         if (use.unknown && kind === "logic" && use.command === "new.room.v") {
           const insns = flow.instructions.get(use.logic) ?? [];
@@ -153,11 +165,7 @@ function inspectFlowTargets(
             `${key} may still be used: ${document} at offset ${use.offset} (${use.command}) has a computed or unresolved ${use.kind.toUpperCase()} target.`,
             undefined,
             key,
-            {
-              pc: use.offset,
-              command: use.command,
-              operand: resourceReferenceOperand(use.command, input.profile)?.operand ?? 0,
-            },
+            { pc: use.offset, command: use.command, operand },
           );
       }
   };
@@ -398,8 +406,9 @@ export function inspectProjectRemoval(input: ProjectRemovalInput): readonly Remo
     report("logic:0", "logic:0 is the interpreter's required entry point and cannot be removed.");
 
   // The compiled candidate image is authoritative for kept code and every
-  // selected repair: literal targets are definite uses and damaged documents
-  // cannot be inventoried at all.
+  // selected repair. Keep its definite uses, including inferred picture targets
+  // and unreachable code. Flow can add targets and uncertainties at those sites.
+  const definiteReferences = new Set<string>();
   for (const document of input.image.unknownDocuments)
     report(document, `${document} is damaged or unreadable, so its uses cannot be inventoried.`);
   for (const reference of input.image.references) {
@@ -424,21 +433,26 @@ export function inspectProjectRemoval(input: ProjectRemovalInput): readonly Remo
     if (target.kind === "item" || target.kind === "word" || reference.document === "bindings")
       continue;
     const key = `${target.kind}:${target.num}`;
-    if (removedKeys.has(key))
+    if (removedKeys.has(key)) {
+      const { document, pc, operand, command } = reference;
+      if (pc !== undefined && operand !== undefined)
+        definiteReferences.add(referenceKey(document, pc, operand, key));
       report(
-        reference.document,
-        `${key} is still used by ${reference.document} (${reference.command}).`,
+        document,
+        `${key} is still used by ${document} (${command}).`,
         undefined,
-        undefined,
+        resourceReferenceOperand(command, input.profile)?.variable ? key : undefined,
         {
-          command: reference.command,
-          ...(reference.pc === undefined ? {} : { pc: reference.pc }),
-          ...(reference.operand === undefined ? {} : { operand: reference.operand }),
+          command,
+          ...(pc === undefined ? {} : { pc }),
+          ...(operand === undefined ? {} : { operand }),
+          definiteReference: true,
         },
       );
+    }
   }
 
-  inspectFlowTargets(input, removed, report);
+  inspectFlowTargets(input, removed, definiteReferences, report);
 
   inspectBindingReservations("bindings", input.authoring.bindings, removedKeys, report);
   inspectWorldPlan("world", input.authoring.world, removedKeys, report);

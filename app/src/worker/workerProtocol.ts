@@ -27,6 +27,7 @@ import type { ResourceRevision } from "../../../src/gameIdentity.ts";
  *   edit                live mirror of the host input widget
  *   dismissPrint        tap on the engine's open modal; with its screen pixel, a tap on an Amiga
  *                       confirmation gadget selects it, any other tap acknowledges the window
+ *   pcModalClick        focused PC mouse click acknowledging the modal in the pressed frame
  *   hostAnswer          reply to a posted hostRequest
  *   reenter             re-enter the current room after a live patch
  *   playHere            jump the live game to a room and ego spot
@@ -91,6 +92,16 @@ import type { ProfileDetectionKind, ProfileId } from "../../../src/runtime/profi
 import type { PreviewUpdateStatus } from "../../../src/runtime/previewAdmission.ts";
 import type { BindingKind } from "../../../src/agent/authoringState.ts";
 import type { PreviewWorkerInbound, PreviewWorkerOutbound } from "../library/gameInspection.ts";
+
+/** Publish the browser's parser submission over the existing edit and input messages. */
+export function submitBrowserLine(
+  link: { sendInput(text: string): void; sendEdit(text: string): void },
+  text: string,
+): void {
+  // LOGIC may echo the submitted line as soon as the worker receives it.
+  link.sendEdit("");
+  link.sendInput(text);
+}
 
 /** Ops the worker may suspend on; see agent/hostRequests.ts. */
 export type HostRequestOp = LlmRequest["op"];
@@ -318,8 +329,10 @@ export type WorkerInbound =
       sessionId?: number;
     }
   | { type: "input"; text: string }
-  | { type: "edit"; text: string }
+  /** Browser edits carry a worker-link revision. Recorded edits replay text alone. */
+  | { type: "edit"; text: string; revision?: number }
   | { type: "dismissPrint"; x?: number; y?: number }
+  | { type: "pcModalClick"; token: string }
   | { type: "hostAnswer"; generation: number; id: number; response: string }
   | { type: "reenter"; room?: number }
   /**
@@ -975,6 +988,8 @@ export type WorkerPresentation =
       menuAvailable?: boolean;
       /** A play-area click or tap on a PC profile can walk ego right now. */
       pcClickWalkReady?: boolean;
+      /** Identity of the PC modal that a focused mouse click can acknowledge. */
+      pcModalClickToken: string | null;
       modal: string | null;
       textMode: boolean;
       inputEnabled: boolean;
@@ -1032,7 +1047,8 @@ export type WorkerPresentation =
     }
   | { type: "soundEnabled"; enabled: boolean }
   | { type: "controls"; controls: GameControlBinding[] }
-  | { type: "inputEdit"; text: string }
+  /** A parser update based on the last browser edit received by the worker. */
+  | { type: "inputEdit"; text: string; revision: number }
   /**
    * The liveness heartbeat: completed cycles, the room and ego's position,
    * and the game's cycle delay (v10) so the host can tell game time.

@@ -4,6 +4,7 @@
  * LLM agent will use. This is the eval harness baseline and the Playwright
  * driver for standard AGI room transitions.
  */
+import { TEMPLATE_COMMAND_WORDS } from "../../../src/authoring/boilerplateParts.ts";
 import { assembleLogic } from "../../../src/logic/assembler.ts";
 import { buildView } from "../../../src/view/view.ts";
 import { compilePictureSource } from "../../../src/picture/source.ts";
@@ -21,6 +22,7 @@ export const GAME_DICTIONARY = new Map<string, number>([
   ["take", 105],
   ["open", 106],
   ["die", 107],
+  ...TEMPLATE_COMMAND_WORDS.map(({ word, id }): [string, number] => [word, id]),
 ]);
 
 /** Minimal valid view: 1 loop, 1 cel, 1x1 pixel of color 5, built with buildView. */

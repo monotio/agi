@@ -60,6 +60,9 @@ import {
   TEMPLATE_DEATH_LOGIC,
 } from "../src/agent/baseTemplate.ts";
 import { Engine, type EngineHost, type ScreenObjectState } from "../src/runtime/engine.ts";
+import { SEEDED_TEMPLATE_LOGIC0_SOURCE } from "../src/authoring/baseTemplate.ts";
+import { RELEASED_LOGIC0 } from "../src/authoring/releasedTemplateContract.ts";
+import { releasedDeathLogic } from "../test/released-template-fixtures.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -865,40 +868,26 @@ function analyzeSession(ref: RunRef) {
   };
 }
 
-const templateWithoutScriptSize = (source: string) =>
-  source.replace(/^[ \t]*script\.size\(\d+\);\r?\n/m, "");
-const templateWithLegacyWordIndex = (source: string) =>
-  source.replace(
-    /word\.to\.string\(s11, (\d+)\);/g,
-    (_, idx: string) => `word.to.string(s11, ${Number(idx) + 1});`,
-  );
-/**
- * Every logic 0 template revision a run may declare in its report, each
- * expressed as adjustments to the current source. A future template change
- * adds its revision here; reports that declare a hash none of these match
- * compare against the current template, so an unrecognized revision counts
- * as edited rather than passing as an unmodified old template.
- */
-const LOGIC0_TEMPLATE_REVISIONS: readonly string[] = [
-  BASE_TEMPLATE_LOGIC0_SOURCE,
-  templateWithoutScriptSize(BASE_TEMPLATE_LOGIC0_SOURCE),
-  templateWithLegacyWordIndex(BASE_TEMPLATE_LOGIC0_SOURCE),
-  templateWithLegacyWordIndex(templateWithoutScriptSize(BASE_TEMPLATE_LOGIC0_SOURCE)),
+const CURRENT_TEMPLATE_LOGIC0 = [SEEDED_TEMPLATE_LOGIC0_SOURCE, BASE_TEMPLATE_LOGIC0_SOURCE];
+const releasedWithCorrectedWordIndex = RELEASED_LOGIC0.replace(
+  /word\.to\.string\(s11, (\d+)\);/g,
+  (_, index: string) => `word.to.string(s11, ${Number(index) - 1});`,
+);
+const withScriptSize = (source: string) =>
+  source.replace("  set(f200);\n", "  set(f200);\n  script.size(200);\n");
+const LOGIC0_TEMPLATE_REVISIONS = [
+  ...CURRENT_TEMPLATE_LOGIC0,
+  RELEASED_LOGIC0,
+  releasedWithCorrectedWordIndex,
+  withScriptSize(RELEASED_LOGIC0),
+  withScriptSize(releasedWithCorrectedWordIndex),
 ];
 
 /**
- * The base template logic 0 source a run started from. A report written
- * since `template.logic0Sha256` exists declares the seeded revision's hash
- * exactly — a run whose model deleted `script.size` still declares the
- * current template and counts as modified. Reports without the field are
- * the committed 1.0.0 snapshot runs, whose template predates both
- * adjustments; for them the revision is reconstructed from the run's own
- * logic 0 payload so a later template change is not counted as a model
- * edit:
- * - Historical 1.0.0 runs started from the pre-F-Parser-09 template that
- *   passed 1..11 to word.to.string.
- * - Runs before the template set the script buffer in its boot block have no
- *   `script.size` action at all.
+ * Match the template by the hash declared by the run, with the current
+ * resource-only boot as the fallback for an unknown hash.
+ * Runs without a hash belong to the historical snapshot. Its retained boot
+ * logic plus the script buffer and parser index variants give the baseline.
  */
 export function logic0TemplateSource(
   logic0Payload: Uint8Array | null,
@@ -913,13 +902,11 @@ export function logic0TemplateSource(
     );
   const insns =
     logic0Payload === null ? [] : decodeLogicInsns(logic0Payload, { dictionary: synthDict });
-  const action = (name: string) => insns.filter((i) => i.kind === "action" && i.name === name);
-  let source = BASE_TEMPLATE_LOGIC0_SOURCE;
-  if (action("word.to.string").some((i) => i.args?.[1] === 11))
-    source = templateWithLegacyWordIndex(source);
-  if (logic0Payload !== null && action("script.size").length === 0)
-    source = templateWithoutScriptSize(source);
-  return source;
+  const legacyIndex = insns.some((i) => i.name === "word.to.string" && i.args?.[1] === 11);
+  const source = legacyIndex ? RELEASED_LOGIC0 : releasedWithCorrectedWordIndex;
+  return logic0Payload === null || insns.some((i) => i.name === "script.size")
+    ? withScriptSize(source)
+    : source;
 }
 
 // ---------------------------------------------------------------- per run
@@ -963,9 +950,13 @@ function analyzeRun(ref: RunRef, outCaseDir: string, brief: Brief | null) {
   // Template bytecode as it would be assembled against this run's dictionary.
   const logic0Payload = container.getResource("logic", 0);
   const templateBytes = new Map<number, Uint8Array>();
+  const bootSource = logic0TemplateSource(logic0Payload, synthDict, report.template?.logic0Sha256);
+  const deathSource = CURRENT_TEMPLATE_LOGIC0.includes(bootSource)
+    ? BASE_TEMPLATE_DEATH_LOGIC_SOURCE
+    : releasedDeathLogic;
   for (const [num, source] of [
-    [0, logic0TemplateSource(logic0Payload, synthDict, report.template?.logic0Sha256)],
-    [TEMPLATE_DEATH_LOGIC, BASE_TEMPLATE_DEATH_LOGIC_SOURCE],
+    [0, bootSource],
+    [TEMPLATE_DEATH_LOGIC, deathSource],
   ] as const) {
     try {
       templateBytes.set(

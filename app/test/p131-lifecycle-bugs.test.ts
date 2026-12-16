@@ -1,489 +1,308 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { stripTypeScriptTypes } from "node:module";
-import { createContainer } from "../../src/container/container.ts";
-import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
-import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
-import { openProjectSession } from "../src/project/projectSession.ts";
-import { commitProject, loadAuthoredGameWithHistoryLifetime } from "../src/project/gameStorage.ts";
-import { installIndexedDbFixture } from "./indexedDbFixture.ts";
-import { installWebLocksFixture } from "./webLocksFixture.ts";
-import { testProjectId } from "./identity.ts";
+import { scheduler } from "node:timers/promises";
+import { computed, createApp, effectScope, nextTick, reactive, shallowRef, watch } from "vue";
+import { assembleLogic } from "../../src/logic/assembler.ts";
+import { encodePngRgba } from "../../src/creative/composite.ts";
+import { traceImageChanges } from "../../src/creative/imageOperations.ts";
+import { PROFILES } from "../../src/runtime/profile.ts";
+import type { EngineApi } from "../src/engine/engineContext.ts";
+import { observeProjectSaveJournals } from "../src/project/projectSaveJournal.ts";
+import type { ProjectSession } from "../src/project/projectSession.ts";
+import { PC_APPEARANCE } from "../src/render/appearance.ts";
+import { createCreateWorkspace } from "../src/shell/useCreateWorkspace.ts";
+import { createWorkspaceEditor } from "../src/shell/workspaceEditor.ts";
+import { useWorkspaceLaunches } from "../src/studio/workspace/useWorkspaceLaunches.ts";
+import { useWorkspaceParts } from "../src/studio/workspace/useWorkspaceParts.ts";
+import { useWorkspaceSession } from "../src/studio/workspace/useWorkspaceSession.ts";
+import { waitUntil } from "./async.ts";
+import {
+  installProjectLifecycleStorage,
+  openLifecycleProject,
+  storeLifecycleProject,
+  submitLifecycleLogic,
+} from "./projectLifecycleFixture.ts";
 
-installIndexedDbFixture();
-installWebLocksFixture();
+const { storage } = installProjectLifecycleStorage();
+const profile = () => PROFILES["2.936"];
+const pictureKey = "picture:1";
+const logicKey = "logic:1";
+const blankPicture = Uint8Array.of(255);
 
-const values = new Map<string, string>();
-const storage = {
-  get length() {
-    return values.size;
-  },
-  key: (index: number) => [...values.keys()][index] ?? null,
-  getItem: (key: string) => values.get(key) ?? null,
-  setItem: (key: string, value: string) => {
-    values.set(key, value);
-  },
-  removeItem: (key: string) => {
-    values.delete(key);
-  },
-} as Storage;
-Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
-const frames = new Map<number, FrameRequestCallback>();
-let frame = 0;
-Object.defineProperty(globalThis, "requestAnimationFrame", {
-  configurable: true,
-  value: (callback: FrameRequestCallback) => {
-    frames.set(++frame, callback);
-    return frame;
-  },
-});
-Object.defineProperty(globalThis, "cancelAnimationFrame", {
-  configurable: true,
-  value: (id: number) => frames.delete(id),
-});
-function journals() {
-  return [...values.entries()].filter(([key]) => key.startsWith("monotio_agi.project-writes."));
-}
-function paint() {
-  const callbacks = [...frames.values()];
-  frames.clear();
-  for (const callback of callbacks) callback(0);
-}
-
-async function session(name: string) {
-  values.clear();
-  frames.clear();
-  const documents = {
-    "logic:0": "return;",
-    "picture:1": Uint8Array.of(255),
-    notes: "UNEDITED_SENTINEL",
-  };
-  const image = compileProjectDocuments({
-    files: Object.fromEntries(createContainer().files),
-    documents,
-    profileId: "2.936",
-  });
-  const projectId = testProjectId(name);
-  await commitProject({
-    projectId,
-    workspaceId: "initial",
-    commitId: "initial",
-    expected: null,
-    buildId: image.build.identity.buildId,
-    documents: [],
-    data: {
-      title: name,
-      files: Object.fromEntries(image.files()),
-      words: [],
-      workspace: writeProjectWorkspace(documents),
-    },
-  });
-  const opened = (await loadAuthoredGameWithHistoryLifetime(projectId))!;
-  return openProjectSession({
-    publish: () => {},
-    data: opened.data,
-    lifetime: opened.lifetime!,
-    admission: {
-      runToken: name,
-      admit: async () => ({
-        status: "committed",
-        expected: null,
-        current: null,
-        patchGeneration: 1,
-      }),
-    },
-  });
-}
-async function edit(owner: ReturnType<typeof openProjectSession>, content: string) {
-  await owner.submit({
-    proposal: owner.model.propose(owner.model.capture(), "Message", [{ key: "logic:0", content }]),
-    label: "Message",
-    origin: "logic",
-    author: "creator",
-  });
-}
-
-const appSource = readFileSync(new URL("../src/App.vue", import.meta.url), "utf8");
-const workspaceSource = readFileSync(
-  new URL("../src/studio/workspace/CreateWorkspace.vue", import.meta.url),
-  "utf8",
-);
-const workspaceSessionSource = readFileSync(
-  new URL("../src/studio/workspace/useWorkspaceSession.ts", import.meta.url),
-  "utf8",
-);
-const workspaceLaunchesSource = readFileSync(
-  new URL("../src/studio/workspace/useWorkspaceLaunches.ts", import.meta.url),
-  "utf8",
-);
-const playSource = readFileSync(new URL("../src/play/PlayArea.vue", import.meta.url), "utf8");
-
-function section(source: string, start: string, end: string): string {
-  const first = source.indexOf(start);
-  assert.notEqual(first, -1, `missing section start: ${start}`);
-  const last = source.indexOf(end, first + start.length);
-  assert.notEqual(last, -1, `missing section end: ${end}`);
-  return source.slice(first, last);
-}
-function occurrences(source: string, needle: string): number {
-  return source.split(needle).length - 1;
-}
-function logicProjectOpener(
-  engine: unknown,
-  lib: unknown,
-  shell: unknown,
-  loadAuthoredGame: unknown,
-  workspaceEditor: unknown,
-): (projectId: string) => Promise<void> {
-  const body = stripTypeScriptTypes(
-    section(appSource, "async function openLogicProject", "shellBridge.openLogicProject ="),
-  ).replace('await import("./project/projectWorkspaceSource.ts")', "projectWorkspaceSource");
-  const evaluate = new Function(
-    "engine",
-    "lib",
-    "shell",
-    "loadAuthoredGame",
-    "workspaceEditor",
-    "projectWorkspaceSource",
-    `let logicProjectGeneration = 0;\n${body}\nreturn openLogicProject;`,
-  );
-  return evaluate(engine, lib, shell, loadAuthoredGame, workspaceEditor, {
-    inspectEditableProject: () => ({ documents: { "logic:1": "return;" } }),
-  }) as (projectId: string) => Promise<void>;
-}
-
-test("disposing a project session retires its scheduled recovery-journal frame", async () => {
-  const owner = await session("p131-dispose-journal-frame");
-  await edit(owner, 'print("pending"); return;');
-  assert.equal(frames.size, 1);
-  owner.dispose();
-  assert.equal(frames.size, 0);
-  paint();
-  assert.equal(journals().length, 1);
-});
-
-test("opening a LOGIC project waits for Create mode before reading the project", async () => {
-  const order: string[] = [];
-  let finishMode!: () => void;
-  const mode = new Promise<boolean>((resolve) => {
-    finishMode = () => {
-      order.push("mode finished");
-      resolve(true);
-    };
-  });
-  const open = logicProjectOpener(
-    {
-      setProjectMode: () => {
-        order.push("mode");
-        return mode;
-      },
-      currentGame: () => ({ projectId: "project" }),
-    },
-    { savedGames: { value: [] }, onPlayLibraryGame: async () => {} },
-    { expectCreate: () => {}, setMode: () => {} },
-    async () => {
-      order.push("load");
-      return null;
-    },
-    { open: () => {} },
-  );
-  const pending = open("project");
-  await Promise.resolve();
-  finishMode();
-  await pending;
-  assert.deepEqual(order, ["mode", "mode finished", "load"]);
-});
-
-test("a superseded LOGIC project opening stops before reading storage", async () => {
-  let modeCalls = 0;
-  let finishFirstMode!: () => void;
-  const firstMode = new Promise<boolean>((resolve) => {
-    finishFirstMode = () => resolve(true);
-  });
-  let loads = 0;
-  const open = logicProjectOpener(
-    {
-      setProjectMode: () => (++modeCalls === 1 ? firstMode : Promise.resolve(true)),
-      currentGame: () => ({ projectId: "project" }),
-    },
-    { savedGames: { value: [] }, onPlayLibraryGame: async () => {} },
-    { expectCreate: () => {}, setMode: () => {} },
-    async () => {
-      loads++;
-      return null;
-    },
-    { open: () => {} },
-  );
-  const first = open("project");
-  const second = open("project");
-  await second;
-  finishFirstMode();
-  await first;
-  assert.equal(loads, 1, "only the latest opening may reach project storage");
-});
-
-function mountApplicationHarness(reconcile: Promise<void>) {
-  let mounts = 0;
-  const body = stripTypeScriptTypes(
-    section(appSource, "async function mountApplication", "onMounted(() =>"),
-  ).replaceAll("import.meta.hot", "hot");
-  const env = {
-    location: { hash: "" },
-    window: { addEventListener: () => {}, removeEventListener: () => {} },
-    document: { addEventListener: () => {}, removeEventListener: () => {} },
-    isGameRoute: () => false,
-    parseGameHash: () => null,
-    clearPlayHash: () => {},
-    fullscreen: { mount: () => {}, unmount: () => {}, value: false },
-    AUDIO_UNLOCK_EVENTS: [],
-    reconcileGameIndex: () => reconcile,
-    lib: {
-      mountCatalog: () => {
-        mounts++;
-      },
-      refreshLibrary: () => {},
-      refreshLibraryIfChanged: () => {},
-      refreshUnsupportedProjects: async () => {},
-      refreshPendingAutosave: () => {},
-      routedResume: async () => "absent",
-    },
-    discoverGames: async () => {},
-    state: { phase: "idle" },
-    shell: {
-      reset: () => {},
-      retireAutosavePrompt: () => {},
-      agentRequestsGameInstall: () => false,
-    },
-    onMenuHashChange: () => {},
-    onPopState: () => {},
-    resizeViewport: () => {},
-    releaseMovement: () => {},
-    unlockAudioFromGesture: () => {},
-    onGlobalKeydown: () => {},
-    onGlobalKeyup: () => {},
-    onPageHidden: () => {},
-    onPageHide: () => {},
-    llmConfig: () => ({}),
-    resumeFromRecord: async () => false,
-    watchHashTarget: () => null,
-    startWalkthrough: async () => {},
-    followUnsupportedProjectRoute: () => false,
-    followEmptyProjectRoute: async () => false,
-    openRoutedGame: async () => {},
-    hot: null,
-  };
-  const names = Object.keys(env).join(",");
-  const evaluate = new Function(
-    "env",
-    `const {${names}} = env;
-let appUnmounted = false;
-${body}
-return {
-      mountApplication,
-      unmount() { appUnmounted = true; },
-    };`,
-  );
-  const mounted = evaluate(env) as { mountApplication(): Promise<void>; unmount(): void };
-  return {
-    ...mounted,
-    mounts: () => mounts,
-  };
-}
-
-test("unmounting during library reconciliation never mounts the catalog", async () => {
-  let finishReconcile!: () => void;
-  const reconcile = new Promise<void>((resolve) => {
-    finishReconcile = resolve;
-  });
-  const app = mountApplicationHarness(reconcile);
-  const pending = app.mountApplication();
-  app.unmount();
-  finishReconcile();
-  await pending;
-  assert.equal(app.mounts(), 0);
-});
-
-test("workspace session turnover fences async work and clears session-owned registrations", () => {
-  const refresh = section(
-    workspaceSessionSource,
-    "function refresh(): void {",
-    "function clearSessionCaches(): void {",
-  );
-  assert.match(refresh, /ticket !== imageRefresh \|\| !ownsConnection\(active\)/);
-  const attach = section(workspaceSessionSource, "function attach(): void {", "watch(gamePalette");
-  assert.match(attach, /clearSessionCaches\(\)/);
-  const unmount = section(workspaceSessionSource, "onScopeDispose(() => {", "  return {");
-  assert.match(unmount, /clearSessionCaches\(\)/);
-  const clearCaches = section(
-    workspaceSessionSource,
-    "function clearSessionCaches(): void {",
-    "function attach(): void",
-  );
-  assert.match(clearCaches, /nativeCache\.clear\(\)/);
-  assert.match(clearCaches, /derivedText\.clear\(\)/);
-  const launchUnmount = section(workspaceLaunchesSource, "onScopeDispose(() => {", "  return {");
-  assert.match(launchUnmount, /editor\.openLaunchEditor\.value = undefined/);
-  const shellUnmount = section(workspaceSource, "onBeforeUnmount(() => {", "});\n</script>");
-  assert.equal(
-    occurrences(shellUnmount, 'document.removeEventListener("focusin", trackGameFocus)'),
-    1,
-  );
-  assert.equal(
-    occurrences(shellUnmount, 'document.removeEventListener("focusout", trackGameFocus)'),
-    1,
-  );
-});
-
-function gamepadPollingHarness() {
-  const body = stripTypeScriptTypes(
-    section(playSource, "function startGamepadPolling", "watch(\n  () =>"),
-  );
-  const activeIntervals = new Set<number>();
-  let nextInterval = 0;
-  let connected = false;
-  let releases = 0;
-  const evaluate = new Function(
-    "pollGamepad",
-    "connectedGamepad",
-    "releaseGamepad",
-    "setInterval",
-    "clearInterval",
-    `let gamepadTimer = null;
-    let gamepadSent = "null";
-    ${body}
-    return {
-      updateGamepadPolling,
-      timer: () => gamepadTimer,
-      sendSample() { gamepadSent = "{}"; },
-    };`,
-  );
-  const harness = evaluate(
-    () => {},
-    () => (connected ? { x: 0, y: 0, button1: false, button2: false } : null),
-    () => releases++,
-    () => {
-      const id = ++nextInterval;
-      activeIntervals.add(id);
-      return id;
-    },
-    (id: number) => activeIntervals.delete(id),
-  ) as {
-    updateGamepadPolling(): void;
-    timer(): number | null;
-    sendSample(): void;
-  };
-  return {
-    ...harness,
-    connect() {
-      connected = true;
-    },
-    disconnect() {
-      connected = false;
-    },
-    intervals: () => activeIntervals.size,
-    releases: () => releases,
-  };
-}
-
-test("the gamepad poll exists only while a connected pad remains", () => {
-  const harness = gamepadPollingHarness();
-  harness.updateGamepadPolling();
-  assert.equal(harness.intervals(), 0);
-  harness.connect();
-  harness.updateGamepadPolling();
-  assert.equal(harness.intervals(), 1);
-  harness.updateGamepadPolling();
-  assert.equal(harness.intervals(), 1, "a second connection event does not stack timers");
-  harness.sendSample();
-  harness.disconnect();
-  harness.updateGamepadPolling();
-  assert.equal(harness.intervals(), 0);
-  assert.equal(harness.releases(), 1, "disconnecting a pad releases its held input");
-});
-
-function touchMovementHarness() {
-  const body = stripTypeScriptTypes(
-    section(playSource, "function releaseTouchMovement", "function onVirtualKey"),
-  );
-  const state = { phase: "running", prompt: null, modal: null, waitingForKey: false };
-  const directions: number[] = [];
-  const keys: number[] = [];
-  const evaluate = new Function(
-    "state",
-    "agentBlocksGame",
-    "sendDirection",
-    "sendKey",
-    "resumeAudio",
-    "DIRECTION_KEYS",
-    `let touchMovementActive = false;
-    ${body}
-    return {
-      releaseTouchMovement,
-      onTouchDirection,
-      active: () => touchMovementActive,
-    };`,
-  );
-  const harness = evaluate(
+function mountWorkspace(first: ProjectSession) {
+  let owner = first;
+  const state = reactive({ phase: "running", patchTick: 0, status: "", otherTab: false });
+  // The shell substitutes the live session on the next worker publication.
+  const engine = {
     state,
-    { value: false },
-    (direction: number) => directions.push(direction),
-    (key: number) => keys.push(key),
-    () => {},
-    {},
-  ) as {
-    releaseTouchMovement(): void;
-    onTouchDirection(direction: number): void;
-    active(): boolean;
+    currentGame: () => undefined,
+    currentCycle: computed(() => 0),
+    roomMap: {
+      currentRoom: computed(() => 1),
+      resources: computed(() => ({ profile: profile(), scans: new Map(), shared: new Set() })),
+      graph: computed(() => ({ nodes: [] })),
+      analysisStatus: computed(() => "ready"),
+    },
+    readEngineState: async () => null,
+    readObjects: async () => [],
+    getProjectSession: () => owner,
+  } as unknown as EngineApi;
+  const scope = effectScope();
+  const editor = createWorkspaceEditor(engine);
+  const project = scope.run(() =>
+    useWorkspaceSession({
+      engine,
+      editor,
+      profile,
+      palette: computed(() => PC_APPEARANCE.palette),
+      updateHooks: {},
+    }),
+  )!;
+  return {
+    scope,
+    editor,
+    project,
+    switchProject(next: ProjectSession) {
+      owner = next;
+      state.patchTick++;
+    },
+    mountLaunches() {
+      createApp({}).runWithContext(() =>
+        scope.run(() => {
+          const creating = () => true;
+          const parts = useWorkspaceParts({
+            creating,
+            engine,
+            editor,
+            project,
+            workspace: createCreateWorkspace({ panelDock: () => undefined }),
+            profile,
+          });
+          useWorkspaceLaunches({
+            creating,
+            engine,
+            editor,
+            project,
+            parts,
+            profile,
+            debug: shallowRef(),
+          });
+        }),
+      );
+    },
   };
-  return { ...harness, directions, keys };
 }
 
-test("releasing touch walking sends one stop and leaves no held direction", () => {
-  const harness = touchMovementHarness();
-  harness.onTouchDirection(3);
-  assert.equal(harness.active(), true);
-  harness.releaseTouchMovement();
-  harness.releaseTouchMovement();
-  assert.equal(harness.active(), false);
-  assert.deepEqual(harness.directions, [3, 0]);
-  const idle = touchMovementHarness();
-  idle.releaseTouchMovement();
-  assert.deepEqual(idle.directions, [], "an idle touch control does not pulse a stop");
+test("disposing a project session retires its recovery frame and retains the accepted edit", async (t) => {
+  const id = await storeLifecycleProject("dispose-journal-frame");
+  const frames = new Map<number, FrameRequestCallback>();
+  let frame = 0;
+  const priorRequest = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame");
+  const priorCancel = Object.getOwnPropertyDescriptor(globalThis, "cancelAnimationFrame");
+  Object.defineProperty(globalThis, "requestAnimationFrame", {
+    configurable: true,
+    value(callback: FrameRequestCallback) {
+      frames.set(++frame, callback);
+      return frame;
+    },
+  });
+  Object.defineProperty(globalThis, "cancelAnimationFrame", {
+    configurable: true,
+    value: (id: number) => frames.delete(id),
+  });
+  t.after(() => {
+    if (priorRequest) Object.defineProperty(globalThis, "requestAnimationFrame", priorRequest);
+    else Reflect.deleteProperty(globalThis, "requestAnimationFrame");
+    if (priorCancel) Object.defineProperty(globalThis, "cancelAnimationFrame", priorCancel);
+    else Reflect.deleteProperty(globalThis, "cancelAnimationFrame");
+  });
+  const owner = await openLifecycleProject(id);
+  const content = 'print("pending"); return;';
+  try {
+    assert.equal((await submitLifecycleLogic(owner, content)).status, "committed");
+    assert.equal(frames.size, 1);
+  } finally {
+    owner.dispose();
+  }
+  assert.equal(frames.size, 0);
+  assert.equal(observeProjectSaveJournals(storage, id).length, 1);
+  const reopened = await openLifecycleProject(id);
+  try {
+    assert.equal(reopened.workingSnapshot().read("logic:0")?.content, content);
+    assert.deepEqual(observeProjectSaveJournals(storage, id), []);
+  } finally {
+    reopened.dispose();
+  }
 });
 
-test("play input polling follows connected gamepads and unmounting clears shell ownership", () => {
-  const mounted = section(playSource, "onMounted(() => {", "onBeforeUnmount(() => {");
-  assert.ok(!mounted.includes("gamepadTimer = setInterval(pollGamepad"));
-  assert.match(mounted, /window\.addEventListener\("gamepadconnected", updateGamepadPolling\)/);
-  assert.match(mounted, /window\.addEventListener\("gamepaddisconnected", updateGamepadPolling\)/);
-  assert.match(mounted, /updateGamepadPolling\(\)/);
-  const unmount = section(playSource, "onBeforeUnmount(() => {", "const screenEl = useTemplateRef");
-  assert.match(unmount, /stopGamepadPolling\(\)/);
-  assert.match(unmount, /window\.removeEventListener\("gamepadconnected", updateGamepadPolling\)/);
-  assert.match(
-    unmount,
-    /window\.removeEventListener\("gamepaddisconnected", updateGamepadPolling\)/,
-  );
-  assert.match(
-    unmount,
-    /if \(bridge\.focusGameInput === focusGameInputBridge\) bridge\.focusGameInput = \(\) => \{\}/,
-  );
-  assert.match(
-    unmount,
-    /if \(bridge\.fillGameInput === fillGameInputBridge\) bridge\.fillGameInput = \(\) => \{\}/,
-  );
+test("disposing a project session cancels its fallback recovery task and retains the edit", async (t) => {
+  assert.equal(typeof requestAnimationFrame, "undefined");
+  const id = await storeLifecycleProject("dispose-journal-timeout");
+  const owner = await openLifecycleProject(id);
+  const content = 'print("pending"); return;';
+  const schedule = globalThis.setTimeout;
+  let scheduled = 0;
+  let ran = 0;
+  t.mock.method(globalThis, "setTimeout", (callback: () => void, delay?: number) => {
+    if (delay !== 0) return schedule(callback, delay);
+    scheduled++;
+    return schedule(() => {
+      ran++;
+      callback();
+    }, delay);
+  });
+  try {
+    assert.equal((await submitLifecycleLogic(owner, content)).status, "committed");
+    assert.equal(scheduled, 1);
+  } finally {
+    owner.dispose();
+  }
+  await new Promise<void>((resolve) => schedule(resolve, 0));
+  assert.equal(ran, 0, "the retired recovery task must not run");
+  const reopened = await openLifecycleProject(id);
+  try {
+    assert.equal(reopened.workingSnapshot().read("logic:0")?.content, content);
+  } finally {
+    reopened.dispose();
+  }
 });
 
-test("touch walking releases on window loss, unmount and Create mode changes", () => {
-  assert.match(playSource, /function releaseTouchMovement/);
-  assert.match(playSource, /window\.addEventListener\("blur", releaseWindowInput\)/);
-  assert.match(playSource, /document\.addEventListener\("visibilitychange", releaseWindowInput\)/);
-  const unmount = section(playSource, "onBeforeUnmount(() => {", "const screenEl = useTemplateRef");
-  assert.match(unmount, /releaseWindowInput\(\)/);
-  assert.match(playSource, /function releaseWindowInput[\s\S]*releaseTouchMovement\(\)/);
-  assert.match(
-    playSource,
-    /watch\(\s*\(\) => props\.inspectorDocked,\s*\(\) => \{[\s\S]*releaseTouchMovement\(\);[\s\S]*readKeyboard\(\);[\s\S]*\}/,
-  );
+test("switching projects refreshes the derived LOGIC and the picture editor's native bytes", async () => {
+  const open = async (label: string) =>
+    openLifecycleProject(
+      await storeLifecycleProject(label, {
+        "logic:0": "return;",
+        [logicKey]: assembleLogic(`print("${label}"); return;`, { dictionary: new Map() }).payload,
+        [pictureKey]: blankPicture,
+      }),
+    );
+  const first = await open("Garden");
+  const next = await open("Library");
+  const workspace = mountWorkspace(first);
+  try {
+    assert.match(workspace.project.text(logicKey)!, /Garden/);
+    const oldPicture = workspace.project.native(pictureKey);
+    assert.deepEqual(oldPicture, blankPicture);
+    assert.equal(
+      workspace.project.native(pictureKey),
+      oldPicture,
+      "stable while editing one project",
+    );
+    workspace.switchProject(next);
+    await nextTick();
+    assert.match(workspace.project.text(logicKey)!, /Library/);
+    const newPicture = workspace.project.native(pictureKey);
+    assert.deepEqual(newPicture, blankPicture);
+    assert.notEqual(newPicture, oldPicture, "the new editor gets its own picture buffer");
+  } finally {
+    workspace.scope.stop();
+    first.dispose();
+    next.dispose();
+  }
 });
+
+test("closing the workspace retires its Launch editor registration", async (t) => {
+  Object.defineProperty(globalThis, "window", { value: new EventTarget(), configurable: true });
+  t.after(() => Reflect.deleteProperty(globalThis, "window"));
+  const owner = await openLifecycleProject(
+    await storeLifecycleProject("launch-registration", {
+      "logic:0": "return;",
+      [logicKey]: "return;",
+    }),
+  );
+  const workspace = mountWorkspace(owner);
+  try {
+    workspace.mountLaunches();
+    workspace.editor.requestLaunchEditor("edit");
+    assert.equal(workspace.editor.selected.value, "launches:1");
+    workspace.editor.close("launches:1");
+    workspace.scope.stop();
+    workspace.editor.requestLaunchEditor("edit");
+    assert.equal(workspace.editor.selected.value, undefined);
+    assert.match(workspace.editor.error.value, /launch editor is still opening/i);
+  } finally {
+    workspace.scope.stop();
+    owner.dispose();
+  }
+});
+
+for (const retire of ["close", "switch", "refresh", "refresh before read"] as const) {
+  test(`an old trace refresh cannot publish after ${retire}`, async (t) => {
+    const base = { "logic:0": "return;", [pictureKey]: blankPicture };
+    const rgba = Uint8Array.of(255, 0, 0, 255);
+    const attachments = traceImageChanges(
+      base,
+      pictureKey,
+      {
+        title: "Illustration",
+        mime: "image/png",
+        rgba,
+        encoded: encodePngRgba(1, 1, rgba),
+        width: 1,
+        height: 1,
+      },
+      0.6,
+      true,
+    );
+    const documents = { ...base };
+    for (const { key, content } of attachments) {
+      assert.notEqual(content, null);
+      Object.assign(documents, { [key]: content });
+    }
+    const name = retire.replaceAll(" ", "-");
+    const first = await openLifecycleProject(
+      await storeLifecycleProject(`trace-${name}`, documents),
+    );
+    const next = await openLifecycleProject(await storeLifecycleProject(`no-trace-${name}`, base));
+    const workspace = mountWorkspace(first);
+    try {
+      await waitUntil(
+        () => workspace.project.traceUnderlays.value[pictureKey]?.opacity === 0.6,
+        "an attached workspace renders the trace",
+      );
+      const originalTrace = workspace.project.traceUnderlays.value;
+      const publications: (number | undefined)[] = [];
+      const stop = watch(
+        workspace.project.traceUnderlays,
+        (value) => publications.push(value[pictureKey]?.opacity),
+        { flush: "sync" },
+      );
+      t.after(stop);
+      const snapshot = first.workingSnapshot.bind(first);
+      const refreshed = Promise.withResolvers<void>();
+      let reads = 0;
+      t.mock.method(first, "workingSnapshot", () => {
+        reads++;
+        if (reads === 2 && retire !== "refresh before read") {
+          if (retire === "close") workspace.scope.stop();
+          else if (retire === "switch") workspace.switchProject(next);
+          else workspace.project.refresh();
+          refreshed.resolve();
+        }
+        return snapshot();
+      });
+      workspace.project.refresh();
+      if (retire === "refresh before read") workspace.project.refresh();
+      else await refreshed.promise;
+      // The refresh loads presentation code after reading documents. Let both imports settle.
+      await import("../src/studio/creative/tracePresentation.ts");
+      await scheduler.yield();
+      if (retire === "close") {
+        assert.equal(workspace.project.traceUnderlays.value, originalTrace);
+        assert.deepEqual(publications, []);
+      } else if (retire === "switch") {
+        assert.deepEqual(workspace.project.traceUnderlays.value, {});
+        assert.deepEqual(publications, [undefined]);
+      } else {
+        assert.deepEqual(publications, [0.6], "only the new refresh publishes the underlay");
+        if (retire === "refresh before read") {
+          assert.equal(reads, 3, "two trace checks and only the latest project's document read");
+        }
+      }
+    } finally {
+      workspace.scope.stop();
+      first.dispose();
+      next.dispose();
+    }
+  });
+}

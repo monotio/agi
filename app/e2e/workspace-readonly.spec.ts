@@ -112,7 +112,7 @@ for (const size of [
           preview.getByRole("button", { name: "Replace chime_sound (SOUND 1)", exact: true }),
         ).toBeDisabled();
         await expect(preview.getByRole("button", { name: "Cancel", exact: true })).toBeEnabled();
-        await editor.getByRole("button", { name: "Tracker", exact: true }).click();
+        await editor.getByRole("tab", { name: "Tracker", exact: true }).click();
         const cell = editor.locator("[data-note-id] input.note").first();
         await cell.focus();
         await expect(cell).toBeFocused();
@@ -121,14 +121,14 @@ for (const size of [
         await cell.press("A");
         await cell.press("Tab");
         await expect(cell).toHaveValue(prior);
-        await editor.getByRole("button", { name: "Grid", exact: true }).click();
+        await editor.getByRole("tab", { name: "Grid", exact: true }).click();
         const grid = editor.locator("canvas").filter({ visible: true }).first();
         await grid.focus();
         await expect(grid).toBeFocused();
         await grid.press("Enter");
         await grid.press("ArrowRight");
         await grid.press("Delete");
-        await editor.getByRole("button", { name: "Tracker", exact: true }).click();
+        await editor.getByRole("tab", { name: "Tracker", exact: true }).click();
         await expect(cell).toHaveValue(prior);
         await expect(editor.getByLabel("Tempo", { exact: true })).toBeDisabled();
         await editor.getByTestId("sound-play").click();

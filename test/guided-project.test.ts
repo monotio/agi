@@ -434,7 +434,7 @@ describe("guided respond to command", () => {
     const words = JSON.parse(op.changes.find((c) => c.key === "words")!.content as string);
     const wave = words.find((e: [string, number]) => e[0] === "wave");
     assert.ok(wave, "wave is registered");
-    assert.equal(wave[1], 108, "next free id after the seeded 100-107");
+    assert.equal(wave[1], 112, "next free id after the seeded 100-111");
     for (const entry of beforeWords) {
       const kept = words.find((e: [string, number]) => e[0] === entry.word);
       assert.equal(kept?.[1], entry.id, `word '${entry.word}' keeps id ${entry.id}`);

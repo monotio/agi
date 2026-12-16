@@ -448,4 +448,19 @@ const shortcutsBlocked = computed(
     display: none;
   }
 }
+@media (max-width: 380px) {
+  .play-bar__title {
+    grid-column: 2 / 4;
+  }
+  .play-bar__update {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-self: end;
+    max-width: 65%;
+  }
+  .play-bar__pending {
+    grid-row: 4;
+    max-width: 100%;
+  }
+}
 </style>

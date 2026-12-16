@@ -1,6 +1,8 @@
 import { projectConventions } from "../../../src/authoring/projectConventions.ts";
+import { readConversationHistory } from "./projectConversation.ts";
 import { readAgentChats } from "../../../src/agent/chats.ts";
-import { externalizeImageAttachments } from "./projectImageArchive.ts";
+import { externalizeImageAttachments, preflightChatWorkspaces } from "./projectImageArchive.ts";
+import { MAX_GAME_ZIP_ENTRIES } from "./gameZipLimits.ts";
 import { sha256Hex as sha256HexSync } from "../../../src/crypto.ts";
 import {
   readProjectHistory,
@@ -13,6 +15,7 @@ import {
  * and loads this module when a project export asks for the full entry list.
  */
 import {
+  type PortableProjectWorkspace,
   readProjectWorkspace,
   writeProjectWorkspace,
 } from "../../../src/authoring/projectWorkspace.ts";
@@ -38,25 +41,22 @@ import { historyArchiveData, type ProjectHistory } from "./historyArchive.ts";
 import type { BackupReport } from "./historyBackup.ts";
 import type { CachedGameData } from "../project/gameTypes.ts";
 import {
+  type ArchiveField,
+  isChatWorkspace,
+  checkProjectArchiveContent,
   gameEntries,
   PROJECT_SESSION_ID_PATTERN,
   validateTranscript,
 } from "./projectArchiveShared.ts";
 
-/** The complete, validated entry list for a private project download. */
+/** Prepare a private project download from snapshots owned by the public archive wrapper. */
 export async function collectProjectArchiveEntries(
-  offered: CachedGameData,
+  data: CachedGameData,
   progress?: GameProgress,
   map?: RoomMapSidecar,
   history?: ProjectHistory,
   backup?: BackupReport,
 ): Promise<ZipFileInput[]> {
-  // The offer is captured before the first await suspends the writer for
-  // image hashing: the caller keeps the original objects and may mutate them
-  // meanwhile, and a completed backup must still be the game and the source
-  // metadata that were offered — cloned native bytes and claims, not a
-  // half-mutated mix validated at one moment and serialized at another.
-  const data = structuredClone(offered);
   const entries = gameEntries(data, false);
   // A sound document source claim is admitted only when the strict reader
   // verifies it against this archive's own game — the resolved profile and
@@ -137,12 +137,21 @@ export async function collectProjectArchiveEntries(
   if (history && history.recording.segments.length)
     entries.push({ name: "HISTORY.JSON", data: historyArchiveData(history) });
   const attachments = new Map<string, string>();
-  async function visit(value: unknown): Promise<unknown> {
+  async function visit(value: unknown, path?: readonly ArchiveField[]): Promise<unknown> {
+    if (path && isChatWorkspace(path))
+      return images.storeWorkspace(value as PortableProjectWorkspace, true);
+    function child(key: string | number, item: unknown) {
+      return visit(item, path && [...path, [key, item]]);
+    }
     if (typeof value === "string" && /^(data:image\/(?:png|jpeg|webp);base64,)/.test(value)) {
       const [, mime, b64] = /^data:(image\/[^;]+);base64,(.*)$/.exec(value)!;
       return { projectImage: await attach(b64!, mime!) };
     }
-    if (Array.isArray(value)) return Promise.all(value.map(visit));
+    if (Array.isArray(value)) {
+      // Native payloads are already captured and have no image references to rewrite.
+      if (value.every((item: unknown) => typeof item === "number")) return value;
+      return Promise.all(value.map((item, index) => child(index, item)));
+    }
     if (value && typeof value === "object") {
       const object = value as Record<string, unknown>;
       if (
@@ -172,7 +181,7 @@ export async function collectProjectArchiveEntries(
       }
       return Object.fromEntries(
         await Promise.all(
-          Object.entries(object).map(async ([key, child]) => [key, await visit(child)]),
+          Object.entries(object).map(async ([key, item]) => [key, await child(key, item)]),
         ),
       );
     }
@@ -213,7 +222,10 @@ export async function collectProjectArchiveEntries(
     (typeof data.sessionId !== "string" || !PROJECT_SESSION_ID_PATTERN.test(data.sessionId))
   )
     throw new Error("Invalid project session field.");
-  if (hasConversation) validateTranscript(data.transcript ?? [], provider!);
+  if (hasConversation) {
+    validateTranscript(data.transcript ?? [], provider!);
+    readConversationHistory(data.conversationHistory ?? [], "export");
+  }
   const agent = hasConversation
     ? {
         provider: provider!,
@@ -270,20 +282,32 @@ export async function collectProjectArchiveEntries(
       ? undefined
       : writeProjectHistory(readProjectHistory(data.projectHistory, sha256HexSync), sha256HexSync);
   const images = externalizeImageAttachments(workspace, projectHistory, entries);
-  entries.push({
-    name: "PROJECT.JSON",
-    data: JSON.stringify({
-      authoringConventions: projectConventions(data),
-      format: "monotio.agi.project",
-      version: 1,
-      ...(data.chats !== undefined ? { chats: await visit(readAgentChats(data.chats)) } : {}),
-      ...(images.history !== undefined ? { projectHistory: images.history } : {}),
-      ...(agent ?? {}),
-      authoringState: data.authoringState ?? {},
-      ...(recoveryDraft !== undefined ? { recoveryDraft } : {}),
-      ...(images.workspace !== undefined ? { workspace: images.workspace } : {}),
-      ...(references !== undefined ? { references } : {}),
-    }),
-  });
+  const validatedChats = data.chats === undefined ? undefined : readAgentChats(data.chats);
+  const chats =
+    validatedChats === undefined
+      ? undefined
+      : await visit(validatedChats, [["chats", validatedChats]]);
+  // All required entries, including ordinary chat images, are known. Reserve PROJECT.JSON.
+  images.storeChatAttachments(MAX_GAME_ZIP_ENTRIES - entries.length - 1);
+  const project = {
+    authoringConventions: projectConventions(data),
+    format: "monotio.agi.project",
+    version: 1,
+    ...(chats !== undefined ? { chats } : {}),
+    ...(images.history !== undefined ? { projectHistory: images.history } : {}),
+    ...(agent ?? {}),
+    authoringState: data.authoringState ?? {},
+    ...(recoveryDraft !== undefined ? { recoveryDraft } : {}),
+    ...(images.workspace !== undefined ? { workspace: images.workspace } : {}),
+    ...(references !== undefined ? { references } : {}),
+  };
+  const entrySizes = new Map(entries.map(({ name, data }) => [name.toUpperCase(), data.length]));
+  const { chatWorkspaces, chatWorkspaceBytes } = checkProjectArchiveContent(project, (path) =>
+    entrySizes.get(path.toUpperCase()),
+  );
+  preflightChatWorkspaces(chatWorkspaces, chatWorkspaceBytes, (hash) =>
+    entrySizes.get(`ATTACHMENTS/${hash}.bin`.toUpperCase())!,
+  );
+  entries.push({ name: "PROJECT.JSON", data: JSON.stringify(project) });
   return entries;
 }

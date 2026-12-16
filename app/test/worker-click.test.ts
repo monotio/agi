@@ -149,6 +149,96 @@ test("a PC click under an open message window is dropped, not queued or recorded
   assert.deepEqual(clickCauses(), []);
 });
 
+test("a PC canvas activation acknowledges only the modal the player pressed on", () => {
+  const { ctx, send, tick, frames, clickCauses } = clickSession(
+    "2.936",
+    `if (!isset(f200)) {
+       set(f200);
+       print("Hello");
+       print("Hello");
+       show.obj(0);
+       show.pri.screen();
+     }
+     return;`,
+  );
+  const engine = ctx.run.engine!;
+  const tape = new OperationRecorder();
+  ctx.run.recording.recording = { tape, events: [], printed: [], tainted: null };
+  const tokens = new Set<string>();
+  const dismissals = () => ctx.history.open.events.filter((e) => e.cause.kind === "dismiss");
+  for (const kind of ["print", "print", "showObj", "showPri"]) {
+    tick(1);
+    assert.equal(engine.modalKind, kind);
+    const token = frames.at(-1)?.pcModalClickToken;
+    assert.ok(token, `the ${kind} frame offers a click acknowledgment`);
+    assert.equal(tokens.has(token), false, "each window has its own token");
+
+    for (const staleToken of tokens) send({ type: "pcModalClick", token: staleToken });
+    assert.equal(engine.modalKind, kind, "an older activation leaves the current window open");
+    tokens.add(token);
+    send({ type: "pcModalClick", token });
+    send({ type: "pcModalClick", token });
+    assert.equal(engine.modalKind, null);
+    assert.equal(dismissals().length, tokens.size);
+  }
+  assert.equal(tape.operations.filter(([op]) => op === "ack").length, 4);
+  assert.deepEqual(clickCauses(), []);
+  assert.deepEqual(ctx.run.input.clickQueue, []);
+});
+
+test("PC canvas activation keeps confirmations, calibration, inventory and native windows open", () => {
+  for (const [profile, action, kind] of [
+    ["2.936", "restart.game();", "print"],
+    ["2.936", "quit(0);", "print"],
+    ["2.936", "init.joy();", "print"],
+    ["2.936", "status();", "inventory"],
+    ["amiga-2.316", 'print("Hello");', "print"],
+    ["iigs-1.014", 'print("Hello");', "print"],
+  ] as const) {
+    const { ctx, send, passes, frames } = clickSession(
+      profile,
+      `if (!isset(f200)) { set(f200); ${action} } return;`,
+    );
+    if (action === "init.joy();")
+      send({ type: "joystick", sample: { x: 0, y: 0, button1: false, button2: false } });
+    passes(1);
+    const engine = ctx.run.engine!;
+    assert.equal(engine.modalKind, kind, action);
+    assert.equal(frames.at(-1)?.pcModalClickToken, null, action);
+    send({ type: "pcModalClick", token: `${ctx.run.generation}:${engine.modalSerial}` });
+    assert.equal(engine.modalKind, kind, action);
+    assert.equal(
+      ctx.history.open.events.some((e) => e.cause.kind === "dismiss"),
+      false,
+      action,
+    );
+  }
+});
+
+test("a pending PC modal activation cannot acknowledge during pause or after a replacement boot", () => {
+  const { ctx, send, tick, frames } = clickSession(
+    "2.936",
+    `if (!isset(f200)) { set(f200); print("Hello"); } return;`,
+  );
+  tick(1);
+  const token = frames.at(-1)?.pcModalClickToken;
+  assert.ok(token);
+  send({ type: "pause", paused: true });
+  send({ type: "pcModalClick", token });
+  assert.equal(ctx.run.engine!.modalKind, "print");
+  send({ type: "pause", paused: false });
+
+  const files = Object.fromEntries(ctx.run.engine!.containerFiles);
+  const priorSerial = ctx.run.engine!.modalSerial;
+  send({ type: "boot", profile: "2.936", files, words: [] });
+  ctx.fns.stopTimers();
+  tick(1);
+  assert.equal(ctx.run.engine!.modalSerial, priorSerial, "the fresh engine reuses the serial");
+  assert.notEqual(frames.at(-1)?.pcModalClickToken, token);
+  send({ type: "pcModalClick", token });
+  assert.equal(ctx.run.engine!.modalKind, "print");
+});
+
 test("a PC click on the status bar or prompt rows is dropped, not queued or recorded", () => {
   const { ctx, send, tick, clickCauses } = clickSession("2.936");
   tick(2);

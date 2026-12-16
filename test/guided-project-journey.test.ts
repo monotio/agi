@@ -141,7 +141,8 @@ test("a novice's guided chain produces a playable two-room game", () => {
   const dictionary = new Map(
     parseWordsTok(gameFiles.get("WORDS.TOK")!).map(({ word, id }) => [word, id]),
   );
-  assert.equal(dictionary.get("wave"), 108, "the new word registered beside the seeded ones");
+  assert.equal(dictionary.get("quit"), 111, "the seeded recovery command still works");
+  assert.equal(dictionary.get("wave"), 112, "the new word registered beside the seeded ones");
   const container = openContainer(gameFiles, { profile: PROFILES[project.profileId] });
   const host = new JourneyHost();
   const engine = new Engine(container, host, dictionary, { profile: PROFILES[project.profileId] });

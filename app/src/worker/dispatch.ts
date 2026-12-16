@@ -204,6 +204,9 @@ export function onWorkerMessage(ctx: WorkerContext, msg: WorkerInbound): void {
     return;
   }
   if (debugLoadGate(ctx, msg)) return;
+  // Even an edit refused by the current mode has crossed the link. A later
+  // parser update can describe what the engine kept at that point.
+  if (msg.type === "edit" && msg.revision !== undefined) ctx.hostEditRevision = msg.revision;
   const control = ctx.ports.control;
   try {
     if (msg.type === "pause") {
@@ -281,7 +284,8 @@ export function onWorkerMessage(ctx: WorkerContext, msg: WorkerInbound): void {
         msg.type === "direction" ||
         msg.type === "input" ||
         msg.type === "edit" ||
-        msg.type === "dismissPrint")
+        msg.type === "dismissPrint" ||
+        msg.type === "pcModalClick")
     )
       return;
     if (msg.type === "replayAdvance") {
@@ -764,6 +768,10 @@ export function onWorkerMessage(ctx: WorkerContext, msg: WorkerInbound): void {
     }
     if (msg.type === "dismissPrint") {
       ctx.fns.onDismissPrint(msg);
+      return;
+    }
+    if (msg.type === "pcModalClick") {
+      ctx.fns.onPcModalClick(msg);
       return;
     }
     if (msg.type === "key") {

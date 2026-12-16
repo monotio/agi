@@ -5,6 +5,7 @@
  */
 import type { Engine } from "../../../src/runtime/engine.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
+import { pcModalClickToken } from "./input.ts";
 
 export function createPresentation(ctx: WorkerContext) {
   function postFrame(capture = false): void {
@@ -22,7 +23,11 @@ export function createPresentation(ctx: WorkerContext) {
     }
     if (ctx.run.engine.inputEdit !== ctx.run.presentation.lastInputEdit) {
       ctx.run.presentation.lastInputEdit = ctx.run.engine.inputEdit;
-      ctx.ports.presentation({ type: "inputEdit", text: ctx.run.presentation.lastInputEdit });
+      ctx.ports.presentation({
+        type: "inputEdit",
+        text: ctx.run.presentation.lastInputEdit,
+        revision: ctx.hostEditRevision,
+      });
     }
     const shake = ctx.run.engine.shakeFrame;
     const shakeKey = JSON.stringify(shake);
@@ -55,6 +60,7 @@ export function createPresentation(ctx: WorkerContext) {
     const menuJson = frame.menu ? JSON.stringify(frame.menu) : "";
     const menuAvailable = ctx.run.engine.nativeMenuAvailable;
     const pcClickWalkReady = ctx.run.engine.pcClickWalkReady;
+    const modalClickToken = pcModalClickToken(ctx);
     // Repeated display/trace opcodes can mark text dirty without changing a cell.
     // Sending those frames floods software GPU renderers and delays user input.
     let same =
@@ -67,6 +73,7 @@ export function createPresentation(ctx: WorkerContext) {
       ctx.run.presentation.lastMenuJson === menuJson &&
       ctx.run.presentation.lastMenuAvailable === menuAvailable &&
       ctx.run.presentation.lastPcClickWalkReady === pcClickWalkReady &&
+      ctx.run.presentation.lastPcModalClickToken === modalClickToken &&
       ctx.run.presentation.lastInputEnabled === ctx.run.engine.inputEnabled &&
       ctx.run.presentation.lastReleaseGate === ctx.run.engine.releaseGate &&
       objectsJson === ctx.run.presentation.lastObjectsJson &&
@@ -178,6 +185,7 @@ export function createPresentation(ctx: WorkerContext) {
     ctx.run.presentation.lastMenuJson = menuJson;
     ctx.run.presentation.lastMenuAvailable = menuAvailable;
     ctx.run.presentation.lastPcClickWalkReady = pcClickWalkReady;
+    ctx.run.presentation.lastPcModalClickToken = modalClickToken;
     ctx.run.presentation.lastInputEnabled = ctx.run.engine.inputEnabled;
     ctx.run.cycle.lastInputReady = ctx.run.cycle.initialLogicStarted;
     ctx.run.presentation.lastReleaseGate = ctx.run.engine.releaseGate;
@@ -198,6 +206,7 @@ export function createPresentation(ctx: WorkerContext) {
         ...(frame.menu ? { menu: frame.menu } : {}),
         menuAvailable,
         pcClickWalkReady,
+        pcModalClickToken: modalClickToken,
         modal,
         textMode: ctx.run.engine.textModeActive,
         inputEnabled: ctx.run.engine.inputEnabled,

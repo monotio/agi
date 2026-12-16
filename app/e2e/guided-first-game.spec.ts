@@ -313,6 +313,8 @@ test.describe("the first guided game", () => {
     await page.keyboard.press("Escape");
     await expect.poll(async () => (await textHook(page)).modal, { intervals: [100] }).toBe("menu");
     await page.keyboard.press("ArrowRight");
+    await expect.poll(() => screenText(page), { intervals: [100] }).toContain("Inventory");
+    await page.keyboard.press("ArrowRight");
     await expect.poll(() => screenText(page), { intervals: [100] }).toContain("Fastest");
     for (let item = 0; item < 3; item++) await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
@@ -324,9 +326,11 @@ test.describe("the first guided game", () => {
     await page.keyboard.press("Escape");
     await expect.poll(async () => (await textHook(page)).modal, { intervals: [100] }).toBe("menu");
     await page.keyboard.press("ArrowLeft");
+    await expect.poll(() => screenText(page), { intervals: [100] }).toContain("Inventory");
+    await page.keyboard.press("ArrowLeft");
     await expect.poll(() => screenText(page), { intervals: [100] }).toContain("Save Game");
     const menuText = await screenText(page);
-    for (const label of ["File", "Speed", "Sound", "Help", "Save Game", "Restore Game"])
+    for (const label of ["File", "Action", "Speed", "Sound", "Help", "Save Game", "Restore Game"])
       expect(menuText).toContain(label);
     await page.keyboard.press("Enter");
     await expect.poll(async () => (await textHook(page)).modal, { intervals: [100] }).toBe("save");
@@ -352,7 +356,7 @@ test.describe("the first guided game", () => {
       .toContain("The ground gives way");
     await page.keyboard.press("Enter");
     await expect.poll(() => screenText(page), { intervals: [100] }).toContain("You have died.");
-    await page.keyboard.press("1");
+    await page.keyboard.press("F7");
     await expect
       .poll(async () => (await textHook(page)).modal, { intervals: [100] })
       .toBe("restore");

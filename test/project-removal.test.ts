@@ -104,6 +104,54 @@ test("a literal use in the compiled image blocks its removal", () => {
   assert.match(findings[0]!.message, /sound:42 is still used/);
 });
 
+test("picture removal reports each inferred operand once, including kept unreachable code", () => {
+  const image = imageFor({
+    "0": "call(1); return;",
+    "1": "assignn(v50, 7); load.pic(v50); draw.pic(v50); return; assignn(v50, 7); draw.pic(v50);",
+  });
+  const findings = review({ removals: ["picture:7"], image });
+  assert.deepEqual(
+    findings.map(({ document, pc, operand, command }) => [document, pc, operand, command]),
+    [
+      ["logic:1", 3, 0, "load.pic"],
+      ["logic:1", 5, 0, "draw.pic"],
+      ["logic:1", 11, 0, "draw.pic"],
+    ],
+  );
+  assert.ok(findings.every(({ computedResource }) => computedResource === "picture:7"));
+});
+
+test("a reviewed picture move still requires a definite operand to be repaired", () => {
+  const documents = {
+    "logic:0": "assignn(v50,7);\nload.pic(v50);\nassignv(v51,v50);\ndraw.pic(v51);\nreturn;",
+    "picture:7": "end\n",
+  };
+  const build = compileProjectDocuments({
+    files: Object.fromEntries(createContainer().files),
+    documents,
+    profileId: profile.id,
+  });
+  const model = new ProjectModel({ documents, build, digest: sha256Hex });
+  const result = prepareProjectEdit({
+    model,
+    proposal: model.propose(model.capture(), "Move picture", [
+      { key: "picture:7", content: null },
+      { key: "picture:8", content: documents["picture:7"] },
+    ]),
+    profileId: profile.id,
+    policy: { reviewedRenumbering: { key: "picture:7", number: 8 } },
+  });
+  const uses = result.diagnostics.filter(({ code }) => code === "removal-use");
+  assert.deepEqual(
+    uses.map(({ document, start, end, severity }) => [document, start, end, severity]),
+    [
+      ["logic:0", 25, 28, "error"],
+      ["logic:0", 58, 61, "warning"],
+    ],
+  );
+  assert.equal(result.status, "diagnostics");
+});
+
 test("a variable-operand target blocks only its own family's removal", () => {
   const image = imageFor({ "0": "load.view.v(v9); load.pic(v8); return;" });
   assert.ok(review({ removals: ["view:5"], image }).length > 0, "same-family v-operand blocks");

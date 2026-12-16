@@ -13,6 +13,7 @@ import { test } from "node:test";
 import { stampBoot, type HistoryBatch, type HistoryBoot } from "../../src/agent/history.ts";
 import { appendHistoryBatch, saveHistoryBookmark } from "../src/history/historyStorage.ts";
 import {
+  authoringFingerprint,
   clearCachedGame,
   listLegacyProgress,
   listLegacyProgressRows,
@@ -33,14 +34,24 @@ import {
   type ProjectProgressTarget,
 } from "../src/project/progressTarget.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { installWebLocksFixture } from "./webLocksFixture.ts";
 import { testProjectId, testRevision } from "./identity.ts";
 import type { ProjectId } from "../../src/gameIdentity.ts";
+import { getStorageKey } from "../src/project/gameStorage.ts";
+import {
+  projectSaveJournalKey,
+  writeProjectSaveJournal,
+} from "../src/project/projectSaveJournal.ts";
 
 const RECORDS = installIndexedDbFixture();
 const localValues = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
   value: {
+    get length() {
+      return localValues.size;
+    },
+    key: (index: number) => [...localValues.keys()][index] ?? null,
     getItem: (key: string) => localValues.get(key) ?? null,
     setItem: (key: string, value: string) => localValues.set(key, value),
     removeItem: (key: string) => localValues.delete(key),
@@ -88,6 +99,67 @@ async function saveGame(
   assert.ok(target !== null);
   return { projectId, target };
 }
+
+function journalForRemoval(target: ProjectProgressTarget, lifetime = target.bodyEpoch) {
+  const projectId = target.project;
+  const key = projectSaveJournalKey(projectId, "same-tab");
+  const buildId = "a".repeat(64);
+  writeProjectSaveJournal(localStorage, key, [
+    {
+      attempted: false,
+      request: {
+        projectId,
+        expected: {
+          projectId,
+          generation: 1,
+          lifetime,
+          revision: target.identity.revision,
+          authoring: authoringFingerprint(undefined),
+          buildId,
+        },
+        commitId: "pending",
+        workspaceId: "same-tab",
+        buildId,
+        documents: [],
+        data: { title: "Pending edit", files: { "VOL.0": Uint8Array.of(1) }, words: [] },
+      },
+    },
+  ]);
+  return key;
+}
+
+test("removal cleanup leaves a recreated project's journal intact", async (t) => {
+  installWebLocksFixture();
+  const { projectId, target } = await saveGame("recreated-cleanup");
+  const body = RECORDS.get(projectId);
+  const index = localStorage.getItem(getStorageKey(projectId));
+  assert.ok(body && index);
+  const journal = journalForRemoval(target);
+  const newLifetime = crypto.randomUUID();
+  const remove = localStorage.removeItem.bind(localStorage);
+  const cleanup = t.mock.method(localStorage, "removeItem", (key: string) => {
+    remove(key);
+    if (key === getStorageKey(projectId)) {
+      // Another tab publishes the replacement before cleanup looks at the journal.
+      assert.equal(RECORDS.has(projectId), false);
+      RECORDS.set(projectId, body);
+      RECORDS.set(`lifetime/${projectId}`, {
+        projectId: `lifetime/${projectId}`,
+        epoch: newLifetime,
+        deleted: false,
+      });
+      localStorage.setItem(key, index);
+      journalForRemoval(target, newLifetime);
+    }
+  });
+  await removeProjectWithProgress(target, []);
+  cleanup.mock.restore();
+  assert.equal(await readHistoryLifetime(projectId), newLifetime);
+  assert.equal(localStorage.getItem(getStorageKey(projectId)), index);
+  assert.ok(localStorage.getItem(journal)?.includes(newLifetime));
+  localStorage.removeItem(journal);
+  await clearCachedGame(projectId);
+});
 
 /** A record value no version of the app understands — captured, never parsed. */
 function opaqueRecord(tag: string): Record<string, unknown> {
@@ -210,7 +282,11 @@ test("removal of an absent body is an idempotent no-op", async () => {
 });
 
 test("a capture failure aborts the removal — body, tape and receipt all survive", async (t) => {
+  installWebLocksFixture();
   const { projectId, target } = await saveGame("quota-fails");
+  const journal = journalForRemoval(target);
+  const pending = localStorage.getItem(journal);
+  assert.ok(pending);
   RECORDS.set(`history/${projectId}`, opaqueRecord("head"));
   RECORDS.set(`history/${projectId}/s/old.1/00000001`, opaqueRecord("batch"));
   RECORDS.set(`conversation/${projectId}`, opaqueRecord("conversation"));
@@ -231,12 +307,18 @@ test("a capture failure aborts the removal — body, tape and receipt all surviv
   const receipt = RECORDS.get(`lifetime/${projectId}`) as { epoch?: string; deleted?: boolean };
   assert.equal(receipt?.epoch, target.bodyEpoch, "the live receipt was not retired");
   assert.equal(receipt?.deleted, false);
+  assert.equal(localStorage.getItem(journal), pending, "the failed removal keeps the journal");
   assert.equal((await listLegacyProgress(projectId)).length, 0, "no half-written capture");
 
   // And the same call succeeds once storage accepts writes again.
   const removed = await removeProjectWithProgress(target, []);
   assert.ok(removed.recoveryId !== null);
   assert.equal(RECORDS.get(projectId), undefined);
+  assert.equal(
+    localStorage.getItem(journal),
+    null,
+    "retry retires the observed journal after commit",
+  );
 });
 
 test("a record this store cannot clone aborts capture and removal together", async () => {

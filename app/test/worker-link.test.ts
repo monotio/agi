@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { useWorkerLink, type WorkerOutboundHandlers } from "../src/engine/useWorkerLink.ts";
 import type {
+  WorkerInbound,
   WorkerOutbound,
   WorkerQueryPayload,
   WorkerQueryType,
@@ -12,8 +13,11 @@ import type { AgiAudio } from "../src/audio/AgiAudio.ts";
 import type { ReplayObservation } from "../src/walkthrough/replay.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";
 import { installedProgressLocator } from "../src/project/progressTarget.ts";
+import { bytesToBase64 } from "../src/project/bytes.ts";
 import { testRevision } from "./identity.ts";
 import { loadAppearance } from "../src/render/appearance.ts";
+import { onWorkerMessage } from "../src/worker/dispatch.ts";
+import { gameContainer, workerHarness } from "./worker-ctx.ts";
 // These synchronous state-machine tests begin after platform assets are ready.
 await loadAppearance("iigs-1.014");
 
@@ -134,6 +138,7 @@ function fakeState(): EngineState {
     debugTraceDropped: 0,
     debugObjects: [],
     roomJournal: [],
+    gameEdit: null,
     prompt: null,
   } as unknown as EngineState;
 }
@@ -209,6 +214,76 @@ function makeLink(over: { getBootedGame?: () => BootedGame | null } = {}) {
 function deliver(w: FakeWorker, msg: WorkerOutbound): void {
   w.onmessage!({ data: msg });
 }
+
+test("typing in the new room keeps the whole command when an older parser update arrives", () => {
+  const { ctx, presentation } = workerHarness(
+    gameContainer([
+      "if (v0 == 0) { new.room(1); } call.v(v0); return;",
+      'display(10,4,"Press any key"); if (have.key()) { new.room(2); } return;',
+      'accept.input(); display(0,0,"Playing"); if (v19 == 27) { cancel.line(); } return;',
+    ]),
+  );
+  const { link, state } = makeLink();
+  const worker = fakeWorker();
+  link.wireWorker(worker as unknown as Worker);
+  const tick = () => ctx.fns.stepHostTick(0, { cycle: true });
+  tick();
+  onWorkerMessage(ctx, { type: "key", code: 13 });
+  tick();
+  assert.equal(ctx.run.engine!.vars[0], 2);
+
+  // The title-mode keys already reached the worker, but their parser update
+  // is still in flight when the browser edits the command in the new room.
+  onWorkerMessage(ctx, { type: "key", code: 108 });
+  onWorkerMessage(ctx, { type: "key", code: 111 });
+  tick();
+  const delayed = presentation.findLast((msg) => msg.type === "inputEdit");
+  assert.equal(delayed?.text, "lo");
+
+  link.sendEdit("look");
+  onWorkerMessage(ctx, worker.posted.at(-1) as WorkerInbound);
+  assert.equal(ctx.run.engine!.inputEdit, "look");
+  deliver(worker, delayed);
+  assert.equal(state.gameEdit, null, "the older edit must leave the browser draft alone");
+
+  onWorkerMessage(ctx, { type: "key", code: 27 });
+  tick();
+  const cleared = presentation.findLast((msg) => msg.type === "inputEdit");
+  assert.equal(cleared?.text, "");
+  deliver(worker, cleared);
+  assert.deepEqual(state.gameEdit, { text: "" }, "a current cancel.line clears the draft");
+});
+
+test("restoring with an empty command clears the previous run's draft on the first frame", () => {
+  const game = gameContainer(
+    ["if (isset(f5)) { load.pic(0); draw.pic(0); show.pic(); accept.input(); } return;"],
+    (container) => container.putResource("picture", 0, Uint8Array.of(0xff)),
+  );
+  const { ctx, control, presentation } = workerHarness(game);
+  ctx.fns.stepHostTick(0, { cycle: true });
+  const image = ctx.run.engine!.recordingImage(true);
+  assert.ok(image);
+
+  onWorkerMessage(ctx, { type: "edit", text: "look", revision: 1 });
+  assert.equal(ctx.run.engine!.inputEdit, "look");
+  onWorkerMessage(ctx, {
+    type: "boot",
+    files: Object.fromEntries(game.files),
+    words: [],
+    profile: "2.936",
+    restoreImage: bytesToBase64(image),
+  });
+  ctx.fns.stopTimers();
+  assert.ok(control.some((msg) => msg.type === "restored" && msg.ok));
+  const afterRestore = presentation.length;
+  ctx.fns.stepHostTick(0, { cycle: true });
+  assert.equal(ctx.run.engine!.inputEdit, "");
+  assert.deepEqual(
+    presentation.slice(afterRestore).find((msg) => msg.type === "inputEdit"),
+    { type: "inputEdit", text: "", revision: 1 },
+    "the restored blank line must reach the browser's draft",
+  );
+});
 
 test("entering the generated room clears its overlay before returning to an earlier room", () => {
   const { link, state } = makeLink();
@@ -664,6 +739,7 @@ test("every WorkerOutbound member reaches its handler once", async () => {
           picRow: 1,
           statusBar: null,
           modal: null,
+          pcModalClickToken: null,
           textMode: false,
           inputEnabled: true,
           inputReady: true,
@@ -855,7 +931,7 @@ test("every WorkerOutbound member reaches its handler once", async () => {
         assert.deepEqual(state.controls, []);
         break;
       case "inputEdit":
-        deliver(w, { type, text: "look" });
+        deliver(w, { type, text: "look", revision: 0 });
         assert.deepEqual(state.gameEdit, { text: "look" });
         break;
       case "cycle":

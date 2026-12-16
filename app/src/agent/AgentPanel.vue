@@ -180,6 +180,18 @@ const resultReview = computed(() => {
   void tick.value;
   return resultMessageId.value ? agent.value?.reviewFor(resultMessageId.value) : undefined;
 });
+const resultReviewReply = computed(() => {
+  const message = resultMessage.value;
+  const proposal = resultReview.value;
+  if (!message || !proposal) return "";
+  const testLines = new Set(message.testReport?.split("\n"));
+  const reply = message.text
+    .split("\n")
+    .filter((line) => !testLines.has(line.trim()))
+    .join("\n")
+    .trim();
+  return reply === proposal.label ? "" : reply;
+});
 function openResult(message: AgentChat["messages"][number], resource?: string): void {
   resultMessageId.value = message.id;
   resultResource.value = resource;
@@ -1022,7 +1034,9 @@ onBeforeUnmount(() => {
           <p v-if="message.delivery" class="agent-panel__receipt" data-testid="agent-delivery">
             {{
               message.delivery === "queued"
-                ? "Waiting for the current step"
+                ? busy && message.taskId === taskRequestId
+                  ? "Waiting for a response"
+                  : "Delivery unconfirmed"
                 : message.delivery === "received"
                   ? "Received"
                   : "Not sent"
@@ -1253,6 +1267,7 @@ onBeforeUnmount(() => {
           :text="resultMessage.testReport"
           data-testid="agent-review-tests"
         />
+        <AgentReply v-if="resultReviewReply" :text="resultReviewReply" />
         <p
           v-if="review?.messageId === resultMessage.id && review.stale()"
           role="alert"

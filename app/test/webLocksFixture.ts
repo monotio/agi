@@ -5,6 +5,9 @@ export function installWebLocksFixture(): void {
     configurable: true,
     value: {
       locks: {
+        async query() {
+          return { held: [...tails.keys()].map((name) => ({ name })), pending: [] };
+        },
         request(name: string, options: unknown, callback?: (lock: object | null) => unknown) {
           const run = typeof options === "function" ? (options as typeof callback) : callback;
           if ((options as { ifAvailable?: boolean })?.ifAvailable && tails.has(name))

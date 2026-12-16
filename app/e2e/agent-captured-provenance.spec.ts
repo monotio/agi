@@ -18,7 +18,11 @@ for (const [width, order] of [
 ] as const) {
   test(`mixed captured LOGIC previews preserve native and draft vocabulary after reload (${order}, ${width})${width === 1440 ? " @webkit-desktop" : " @phone"}`, async ({
     page,
-  }) => {
+  }, info) => {
+    if (width === 1440 && info.project.name === "desktop-webkit") {
+      // Capturing and reopening both previews took up to 45.2 seconds under load.
+      info.setTimeout(135_000);
+    }
     await page.setViewportSize({
       width,
       height: width === 390 ? 844 : 900,

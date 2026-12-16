@@ -7,6 +7,7 @@ import UiSelect from "../ui/UiSelect.vue";
 
 const {
   disabled,
+  keyboardDisabled,
   navigating,
   hold,
   profile,
@@ -14,6 +15,7 @@ const {
   keyLabels = {},
 } = defineProps<{
   disabled: boolean;
+  keyboardDisabled: boolean;
   navigating: boolean;
   hold: boolean;
   profile: string | null;
@@ -153,7 +155,7 @@ onBeforeUnmount(() => {
           v-for="direction in directions"
           :key="direction.dir"
           type="button"
-          :disabled
+          :disabled="disabled || (direction.dir === 0 && keyboardDisabled)"
           :class="{ pressed: active === direction.dir, 'keyboard-key': direction.dir === 0 }"
           :aria-pressed="
             hold && !navigating && direction.dir ? active === direction.dir : undefined

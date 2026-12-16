@@ -300,10 +300,55 @@ regression assertions belong in the test suite, gated by fixture availability.
 Keep captured saves, game resources, disassemblies, screenshots and transcripts
 with local fixtures.
 
+### Focused checks and a release run
+
+After `npm ci`, start with the row for the behavior you changed. Run commands at the
+repository root. The browser checks use the local app and stub provider.
+
+| Behavior                                                   | Focused check                                                                                                                                              |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Draft ownership and replayable save sequences              | `node --import ./test/no-network.ts --test --experimental-strip-types app/test/project-part-drafts.test.ts app/test/project-save-property.test.ts`         |
+| Create, edit, undo and reopen both kinds of ZIP without AI | `npm --prefix app run e2e -- e2e/creator-project.spec.ts`                                                                                                  |
+| Menus, recovery controls and walking                       | `node --import ./test/no-network.ts --test --experimental-strip-types test/base-template.test.ts test/starter-project.test.ts`                             |
+| Message clicks and text coverage                           | `node --import ./test/no-network.ts --test --experimental-strip-types app/test/worker-click.test.ts test/object-cadence.test.ts test/text-surface.test.ts` |
+| Generated artwork and provider regressions                 | `npm run eval:replay`                                                                                                                                      |
+| Agent replies and animated comparisons                     | `npm --prefix app run e2e -- e2e/agent-followup.spec.ts e2e/agent-view-review.spec.ts`                                                                     |
+| Keyboard, touch, contrast and focus                        | `npm --prefix app run e2e -- e2e/accessibility.spec.ts`                                                                                                    |
+
+For a release, use one clean revision and the same optional fixtures throughout. Run the
+following groups in separate terminals. Wait for the build before production checks.
+Leave `AGI_DEPLOY_URL` unset for a local build. The ports keep the servers and test results
+separate.
+
+```bash
+npm run check
+npm --prefix app run build && npm run check:bundle
+AGI_E2E_PORT=5201 npm run test:e2e -- --grep '^(?!.*history-bench[.]spec[.]ts)' --retries=0
+npm run e2e:webkit:linux -- --workers=2 --retries=0
+AGI_E2E_PORT=5202 npm --prefix app run e2e:walkthrough-full -- --retries=0
+AGI_E2E_PORT=5203 npm --prefix app run e2e:production -- --browser=all --project=chromium --project=webkit --workers=1 --retries=0
+```
+
+Run new and changed browser cases ten times alongside the full suite. For example,
+`AGI_E2E_PORT=5204 npm --prefix app run e2e -- e2e/creator-project.spec.ts --repeat-each=10 --retries=0`.
+Keep serial scenarios together. Check the Linux WebKit cases selected by the tags below
+and read every failure and fixture skip. Once all parallel jobs finish, run these alone
+in order.
+
+```bash
+npm --prefix app run e2e:perf
+npm --prefix app run e2e:production:perf
+npm --prefix app run e2e -- e2e/history-bench.spec.ts --workers=1
+```
+
+Keep the bundle totals, performance samples, test counts and elapsed times with the commit
+they measure. To compare against main, repeat on the exact base commit with its own clean
+install, lockfile, browser version and build, using the same machine and fixtures. Compare
+matching workloads. Added tests and missing fixtures change suite time.
+
 ### CI browser checks
 
-Run `npm run check` and the affected specs locally, then push a branch covered by
-CI for the Linux verdict. CI prints `nproc` and memory and uses two
+Run the local checks above before pushing a branch covered by CI. CI prints `nproc` and memory and uses two
 ordinary Playwright workers per job. Performance measurements and the CPU-throttled
 storage benchmark run alone on one worker; production tests also keep one
 worker. Retries stay at zero so every failure is visible.
@@ -354,7 +399,8 @@ with both production browser jobs. Chromium shards, WebKit desktop and phone,
 production browsers, timing, storage, diagnostics and deployed-site verification
 run in the official Playwright Noble image from `scripts/ci/playwright-image.txt`.
 The tag carries the Playwright version and the digest fixes the image contents.
-The image supplies browser binaries, fonts and system packages. Setup checks the
+The image supplies browser binaries, fonts and system packages. The shared CI
+setup installs Python 3.12 for the image check and browser shards. It checks the
 installed `node_modules/playwright-core` version and the image metadata before
 testing; a mismatch fails with the file to update. Setup also requires the bundled
 WebKit libsoup libraries to be at least 3.6.6. Playwright 1.63 bundled 3.6.5,

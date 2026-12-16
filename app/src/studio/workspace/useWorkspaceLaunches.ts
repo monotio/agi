@@ -3,7 +3,6 @@ import { numberedLabel } from "../../../../src/logic/numberedLabels.ts";
 import {
   addLaunch,
   newLaunchId,
-  readWorldLaunches,
   type Launch,
   type RoomLaunches,
 } from "../../../../src/authoring/launches.ts";
@@ -55,6 +54,7 @@ export function useWorkspaceLaunches(input: {
     native,
     text,
     edit,
+    editLaunches,
     flushWorkspace,
     draftChanged,
   } = project;
@@ -62,19 +62,20 @@ export function useWorkspaceLaunches(input: {
   const debug = input.debug;
   let retired = false;
   const launchRecovery = computed(() => inspectLaunches(parsedWorld.value));
+  function openLaunchRepair(requestedRoom?: number): void {
+    const room = launchRecovery.value.room ?? requestedRoom;
+    if (room !== undefined) openPart(`launches:${room}`, room);
+  }
   watch(
     () => launchRecovery.value.error,
     (error) => {
-      if (error && input.creating() && !editor.selected.value) {
-        const room = Object.keys(parsedWorld.value.launches ?? {})[0];
-        if (room !== undefined) openPart(`launches:${room}`, Number(room));
-      }
+      if (error && input.creating() && !editor.selected.value) openLaunchRepair();
     },
   );
   function repairSavedLaunches(): void {
     if (editingPaused.value) return;
     try {
-      edit("world", JSON.stringify(repairLaunches(parsedWorld.value), null, 2));
+      editLaunches(repairLaunches(parsedWorld.value).launches ?? {});
     } catch (cause) {
       editor.error.value = cause instanceof Error ? cause.message : String(cause);
     }
@@ -186,7 +187,15 @@ export function useWorkspaceLaunches(input: {
   });
   const rememberedLaunches = ref<Record<string, string>>({});
   watch(
-    [selectedRoom, engine.roomMap.currentRoom, snapshot, groupMetadata, groups, deletedParts],
+    [
+      selectedRoom,
+      engine.roomMap.currentRoom,
+      snapshot,
+      groupMetadata,
+      groups,
+      deletedParts,
+      launchRecovery,
+    ],
     () => {
       const room = selectedRoom.value ?? engine.roomMap.currentRoom.value ?? undefined;
       const removed = [room, engine.roomMap.currentRoom.value].some(
@@ -609,21 +618,14 @@ export function useWorkspaceLaunches(input: {
   });
   function editRoomLaunches(room: number, launches: RoomLaunches): void {
     if (editingPaused.value) return;
-    const currentWorld = { ...parsedWorld.value };
-    const currentLaunches = currentWorld.launches ? { ...currentWorld.launches } : {};
+    const currentLaunches = { ...parsedWorld.value.launches };
     if (launches.entries.length === 0) {
       delete currentLaunches[String(room)];
     } else {
       currentLaunches[String(room)] = launches;
     }
-    if (Object.keys(currentLaunches).length === 0) {
-      delete currentWorld.launches;
-    } else {
-      currentWorld.launches = currentLaunches;
-    }
     try {
-      readWorldLaunches(currentWorld.launches ?? {});
-      edit("world", JSON.stringify(currentWorld, null, 2));
+      editLaunches(currentLaunches);
     } catch (cause) {
       editor.error.value = cause instanceof Error ? cause.message : String(cause);
     }
@@ -642,12 +644,21 @@ export function useWorkspaceLaunches(input: {
   function openLaunchEditor(mode: "new" | "edit", room: number): void {
     const tabKey = `launches:${room}`;
     if (mode === "new") {
-      const currentLaunches = roomLaunches(room);
-      const id = newLaunchId(currentLaunches);
-      const count = (currentLaunches?.entries.length ?? 0) + 1;
-      const name = `Launch ${count}`;
-      const nextWorld = addLaunch(parsedWorld.value, room, { id, name });
-      edit("world", JSON.stringify(nextWorld, null, 2));
+      if (launchRecovery.value.error) {
+        openLaunchRepair(room);
+        return;
+      }
+      try {
+        const currentLaunches = roomLaunches(room);
+        const id = newLaunchId(currentLaunches);
+        const count = (currentLaunches?.entries.length ?? 0) + 1;
+        const name = `Launch ${count}`;
+        const nextWorld = addLaunch(parsedWorld.value, room, { id, name });
+        editLaunches(nextWorld.launches ?? {});
+      } catch (cause) {
+        editor.error.value = cause instanceof Error ? cause.message : String(cause);
+        return;
+      }
     }
     openPart(tabKey, room);
   }

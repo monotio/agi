@@ -128,8 +128,8 @@ The public site at [agi.monotio.com](https://agi.monotio.com/) deploys from
    and open a pull request from `release/X.Y` into `main`. Merging it deploys.
 3. Once the deploy job's build identity and asset digest check and the deployed
    browser suite pass, tag the `main` commit `vX.Y.0` and publish a
-   GitHub Release on the tag, with the release pull request's description as
-   its notes.
+   GitHub Release on the tag using the [release notes](#release-notes) section
+   of the pull request.
 4. Delete `release/X.Y` after its `vX.Y.0` tag. Tags are permanent; the branch
    is temporary.
 
@@ -190,3 +190,17 @@ check; the local production run and `npm run check:bundle` cover that build.
 
 Credentials, deployment identity and gateway configuration live outside this
 repository.
+
+#### Release notes
+
+For minor releases and hotfixes, start the pull request with **Release notes**.
+Write for players and creators. Summarize the main benefit in one paragraph,
+then group the most useful changes by task. Mention compatibility, any action
+people need to take, known limitations and contributor credits where relevant.
+Link the changelog for the full list. A small fix can fit in one paragraph.
+
+Put **Verification** below the notes for reviewers. Link the checks, summarize
+the evidence and disclose any gaps. Resolve outstanding product questions
+with the maintainer before recommending a merge. When publishing the GitHub
+Release, copy only the release notes section. Omit verification, review
+history and automated badges.

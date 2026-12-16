@@ -56,6 +56,12 @@ The same conversation follows you between Play and Create.
 - In **Play**, **Agent** gives hints and answers questions. It reads the game and leaves it
   untouched.
 - In **Create**, open **Agent** (⌘I) over any editor to ask questions or change resources together.
+- Ask a question while the agent works. Its answer appears with the proposed changes and
+  stays in the chat after Apply or Reject. If the answer is unavailable, you can still
+  review the changes.
+- For a VIEW, choose a loop and play both versions together. Pause to step through the
+  cels or pick one pose on each side and overlay them. Both versions use the same scale,
+  left edge and baseline, so a jump between poses stays visible.
 - Previews of pictures, animation frames, sounds and source appear beside the conversation. A
   coordinated change applies as one History commit, or turn on **Auto-approve** for the current game
   session.

@@ -18,6 +18,7 @@ import {
 import { buildSound } from "../src/agent/soundBuilder.ts";
 import { createAgentSessionState } from "../src/agent/agentState.ts";
 import { executeAgentTool } from "../src/agent/tools.ts";
+import { buildView } from "../src/view/view.ts";
 import { compilePictureSource } from "../src/picture/source.ts";
 
 /**
@@ -31,645 +32,232 @@ import { compilePictureSource } from "../src/picture/source.ts";
  * tables are re-derived, not copied from assembler output.
  */
 
-// ---------- hand-derived bytecode: logic 0 ----------
+// IF skips its body with a little-endian displacement from the end of the header.
+function branch(condition: number[], body: number[]): number[] {
+  return [0xff, ...condition, 0xff, body.length & 0xff, body.length >> 8, ...body];
+}
 
-// fmt: off — every run is one source statement, annotated.
-const EXPECTED_LOGIC0_CODE: number[] = [
-  // if (!isset(f200)) { ... } — ff, not, isset(f200=0xc8), ff, delta over 94 bytes
-  0xff,
-  0xfd,
-  0x07,
-  0xc8,
-  0xff,
-  0x5e,
-  0x00,
+function onController(controller: number, ...actions: number[]): number[] {
+  return branch([0x0c, controller], actions);
+}
+
+const BOOT_CODE = [
   0x0c,
-  0xc8, // set(f200)
+  200, // set boot flag
   0x8e,
-  0xc8, // script.size(200) — the template's authored buffer raise
+  200, // script.size
   0x6f,
-  0x01,
-  0x16,
-  0x00, // configure.screen(1,22,0)
-  0x70, // status.line.on
+  1,
+  22,
+  0, // configure.screen
+  0x70,
   0x0c,
-  0x09, // set(f9)
+  9,
   0x03,
-  0x0a,
-  0x02, // assignn(v10,2) — normal speed
+  10,
+  2, // status line, sound on, normal speed
   0x9c,
-  0x01, // set.menu(m1) "File"
+  1, // File
   0x9d,
-  0x02,
-  0xc9,
+  2,
+  201,
   0x9d,
-  0x03,
-  0xca,
+  3,
+  202,
   0x9d,
-  0x04,
-  0xcb,
+  19,
+  215,
   0x9d,
-  0x05,
-  0xcc, // Save/Restore/Restart/Quit -> c201-c204
+  4,
+  203,
+  0x9d,
+  5,
+  204,
   0x9c,
-  0x06, // set.menu(m6) "Speed"
+  16,
   0x9d,
-  0x07,
-  0xcd,
+  17,
+  213,
   0x9d,
-  0x08,
-  0xce,
-  0x9d,
-  0x09,
-  0xcf,
-  0x9d,
-  0x0a,
-  0xd0, // Slow/Normal/Fast/Fastest -> c205-c208
+  18,
+  214, // Action
   0x9c,
-  0x0b, // set.menu(m11) "Sound"
+  6,
   0x9d,
+  7,
+  205,
+  0x9d,
+  8,
+  206,
+  0x9d,
+  9,
+  207,
+  0x9d,
+  10,
+  208, // Speed
+  0x9c,
+  11,
+  0x9d,
+  12,
+  209, // Sound
+  0x9c,
+  13,
+  0x9d,
+  14,
+  211,
+  0x9d,
+  15,
+  212, // Help
+  0x9e,
   0x0c,
-  0xd1,
-  0x9d,
-  0x0d,
-  0xd2, // On/Off -> c209/c210
-  0x9c,
-  0x0e, // set.menu(m14) "Help"
-  0x9d,
-  0x0f,
-  0xd3,
-  0x9d,
-  0x10,
-  0xd4, // Help/About -> c211/c212
-  0x9e, // submit.menu
-  0x0c,
-  0x0e, // set(f14) — menu enabled
+  14,
+  0xa0,
+  215, // submit, enable menus, disable separator
   0x79,
-  0x1b,
-  0x00,
-  0xc8, // set.key(27,0,200) ESC -> menu
+  27,
+  0,
+  200,
   0x79,
-  0x00,
-  0x3b,
-  0xd3, // set.key(0,59,211) F1 -> help
+  0,
+  59,
+  211,
   0x79,
-  0x00,
-  0x3f,
-  0xc9, // set.key(0,63,201) F5 -> save
+  0,
+  63,
+  201, // Esc, F1, F5
   0x79,
-  0x00,
-  0x41,
-  0xca, // set.key(0,65,202) F7 -> restore
+  0,
+  65,
+  202,
   0x79,
-  0x00,
-  0x43,
-  0xcb, // set.key(0,67,203) F9 -> restart
+  0,
+  67,
+  203,
   0x79,
-  0x00,
-  0x2c,
-  0xcc, // set.key(0,44,204) Alt-Z -> quit
+  0,
+  44,
+  204, // F7, F9, Alt+Z
   0x79,
-  0x09,
-  0x00,
-  0xd5, // set.key(9,0,213) TAB -> inventory
+  9,
+  0,
+  213,
+  0x79,
+  0,
+  60,
+  209,
+  0x79,
+  0,
+  61,
+  216,
+  0x79,
+  24,
+  0,
+  217, // Tab, F2, F3, Ctrl+X
   0x03,
-  0x00,
-  0x01, // assignn(v0,1)
+  0,
+  1,
   0x13,
-  0x00, // new.room.v(v0)
+  0, // current_room = 1; new.room.v(current_room)
+];
+
+const COMMON_DISPATCH = [
+  ...onController(209, 0x0e, 9), // toggle sound
+  ...onController(216, 0x89), // echo
+  ...onController(217, 0x8a), // cancel
+  ...onController(211, 0x65, 20, 0x00), // Help
+  ...onController(212, 0x65, 21, 0x00), // About
+];
+
+const UNKNOWN_WORD = [
+  ...Array.from({ length: 11 }, (_, i) => branch([0x01, 9, i + 1], [0x74, 11, i])).flat(),
+  0x65,
+  23, // print the first unknown word
+];
+
+const EXPECTED_LOGIC0_CODE = [
+  ...branch([0xfd, 0x07, 200], BOOT_CODE),
+  ...branch([0x07, 12], [0xa0, 215]), // restore re-enables all menu items
+  ...branch(
+    [0x07, 202],
+    [
+      ...onController(200, 0xa9, 0xa1, 0x00), // close.window, menu.input
+      ...onController(202, 0xa9, 0x7e, 0x16, 255, 0x00), // restore, reopen on cancel
+      ...onController(203, 0xa9, 0x0c, 16, 0x80, 0x00), // restart without confirmation
+      ...onController(204, 0xa9, 0x86, 0, 0x16, 255, 0x00), // confirm quit, reopen on cancel
+      ...COMMON_DISPATCH,
+      ...onController(213, 0xa9, 0x7c, 0x00), // Inventory
+      ...branch([0x07, 2, 0xfd, 0x07, 4], [0x0c, 15, 0x65, 22, 0x0c, 4]), // reminder
+      ...branch([0xfd, 0x07, 2, 0x01, 19, 13], [0xa9]), // Enter without a command
+      0x00,
+    ],
+  ),
   0x17,
-  0x00, // call.v(v0) — the room runs first
-  // if (isset(f202)) { call(255) } — dead: poll the death box
-  0xff,
-  0x07,
-  0xca,
-  0xff,
-  0x02,
+  0, // call.v(current_room)
+  ...branch([0x07, 202], [0x00]), // a new death consumes this cycle's input
+  ...onController(200, 0xa1, 0x00),
+  ...onController(202, 0x7e, 0x00),
+  ...onController(203, 0x80, 0x00),
+  ...onController(204, 0x86, 0, 0x00),
+  ...onController(201, 0x7d, 0x00),
+  ...onController(214, 0x88, 0x00),
+  ...onController(205, 0x03, 10, 4),
+  ...onController(206, 0x03, 10, 2),
+  ...onController(207, 0x03, 10, 1),
+  ...onController(208, 0x03, 10, 0),
+  ...COMMON_DISPATCH,
+  ...onController(213, 0x7c, 0x00),
+  ...branch(
+    [0x07, 2, 0xfd, 0x07, 4],
+    [
+      ...branch([0x05, 9, 0], [...UNKNOWN_WORD, 0xfe, 2, 0]), // else skips the known fallback
+      0x65,
+      24,
+    ],
+  ),
   0x00,
-  0x16,
-  0xff,
-  // if (!isset(f202)) { menu/key dispatch } — 111-byte block
-  0xff,
-  0xfd,
-  0x07,
-  0xca,
-  0xff,
-  0x6f,
-  0x00,
-  0xff,
-  0x0c,
-  0xc8,
-  0xff,
-  0x01,
-  0x00,
-  0xa1, // c200 ESC -> menu.input
-  0xff,
-  0x0c,
-  0xc9,
-  0xff,
-  0x01,
-  0x00,
-  0x7d, // c201 -> save.game
-  0xff,
-  0x0c,
-  0xca,
-  0xff,
-  0x01,
-  0x00,
-  0x7e, // c202 -> restore.game
-  0xff,
-  0x0c,
-  0xcb,
-  0xff,
-  0x01,
-  0x00,
-  0x80, // c203 -> restart.game
-  0xff,
-  0x0c,
-  0xcc,
-  0xff,
-  0x02,
-  0x00,
-  0x86,
-  0x00, // c204 -> quit(0)
-  0xff,
-  0x0c,
-  0xcd,
-  0xff,
-  0x03,
-  0x00,
-  0x03,
-  0x0a,
-  0x04, // c205 -> v10=4 slow
-  0xff,
-  0x0c,
-  0xce,
-  0xff,
-  0x03,
-  0x00,
-  0x03,
-  0x0a,
-  0x02, // c206 -> v10=2 normal
-  0xff,
-  0x0c,
-  0xcf,
-  0xff,
-  0x03,
-  0x00,
-  0x03,
-  0x0a,
-  0x01, // c207 -> v10=1 fast
-  0xff,
-  0x0c,
-  0xd0,
-  0xff,
-  0x03,
-  0x00,
-  0x03,
-  0x0a,
-  0x00, // c208 -> v10=0 fastest
-  0xff,
-  0x0c,
-  0xd1,
-  0xff,
-  0x02,
-  0x00,
-  0x0c,
-  0x09, // c209 -> set(f9)
-  0xff,
-  0x0c,
-  0xd2,
-  0xff,
-  0x02,
-  0x00,
-  0x0d,
-  0x09, // c210 -> reset(f9)
-  0xff,
-  0x0c,
-  0xd3,
-  0xff,
-  0x02,
-  0x00,
-  0x65,
-  0x11, // c211 -> print(m17) help
-  0xff,
-  0x0c,
-  0xd4,
-  0xff,
-  0x02,
-  0x00,
-  0x65,
-  0x12, // c212 -> print(m18) about
-  0xff,
-  0x0c,
-  0xd5,
-  0xff,
-  0x01,
-  0x00,
-  0x7c, // c213 -> status() inventory
-  // if (isset(f2) && !isset(f4) && !isset(f202)) { parser fallback } — 124 bytes
-  0xff,
-  0x07,
-  0x02,
-  0xfd,
-  0x07,
-  0x04,
-  0xfd,
-  0x07,
-  0xca,
-  0xff,
-  0x7c,
-  0x00,
-  // if (greatern(v9,0)) { ...115 bytes } else { print(m20) }
-  0xff,
-  0x05,
-  0x09,
-  0x00,
-  0xff,
-  0x73,
-  0x00,
-  // eleven times: if (equaln(v9,N)) { word.to.string(s11,N) } — 10 bytes each
-  0xff,
-  0x01,
-  0x09,
-  0x01,
-  0xff,
-  0x03,
-  0x00,
-  0x74,
-  0x0b,
-  0x00,
-  0xff,
-  0x01,
-  0x09,
-  0x02,
-  0xff,
-  0x03,
-  0x00,
-  0x74,
-  0x0b,
-  0x01,
-  0xff,
-  0x01,
-  0x09,
-  0x03,
-  0xff,
-  0x03,
-  0x00,
-  0x74,
-  0x0b,
-  0x02,
-  0xff,
-  0x01,
-  0x09,
-  0x04,
-  0xff,
-  0x03,
-  0x00,
-  0x74,
-  0x0b,
-  0x03,
-  0xff,
-  0x01,
-  0x09,
-  0x05,
-  0xff,
-  0x03,
-  0x00,
-  0x74,
-  0x0b,
-  0x04,
-  0xff,
-  0x01,
-  0x09,
-  0x06,
-  0xff,
-  0x03,
-  0x00,
-  0x74,
-  0x0b,
-  0x05,
-  0xff,
-  0x01,
-  0x09,
-  0x07,
-  0xff,
-  0x03,
-  0x00,
-  0x74,
-  0x0b,
-  0x06,
-  0xff,
-  0x01,
-  0x09,
-  0x08,
-  0xff,
-  0x03,
-  0x00,
-  0x74,
-  0x0b,
-  0x07,
-  0xff,
-  0x01,
-  0x09,
-  0x09,
-  0xff,
-  0x03,
-  0x00,
-  0x74,
-  0x0b,
-  0x08,
-  0xff,
-  0x01,
-  0x09,
-  0x0a,
-  0xff,
-  0x03,
-  0x00,
-  0x74,
-  0x0b,
-  0x09,
-  0xff,
-  0x01,
-  0x09,
-  0x0b,
-  0xff,
-  0x03,
-  0x00,
-  0x74,
-  0x0b,
-  0x0a,
-  0x65,
-  0x13, // print(m19) "I don't know the word ..."
-  0xfe,
-  0x02,
-  0x00, // goto over the else
-  0x65,
-  0x14, // print(m20) "I don't understand that."
-  0x00, // return
 ];
 
-// ---------- hand-derived bytecode: logic 255 (death) ----------
-
-const EXPECTED_DEATH_CODE: number[] = [
-  // if (!isset(f202)) { init, 18 bytes }
-  0xff,
-  0xfd,
-  0x07,
-  0xca,
-  0xff,
-  0x12,
-  0x00,
+const EXPECTED_DEATH_CODE = [
+  ...branch(
+    [0xfd, 0x07, 202],
+    [
+      0x0c,
+      14, // enable the recovery menu
+      0x0c,
+      202,
+      0x83,
+      0x4d,
+      0,
+      0x46,
+      0,
+      0x78, // dead flag, program control, freeze ego, accept input
+      0xa0,
+      201,
+      0xa0,
+      214,
+      0xa0,
+      205,
+      0xa0,
+      206,
+      0xa0,
+      207,
+      0xa0,
+      208,
+      0x64,
+      0x62,
+      255,
+      0x63,
+      255,
+      201, // stop, load and play the sting
+      ...Array.from({ length: 16 }, (_, object) => [0x3a, object]).flat(), // stop.update o0..o15
+    ],
+  ),
   0x0c,
-  0xca, // set(f202) — dead; logic 0 re-calls this logic every cycle
-  0x03,
-  0xfa,
-  0x00, // assignn(v250,0) — cursor on Restore
-  0x83, // program.control — arrows no longer drive ego
-  0x77, // prevent.input — keys land in v19 instead of the line
-  0x4d,
-  0x00, // stop.motion(o0)
-  0x46,
-  0x00, // stop.cycling(o0)
-  0x0d,
-  0x0e, // reset(f14) — menu closed while dead
-  0x62,
-  0xff, // load.sound(255)
-  0x63,
-  0xff,
-  0xc9, // sound(255,f201)
-  0x0d,
-  0xcb, // reset(f203) — no choice yet
-  // if (equaln(v19,32)) { space steps the cursor }
-  0xff,
-  0x01,
-  0x13,
-  0x20,
-  0xff,
-  0x0c,
+  15,
+  0x65,
+  1, // f15, print the persistent window
   0x00,
-  0x01,
-  0xfa, // increment(v250)
-  0xff,
-  0x01,
-  0xfa,
-  0x03,
-  0xff,
-  0x03,
-  0x00,
-  0x03,
-  0xfa,
-  0x00, // if (v250==3) v250=0
-  // digits choose directly: 1->Restore, 2->Restart, 3->Quit
-  0xff,
-  0x01,
-  0x13,
-  0x31,
-  0xff,
-  0x05,
-  0x00,
-  0x03,
-  0xfa,
-  0x00,
-  0x0c,
-  0xcb,
-  0xff,
-  0x01,
-  0x13,
-  0x32,
-  0xff,
-  0x05,
-  0x00,
-  0x03,
-  0xfa,
-  0x01,
-  0x0c,
-  0xcb,
-  0xff,
-  0x01,
-  0x13,
-  0x33,
-  0xff,
-  0x05,
-  0x00,
-  0x03,
-  0xfa,
-  0x02,
-  0x0c,
-  0xcb,
-  0xff,
-  0x01,
-  0x13,
-  0x0d,
-  0xff,
-  0x02,
-  0x00,
-  0x0c,
-  0xcb, // ENTER confirms
-  // the classic keys still answer (controller conditions are two bytes)
-  0xff,
-  0x0c,
-  0xca,
-  0xff,
-  0x05,
-  0x00,
-  0x03,
-  0xfa,
-  0x00,
-  0x0c,
-  0xcb, // F7 -> restore
-  0xff,
-  0x0c,
-  0xcb,
-  0xff,
-  0x05,
-  0x00,
-  0x03,
-  0xfa,
-  0x01,
-  0x0c,
-  0xcb, // F9 -> restart
-  0xff,
-  0x0c,
-  0xcc,
-  0xff,
-  0x05,
-  0x00,
-  0x03,
-  0xfa,
-  0x02,
-  0x0c,
-  0xcb, // Alt-Z -> quit
-  // if (isset(f203)) { act on the choice } — success aborts the pass, so the
-  // code after each session action runs only on decline/failure and falls to
-  // the redraw
-  0xff,
-  0x07,
-  0xcb,
-  0xff,
-  0x1b,
-  0x00,
-  0xff,
-  0x01,
-  0xfa,
-  0x00,
-  0xff,
-  0x01,
-  0x00,
-  0x7e, // restore.game
-  0xff,
-  0x01,
-  0xfa,
-  0x01,
-  0xff,
-  0x03,
-  0x00,
-  0x0c,
-  0x10,
-  0x80, // set(f16); restart.game
-  0xff,
-  0x01,
-  0xfa,
-  0x02,
-  0xff,
-  0x02,
-  0x00,
-  0x86,
-  0x00, // quit(0)
-  // the box redraws every pass
-  0x6d,
-  0x00,
-  0x0f, // set.text.attribute(0,15)
-  0x9a,
-  0x09,
-  0x0a,
-  0x10,
-  0x1e,
-  0x0f, // clear.text.rect(9,10,16,30,15)
-  0x67,
-  0x0a,
-  0x0e,
-  0x03, // display(10,14,m3) "You have died."
-  0x67,
-  0x0c,
-  0x0f,
-  0x04, // display(12,15,m4) "Restore"
-  0x67,
-  0x0d,
-  0x0f,
-  0x05, // display(13,15,m5) "Restart"
-  0x67,
-  0x0e,
-  0x0f,
-  0x06, // display(14,15,m6) "Quit"
-  0x67,
-  0x0f,
-  0x0c,
-  0x07, // display(15,12,m7) "1-3, SPACE, ENTER"
-  // cursor: m1 ">" at the choice row, m2 " " on the others
-  0xff,
-  0x01,
-  0xfa,
-  0x00,
-  0xff,
-  0x0c,
-  0x00,
-  0x67,
-  0x0c,
-  0x0d,
-  0x01,
-  0x67,
-  0x0d,
-  0x0d,
-  0x02,
-  0x67,
-  0x0e,
-  0x0d,
-  0x02,
-  0xff,
-  0x01,
-  0xfa,
-  0x01,
-  0xff,
-  0x0c,
-  0x00,
-  0x67,
-  0x0c,
-  0x0d,
-  0x02,
-  0x67,
-  0x0d,
-  0x0d,
-  0x01,
-  0x67,
-  0x0e,
-  0x0d,
-  0x02,
-  0xff,
-  0x01,
-  0xfa,
-  0x02,
-  0xff,
-  0x0c,
-  0x00,
-  0x67,
-  0x0c,
-  0x0d,
-  0x02,
-  0x67,
-  0x0d,
-  0x0d,
-  0x02,
-  0x67,
-  0x0e,
-  0x0d,
-  0x01,
-  0x6d,
-  0x0f,
-  0x00, // set.text.attribute(15,0)
-  0x00, // return
 ];
-// fmt: on
 
 const PROFILE = PROFILES["2.936"]!;
 const DICT = new Map<string, number>([
@@ -710,13 +298,17 @@ describe("base template bytecode", () => {
       "Fast",
       "Fastest",
       "Sound",
-      "On",
-      "Off",
+      "Sound On/Off   F2",
       "Help",
       "Help           F1",
       "About",
+      "Action",
+      "Inventory     Tab",
+      "Pause",
+      "-----------------",
       "Type a command and press ENTER. Arrow keys walk. ESC opens the menu.",
       "An adventure written with AGI IS HERE.",
+      "You are dead. Restore, restart, or quit.",
       'I don\'t know the word "%s11".',
       "I don't understand that.",
     ]);
@@ -730,13 +322,7 @@ describe("base template bytecode", () => {
       }).payload,
     );
     assert.deepEqual(r.messages, [
-      ">",
-      " ",
-      "You have died.",
-      "Restore",
-      "Restart",
-      "Quit",
-      "1-3, SPACE, ENTER",
+      "You have died.\n\nPress F7 to restore, F9 to restart, or ESC for the menu.",
     ]);
   });
 
@@ -747,14 +333,14 @@ describe("base template bytecode", () => {
     }).payload;
     const codeLength = payload[0]! | (payload[1]! << 8);
     assert.equal(codeLength, EXPECTED_LOGIC0_CODE.length);
-    assert.equal(payload[2 + codeLength], 20); // 20 messages
+    assert.equal(payload[2 + codeLength], 24); // 24 messages
     // count+1 u16 offsets follow; table[0] is the text-area end.
     const tableStart = 2 + codeLength + 1;
     const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
     assert.equal(payload.length, tableStart + view.getUint16(tableStart, true));
     // every entry beyond the terminator lands inside the text area
     const end = view.getUint16(tableStart, true);
-    for (let i = 1; i <= 20; i++) {
+    for (let i = 1; i <= 24; i++) {
       const rel = view.getUint16(tableStart + i * 2, true);
       assert.ok(rel > 0 && rel < end, `message ${i} offset in range`);
     }
@@ -762,7 +348,7 @@ describe("base template bytecode", () => {
 
   test("template uses only opcodes and conditions in the 2.936 dispatch range", () => {
     // Walk the instruction stream: every action at most maxAction (0xaf for
-    // 2.936; menu.input at 0xa1 is the highest the template uses), every
+    // 2.936; close.window at 0xa9 is the highest the template uses), every
     // condition at most maxCondition 0x12.
     for (const source of [BASE_TEMPLATE_LOGIC0_SOURCE, BASE_TEMPLATE_DEATH_LOGIC_SOURCE]) {
       const payload = assembleLogic(source, { dictionary: DICT, profile: PROFILE }).payload;
@@ -787,7 +373,7 @@ describe("base template bytecode", () => {
         }
       }
     }
-    assert.ok(PROFILE.maxAction >= 0xa1 && PROFILE.maxCondition >= 0x0e);
+    assert.ok(PROFILE.maxAction >= 0xa9 && PROFILE.maxCondition >= 0x0e);
   });
 });
 
@@ -886,6 +472,7 @@ class TemplateHost implements EngineHost {
   /** null cancels the restore; an image restores. */
   restoreImage: Uint8Array | null | "unset" = "unset";
   saved: Uint8Array[] = [];
+  restoreRequests = 0;
   waitKey(): number {
     throw new HostWait();
   }
@@ -904,6 +491,7 @@ class TemplateHost implements EngineHost {
     return true;
   }
   restoreGame(): Uint8Array | null {
+    this.restoreRequests++;
     return this.restoreImage === "unset" ? null : this.restoreImage;
   }
   print(): void {}
@@ -939,7 +527,7 @@ if (isset(f2) && !isset(f4)) { set(f4); print("Nothing happens."); }
 return;
 `;
 
-function templateEngine(roomSource = ROOM, room = 1) {
+function templateEngine(roomSource = ROOM, room = 1, host = new TemplateHost()) {
   const container = createContainer();
   container.putResource(
     "logic",
@@ -965,7 +553,20 @@ function templateEngine(roomSource = ROOM, room = 1) {
     1,
     compilePictureSource("vis 15\nline 0,0 159,0 159,167 0,167 0,0\nfill 5,5\nvis off\nend").bytes,
   );
-  const host = new TemplateHost();
+  container.putResource(
+    "view",
+    1,
+    buildView({
+      loops: [
+        {
+          cels: [
+            { width: 4, height: 2, pixels: [2, 2, 2, 2, 3, 3, 3, 3] },
+            { width: 4, height: 2, pixels: [3, 3, 3, 3, 2, 2, 2, 2] },
+          ],
+        },
+      ],
+    }),
+  );
   const engine = new Engine(container, host, DICT);
   return { engine, host };
 }
@@ -990,18 +591,19 @@ describe("base template engine behaviour", () => {
     host.keys.push(0x1b); // ESC
     tick(engine, 2);
     assert.equal(engine.modalKind, "menu");
-    assert.match(engine.textRow(0), /File +Speed +Sound +Help/);
+    assert.match(engine.textRow(0), /File +Action +Speed +Sound +Help/);
     assert.match(engine.textRow(2), /Save Game +F5/);
     assert.match(engine.textRow(3), /Restore Game +F7/);
-    assert.match(engine.textRow(4), /Restart Game +F9/);
-    assert.match(engine.textRow(5), /Quit +Alt\+Z/);
+    assert.match(engine.textRow(4), /-----------------/);
+    assert.match(engine.textRow(5), /Restart Game +F9/);
+    assert.match(engine.textRow(6), /Quit +Alt\+Z/);
   });
 
-  test("menu headings carry the four menus once — re-entering the room does not duplicate", () => {
+  test("menu headings carry the five menus once — re-entering the room does not duplicate", () => {
     const { engine } = templateEngine();
     tick(engine, 4);
     const before = engine.readMenuState().headings.map((h) => h.title);
-    assert.deepEqual(before, ["File", "Speed", "Sound", "Help"]);
+    assert.deepEqual(before, ["File", "Action", "Speed", "Sound", "Help"]);
     // Leave and re-enter via a second room is overkill; re-running logic 0
     // enough times would re-trigger nothing — f200 latches the boot block.
     tick(engine, 3);
@@ -1062,6 +664,106 @@ describe("base template engine behaviour", () => {
     assert.doesNotMatch(rows2, /I don't understand/);
   });
 
+  test("death keeps the native frame intact over a moving actor through a cancelled restore", () => {
+    let saveLists = 0;
+    const host = Object.assign(new TemplateHost(), {
+      listSaveGames() {
+        saveLists++;
+        return [];
+      },
+    });
+    const { engine } = templateEngine(
+      `
+if (isset(f5)) {
+  assignn(v50, 1);
+  load.pic(v50); draw.pic(v50); show.pic(); accept.input();
+  animate.obj(o7); load.view(1); set.view(o7, 1); position(o7, 64, 86); draw(o7);
+  assignn(v51, 3); set.dir(o7, v51);
+}
+increment(v52);
+if (said("die")) { call(255); }
+`,
+      1,
+      host,
+    );
+    tick(engine, 4);
+    const actor = () => engine.readObjects().find((object) => object.num === 7)!;
+    const start = actor().x;
+    tick(engine);
+    assert.ok(actor().x > start, "the actor moves before death");
+    host.lines.push("die");
+    tick(engine);
+    assert.equal(engine.modalKind, null, "the death message leaves the interpreter running");
+    assert.equal(engine.modalOpen, true, "the native window is open");
+    assert.equal(engine.inputEnabled, true);
+    const roomTimer = engine.vars[52];
+    const pose = [actor().x, actor().y, actor().cel];
+    const before = engine.getPresentation().windowOverlay.slice();
+    assert.ok(before.includes(5), "the PC window has a red frame");
+    const picture = engine.getFrame().visual.slice();
+    tick(engine, 6);
+    host.keys.push(0x4100);
+    tick(engine, 3);
+    assert.equal(engine.modalKind, "restore", "F7 opens the real restore selector");
+    assert.equal(saveLists, 1, "the selector requests the save list once");
+    engine.deliverHostAnswer(27);
+    tick(engine, 2);
+    assert.equal(engine.modalKind, null);
+    assert.equal(engine.vars[52], roomTimer, "room logic stays frozen");
+    assert.deepEqual([actor().x, actor().y, actor().cel], pose, "the actor holds its pose");
+    assert.deepEqual(engine.getFrame().visual, picture, "the picture and actor pixels are intact");
+    assert.deepEqual(engine.getPresentation().windowOverlay, before, "the whole frame is restored");
+    host.keys.push(13);
+    tick(engine);
+    assert.equal(engine.modalOpen, false, "Enter dismisses the death window");
+    assert.deepEqual(
+      engine.getFrame().visual,
+      picture,
+      "closing the window exposes the intact scene",
+    );
+    assert.deepEqual(host.sounds, [255], "the sting plays once");
+  });
+
+  for (const [trigger, condition] of [
+    ["empty Enter", "equaln(v19, 13)"],
+    ["unhandled command", "isset(f2) && !isset(f4)"],
+  ] as const) {
+    test(`a death on ${trigger} keeps the recovery instructions until fresh input`, () => {
+      const { engine, host } = templateEngine(
+        `if (isset(f5)) { accept.input(); } if (${condition}) { call(255); }`,
+      );
+      tick(engine, 4);
+      if (trigger === "empty Enter") host.keys.push(13);
+      else host.lines.push("take");
+      tick(engine);
+      assert.equal(engine.modalOpen, true);
+      assert.match(surfaceRows(engine).join("\n"), /Press F7 to restore/);
+      tick(engine);
+      assert.equal(engine.modalOpen, true);
+      host.keys.push(13);
+      tick(engine);
+      assert.equal(engine.modalOpen, false);
+      assert.deepEqual(host.sounds, [255]);
+    });
+  }
+
+  test("Escape opens the recovery menu after a room disables menus and dies", () => {
+    const { engine, host } = templateEngine(
+      'if (isset(f5)) { accept.input(); } if (said("die")) { reset(f14); call(255); }',
+    );
+    tick(engine, 4);
+    host.lines.push("die");
+    tick(engine);
+    assert.match(surfaceRows(engine).join("\n"), /Press F7 to restore/);
+    host.keys.push(27);
+    tick(engine, 2);
+    assert.equal(engine.modalKind, "menu");
+    assert.deepEqual(
+      engine.readMenuState().headings.map((h) => h.title),
+      ["File", "Action", "Speed", "Sound", "Help"],
+    );
+  });
+
   test("die reaches the death box through the shared logic and plays the sound", () => {
     const { engine, host } = templateEngine();
     tick(engine, 4);
@@ -1072,32 +774,35 @@ describe("base template engine behaviour", () => {
     host.keys.push(0x0d);
     tick(engine, 2);
     assert.deepEqual(host.sounds, [TEMPLATE_DEATH_SOUND]);
-    const rows = surfaceRows(engine);
-    assert.match(rows[10]!, /You have died/);
-    assert.match(rows[12]!, /> Restore/);
-    assert.match(rows[13]!, / {2,}Restart/);
-    assert.match(rows[14]!, / {2,}Quit/);
-    assert.match(rows[15]!, /1-3, SPACE, ENTER/);
+    const screen = surfaceRows(engine).join("\n");
+    assert.match(screen, /You have died/);
+    assert.match(screen, /Press F7 to restore, F9 to/);
+    assert.match(screen, /ESC for the menu/);
     assert.equal(engine.readState().flags[202], 1);
   });
 
-  test("SPACE steps the death-box cursor and ENTER confirms", () => {
+  test("Escape opens the menu straight from death and Enter selects a recovery action", () => {
     const { engine, host } = templateEngine();
     tick(engine, 4);
     host.lines.push("die");
     tick(engine, 2);
-    host.keys.push(0x0d);
-    tick(engine);
+    host.keys.push(13);
     tick(engine, 2);
-    host.keys.push(0x20); // SPACE -> Restart
+    host.keys.push(27);
+    tick(engine, 2);
+    assert.equal(engine.modalKind, "menu");
+    const file = engine.readMenuState().headings[0]!;
+    assert.equal(file.items[0]!.enabled, false, "Save is disabled");
+    assert.equal(file.items[2]!.enabled, false, "the separator is disabled");
+    assert.equal(engine.readMenuState().headings[1]!.items[1]!.enabled, false, "Pause is disabled");
+    assert.ok(
+      engine.readMenuState().headings[2]!.items.every((item) => !item.enabled),
+      "speeds are disabled",
+    );
+    host.keys.push(0x4800); // Up wraps from Save to Quit.
     tick(engine);
-    assert.match(engine.textRow(13), /> Restart/);
-    assert.match(engine.textRow(12), /^[^>]*Restore/);
-    host.keys.push(0x20); // SPACE -> Quit
-    tick(engine);
-    assert.match(engine.textRow(14), /> Quit/);
-    host.keys.push(0x0d); // ENTER -> quit confirmation prompt
-    tick(engine);
+    host.keys.push(13);
+    tick(engine, 2);
     assert.equal(engine.modalKind, "print");
     assert.match(surfaceRows(engine).join("\n"), /Press ENTER to quit\./);
   });
@@ -1110,15 +815,14 @@ describe("base template engine behaviour", () => {
     host.keys.push(0x0d);
     tick(engine);
     tick(engine, 2);
-    host.keys.push(0x33); // '3' -> Quit directly
+    host.keys.push(0x2c00); // Alt+Z opens the quit confirmation.
     tick(engine);
     assert.match(surfaceRows(engine).join("\n"), /Press ENTER to quit\./);
     engine.deliverHostAnswer(27); // ESC declines
     tick(engine, 2);
     assert.equal(engine.readState().terminated, false);
     assert.equal(engine.readState().flags[202], 1);
-    assert.match(engine.textRow(10), /You have died/);
-    assert.match(engine.textRow(14), /> Quit/, "the cursor stays on the chosen row");
+    assert.match(surfaceRows(engine).join("\n"), /You have died/);
   });
 
   test("a cancelled restore returns to the box without restarting or reviving", () => {
@@ -1129,12 +833,12 @@ describe("base template engine behaviour", () => {
     host.keys.push(0x0d);
     tick(engine);
     tick(engine, 2);
-    host.keys.push(0x31); // '1' -> Restore
+    host.keys.push(0x4100); // F7
     tick(engine, 3); // host.restoreGame returns null: cancelled
     assert.equal(engine.readState().flags[202], 1, "still dead after cancel");
-    assert.match(engine.textRow(10), /You have died/);
-    // movement and input stay off — no broken control mode
-    assert.equal(engine.readState().inputEnabled, false);
+    assert.match(surfaceRows(engine).join("\n"), /You have died/);
+    assert.equal(engine.movementControlEnabled, false);
+    assert.equal(engine.readState().inputEnabled, true);
   });
 
   test("F9 in the death box restarts the game immediately", () => {
@@ -1168,35 +872,39 @@ describe("base template engine behaviour", () => {
     host.keys.push(0x4100); // F7
     tick(engine, 3);
     assert.equal(engine.readState().flags[202], 0, "restore dropped the dead flag");
+    const items = engine.readMenuState().headings[0]!.items;
+    assert.equal(items[0]!.enabled, true, "restore re-enables Save");
+    assert.equal(items[2]!.enabled, false, "restore keeps the separator disabled");
+    host.keys.push(0x3f00);
+    tick(engine, 2);
+    assert.equal(host.saved.length, 1, "F5 works after restore");
   });
 
-  test("the death poll ignores stray keys — the box waits for a real choice", () => {
+  test("stray keys and F5 leave the player dead with the death window visible", () => {
     const { engine, host } = templateEngine();
     tick(engine, 4);
     host.lines.push("die");
     tick(engine, 2);
-    host.keys.push(0x0d);
-    tick(engine);
+    host.keys.push(13);
     tick(engine, 2);
-    host.keys.push(0x61); // 'a' — not a choice
+    host.keys.push(0x61, 0x3f00); // Edit the parser line and try Save.
     tick(engine);
-    assert.match(engine.textRow(12), /> Restore/);
-    assert.equal(engine.readState().flags[202], 1);
-    host.keys.push(0x1b); // ESC — menu is disabled while dead
-    tick(engine);
-    assert.notEqual(engine.modalKind, "menu");
-    assert.match(engine.textRow(10), /You have died/);
+    assert.equal(engine.inputEdit, "a");
+    assert.equal(host.saved.length, 0);
+    assert.equal(host.restoreRequests, 0);
+    assert.equal(engine.flags[202], 1);
+    assert.match(surfaceRows(engine).join("\n"), /You have died/);
   });
 
   test("the Speed and Sound menus write v10 and f9 through real menu navigation", () => {
     const { engine, host } = templateEngine();
     tick(engine, 4);
     assert.equal(engine.vars[10], 2);
-    // ESC opens the menu on File; RIGHT steps to Speed, DOWN lands on Fast.
+    // ESC opens the menu on File; RIGHT twice reaches Speed, DOWN lands on Fast.
     host.keys.push(0x1b);
     tick(engine, 2);
     assert.equal(engine.modalKind, "menu");
-    host.keys.push(0x4d00); // RIGHT -> Speed
+    host.keys.push(0x4d00, 0x4d00); // RIGHT twice -> Speed
     tick(engine);
     host.keys.push(0x5000, 0x5000); // DOWN, DOWN -> Fast
     tick(engine, 2);
@@ -1205,15 +913,13 @@ describe("base template engine behaviour", () => {
     tick(engine, 2);
     assert.equal(engine.modalKind, null);
     assert.equal(engine.vars[10], 1, "Fast = cycle interval 1");
-    // Sound > Off clears f9. The reopened menu remembers its heading — it
+    // Sound On/Off toggles f9. The reopened menu remembers its heading — it
     // comes back on Speed, so one RIGHT reaches Sound.
     host.keys.push(0x1b);
     tick(engine, 2);
-    assert.equal(engine.readMenuState().heading, 1, "menu reopens on Speed");
+    assert.equal(engine.readMenuState().heading, 2, "menu reopens on Speed");
     host.keys.push(0x4d00); // RIGHT -> Sound
     tick(engine, 2);
-    host.keys.push(0x5000); // DOWN -> Off
-    tick(engine);
     host.keys.push(0x0d);
     tick(engine, 2);
     assert.equal(engine.flags[9], 0);

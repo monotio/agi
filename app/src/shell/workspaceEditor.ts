@@ -8,6 +8,7 @@ import {
   ref,
   shallowReactive,
   shallowRef,
+  watch,
   type Component,
   type InjectionKey,
 } from "vue";
@@ -25,6 +26,13 @@ import type { AgentTarget } from "../agent/agentNavigation.ts";
 
 /** The dock a Create panel sits in. */
 export type DockSide = "left" | "right";
+
+export type WorkspaceOpenIntent = "open" | "select-tab" | "quick-open";
+
+interface StudioFocusRequest {
+  readonly key: string;
+  readonly intent: Exclude<WorkspaceOpenIntent, "select-tab">;
+}
 
 /** A dock panel: one tab in the left or right dock. */
 export interface CreatePanel {
@@ -145,6 +153,29 @@ export function createWorkspaceEditor(engine: EngineApi) {
   }
 
   const selected = ref<string>();
+  const studioFocusRequest = shallowRef<StudioFocusRequest>();
+  watch(
+    studioFocusRequest,
+    (request, _, onCleanup) => {
+      const doc = globalThis.document;
+      if (!request || !doc?.addEventListener) return;
+      const cancel = () => {
+        studioFocusRequest.value = undefined;
+      };
+      const onFocus = (event: FocusEvent) => {
+        if (event.target !== doc.body) cancel();
+      };
+      // The next interaction takes precedence even if focus stays where it is.
+      const interactions = ["input", "keydown", "pointerdown"] as const;
+      doc.addEventListener("focusin", onFocus, true);
+      for (const type of interactions) doc.addEventListener(type, cancel, true);
+      onCleanup(() => {
+        doc.removeEventListener("focusin", onFocus, true);
+        for (const type of interactions) doc.removeEventListener(type, cancel, true);
+      });
+    },
+    { flush: "sync" },
+  );
   /** The one shortcut sheet: open flag and per-tab section providers. */
   const keysOpen = ref(false);
   const keySheets = shallowRef<Record<string, () => KeySheet | undefined>>({});
@@ -261,6 +292,8 @@ export function createWorkspaceEditor(engine: EngineApi) {
   const canUndo = ref(false);
   const canRedo = ref(false);
   const busy = ref(false);
+  const historyStep =
+    shallowRef<(direction: "undo" | "redo", review?: ComputedRoomRemovalReview) => Promise<void>>();
   const error = ref("");
   const exitRefusal = ref(false);
   const split = ref(50);
@@ -315,18 +348,38 @@ export function createWorkspaceEditor(engine: EngineApi) {
           : split.value,
   );
   const kind = computed(() => selected.value?.split(":")[0] ?? "");
-  /** Open or focus a tab; tabs stay until the person closes them. */
-  function open(key: string): void {
+  /** Show a part in the workspace; tabs stay until the person closes them. */
+  function open(key: string, intent: WorkspaceOpenIntent = "open"): void {
+    const selectionChanged = selected.value !== key;
     phonePlaytest.value = false;
     // Focus is a moment, not a setting: opening another part returns to the full layout.
-    if (selected.value !== key) focus.value = false;
+    if (selectionChanged) focus.value = false;
+    studioFocusRequest.value =
+      intent !== "select-tab" &&
+      (selectionChanged || intent === "quick-open") &&
+      /^(picture|view):/.test(key)
+        ? { key, intent }
+        : undefined;
     selected.value = key;
     agentContext.value = agentContexts[key] ?? null;
     if (!tabs.value.includes(key)) tabs.value.push(key);
     if (!retained.value.includes(key)) retained.value.push(key);
   }
 
+  function studioFocusFor(key: string): StudioFocusRequest | undefined {
+    const request = studioFocusRequest.value;
+    if (request?.key === key && selected.value === key) return request;
+  }
+
+  /** The selected studio can take its focus request once it renders. */
+  function takeStudioFocus(request: StudioFocusRequest): boolean {
+    if (studioFocusFor(request.key) !== request) return false;
+    studioFocusRequest.value = undefined;
+    return true;
+  }
+
   function close(key: string): void {
+    if (studioFocusRequest.value?.key === key) studioFocusRequest.value = undefined;
     const index = tabs.value.indexOf(key);
     tabs.value = tabs.value.filter((tab) => tab !== key);
     if (selected.value === key)
@@ -350,41 +403,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     direction: "undo" | "redo",
     review?: ComputedRoomRemovalReview,
   ): Promise<void> {
-    const session = engine.getProjectSession();
-    if (!session || busy.value || readOnly.value) return;
-    busy.value = true;
-    updatedParts.value = 0;
-    updateResult.value = "";
-    save.value = "Saving…";
-    error.value = "";
-    try {
-      const outcome = direction === "undo" ? await session.undo(review) : await session.redo();
-      if (outcome?.status === "reviewRequired") {
-        removalReview.value = outcome.review;
-        return;
-      }
-      removalReview.value = undefined;
-      if (outcome?.status === "diagnostics") {
-        const problem =
-          outcome.diagnostics.find(
-            (d) => d.severity === "error" && d.code !== "computed-room-jump",
-          ) ?? outcome.diagnostics.find((d) => d.severity === "error");
-        if (problem) error.value = `${problem.message} Change its references and try Undo again.`;
-      } else if (
-        outcome &&
-        !["committed", "draft", "diagnostics", "unchanged", "restartRequired"].includes(
-          outcome.status,
-        )
-      )
-        error.value =
-          ("diagnostics" in outcome &&
-            outcome.diagnostics.find((d) => d.severity === "error")?.message) ||
-          "This change needs a fresh room. Return to the room and retry.";
-    } catch (cause) {
-      error.value = String(cause instanceof Error ? cause.message : cause);
-    } finally {
-      busy.value = false;
-    }
+    await historyStep.value?.(direction, review);
   }
   async function downloadUnsavedEdits(): Promise<void> {
     error.value = "";
@@ -417,6 +436,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     stateLocation.value = undefined;
     references.value = undefined;
     studioRequests.value = {};
+    studioFocusRequest.value = undefined;
     selected.value = undefined;
     removalReview.value = undefined;
     phonePlaytest.value = false;
@@ -507,6 +527,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     canUndo,
     canRedo,
     busy,
+    historyStep,
     error,
     exitRefusal,
     split,
@@ -514,6 +535,8 @@ export function createWorkspaceEditor(engine: EngineApi) {
     setSplitAxis,
     kind,
     open,
+    studioFocusFor,
+    takeStudioFocus,
     close,
     toggleFocus,
     resize,

@@ -35,31 +35,28 @@ async function pauseDisagreement(page: Page): Promise<string | null> {
   let seen = "";
   try {
     await expect
-      .poll(
-        async () => {
-          seen = await page.evaluate(async () => {
-            const state = window.__AGI_STATE__;
-            if (state?.phase !== "running") return "agree";
-            const before = state.paused;
-            const project = (
-              window as unknown as {
-                __AGI_PROJECT__?: {
-                  query(type: "state"): Promise<{ runtime?: { paused: boolean } } | null>;
-                };
-              }
-            ).__AGI_PROJECT__;
-            if (!project) return "the running game has no project hook";
-            const worker = (await project.query("state"))?.runtime;
-            if (!worker) return "the running game has no worker state";
-            if (state.paused !== before) return "the page's pause changed during the query";
-            return worker.paused === before
-              ? "agree"
-              : `page ${before ? "paused" : "running"}, game ${worker.paused ? "paused" : "running"}`;
-          });
-          return seen;
-        },
-        { timeout: 3_000 },
-      )
+      .poll(async () => {
+        seen = await page.evaluate(async () => {
+          const state = window.__AGI_STATE__;
+          if (state?.phase !== "running") return "agree";
+          const before = state.paused;
+          const project = (
+            window as unknown as {
+              __AGI_PROJECT__?: {
+                query(type: "state"): Promise<{ runtime?: { paused: boolean } } | null>;
+              };
+            }
+          ).__AGI_PROJECT__;
+          if (!project) return "the running game has no project hook";
+          const worker = (await project.query("state"))?.runtime;
+          if (!worker) return "the running game has no worker state";
+          if (state.paused !== before) return "the page's pause changed during the query";
+          return worker.paused === before
+            ? "agree"
+            : `page ${before ? "paused" : "running"}, game ${worker.paused ? "paused" : "running"}`;
+        });
+        return seen;
+      })
       .toBe("agree");
     return null;
   } catch {

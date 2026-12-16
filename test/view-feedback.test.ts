@@ -49,13 +49,13 @@ for (const version of ["2.936", "2.230"]) {
     const image = result.images![0]!;
     const bitmap = pixels(image.png);
     assert.deepEqual([bitmap.width, bitmap.height], [160, 64]);
-    // 3x2 AGI pixels become 18x6 raster pixels, centered and baseline-aligned.
-    assert.deepEqual(bitmap.at(31, 54), [170, 0, 0]);
-    assert.deepEqual(bitmap.at(43, 54), [0, 0, 170]);
-    assert.deepEqual(bitmap.at(111, 54), [0, 0, 170]);
-    assert.deepEqual(bitmap.at(123, 54), [170, 0, 0]);
-    assert.deepEqual(bitmap.at(37, 54), [38, 43, 50]);
-    assert.match(image.caption, /L0 C0.*L1 C0/);
+    // 3x2 AGI pixels become 18x6 raster pixels at a fixed left edge and baseline.
+    assert.deepEqual(bitmap.at(8, 54), [170, 0, 0]);
+    assert.deepEqual(bitmap.at(20, 54), [0, 0, 170]);
+    assert.deepEqual(bitmap.at(88, 54), [0, 0, 170]);
+    assert.deepEqual(bitmap.at(100, 54), [170, 0, 0]);
+    assert.deepEqual(bitmap.at(14, 54), [38, 43, 50]);
+    assert.match(image.caption, /L0 C0 \(3x2\).*L1 C0 \(3x2\)/);
     const content = splitToolResult(result);
     assertNoImageData(content.text);
     for (const blocks of [openAiToolContent(content), anthropicToolContent(content)]) {
@@ -64,6 +64,41 @@ for (const version of ["2.936", "2.230"]) {
     }
   });
 }
+
+test("compiled feedback keeps a common left edge, baseline and pixel scale across differing cel sizes", () => {
+  const result = executeAgentTool(createAgentSessionState(), "write_view", {
+    num: 1,
+    source: [
+      "view",
+      'description "A banner"',
+      "cel small 2 2 0",
+      ".4",
+      "44",
+      "endcel",
+      "cel large 12 4 0",
+      ".44444444444",
+      "444444444444",
+      "444444444444",
+      "444444444444",
+      "endcel",
+      "loop 0 small large",
+      "endview",
+    ].join("\n"),
+  });
+  assert.equal(result.success, true, result.error);
+  const { caption, png } = result.images![0]!;
+  const bitmap = pixels(png);
+  // The wide cel limits both frames to two raster rows and four columns per AGI pixel.
+  assert.deepEqual(bitmap.at(12, 56), [170, 0, 0]);
+  assert.deepEqual(bitmap.at(92, 52), [170, 0, 0]);
+  assert.deepEqual(bitmap.at(8, 59), [170, 0, 0]);
+  assert.deepEqual(bitmap.at(88, 59), [170, 0, 0]);
+  assert.deepEqual(bitmap.at(7, 59), bitmap.at(87, 59));
+  assert.notDeepEqual(bitmap.at(7, 58), bitmap.at(6, 58));
+  assert.match(caption, /A banner/);
+  assert.match(caption, /L0 C0 \(2x2\), L0 C1 \(12x4\)/);
+  assert.match(result.message ?? "", /Loop 0.*2.*12.*width|Loop 0.*width.*2.*12/i);
+});
 
 test("large views return one bounded, explicitly sampled contact sheet", () => {
   const result = executeAgentTool(createAgentSessionState(), "write_view", {

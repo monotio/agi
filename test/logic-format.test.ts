@@ -15,7 +15,12 @@ import {
 } from "../src/authoring/baseTemplate.ts";
 import { createStarterProject } from "../src/authoring/starterProject.ts";
 import { TUTORIAL_LOGIC_SOURCES, TUTORIAL_WORDS } from "../games/adventure-department/game.ts";
-import { menusSource, gameOverSource, scoreSource } from "../src/authoring/boilerplateParts.ts";
+import {
+  menusSource,
+  gameOverSource,
+  scoreSource,
+  TEMPLATE_COMMAND_WORDS,
+} from "../src/authoring/boilerplateParts.ts";
 import { compileProjectLogic } from "../src/authoring/projectLogic.ts";
 import { PROFILES, detectProfile } from "../src/runtime/profile.ts";
 
@@ -149,10 +154,11 @@ test("formatter preserves the shared seed LOGIC for all four adventure templates
 test("formatter preserves every reusable boilerplate LOGIC part", () => {
   const sources = [
     menusSource({ menusLogic: "240", menusReady: "f240" }),
-    gameOverSource({ gameOverLogic: "241", dead: "f241", chosen: "f242", cursor: "v240" }),
+    gameOverSource({ gameOverLogic: "241", dead: "f241", sound: "255", done: "f242" }),
     scoreSource("242"),
   ];
-  for (const source of sources) prove(source, { dictionary: new Map() });
+  const dictionary = new Map(TEMPLATE_COMMAND_WORDS.map(({ word, id }) => [word, id]));
+  for (const source of sources) prove(source, { dictionary });
 });
 test("formatter preserves every Adventure Department LOGIC and statement order", () => {
   for (const source of Object.values(TUTORIAL_LOGIC_SOURCES))

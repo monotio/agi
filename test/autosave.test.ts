@@ -736,24 +736,33 @@ test("host resume preserves captions and their ordering against stopped views", 
   );
   const engine = new Engine(container, new RecordingHost(), DICT);
   engine.tick();
-  const cell = (e: Engine, col: number) => e.textCells[(12 * 40 + col) * 2];
-  assert.equal(cell(engine, 5), 0, "older text is hidden under the first view");
-  assert.equal(cell(engine, 10), 88, "newer text is visible over the second view");
+  const mask = (e: Engine, x: number) =>
+    Array.from(e.getPresentation().windowOverlay.subarray(100 * 320 + x, 100 * 320 + x + 3));
+  assert.deepEqual(mask(engine, 40), [255, 255, 0], "the first view hides two older text pixels");
+  assert.deepEqual(mask(engine, 80), [0, 0, 0], "newer text is visible over the second view");
   const fresh = new Engine(container, new RecordingHost(), DICT);
   fresh.restoreImage(engine.autosaveImage()!);
   assert.equal(fresh.textRow(6).slice(2, 25), "A caption written once.");
-  assert.deepEqual(fresh.textCells, engine.textCells);
+  assert.deepEqual(fresh.getPresentation(), engine.getPresentation());
   const again = new Engine(container, new RecordingHost(), DICT);
   again.restoreImage(fresh.autosaveImage()!);
-  assert.deepEqual(again.textCells, engine.textCells, "a second resume keeps text and draw ages");
+  assert.deepEqual(
+    again.getPresentation(),
+    engine.getPresentation(),
+    "a second resume keeps text and draw ages",
+  );
   for (const e of [engine, fresh, again]) {
     e.flags[100] = 1;
     e.tick();
   }
-  assert.equal(cell(engine, 5), 65, "erase reveals the older A");
-  assert.equal(cell(engine, 10), 0, "erase drops the newer X");
-  assert.deepEqual(fresh.textCells, engine.textCells);
-  assert.deepEqual(again.textCells, engine.textCells);
+  assert.deepEqual(mask(engine, 40), [0, 0, 0], "erase reveals the older A");
+  assert.deepEqual(
+    mask(engine, 80),
+    [255, 255, 0],
+    "erase drops the newer X pixels inside the old rectangle",
+  );
+  assert.deepEqual(fresh.getPresentation(), engine.getPresentation());
+  assert.deepEqual(again.getPresentation(), engine.getPresentation());
 });
 
 for (const screen of [

@@ -46,6 +46,7 @@ import {
 } from "./play/viewportLayout.ts";
 import { createShell, provideShell } from "./shell/useShell.ts";
 import { isGameRoute, parseGameHash } from "./shell/shellRoute.ts";
+import { createPlayAgentOpening } from "./shell/playAgentOpening.ts";
 import { createCreateWorkspace, provideCreateWorkspace } from "./shell/useCreateWorkspace.ts";
 import { useCreateMode } from "./shell/useCreateMode.ts";
 import { createInspector, provideInspector } from "./inspector/useInspector.ts";
@@ -155,14 +156,28 @@ const {
 
 const shellBridge = createShellBridge();
 provideShellBridge(shellBridge);
+function openPowerUp(mode?: "ask" | "remix"): void {
+  if (mode !== undefined) state.powerUp.mode = mode;
+  void engine.openPowerUp(ai.llmConfig());
+}
+const playAgent = createPlayAgentOpening(() => openPowerUp("ask"));
+// Other Agent surfaces can open or close the drawer directly through the engine.
+watch(() => state.powerUp.open, playAgent.cancel, { flush: "sync" });
 shellBridge.togglePowerUp = (mode) => {
+  if (mode === "ask" && shell.mode.value === "play" && !state.powerUp.open) {
+    playAgent.toggle();
+    return;
+  }
+  playAgent.cancel();
   if (state.powerUp.open) {
     engine.closePowerUp();
     shellBridge.focusGameInput();
-    return;
-  }
-  if (mode !== undefined) state.powerUp.mode = mode;
-  void engine.openPowerUp(ai.llmConfig());
+  } else openPowerUp(mode);
+};
+shellBridge.openAsk = () => {
+  if (state.powerUp.open) return;
+  if (shell.mode.value === "play") playAgent.requestOpen();
+  else openPowerUp("ask");
 };
 const aiSettingsDialog = useTemplateRef("aiSettingsDialog");
 const ai = createAiSettings(engine, {
@@ -308,10 +323,21 @@ const { onKeydown: onGlobalKeydown, onKeyup: onGlobalKeyup } = useGameKeys({
   creating: () => creating.value,
   playArea: () => playArea.value,
   // Workspace keys reach MAIN only while the game zone owns focus.
-  intercept: (ev) =>
-    onDockKey(ev) ||
-    (creating.value &&
-      (createKeyboard.value?.blocksGame(ev) ?? ev.target !== playArea.value?.inputEl)),
+  intercept: (ev) => {
+    if (onDockKey(ev)) return true;
+    if (creating.value)
+      return createKeyboard.value?.blocksGame(ev) ?? ev.target !== playArea.value?.inputEl;
+    if (
+      ev.key === "Escape" &&
+      !ev.isComposing &&
+      !(ev.target instanceof Element && ev.target.closest("dialog[open]")) &&
+      playAgent.cancel()
+    ) {
+      ev.preventDefault();
+      return true;
+    }
+    return false;
+  },
 });
 /**
  * Developer activity is off the page everywhere: Settings → Advanced opens
@@ -330,8 +356,26 @@ let claimKeyboard = false;
 let modeKeyboard = false;
 watch(shell.mode, async (mode, previous) => {
   const change = ++modeChange;
+  playAgent.retire();
   releaseMovement();
-  if (!(await engine.setProjectMode(mode))) {
+  const game = engine.getBootedGame();
+  const transition = engine.setProjectMode(mode);
+  // The mode change validates the worker at acknowledgement. The queued click
+  // also needs the same shell mode and game when that promise settles.
+  const committed =
+    mode === "play"
+      ? await playAgent.follow(
+          transition,
+          () =>
+            change === modeChange &&
+            shell.mode.value === "play" &&
+            state.phase === "running" &&
+            !state.leaving &&
+            !state.powerUp.open &&
+            engine.getBootedGame() === game,
+        )
+      : await transition;
+  if (!committed) {
     if (change === modeChange) shell.setMode(previous);
     return;
   }
@@ -726,6 +770,7 @@ async function openRoutedGame(key: string): Promise<void> {
 
 onUnmounted(() => {
   appUnmounted = true;
+  playAgent.retire();
   fullscreen.dispose();
   lib.unmountCatalog();
   cancelWatchHash();

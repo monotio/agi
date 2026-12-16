@@ -15,6 +15,7 @@ import {
   DEFAULT_MODELS,
 } from "../../../src/agent/modelEffort.ts";
 import { ProviderRequestError, classifyProviderFailure } from "./providerFailure.ts";
+import { requestTextOnly } from "./textOnlyRequest.ts";
 import type {
   AssistantMessage,
   LlmConfig,
@@ -115,8 +116,9 @@ export function createOpenAiConversation(
       });
   }
 
-  async function step(commentaryTurns = 0): Promise<LlmTurnResult> {
+  async function step(commentaryTurns = 0, textOnly = false): Promise<LlmTurnResult> {
     validateTranscript(input, "openai");
+    const availableNames = textOnly ? [] : allowedNames;
     const requestIndex = ++requestCount;
     const toolContent = pendingToolContent;
     pendingToolContent = { textBytes: 0, imageCount: 0, imagePixels: 0 };
@@ -151,13 +153,13 @@ export function createOpenAiConversation(
             ttl: "30m",
           },
           tools,
-          ...(allowedNames
+          ...(availableNames
             ? {
-                tool_choice: allowedNames.length
+                tool_choice: availableNames.length
                   ? {
                       type: "allowed_tools" as const,
                       mode: "auto" as const,
-                      tools: allowedNames.map((name) => ({ type: "function", name })),
+                      tools: availableNames.map((name) => ({ type: "function", name })),
                     }
                   : ("none" as const),
               }
@@ -175,7 +177,7 @@ export function createOpenAiConversation(
           include: ["reasoning.encrypted_content"],
           store: false,
         },
-        { ...(signal ? { signal } : {}) },
+        { ...(signal ? { signal } : {}), ...(textOnly ? { maxRetries: 0 } : {}) },
       );
       try {
         for await (const event of stream) {
@@ -227,7 +229,7 @@ export function createOpenAiConversation(
     const response = await withProviderErrors(
       "openai",
       () => import("openai"),
-      () => (run ? run.request(send) : send()),
+      () => (textOnly ? requestTextOnly(run, send) : run ? run.request(send) : send()),
     );
 
     const usage = openAiUsage(response.usage);
@@ -309,6 +311,7 @@ export function createOpenAiConversation(
       throw new LlmRefusalError(reason, usage, telemetry);
     }
     if (
+      !textOnly &&
       !toolCalls.length &&
       assistantMessages.length &&
       assistantMessages.every((message) => message.phase === "commentary")
@@ -342,6 +345,7 @@ export function createOpenAiConversation(
     async sendUserMessage(
       text: string,
       images?: readonly AgentToolImage[],
+      { textOnly = false } = {},
     ): Promise<LlmTurnResult> {
       closePending("the previous turn ended before the harness executed it.");
       const content: (OpenAiToolBlock & {
@@ -349,7 +353,7 @@ export function createOpenAiConversation(
       })[] = openAiToolContent({ text, images: images ?? [] });
       content[content.length - 1]!.prompt_cache_breakpoint = { mode: "explicit" };
       input.push({ role: "user", content });
-      return step();
+      return step(0, textOnly);
     },
     appendToolResults(results): void {
       let textBytes = 0;

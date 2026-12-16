@@ -2163,29 +2163,84 @@ differs from it only in relocated data operands.
 
 ### Text under later graphics
 
-Text and graphics share one bitmap: a cel drawn by add.to.pic, a screen object drawn or erased, and every
-updating screen object's per-cycle redraw repaint the text under them. show.pic clears the picture band's
-text. The engine stamps text cells with their write and drops the stamped cells a later drawing
-covers.
+**Engine caption rule.** Text and graphics share one bitmap. A live cel hides older text at the
+pixels it owns after priority and transparency checks. The engine keeps those cells so their text
+returns when the cel moves away. Erasing or redrawing restores the previous draw rectangle and
+removes newer text pixels inside it. A cel stamped into the picture replaces text only where the
+blit accepted a pixel. The PC probes below measured display writes across transparent pixels and
+the gap between cels. The effect of those full-span writes on an existing caption remains unmeasured.
+The demo pack stamps game cards over black menu rows, and a Mother Goose demo redraws its speech
+bubble over stale words. `show.pic` repaints the picture band, with window handling selected by
+the profile (F-picture-01).
 
-The demo pack paints its menu rows black and add.to.pic's the game cards over them; a Mother Goose
-demo redraws its speech bubble over stale words.
+**Direct evidence.** In KQ3 PC 2.936, `IBM_OBJS.OVL` (SHA-256
+`44f738f0896e1ef69ad2329d19a9378651277c72d32dd26e3e2a28bb4fcca7f5`), InsertObj skips transparent
+runs at `+0x00e4..+0x00e6`, rejects pixels behind higher priority at `+0x00fb..+0x00fd`
+and `+0x012f..+0x0136`, and stores accepted pixels individually at `+0x0103`. These are picture
+buffer writes. The `script.size` call sequence establishes a restore and redraw of the update
+lists (F-timing-02). F-picture-06 establishes that the `add.to.pic` control box preserves the
+visual nibble.
 
-**Specification:** The interpreters have a single screen; the spec has no separate text layer to
-describe this against.
+**Display writes on PC 3.002.107.** A controlled x86 probe of the Manhunter 1 interpreter
+used these SHA-256 identities.
 
-**Evidence:** Follows from the interpreters' single bitmap: erasing or redrawing a cel restores the
-pixels saved when it was drawn, so text written over it since then is gone. (No load-module offsets
-recorded.)
+| File           | SHA-256                                                            |
+| -------------- | ------------------------------------------------------------------ |
+| `AGI`          | `ed8b58d354e10b069a1ce137c61bfa3536b2bb9c69cc7510bc864af29daf161e` |
+| `AGIDATA.OVL`  | `bb22a87cd215ed52154d49754493e0eb2f6be5688411d8f3b7ac17c417ddae1f` |
+| `IBM_OBJS.OVL` | `ee63179fd9dacf9c8adf37b21933c8f7ad5e026cef0e2ebc2d7e7fcab622c991` |
+| `EGA_GRAF.OVL` | `717fa46283f347c4e761f71003fe062a061eda31f3c381f78fe45876bf236380` |
+
+The probe ran the two routines called at `0x30f6` and `0x3103` by `add.to.pic` separately,
+with a synthetic 3×1 cel at (40, 96) containing color 5, a transparent pixel and color 7.
+The first routine (`0x5bf9`, object overlay at `0xa3c0`, entry `+0x85`) wrote `55 42 57`
+over a picture filled with `42` for packed margin and priority `45`, and `05 02 07` for
+`05` (hex). The second routine (`0x5b8c`, call at `0x5bef` into the EGA overlay at
+`0x9e10+0x0c`) wrote all three pairs of output pixels at byte 10 on row 96, using EGA
+write mode 2 with masks `c0 30 0c`. Even the transparent middle received color 2.
+Moving the previous cel to x=44 produced writes spanning x=40 through 46, including the gap.
+
+**Cross-check on PC 2.936.** The same inputs gave the same picture bytes and EGA writes
+on KQ3. The probe used the decoded `AGI` and `AGIDATA.OVL` identified below, the
+`IBM_OBJS.OVL` identified above, and the following EGA overlay.
+
+| File           | SHA-256                                                            |
+| -------------- | ------------------------------------------------------------------ |
+| `AGI`          | `4b50c681c224326e09933170823b846e7dbe340dafc76f07ee0af990ebb93400` |
+| `AGIDATA.OVL`  | `b145061a2385d65060d944ad3a2e39a421037d11970f0dcddff4049909c04bf9` |
+| `EGA_GRAF.OVL` | `1fdf25c213c081023605147b16e41e5859ed9d929b87bebd89af62c61b8e650f` |
+
+Calls at `0x2e1b` and `0x2e28` enter `0x57cf` and `0x5762`. The first calls the object
+overlay at `0x9db0+0x06` (jump to `+0x85`). The second calls the EGA overlay at
+`0x9800+0x0c` from `0x57c5`. On both builds the display routine writes a larger span
+than the engine's accepted-pixel model. Neither probe ran the whole opcode with a caption
+on screen.
+
+**Engine model.** Text writes keep their serials and permanent coverage stays attached to the
+written screen cells. Each mask holds 32 logical pixels, with two output pixels per bit. A newer
+window or title fill can cover either of those output pixels. Window snapshots preserve the
+covered cells' ages and masks, and host image v2 stores nonempty coverage as optional metadata.
+The spec has no separate text layer.
+
+**Open probes.** On PC 2.936, place a caption across transparent and opaque cel pixels in the same
+character cell. Capture the display before and after `draw` or `add.to.pic`, then replace the glyph
+after `draw` and capture the screen after `erase` to see which pixels of the earlier glyph return.
+The engine models one glyph per cell and can preserve the surviving pixels of the latest glyph.
+For priority-only writes, place a caption and a window margin across the control box of a
+transparent cel, or across a priority-only `overlay.pic` stroke. Read the same output pixels
+immediately after the opcode and after `show.pic`. The current window and title-fill treatment
+of priority-only writes is preserved pending that observation.
 
 **Tests:** [release-interpreter-regressions.test.ts](../test/release-interpreter-regressions.test.ts),
 [object-cadence.test.ts](../test/object-cadence.test.ts),
-[text-surface.test.ts](../test/text-surface.test.ts).
+[text-surface.test.ts](../test/text-surface.test.ts),
+[parked-checkpoint.test.ts](../test/parked-checkpoint.test.ts) and
+[project-archive.test.ts](../app/test/project-archive.test.ts).
 
 ### Window update gate
 
 An open text window does not suspend the per-cycle object update: a cycling cel whose rect overlaps
-a window paints over it. The engine's text-cell masking models that overlap.
+a window paints over the text and frame pixels it owns.
 
 KQ4's closing intro window shows the cycling wave through its top border.
 

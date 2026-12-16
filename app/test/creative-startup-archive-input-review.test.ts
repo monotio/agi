@@ -95,3 +95,16 @@ test("archive offer capture faults retain the asynchronous writer contract", asy
   assert.ok(pending);
   await assert.rejects(pending, { name: "DataCloneError" });
 });
+
+test("archive preparation refuses an image fan-out that would exceed the import content budget", async () => {
+  const { data } = fixture();
+  data.provider = "openai";
+  const image = `data:image/png;base64,${btoa("a".repeat(100_000))}`;
+  const content = Array.from({ length: 64 }, () => ({ type: "input_image", image_url: image }));
+  data.transcript = [{ role: "user", content }];
+
+  await assert.rejects(
+    collectProjectArchiveEntries(data),
+    /Project reconstructed size exceeds content budget/,
+  );
+});

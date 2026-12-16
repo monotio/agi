@@ -99,7 +99,7 @@ test("a sound drag that returns before a frame keeps the note @webkit-desktop", 
   await page.mouse.down();
   await grid.dispatchEvent("lostpointercapture", { pointerId: 1 });
   await page.mouse.up();
-  await panel.getByRole("button", { name: "Tracker", exact: true }).click();
+  await panel.getByRole("tab", { name: "Tracker", exact: true }).click();
   await expect(panel.getByLabel("Voice 1, tick 300, note", { exact: true })).toHaveCount(0);
   await expect(panel.getByLabel("Voice 1, tick 120, note", { exact: true })).toHaveValue("C5");
   // Dragging a note's body out and back to its origin keeps the note at its original 60-tick length.

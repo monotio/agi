@@ -1,5 +1,6 @@
 import { validateTranscript } from "../../../src/agent/transcript.ts";
 import type { AgentRun } from "./agentRun.ts";
+import { requestTextOnly } from "./textOnlyRequest.ts";
 import type { AgentToolImage } from "../../../src/agent/agentState.ts";
 import { AGENT_TOOLS, type ToolDefinition } from "../../../src/agent/tools.ts";
 import {
@@ -105,7 +106,7 @@ export function createGeminiConversation(
     });
   }
 
-  async function step(): Promise<LlmTurnResult> {
+  async function step(textOnly = false): Promise<LlmTurnResult> {
     validateTranscript(contents, "gemini");
     const requestIndex = ++requestCount;
     const toolContent = pendingToolContent;
@@ -133,7 +134,7 @@ export function createGeminiConversation(
         // catalog constant for implicit prefix caching (like Anthropic), let our
         // deny-by-default host dispatcher enforce per-turn subsets, and send
         // mode: NONE when tools are disabled completely.
-        ...(allowedNames !== undefined && allowedNames.length === 0
+        ...(textOnly || allowedNames?.length === 0
           ? {
               toolConfig: {
                 functionCallingConfig: { mode: "NONE" },
@@ -162,7 +163,7 @@ export function createGeminiConversation(
         }
       };
 
-      const maxRetries = 2;
+      const maxRetries = textOnly ? 0 : 2;
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         const timeout = new AbortController();
         const timer = setTimeout(
@@ -358,7 +359,7 @@ export function createGeminiConversation(
       }
     };
 
-    const result = await (run ? run.request(send) : send());
+    const result = await (textOnly ? requestTextOnly(run, send) : run ? run.request(send) : send());
     const usage = geminiUsage(result.latestUsage);
     const hitShare = cacheHitShare(usage);
     const telemetry: LlmRequestTelemetry = {
@@ -452,10 +453,11 @@ export function createGeminiConversation(
     async sendUserMessage(
       text: string,
       images?: readonly AgentToolImage[],
+      { textOnly = false } = {},
     ): Promise<LlmTurnResult> {
       closePending("the previous turn ended before the harness executed it.");
       contents.push({ role: "user", parts: geminiUserParts({ text, images: images ?? [] }) });
-      return step();
+      return step(textOnly);
     },
     appendToolResults(results): void {
       let textBytes = 0;

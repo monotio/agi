@@ -32,7 +32,7 @@ export const ROOM_TOOLS: readonly ToolDefinition[] = [
     name: "write_room",
     description: toolDescription(
       "write_room",
-      `Compile a complete room scaffold with picture, ego, spawn, edge exits and command interactions; title and description record the room intent. Resource references are integer IDs or reserved binding names, not quoted numbers. Registers needed words while preserving IDs. Use expectedRevision "${resourceCacheHint(null)}" for a new room; otherwise match its revision. Picture, ego view and objects must exist; exit rooms can be authored later. Leaves boot logic intact and returns revision, bindings, commands and intent updates.`,
+      `Compile a complete room scaffold with picture, ego, spawn, edge exits and command interactions; title and description record the room intent. Resource references are integer IDs or reserved binding names, not quoted numbers. Registers needed words while preserving IDs. Use expectedRevision "${resourceCacheHint(null)}" for a new room; otherwise match its revision. Picture, ego view and objects must exist; exit rooms can be authored later. Cel 0 is ego's neutral pose. Set room_ego_scripted while a cutscene controls ego's cels. Leaves boot logic intact and returns revision, bindings, commands and intent updates.`,
     ),
     parameters: parameterDescriptions("write_room", {
       type: "object",
@@ -321,8 +321,12 @@ export function executeRoomTool(
       "room_ego_current_x",
       "room_ego_current_y",
     ] as const;
+    const scriptedName = "room_ego_scripted";
     const reserved = executeAuthoringTool(staged, "reserve_name", {
-      bindings: variableNames.map((name) => ({ name, kind: "variable", id: null })),
+      bindings: [
+        ...variableNames.map((name) => ({ name, kind: "variable", id: null })),
+        { name: scriptedName, kind: "flag", id: null },
+      ],
     });
     if (!reserved?.success)
       throw new Error(reserved?.error ?? "Could not allocate room variables.");
@@ -337,20 +341,24 @@ export function executeRoomTool(
     const previousYVariable = roomVariables["room_ego_previous_y"]!;
     const currentXVariable = roomVariables["room_ego_current_x"]!;
     const currentYVariable = roomVariables["room_ego_current_y"]!;
+    const direction = systemOperand("variable", 6, staged.authoring.bindings);
     const lines = [
       `if (isset(${systemOperand("flag", 5, staged.authoring.bindings)})) {`,
       `  assignn(v${pictureVariable}, ${picture}); load.pic(v${pictureVariable}); draw.pic(v${pictureVariable}); show.pic();`,
       `  set.horizon(${horizon}); load.view(${egoView}); animate.obj(0); set.view(0, ${egoView});`,
       `  assignn(v${stepTimeVariable}, 1); step.time(0, v${stepTimeVariable});`,
       `  assignn(v${cycleTimeVariable}, 3); cycle.time(0, v${cycleTimeVariable});`,
+      `  reset(${scriptedName}); set.cel(0, 0);`,
       `  position(0, ${x}, ${y}); draw(0); normal.motion(0); normal.cycle(0); stop.cycling(0);`,
       `  get.posn(0, v${previousXVariable}, v${previousYVariable});`,
-      `  assignn(${systemOperand("variable", 6, staged.authoring.bindings)}, 0); player.control(); accept.input();`,
+      `  assignn(${direction}, 0); player.control(); accept.input();`,
       `}`,
       `get.posn(0, v${currentXVariable}, v${currentYVariable});`,
-      `if (equaln(${systemOperand("variable", 6, staged.authoring.bindings)}, 0)) { stop.cycling(0); }`,
-      `if (!equaln(${systemOperand("variable", 6, staged.authoring.bindings)}, 0) && (!equalv(v${currentXVariable}, v${previousXVariable}) || !equalv(v${currentYVariable}, v${previousYVariable}))) { start.cycling(0); }`,
-      `if (equalv(v${currentXVariable}, v${previousXVariable}) && equalv(v${currentYVariable}, v${previousYVariable})) { stop.cycling(0); }`,
+      `if (!isset(${scriptedName})) {`,
+      `  if (!equaln(${direction}, 0) && (!equalv(v${currentXVariable}, v${previousXVariable}) || !equalv(v${currentYVariable}, v${previousYVariable}))) {`,
+      `    start.cycling(0);`,
+      `  } else { stop.cycling(0); set.cel(0, 0); }`,
+      `}`,
       `assignv(v${previousXVariable}, v${currentXVariable}); assignv(v${previousYVariable}, v${currentYVariable});`,
     ];
     const warnings: string[] = [];
@@ -457,6 +465,7 @@ export function executeRoomTool(
     const bindings = Object.fromEntries(
       Object.entries(authoring.bindings).filter(
         ([name]) =>
+          name === scriptedName ||
           variableNames.includes(name as (typeof variableNames)[number]) ||
           !Object.hasOwn(state.authoring.bindings, name),
       ),

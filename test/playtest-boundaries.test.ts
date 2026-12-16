@@ -4,23 +4,39 @@ import { createAgentSessionState } from "../src/agent/agentState.ts";
 import { assembleLogic } from "../src/logic/assembler.ts";
 import { buildView } from "../src/view/view.ts";
 import { Engine } from "../src/runtime/engine.ts";
+import { OVERLAY_PICTURE } from "../src/runtime/textSurface.ts";
 import { openContainer } from "../src/container/container.ts";
 import { playtestRoom } from "../src/agent/playtest.ts";
 import { validateVarAssertion } from "../src/agent/gameTestSteps.ts";
 
-function world(caption = false) {
+function world(caption?: {
+  width: number;
+  height: number;
+  pixels: number[];
+  y?: number;
+  rewrite?: boolean;
+}) {
   const state = createAgentSessionState();
+  const { width = 1, height = 1, pixels = [1] } = caption ?? {};
   state.container.putResource("picture", 1, Uint8Array.of(0xf0, 2, 0xf8, 0, 0, 0xff));
   state.container.putResource(
     "view",
     0,
-    buildView({ loops: [{ cels: [{ width: 1, height: 1, pixels: [1] }] }] }),
+    buildView({ loops: [{ cels: [{ width, height, pixels, transparentColor: 0 }] }] }),
   );
   for (const [num, source] of [
     [0, "if(equaln(v0,0)){new.room(1);}call(1);return;"],
     [
       1,
-      `if(isset(f5)){configure.screen(0,23,24);load.pic(v0);draw.pic(v0);show.pic();load.view(0);animate.obj(o0);set.view(o0,0);position(o0,${caption ? "40,100" : "80,120"});${caption ? 'display(12,10,"B");' : ""}draw(o0);accept.input();}return;`,
+      `if(isset(f5)){
+        configure.screen(0,23,24);load.pic(v0);draw.pic(v0);show.pic();load.view(0);
+        animate.obj(o0);set.view(o0,0);
+        position(o0,${caption ? `40,${caption.y ?? 100}` : "80,120"});
+        ${caption ? 'display(12,9,"ABC");' : ""}
+        draw(o0);
+        ${caption?.rewrite ? 'stop.update(o0);display(12,10,"B");' : ""}
+        accept.input();
+      }return;`,
     ],
   ] as const)
     state.container.putResource(
@@ -90,12 +106,58 @@ test("consecutive one-cycle goals account for the preceding queued stop", () => 
 });
 
 test("visible text assertions reject captions occluded in the presented surface", () => {
-  const { state, engine } = world(true);
-  assert.match(engine.textRow(12), /B/);
-  assert.equal(engine.textCells[(12 * 40 + 10) * 2], 0);
+  const { state, engine } = world({ width: 1, height: 1, pixels: [1] });
+  assert.match(engine.textRow(12), /ABC/);
+  const { text, windowOverlay } = engine.getPresentation();
+  assert.equal(text[(12 * 40 + 10) * 2], "B".charCodeAt(0));
+  const overlay = new Uint8Array(320 * 200);
+  overlay[100 * 320 + 80] = OVERLAY_PICTURE;
+  overlay[100 * 320 + 81] = OVERLAY_PICTURE;
+  assert.deepEqual(windowOverlay, overlay);
+
+  for (const text of ["A", "C"]) {
+    const result = playtestRoom(state, { room: 1, steps: [], expect: { text } });
+    assert.equal(result.success, true, result.error);
+  }
+  for (const text of ["B", "ABC", "A C"]) {
+    const result = playtestRoom(state, { room: 1, steps: [], expect: { text } });
+    assert.equal(result.success, false, JSON.stringify(text));
+    assert.match(result.error ?? "", /Expected visible text/);
+    assert.deepEqual(result.details?.["text"], ["         A C"]);
+  }
+});
+
+test("a cel that covers all 64 pixels of a caption cell hides its letter", () => {
+  const { state, engine } = world({
+    width: 4,
+    height: 8,
+    pixels: Array<number>(32).fill(1),
+    y: 103,
+  });
+  const overlay = new Uint8Array(320 * 200);
+  for (let y = 96; y < 104; y++) overlay.fill(OVERLAY_PICTURE, y * 320 + 80, y * 320 + 88);
+  assert.deepEqual(engine.getPresentation().windowOverlay, overlay);
   const result = playtestRoom(state, { room: 1, steps: [], expect: { text: "B" } });
   assert.equal(result.success, false);
   assert.match(result.error ?? "", /Expected visible text/);
+});
+
+test("transparent cel pixels leave neighboring caption cells readable", () => {
+  const { state } = world({ width: 5, height: 1, pixels: [1, 0, 0, 0, 0] });
+  const visible = playtestRoom(state, { room: 1, steps: [], expect: { text: "C" } });
+  assert.equal(visible.success, true, visible.error);
+  const hidden = playtestRoom(state, { room: 1, steps: [], expect: { text: "B" } });
+  assert.equal(hidden.success, false);
+  assert.match(hidden.error ?? "", /Expected visible text/);
+});
+
+test("rewriting a caption above a cel exposes its cell while its neighbor stays masked", () => {
+  const { state } = world({ width: 5, height: 1, pixels: [1, 0, 0, 0, 1], rewrite: true });
+  const visible = playtestRoom(state, { room: 1, steps: [], expect: { text: "AB" } });
+  assert.equal(visible.success, true, visible.error);
+  const hidden = playtestRoom(state, { room: 1, steps: [], expect: { text: "C" } });
+  assert.equal(hidden.success, false);
+  assert.match(hidden.error ?? "", /Expected visible text/);
 });
 
 test("variable assertions reject mixed exact values and ranges", () => {

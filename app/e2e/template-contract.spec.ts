@@ -1,4 +1,4 @@
-import { expect, test } from "./test.ts";
+import { expect, reviewShot, test } from "./test.ts";
 import type { Page } from "@playwright/test";
 import {
   gameHint,
@@ -58,7 +58,7 @@ test("the template menu bar drives save and restore on the text surface", async 
   await page.keyboard.press("Escape");
   await expectModal(page, "menu");
   const bar = await screenText(page);
-  for (const word of ["File", "Speed", "Sound", "Help"]) expect(bar).toContain(word);
+  for (const word of ["File", "Action", "Speed", "Sound", "Help"]) expect(bar).toContain(word);
   for (const item of ["Save Game", "Restore Game", "Restart Game", "Quit"])
     expect(bar).toContain(item);
 
@@ -107,39 +107,40 @@ test("the template menu bar drives save and restore on the text surface", async 
   await waitForCycles(page, 2);
 });
 
-test("the death box offers restore, restart and quit on the text surface", async ({ page }) => {
+test("the native death window keeps the menu, parser and recovery shortcuts available", async ({
+  page,
+}) => {
   await bootAgentGame(page);
 
-  // The stub room wires said("die") to call(255): the shared death logic
-  // stops movement, plays the sting and redraws its box every cycle while
-  // the dead flag is set — no modal, the interpreter keeps running.
   await typeCommand(page, "die");
   await expect.poll(() => screenText(page), { timeout: 10_000 }).toContain("You have died.");
-  await expect.poll(() => screenText(page)).toContain("1-3, SPACE, ENTER");
-  for (const choice of ["Restore", "Restart", "Quit"])
-    expect(await screenText(page)).toContain(choice);
+  await expect.poll(() => screenText(page)).toContain("Press F7 to restore");
+  await expect(page.getByTestId("input-line")).toBeEnabled();
+  await expectModal(page, null);
+  await reviewShot(page, "template-death-window");
+
+  await page.keyboard.press("Escape");
+  await expectModal(page, "menu");
+  await expect.poll(() => screenText(page)).toContain("Restore Game");
+  await page.keyboard.press("Escape");
   await expectModal(page, null);
 
-  // Choice 3 is Quit: the engine's own confirmation window opens over the
-  // box with the original 2.936 wording (docs/fidelity.md F-persistence-05),
-  // and ESC declines back to the still-dead world.
-  await page.keyboard.press("3");
+  await typeCommand(page, "look");
+  await expect.poll(() => screenText(page)).toContain("You are dead.");
+
+  await typeCommand(page, "quit");
   await expect.poll(() => screenText(page)).toContain("Press ENTER to quit.");
   expect(await screenText(page)).toContain("Press ESC to keep playing.");
   await page.keyboard.press("Escape");
   await expect.poll(() => screenText(page)).toContain("You have died.");
 
-  // Choice 1 is Restore: the real selector opens and ESC cancels it; the box
-  // redraws, still dead — a cancelled selector never strands the player.
-  await page.keyboard.press("1");
+  await page.keyboard.press("F7");
   await expectModal(page, "restore");
   await page.keyboard.press("Escape");
   await expectModal(page, null);
   await expect.poll(() => screenText(page)).toContain("You have died.");
 
-  // Choice 2 is Restart: f16 bypasses the prompt, the world reboots into
-  // room 1 and its entry description prints again.
-  await page.keyboard.press("2");
+  await page.keyboard.press("F9");
   await expectModal(page, "print");
   await expect.poll(() => screenText(page)).toContain("generated room 1");
   await page.keyboard.press("Enter");

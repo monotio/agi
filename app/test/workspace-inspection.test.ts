@@ -622,6 +622,39 @@ test("a followup arriving during a tool runs after its result without replaying 
   }
 });
 
+test("a dropped connection leaves a dispatched follow-up unconfirmed after reopening", async () => {
+  const session = inspectionFixture();
+  const start = Promise.withResolvers<void>();
+  let requests = 0;
+  const options = {
+    session,
+    profileId: "2.936" as const,
+    config: () => ({ provider: "stub" as const, model: "stub", apiKey: "" }),
+    conversation: (): UnifiedConversation => ({
+      ...scriptedConversation([], []),
+      async sendUserMessage() {
+        if (++requests > 1) throw new Error("Connection closed");
+        await start.promise;
+        return { text: "The scene starts at the lake.", toolCalls: [] };
+      },
+    }),
+  };
+  try {
+    const agent = createWorkspaceAgent(options);
+    const running = agent.submit({ instruction: "Describe the scene", mode: "play" });
+    agent.steer("Where does the path lead?");
+    start.resolve();
+    await assert.rejects(running, /Connection closed/);
+    await agent.retryChatSave();
+    const reopened = createWorkspaceAgent(options);
+    assert.equal(reopened.current().messages.at(-1)?.delivery, "queued");
+    assert.equal(requests, 2);
+  } finally {
+    start.resolve();
+    session.dispose();
+  }
+});
+
 test("cancellation records an undelivered followup and save retry never resends it", async () => {
   const session = inspectionFixture();
   const entered = Promise.withResolvers<void>();

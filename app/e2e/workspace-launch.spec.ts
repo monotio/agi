@@ -428,66 +428,106 @@ test("create a Launch for Room 2 with a flag and Came from, select it, Restart R
   await page.getByRole("menuitem", { name: "Flag" }).click();
   await expect(page.getByTestId("launch-row-flag")).toBeVisible();
 
-  // Renumbering publishes a new keyed row; wait for its rendered value before toggling.
-  const flagSelect = page.getByTestId("launch-flag-select");
-  await flagSelect.selectOption("70");
-  await expect(flagSelect).toHaveAttribute("value", "70");
-  const flagToggle = page.getByTestId("launch-flag-toggle");
-  if ((await flagToggle.getAttribute("aria-checked")) === "false") await flagToggle.click();
-  await expect(flagToggle).toHaveAttribute("aria-checked", "true");
+  await workspaceSaved(page);
+  const flagStages = await page.evaluateHandle(() => {
+    const session = (
+      window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
+    ).__AGI_PROJECT__.getSession();
+    const stage = session.stage;
+    const holds = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    let writes = 0;
+    session.stage = async (changes) => {
+      const hold = holds[writes++];
+      if (!hold) throw new Error("Unexpected Launch edit");
+      await hold.promise;
+      return stage.call(session, changes);
+    };
+    return {
+      entered() {
+        return writes;
+      },
+      releaseFirst() {
+        holds[0]!.resolve();
+      },
+      releaseAll() {
+        session.stage = stage;
+        for (const hold of holds) hold.resolve();
+      },
+    };
+  });
 
-  // 6. Select the launch for run
-  const selectRunBtn = page.getByTestId("launch-select-for-run");
-  if (await selectRunBtn.isVisible()) {
-    await selectRunBtn.click();
+  try {
+    // The Flag 70 row can be toggled while renumbering is still saving.
+    const flagSelect = page.getByTestId("launch-flag-select");
+    await flagSelect.selectOption("70");
+    await expect.poll(() => flagStages.evaluate((stages) => stages.entered())).toBe(1);
+    await expect(flagSelect).toHaveValue("70");
+    const flagToggle = page.getByTestId("launch-flag-toggle");
+    if ((await flagToggle.getAttribute("aria-checked")) === "false") await flagToggle.click();
+    await expect(flagToggle).toHaveAttribute("aria-checked", "true");
+
+    // 6. Select the launch for run
+    const selectRunBtn = page.getByTestId("launch-select-for-run");
+    if (await selectRunBtn.isVisible()) {
+      await selectRunBtn.click();
+    }
+    await expect(page.getByTestId("launch-selected-badge")).toBeVisible();
+    await expect(page.getByTestId("launch-selected-badge")).toHaveText("✓ Selected for run");
+
+    // Screenshot showing configured launch with rows
+    await page.screenshot({
+      path: test.info().outputPath("launch-configured-1440.png"),
+      animations: "disabled",
+      scale: "css",
+    });
+
+    // Capture responsive screenshots of the editor
+    await page.setViewportSize({ width: 1063, height: 815 });
+    await page.screenshot({
+      path: test.info().outputPath("launch-editor-1063.png"),
+      animations: "disabled",
+      scale: "css",
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({
+      path: test.info().outputPath("launch-editor-390.png"),
+      animations: "disabled",
+      scale: "css",
+    });
+    if (process.env["CI"] && browserName === "webkit") {
+      const shot = await page.screenshot({ animations: "disabled", scale: "css" });
+      console.log(`LAUNCH_SHOT:launch-editor-webkit-390:${shot.toString("base64")}`);
+    }
+
+    // Return to desktop viewport
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // Verify dropdown shows the launch selected with ✓
+    await page.getByTestId("workspace-update-menu").click();
+    const menuLaunch = page.getByRole("menuitem", { name: "Launch 1" });
+    await expect(menuLaunch).toBeVisible();
+    await expect(menuLaunch).toContainText("✓");
+    await page.screenshot({
+      path: test.info().outputPath("launch-menu-1440.png"),
+      animations: "disabled",
+      scale: "css",
+    });
+    await page.keyboard.press("Escape");
+
+    // 7. The button names the selected launch; click it to start Room 2 with it.
+    await expect(action).toHaveAccessibleName(/ Meadow with the launch Launch 1$/);
+    await action.click();
+    await expect(action).toBeDisabled();
+    expect((await textHook(page)).room).toBe(1);
+    await flagStages.evaluate((stages) => stages.releaseFirst());
+    await expect.poll(() => flagStages.evaluate((stages) => stages.entered())).toBe(2);
+    await expect(flagSelect).toHaveValue("70");
+    await expect(flagToggle).toHaveAttribute("aria-checked", "true");
+  } finally {
+    await flagStages.evaluate((stages) => stages.releaseAll());
+    await flagStages.dispose();
   }
-  await expect(page.getByTestId("launch-selected-badge")).toBeVisible();
-  await expect(page.getByTestId("launch-selected-badge")).toHaveText("✓ Selected for run");
-
-  // Screenshot showing configured launch with rows
-  await page.screenshot({
-    path: test.info().outputPath("launch-configured-1440.png"),
-    animations: "disabled",
-    scale: "css",
-  });
-
-  // Capture responsive screenshots of the editor
-  await page.setViewportSize({ width: 1063, height: 815 });
-  await page.screenshot({
-    path: test.info().outputPath("launch-editor-1063.png"),
-    animations: "disabled",
-    scale: "css",
-  });
-
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({
-    path: test.info().outputPath("launch-editor-390.png"),
-    animations: "disabled",
-    scale: "css",
-  });
-  if (process.env["CI"] && browserName === "webkit") {
-    const shot = await page.screenshot({ animations: "disabled", scale: "css" });
-    console.log(`LAUNCH_SHOT:launch-editor-webkit-390:${shot.toString("base64")}`);
-  }
-
-  // Return to desktop viewport
-  await page.setViewportSize({ width: 1440, height: 900 });
-
-  // Verify dropdown shows the launch selected with ✓
-  await page.getByTestId("workspace-update-menu").click();
-  const menuLaunch = page.getByRole("menuitem", { name: "Launch 1" });
-  await expect(menuLaunch).toBeVisible();
-  await expect(menuLaunch).toContainText("✓");
-  await page.screenshot({
-    path: test.info().outputPath("launch-menu-1440.png"),
-    animations: "disabled",
-    scale: "css",
-  });
-  await page.keyboard.press("Escape");
-
-  // 7. The button names the selected launch; click it to start Room 2 with it.
-  await expect(action).toHaveAccessibleName(/ Meadow with the launch Launch 1$/);
-  await action.click();
   await expect.poll(() => screenText(page)).toContain("Flag 70 is active");
   await page.screenshot({
     path: test.info().outputPath("launch-run1-1440.png"),

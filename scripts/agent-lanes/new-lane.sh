@@ -113,6 +113,11 @@ lanes=${AGI_LANES_DIR:-$HOME/repos/agi-wt}
 mkdir -p "$lanes"
 lanes=$(cd "$lanes" && pwd -P)
 worktree=$lanes/$name
+case "${AGI_LANE_REPO_DIR:-}" in
+  "") ;;
+  *[!a-zA-Z0-9_-]*) fail 'Invalid AGI_LANE_REPO_DIR.' ;;
+  *) worktree=$worktree/$AGI_LANE_REPO_DIR ;;
+esac
 [ ! -e "$worktree" ] && [ ! -L "$worktree" ] || fail "Lane directory already exists: $worktree"
 git worktree add -q -b "$branch" "$worktree" "$base"
 cd "$worktree"

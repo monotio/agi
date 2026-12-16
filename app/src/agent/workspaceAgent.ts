@@ -30,6 +30,7 @@ import {
   LlmResponseError,
   LlmRefusalError,
   type LlmConfig,
+  type LlmTurnResult,
   type UnifiedConversation,
 } from "./llmClient.ts";
 import { providerFailureDetail } from "./providerFailure.ts";
@@ -48,6 +49,7 @@ import {
 } from "../../../src/agent/tools.ts";
 import { referenceManifest } from "../../../src/agent/referenceTools.ts";
 import {
+  AgentCandidateError,
   captureAgentWorkspace,
   describeWorkspaceDefects,
 } from "../../../src/authoring/projectAgentCandidate.ts";
@@ -117,6 +119,22 @@ function stoppedNotice(
 }
 const HANDOFF =
   "Summarize this task for a different model using the compaction summary pattern: objective, decisions, completed changes, unresolved work, resource identifiers, and next steps. Return only the summary. Preserve user constraints. Omit thinking blocks, credentials and protocol records.";
+const FOLLOWUP_ANSWER = "Follow-up answer:";
+
+function followupReply(turn: LlmTurnResult): string {
+  const text = turn.text?.trim() ?? "";
+  const marked = text.match(/^Follow-up answer:[ \t]*([\s\S]*)/im)?.[1];
+  if (marked !== undefined) return marked.trim();
+  if (!turn.toolCalls.length) return text;
+  // With tools, unmarked prose can be a progress update. Providers without
+  // message phases use the requested answer label above.
+  return (turn.assistantMessages ?? [])
+    .filter((message) => message.phase === "final_answer")
+    .map((message) => message.text)
+    .join("\n")
+    .trim();
+}
+
 class CreatorTestReviewRequired extends Error {}
 export interface AgentReview {
   readonly proposal: ProjectProposal;
@@ -796,16 +814,17 @@ export function createWorkspaceAgent(options: Options) {
     error = "";
     progress.length = 0;
     let base = readOnly ? session.workingSnapshot() : session.model.capture();
-    let workspace = readOnly
-      ? undefined
-      : captureAgentWorkspace({
-          draft: new ProjectDraft(base.documents()),
-          files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
-          profileId,
-          baseDocuments: base.lastAdmissibleBuild!.documents(),
-          baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
-          allowMissingRooms: session.allowMissingRooms,
-        });
+    function captureWorkspace(documents: Readonly<Record<string, ProjectContent>>) {
+      return captureAgentWorkspace({
+        draft: new ProjectDraft(documents),
+        files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
+        profileId,
+        baseDocuments: base.lastAdmissibleBuild!.documents(),
+        baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
+        allowMissingRooms: session.allowMissingRooms,
+      });
+    }
+    let workspace = readOnly ? undefined : captureWorkspace(base.documents());
     if (workspace) notice = describeWorkspaceDefects(workspace.defects);
     let staged: ReturnType<ReturnType<typeof captureAgentWorkspace>["openToolState"]> | undefined;
     let inspection: ReturnType<typeof createProjectInspection> | undefined;
@@ -813,7 +832,7 @@ export function createWorkspaceAgent(options: Options) {
       if (!workspace) throw new Error("Editing is unavailable during inspection.");
       return workspace;
     }
-    let notes: string | undefined;
+    let stagedNotes: string | undefined;
     let finishStatus = "";
     let finishLines: readonly string[] = [];
     // Why a turn with no change and no reply stopped: the first tool failure of
@@ -821,11 +840,18 @@ export function createWorkspaceAgent(options: Options) {
     // the agent withdrew its changes after that failure.
     let stopFailure: string | undefined;
     let withdrew = false;
-    const prepared = new Map<string, ProjectChange>();
     let scene: Awaited<ReturnType<typeof selectionScene>> = {};
     let selection = readOnly
       ? undefined
       : workspaceSelection(context, base.documents(), PROFILES[profileId]!, scene);
+    function withStagedNotes(changes: readonly ProjectChange[]) {
+      return stagedNotes === undefined
+        ? changes
+        : [
+            ...changes.filter((change) => change.key !== "notes"),
+            { key: "notes", content: stagedNotes },
+          ];
+    }
     function projectDriver() {
       if (readOnly)
         return createProjectAgentDriver({
@@ -840,97 +866,82 @@ export function createWorkspaceAgent(options: Options) {
       return createProjectAgentDriver({
         ...captured,
         propose(label, changes) {
-          const coordinated =
-            notes === undefined
-              ? changes
-              : [
-                  ...changes.filter((change) => change.key !== "notes"),
-                  { key: "notes", content: notes },
-                ];
-          const combined = [
-            ...new Map(
-              [...prepared.values(), ...coordinated].map((change) => [change.key, change]),
-            ).values(),
-          ];
-          return staged ? staged.finish(label, combined) : captured.propose(label, combined);
+          const replacesNotes = changes.some((change) => change.key === "notes");
+          const coordinated = replacesNotes ? changes : withStagedNotes(changes);
+          const proposal = staged
+            ? staged.finish(label, coordinated)
+            : captured.propose(label, coordinated);
+          if (replacesNotes) stagedNotes = undefined;
+          return proposal;
         },
       });
     }
     let driver = projectDriver();
     let selectionReview = "";
     let forceReview = false;
-    function stagedDocuments() {
+    let stagedLabel: string | undefined;
+    function stagedProposal() {
       const offered = driver.pending();
-      const native = staged?.finish(chatTitle(instruction), offered?.changes() ?? []);
+      const label = offered?.label ?? stagedLabel ?? chatTitle(instruction);
+      const coordinated = withStagedNotes(offered?.changes() ?? []);
+      const changes = staged?.finish(label, coordinated).changes() ?? coordinated;
       const documents = { ...editWorkspace().documents() };
-      for (const change of [
-        ...prepared.values(),
-        ...(native?.changes() ?? []),
-        ...(offered?.changes() ?? []),
-      ]) {
-        if (change.content === null) delete documents[change.key];
-        else documents[change.key] = change.content;
+      for (const { key, content } of changes) {
+        if (content === null) delete documents[key];
+        else documents[key] = content;
       }
-      if (notes !== undefined) documents["notes"] = notes;
-      return documents;
+      // A native edit can supersede the earlier proposal's title without
+      // supplying a new one. Review and History must describe the same edit.
+      const revised =
+        !offered &&
+        (awaitingFollowupAnswer || followupAnswers.length > 0) &&
+        (changes.length > 0 || stagedNotes !== undefined);
+      return session.model.propose(
+        base,
+        revised ? "Revised game edits" : label,
+        diffProjectDocuments(base.documents(), documents),
+      );
     }
-    function hasHandoverDocuments() {
+    function hasHandoverDocuments(proposal: ProjectProposal) {
       if (persisted.some((entry) => entry.commit !== null)) return true;
       const current = session.model.capture();
       const changes = mergeAgentTestChanges(
         base.documents(),
         current.documents(),
-        diffProjectDocuments(base.documents(), stagedDocuments()),
+        proposal.changes(),
         PROFILES[profileId]!,
       );
       return session.model.propose(current, "Handover", changes).changes().length > 0;
     }
-    function handoverState() {
-      const candidate = captureAgentWorkspace({
-        draft: new ProjectDraft(stagedDocuments()),
-        files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
-        profileId,
-        baseDocuments: base.lastAdmissibleBuild!.documents(),
-        baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
-        allowMissingRooms: session.allowMissingRooms,
-      }).openToolState().state;
+    function handoverState(proposal: ProjectProposal) {
+      const candidate = captureWorkspace(proposal.documents()).openToolState().state;
       candidate.readCommittedTests = () => session.model.capture().read("tests")?.content;
       candidate.finishTestsBase = base.read("tests")?.content ?? null;
       return candidate;
     }
-    function stageChanges(label: string, changes: readonly ProjectChange[]) {
-      const offered = driver.pending();
-      const native = staged?.finish(label, offered?.changes() ?? []);
-      const combined = new Map(
-        [
-          ...prepared.values(),
-          ...(native?.changes() ?? []),
-          ...(offered?.changes() ?? []),
-          ...changes,
-        ].map((change) => [change.key, change]),
-      );
-      const checked = session.model.propose(base, label, [...combined.values()]);
-      editWorkspace().propose(label, checked.changes());
-      const next = captureAgentWorkspace({
-        draft: new ProjectDraft(checked.documents()),
-        files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
-        profileId,
-        baseDocuments: base.lastAdmissibleBuild!.documents(),
-        baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
-        allowMissingRooms: session.allowMissingRooms,
-      });
-      const nextSelection = workspaceSelection(
-        context,
-        checked.documents(),
-        PROFILES[profileId]!,
-        scene,
-      );
-      prepared.clear();
-      for (const change of checked.changes()) prepared.set(change.key, change);
+    function openWorkspace(documents: Readonly<Record<string, ProjectContent>>, label?: string) {
+      const next = captureWorkspace(documents);
+      const nextSelection = workspaceSelection(context, documents, PROFILES[profileId]!, scene);
       workspace = next;
+      stagedLabel = label;
       staged = undefined;
+      stagedNotes = undefined;
       selection = nextSelection;
       driver = projectDriver();
+    }
+    function stageChanges(
+      label: string,
+      candidate: ProjectProposal,
+      changes: readonly ProjectChange[],
+    ) {
+      const documents = { ...candidate.documents() };
+      for (const { key, content } of changes) {
+        if (content === null) delete documents[key];
+        else documents[key] = content;
+      }
+      const captured = editWorkspace();
+      captured.propose(label, diffProjectDocuments(captured.documents(), documents));
+      openWorkspace(documents, label);
     }
     const config = options.config();
     if (!automatic) beginProviderTask(config.budgetUsd ?? DEFAULT_TASK_BUDGET_USD);
@@ -973,35 +984,119 @@ export function createWorkspaceAgent(options: Options) {
       for (const text of actionQueue ?? []) provider?.recordInterruption?.(text);
       actionQueue = [];
     }
-    async function receiveNextSteps() {
-      if (!nextSteps.length) return undefined;
+    let awaitingFollowupAnswer = false;
+    let followupAnswerStart = 0;
+    const followupAnswers: { text: string; needsHandover: boolean }[] = [];
+    let followupPhase: "none" | "reading" | "editing" | "finish rejected" = "none";
+    let followupAnswerMark = 0;
+    let hadFollowupFailure = false;
+    function abandonFollowup() {
+      if (followupPhase === "none") return;
+      followupAnswers.length = Math.min(followupAnswers.length, followupAnswerMark);
+      followupAnswerStart = Math.min(followupAnswerStart, followupAnswerMark);
+      awaitingFollowupAnswer = true;
+      followupPhase = "none";
+      hadFollowupFailure = false;
+    }
+    function keepFollowupAnswer(turn: LlmTurnResult, batchFailed = false) {
+      if (!awaitingFollowupAnswer && followupAnswerStart === followupAnswers.length) return;
+      if (batchFailed) {
+        followupAnswers.length = followupAnswerStart;
+        awaitingFollowupAnswer = true;
+        return;
+      }
+      if (turn.stopReason === "refusal" || turn.stopReason === "max_tokens") return;
+      const answer = followupReply(turn);
+      if (!answer) return;
+      const needsHandover =
+        !readOnly &&
+        Boolean(validatedHandover || staged || stagedNotes !== undefined || driver.pending());
+      followupAnswers[followupAnswerStart] = { text: answer, needsHandover };
+      awaitingFollowupAnswer = false;
+    }
+    async function receiveNextSteps(textOnly = false) {
       assertLive();
       const receiving = nextSteps;
       nextSteps = [];
-      chat.messages = chat.messages.map((message) =>
-        receiving.some((step) => step.id === message.id)
-          ? { ...message, delivery: "received" }
-          : message,
+      if (
+        !textOnly &&
+        !readOnly &&
+        (followupPhase === "none" || (followupPhase === "reading" && validatedHandover))
+      ) {
+        followupPhase = "reading";
+        followupAnswerMark = followupAnswers.length;
+        hadFollowupFailure = false;
+      }
+      awaitingFollowupAnswer = true;
+      followupAnswerStart = followupAnswers.length;
+      const questions = receiving.map((step) => step.text);
+      const instruction = textOnly
+        ? "The task has finished. Use the conversation and final tool results to answer every outstanding creator follow-up directly. Give only the answer text. Mention any requested changes still needed."
+        : `Follow-up for the current task. Keep this turn's original capabilities and context. Reconsider pending changes before handover. Give a direct written answer to every unanswered follow-up. When including the answer alongside tool calls, put it last and start it on a new line with "${FOLLOWUP_ANSWER}". Use that label only when you can answer all outstanding follow-ups. Keep progress updates separate.`;
+      const response = await provider!.sendUserMessage(
+        [instruction, ...questions].join("\n\n"),
+        undefined,
+        textOnly ? { textOnly: true } : undefined,
       );
-      notify();
-      return provider!.sendUserMessage(
-        `Follow-up for the current task. Keep this turn's original capabilities and context. Reconsider pending changes before handover.\n${receiving.map((step) => step.text).join("\n\n")}`,
-      );
+      if (textOnly && response.toolCalls.length)
+        provider!.appendToolResults(
+          response.toolCalls.map((call) => ({
+            toolCallId: call.id,
+            result: {
+              success: false,
+              error: "The task finished. This request is for a written reply.",
+            },
+          })),
+        );
+      assertLive();
+      if (receiving.length) {
+        chat.messages = chat.messages.map((message) =>
+          receiving.some((step) => step.id === message.id)
+            ? { ...message, delivery: "received" }
+            : message,
+        );
+        notify();
+      }
+      return response;
     }
     let handedOver = false;
+    let validatedHandover:
+      | {
+          proposal: ProjectProposal;
+          status: string;
+          lines: readonly string[];
+          selectionReview: string;
+        }
+      | undefined;
+    let retainedHandover = false;
+    function retainPreviousHandover() {
+      if (!validatedHandover) return undefined;
+      assertLive();
+      acceptingSteps = false;
+      retainedHandover = true;
+      forceReview = true;
+      finishStatus = validatedHandover.status;
+      finishLines = validatedHandover.lines;
+      selectionReview = validatedHandover.selectionReview;
+      abandonFollowup();
+      return validatedHandover.proposal;
+    }
+    function openNativeToolState(tool: string) {
+      if (driver.pending() && tool !== "read_diagnostic") {
+        const proposal = stagedProposal();
+        if (ASK_TOOLS.includes(tool)) return handoverState(proposal);
+        openWorkspace(proposal.documents(), proposal.label);
+      }
+      staged ??= editWorkspace().openToolState();
+      staged.state.readCommittedTests = () => session.model.capture().read("tests")?.content;
+      staged.state.finishTestsBase = base.read("tests")?.content ?? null;
+      return staged.state;
+    }
     let capturedRuntime: WorkspaceAgentRuntime = {};
     let failedSave: { cause: unknown } | undefined;
-    async function offer(text: string) {
+    async function offer(proposal: ProjectProposal, text: string) {
       assertLive();
-      const offered = driver.pending();
-      const native = staged?.finish(chatTitle(instruction), offered?.changes() ?? []);
-      const combined = new Map(
-        [...prepared.values(), ...(native?.changes() ?? []), ...(offered?.changes() ?? [])].map(
-          (change) => [change.key, change],
-        ),
-      );
-      if (notes !== undefined) combined.set("notes", { key: "notes", content: notes });
-      const changes = [...combined.values()];
+      const changes = proposal.changes();
       if (!changes.length) return false;
       const current = session.model.capture();
       const actualChanges = mergeAgentTestChanges(
@@ -1024,11 +1119,6 @@ export function createWorkspaceAgent(options: Options) {
             PROFILES[profileId]!,
           );
       }
-      const proposal = session.model.propose(
-        base,
-        offered?.label ?? chatTitle(instruction),
-        changes,
-      );
       const messageId = id();
       chat.messages.push({
         id: messageId,
@@ -1084,19 +1174,7 @@ export function createWorkspaceAgent(options: Options) {
         }
         touched.clear();
         base = session.model.capture();
-        selection = workspaceSelection(context, base.documents(), PROFILES[profileId]!, scene);
-        workspace = captureAgentWorkspace({
-          draft: new ProjectDraft(base.documents()),
-          files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
-          profileId,
-          baseDocuments: base.lastAdmissibleBuild!.documents(),
-          baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
-          allowMissingRooms: session.allowMissingRooms,
-        });
-        driver = projectDriver();
-        staged = undefined;
-        notes = undefined;
-        prepared.clear();
+        openWorkspace(base.documents());
       }
       return true;
     }
@@ -1184,6 +1262,11 @@ export function createWorkspaceAgent(options: Options) {
         while (true) {
           await run.checkpoint(false);
           if (session.closed) throw new Error("The project session was closed.");
+          if (
+            (turn.stopReason === "refusal" || turn.stopReason === "max_tokens") &&
+            retainPreviousHandover()
+          )
+            break;
           for (const message of turn.assistantMessages ?? [])
             if (message.phase === "commentary" && message.text) progress.push(message.text);
           if (turn.text) {
@@ -1192,20 +1275,20 @@ export function createWorkspaceAgent(options: Options) {
             );
             notify();
           }
-          if (turn.toolCalls.length === 0) {
-            const followup = await receiveNextSteps();
-            if (!followup) {
-              if (nextSteps.length) continue;
-              acceptingSteps = false;
-              break;
-            }
-            turn = followup;
-            continue;
-          }
           const results = unreported;
           const failed: string[] = [];
           let batchFailed = false;
           for (const call of turn.toolCalls) {
+            if (handedOver) {
+              results.push({
+                toolCallId: call.id,
+                result: {
+                  success: false,
+                  error: "Not executed: this turn ended at a successful finish.",
+                },
+              });
+              continue;
+            }
             const baseLabel =
               VOCABULARY_ACTIONS[call.name as keyof typeof VOCABULARY_ACTIONS]?.label ?? call.name;
             progress.push(formatToolProgressLabel(baseLabel, call.input));
@@ -1213,9 +1296,12 @@ export function createWorkspaceAgent(options: Options) {
             await run.checkpoint(false);
             assertLive();
             let result: AgentToolResult;
+            let finishedProposal: ProjectProposal | undefined;
+            let documentRead: Readonly<Record<string, ProjectContent>> | undefined;
+            let nativeState: ReturnType<typeof openNativeToolState> | undefined;
+            const followupMutating =
+              followupPhase !== "none" && call.name !== "finish" && !ASK_TOOLS.includes(call.name);
             try {
-              if (handedOver)
-                throw new Error("Not executed: this turn ended at a successful finish.");
               const definition = WORKSPACE_AGENT_TOOLS.find((tool) => tool.name === call.name);
               if (!definition || !allowedTools.includes(call.name))
                 throw new Error("This tool is unavailable.");
@@ -1278,12 +1364,13 @@ export function createWorkspaceAgent(options: Options) {
                     },
                   };
               } else if (call.name === "propose_names") {
+                const candidate = stagedProposal();
                 const changes = proposeNames({
-                  documents: stagedDocuments(),
+                  documents: candidate.documents(),
                   profile: PROFILES[profileId]!,
                   names: call.input["names"] as Parameters<typeof proposeNames>[0]["names"],
                 });
-                stageChanges("Name game parts", changes);
+                stageChanges("Name game parts", candidate, changes);
                 forceReview = true;
                 result = {
                   success: true,
@@ -1291,16 +1378,15 @@ export function createWorkspaceAgent(options: Options) {
                   details: { names: call.input["names"] },
                 };
               } else if (SELECTION_TOOL_NAMES.includes(call.name)) {
+                const proposal = stagedProposal();
+                nativeState = openNativeToolState(call.name);
                 selection = workspaceSelection(
                   context,
-                  stagedDocuments(),
+                  proposal.documents(),
                   PROFILES[profileId]!,
                   scene,
                 );
-                staged ??= editWorkspace().openToolState();
-                staged.state.readCommittedTests = () =>
-                  session.model.capture().read("tests")?.content;
-                result = await executeAgentToolAsync(staged.state, call.name, call.input, {
+                result = await executeAgentToolAsync(nativeState, call.name, call.input, {
                   ...runtime,
                   references,
                   readOnly,
@@ -1314,7 +1400,7 @@ export function createWorkspaceAgent(options: Options) {
                     candidate.draft.kind === "picture"
                       ? candidate.draft.source
                       : candidate.draft.payload;
-                  stageChanges(candidate.summary, [{ key, content }]);
+                  stageChanges(candidate.summary, stagedProposal(), [{ key, content }]);
                   if (
                     candidate.ops.some((op) => op.type === "deleteItem" || op.type === "deleteCel")
                   )
@@ -1326,7 +1412,7 @@ export function createWorkspaceAgent(options: Options) {
                 }
               } else if (call.name === "write_notes") {
                 touched.add("notes");
-                notes =
+                stagedNotes =
                   [
                     ...new Set(
                       String(call.input["text"])
@@ -1345,20 +1431,8 @@ export function createWorkspaceAgent(options: Options) {
               ) {
                 const operations = await import("../../../src/creative/imageOperations.ts");
                 assertLive();
-                const offered = driver.pending();
-                const native = staged?.finish(chatTitle(instruction), offered?.changes() ?? []);
-                const combined = new Map(
-                  [
-                    ...prepared.values(),
-                    ...(native?.changes() ?? []),
-                    ...(offered?.changes() ?? []),
-                  ].map((change) => [change.key, change]),
-                );
-                const documents = { ...base.documents() };
-                for (const { key, content } of combined.values()) {
-                  if (content === null) delete documents[key];
-                  else documents[key] = content;
-                }
+                const candidate = stagedProposal();
+                const documents = candidate.documents();
                 const image = operations.readProjectImage(documents, String(call.input["image"]));
                 const target = String(call.input["target"]);
                 const changes =
@@ -1384,49 +1458,63 @@ export function createWorkspaceAgent(options: Options) {
                           table: colourTableForProfile(PROFILES[profileId]!),
                         },
                       );
-                for (const change of changes) combined.set(change.key, change);
-                // Validate before publishing any staged state. Later tools read
-                // the complete overlaid project, including these image changes.
-                const checked = session.model.propose(base, chatTitle(instruction), [
-                  ...combined.values(),
-                ]);
-                editWorkspace().propose(checked.label, checked.changes());
-                const next = captureAgentWorkspace({
-                  draft: new ProjectDraft(checked.documents()),
-                  files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
-                  profileId,
-                  baseDocuments: base.lastAdmissibleBuild!.documents(),
-                  baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
-                  allowMissingRooms: session.allowMissingRooms,
-                });
-                prepared.clear();
-                for (const change of checked.changes()) prepared.set(change.key, change);
-                workspace = next;
+                stageChanges(candidate.label, candidate, changes);
                 selection = undefined;
-                staged = undefined;
-                driver = projectDriver();
                 result = { success: true, message: "Image changes staged for review." };
               } else if (PROJECT_AGENT_TOOLS.some((tool) => tool.name === call.name)) {
-                result = driver.execute(call.name, call.input);
+                result = driver.execute(
+                  call.name,
+                  call.input,
+                  followupPhase !== "none" ||
+                    staged ||
+                    stagedNotes !== undefined ||
+                    driver.pending()
+                    ? () => {
+                        let proposal: ProjectProposal | undefined;
+                        try {
+                          proposal = stagedProposal();
+                        } catch (cause) {
+                          if (followupPhase !== "none" || !(cause instanceof AgentCandidateError))
+                            throw cause;
+                        }
+                        const capturedWorkspace = editWorkspace();
+                        const documents = (documentRead = (
+                          proposal ?? capturedWorkspace
+                        ).documents());
+                        const captured =
+                          call.name === "read_project_context" && proposal
+                            ? captureWorkspace(documents)
+                            : capturedWorkspace;
+                        const pending = proposal ?? driver.pending();
+                        const keys = pending?.changes().map((change) => change.key);
+                        return {
+                          documents,
+                          diagnostics: captured.diagnostics,
+                          compilable: captured.compilable,
+                          pendingProposal:
+                            pending && keys?.length ? { label: pending.label, keys } : null,
+                        };
+                      }
+                    : undefined,
+                );
                 if (result.success && call.name === "propose_changes")
                   for (const change of call.input["changes"] as ProjectChange[])
                     touched.add(change.key);
               } else if (call.name === "finish" || call.name === "run_game_tests") {
+                const candidate = stagedProposal();
                 result =
-                  call.name === "finish" && !hasHandoverDocuments()
+                  call.name === "finish" && !hasHandoverDocuments(candidate)
                     ? { success: true, message: "Finished without document changes." }
-                    : await executeAgentToolAsync(handoverState(), call.name, call.input, {
+                    : await executeAgentToolAsync(handoverState(candidate), call.name, call.input, {
                         ...runtime,
                         references,
                         readOnly,
                         allowedTools,
                       });
+                if (call.name === "finish" && result.success) finishedProposal = candidate;
               } else {
-                staged ??= editWorkspace().openToolState();
-                staged.state.readCommittedTests = () =>
-                  session.model.capture().read("tests")?.content;
-                staged.state.finishTestsBase = base.read("tests")?.content ?? null;
-                result = await executeAgentToolAsync(staged.state, call.name, call.input, {
+                nativeState = openNativeToolState(call.name);
+                result = await executeAgentToolAsync(nativeState, call.name, call.input, {
                   ...runtime,
                   references,
                   imageGenerator,
@@ -1438,28 +1526,25 @@ export function createWorkspaceAgent(options: Options) {
                 call.name === "withdraw_changes" &&
                 (result.success ||
                   staged ||
-                  prepared.size ||
-                  notes !== undefined ||
+                  stagedLabel !== undefined ||
+                  stagedNotes !== undefined ||
                   review?.chatId === chat.id)
               ) {
-                staged = undefined;
-                notes = undefined;
+                openWorkspace(base.documents());
+                validatedHandover = undefined;
+                if (followupPhase !== "none") {
+                  abandonFollowup();
+                  // A response alongside a withdrawal may describe discarded edits.
+                  turn = { toolCalls: turn.toolCalls };
+                  followupPhase = "reading";
+                  followupAnswerMark = followupAnswers.length;
+                }
                 finishStatus = "";
                 finishLines = [];
                 withdrew = true;
-                prepared.clear();
                 selection = undefined;
                 selectionReview = "";
                 forceReview = false;
-                workspace = captureAgentWorkspace({
-                  draft: new ProjectDraft(base.documents()),
-                  files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
-                  profileId,
-                  baseDocuments: base.lastAdmissibleBuild!.documents(),
-                  baseProfileId: base.lastAdmissibleBuild!.identity.profileId,
-                  allowMissingRooms: session.allowMissingRooms,
-                });
-                driver = projectDriver();
                 touched.clear();
                 delete chat.pendingReview;
                 reviews.delete(chat.id);
@@ -1469,14 +1554,17 @@ export function createWorkspaceAgent(options: Options) {
               if (
                 call.name === "propose_changes" &&
                 result.success &&
+                !validatedHandover &&
                 !forceReview &&
                 nextSteps.length === 0 &&
+                !awaitingFollowupAnswer &&
+                followupAnswers.length === 0 &&
                 (autoApprove || automatic)
               ) {
                 acceptingSteps = false;
                 notify();
                 try {
-                  await offer(String(call.input["label"]));
+                  await offer(stagedProposal(), String(call.input["label"]));
                 } finally {
                   acceptingSteps = true;
                   notify();
@@ -1497,11 +1585,27 @@ export function createWorkspaceAgent(options: Options) {
                 error: cause instanceof Error ? cause.message : String(cause),
               };
             }
-            if (call.name === "finish" && result.success) {
+            if (finishedProposal) {
               handedOver = true;
+              acceptingSteps = nextSteps.length > 0;
               stopFailure = undefined;
               finishStatus = String(result.details?.["testsVerdict"] ?? "");
               finishLines = (result.details?.["testNotes"] as readonly string[] | undefined) ?? [];
+              validatedHandover = {
+                proposal: finishedProposal,
+                status: finishStatus,
+                lines: finishLines,
+                selectionReview,
+              };
+              // Require manual review when an earlier mutating tool failed during a follow-up.
+              if (hadFollowupFailure) forceReview = true;
+              followupPhase = "none";
+              hadFollowupFailure = false;
+            } else if (followupPhase !== "none" && call.name === "finish") {
+              followupPhase = "finish rejected";
+            } else if (followupMutating && followupPhase !== "none") {
+              if (followupPhase === "reading") followupPhase = "editing";
+              if (!result.success) hadFollowupFailure = true;
             }
             if (!result.success) {
               // A red test run is evidence for the model, not why the turn stopped.
@@ -1526,8 +1630,8 @@ export function createWorkspaceAgent(options: Options) {
               let documents: Readonly<Record<string, ProjectContent>>;
               let dependencies: Readonly<Record<string, ProjectContent>>;
               if (call.name === "read_document") {
-                // The driver reads its captured workspace, including previously staged edits.
-                documents = readOnly ? base.documents() : editWorkspace().documents();
+                documents =
+                  documentRead ?? (readOnly ? base.documents() : editWorkspace().documents());
                 dependencies = resourceRenderingDependencies(documents, resourceKeys[0]!);
               } else {
                 // Create tools inspect the task's native state, which can contain
@@ -1535,7 +1639,7 @@ export function createWorkspaceAgent(options: Options) {
                 const native = readOnly
                   ? inspection!
                   : createProjectInspection({
-                      files: Object.fromEntries(staged!.state.getFiles()),
+                      files: Object.fromEntries(nativeState!.getFiles()),
                       documents: {},
                       readCommittedTests: () => session.model.capture().read("tests")?.content,
                       profileId,
@@ -1554,25 +1658,37 @@ export function createWorkspaceAgent(options: Options) {
             run.recordTool(call.name, call.input, result, base.revision);
             results.push({ toolCallId: call.id, result });
           }
-          provider.appendToolResults(results);
+          keepFollowupAnswer(turn, batchFailed);
+          if (results.length) provider.appendToolResults(results);
           unreported = [];
           flushActions();
-          let followup = await receiveNextSteps();
-          while (!followup && nextSteps.length) followup = await receiveNextSteps();
-          if (followup) {
-            handedOver = false;
-            finishStatus = "";
-            finishLines = [];
-            turn = followup;
-            continue;
-          }
-          if (handedOver) {
+          if (!nextSteps.length && (handedOver || !turn.toolCalls.length)) {
             acceptingSteps = false;
             break;
           }
           try {
+            // A queued instruction can revise the proposal even when it
+            // arrives during finish. Only an outstanding answer is text-only.
+            if (nextSteps.length) {
+              if (
+                !readOnly &&
+                (handedOver || staged || stagedNotes !== undefined || driver.pending())
+              ) {
+                try {
+                  const proposal = handedOver ? validatedHandover!.proposal : stagedProposal();
+                  openWorkspace(proposal.documents(), proposal.label);
+                } catch (cause) {
+                  // A follow-up can complete a native edit whose references are still missing.
+                  if (!(cause instanceof AgentCandidateError)) throw cause;
+                }
+              }
+              handedOver = false;
+              turn = await receiveNextSteps();
+              continue;
+            }
             turn = await provider.complete();
           } catch (cause) {
+            if (retainPreviousHandover()) break;
             if (cause instanceof LlmResponseError && /output limit/i.test(cause.message)) {
               run.pause(cause.message);
               await run.checkpoint();
@@ -1583,10 +1699,21 @@ export function createWorkspaceAgent(options: Options) {
           }
         }
         let handoverRejected = false;
-        if (!readOnly && !handedOver) {
+        let candidate =
+          retainedHandover || followupPhase === "none" || followupPhase === "reading"
+            ? validatedHandover?.proposal
+            : undefined;
+        if (followupPhase === "finish rejected" || hadFollowupFailure) {
+          candidate ??= retainPreviousHandover();
+          if (hadFollowupFailure) forceReview = true;
+        }
+        let handoverPassed = candidate !== undefined;
+        if (!readOnly && !candidate) {
           let verdict: AgentToolResult | undefined;
           try {
-            if (hasHandoverDocuments()) verdict = validateAgentHandover(handoverState());
+            candidate = stagedProposal();
+            if (hasHandoverDocuments(candidate))
+              verdict = validateAgentHandover(handoverState(candidate));
           } catch (cause) {
             // Candidate construction can fail before the handover verdict. It is
             // still a visible authoring failure; provider and cancellation errors
@@ -1597,27 +1724,65 @@ export function createWorkspaceAgent(options: Options) {
             };
           }
           if (verdict?.success) {
+            handoverPassed = true;
             finishStatus = String(verdict.details?.["testsVerdict"] ?? "");
             finishLines = (verdict.details?.["testNotes"] as readonly string[] | undefined) ?? [];
           } else if (verdict) {
-            handoverRejected = true;
-            error = verdict.error ?? "Handover rejected.";
-            progress.push(error);
-            delete chat.pendingReview;
-            reviews.delete(chat.id);
-            if (review?.chatId === chat.id) review = null;
-            turn = {
-              ...turn,
-              text: [verdict.details?.["testsVerdict"], error].filter(Boolean).join("\n"),
-            };
-            notify();
+            candidate = retainPreviousHandover();
+            if (!candidate) {
+              handoverRejected = true;
+              abandonFollowup();
+              error = verdict.error ?? "Handover rejected.";
+              progress.push(error);
+              delete chat.pendingReview;
+              reviews.delete(chat.id);
+              if (review?.chatId === chat.id) review = null;
+              turn = {
+                ...turn,
+                text: [verdict.details?.["testsVerdict"], error].filter(Boolean).join("\n"),
+              };
+              notify();
+            }
           }
         }
-        if (readOnly || handoverRejected || !(await offer(turn.text ?? ""))) {
+        if (handoverPassed && !retainedHandover && awaitingFollowupAnswer) {
+          notify();
+          try {
+            await run.checkpoint();
+            keepFollowupAnswer(await receiveNextSteps(true));
+          } catch {
+            // A failed reply leaves a review. Discard and project closure
+            // still interrupt the task.
+            assertLive();
+          }
+        }
+        if (retainedHandover || followupAnswers.length || awaitingFollowupAnswer) {
+          forceReview ||= awaitingFollowupAnswer;
+          const text = retainedHandover
+            ? [
+                "The follow-up stopped before it finished.",
+                candidate?.changes().length ? "Review the previous changes." : "",
+              ]
+                .filter(Boolean)
+                .join(" ")
+            : handoverRejected
+              ? turn.text
+              : "";
+          turn = {
+            ...turn,
+            text: [
+              ...new Set([...followupAnswers.map((answer) => answer.text), text].filter(Boolean)),
+              ...(awaitingFollowupAnswer
+                ? ["A follow-up is still unanswered. Send a new message to ask again."]
+                : []),
+            ].join("\n\n"),
+          };
+        }
+        if (handoverRejected || !candidate || !(await offer(candidate, turn.text ?? ""))) {
           const stopped = !formatReply && !turn.text?.trim();
           if (stopped) {
             progress.push(
-              `The model ended the turn with an empty reply${turn.stopReason ? ` (stop reason ${turn.stopReason})` : ""}${handedOver ? " after a passing finish with no changes" : ""}.`,
+              `The model ended the turn with an empty reply${turn.stopReason ? ` (stop reason ${turn.stopReason})` : ""}${validatedHandover ? " after a passing finish with no changes" : ""}.`,
             );
             notify();
           }
@@ -1631,7 +1796,7 @@ export function createWorkspaceAgent(options: Options) {
                         ...(turn.stopReason ? { stopReason: turn.stopReason } : {}),
                         ...(stopFailure ? { failure: stopFailure } : {}),
                         withdrew,
-                        finished: handedOver,
+                        finished: validatedHandover !== undefined,
                       })
                     : turn.text!,
                 };
@@ -1639,7 +1804,7 @@ export function createWorkspaceAgent(options: Options) {
             id: id(),
             role: "assistant",
             taskId: request.id,
-            ...(Object.keys(inspectedDocuments).length
+            ...(!retainedHandover && !handoverRejected && Object.keys(inspectedDocuments).length
               ? {
                   result: {
                     kind: "resources" as const,
@@ -1659,24 +1824,22 @@ export function createWorkspaceAgent(options: Options) {
         }
       });
     } catch (cause) {
-      const desired = new Map(
-        (driver.pending()?.changes() ?? []).map((change) => [change.key, change.content]),
-      );
-      try {
-        for (const change of staged
-          ?.finish("Interrupted task", driver.pending()?.changes() ?? [])
-          .changes() ?? []) {
+      abandonFollowup();
+      const desired = new Map<string, ProjectContent | null>();
+      if (workspace) {
+        let changes: readonly ProjectChange[];
+        try {
+          changes = stagedProposal().changes();
+        } catch {
+          // Tool results retain validation failures when the staged changes cannot compile.
+          changes = diffProjectDocuments(base.documents(), workspace.documents());
+        }
+        for (const change of changes) {
           touched.add(change.key);
           desired.set(change.key, change.content);
         }
-      } catch {
-        // Tool results retain validation failures when the staged changes cannot compile.
       }
-      for (const change of prepared.values()) {
-        touched.add(change.key);
-        desired.set(change.key, change.content);
-      }
-      if (notes !== undefined) desired.set("notes", notes);
+      if (stagedNotes !== undefined) desired.set("notes", stagedNotes);
       const discarded = [...touched].filter(
         (key) =>
           !persisted.some((effect) => effect.resources.includes(key)) ||
@@ -1687,13 +1850,27 @@ export function createWorkspaceAgent(options: Options) {
       provider?.recordInterruption?.(
         "The task was interrupted; outstanding tools were not executed.",
       );
+      if (!readOnly && chat.pendingReview) {
+        const { messageId } = chat.pendingReview;
+        chat.messages = chat.messages.filter(
+          (message) => message.id !== messageId || message.taskId !== request.id,
+        );
+        delete chat.pendingReview;
+      }
+      const inspectionAnswers = followupAnswers.filter((answer) => !answer.needsHandover);
+      if (inspectionAnswers.length)
+        chat.messages.push({
+          id: id(),
+          role: "assistant",
+          taskId: request.id,
+          text: inspectionAnswers.map((answer) => answer.text).join("\n\n"),
+        });
       action(chat, "interruption", {
         outcome: cause instanceof LlmRefusalError ? "refused" : "interrupted",
         error: providerFailureDetail(cause),
         discarded,
         persisted,
       });
-      if (!readOnly) delete chat.pendingReview;
       flushActions();
       if (!readOnly) {
         reviews.delete(chat.id);
@@ -1727,6 +1904,8 @@ export function createWorkspaceAgent(options: Options) {
             : message,
         );
       acceptingSteps = false;
+      // Dispatched messages without a response stay queued in the saved
+      // thread. With no active task, the panel shows delivery as unconfirmed.
       const undelivered = nextSteps;
       nextSteps = [];
       chat.messages = chat.messages.map((message) =>
