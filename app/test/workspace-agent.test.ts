@@ -2017,6 +2017,131 @@ for (const scenario of [
   }
 }
 
+for (const mode of ["merge", "replace"] as const) {
+  for (const [scenario, first, second, final, complete] of [
+    ["reverting an earlier repair", [2, 2], [3, 2], [1, 2], false],
+    ["finishing both repairs", [2, 2], [3, 2], [3, 2], true],
+    ["dropping the first required change", [2, 1], [2, 2], [1, 2], false],
+    ["dropping the newly required change", [2, 1], [2, 2], [3, 1], false],
+    ["keeping the first repair and completing the second", [2, 1], [2, 2], [2, 2], true],
+    ["correcting both after alternating partial writes", [2, 2], [3, 1], [2, 2], true],
+  ] as const) {
+    test(`Repeated ${mode} failures keep the first baseline when ${scenario}`, async () => {
+      const { session } = fixture();
+      const rooms = ([opening, arrival]: readonly [number, number]) => [
+        { name: "Opening", room: opening, steps: [] },
+        { name: "Arrival", room: arrival, steps: [] },
+      ];
+      const write = (id: string, pair: readonly [number, number], duplicate = false) => {
+        const tests = rooms(pair);
+        if (duplicate) tests.push(tests[0]!);
+        return { id, name: "write_game_tests", input: { mode, names: null, tests } };
+      };
+      const alternating = scenario === "correcting both after alternating partial writes";
+      try {
+        await creatorSavesTests(session, rooms([1, 1]));
+        const { agent, results } = await runArtFollowup({
+          session,
+          initial: [
+            {
+              id: "logic",
+              name: "write_logic",
+              input: { room: 0, source: 'print("Hi"); return;' },
+            },
+          ],
+          finishReasons: rooms([1, 1]).map(({ name }) => ({
+            test: name,
+            reason: "Its room is still being built.",
+          })),
+          followup: [
+            write("first", first, true),
+            write("between", [2, 1]),
+            write("second", second, true),
+            ...(alternating ? [write("repeated", second, true)] : []),
+          ],
+          retry: () => [...(alternating ? [write("partial", [1, 2])] : []), write("final", final)],
+        });
+        for (const id of alternating ? ["first", "second", "repeated"] : ["first", "second"])
+          assert.match(results[id]?.error ?? "", /Duplicate test name/);
+        for (const id of alternating ? ["between", "partial", "final"] : ["between", "final"])
+          assert.equal(results[id]?.success, true, results[id]?.error);
+        assert.equal(
+          results["revised-finish"]?.success,
+          complete,
+          results["revised-finish"]?.error,
+        );
+        const review = agent.pending();
+        assert.ok(review);
+        const content = review.changes().find(({ key }) => key === "tests")?.content;
+        if (complete) {
+          assert.equal(roomOf(content, "Opening"), final[0]);
+          assert.equal(roomOf(content, "Arrival"), final[1]);
+        } else {
+          assert.equal(content, undefined);
+          assert.match(results["revised-finish"]?.error ?? "", /Repair or withdraw/);
+        }
+      } finally {
+        session.dispose();
+      }
+    });
+  }
+}
+
+for (const [scenario, openingRoom, extraName, complete] of [
+  ["only a later deletion", 1, "Unrelated", false],
+  ["only the first definition", 2, "Temporary", false],
+  ["both corrections", 2, "Unrelated", true],
+] as const) {
+  test(`A repeated replacement keeps a later required deletion (${scenario})`, async () => {
+    const { session } = fixture();
+    const opening = { name: "Opening", room: 1, steps: [] };
+    const temporary = { ...opening, name: "Temporary" };
+    const write = (id: string, tests: (typeof opening)[]) => ({
+      id,
+      name: "write_game_tests",
+      input: { mode: "replace", names: null, tests },
+    });
+    try {
+      await creatorSavesTests(session, [opening]);
+      const { agent, results } = await runArtFollowup({
+        session,
+        initial: [
+          { id: "logic", name: "write_logic", input: { room: 0, source: 'print("Hi"); return;' } },
+        ],
+        finishReasons: ["Opening", "Temporary", "Unrelated"].map((test) => ({
+          test,
+          reason: "Its room is still being built.",
+        })),
+        followup: [
+          write("first", [opening, opening]),
+          write("between", [opening, temporary]),
+          write("second", [opening, opening]),
+        ],
+        retry: () => [
+          write("final", [
+            { ...opening, room: openingRoom },
+            { ...opening, name: extraName },
+          ]),
+        ],
+      });
+      for (const id of ["first", "second"])
+        assert.match(results[id]?.error ?? "", /Duplicate test name/);
+      for (const id of ["between", "final"])
+        assert.equal(results[id]?.success, true, results[id]?.error);
+      assert.equal(results["revised-finish"]?.success, complete, results["revised-finish"]?.error);
+      assert.equal(
+        agent
+          .pending()
+          ?.changes()
+          .some(({ key }) => key === "tests"),
+        complete,
+      );
+    } finally {
+      session.dispose();
+    }
+  });
+}
+
 for (const scenario of [
   "adds an unrelated test",
   "changes one of two requested definitions",

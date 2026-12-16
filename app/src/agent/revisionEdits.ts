@@ -25,13 +25,15 @@ type EditPart =
   | { kind: "item priority"; itemId: string }
   | { kind: "generated picture"; includePriority: boolean }
   | { kind: "game test"; name: string }
-  | { kind: "game tests replacement"; names: readonly string[]; changedNames: readonly string[] };
+  | { kind: "game tests replacement"; names: readonly string[] };
 
 interface EditTarget {
   key: string;
   content?: string | null;
   part?: EditPart;
   generatedViewReplacement?: boolean;
+  // Names a rejected replacement needs to change or remove.
+  requiredTestNames?: Set<string>;
 }
 
 function validResourceIndex(value: unknown, maximum: number): value is number {
@@ -72,17 +74,18 @@ function gameTestTargets(
       changed.add(name);
     }
   }
-  if (mode === "replace")
+  if (mode === "replace") {
+    for (const { name } of baseline?.tests ?? []) {
+      if (!names.has(name)) changed.add(name);
+    }
     return [
       {
         key: "tests",
-        part: {
-          kind: "game tests replacement",
-          names: [...names].sort(),
-          changedNames: [...changed].sort(),
-        },
+        part: { kind: "game tests replacement", names: [...names].sort() },
+        requiredTestNames: changed,
       },
     ];
+  }
   return [...(changed.size ? changed : names)].map((name) => ({
     key: "tests",
     part: { kind: "game test", name },
@@ -367,19 +370,21 @@ interface RejectedEdit {
 }
 
 function repairedTestReplacement(
-  { names, changedNames }: Extract<EditPart, { kind: "game tests replacement" }>,
+  names: readonly string[],
   edited: RejectedEdit,
   after: EditContent | undefined,
 ): boolean {
   if (!Array.isArray(after) || !names.every((name) => after.some((test) => test.name === name)))
     return false;
   const before = Array.isArray(edited.before) ? edited.before : [];
-  const intendedRemovals = before.filter(({ name }) => !names.includes(name));
-  if (intendedRemovals.some(({ name }) => after.some((test) => test.name === name))) return false;
   const changes = new Set(gameTestDefinitionChanges(before, after).map(({ name }) => name));
-  return changedNames.length
-    ? changedNames.every((name) => changes.has(name))
-    : intendedRemovals.length > 0 || names.some((name) => changes.has(name));
+  for (const name of edited.target.requiredTestNames ?? []) {
+    if (names.includes(name) ? !changes.has(name) : after.some((test) => test.name === name))
+      return false;
+  }
+  return (
+    names.some((name) => changes.has(name)) || before.some(({ name }) => !names.includes(name))
+  );
 }
 
 /** Track failed targets against the content a follow-up can hand over. */
@@ -429,6 +434,19 @@ export function createRevisionEdits(profileId: ProfileId) {
           for (const target of changed.length ? changed : failedTargets) {
             const id = JSON.stringify([target.key, target.part, target.generatedViewReplacement]);
             const prior = rejected.get(id);
+            // The same failed operation keeps its original baseline, including an absent test.
+            // A later rejection can add requirements and needs a fresh successful write.
+            if (
+              prior &&
+              (target.part?.kind === "game test" ||
+                target.part?.kind === "game tests replacement") &&
+              prior.removal === (target.content === null)
+            ) {
+              for (const name of target.requiredTestNames ?? [])
+                prior.target.requiredTestNames?.add(name);
+              delete prior.repaired;
+              continue;
+            }
             const before = content.read(target);
             rejected.set(id, {
               target,
@@ -531,7 +549,7 @@ export function createRevisionEdits(profileId: ProfileId) {
           if (
             newContent === UNREADABLE_TESTS ||
             (part?.kind === "game tests replacement" &&
-              !repairedTestReplacement(part, edit, newContent)) ||
+              !repairedTestReplacement(part.names, edit, newContent)) ||
             edit.removal !== (newContent === undefined) ||
             sameEditContent(edit.before, newContent)
           )
