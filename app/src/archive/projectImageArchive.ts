@@ -11,6 +11,15 @@ import {
 import { checkChatWorkspaceBytes } from "./projectArchiveShared.ts";
 import type { ZipFileInput } from "./zip.ts";
 
+type InlineContent = PortableProjectWorkspace["documents"][number]["content"];
+
+function inlineAttachmentBytes(hash: string, content: InlineContent): Uint8Array {
+  if (content.type !== "bytes") throw new Error("Image attachments must contain bytes.");
+  const bytes = Uint8Array.from(content.bytes);
+  if (sha256Hex(bytes) !== hash) throw new Error("Image attachment bytes differ from their hash.");
+  return bytes;
+}
+
 export function externalizeImageAttachments(
   workspace: PortableProjectWorkspace | undefined,
   history: PortableProjectHistory | undefined,
@@ -18,10 +27,8 @@ export function externalizeImageAttachments(
 ) {
   const attached: Record<string, string> = {};
   const written = new Set<string>();
-  function attach(hash: string, bytes: readonly number[]) {
-    const owned = Uint8Array.from(bytes);
-    if (sha256Hex(owned) !== hash)
-      throw new Error("Image attachment bytes differ from their hash.");
+  function attach(hash: string, content: InlineContent) {
+    const owned = inlineAttachmentBytes(hash, content);
     if (!written.has(hash)) {
       entries.push({ name: `ATTACHMENTS/${hash}.bin`, data: owned });
       written.add(hash);
@@ -37,9 +44,7 @@ export function externalizeImageAttachments(
       ...value,
       documents: value.documents.map((document) => {
         if (!document.key.startsWith("attachment:")) return document;
-        if (document.content.type !== "bytes")
-          throw new Error("Image attachments must contain bytes.");
-        return { ...document, content: attach(document.key.slice(11), document.content.bytes) };
+        return { ...document, content: attach(document.key.slice(11), document.content) };
       }),
     };
   }
@@ -55,8 +60,7 @@ export function externalizeImageAttachments(
               Object.entries(history.blobs).map(([id, blob]) => {
                 const hash = attached[id];
                 if (hash === undefined) return [id, blob];
-                if (blob.type !== "bytes") throw new Error("Image attachments must contain bytes.");
-                return [id, attach(hash, blob.bytes)];
+                return [id, attach(hash, blob)];
               }),
             ),
           },
@@ -98,24 +102,31 @@ export function hydrateImageAttachments(
   if (workspace !== undefined) preflightProjectWorkspace(workspace, size);
   if (history !== undefined) preflightProjectHistory(history, sha256Hex, size);
   preflightChatWorkspaces(chatWorkspaces, inlineBytes, size);
-  function hydrate(value: unknown): unknown {
-    const holder = value as Record<string, unknown>;
-    if (holder["type"] !== "attachment") return value;
-    const hash = holder["hash"] as string;
-    if (!Object.hasOwn(expanded, hash)) {
+  function hydrate(
+    content: InlineContent | { type: "attachment"; hash: string },
+    key?: string,
+  ): InlineContent {
+    if (content.type !== "attachment") {
+      if (key?.startsWith("attachment:")) inlineAttachmentBytes(key.slice(11), content);
+      return content;
+    }
+    const hash = content.hash;
+    let cached = expanded[hash];
+    if (cached === undefined) {
       const bytes = attachment(hash);
       if (sha256Hex(bytes) !== hash)
         throw new Error("Corrupt image attachment. Add a fresh copy of the project file.");
-      expanded[hash] = Object.freeze(Array.from(bytes));
+      cached = Object.freeze(Array.from(bytes));
+      expanded[hash] = cached;
     }
-    return { type: "bytes", bytes: expanded[hash] };
+    return { type: "bytes", bytes: cached };
   }
   const storedWorkspace = workspace as PortableProjectWorkspace | undefined;
   const storedHistory = history as PortableProjectHistory | undefined;
   function hydrateDocuments(value: PortableProjectWorkspace) {
     return value.documents.map((document) => ({
       ...document,
-      content: hydrate(document.content),
+      content: hydrate(document.content, document.key),
     }));
   }
   // These are private, restored chat records; keep their position in the chat tree.

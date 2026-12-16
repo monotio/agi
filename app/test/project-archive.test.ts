@@ -162,7 +162,10 @@ test("a Project backup preserves 100 archived conversations and refuses the 101s
   );
   history.push({ provider: "stub", model: "100", transcript: [] });
   const offered = structuredClone(history);
-  await assert.rejects(buildProjectZip(project), /Invalid project conversation archive/);
+  await assert.rejects(
+    buildProjectZip(project),
+    /up to 100 archived conversations.*Choose Playable game/,
+  );
   assert.deepEqual(history, offered);
 });
 
@@ -317,6 +320,90 @@ test("Project ZIP shares image files across named chats, review versions and cap
   entries.set(path, Uint8Array.of(255));
   assert.throws(() => readProjectContext(encoded, entries, ""), /corrupt image attachment/i);
 });
+
+for (const position of [
+  "main workspace",
+  "pending review",
+  "retained review",
+  "snapshot",
+  "resourceSnapshots",
+] as const) {
+  test(`legacy inline image attachments in the ${position} must match their document key`, async (t) => {
+    const { data, chat, review } = reviewArchiveFixture(1);
+    const png = encodePngRgba(1, 1, Uint8Array.of(10, 20, 30, 255));
+    const key = `attachment:${sha256Hex(png)}`;
+    const image = writeProjectWorkspace({ [key]: png, "picture:1": Uint8Array.of(255) });
+    if (position === "pending review") chat.pendingReview = { ...review, baseImage: image };
+    if (position === "retained review")
+      chat.messages.push({
+        id: "kept",
+        role: "assistant",
+        text: "Review",
+        review: { ...review, messageId: "kept", candidate: image },
+      });
+    if (position === "snapshot" || position === "resourceSnapshots")
+      chat.messages.push({
+        id: "read",
+        role: "assistant",
+        text: "Picture",
+        result: {
+          kind: "resources",
+          documentId: review.baseDocumentId,
+          resources: ["picture:1"],
+          ...(position === "snapshot"
+            ? { snapshot: image }
+            : { resourceSnapshots: { "picture:1": image } }),
+        },
+      });
+    const envelope = {
+      format: "monotio.agi.project",
+      version: 1,
+      chats: data.chats,
+      ...(position === "main workspace" ? { workspace: image } : {}),
+    };
+    function openInline(content: unknown) {
+      return readGameZip(
+        buildZip([
+          ...Object.entries(data.files).map(([name, data]) => ({ name, data })),
+          {
+            name: "PROJECT.JSON",
+            data: JSON.stringify(envelope, (_, value) =>
+              value?.key === key ? { key, content } : value,
+            ),
+          },
+        ]),
+      );
+    }
+    const opened = await openInline({ type: "bytes", bytes: Array.from(png) });
+    assert.ok(opened.project);
+    const reopened = await readGameZip(
+      await buildProjectZip({
+        projectId: data.projectId,
+        title: data.title,
+        authoredAt: data.authoredAt,
+        files: opened.files,
+        words: opened.words,
+        ...opened.project,
+      }),
+    );
+    assert.deepEqual(reopened.project?.workspace, envelope.workspace);
+    assert.deepEqual(reopened.project?.chats, data.chats);
+    await t.test("one changed byte", async () => {
+      const altered = Array.from(png);
+      altered[0] = 0;
+      await assert.rejects(
+        openInline({ type: "bytes", bytes: altered }),
+        /bytes differ from their hash/,
+      );
+    });
+    await t.test("text in place of bytes", async () => {
+      await assert.rejects(
+        openInline({ type: "text", text: "image" }),
+        /attachments must contain bytes/,
+      );
+    });
+  });
+}
 
 test("chat review attachment fan-out counts every snapshot before expanding any image", async () => {
   const { data, chat, review } = reviewArchiveFixture(1);

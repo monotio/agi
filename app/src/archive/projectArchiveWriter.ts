@@ -223,7 +223,7 @@ export async function collectProjectArchiveEntries(
     throw new Error("Invalid project session field.");
   if (hasConversation) {
     validateTranscript(data.transcript ?? [], provider!);
-    readConversationHistory(data.conversationHistory ?? []);
+    readConversationHistory(data.conversationHistory ?? [], "export");
   }
   const agent = hasConversation
     ? {
