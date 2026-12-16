@@ -570,6 +570,9 @@ const standIn = useStandInProbe({
   profile: () => profile,
   priorityBase: () => priorityBase,
 });
+watch(standIn.active, (on) => {
+  if (on && (side.value === "views" || window.innerWidth <= 600)) side.value = "inspector";
+});
 /** The priority-plane item under a cell, named for the probe's verdict. */
 const describeCell = (x: number, y: number): string | undefined => {
   const id = doc.rowAt(x, y, "priority");
@@ -648,15 +651,19 @@ const fillAdvice = computed(() => {
 
 /** The options bar folds what it cannot fit: see StudioSelectionBar and StudioToolOptions. */
 const optionsBar = useTemplateRef("optionsBar");
-const optionsFold = useFold(
-  optionsBar,
-  4,
-  (bar) =>
-    // A wrapped second row roughly doubles the bar; a child a few pixels
-    // taller than the row still counts as fitting.
-    bar.scrollHeight <= bar.clientHeight * 1.5 &&
-    [bar, ...bar.children].every((element) => element.scrollWidth <= element.clientWidth + 1),
-);
+const optionsFold = useFold(optionsBar, 4, (bar) => {
+  const boxes = [...bar.children]
+    .map((child) => child.getBoundingClientRect())
+    .filter((box) => box.width > 0 && box.height > 0);
+  const singleRow =
+    boxes.length <= 1 ||
+    Math.max(...boxes.map((box) => box.top)) < Math.min(...boxes.map((box) => box.bottom));
+  return (
+    singleRow &&
+    bar.scrollHeight <= bar.clientHeight + 1 &&
+    [bar, ...bar.children].every((element) => element.scrollWidth <= element.clientWidth + 1)
+  );
+});
 watch(
   () => [
     tools.tool.value,
@@ -666,6 +673,7 @@ watch(
     fillAdvice.value?.notice.summary,
     lens.value,
     tools.insertion.value.index,
+    figures.length,
   ],
   () => void optionsFold.refit(),
   { flush: "post" },
@@ -982,7 +990,7 @@ function onKeyup(event: KeyboardEvent): void {
         />
       </Teleport>
       <span class="studio__spacer"></span>
-      <label class="studio__views-slider"
+      <label v-if="figures.length > 0" class="studio__views-slider"
         >Views
         <input
           v-model.number="viewOverlayOpacity"
@@ -998,8 +1006,16 @@ function onKeyup(event: KeyboardEvent): void {
         size="sm"
         :label="VOCABULARY.lens.label"
         :options="[
-          { value: 'visual', label: LENS_NAMES.visual.label, title: LENS_NAMES.visual.help },
-          { value: 'priority', label: LENS_NAMES.priority.label, title: LENS_NAMES.priority.help },
+          {
+            value: 'visual',
+            label: LENS_NAMES.visual.label,
+            title: `${LENS_NAMES.visual.help} (1)`,
+          },
+          {
+            value: 'priority',
+            label: LENS_NAMES.priority.label,
+            title: `${LENS_NAMES.priority.help} (2)`,
+          },
         ]"
       />
       <StudioViewBar
@@ -1187,7 +1203,10 @@ function onKeyup(event: KeyboardEvent): void {
       />
       <PixelInspector
         class="studio__inspector"
-        :class="{ 'is-compact': !selectedRow && lens !== 'priority' && !lesson.session.value }"
+        :class="{
+          'is-compact':
+            !selectedRow && lens !== 'priority' && !lesson.session.value && !standIn.active.value,
+        }"
         :row="selectedRow"
         :commands="readout.commands.value"
         :colours="drawn('visual')"
@@ -1541,8 +1560,6 @@ function onKeyup(event: KeyboardEvent): void {
   height: 0;
 }
 .studio__side > .item-list {
-  flex: 2;
-  min-height: 0;
   min-width: 0;
 }
 .studio__side > .item-list :deep(.ui-panel__foot) {
@@ -1559,6 +1576,8 @@ function onKeyup(event: KeyboardEvent): void {
   @container (max-width: 760px) {
     .studio__palette-row :deep(.scrubber) {
       grid-template-columns: auto minmax(96px, 1fr);
+      gap: var(--space-1) var(--space-2);
+      padding: var(--space-1) var(--space-3);
     }
     .studio__palette-row :deep(.scrubber__label) {
       grid-column: 2;
@@ -1567,6 +1586,7 @@ function onKeyup(event: KeyboardEvent): void {
     .studio__palette-row :deep(.scrubber__track) {
       grid-column: 1 / -1;
       grid-row: 2;
+      height: 28px;
     }
   }
 }

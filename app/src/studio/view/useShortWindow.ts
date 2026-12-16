@@ -6,7 +6,7 @@
 
 import { onScopeDispose, shallowRef } from "vue";
 
-const SHORT = "(max-height: 720px)";
+const SHORT = "(max-height: 640px)";
 
 export function useShortWindow() {
   const query = globalThis.matchMedia?.(SHORT);

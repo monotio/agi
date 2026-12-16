@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { VOCABULARY } from "../../../src/vocabulary.ts";
-import { computed, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 import { priorityForY } from "../../../src/runtime/priority.ts";
 import { EGA_COLOUR_NAMES } from "../../../src/studio/itemGroups.ts";
 import UiButton from "../ui/UiButton.vue";
@@ -82,23 +82,78 @@ const priorityText = computed(() => {
   return values.priority === "band" ? `${meaning} (the band under the cursor)` : meaning;
 });
 
-/** The picker's narrowest and widest, in CSS pixels (17rem). */
-const POP_MIN = 180;
+/** The picker's widest width, in CSS pixels (17rem), and viewport/rail gaps. */
 const POP_MAX = 272;
-/** The gap between the picker and the rail, and the picker and the window's edge. */
 const POP_GAP = 12;
+const POP_EDGE = 8;
 const root = useTemplateRef("root");
-/** Where the picker opens: over the Items panel when it fits there, with its width. */
-const side = ref<{ left: boolean; width: number }>({ left: false, width: POP_MAX });
+const pop = useTemplateRef("pop");
+const visualBtn = useTemplateRef("visualBtn");
+const priorityBtn = useTemplateRef("priorityBtn");
+/** Fixed viewport coordinates for the teleported picker so .tool-rail never clips it. */
+const popStyle = ref<Record<string, string>>({});
+
+function removeWindowListeners(): void {
+  window.removeEventListener("pointerdown", onOutsidePointerDown, true);
+  window.removeEventListener("resize", closeWithoutFocus);
+  window.removeEventListener("scroll", onWindowScroll, true);
+}
+function closeWithoutFocus(): void {
+  open.value = undefined;
+}
+function closeAndRestoreFocus(): void {
+  const prev = open.value;
+  open.value = undefined;
+  if (!prev) return;
+  void nextTick(() =>
+    (prev === "visual" ? visualBtn.value : priorityBtn.value)?.focus({ preventScroll: true }),
+  );
+}
+function onOutsidePointerDown(event: PointerEvent): void {
+  const target = event.target;
+  if (!(target instanceof Node)) return;
+  if (root.value?.contains(target) || pop.value?.contains(target)) return;
+  if (target instanceof Element && target.closest(".ui-explain__pop")) return;
+  closeWithoutFocus();
+}
+function onWindowScroll(event: Event): void {
+  const target = event.target;
+  if (target instanceof Node && pop.value?.contains(target)) return;
+  closeWithoutFocus();
+}
+watch(open, (next) => {
+  if (next) {
+    window.addEventListener("pointerdown", onOutsidePointerDown, true);
+    window.addEventListener("resize", closeWithoutFocus);
+    window.addEventListener("scroll", onWindowScroll, true);
+  } else removeWindowListeners();
+});
+onBeforeUnmount(removeWindowListeners);
+
+function positionPop(): void {
+  const anchor = (root.value?.closest(".tool-rail") ?? root.value)?.getBoundingClientRect();
+  if (!anchor) return;
+  const width = Math.min(POP_MAX, window.innerWidth - 2 * POP_EDGE);
+  const left =
+    anchor.right + POP_GAP + width <= window.innerWidth - POP_EDGE
+      ? anchor.right + POP_GAP
+      : Math.max(POP_EDGE, anchor.left - POP_GAP - width);
+  const bottom = Math.max(
+    POP_EDGE,
+    window.innerHeight - Math.min(anchor.bottom, window.innerHeight - POP_EDGE),
+  );
+  popStyle.value = { left: `${left}px`, bottom: `${bottom}px`, width: `${width}px` };
+  void nextTick(() => {
+    if (!open.value || !pop.value) return;
+    if (pop.value.getBoundingClientRect().top < POP_EDGE)
+      popStyle.value = { left: `${left}px`, top: `${POP_EDGE}px`, width: `${width}px` };
+  });
+}
+
 function toggle(plane: "visual" | "priority"): void {
   if (unavailable(plane)) return;
   open.value = open.value === plane ? undefined : plane;
-  const bounds = root.value?.closest(".studio")?.getBoundingClientRect();
-  const room = (root.value?.getBoundingClientRect().left ?? 0) - (bounds?.left ?? 0) - 2 * POP_GAP;
-  side.value =
-    room >= POP_MIN
-      ? { left: true, width: Math.min(POP_MAX, room) }
-      : { left: false, width: POP_MAX };
+  if (open.value) positionPop();
 }
 function pick(patch: Partial<CurrentValues>): void {
   emit("values", patch);
@@ -111,9 +166,10 @@ function pick(patch: Partial<CurrentValues>): void {
     ref="root"
     class="values"
     data-testid="studio-current-values"
-    @keydown.esc.stop="open = undefined"
+    @keydown.esc.stop="closeAndRestoreFocus"
   >
     <button
+      ref="visualBtn"
       type="button"
       class="values__swatch"
       :class="{ 'is-off': values.visual === null, 'is-open': open === 'visual' }"
@@ -130,6 +186,7 @@ function pick(patch: Partial<CurrentValues>): void {
     </button>
     <span class="values__name" aria-hidden="true">Visual</span>
     <button
+      ref="priorityBtn"
       type="button"
       class="values__swatch values__swatch--priority"
       :class="{ 'is-off': priorityShown === null, 'is-open': open === 'priority' }"
@@ -154,86 +211,91 @@ function pick(patch: Partial<CurrentValues>): void {
       ></span
     >
 
-    <div
-      v-if="open"
-      class="values__pop"
-      :class="{ 'is-left': side.left }"
-      :style="{ width: `${side.width}px` }"
-      role="dialog"
-      :aria-label="`${open === 'visual' ? 'Visual' : 'Priority'} for ${target}`"
-    >
-      <p class="values__title">{{ open === "visual" ? "Visual" : "Priority" }} for {{ target }}</p>
-      <template v-if="locked.includes(open)">
-        <p class="values__note">{{ lockNote(open) }}</p>
-        <UiButton size="sm" @click="unlock(open)">Unlock</UiButton>
-      </template>
-      <template v-else-if="open === 'visual'">
-        <StudioValuePicker
-          plane="visual"
-          :label="`Visual for ${target}`"
-          :value="values.visual"
-          @pick="pick({ visual: $event })"
-        />
-      </template>
-      <template v-else>
-        <span v-if="lens === 'priority' && paletteAction === 'draw'" class="values__with">
-          <button
-            type="button"
-            role="radio"
-            class="values__control"
-            :aria-checked="values.priority === 'band'"
-            data-value="band"
-            @click="pick({ priority: 'band' })"
-          >
-            <span>Match the band here · {{ band }}</span>
-          </button>
-          <UiExplain v-bind="explain('bands')" />
-        </span>
-        <p class="values__note values__with">
-          Walls, water, triggers, gates <UiExplain v-bind="explain('walk-lines')" />
+    <Teleport to="body">
+      <div
+        v-if="open"
+        ref="pop"
+        class="values__pop"
+        :style="popStyle"
+        role="dialog"
+        :aria-label="`${open === 'visual' ? 'Visual' : 'Priority'} for ${target}`"
+        @keydown.esc.stop="closeAndRestoreFocus"
+      >
+        <p class="values__title">
+          {{ open === "visual" ? "Visual" : "Priority" }} for {{ target }}
         </p>
-        <div
-          class="values__controls"
-          role="radiogroup"
-          :aria-label="`Wall, gate, trigger or water for ${target}`"
-        >
-          <button
-            v-for="control in CONTROL_VALUES"
-            :key="control.value"
-            :title="`${control.help} ${control.technical}`"
-            type="button"
-            role="radio"
-            class="values__control"
-            :aria-checked="values.priority === control.value"
-            :data-value="control.value"
-            @click="pick({ priority: control.value })"
+        <template v-if="locked.includes(open)">
+          <p class="values__note">{{ lockNote(open) }}</p>
+          <UiButton size="sm" @click="unlock(open)">Unlock</UiButton>
+        </template>
+        <template v-else-if="open === 'visual'">
+          <StudioValuePicker
+            plane="visual"
+            :label="`Visual for ${target}`"
+            :value="values.visual"
+            @pick="pick({ visual: $event })"
+          />
+        </template>
+        <template v-else>
+          <span v-if="lens === 'priority' && paletteAction === 'draw'" class="values__with">
+            <button
+              type="button"
+              role="radio"
+              class="values__control"
+              :aria-checked="values.priority === 'band'"
+              data-value="band"
+              @click="pick({ priority: 'band' })"
+            >
+              <span>Match the band here · {{ band }}</span>
+            </button>
+            <UiExplain v-bind="explain('bands')" />
+          </span>
+          <p class="values__note values__with">
+            Walls, water, triggers, gates <UiExplain v-bind="explain('walk-lines')" />
+          </p>
+          <div
+            class="values__controls"
+            role="radiogroup"
+            :aria-label="`Wall, gate, trigger or water for ${target}`"
           >
-            <svg viewBox="0 0 8 2" width="32" height="8" aria-hidden="true">
-              <rect
-                v-for="x in 8"
-                :key="x"
-                :x="x - 1"
-                y="0"
-                width="1"
-                height="2"
-                :style="{
-                  fill: `var(--agi-${control.colour})`,
-                  opacity: patternOn(control.pattern, x - 1, 0) ? 1 : 0.45,
-                }"
-              />
-            </svg>
-            <span>{{ control.value }} · {{ control.name }}</span>
-          </button>
-        </div>
-        <StudioValuePicker
-          plane="priority"
-          :label="`Priority for ${target}`"
-          :minimum="4"
-          :value="values.priority === 'band' ? undefined : values.priority"
-          @pick="pick({ priority: $event })"
-        />
-      </template>
-    </div>
+            <button
+              v-for="control in CONTROL_VALUES"
+              :key="control.value"
+              :title="`${control.help} ${control.technical}`"
+              type="button"
+              role="radio"
+              class="values__control"
+              :aria-checked="values.priority === control.value"
+              :data-value="control.value"
+              @click="pick({ priority: control.value })"
+            >
+              <svg viewBox="0 0 8 2" width="32" height="8" aria-hidden="true">
+                <rect
+                  v-for="x in 8"
+                  :key="x"
+                  :x="x - 1"
+                  y="0"
+                  width="1"
+                  height="2"
+                  :style="{
+                    fill: `var(--agi-${control.colour})`,
+                    opacity: patternOn(control.pattern, x - 1, 0) ? 1 : 0.45,
+                  }"
+                />
+              </svg>
+              <span>{{ control.value }} · {{ control.name }}</span>
+            </button>
+          </div>
+          <StudioValuePicker
+            plane="priority"
+            :label="`Priority for ${target}`"
+            :minimum="4"
+            :value="values.priority === 'band' ? undefined : values.priority"
+            @pick="pick({ priority: $event })"
+          />
+        </template>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -302,21 +364,20 @@ function pick(patch: Partial<CurrentValues>): void {
   outline-offset: 1px;
 }
 .values__pop {
-  position: absolute;
-  bottom: 0;
-  left: calc(100% + var(--space-3));
+  position: fixed;
   z-index: var(--z-popover);
   display: grid;
   gap: var(--space-2);
+  box-sizing: border-box;
+  max-height: calc(100vh - var(--space-4));
+  overflow-y: auto;
   padding: var(--space-3);
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-lg);
+  color: var(--ink);
   background: var(--surface-1);
   box-shadow: var(--shadow-pop);
-}
-.values__pop.is-left {
-  right: calc(100% + var(--space-3));
-  left: auto;
+  font: var(--text-sm) / var(--leading) var(--font-sans);
 }
 .values__title {
   margin: 0;

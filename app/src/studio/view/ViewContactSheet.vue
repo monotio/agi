@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, useTemplateRef } from "vue";
+import UiButton from "../../ui/UiButton.vue";
 import UiIcon from "../../ui/UiIcon.vue";
 import type { ViewDocument } from "../../../../src/view/viewDocument.ts";
 import ViewThumb from "../../world/ViewThumb.vue";
@@ -18,7 +19,7 @@ const { document, loop, cel } = defineProps<{
   loop: number;
   cel: number;
 }>();
-const emit = defineEmits<{ select: [loop: number, cel: number] }>();
+const emit = defineEmits<{ select: [loop: number, cel: number]; close: [] }>();
 
 const root = useTemplateRef("root");
 const rows = computed(() =>
@@ -64,7 +65,12 @@ function onKey(event: KeyboardEvent, l: number, c: number): void {
     aria-labelledby="view-sheet-title"
     data-testid="view-contact-sheet"
   >
-    <h3 id="view-sheet-title" class="sheet__title">All cels</h3>
+    <header class="sheet__head">
+      <h3 id="view-sheet-title" class="sheet__title">All cels</h3>
+      <UiButton size="sm" variant="ghost" data-testid="view-sheet-done" @click="emit('close')"
+        >Done</UiButton
+      >
+    </header>
     <div class="sheet__rows" role="grid" aria-labelledby="view-sheet-title">
       <div
         v-for="row in rows"
@@ -115,11 +121,18 @@ function onKey(event: KeyboardEvent, l: number, c: number): void {
   inset: 0;
   z-index: 1;
   overflow: auto;
-  padding: calc(var(--space-7) + var(--control-h)) var(--space-7) var(--space-7);
+  padding: var(--space-7);
   background: var(--surface-sunken);
 }
+.sheet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
 .sheet__title {
-  margin: 0 0 var(--space-4);
+  margin: 0;
   color: var(--ink-3);
   font: var(--weight-semibold) var(--text-2xs) / var(--leading) var(--font-sans);
   letter-spacing: var(--tracking-caps);

@@ -433,16 +433,17 @@ if (workspaceEditor) {
   );
 }
 /**
- * The options bar folds what it cannot fit, least used first: the background,
- * the grid and the baseline into More, then the "1 px" note, then the contact
- * sheet into More. The tool's own options never run under the view's.
+ * The options bar folds what it cannot fit, widest least-used first: the
+ * background select into More, then the "1 px" note, then the grid, baseline
+ * and contact sheet into More. The tool's own options never run under the view's.
  */
 const optionsBar = useTemplateRef("optionsBar");
 const optionsFold = useFold(optionsBar, 3, (bar) => {
   const options = bar.querySelector<HTMLElement>(".view-options");
   return (
-    !options ||
-    (options.scrollWidth <= options.clientWidth && options.scrollHeight <= bar.clientHeight)
+    bar.scrollWidth <= bar.clientWidth + 1 &&
+    (!options ||
+      (options.scrollWidth <= options.clientWidth && options.scrollHeight <= bar.clientHeight))
   );
 });
 const viewFold = computed(() => [0, 1, 1, 2][optionsFold.level.value] ?? 2);
@@ -517,6 +518,7 @@ const status = computed(() => {
     :class="{
       'is-workspace-focus': workspaceFocus,
       'is-context-open': contextOpen,
+      'is-in-workspace': inWorkspace,
     }"
     data-testid="view-studio"
     tabindex="-1"
@@ -622,7 +624,14 @@ const status = computed(() => {
           @abort="tools.cancel()"
         />
       </div>
-      <ViewContactSheet v-if="sheet" :document="shown" :loop :cel @select="chooseFromSheet" />
+      <ViewContactSheet
+        v-if="sheet"
+        :document="shown"
+        :loop
+        :cel
+        @select="chooseFromSheet"
+        @close="closeSheet"
+      />
       <ViewRecolor
         v-else-if="tools.tool.value === 'recolor'"
         v-model:from="tools.recolorFrom.value"
@@ -662,6 +671,7 @@ const status = computed(() => {
         :outcome="lesson.outcome.value"
       />
       <ViewPalette
+        v-if="!workspaceFocus"
         v-model="color"
         data-testid="view-palette"
         :transparent="currentCel?.transparent ?? 0"
@@ -736,7 +746,7 @@ const status = computed(() => {
   position: relative;
   display: grid;
   grid-template-rows: 0 40px minmax(0, 1fr) 120px 28px;
-  grid-template-columns: 44px minmax(0, 1fr) 300px;
+  grid-template-columns: 44px minmax(0, 1fr) clamp(220px, 28%, 300px);
   width: 100%;
   height: 100%;
   overflow: hidden;
@@ -744,6 +754,9 @@ const status = computed(() => {
   background: var(--surface-1);
   font: var(--text-sm) / var(--leading) var(--font-sans);
   outline: 0;
+}
+.view-studio.is-in-workspace {
+  grid-template-rows: 0 40px minmax(0, 1fr) 120px;
 }
 /* The rail runs down beside the timeline too: every tool has room at 1024×600. */
 .view-studio__rail {
@@ -885,6 +898,9 @@ const status = computed(() => {
   grid-template-columns: 44px minmax(0, 1fr) 0;
   grid-template-rows: 0 40px minmax(0, 1fr) 52px 120px 28px;
 }
+.view-studio.is-workspace-focus.is-in-workspace {
+  grid-template-rows: 0 40px minmax(0, 1fr) 52px 120px;
+}
 .view-studio.is-workspace-focus .view-studio__panel {
   display: none;
 }
@@ -901,6 +917,19 @@ const status = computed(() => {
   background: var(--surface-1);
   border-left: 1px solid var(--hairline);
   box-shadow: var(--shadow-pop);
+}
+.view-studio.is-context-open.is-workspace-focus.is-in-workspace .view-studio__panel {
+  bottom: 0;
+}
+@media (max-height: 780px) {
+  .view-studio__panel :deep(.view-preview) {
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-4);
+  }
+  .view-studio__panel :deep(.view-preview__pane) {
+    min-height: 76px;
+    padding: var(--space-1);
+  }
 }
 .view-workspace-palette {
   grid-column: 2;

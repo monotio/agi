@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { PROFILES } from "../src/runtime/profile.ts";
 import {
+  prepareGeneratedView,
   prepareView,
   PREPARATION_LIMITS,
   VIEW_PREPARATION_ALGORITHM,
@@ -11,6 +12,7 @@ import {
   type ViewRecipeCel,
   type ViewRecipeLoop,
 } from "../src/view/preparation.ts";
+import { EGA_PALETTE } from "../src/view/sheet.ts";
 import { parseView } from "../src/view/view.ts";
 
 /**
@@ -822,5 +824,103 @@ describe("prepareView", () => {
     // The below-baseline row is crop loss, not mask loss.
     assert.deepEqual(d.cropLoss.belowBaseline, { opaque: 1, transparent: 2 });
     assert.equal(d.cropLoss.outsideCanvas.opaque, 0);
+  });
+});
+
+describe("prepareGeneratedView", () => {
+  const GREEN: readonly [number, number, number, number] = [0x00, 0xaa, 0x00, 0xff];
+
+  function paintRect(
+    rgba: Uint8Array,
+    width: number,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    colour: readonly [number, number, number, number],
+  ): void {
+    for (let y = y0; y < y1; y++)
+      for (let x = x0; x < x1; x++) rgba.set(colour, (y * width + x) * 4);
+  }
+
+  function opaqueColours(cel: { pixels: Uint8Array; transparentColor: number }): number[] {
+    return [...new Set([...cel.pixels].filter((p) => p !== cel.transparentColor))].sort(
+      (a, b) => a - b,
+    );
+  }
+
+  it("keeps nominal grid cuts on a 3-row sheet with detached pose parts and touching x-projections, while still slicing drifting poses along gutters", () => {
+    const width = 180;
+    const height = 180;
+    const nominal = new Uint8Array(width * height * 4);
+    // Row 0 (y 0..60), col 0 (x 0..60): two detached pieces (red + blue).
+    paintRect(nominal, width, 8, 12, 22, 48, RED);
+    paintRect(nominal, width, 34, 12, 48, 48, BLUE);
+    // Row 0, cols 1 & 2: separate components inside [60, 120) and [120, 180)
+    // whose x-projections touch at x = 120.
+    paintRect(nominal, width, 76, 10, 120, 30, GREEN);
+    paintRect(nominal, width, 120, 32, 164, 52, WHITE);
+    // Rows 1 and 2: clean poses in every cell.
+    for (let row = 1; row < 3; row++) {
+      const y0 = row * 60 + 12;
+      paintRect(nominal, width, 16, y0, 44, y0 + 36, RED);
+      paintRect(nominal, width, 76, y0, 104, y0 + 36, GREEN);
+      paintRect(nominal, width, 136, y0, 164, y0 + 36, WHITE);
+    }
+
+    const prepared = prepareGeneratedView(
+      { width, height, rgba: nominal },
+      {
+        rows: 3,
+        columns: 3,
+        targetHeight: 16,
+        background: null,
+        transparent: true,
+        paletteId: "ega",
+        palette: EGA_PALETTE,
+      },
+      PROFILE,
+    );
+    const decoded = parseView(prepared.payload, PROFILE);
+    // Row 0 maps to loop 0 (loop 1 is its mirror; rows 1 & 2 map to loops 2 & 3).
+    assert.deepEqual(opaqueColours(decoded.loops[0]!.cels[0]!), [1, 4]);
+    assert.deepEqual(opaqueColours(decoded.loops[0]!.cels[1]!), [2]);
+    assert.deepEqual(opaqueColours(decoded.loops[0]!.cels[2]!), [15]);
+
+    // Drifting poses crossing nominal row (y=60) and column (x=60) cuts still
+    // slice cleanly along their clear gutters.
+    const drifting = new Uint8Array(width * height * 4);
+    const rowRanges: readonly [number, number][] = [
+      [10, 66],
+      [76, 124],
+      [134, 172],
+    ];
+    const colSpecs: readonly [number, number, readonly [number, number, number, number]][] = [
+      [8, 66, RED],
+      [76, 118, GREEN],
+      [130, 170, WHITE],
+    ];
+    for (const [y0, y1] of rowRanges) {
+      for (const [x0, x1, colour] of colSpecs) paintRect(drifting, width, x0, y0, x1, y1, colour);
+    }
+    const sliced = prepareGeneratedView(
+      { width, height, rgba: drifting },
+      {
+        rows: 3,
+        columns: 3,
+        targetHeight: 16,
+        background: null,
+        transparent: true,
+        paletteId: "ega",
+        palette: EGA_PALETTE,
+      },
+      PROFILE,
+    );
+    const slicedView = parseView(sliced.payload, PROFILE);
+    for (const loopIndex of [0, 2, 3]) {
+      assert.deepEqual(opaqueColours(slicedView.loops[loopIndex]!.cels[0]!), [4]);
+      assert.deepEqual(opaqueColours(slicedView.loops[loopIndex]!.cels[1]!), [2]);
+      assert.deepEqual(opaqueColours(slicedView.loops[loopIndex]!.cels[2]!), [15]);
+    }
   });
 });

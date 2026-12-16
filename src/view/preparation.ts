@@ -429,6 +429,15 @@ function bandEdges(
   ];
 }
 
+function containsRegion(cell: CelRegion, part: CelRegion): boolean {
+  return (
+    part.x >= cell.x &&
+    part.y >= cell.y &&
+    part.x + part.width <= cell.x + cell.width &&
+    part.y + part.height <= cell.y + cell.height
+  );
+}
+
 /** Keep sheets with uneven spacing when rows and poses are separated by clear gutters. */
 function sheetRegions(
   components: readonly CelRegion[],
@@ -551,19 +560,16 @@ export function prepareGeneratedView(
       (areas[Math.floor((areas.length - 1) / 2)] ?? 0)) /
     2;
   const components = removeSourceSpeckles(mask, width, height, median * 0.02);
-  const regions = sheetRegions(components, width, height, rows, columns, grid);
-  if (
-    components.some(
-      (part) =>
-        !regions.some(
-          (cell) =>
-            part.x >= cell.x &&
-            part.y >= cell.y &&
-            part.x + part.width <= cell.x + cell.width &&
-            part.y + part.height <= cell.y + cell.height,
-        ),
-    )
-  )
+  const fits = (cells: readonly CelRegion[]) =>
+    components.every((part) => cells.some((cell) => containsRegion(cell, part)));
+  // Multi-row sheets with clean nominal cuts keep the uniform grid so detached pose
+  // parts and touching x-projections never mislead gutter inference.
+  const nominalClean =
+    rows > 1 && fits(grid) && grid.every((cell) => foregroundBounds(mask, width, cell).count > 0);
+  const regions = nominalClean
+    ? grid
+    : sheetRegions(components, width, height, rows, columns, grid);
+  if (!nominalClean && !fits(regions))
     fail("a figure crosses a cell boundary. Generate a sheet with empty gutters between poses.");
 
   const frames = regions.map((region, i) => {

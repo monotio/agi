@@ -21,13 +21,13 @@ import { backgroundKey, parseBackground, type CelBackground } from "./viewStudio
  * view's transparent colour stays as it is.
  *
  * A narrow options bar folds the least used of them into a More menu
- * (`fold`: 1 the grid, the baseline and All cels; 2 the background too); the
- * Onion menu stays in the bar.
+ * (`fold`: 1 the wide background select; 2 the grid, the baseline and All cels
+ * too); the Onion menu stays in the bar.
  */
 const { roomBackground = null, fold = 0 } = defineProps<{
   /** The room a Room background shows, when a room uses the view. */
   roomBackground?: number | null;
-  /** How many groups are folded into More: 0 none, 1 grid, baseline and All cels, 2 the background too. */
+  /** How many groups are folded into More: 0 none, 1 background, 2 grid, baseline and All cels too. */
   fold?: number;
 }>();
 const sheet = defineModel<boolean>("sheet", { required: true });
@@ -92,7 +92,7 @@ onBeforeUnmount(() => window.removeEventListener("pointerdown", onOutside, true)
 
 <template>
   <div class="view-view-bar" role="group" aria-label="Canvas view">
-    <span v-if="fold < 2" class="view-view-bar__background">
+    <span v-if="fold < 1" class="view-view-bar__background">
       <label for="view-background-select">Background</label>
       <UiExplain v-bind="explain('background')" />
       <UiSelect
@@ -156,7 +156,7 @@ onBeforeUnmount(() => window.removeEventListener("pointerdown", onOutside, true)
         </div>
       </div>
     </span>
-    <template v-if="fold < 1">
+    <template v-if="fold < 2">
       <button
         v-if="!sheet"
         type="button"
@@ -189,62 +189,62 @@ onBeforeUnmount(() => window.removeEventListener("pointerdown", onOutside, true)
       </button>
     </template>
     <ActionMenu v-if="fold > 0" label="More" test-id="actor-view-more">
-      <template v-if="!sheet">
-        <button type="button" role="menuitemcheckbox" :aria-checked="grid" @click="grid = !grid">
-          <UiIcon name="check" :size="16" class="view-more__check" />Grid
+      <template v-if="fold > 1">
+        <template v-if="!sheet">
+          <button type="button" role="menuitemcheckbox" :aria-checked="grid" @click="grid = !grid">
+            <UiIcon name="check" :size="16" class="view-more__check" />Grid
+          </button>
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            :aria-checked="baseline"
+            @click="baseline = !baseline"
+          >
+            <UiIcon name="check" :size="16" class="view-more__check" />Feet
+          </button>
+        </template>
+        <button type="button" role="menuitemcheckbox" :aria-checked="sheet" @click="sheet = !sheet">
+          <UiIcon name="check" :size="16" class="view-more__check" />All cels
+        </button>
+        <div role="separator"></div>
+      </template>
+      <div role="group" aria-labelledby="view-more-background">
+        <p id="view-more-background" class="view-more__heading">Background</p>
+        <button
+          v-for="choice in CHECKERS"
+          :key="choice.key"
+          type="button"
+          role="menuitemradio"
+          :aria-checked="backgroundValue === choice.key"
+          @click="backgroundValue = choice.key"
+        >
+          <UiIcon name="check" :size="16" class="view-more__check" />{{ choice.label }}
         </button>
         <button
+          v-if="roomBackground !== null"
           type="button"
-          role="menuitemcheckbox"
-          :aria-checked="baseline"
-          @click="baseline = !baseline"
+          role="menuitemradio"
+          :aria-checked="backgroundValue === 'room'"
+          @click="backgroundValue = 'room'"
         >
-          <UiIcon name="check" :size="16" class="view-more__check" />Feet
+          <UiIcon name="check" :size="16" class="view-more__check" />{{
+            numberedLabel("room", roomBackground!, labels, "option")
+          }}
         </button>
-      </template>
-      <button type="button" role="menuitemcheckbox" :aria-checked="sheet" @click="sheet = !sheet">
-        <UiIcon name="check" :size="16" class="view-more__check" />All cels
-      </button>
-      <template v-if="fold > 1">
-        <div role="separator"></div>
-        <div role="group" aria-labelledby="view-more-background">
-          <p id="view-more-background" class="view-more__heading">Background</p>
+        <div class="view-more__swatches">
           <button
-            v-for="choice in CHECKERS"
-            :key="choice.key"
+            v-for="(name, colour) in EGA_COLOUR_NAMES"
+            :key="colour"
             type="button"
             role="menuitemradio"
-            :aria-checked="backgroundValue === choice.key"
-            @click="backgroundValue = choice.key"
-          >
-            <UiIcon name="check" :size="16" class="view-more__check" />{{ choice.label }}
-          </button>
-          <button
-            v-if="roomBackground !== null"
-            type="button"
-            role="menuitemradio"
-            :aria-checked="backgroundValue === 'room'"
-            @click="backgroundValue = 'room'"
-          >
-            <UiIcon name="check" :size="16" class="view-more__check" />{{
-              numberedLabel("room", roomBackground!, labels, "option")
-            }}
-          </button>
-          <div class="view-more__swatches">
-            <button
-              v-for="(name, colour) in EGA_COLOUR_NAMES"
-              :key="colour"
-              type="button"
-              role="menuitemradio"
-              :aria-checked="backgroundValue === `colour-${colour}`"
-              :aria-label="`Solid colour ${colour} · ${name}`"
-              :title="`${colour} · ${name}`"
-              :style="{ background: `var(--agi-${colour})` }"
-              @click="backgroundValue = `colour-${colour}`"
-            ></button>
-          </div>
+            :aria-checked="backgroundValue === `colour-${colour}`"
+            :aria-label="`Solid colour ${colour} · ${name}`"
+            :title="`${colour} · ${name}`"
+            :style="{ background: `var(--agi-${colour})` }"
+            @click="backgroundValue = `colour-${colour}`"
+          ></button>
         </div>
-      </template>
+      </div>
     </ActionMenu>
   </div>
 </template>
