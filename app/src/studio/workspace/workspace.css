@@ -219,7 +219,7 @@ p.workspace-error,
   position: absolute;
   right: var(--space-3);
   bottom: calc(var(--space-3) + var(--space-7));
-  z-index: var(--z-popover);
+  z-index: calc(var(--z-dock) - 1);
   max-width: min(560px, calc(100% - var(--space-6)));
   box-sizing: border-box;
   border: 1px solid var(--hairline-strong);
