@@ -301,10 +301,7 @@ function completedPlannedExit(test: GameTest, details: Record<string, unknown>):
   if (typeof completedTicks !== "number") return false;
   const captures = step["captureTicks"] as readonly number[] | null;
   if (captures?.some((tick) => tick > completedTicks)) return false;
-  if (step["action"] === "command") {
-    const state = details["state"] as Record<string, unknown> | undefined;
-    if (state?.["lastInputLine"] !== step["command"]) return false;
-  }
+  if (step["action"] === "command" && observed["commandAccepted"] !== true) return false;
   return step["until"] != null || completedTicks + 1 === observed["ticks"];
 }
 

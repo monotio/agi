@@ -69,6 +69,22 @@ test("playtest runs commands and assertions in a detached real interpreter", () 
   assert.equal(state.genesisComplete, false);
 });
 
+test("each repeated command must be accepted even when the previous line matches", () => {
+  const command = { action: "command", command: "leave" };
+  for (const disableInput of [false, true]) {
+    const state = world(
+      `if (said("leave")) { increment(v3); ${disableInput ? "prevent.input();" : ""} }`,
+    );
+    const result = playtestRoom(state, {
+      room: 1,
+      steps: [command, command],
+      expect: { score: disableInput ? 1 : 2 },
+    });
+    assert.equal(result.success, !disableInput, result.error);
+    if (disableInput) assert.match(result.error ?? "", /steps\[1\].*did not accept/);
+  }
+});
+
 test("spawn checks the entire initialized ego baseline instead of one priority pixel", () => {
   const state = world();
   state.container.putResource("picture", 1, Uint8Array.of(0xf2, 0, 0xf6, 82, 120, 82, 120, 0xff));

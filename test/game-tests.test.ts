@@ -1363,6 +1363,33 @@ for (const [name, room, spawnX, steps] of [
   });
 }
 
+test("a repeated command on the exit tick counts only if the game accepted that submission", () => {
+  for (const disableInput of [false, true]) {
+    const state = world(`${ROOM_LOGIC.replace(/return;$/, "")}
+if (isset(f35)) { new.room(2); }
+if (said("dont")) { set(f35); ${disableInput ? "prevent.input();" : ""} }`);
+    state.authoring.world.rooms["2"] = { title: "Future", description: "", exits: {} };
+    const command = { action: "command", command: "dont" };
+    const scenario = { name: "exit", room: 1, steps: [command, command], expect: { room: 2 } };
+    const write = executeAgentTool(state, "write_game_tests", { tests: [scenario] });
+    assert.equal(write.success, true, write.error);
+    const probe = playtestRoom(state, scenario);
+    assert.equal(probe.success, true, probe.error);
+    assert.equal(probe.details?.["plannedRoom"], 2);
+    assert.match(probe.message ?? "", /steps and expectations after the transition were not run/);
+    const planned = executeAgentTool(state, "run_game_tests", { names: null });
+    assert.equal(planned.success, !disableInput, planned.error);
+
+    state.container.putResource(
+      "logic",
+      2,
+      assembleLogic("return;", { dictionary: DICTIONARY }).payload,
+    );
+    const built = executeAgentTool(state, "run_game_tests", { names: null });
+    assert.equal(built.success, !disableInput, built.error);
+  }
+});
+
 test("a stored planned exit accepts replies consumed in this room or an earlier room", () => {
   const state = world(PLANNED_EXITS_LOGIC);
   state.container.putResource(

@@ -240,6 +240,12 @@ export class Simulation {
         if (this.recordedCalls) return this.recordedValue("line") as string | null;
         const line = this.line;
         this.line = null;
+        if (line !== null) {
+          // The Engine polls even with input disabled, then checks this gate
+          // immediately before accepting the returned line.
+          const step = this.steps.at(-1);
+          if (step?.["action"] === "command") step["commandAccepted"] = this.engine.inputEnabled;
+        }
         return line;
       },
       takeKeys: () => {
@@ -1042,7 +1048,10 @@ export function playtestRoom(
         xBefore: engine.screenObjects[0]!.x,
         yBefore: engine.screenObjects[0]!.y,
       };
-      if (action === "command") observed["command"] = step["command"];
+      if (action === "command") {
+        observed["command"] = step["command"];
+        observed["commandAccepted"] = false;
+      }
       if (action === "move" || action === "direction") observed["direction"] = step["direction"];
       if (action === "key") observed["key"] = step["key"];
       if (walkTarget !== null) observed["walkTo"] = walkTarget;
@@ -1236,11 +1245,7 @@ export function playtestRoom(
         engine.vars[6] = 0;
         engine.screenObjects[0]!.direction = 0;
       }
-      if (
-        action === "command" &&
-        engine.lastInputLine !== step["command"] &&
-        engine.vars[0] === room
-      )
+      if (action === "command" && observed["commandAccepted"] !== true)
         throw new Error(`steps[${index}]: the game did not accept the supplied command.`);
     }
     failingStepIndex = null;
