@@ -136,6 +136,59 @@ describe("indexed palette PNG encoder", () => {
       png.length <= PROVIDER_IMAGE_BYTES,
       `${png.length} byte indexed graph exceeds the provider limit`,
     );
+    assert.ok(
+      png.length < 20_000,
+      `expected deflated 800x400 indexed graph under 20 KB, got ${png.length} bytes`,
+    );
+    assert.deepEqual(reconstruct(parsePng(png)), rgb);
+  });
+
+  it("compresses a 968x608 9-frame EGA sheet well below 40 KB with exact lossless roundtrip", () => {
+    const width = 968;
+    const height = 608;
+    const ega = [
+      [0, 0, 0],
+      [0, 0, 170],
+      [0, 170, 0],
+      [0, 170, 170],
+      [170, 0, 0],
+      [170, 0, 170],
+      [170, 85, 0],
+      [170, 170, 170],
+      [85, 85, 85],
+      [85, 85, 255],
+      [85, 255, 85],
+      [85, 255, 255],
+      [255, 85, 85],
+      [255, 85, 255],
+      [255, 255, 85],
+      [255, 255, 255],
+    ] as const;
+    const rgb = new Uint8Array(width * height * 3);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        // Simulated 3x3 grid of EGA room frames with sky, horizon, floor and moving actor blocks.
+        const tileCol = Math.floor(x / 324);
+        const tileRow = Math.floor(y / 204);
+        const lx = x - tileCol * 324;
+        const ly = y - tileRow * 204;
+        let colour = 0;
+        if (lx < 320 && ly >= 8 && ly < 176) {
+          const py = ly - 8;
+          const actorX = 80 + (tileRow * 3 + tileCol) * 14;
+          if (lx >= actorX && lx < actorX + 16 && py >= 90 && py < 126) colour = 14;
+          else if (py < 60) colour = 9;
+          else if (py < 70) colour = 6;
+          else colour = (lx >> 3) % 7 === 0 && py > 130 ? 7 : 2;
+        }
+        rgb.set(ega[colour]!, (y * width + x) * 3);
+      }
+    }
+    const png = encodePngPaletteRgb(width, height, rgb);
+    assert.ok(
+      png.length < 40_000,
+      `expected compressed 968x608 EGA contact sheet under 40 KB, got ${png.length} bytes`,
+    );
     assert.deepEqual(reconstruct(parsePng(png)), rgb);
   });
 });

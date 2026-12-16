@@ -18,7 +18,7 @@
  * explicit dimensions so it can be checked against hand-computed tiny buffers.
  */
 
-import { encodePngRgb } from "../picture/png.ts";
+import { encodePngAutoRgb } from "../picture/png.ts";
 import { EGA_TABLE, type ColourTable } from "../runtime/colourTables.ts";
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "../types.ts";
 
@@ -95,7 +95,7 @@ export function pictureComparisonPng(
       writeLogicalPixel(2, x, y, overlayRgb);
     }
   }
-  return encodePngRgb(outputWidth, dims.height, rgb);
+  return encodePngAutoRgb(outputWidth, dims.height, rgb);
 }
 
 interface PriorityExtent extends Box {

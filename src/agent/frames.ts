@@ -20,7 +20,7 @@
  * a language model reads more reliably than a rendered glyph anyway. Every
  * caption says so, so the agent never mistakes black rows for a blank screen.
  */
-import { encodePngRgb } from "../picture/png.ts";
+import { encodePngAutoRgb } from "../picture/png.ts";
 import { EGA_TABLE, type ColourTable } from "../runtime/colourTables.ts";
 
 /** Logical picture surface. */
@@ -145,7 +145,7 @@ export function frameToPng(
 ): Uint8Array {
   const rgb = new Uint8Array(FRAME_WIDTH * FRAME_HEIGHT * 3);
   drawFrameInto(frame, plane, rgb, FRAME_WIDTH, 0, 0, palette);
-  return encodePngRgb(FRAME_WIDTH, FRAME_HEIGHT, rgb);
+  return encodePngAutoRgb(FRAME_WIDTH, FRAME_HEIGHT, rgb);
 }
 
 /** Encode consecutive frames as one row-major contact sheet PNG. */
@@ -169,7 +169,7 @@ export function framesToContactSheet(
       palette,
     );
   }
-  return { png: encodePngRgb(grid.width, grid.height, rgb), grid };
+  return { png: encodePngAutoRgb(grid.width, grid.height, rgb), grid };
 }
 
 /** The frame's 40x25 text surface as 25 plain rows (blank cells become spaces). */

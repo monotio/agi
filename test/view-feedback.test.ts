@@ -17,11 +17,14 @@ function pixels(png: Uint8Array) {
   const b = Buffer.from(png);
   const width = b.readUInt32BE(16);
   const height = b.readUInt32BE(20);
+  const colorType = b[25]!;
   const chunks: Buffer[] = [];
+  let palette: Buffer | null = null;
   for (let offset = 8; offset < b.length;) {
     const size = b.readUInt32BE(offset);
-    if (b.toString("ascii", offset + 4, offset + 8) === "IDAT")
-      chunks.push(b.subarray(offset + 8, offset + 8 + size));
+    const type = b.toString("ascii", offset + 4, offset + 8);
+    if (type === "PLTE") palette = b.subarray(offset + 8, offset + 8 + size);
+    if (type === "IDAT") chunks.push(b.subarray(offset + 8, offset + 8 + size));
     offset += size + 12;
   }
   const raw = inflateSync(Buffer.concat(chunks));
@@ -29,6 +32,11 @@ function pixels(png: Uint8Array) {
     width,
     height,
     at(x: number, y: number) {
+      if (colorType === 3) {
+        assert.ok(palette);
+        const index = raw[y * (width + 1) + 1 + x]! * 3;
+        return [...palette.subarray(index, index + 3)];
+      }
       const offset = y * (width * 3 + 1) + 1 + x * 3;
       return [...raw.subarray(offset, offset + 3)];
     },

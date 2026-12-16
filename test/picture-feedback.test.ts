@@ -42,8 +42,10 @@ function pngPixels(png: Uint8Array): { width: number; height: number; rgb: Uint8
   const header = new DataView(png.buffer, png.byteOffset, png.byteLength);
   const width = header.getUint32(16);
   const height = header.getUint32(20);
+  const colorType = png[25]!;
   let offset = 8;
   let idat: Uint8Array | null = null;
+  let palette: Uint8Array | null = null;
   while (offset < png.length) {
     const length = header.getUint32(offset);
     const type = String.fromCharCode(
@@ -52,15 +54,31 @@ function pngPixels(png: Uint8Array): { width: number; height: number; rgb: Uint8
       png[offset + 6]!,
       png[offset + 7]!,
     );
+    if (type === "PLTE") palette = png.subarray(offset + 8, offset + 8 + length);
     if (type === "IDAT") idat = png.subarray(offset + 8, offset + 8 + length);
     offset += length + 12;
   }
   assert.ok(idat);
   const scanlines = new Uint8Array(inflateSync(Buffer.from(idat)));
   const rgb = new Uint8Array(width * height * 3);
-  for (let y = 0; y < height; y++) {
-    assert.equal(scanlines[y * (width * 3 + 1)], 0);
-    rgb.set(scanlines.subarray(y * (width * 3 + 1) + 1, (y + 1) * (width * 3 + 1)), y * width * 3);
+  if (colorType === 3) {
+    assert.ok(palette);
+    for (let y = 0; y < height; y++) {
+      const row = y * (width + 1);
+      assert.equal(scanlines[row], 0);
+      for (let x = 0; x < width; x++) {
+        const index = scanlines[row + 1 + x]! * 3;
+        rgb.set(palette.subarray(index, index + 3), (y * width + x) * 3);
+      }
+    }
+  } else {
+    for (let y = 0; y < height; y++) {
+      assert.equal(scanlines[y * (width * 3 + 1)], 0);
+      rgb.set(
+        scanlines.subarray(y * (width * 3 + 1) + 1, (y + 1) * (width * 3 + 1)),
+        y * width * 3,
+      );
+    }
   }
   return { width, height, rgb };
 }

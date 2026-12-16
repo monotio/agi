@@ -4,6 +4,7 @@ import { readAgentChats } from "../../../src/agent/chats.ts";
 import { externalizeImageAttachments, preflightChatWorkspaces } from "./projectImageArchive.ts";
 import { MAX_GAME_ZIP_ENTRIES } from "./gameZipLimits.ts";
 import { sha256Hex as sha256HexSync } from "../../../src/crypto.ts";
+import { zlibDeflate } from "../../../src/picture/png.ts";
 import {
   readProjectHistory,
   writeProjectHistory,
@@ -137,6 +138,7 @@ export async function collectProjectArchiveEntries(
   if (history && history.recording.segments.length)
     entries.push({ name: "HISTORY.JSON", data: historyArchiveData(history) });
   const attachments = new Map<string, string>();
+  const attachedByInput = new Map<string, string>();
   async function visit(value: unknown, path?: readonly ArchiveField[]): Promise<unknown> {
     if (path && isChatWorkspace(path))
       return images.storeWorkspace(value as PortableProjectWorkspace, true);
@@ -188,8 +190,14 @@ export async function collectProjectArchiveEntries(
     return value;
   }
   async function attach(b64: string, mime: string): Promise<string> {
+    const inputKey = `${mime}\0${b64}`;
+    const cached = attachedByInput.get(inputKey);
+    if (cached) return cached;
     const binary = atob(b64);
-    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    let bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    if (mime === "image/png" && bytes.length > STORED_PNG_REPACK_THRESHOLD) {
+      bytes = await repackStoredPng(bytes);
+    }
     const hash = await sha256Hex(bytes);
     let path = attachments.get(hash);
     if (!path) {
@@ -197,6 +205,7 @@ export async function collectProjectArchiveEntries(
       attachments.set(hash, path);
       entries.push({ name: path, data: bytes });
     }
+    attachedByInput.set(inputKey, path);
     return path;
   }
   // An empty provider/model is the stored "no session recorded" sentinel —
@@ -310,4 +319,188 @@ export async function collectProjectArchiveEntries(
   );
   entries.push({ name: "PROJECT.JSON", data: JSON.stringify(project) });
   return entries;
+}
+
+/** Only large PNGs (> 16 KB) are candidates for lossless stored-IDAT recompression on export. */
+const STORED_PNG_REPACK_THRESHOLD = 16_384;
+const PNG_SIGNATURE = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+
+const PNG_CRC_TABLE = new Uint32Array(256);
+for (let n = 0; n < 256; n++) {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  PNG_CRC_TABLE[n] = c >>> 0;
+}
+
+function pngCrc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++)
+    crc = PNG_CRC_TABLE[(crc ^ bytes[i]!) & 0xff]! ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngAdler32(bytes: Uint8Array): number {
+  let a = 1;
+  let b = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    a = (a + bytes[i]!) % 65521;
+    b = (b + a) % 65521;
+  }
+  return ((b << 16) | a) >>> 0;
+}
+
+function buildPngChunk(type: string, data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(12 + data.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, data.length);
+  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+  out.set(data, 8);
+  view.setUint32(8 + data.length, pngCrc32(out.subarray(4, 8 + data.length)));
+  return out;
+}
+
+/** Extract uncompressed scanlines iff `idat` is a valid stored-only (BTYPE=00) RFC 1950 zlib stream. */
+function extractStoredZlib(idat: Uint8Array): Uint8Array | null {
+  if (idat.length < 11) return null;
+  const cmf = idat[0]!;
+  const flg = idat[1]!;
+  if ((cmf & 0x0f) !== 8 || cmf >>> 4 > 7) return null;
+  if (((cmf << 8) | flg) % 31 !== 0 || (flg & 0x20) !== 0) return null;
+
+  const slices: Uint8Array[] = [];
+  let rawLength = 0;
+  let pos = 2;
+  const trailerStart = idat.length - 4;
+  let sawFinal = false;
+  while (pos < trailerStart) {
+    if (pos + 5 > trailerStart) return null;
+    const header = idat[pos++]!;
+    const bfinal = header & 1;
+    const btype = (header >>> 1) & 3;
+    if (btype !== 0) return null;
+    const len = idat[pos]! | (idat[pos + 1]! << 8);
+    const nlen = idat[pos + 2]! | (idat[pos + 3]! << 8);
+    pos += 4;
+    if (((len ^ 0xffff) & 0xffff) !== nlen || pos + len > trailerStart) return null;
+    slices.push(idat.subarray(pos, pos + len));
+    rawLength += len;
+    pos += len;
+    if (bfinal === 1) {
+      sawFinal = true;
+      break;
+    }
+  }
+  if (!sawFinal || pos !== trailerStart) return null;
+
+  const raw = new Uint8Array(rawLength);
+  let offset = 0;
+  for (const slice of slices) {
+    raw.set(slice, offset);
+    offset += slice.length;
+  }
+  const expectedAdler = new DataView(idat.buffer, idat.byteOffset + trailerStart, 4).getUint32(0);
+  if (pngAdler32(raw) !== expectedAdler) return null;
+  return raw;
+}
+
+async function deflateZlib(raw: Uint8Array): Promise<Uint8Array> {
+  if (typeof CompressionStream === "function") {
+    try {
+      const stream = new Blob([raw.slice()]).stream().pipeThrough(new CompressionStream("deflate"));
+      return new Uint8Array(await new Response(stream).arrayBuffer());
+    } catch {
+      return zlibDeflate(raw);
+    }
+  }
+  return zlibDeflate(raw);
+}
+
+/**
+ * Losslessly recompress a valid PNG whose IDAT stream uses uncompressed stored
+ * deflate blocks (such as 1.3.2 feedback sheets). Returns the original bytes
+ * untouched unless the PNG validates completely and repacking strictly shrinks it.
+ */
+async function repackStoredPng(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  if (bytes.length <= STORED_PNG_REPACK_THRESHOLD) return bytes;
+  for (let i = 0; i < 8; i++) if (bytes[i] !== PNG_SIGNATURE[i]) return bytes;
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const beforeIdat: Uint8Array[] = [];
+  const afterIdat: Uint8Array[] = [];
+  const idatSlices: Uint8Array[] = [];
+  let idatLength = 0;
+  let offset = 8;
+  let chunkIndex = 0;
+  let sawIdat = false;
+  let idatEnded = false;
+  let sawIend = false;
+
+  while (offset < bytes.length) {
+    if (offset + 12 > bytes.length) return bytes;
+    const length = view.getUint32(offset);
+    if (length > bytes.length - offset - 12) return bytes;
+    const type = String.fromCharCode(
+      bytes[offset + 4]!,
+      bytes[offset + 5]!,
+      bytes[offset + 6]!,
+      bytes[offset + 7]!,
+    );
+    const expectedCrc = view.getUint32(offset + 8 + length);
+    if (pngCrc32(bytes.subarray(offset + 4, offset + 8 + length)) !== expectedCrc) return bytes;
+
+    if (chunkIndex === 0 && (type !== "IHDR" || length !== 13)) return bytes;
+    if (sawIend) return bytes;
+
+    const fullChunk = bytes.subarray(offset, offset + 12 + length);
+    if (type === "IDAT") {
+      if (idatEnded) return bytes;
+      sawIdat = true;
+      idatSlices.push(bytes.subarray(offset + 8, offset + 8 + length));
+      idatLength += length;
+    } else {
+      if (sawIdat) idatEnded = true;
+      if (type === "IEND") {
+        if (length !== 0) return bytes;
+        sawIend = true;
+      }
+      (sawIdat ? afterIdat : beforeIdat).push(fullChunk);
+    }
+    offset += 12 + length;
+    chunkIndex++;
+  }
+  if (!sawIdat || !sawIend || offset !== bytes.length) return bytes;
+
+  let idat: Uint8Array;
+  if (idatSlices.length === 1) {
+    idat = idatSlices[0]!;
+  } else {
+    idat = new Uint8Array(idatLength);
+    let pos = 0;
+    for (const slice of idatSlices) {
+      idat.set(slice, pos);
+      pos += slice.length;
+    }
+  }
+
+  const raw = extractStoredZlib(idat);
+  if (!raw) return bytes;
+
+  const deflated = await deflateZlib(raw);
+  if (deflated.length < 6) return bytes;
+  const cmf = deflated[0]!;
+  const flg = deflated[1]!;
+  if ((cmf & 0x0f) !== 8 || ((cmf << 8) | flg) % 31 !== 0) return bytes;
+
+  const repackedIdat = buildPngChunk("IDAT", deflated);
+  const parts = [PNG_SIGNATURE, ...beforeIdat, repackedIdat, ...afterIdat];
+  const totalLength = parts.reduce((sum, part) => sum + part.length, 0);
+  if (totalLength >= bytes.length) return bytes;
+
+  const repacked = new Uint8Array(totalLength);
+  let pos = 0;
+  for (const part of parts) {
+    repacked.set(part, pos);
+    pos += part.length;
+  }
+  return repacked;
 }

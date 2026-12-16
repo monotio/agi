@@ -6,7 +6,7 @@
  * them.
  */
 
-import { encodePngRgb } from "../picture/png.ts";
+import { encodePngAutoRgb } from "../picture/png.ts";
 import { EGA_TABLE, type ColourTable } from "../runtime/colourTables.ts";
 import type { CellBox } from "../studio/editValidation.ts";
 import type { ViewDocumentCel } from "../view/viewDocument.ts";
@@ -70,7 +70,7 @@ export function pictureAgentPreviewPng(
         put(2, row, x, y, before[plane][i] === after[plane][i] ? dim(now) : CHANGED);
       }
   });
-  return encodePngRgb(width, height, rgb);
+  return encodePngAutoRgb(width, height, rgb);
 }
 
 export const PICTURE_AGENT_PREVIEW_CAPTION =
@@ -122,7 +122,7 @@ export function pictureOverviewPng(
     rgb.set(shown, i * 6);
     rgb.set(shown, i * 6 + 3);
   }
-  return encodePngRgb(width, SCREEN_HEIGHT, rgb);
+  return encodePngAutoRgb(width, SCREEN_HEIGHT, rgb);
 }
 
 /** One sheet row: a cel before and after (either may be absent: added or removed). */
@@ -188,5 +188,5 @@ export function viewSheetPng(
               rgb.set(colour, ((top + dy) * width + left + dx) * 3);
         }
   });
-  return encodePngRgb(width, height, rgb);
+  return encodePngAutoRgb(width, height, rgb);
 }

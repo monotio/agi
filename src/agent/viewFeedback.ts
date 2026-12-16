@@ -1,7 +1,7 @@
 /** Bounded visual feedback from the compiled view resource. */
 import { parseView } from "../view/view.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
-import { encodePngRgb } from "../picture/png.ts";
+import { encodePngAutoRgb } from "../picture/png.ts";
 import { colourTableForProfile } from "../runtime/colourTables.ts";
 
 const TILE_WIDTH = 80;
@@ -85,7 +85,7 @@ export function viewFeedback(payload: Uint8Array, profile: AgiProfile, num: numb
   const palette = [...colourTableForProfile(profile), ...PREVIEW_EXTRA];
   for (let i = 0; i < surface.length; i++) rgb.set(palette[surface[i]!]!, i * 3);
   return {
-    png: encodePngRgb(width, height, rgb),
+    png: encodePngAutoRgb(width, height, rgb),
     caption: `View ${num}: ${frames.length} of ${totalFrames} cels, rendered from compiled bytes. ${view.description ? `Description: ${view.description.slice(0, 120)}. ` : ""}Tiles left to right, top to bottom: ${frames
       .map(({ loop, cel }) => {
         const { width, height } = view.loops[loop]!.cels[cel]!;
