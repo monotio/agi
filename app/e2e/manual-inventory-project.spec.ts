@@ -42,6 +42,13 @@ async function storedProject(page: Page, title: string) {
   }, title);
 }
 
+async function dismissWelcome(page: Page): Promise<void> {
+  await expect.poll(async () => (await textHook(page)).modal).toBe("print");
+  // A canvas click can already dismiss the message when the game has focus.
+  await page.getByTestId("input-line").press("Enter");
+  await expect.poll(async () => (await textHook(page)).modal).toBeNull();
+}
+
 async function command(page: Page, text: string, reply: string): Promise<void> {
   // While a message is still visible, the same field sends keys to the dialog.
   await expect.poll(async () => (await textHook(page)).modal).toBeNull();
@@ -102,12 +109,7 @@ if (said("pockets")) { status(); }
     await openLibraryActions(page, card);
     await page.getByTestId("edit-library-game").click();
     await expect(page.getByTestId("parts-list")).toBeVisible();
-    if (kind === "boilerplate") {
-      await expect.poll(async () => (await textHook(page)).modal).toBe("print");
-      await page.locator(".screen").click();
-      await page.keyboard.press("Enter");
-      await expect.poll(async () => (await textHook(page)).modal).toBe(null);
-    }
+    if (kind === "boilerplate") await dismissWelcome(page);
     await replaceDocument(page, "words", JSON.stringify(words, null, 2), false);
     await replaceDocument(
       page,
@@ -138,12 +140,7 @@ if (said("pockets")) { status(); }
     expect(await storedAutosave(page, kept.id)).toBeNull();
     await card.getByTestId("btn-resume-cached").click();
     await expect.poll(async () => (await textHook(page)).room).toBe(1);
-    if (kind === "boilerplate") {
-      await expect.poll(async () => (await textHook(page)).modal).toBe("print");
-      await page.locator(".screen").click();
-      await page.keyboard.press("Enter");
-      await expect.poll(async () => (await textHook(page)).modal).toBe(null);
-    }
+    if (kind === "boilerplate") await dismissWelcome(page);
     await command(page, "open gate", "Find the bronze relic to open the gate.");
     await page.keyboard.press("Enter");
     await command(page, "collect relic", "You pick up the bronze relic.");
