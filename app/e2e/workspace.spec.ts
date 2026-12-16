@@ -263,7 +263,11 @@ test("Focus game waits for input readiness and respects a later focus choice @we
 
 test("drawing, LOGIC and VIEW edit MAIN, Undo spans editors, reload keeps edits @webkit-desktop", async ({
   page,
-}) => {
+}, info) => {
+  if (info.project.name === "desktop-webkit") {
+    // Editing all three parts, undoing and reloading took up to 44.7 seconds under load.
+    info.setTimeout(135_000);
+  }
   await page.setViewportSize({ width: 1440, height: 900 });
   await starter(page);
   const probe = () =>
