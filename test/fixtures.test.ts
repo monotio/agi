@@ -1,14 +1,8 @@
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { loadGame } from "./game-fixture.ts";
 import { createHash } from "node:crypto";
@@ -22,29 +16,43 @@ import {
   fixtureSkip,
   hasFixture,
   KNOWN_GAME_HASH,
+  setFixtureRoot,
 } from "./fixtures.ts";
 import { buildSyntheticGame } from "../src/games/syntheticGame.ts";
 import { readGameZip } from "../app/src/archive/gameZip.ts";
 import { gameRevision } from "../app/src/project/gameMetadata.ts";
 import { walkthroughServedRevisions } from "./speedrun/artifact.ts";
 
+let temporaryRoot: string;
+
+before(() => {
+  temporaryRoot = mkdtempSync(join(tmpdir(), "agi-fixtures-"));
+  setFixtureRoot(temporaryRoot);
+});
+
+after(() => {
+  setFixtureRoot();
+  rmSync(temporaryRoot, { recursive: true, force: true });
+});
+
 test("a released tutorial alias loads its original bytes despite sharing current vocabulary", async (t) => {
   const alias = "adventure-department-1.1";
   const dir = fixtureDir(alias);
-  const existed = existsSync(dir);
+  assert.equal(
+    dirname(dir),
+    temporaryRoot,
+    "install the released alias in the private fixture root",
+  );
   const released = await readGameZip(
     new Uint8Array(readFileSync(new URL("../app/test/formats/tutorial-1.1.zip", import.meta.url))),
   );
-  if (!existed) {
-    mkdirSync(dir);
-    for (const [name, bytes] of Object.entries(released.files))
-      writeFileSync(join(dir, name), bytes);
-  }
-  clearFixtureCache();
+  mkdirSync(dir);
   t.after(() => {
-    if (!existed) rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
     clearFixtureCache();
   });
+  for (const [name, bytes] of Object.entries(released.files)) writeFileSync(join(dir, name), bytes);
+  clearFixtureCache();
   assert.deepEqual(loadGame(alias).files.get("VOL.0"), released.files["VOL.0"]);
   const resources = Object.fromEntries(
     Object.entries(released.files).filter(([name]) => name !== "GAME.JSON"),
@@ -112,6 +120,8 @@ test("the shipped-volume allowance belongs to fingerprinted editions only", (t) 
   assert.match(String(fixtureSkip(target, [], { checkVolumes: "shipped" })), /DMVOL\.6/);
 
   // The fingerprinted KQ4 and MH2 releases reference volumes they never shipped.
+  setFixtureRoot();
+  t.after(() => setFixtureRoot(temporaryRoot));
   for (const [alias, volumes] of [
     ["kq4", /KQ4VOL\.6, KQ4VOL\.7/],
     ["mh2", /MH2VOL\.6/],
@@ -262,6 +272,11 @@ test("duplicate vocabulary editions remain separately resolvable by folder, whil
 });
 
 test("the catalogued OBJECT fingerprint wins a hash query shared with a port edition", (t) => {
+  assert.equal(
+    dirname(fixtureDir("edition-port-")),
+    temporaryRoot,
+    "install ports in the private fixture root",
+  );
   const cataloged = mkdtempSync(fixtureDir("edition-cataloged-").slice(0, -1));
   const port = mkdtempSync(fixtureDir("edition-port-").slice(0, -1));
   t.after(() => {
@@ -287,6 +302,24 @@ test("the catalogued OBJECT fingerprint wins a hash query shared with a port edi
   assert.equal(portFixture?.title, basename(port));
   const catalogedFixture = findFixture(basename(cataloged));
   assert.equal(catalogedFixture?.known?.alias, "synthetic");
+  execFileSync(
+    process.execPath,
+    [
+      "--import",
+      new URL("./no-network.ts", import.meta.url).href,
+      "--experimental-strip-types",
+      "--input-type=module",
+      "--eval",
+      `
+        import assert from "node:assert/strict";
+        const { scanFixtures } = await import(process.argv[1]);
+        assert.equal(scanFixtures().all.some((fixture) => fixture.folder === process.argv[2]), false);
+      `,
+      new URL("./fixtures.ts", import.meta.url).href,
+      basename(port),
+    ],
+    { timeout: 10_000 },
+  );
 
   // With only the other edition installed, the catalogued alias and hash find
   // nothing rather than the edition that merely shares the vocabulary.

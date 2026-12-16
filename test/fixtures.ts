@@ -35,6 +35,8 @@ export interface DiscoveredFixture {
 }
 
 const SPLIT_DIRECTORIES = ["LOGDIR", "PICDIR", "VIEWDIR", "SNDDIR"];
+const DEFAULT_GAMES_ROOT = fileURLToPath(new URL("../games/", import.meta.url));
+let gamesRoot = DEFAULT_GAMES_ROOT;
 
 /** The combined directory among an installation's names, or null. */
 export function combinedDirectoryOf(
@@ -60,15 +62,13 @@ export function clearFixtureCache(): void {
   cachedScan = null;
 }
 
-/**
- * Scan games/ subfolders, hashing WORDS.TOK (and OBJECT) to discover fixtures
- * by content hash regardless of local folder name.
- */
-/**
- * A folder's entries, or null when it disappeared after the listing named it.
- * Test files run in parallel processes and some create and remove temporary
- * folders under games/, so a scan can meet a folder that is already gone.
- */
+/** Use a private root in this Node test process. Omit it to restore installed-game discovery. */
+export function setFixtureRoot(root = DEFAULT_GAMES_ROOT): void {
+  gamesRoot = root;
+  clearFixtureCache();
+}
+
+/** A folder's entries, or null when it disappeared after the listing named it. */
 export function folderEntries(path: string): string[] | null {
   try {
     return readdirSync(path);
@@ -79,13 +79,13 @@ export function folderEntries(path: string): string[] | null {
   }
 }
 
+/** Scan the fixture root, hashing WORDS.TOK and OBJECT to discover editions. */
 export function scanFixtures(): {
   byWordsHash: Map<string, DiscoveredFixture[]>;
   byDirName: Map<string, DiscoveredFixture>;
   all: readonly DiscoveredFixture[];
 } {
   if (cachedScan) return cachedScan;
-  const gamesRoot = fileURLToPath(new URL("../games/", import.meta.url));
   const byWordsHash = new Map<string, DiscoveredFixture[]>();
   const byDirName = new Map<string, DiscoveredFixture>();
   const all: DiscoveredFixture[] = [];
@@ -240,7 +240,6 @@ export function findFixture(query: string): DiscoveredFixture | null {
   }
 
   // If a directory was created dynamically at runtime (e.g. temp test fixture):
-  const gamesRoot = fileURLToPath(new URL("../games/", import.meta.url));
   const candidate = join(gamesRoot, query);
   if (existsSync(candidate) && statSync(candidate).isDirectory()) {
     const fileList = readdirSync(candidate);
@@ -267,7 +266,6 @@ export function fixtureDir(query: string): string {
   } catch {
     // Ambiguous query
   }
-  const gamesRoot = fileURLToPath(new URL("../games/", import.meta.url));
   return join(gamesRoot, query) + "/";
 }
 
@@ -465,9 +463,8 @@ export const DISK_IMAGE_FIXTURES: Readonly<Record<string, readonly string[]>> = 
 
 /** Scan each fixture folder for disk media; the complete image hash is authority. */
 export function diskImageFixture(hash: string): { name: string; bytes: Uint8Array } | null {
-  const root = fileURLToPath(new URL("../games/", import.meta.url));
-  for (const folder of readdirSync(root)) {
-    const directory = join(root, folder);
+  for (const folder of readdirSync(gamesRoot)) {
+    const directory = join(gamesRoot, folder);
     if (!statSync(directory).isDirectory()) continue;
     for (const name of readdirSync(directory)) {
       if (!/\.(?:img|ima|dsk|td0|adf|po|2mg)$/i.test(name)) continue;
