@@ -2,6 +2,7 @@
 import { computed, nextTick, onWatcherCleanup, ref, shallowRef, useTemplateRef, watch } from "vue";
 import ActionMenu from "../../ui/ActionMenu.vue";
 import UiButton from "../../ui/UiButton.vue";
+import UiInput from "../../ui/UiInput.vue";
 import BindingDetails from "../../shell/BindingDetails.vue";
 import type { BindingInfo } from "../../../../src/logic/projectNames.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
@@ -112,6 +113,19 @@ const creatorRows = computed(() => {
   return rows;
 });
 const builtinRows = computed(() => groups.value.builtin);
+const filter = ref("");
+function matchesFilter(row: BindingInfo & { meaning?: string }): boolean {
+  const query = filter.value.trim().toLowerCase();
+  if (!query) return true;
+  const label = numberedLabel(row.kind, row.num, { name: row.name });
+  const slot = numberedSlot(row.kind, row.num);
+  return `${row.name} ${label} ${slot} ${row.meaning ?? ""}`.toLowerCase().includes(query);
+}
+const filteredCreatorRows = computed(() => creatorRows.value.filter(matchesFilter));
+const filteredBuiltinRows = computed(() => builtinRows.value.filter(matchesFilter));
+watch(filter, (value) => {
+  if (value.trim() && filteredBuiltinRows.value.length && builtin.value) builtin.value.open = true;
+});
 watch(
   () => [props.active, workspace.stateLocation.value, creatorRows.value, builtinRows.value],
   async () => {
@@ -274,6 +288,13 @@ function blurRename(): void {
           @click="openAdd('variable')"
           >Add variable</UiButton
         >
+        <UiInput
+          size="sm"
+          v-model="filter"
+          class="workspace-state__filter"
+          aria-label="Filter game state"
+          placeholder="Filter flags and variables"
+        />
       </template>
       <form
         v-else
@@ -281,11 +302,13 @@ function blurRename(): void {
         data-testid="state-add-form"
         novalidate
         @submit.prevent="submitAdd"
+        @keydown.esc.stop.prevent="!addBusy && (addingKind = undefined)"
       >
         <strong>Add {{ addingKind }}</strong>
         <label
-          >Number<input
+          >Number<UiInput
             ref="addNumInput"
+            size="sm"
             v-model.number="addNum"
             type="number"
             :min="FIRST_STATE_NUMBER[addingKind]"
@@ -294,8 +317,9 @@ function blurRename(): void {
             :disabled="readOnly || addBusy"
         /></label>
         <label
-          >Name<input
+          >Name<UiInput
             ref="addNameInput"
+            size="sm"
             v-model="addName"
             data-testid="state-add-name"
             placeholder="name_it_like_this"
@@ -321,7 +345,7 @@ function blurRename(): void {
         </div>
       </form>
     </div>
-    <table v-if="creatorRows.length">
+    <table v-if="filteredCreatorRows.length">
       <thead>
         <tr>
           <th>Name</th>
@@ -331,7 +355,7 @@ function blurRename(): void {
         </tr>
       </thead>
       <tbody>
-        <template v-for="row in creatorRows" :key="row.name">
+        <template v-for="row in filteredCreatorRows" :key="row.name">
           <tr
             :data-testid="`state-${row.kind}-${row.num}`"
             tabindex="-1"
@@ -340,9 +364,10 @@ function blurRename(): void {
             :class="{ 'workspace-state__selected': selected(row) }"
           >
             <td>
-              <input
+              <UiInput
                 v-if="renamingRow(row)"
                 ref="renameInput"
+                size="sm"
                 v-model="renaming!.value"
                 class="workspace-state__rename"
                 :aria-label="`New name for ${row.name}`"
@@ -398,16 +423,23 @@ function blurRename(): void {
         </template>
       </tbody>
     </table>
+    <p v-if="!creatorRows.length" class="workspace-state__empty">No flags or variables yet.</p>
+    <p
+      v-else-if="filter.trim() && !filteredCreatorRows.length && !filteredBuiltinRows.length"
+      class="workspace-state__empty"
+    >
+      No matching flags or variables.
+    </p>
     <details
       ref="builtin"
-      v-if="builtinRows.length"
+      v-if="filteredBuiltinRows.length"
       class="workspace-state__builtin"
       data-testid="state-builtin"
     >
       <summary>Built-in</summary>
       <table>
         <tbody>
-          <template v-for="row in builtinRows" :key="row.name">
+          <template v-for="row in filteredBuiltinRows" :key="row.name">
             <tr
               :data-testid="`state-${row.kind}-${row.num}`"
               tabindex="-1"
@@ -416,9 +448,10 @@ function blurRename(): void {
               :class="{ 'workspace-state__selected': selected(row) }"
             >
               <td>
-                <input
+                <UiInput
                   v-if="renamingRow(row)"
                   ref="renameInput"
+                  size="sm"
                   v-model="renaming!.value"
                   class="workspace-state__rename"
                   :aria-label="`New name for ${row.name}`"
@@ -477,7 +510,6 @@ function blurRename(): void {
         </tbody>
       </table>
     </details>
-    <p v-if="!creatorRows.length" class="workspace-state__empty">No flags or variables yet.</p>
     <p v-if="!liveState" class="workspace-state__note">Values show while the game runs.</p>
   </div>
 </template>
@@ -506,12 +538,6 @@ function blurRename(): void {
 }
 .workspace-state__rename {
   max-width: 16rem;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--action);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  color: var(--ink);
-  font: inherit;
 }
 .workspace-state__references td [role="alert"],
 .workspace-state td [role="alert"] {
@@ -560,9 +586,15 @@ th {
 }
 .workspace-state__actions {
   display: flex;
-  align-items: flex-start;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
   margin-bottom: var(--space-3);
+}
+.workspace-state__filter {
+  flex: 1 1 12rem;
+  max-width: 18rem;
+  margin-left: auto;
 }
 .workspace-state__add {
   display: grid;
@@ -573,14 +605,6 @@ th {
   display: grid;
   gap: var(--space-1);
   color: var(--ink-2);
-}
-.workspace-state__add input {
-  padding: var(--space-2);
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  color: var(--ink);
-  font: inherit;
 }
 .workspace-state__add [role="alert"] {
   color: var(--danger);

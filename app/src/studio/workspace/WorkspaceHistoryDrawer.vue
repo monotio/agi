@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, nextTick, ref, useTemplateRef } from "vue";
 import type { ProjectHistoryState } from "../../../../src/authoring/projectHistoryData.ts";
 import { VOCABULARY } from "../../../../src/vocabulary.ts";
 import UiButton from "../../ui/UiButton.vue";
 import UiIconButton from "../../ui/UiIconButton.vue";
+import UiInput from "../../ui/UiInput.vue";
 import UiSheet from "../../ui/UiSheet.vue";
 
 const props = defineProps<{
@@ -17,12 +18,22 @@ const props = defineProps<{
 const open = defineModel<boolean>("open", { required: true });
 const versionName = ref("");
 const editingName = ref<string>();
+const nameInput = useTemplateRef("nameInput");
+const commits = computed(() => [...(props.historyState?.commits ?? [])].reverse());
 const versionNames = computed(() => {
   const names: Record<string, string[]> = {};
   for (const [name, id] of Object.entries(props.historyState?.tags ?? {}))
     (names[id] ??= []).push(name);
   return names;
 });
+async function startRename(name: string): Promise<void> {
+  editingName.value = name;
+  versionName.value = name;
+  await nextTick();
+  nameInput.value?.element?.scrollIntoView({ block: "nearest" });
+  nameInput.value?.focus();
+  nameInput.value?.select();
+}
 async function submitName(): Promise<void> {
   const name = versionName.value.trim();
   if (!name) return;
@@ -52,12 +63,15 @@ async function clearName(name: string): Promise<void> {
     <div id="workspace-history-errors"></div>
     <p>{{ VOCABULARY.history.help }}</p>
     <form @submit.prevent="submitName">
-      <input v-model="versionName" aria-label="Version name" placeholder="Opening room" /><UiButton
+      <UiInput
+        ref="nameInput"
         size="sm"
-        type="submit"
-        :disabled="editingPaused || busy"
-        >{{ editingName === undefined ? "Name this version" : "Rename" }}</UiButton
-      >
+        v-model="versionName"
+        aria-label="Version name"
+        placeholder="Opening room"
+      /><UiButton size="sm" type="submit" :disabled="editingPaused || busy">{{
+        editingName === undefined ? "Name this version" : "Rename"
+      }}</UiButton>
       <UiButton
         v-if="editingName !== undefined"
         size="sm"
@@ -69,11 +83,8 @@ async function clearName(name: string): Promise<void> {
         >Cancel</UiButton
       >
     </form>
-    <div
-      v-for="commit in [...(historyState?.commits ?? [])].reverse()"
-      :key="commit.id"
-      class="workspace-history__row"
-    >
+    <p v-if="!commits.length" class="workspace-history__empty">No saved versions yet.</p>
+    <div v-for="commit in commits" :key="commit.id" class="workspace-history__row">
       <div class="workspace-history__labels">
         <div
           v-for="name in versionNames[commit.id] ?? []"
@@ -87,10 +98,7 @@ async function clearName(name: string): Promise<void> {
               size="sm"
               :disabled="editingPaused || busy"
               :label="`Rename ${name}`"
-              @click="
-                editingName = name;
-                versionName = name;
-              "
+              @click="startRename(name)"
             />
             <UiIconButton
               icon="x"
@@ -107,10 +115,10 @@ async function clearName(name: string): Promise<void> {
           >{{ commit.label }}</span
         >
       </div>
-      <UiButton
-        size="sm"
-        :disabled="editingPaused || commit.id === historyState?.cursor || busy"
-        @click="props.restore(commit.id)"
+      <span v-if="commit.id === historyState?.cursor" class="workspace-history__current"
+        >Current</span
+      >
+      <UiButton v-else size="sm" :disabled="editingPaused || busy" @click="props.restore(commit.id)"
         >Restore</UiButton
       >
     </div>
@@ -138,5 +146,18 @@ async function clearName(name: string): Promise<void> {
 .workspace-history :deep(.ui-sheet__body) {
   display: block;
   padding: 0;
+}
+.workspace-history__current {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--action);
+  font: var(--weight-semibold) var(--text-xs) var(--font-sans);
+}
+.workspace-history__empty {
+  color: var(--ink-3);
+  font-size: var(--text-sm);
 }
 </style>

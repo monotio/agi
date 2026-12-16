@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import UiInput from "../../ui/UiInput.vue";
-import { numberedLabel } from "../../../../src/logic/numberedLabels.ts";
+import { numberedLabel, numberedSlot } from "../../../../src/logic/numberedLabels.ts";
 import { useProjectLabels } from "../../shell/useProjectLabels.ts";
-import UiIcon from "../../ui/UiIcon.vue";
 import { VOCABULARY } from "../../../../src/vocabulary.ts";
 import { computed, watch, nextTick, useTemplateRef } from "vue";
 import UiButton from "../../ui/UiButton.vue";
+import UiIconButton from "../../ui/UiIconButton.vue";
 import ItemRoomPicker from "./ItemRoomPicker.vue";
 const props = defineProps<{
   kind: "inventory";
@@ -20,10 +20,13 @@ watch(
   async (location) => {
     if (location?.row === undefined) return;
     await nextTick();
-    const rows = root.value?.querySelectorAll("tbody tr");
-    const field = rows?.[location.row]?.querySelector<HTMLInputElement>('input[type="number"]');
+    const row = root.value?.querySelectorAll("tbody tr")[location.row];
+    const field =
+      row?.querySelector<HTMLInputElement>('input[type="number"]') ??
+      row?.querySelector<HTMLInputElement>("input") ??
+      row?.querySelector<HTMLSelectElement>("select");
     field?.focus();
-    field?.select();
+    if (field instanceof HTMLInputElement) field.select();
   },
   { immediate: true },
 );
@@ -50,19 +53,55 @@ function update(index: number, column: number, value: string): void {
 function write(next: [string, number][]): void {
   emit("edit", JSON.stringify(next.map(([name, startingRoom]) => ({ name, startingRoom }))));
 }
-function add(): void {
+let pendingFocusRow: number | undefined;
+function focusRowInput(index: number): void {
+  const row = root.value?.querySelectorAll("tbody tr").item(index);
+  const field = row?.querySelector<HTMLInputElement>("input");
+  field?.focus();
+  field?.select();
+}
+watch(
+  () => rows.value.length,
+  async (length) => {
+    if (pendingFocusRow === undefined || length <= pendingFocusRow) return;
+    const index = pendingFocusRow;
+    pendingFocusRow = undefined;
+    await nextTick();
+    focusRowInput(index);
+  },
+);
+async function add(): Promise<void> {
+  pendingFocusRow = rows.value.length;
   write([
     ...rows.value.map((row) => [...row] as [string, number]),
     [VOCABULARY.objectColumn.label, 255],
   ]);
+  await nextTick();
+  if (pendingFocusRow !== undefined && rows.value.length > pendingFocusRow) {
+    const index = pendingFocusRow;
+    pendingFocusRow = undefined;
+    focusRowInput(index);
+  }
 }
 </script>
 <template>
   <div ref="root" class="workspace-table" data-testid="workspace-table-editor">
-    <table>
+    <div v-if="kind === 'inventory'" class="workspace-table__actions">
+      <UiButton
+        :disabled="readOnly"
+        :title="
+          readOnly ? 'Editing is paused. Download your unsaved edits, then reload.' : undefined
+        "
+        size="sm"
+        @click="add"
+        >+ Add object</UiButton
+      >
+    </div>
+    <table v-if="rows.length">
       <thead>
         <tr>
           <th>{{ VOCABULARY.objectColumn.label }}</th>
+          <th class="table-slot">Slot</th>
           <th>{{ VOCABULARY.roomColumn.label }}</th>
           <th></th>
         </tr>
@@ -77,8 +116,8 @@ function add(): void {
               :model-value="row[0]"
               @change="update(index, 0, ($event.target as HTMLInputElement).value)"
             />
-            <small>{{ numberedLabel("inventory", index) }}</small>
           </td>
+          <td class="table-slot">{{ numberedSlot("inventory", index) }}</td>
           <td>
             <span class="table-room-label">{{ VOCABULARY.roomColumn.label }}</span>
             <ItemRoomPicker
@@ -89,31 +128,26 @@ function add(): void {
               @change="update(index, 1, String($event))"
             />
           </td>
-          <td>
-            <UiButton
+          <td class="table-remove">
+            <UiIconButton
+              icon="x"
+              size="sm"
               :disabled="readOnly"
               :title="
-                readOnly ? 'Editing is paused. Download your unsaved edits, then reload.' : ''
+                readOnly
+                  ? 'Editing is paused. Download your unsaved edits, then reload.'
+                  : undefined
               "
-              size="sm"
-              :aria-label="`Remove ${row[0]}`"
+              :label="`Remove ${row[0]}`"
               @click="
                 write(rows.filter((_, i) => i !== index).map((r) => [...r] as [string, number]))
               "
-              ><UiIcon name="x" :size="16"
-            /></UiButton>
+            />
           </td>
         </tr>
       </tbody>
     </table>
-    <UiButton
-      :disabled="readOnly"
-      :title="readOnly ? 'Editing is paused. Download your unsaved edits, then reload.' : ''"
-      v-if="kind === 'inventory'"
-      size="sm"
-      @click="add"
-      >+ Add</UiButton
-    >
+    <p v-else class="workspace-table__empty">No objects in the game yet.</p>
   </div>
 </template>
 <style scoped>
@@ -121,24 +155,45 @@ function add(): void {
   height: 100%;
   box-sizing: border-box;
   overflow: auto;
-  padding: var(--space-5);
+  padding: var(--space-4) var(--space-5);
   color: var(--ink-2);
+}
+.workspace-table__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+.workspace-table__empty {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: var(--text-sm);
 }
 
 table {
   width: 100%;
   border-collapse: collapse;
-  margin-bottom: var(--space-4);
 }
 th {
   text-align: left;
-  font-size: var(--text-xs);
-  padding: var(--space-2);
+  font: var(--weight-semibold) var(--text-xs) / var(--leading) var(--font-sans);
+  padding: var(--space-1) var(--space-3) var(--space-1) 0;
   color: var(--ink-3);
+  letter-spacing: var(--tracking-caps);
 }
 td {
-  padding: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-2) 0;
   border-top: 1px solid var(--hairline);
+}
+.table-slot {
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+.table-remove {
+  width: 1%;
+  padding-right: 0;
 }
 .table-room-label {
   display: none;
@@ -160,12 +215,15 @@ td {
   td {
     border-top: 0;
     min-width: 0;
+    padding: var(--space-1) var(--space-2) var(--space-1) 0;
   }
-  td:first-child {
+  td:first-child,
+  td.table-slot {
     grid-column: 1 / -1;
   }
   td:last-child {
     align-self: end;
+    padding-right: 0;
   }
   .table-room-label {
     display: block;

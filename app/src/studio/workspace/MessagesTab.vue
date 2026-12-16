@@ -1,18 +1,20 @@
 <script setup lang="ts">
 import { numberedLabel } from "../../../../src/logic/numberedLabels.ts";
 import { useProjectLabels } from "../../shell/useProjectLabels.ts";
-import { computed } from "vue";
+import { useWorkspaceEditor } from "../../shell/workspaceEditor.ts";
+import { computed, ref } from "vue";
 import { parseLogicResource } from "../../../../src/logic/resource.ts";
-import type { AgiProfile } from "../../../../src/runtime/profile.ts";
 import type { openContainer } from "../../../../src/container/container.ts";
+import UiInput from "../../ui/UiInput.vue";
 
 /** The Messages tab: every message string the game's LOGICs carry. */
 const props = defineProps<{
   container: ReturnType<typeof openContainer> | undefined;
   keys: readonly string[];
-  profile: AgiProfile;
 }>();
 const labels = useProjectLabels();
+const workspace = useWorkspaceEditor();
+const filter = ref("");
 
 const rows = computed(() =>
   props.keys
@@ -30,11 +32,33 @@ const rows = computed(() =>
       }
     }),
 );
+const filteredRows = computed(() => {
+  const query = filter.value.trim().toLowerCase();
+  if (!query) return rows.value;
+  return rows.value.filter((row) => {
+    const logicLabel = numberedLabel("logic", row.logic, labels.value, "row");
+    const messageLabel = numberedLabel(
+      "message",
+      row.slot,
+      { ...labels.value, logic: row.logic },
+      "option",
+    );
+    return `${logicLabel} ${messageLabel} ${row.text}`.toLowerCase().includes(query);
+  });
+});
 </script>
 
 <template>
   <div class="workspace-messages" data-testid="workspace-messages">
-    <table v-if="rows.length">
+    <div v-if="rows.length" class="workspace-messages__bar">
+      <UiInput
+        size="sm"
+        v-model="filter"
+        aria-label="Filter messages"
+        placeholder="Filter messages"
+      />
+    </div>
+    <table v-if="filteredRows.length">
       <thead>
         <tr>
           <th>Logic</th>
@@ -42,15 +66,22 @@ const rows = computed(() =>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="row in rows" :key="`${row.logic}:${row.slot}`">
+        <tr v-for="row in filteredRows" :key="`${row.logic}:${row.slot}`">
           <td class="workspace-messages__logic">
-            {{ numberedLabel("logic", row.logic, labels, "row") }} ·
-            {{ numberedLabel("message", row.slot, { ...labels, logic: row.logic }, "option") }}
+            <button
+              type="button"
+              class="workspace-messages__link"
+              @click="workspace.open(`logic:${row.logic}`)"
+            >
+              {{ numberedLabel("logic", row.logic, labels, "row") }} ·
+              {{ numberedLabel("message", row.slot, { ...labels, logic: row.logic }, "option") }}
+            </button>
           </td>
           <td>{{ row.text }}</td>
         </tr>
       </tbody>
     </table>
+    <p v-else-if="rows.length" class="workspace-messages__empty">No matching messages.</p>
     <p v-else class="workspace-messages__empty">No messages in the game yet.</p>
   </div>
 </template>
@@ -60,6 +91,10 @@ const rows = computed(() =>
   overflow: auto;
   padding: var(--space-4) var(--space-5);
   font-size: var(--text-sm);
+}
+.workspace-messages__bar {
+  max-width: 24rem;
+  margin-bottom: var(--space-3);
 }
 table {
   width: 100%;
@@ -77,8 +112,20 @@ th {
   border-bottom: 1px solid var(--hairline);
 }
 .workspace-messages__logic {
-  color: var(--ink-3);
   white-space: nowrap;
+}
+.workspace-messages__link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--ink-2);
+  cursor: pointer;
+  text-align: left;
+}
+.workspace-messages__link:hover {
+  color: var(--action);
+  text-decoration: underline;
 }
 .workspace-messages__empty {
   color: var(--ink-3);

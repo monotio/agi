@@ -37,9 +37,13 @@ watch(
     aria-label="References"
     data-testid="workspace-references"
   >
-    <h2>References</h2>
-    <p v-if="info" role="status">{{ numberedLabel(info.kind, info.num, { name: info.name }) }}</p>
-    <ReferenceUses :uses="info?.uses ?? []" />
+    <template v-if="info">
+      <p role="status">{{ numberedLabel(info.kind, info.num, { name: info.name }) }}</p>
+      <ReferenceUses :uses="info.uses" />
+    </template>
+    <p v-else class="workspace-references__empty">
+      Choose Find references on a part, flag, variable or name in LOGIC to list its uses here.
+    </p>
   </section>
 </template>
 <style scoped>
@@ -47,12 +51,13 @@ watch(
   overflow: auto;
   padding: var(--space-4) var(--space-5);
 }
-h2 {
-  margin: 0;
-  font-size: var(--text-sm);
-}
 p {
+  margin: 0;
   font-size: var(--text-xs);
   color: var(--ink-2);
+}
+.workspace-references__empty {
+  color: var(--ink-3);
+  font-size: var(--text-sm);
 }
 </style>

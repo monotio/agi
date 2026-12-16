@@ -205,8 +205,9 @@ function key(event: KeyboardEvent, tick: number, lane: number, field: Field): vo
 </template>
 <style scoped>
 .sound-tracker {
+  flex: 1;
+  min-height: 200px;
   overflow: auto;
-  max-height: 560px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);
@@ -279,8 +280,9 @@ input:focus {
   background: var(--action-soft);
 }
 .tracker-help {
+  flex: none;
   font-size: var(--text-xs);
   color: var(--ink-2);
-  margin: var(--space-3) 0;
+  margin: var(--space-2) 0 0;
 }
 </style>

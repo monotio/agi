@@ -5,6 +5,8 @@ import { numberedLabel } from "../../../../src/logic/numberedLabels.ts";
 import { useProjectLabels } from "../../shell/useProjectLabels.ts";
 import UiIcon from "../../ui/UiIcon.vue";
 import { computed, onBeforeUnmount, ref, shallowRef, useId, useTemplateRef, watch } from "vue";
+import { useMaybeWorkspaceEditor } from "../../shell/workspaceEditor.ts";
+import { keyLabel } from "../../ui/keyLabel.ts";
 import { VOCABULARY } from "../../../../src/vocabulary.ts";
 import type { ProfileId } from "../../../../src/runtime/profile.ts";
 import {
@@ -309,15 +311,80 @@ function midiDownload(): void {
   }
 }
 function keys(key: KeyboardEvent): void {
-  if (!props.active || key.defaultPrevented || key.ctrlKey || key.metaKey || key.code !== "Space")
-    return;
+  if (!props.active || key.defaultPrevented || key.ctrlKey || key.metaKey) return;
   const element = key.target;
   if (!(element instanceof Element) || element.closest("button, input, select, textarea, summary"))
     return;
-  key.preventDefault();
-  key.stopPropagation();
-  if (!key.repeat) transport();
+  if (key.code === "Space") {
+    key.preventDefault();
+    key.stopPropagation();
+    if (!key.repeat) transport();
+  } else if (key.key === "?" && !key.altKey && workspace) {
+    key.preventDefault();
+    key.stopPropagation();
+    workspace.keysOpen.value = true;
+  }
 }
+const workspace = useMaybeWorkspaceEditor();
+const soundKeySheet = computed(() =>
+  mode.value === "tracker"
+    ? [
+        {
+          title: "Playback",
+          rows: [
+            { keys: ["Space"], does: "Play or stop" },
+            { keys: ["?"], does: "This list" },
+          ],
+        },
+        {
+          title: "Tracker",
+          rows: [
+            { keys: ["←↑→↓"], does: "Move between cells" },
+            { keys: ["Enter"], does: "Commit the cell" },
+            { keys: ["Esc"], does: "Cancel the edit" },
+            { keys: ["Delete"], does: "Silence an empty note cell" },
+          ],
+        },
+      ]
+    : [
+        {
+          title: "Playback",
+          rows: [
+            { keys: ["Space"], does: "Play or stop" },
+            { keys: ["?"], does: "This list" },
+          ],
+        },
+        {
+          title: "Grid",
+          rows: [
+            { keys: ["Enter"], does: "Toggle a note at the cursor" },
+            { keys: ["Delete"], does: "Silence the note at the cursor" },
+            { keys: ["←↑→↓"], does: "Move the cursor" },
+            { keys: [keyLabel("Shift+←"), keyLabel("Shift+→")], does: "Change note length" },
+            { keys: [keyLabel("Alt+↑"), keyLabel("Alt+↓")], does: "Move by an octave" },
+            {
+              keys: ["Drag"],
+              does: `Move a note or drag its right edge to resize (${keyLabel("Alt+drag")} ignores snap)`,
+            },
+            { keys: ["Esc"], does: "Cancel a drag" },
+          ],
+        },
+      ],
+);
+watch(
+  () => props.documentKey,
+  (documentKey, _, onCleanup) => {
+    if (!workspace) return;
+    onCleanup(
+      workspace.registerKeySheet(documentKey, () => ({
+        name: "SOUND",
+        sections: soundKeySheet.value,
+        where: "Keys work while the grid or tracker has focus.",
+      })),
+    );
+  },
+  { immediate: true },
+);
 onBeforeUnmount(() => {
   unsubscribe();
   void preview.close();
@@ -405,7 +472,7 @@ const soundLabel = computed(() =>
         <UiExplain
           term="sound-editor"
           :name="VOCABULARY.sound.label"
-          :says="VOCABULARY.sound.help"
+          :says="`${VOCABULARY.sound.help} Drop a MIDI or VGM file here or onto the game.`"
         />
         <input
           ref="fileInput"
@@ -418,7 +485,7 @@ const soundLabel = computed(() =>
           @change="chooseFile"
         />
       </div>
-      <div v-if="tracks" class="sound-row sound-row--secondary">
+      <div v-if="tracks && mode === 'grid'" class="sound-row sound-row--secondary">
         <div class="sound-voices" role="group" aria-label="Voice to draw with">
           <UiButton
             v-for="lane in [0, 1, 2, 3]"
@@ -478,6 +545,7 @@ const soundLabel = computed(() =>
     <template v-if="tracks">
       <div
         :id="gridTab.controls"
+        class="sound-tabpanel"
         role="tabpanel"
         :aria-labelledby="gridTab.id"
         :hidden="mode !== 'grid'"
@@ -504,6 +572,7 @@ const soundLabel = computed(() =>
       </div>
       <div
         :id="trackerTab.controls"
+        class="sound-tabpanel"
         role="tabpanel"
         :aria-labelledby="trackerTab.id"
         :hidden="mode !== 'tracker'"
@@ -699,7 +768,6 @@ const soundLabel = computed(() =>
           </p>
         </UiDisclosure>
       </section>
-      <p class="sound-help">Drop a MIDI or VGM file here or onto the game.</p>
     </template>
     <p v-else>This SOUND uses an inspection format. {{ document.diagnostics.join(" ") }}</p>
     <UiBanner v-if="notice" tone="warn" class="workspace-error">{{ notice }}</UiBanner>
@@ -707,9 +775,21 @@ const soundLabel = computed(() =>
 </template>
 <style scoped>
 .workspace-sound {
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
   height: 100%;
+  min-height: 0;
+  overflow: auto;
   box-sizing: border-box;
+}
+.sound-tabpanel {
+  flex: 1 1 0;
+  min-height: 240px;
+  display: flex;
+  flex-direction: column;
+}
+.sound-tabpanel[hidden] {
+  display: none;
 }
 h2,
 h3,
@@ -722,6 +802,7 @@ p {
   line-height: 1.5;
 }
 .sound-heading {
+  flex: none;
   margin-bottom: var(--space-2);
 }
 .sound-row,
@@ -811,15 +892,13 @@ p {
 .sound-tempo input {
   width: 4em;
 }
-.sound-help {
-  margin: var(--space-3) 0;
-}
 .sound-footer {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
-  margin: var(--space-3) 0;
+  margin: var(--space-2) 0 0;
 }
 .sound-snap,
 .sound-footer label {
@@ -852,6 +931,8 @@ p {
   outline: 1px solid var(--hairline-strong);
 }
 .sound-note-editor {
+  flex: none;
+  margin-top: var(--space-2);
   padding: var(--space-3);
   background: var(--surface-1);
   border: 1px solid var(--hairline);

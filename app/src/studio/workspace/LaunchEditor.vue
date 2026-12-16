@@ -470,14 +470,14 @@ function renderEgoStage(): void {
     ctx.strokeStyle = paletteCss(palette.value, 14);
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.arc(hx, hy, 4, 0, 2 * Math.PI);
+    ctx.ellipse(hx, hy, 2.5, 5, 0, 0, 2 * Math.PI);
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.moveTo(hx - 6, hy);
-    ctx.lineTo(hx + 6, hy);
-    ctx.moveTo(hx, hy - 6);
-    ctx.lineTo(hx, hy + 6);
+    ctx.moveTo(hx - 4, hy);
+    ctx.lineTo(hx + 4, hy);
+    ctx.moveTo(hx, hy - 8);
+    ctx.lineTo(hx, hy + 8);
     ctx.stroke();
   }
 }
@@ -539,12 +539,6 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
     data-testid="launch-editor"
   >
     <header class="launch-editor__header">
-      <div class="launch-editor__title-row">
-        <UiButton size="sm" variant="ghost" data-testid="launch-editor-done" @click="emit('close')"
-          >Done</UiButton
-        >
-      </div>
-
       <nav class="launch-editor__tabs" aria-label="Launches">
         <UiTabs
           v-if="entries.length"
@@ -563,6 +557,14 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
           >+ New launch</UiButton
         >
       </nav>
+      <UiButton
+        size="sm"
+        variant="ghost"
+        class="launch-editor__done"
+        data-testid="launch-editor-done"
+        @click="emit('close')"
+        >Done</UiButton
+      >
     </header>
 
     <div v-if="!activeLaunch" class="launch-editor__empty">
@@ -818,9 +820,6 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
           >
             <div class="launch-row__label">
               <strong>Item</strong>
-              <small>{{
-                numberedLabel("inventory", Number(itemNum), labelContext, "option")
-              }}</small>
             </div>
             <div class="launch-row__controls">
               <UiSelect
@@ -1054,23 +1053,23 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
 
 .launch-editor__header {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
   padding-bottom: var(--space-3);
   border-bottom: 1px solid var(--hairline);
 }
 
-.launch-editor__title-row {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-}
-
 .launch-editor__tabs {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+}
+.launch-editor__done {
+  margin-left: auto;
 }
 .launch-editor__tabs .ui-tabs {
   flex-wrap: wrap;
@@ -1213,6 +1212,7 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
 
 .launch-canvas-wrapper {
   margin-top: var(--space-2);
+  max-width: 100%;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-sm);
   overflow: hidden;
@@ -1225,7 +1225,9 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
   touch-action: none;
   display: block;
   width: 320px;
-  height: 336px;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 40 / 21;
   image-rendering: pixelated;
 }
 

@@ -4,7 +4,7 @@ import UiInput from "../../ui/UiInput.vue";
 import { useProjectLabels } from "../../shell/useProjectLabels.ts";
 import { numberedLabel, numberedSlot } from "../../../../src/logic/numberedLabels.ts";
 import UiIcon from "../../ui/UiIcon.vue";
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { VOCABULARY, WORDS_EDITOR_COPY } from "../../../../src/vocabulary.ts";
 import { parseSentence } from "../../../../src/runtime/parser.ts";
 import { buildWordsTok } from "../../../../src/logic/words.ts";
@@ -136,6 +136,12 @@ const unknown = computed(
   () => parsed.value.tokens.find((token) => token.status === "new")?.text ?? "",
 );
 const moving = ref<{ from: number; word: string; to: number; merge: boolean }>();
+const moveForm = useTemplateRef("moveForm");
+watch(moving, async (value) => {
+  if (!value) return;
+  await nextTick();
+  moveForm.value?.scrollIntoView({ block: "nearest" });
+});
 const teaching = ref<{ word: string; room: number; row?: number }>();
 const teachCommand = ref("");
 const teachResponse = ref("");
@@ -202,6 +208,13 @@ function addWord(id: number, value?: string): void {
   }
   write([...entries.value, [word, id]]);
   drafts.value[String(id)] = "";
+}
+function blurAdd(id: number): void {
+  if (adding.value !== id) return;
+  const draft = (drafts.value[String(id)] ?? "").trim();
+  if (draft) addWord(id);
+  else drafts.value[String(id)] = "";
+  adding.value = undefined;
 }
 function wordKey(event: KeyboardEvent, id: number, words: readonly string[]): void {
   if (props.readOnly) return;
@@ -326,7 +339,13 @@ function dismissPopovers(event: KeyboardEvent): void {
       >
     </header>
     <UiBanner v-if="error" tone="warn" class="words-error">{{ error }}</UiBanner>
-    <form v-if="moving" class="words-choice" @submit.prevent="move" aria-label="Move to…">
+    <form
+      v-if="moving"
+      ref="moveForm"
+      class="words-choice"
+      @submit.prevent="move"
+      aria-label="Move to…"
+    >
       <strong>{{ VOCABULARY.moveWord.label }} {{ moving.word }}</strong>
       <UiSelect
         size="sm"
@@ -566,57 +585,60 @@ function dismissPopovers(event: KeyboardEvent): void {
         </div>
       </section>
       <section :aria-label="VOCABULARY.playersTried.label">
-        <div class="words-section">
-          <h3>{{ VOCABULARY.playersTried.label }}</h3>
-          <small>{{ VOCABULARY.playtests.label }}</small>
-        </div>
-        <div class="tried-list">
-          <p v-if="!tried.length" class="words-note">
-            Sentences the game missed appear here after playtests.
-          </p>
-          <div
-            v-for="(entry, index) in tried"
-            :key="`${entry.room}:${entry.text}`"
-            class="tried-row"
-            data-testid="player-sentence"
-          >
-            <div>
-              <code>{{ entry.text }}</code><small>
-                ×{{ entry.count }} · {{ numberedLabel("room", entry.room, labels) }}</small
-              >
-              <p class="words-note">
-                {{
-                  entry.unknown ? `“${entry.unknown}” is a new word` : VOCABULARY.noResponse.label
-                }}
-              </p>
-            </div>
-            <div class="words-actions">
-              <UiButton
-                v-if="entry.unknown"
-                size="sm"
-                @click="teach(entry.unknown, entry)"
-                :disabled="readOnly"
-                :title="readOnly ? 'Editing is paused in this tab' : undefined"
-                >{{ copy.teach.replace("{word}", entry.unknown) }}</UiButton><UiButton
-                v-else
-                size="sm"
-                @click="!readOnly && emit('response', entry.room, entry.text)"
-                :disabled="readOnly"
-                :title="readOnly ? 'Editing is paused in this tab' : undefined"
-                >{{ VOCABULARY.addResponse.label }}</UiButton
-              ><button
-                class="chip-remove"
-                :aria-label="`Dismiss ${entry.text}`"
-                @click="!readOnly && engine.resolvePlayerSentence(entry)"
-                :disabled="readOnly"
-                :title="readOnly ? 'Editing is paused in this tab' : undefined"
-              >
-                <UiIcon name="x" :size="16" />
-              </button>
-            </div>
-            <div :id="`teach-row-${index}`" class="tried-teach"></div>
+        <template v-if="tried.length">
+          <div class="words-section">
+            <h3>{{ VOCABULARY.playersTried.label }}</h3>
+            <small>{{ VOCABULARY.playtests.label }}</small>
           </div>
-        </div>
+          <div class="tried-list">
+            <div
+              v-for="(entry, index) in tried"
+              :key="`${entry.room}:${entry.text}`"
+              class="tried-row"
+              data-testid="player-sentence"
+            >
+              <div>
+                <code>{{ entry.text }}</code><small>
+                  ×{{ entry.count }} · {{ numberedLabel("room", entry.room, labels) }}</small
+                >
+                <p class="words-note">
+                  {{
+                    entry.unknown ? `“${entry.unknown}” is a new word` : VOCABULARY.noResponse.label
+                  }}
+                </p>
+              </div>
+              <div class="words-actions">
+                <UiButton
+                  v-if="entry.unknown"
+                  size="sm"
+                  @click="teach(entry.unknown, entry)"
+                  :disabled="readOnly"
+                  :title="readOnly ? 'Editing is paused in this tab' : undefined"
+                  >{{ copy.teach.replace("{word}", entry.unknown) }}</UiButton><UiButton
+                  v-else
+                  size="sm"
+                  @click="!readOnly && emit('response', entry.room, entry.text)"
+                  :disabled="readOnly"
+                  :title="readOnly ? 'Editing is paused in this tab' : undefined"
+                  >{{ VOCABULARY.addResponse.label }}</UiButton
+                ><button
+                  class="chip-remove"
+                  :aria-label="`Dismiss ${entry.text}`"
+                  @click="!readOnly && engine.resolvePlayerSentence(entry)"
+                  :disabled="readOnly"
+                  :title="readOnly ? 'Editing is paused in this tab' : undefined"
+                >
+                  <UiIcon name="x" :size="16" />
+                </button>
+              </div>
+              <div :id="`teach-row-${index}`" class="tried-teach"></div>
+            </div>
+          </div>
+        </template>
+        <p v-else class="words-note words-tried-empty">
+          <strong>{{ VOCABULARY.playersTried.label }}:</strong> Sentences the game missed appear
+          here after playtests.
+        </p>
       </section>
       <section :aria-label="VOCABULARY.meanings.label">
         <div class="words-section">
@@ -697,6 +719,7 @@ function dismissPopovers(event: KeyboardEvent): void {
               :aria-label="`${VOCABULARY.addWord.label}: ${group.words.join(', ') || VOCABULARY.wordGroup.label}`"
               :placeholder="VOCABULARY.addWord.label"
               @keydown="wordKey($event, group.id, group.words)"
+              @blur="blurAdd(group.id)"
             />
             <button
               class="words-link suggest row-action"
@@ -787,6 +810,7 @@ function dismissPopovers(event: KeyboardEvent): void {
             :aria-label="`${VOCABULARY.addWord.label}: Skipped`"
             :placeholder="VOCABULARY.addWord.label"
             @keydown="wordKey($event, 0, skipped.words)"
+            @blur="blurAdd(0)"
           />
         </div>
         <p class="words-note">{{ VOCABULARY.skippedWords.help }}</p>
@@ -842,11 +866,15 @@ function dismissPopovers(event: KeyboardEvent): void {
   color: var(--ink-2);
 }
 .words-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-5);
+  background: var(--surface-0);
   border-bottom: 1px solid var(--hairline);
 }
 .words-toolbar input {
@@ -1002,6 +1030,9 @@ p {
   padding: 0 var(--space-1);
   font: inherit;
 }
+.word-chip:has(.chip-remove) {
+  min-width: 44px;
+}
 .word-chip .chip-remove,
 .word-chip .chip-move {
   opacity: 0;
@@ -1013,16 +1044,14 @@ p {
   border-radius: var(--radius-pill);
   padding: 0 var(--space-1);
   background: var(--surface-3);
+  transition: opacity var(--duration-fast) var(--ease-out);
 }
 .word-chip .chip-remove {
   right: 0;
 }
 .word-chip .chip-move {
   right: var(--space-5);
-}
-.word-chip:has(.chip-remove):hover,
-.word-chip:has(.chip-remove):focus-within {
-  padding-right: calc(var(--space-3) + var(--space-8));
+  box-shadow: -6px 0 6px var(--surface-3);
 }
 .word-chip:hover .chip-remove,
 .word-chip:hover .chip-move,
@@ -1088,6 +1117,13 @@ input.add-word {
   border-radius: var(--radius);
   box-shadow: var(--shadow-pop);
 }
+.words-tried-empty {
+  margin: 0;
+}
+.words-tried-empty strong {
+  color: var(--ink-2);
+  font-weight: var(--weight-medium);
+}
 .tried-list {
   background: var(--surface-1);
   border: 1px solid var(--hairline);
@@ -1118,6 +1154,7 @@ code {
   padding: var(--space-3);
   background: var(--surface-2);
   border-bottom: 1px solid var(--hairline);
+  scroll-margin-top: 64px;
 }
 .words-choice label {
   font-size: var(--text-xs);
