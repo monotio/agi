@@ -26,14 +26,16 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 - The Agent can build a four-direction walk from one image. Its previews
   show how cels line up in the game and flag large changes in width.
 - A game test can check an exit into a planned room before you build it.
-  The game must use every queued reply and request the expected room.
+  The game must accept each command, use every queued reply and request
+  the expected room. Repeating a command counts only if the game accepts it again.
   Any steps inside it still need the room to exist.
 
 ### Fixed
 
 - Answers to questions sent during an edit now appear alongside the changes
-  and stay in the conversation after review. If the Agent cannot answer, you
-  can still review the edits.
+  and stay in the conversation after review. If later edits change the
+  proposal, the Agent gets another chance to answer. You can still review
+  the edits if the answer never arrives.
 - When the Agent retries a failed image request, it checks that the artwork
   changed. A comment alone can no longer make an old picture look like a
   successful retry. Opaque cels keep small details inside the artwork.
@@ -46,15 +48,19 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
   a command.
 - Home keeps the download dialog open when a download fails. A successful
   backup also tells you if the browser could not save the latest edits locally.
-- Private imports keep named Agent chats and pending reviews. Home warns
-  when it cannot confirm the latest edits from another tab.
+- Private imports keep named Agent chats and pending reviews, including
+  large pictures. Home warns when it cannot confirm the latest edits from
+  another tab.
+- Closing a remix as it opens keeps your draft. If you already edited
+  the same part in the remix, those edits take priority.
 - Backups and reopened projects keep the same world edits after a number
   change. Moving a draft checks both numbers for edits from another tab.
 - Enter submits only what you’ve already typed. If you start typing the
   next command straight away, its first letters stay on the command line.
   Typing also works immediately after Start over. Restoring a game with
   an empty command line clears the previous command. Enter for a queued
-  command can no longer confirm a save, restore or quit dialog.
+  command can no longer confirm a save, restore or quit dialog. Restarting
+  the game clears commands you typed ahead.
 - Starter characters stop walking in place when they reach a wall.
 - In new Starter and Boilerplate games, the key that triggers a death leaves
   the recovery instructions visible. Esc opens the menu even if the room
