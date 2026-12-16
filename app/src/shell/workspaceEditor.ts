@@ -333,10 +333,11 @@ export function createWorkspaceEditor(engine: EngineApi) {
   const kind = computed(() => selected.value?.split(":")[0] ?? "");
   /** Open or focus a tab; tabs stay until the person closes them. */
   function open(key: string): void {
+    const selectionChanged = selected.value !== key;
     phonePlaytest.value = false;
     // Focus is a moment, not a setting: opening another part returns to the full layout.
-    if (selected.value !== key) focus.value = false;
-    studioFocusRequest.value = /^(picture|view):/.test(key) ? key : undefined;
+    if (selectionChanged) focus.value = false;
+    studioFocusRequest.value = selectionChanged && /^(picture|view):/.test(key) ? key : undefined;
     selected.value = key;
     agentContext.value = agentContexts[key] ?? null;
     if (!tabs.value.includes(key)) tabs.value.push(key);
