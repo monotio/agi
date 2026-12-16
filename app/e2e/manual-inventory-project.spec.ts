@@ -43,6 +43,8 @@ async function storedProject(page: Page, title: string) {
 }
 
 async function command(page: Page, text: string, reply: string): Promise<void> {
+  // While a message is still visible, the same field sends keys to the dialog.
+  await expect.poll(async () => (await textHook(page)).modal).toBeNull();
   const input = page.getByTestId("input-line");
   await expect(input).toBeEnabled();
   await input.fill(text);
