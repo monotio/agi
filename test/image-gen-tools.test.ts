@@ -217,6 +217,8 @@ test("generate_view_art slices 4-frame strip, mirrors loop 1, syncs sources.view
   assert.equal(first.details?.["celCount"], 4);
   assert.equal(first.details?.["loops"], 2);
   assert.equal(first.images?.length, 1);
+  assert.deepEqual(first.details?.["updatedLoops"], [0, 1]);
+  assert.match(first.message ?? "", /loops 0–1 have 4 cels each/);
 
   // Verify sources.views stays synchronized (required by Create-mode openToolState().finish()).
   const spec = session.sources.views.get(0);
@@ -248,6 +250,8 @@ test("generate_view_art slices 4-frame strip, mirrors loop 1, syncs sources.view
     { allowedTools: AUTHORING_TOOL_NAMES, imageGenerator: generator },
   );
   assert.equal(second.success, true, second.error);
+  assert.deepEqual(second.details?.["updatedLoops"], [2]);
+  assert.match(second.message ?? "", /loop 2 has 4 cels/);
   const parsed = parseView(session.container.getResource("view", 0)!, session.profile);
   assert.equal(parsed.loops.length, 3);
   assert.equal(parsed.loops[0]!.cels.length, 4);
@@ -272,6 +276,8 @@ test("generate_view_art slices 4-frame strip, mirrors loop 1, syncs sources.view
     { allowedTools: AUTHORING_TOOL_NAMES, imageGenerator: generator },
   );
   assert.equal(leftFirst.success, true, leftFirst.error);
+  assert.deepEqual(leftFirst.details?.["updatedLoops"], [0, 1]);
+  assert.match(leftFirst.message ?? "", /loops 0–1 have 4 cels each/);
   const leftSpec = session.sources.views.get(1);
   assert.ok(leftSpec);
   assert.equal(leftSpec.loops.length, 2);
@@ -319,6 +325,43 @@ const walkerArgs = {
   mirrorOppositeLoop: false,
   transparent: true,
 };
+
+test("a strip mirror outside loops 0 and 1 is rejected before image generation and can be retried", async () => {
+  const session = existingWalker();
+  const before = session.container.getResource("view", 7)!.slice();
+  const source = session.sources.views.get(7);
+  const generator = fakeCelSheetGenerator();
+  const calls: AgentImageGenerateRequest[] = [];
+  const deps = {
+    allowedTools: AUTHORING_TOOL_NAMES,
+    imageGenerator: {
+      ...generator,
+      async generate(request: AgentImageGenerateRequest) {
+        calls.push(request);
+        return generator.generate(request);
+      },
+    },
+  };
+  const args = { ...walkerArgs, layout: "strip", cels: 4, height: null, loop: 2 };
+  const rejected = await executeAgentToolAsync(
+    session,
+    "generate_view_art",
+    { ...args, mirrorOppositeLoop: true },
+    deps,
+  );
+  assert.equal(calls.length, 0);
+  assert.equal(rejected.success, false);
+  assert.match(rejected.error ?? "", /mirrorOppositeLoop.*loop 0 or 1/);
+  assert.deepEqual(session.container.getResource("view", 7), before);
+  assert.equal(session.sources.views.get(7), source);
+
+  const retry = await executeAgentToolAsync(session, "generate_view_art", args, deps);
+  assert.equal(retry.success, true, retry.error);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(retry.details?.["updatedLoops"], [2]);
+  const decoded = parseView(session.container.getResource("view", 7)!, session.profile);
+  assert.equal(decoded.loops[2]!.cels[0]!.height, 28);
+});
 
 function existingWalker() {
   const session = createAgentSessionState();
@@ -382,6 +425,8 @@ test("one directional sheet compiles aligned, aspect-correct cels and preserves 
   });
   assert.equal(result.success, true, result.error);
   assert.equal(calls.length, 1);
+  assert.deepEqual(result.details?.["updatedLoops"], [0, 1, 2, 3]);
+  assert.match(result.message ?? "", /loops 0–3 have 3 cels each/);
   assert.equal(calls[0]?.size, "1536x1024");
   assert.match(calls[0]!.prompt, /row 1.*right.*row 2.*front.*row 3.*back/is);
   assert.match(calls[0]!.prompt, /neutral standing/i);
@@ -422,6 +467,14 @@ test("one directional sheet compiles aligned, aspect-correct cels and preserves 
   const reopened = workspace.handover();
   assert.deepEqual(reopened.container.getResource("view", 7), payload);
   assert.equal(reopened.sources.views.get(7)?.loops[1]?.mirrorLoop, 0);
+  const edited = executeAgentTool(reopened, "edit_cels", {
+    num: 7,
+    expectedRevision: result.details?.["revision"],
+    patches: [{ loop: 0, cel: 0, recolor: [{ from: 12, to: 4 }] }],
+  });
+  assert.equal(edited.success, true, edited.error);
+  const patchedView = parseView(reopened.container.getResource("view", 7)!, reopened.profile);
+  assert.ok(patchedView.loops[0]!.cels[0]!.pixels.includes(4));
 
   assert.equal(
     executeAgentTool(session, "write_logic", {
@@ -549,6 +602,52 @@ test("compiled cels remove fringe and isolated samples while keeping detached de
   assert.deepEqual([...cel.pixels.slice(24, 32)], [0, 0, 0, 7, 7, 7, 0, 0]);
   assert.deepEqual([...cel.pixels.slice(40, 48)], [0, 0, 7, 7, 7, 7, 0, 2]);
   assert.deepEqual([...cel.pixels.slice(72)], [0, 0, 7, 7, 7, 7, 0, 0]);
+});
+
+test("an opaque generated cel keeps the background and small detached details inside its bounds", async () => {
+  const width = 64;
+  const height = 64;
+  const rgba = solidRgba(width, height, 0, 0, 170);
+  for (let y = 16; y < 48; y++) {
+    for (let x = 16; x < 48; x++) {
+      if (x < 20 || x >= 44 || y < 20 || y >= 44) rgba.set([170, 0, 0, 255], (y * width + x) * 4);
+    }
+  }
+  // Four green source pixels are less than 2% of the surrounding red frame.
+  for (const y of [32, 33])
+    for (const x of [32, 33]) rgba.set([0, 170, 0, 255], (y * width + x) * 4);
+  const image = { width, height, rgba, encodedBytes: rgba, mime: "image/png" };
+  for (const transparent of [true, false]) {
+    const session = createAgentSessionState();
+    const result = await executeAgentToolAsync(
+      session,
+      "generate_view_art",
+      { ...walkerArgs, layout: "strip", cels: 1, height: 32, transparent },
+      {
+        allowedTools: AUTHORING_TOOL_NAMES,
+        imageGenerator: {
+          ...fakeCelSheetGenerator(),
+          supportsTransparency: false,
+          async generate() {
+            return { ok: true, image };
+          },
+        },
+      },
+    );
+    assert.equal(result.success, true, result.error);
+    const cel = parseView(session.container.getResource("view", 7)!, session.profile).loops[0]!
+      .cels[0]!;
+    assert.deepEqual([cel.width, cel.height], [16, 32]);
+    // At 2:1, row 16 samples y=32 and columns 0..15 sample x=17,19,...,47.
+    const row = [...cel.pixels.slice(16 * 16, 17 * 16)];
+    assert.deepEqual(
+      row,
+      transparent
+        ? [4, 4, ...Array<number>(12).fill(cel.transparentColor), 4, 4]
+        : [4, 4, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 4, 4],
+    );
+    if (!transparent) assert.equal(cel.pixels.includes(cel.transparentColor), false);
+  }
 });
 
 test("directional sheet rejection leaves the previous VIEW and source intact", async () => {

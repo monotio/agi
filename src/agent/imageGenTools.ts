@@ -423,6 +423,13 @@ async function executeGenerateViewArt(
       error: "Four-direction sheets write loops 0–3. Set loop to null or 0.",
     };
   }
+  const mirrorOpposite = args["mirrorOppositeLoop"] === true;
+  if (!fourDirection && mirrorOpposite && targetLoop > 1) {
+    return {
+      success: false,
+      error: `mirrorOppositeLoop requires loop 0 or 1 for strips. Set mirrorOppositeLoop to false to write loop ${targetLoop} on its own.`,
+    };
+  }
   const targetHeight =
     typeof args["height"] === "number" && Number.isInteger(args["height"])
       ? args["height"]
@@ -430,7 +437,6 @@ async function executeGenerateViewArt(
         ? 28
         : 20;
   const replace = args["replace"] === true;
-  const mirrorOpposite = args["mirrorOppositeLoop"] === true;
   const transparent = args["transparent"] !== false;
   const quality = parseQuality(args["quality"]);
   const requestTransparent = transparent && generator.supportsTransparency;
@@ -503,9 +509,7 @@ async function executeGenerateViewArt(
     updatedLoops.set(1, { mirrorLoop: 0 });
   } else {
     updatedLoops.set(targetLoop, prepared.input.loops[0]!);
-    if (mirrorOpposite && targetLoop === 0) {
-      updatedLoops.set(1, { mirrorLoop: 0 });
-    }
+    if (mirrorOpposite) updatedLoops.set(1, { mirrorLoop: 0 });
   }
 
   let spec: BuildViewInput;
@@ -586,9 +590,11 @@ async function executeGenerateViewArt(
     };
   }
   session.sources.views.set(num, spec);
-  const scope = fourDirection
-    ? `loops 0–3 have ${celCount} cels each`
-    : `loop ${targetLoop} has ${celCount} cels`;
+  const loopNumbers = [...updatedLoops.keys()];
+  const scope =
+    loopNumbers.length === 1
+      ? `loop ${loopNumbers[0]} has ${celCount} cels`
+      : `loops ${loopNumbers[0]}–${loopNumbers.at(-1)} have ${celCount} cels each`;
 
   return {
     success: true,
@@ -602,7 +608,7 @@ async function executeGenerateViewArt(
       loop: targetLoop,
       celCount,
       layout,
-      updatedLoops: [...updatedLoops.keys()],
+      updatedLoops: loopNumbers,
       revision,
       preview,
       writtenResources: [{ kind: "view", num }],

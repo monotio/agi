@@ -402,7 +402,7 @@ function removeSourceSpeckles(
     if (size >= minimum) {
       regions.push({ x: left, y: top, width: right - left, height: bottom - top });
     } else {
-      for (let p = 0; p < size; p++) mask[queue[p]!] = 3;
+      for (let p = 0; p < size; p++) mask[queue[p]!] = 0;
     }
   }
   for (let i = 0; i < mask.length; i++) if (mask[i] === 2) mask[i] = 1;
@@ -545,8 +545,8 @@ export function prepareGeneratedView(
   // colour can quantize to the same EGA index without disappearing.
   const cleaned = new Uint8Array(rgba);
   for (let i = 0; i < mask.length; i++) {
-    if (mask[i] === 3 || (transparent && mask[i] === 0)) cleaned[i * 4 + 3] = 0;
-    else if (!transparent) cleaned[i * 4 + 3] = 255;
+    if (!transparent) cleaned[i * 4 + 3] = 255;
+    else if (mask[i] !== 1) cleaned[i * 4 + 3] = 0;
   }
   const identity = { id: "generated-sheet", incarnation: "image", revision: 0 };
   const loops: ViewRecipeLoop[] = outputWidths.map((_, row) => ({
