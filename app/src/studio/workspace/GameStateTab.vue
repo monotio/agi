@@ -130,6 +130,13 @@ watch(
   () => [props.active, workspace.stateLocation.value, creatorRows.value, builtinRows.value],
   async () => {
     if (!props.active || !selectedInfo.value) return;
+    if (
+      filter.value.trim() &&
+      !filteredCreatorRows.value.some(selected) &&
+      !filteredBuiltinRows.value.some(selected)
+    ) {
+      filter.value = "";
+    }
     await nextTick();
     if (builtinRows.value.some(selected) && builtin.value) builtin.value.open = true;
     const entry = root.value?.querySelector<HTMLElement>('[aria-current="true"]');

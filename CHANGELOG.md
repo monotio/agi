@@ -13,7 +13,7 @@ Project export reliability, AI authoring ergonomics, and a 13-inch laptop UX ref
 
 - Collapsible sections in the Create Parts sidebar with `ROOMS` first, a `Find part…` quick-open trigger, a desktop `Parts` toggle (`⌘B` / `Ctrl+B`), and `GAME STATE` collapsed by default.
 - Direct `All cels` and `+ Loop` controls in the View editor at laptop widths, plus a `Done` action on the contact sheet.
-- Keyboard shortcuts sheets for LOGIC and Sound editors, and `⌘I` / `Ctrl+I` to toggle the Inspector in Play mode.
+- Keyboard shortcuts sheets for LOGIC and Sound editors, and `⌘I` / `Ctrl+I` to toggle the Agent panel in Play mode.
 
 ### Changed
 

@@ -187,7 +187,7 @@ export function zlibDeflate(raw: Uint8Array): Uint8Array {
   const prev = new Int32Array(DEFLATE_WINDOW).fill(-1);
   const len = raw.length;
   const hash3 = (i: number): number =>
-    ((((raw[i]! << 16) | (raw[i + 1]! << 8) | raw[i + 2]!) * 2654435761) >>> 17) &
+    (Math.imul((raw[i]! << 16) | (raw[i + 1]! << 8) | raw[i + 2]!, 2654435761) >>> 17) &
     DEFLATE_HASH_MASK;
 
   let pos = 0;
