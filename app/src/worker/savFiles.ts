@@ -157,7 +157,6 @@ export function handleImportSav(
     ctx.run.input.keyQueue.length = 0;
     ctx.run.input.deferredMovement.length = 0;
     ctx.run.input.inputBuffer.length = 0;
-    ctx.run.input.deferredInput.length = 0;
     ctx.run.input.clickQueue.length = 0;
     ctx.run.input.sentence = null;
     ctx.fns.applyTraceChannel();

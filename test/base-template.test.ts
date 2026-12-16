@@ -249,7 +249,7 @@ const EXPECTED_DEATH_CODE = [
       0x63,
       255,
       201, // stop, load and play the sting
-      ...Array.from({ length: 256 }, (_, object) => [0x3a, object]).flat(), // stop.update
+      ...Array.from({ length: 16 }, (_, object) => [0x3a, object]).flat(), // stop.update o0..o15
     ],
   ),
   0x0c,

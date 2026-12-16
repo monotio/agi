@@ -109,13 +109,8 @@ const HISTORY_END_REASONS: Record<number, ReadonlySet<HistoryEndReason>> = {
   3: new Set(["boot", "walkthrough", "resume", "quit", "budget", "eject", "debugger"]),
 };
 
-/** Browser input that may have to wait for an earlier submission to reach LOGIC. */
-export type ParserInput =
-  { kind: "key"; code: number } | { kind: "input"; text: string } | { kind: "edit"; text: string };
-
 export type HistoryEventCause =
-  /** Omission replays the released, immediate intake for this event. */
-  | (ParserInput & { deferred?: true })
+  | { kind: "key"; code: number }
   | { kind: "direction"; dir: number }
   | { kind: "release" }
   /** Pointer click in 320x200 screen pixels; only click-to-walk profiles consume it. */
@@ -129,14 +124,14 @@ export type HistoryEventCause =
       sticky: boolean;
     }
   | { kind: "joystick"; sample: JoystickSample | null }
+  | { kind: "input"; text: string }
+  | { kind: "edit"; text: string }
   | { kind: "dismiss" }
   | {
       kind: "answer";
       op: string;
       request: number;
       response: string;
-      /** Successful numbered restore drains keys and lines waiting on the old game. */
-      clearsInput?: true;
       /** op "room": which room was authored and what the patch committed. */
       room?: number;
       prepared?: boolean;
@@ -290,7 +285,6 @@ export interface HistoryAnchor {
   directionQueue: number[];
   /** Submitted command lines not yet consumed by takeInputLine. */
   inputLines: string[];
-  deferredInput?: ParserInput[];
   /** Pointer clicks not yet consumed by takePointerClicks; absent on older tapes. */
   clickQueue?: [number, number][];
   joystick?: JoystickSample | null;
@@ -351,7 +345,6 @@ export interface HistoryBoot {
   inputQueue?: number[];
   directionQueue?: number[];
   inputLines?: string[];
-  deferredInput?: ParserInput[];
   clickQueue?: [number, number][];
   joystick?: JoystickSample | null;
   /** The RNG's 16-bit state word at this point (docs/fidelity.md, "Original RNG"). */
@@ -559,7 +552,6 @@ export interface HistorySemanticState {
   inputQueue?: number[];
   directionQueue?: number[];
   inputLines?: string[];
-  deferredInput?: ParserInput[];
   clickQueue?: [number, number][];
   joystick?: JoystickSample | null;
   requestSerial: number;
@@ -593,7 +585,6 @@ export function historyAnchorSemantic(
     patchGeneration: anchor.patchGeneration,
   };
   if (anchor.rngPolicy !== undefined) out.rngPolicy = anchor.rngPolicy;
-  if (anchor.deferredInput !== undefined) out.deferredInput = anchor.deferredInput;
   if (anchor.clickQueue !== undefined) out.clickQueue = anchor.clickQueue;
   if (anchor.joystick !== undefined) out.joystick = anchor.joystick;
   if (anchor.soundRemainder !== undefined) out.soundRemainder = anchor.soundRemainder;
@@ -625,7 +616,6 @@ export function historyBootSemantic(
   if (boot.inputQueue !== undefined) out.inputQueue = boot.inputQueue;
   if (boot.directionQueue !== undefined) out.directionQueue = boot.directionQueue;
   if (boot.inputLines !== undefined) out.inputLines = boot.inputLines;
-  if (boot.deferredInput !== undefined) out.deferredInput = boot.deferredInput;
   if (boot.clickQueue !== undefined) out.clickQueue = boot.clickQueue;
   if (boot.joystick !== undefined) out.joystick = boot.joystick;
   if (boot.clock !== undefined) out.clock = boot.clock;
@@ -740,20 +730,6 @@ function numberList(value: unknown, name: string, max = 4096): number[] {
 function stringList(value: unknown, name: string, max = 1024): string[] {
   if (!Array.isArray(value) || value.length > max) fail(`${name} must be a bounded list.`);
   return value.map((v) => text(v, name, MAX_PARSER_INPUT_LENGTH));
-}
-
-function parserInput(value: unknown): ParserInput {
-  if (!isObj(value)) fail("parser input must be an object.");
-  const kind = value["kind"];
-  if (kind === "key") return { kind, code: int(value["code"], "key code", 0xffff) };
-  if (kind === "edit" || kind === "input")
-    return { kind, text: text(value["text"], kind, MAX_PARSER_INPUT_LENGTH) };
-  return fail("parser input kind is invalid.");
-}
-
-function deferredInput(value: unknown): ParserInput[] {
-  if (!Array.isArray(value) || value.length > 4096) fail("deferred input must be a bounded list.");
-  return value.map(parserInput);
 }
 
 function clickPairs(value: unknown, name: string): [number, number][] {
@@ -891,11 +867,7 @@ function eventCause(
   if (!isObj(value)) fail("event cause must be an object.");
   switch (value["kind"]) {
     case "key":
-    case "edit":
-    case "input":
-      if (value["deferred"] !== undefined && value["deferred"] !== true)
-        fail("deferred input marker is invalid.");
-      return { ...parserInput(value), ...(value["deferred"] === true ? { deferred: true } : {}) };
+      return { kind: "key", code: int(value["code"], "key code", 0xffff) };
     case "direction":
       return { kind: "direction", dir: int(value["dir"], "direction", 0xff) };
     case "release":
@@ -926,6 +898,10 @@ function eventCause(
         sticky: value["sticky"] === true,
       };
     }
+    case "input":
+      return { kind: "input", text: text(value["text"], "input text", MAX_PARSER_INPUT_LENGTH) };
+    case "edit":
+      return { kind: "edit", text: text(value["text"], "edit text", MAX_PARSER_INPUT_LENGTH) };
     case "dismiss":
       return { kind: "dismiss" };
     case "answer": {
@@ -935,7 +911,6 @@ function eventCause(
         request: int(value["request"], "answer request"),
         response: text(value["response"], "answer response", MAX_HISTORY_B64),
       };
-      if (out.op === "restore" && value["clearsInput"] === true) out.clearsInput = true;
       if (value["room"] !== undefined) out.room = int(value["room"], "answer room", 255);
       if (value["prepared"] !== undefined) out.prepared = value["prepared"] === true;
       if (value["patch"] !== undefined) out.patch = committedPatch(value["patch"]);
@@ -1133,9 +1108,6 @@ function anchor(value: unknown, options?: { allowWindow?: boolean }): HistoryAnc
     inputQueue: numberList(value["inputQueue"], "anchor inputQueue"),
     directionQueue: numberList(value["directionQueue"], "anchor directionQueue"),
     inputLines: stringList(value["inputLines"], "anchor inputLines"),
-    ...(value["deferredInput"] !== undefined
-      ? { deferredInput: deferredInput(value["deferredInput"]) }
-      : {}),
     ...(value["clickQueue"] !== undefined
       ? { clickQueue: clickPairs(value["clickQueue"], "anchor clickQueue") }
       : {}),
@@ -1256,8 +1228,6 @@ export function validateHistoryBoot(
     out.directionQueue = numberList(value["directionQueue"], "boot directionQueue");
   if (value["inputLines"] !== undefined)
     out.inputLines = stringList(value["inputLines"], "boot inputLines");
-  if (value["deferredInput"] !== undefined)
-    out.deferredInput = deferredInput(value["deferredInput"]);
   if (value["clickQueue"] !== undefined)
     out.clickQueue = clickPairs(value["clickQueue"], "boot clickQueue");
   if (value["joystick"] !== undefined) out.joystick = readJoystick(value["joystick"]);

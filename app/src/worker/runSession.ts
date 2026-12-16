@@ -89,7 +89,6 @@ export interface PreparedRun {
       | "inputQueue"
       | "directionQueue"
       | "inputLines"
-      | "deferredInput"
       | "clickQueue"
       | "joystick"
       | "clock"
@@ -222,7 +221,6 @@ export function replaceRun(ctx: WorkerContext, kind: ReplacementKind, prepared: 
     run.input.keyQueue = [...(boot.inputQueue ?? [])];
     run.input.deferredMovement = [...(boot.directionQueue ?? [])];
     run.input.inputBuffer = [...(boot.inputLines ?? [])];
-    run.input.deferredInput = (boot.deferredInput ?? []).map((event) => ({ ...event }));
     run.input.clickQueue = (boot.clickQueue ?? []).map(([x, y]) => [x, y]);
     run.input.joystick = boot.joystick ?? null;
     run.input.joystickObserved = boot.joystick !== undefined;

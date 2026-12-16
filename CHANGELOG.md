@@ -33,15 +33,12 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 ### Fixed
 
 - Answers to questions sent during an edit now appear alongside the changes
-  and stay in the conversation after review. If later edits change the
-  proposal, the Agent gets another chance to answer. You can still review
-  the edits if the answer never arrives.
-- When the Agent retries a failed image request, it checks that the artwork
-  changed. A comment alone can no longer make an old picture look like a
-  successful retry. Opaque cels keep small details inside the artwork.
-- The Agent can correct a game test even when the same request includes
-  unchanged tests. After several attempts, it checks every required
-  correction before handing the changes over.
+  and stay in the conversation after review. If a follow-up fails or stops
+  before finishing, the Agent preserves the last validated proposal and
+  requires manual review instead of auto-approving.
+- Generated four-direction sheets slice along clear row and column gutters
+  when poses drift slightly across thirds, and opaque cels keep small
+  details inside the artwork.
 - Opening Agent while switching to Play now waits for the game and opens Ask.
 - Changing a flag number and switching it on right away keeps both edits.
   Renaming a room keeps pending Launch edits. Running a Launch and undoing
@@ -59,12 +56,8 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
   the same part in the remix, those edits take priority.
 - Backups and reopened projects keep the same world edits after a number
   change. Moving a draft checks both numbers for edits from another tab.
-- Enter submits only what you’ve already typed. If you start typing the
-  next command straight away, its first letters stay on the command line.
-  Typing also works immediately after Start over. Restoring a game with
-  an empty command line clears the previous command. Enter for a queued
-  command can no longer confirm a save, restore or quit dialog. Restarting
-  the game clears commands you typed ahead.
+- Newer command edits stay intact when late parser updates arrive, and typing
+  works immediately after Start over and Restore.
 - Starter characters stop walking in place when they reach a wall.
 - In new Starter and Boilerplate games, the key that triggers a death leaves
   the recovery instructions visible. Esc opens the menu even if the room

@@ -224,8 +224,12 @@ describe("boilerplate parts", () => {
     assert.ok(bindings.dead.num >= 32, "the dead flag clears the interpreter-owned band");
   });
 
-  test("Game over freezes every declared actor without addressing slots beyond OBJECT", () => {
-    for (const maximum of [0, 7]) {
+  test("Game over freezes declared room actors without exceeding OBJECT or o15", () => {
+    for (const [maximum, expectedCount] of [
+      [0, 1],
+      [7, 8],
+      [255, 16],
+    ] as const) {
       const { ctx } = firstRoomWorkspace(maximum);
       const op = mustPrepare(prepareGuidedBoilerplate(ctx, { part: "game-over" }));
       const source = op.changes.find((change) => change.key.startsWith("logic:"))!
@@ -235,7 +239,7 @@ describe("boilerplate parts", () => {
       );
       assert.deepEqual(
         stops,
-        Array.from({ length: maximum + 1 }, (_, index) => index),
+        Array.from({ length: expectedCount }, (_, index) => index),
       );
     }
   });

@@ -5,28 +5,12 @@
  */
 import { AGI_KEY, DIRECTION_KEYS, NAV_KEYS, isJoystickSample } from "../../../src/runtime/keys.ts";
 import { MAX_PARSER_INPUT_LENGTH } from "../../../src/runtime/replayState.ts";
-import type { HistoryBoot, ParserInput } from "../../../src/agent/history.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
 
 /** Bind the engine's eligible modal serial to this live run across engine replacements. */
 export function pcModalClickToken(ctx: WorkerContext): string | null {
   const serial = ctx.run.engine?.pcDismissibleModalSerial;
   return serial === undefined || serial === null ? null : `${ctx.run.generation}:${serial}`;
-}
-
-/** Keep a resume point independent of the live queue; empty queues keep the released fingerprint. */
-export function snapshotDeferredInput(ctx: WorkerContext): Pick<HistoryBoot, "deferredInput"> {
-  const events = ctx.run.input.deferredInput;
-  return events.length ? { deferredInput: events.map((event) => ({ ...event })) } : {};
-}
-
-/** The browser may already show a later edit than the interpreter can consume. */
-export function browserInputDraft(ctx: WorkerContext): string {
-  return (
-    ctx.run.input.deferredInput.findLast((event) => event.kind === "edit")?.text ??
-    ctx.run.engine?.inputEdit ??
-    ""
-  );
 }
 
 export function createInput(ctx: WorkerContext) {
@@ -96,110 +80,7 @@ export function createInput(ctx: WorkerContext) {
       ctx.fns.postReplay(null, !ctx.replay.isSeeking);
   }
 
-  // Character words include Enter and the platform button aliases. Navigation
-  // and extended scan codes can share a poll with an ordinary browser edit.
-  const characterKey = (word: number) => (word & 0xff) !== 0;
-
-  function waitsForParser(event: ParserInput): boolean {
-    const input = ctx.run.input;
-    const engine = ctx.run.engine;
-    // A resumed pass can restart before its next parser poll. Keep a new
-    // submission in the recorded deferred batch until that pass completes.
-    if (
-      event.kind === "input" &&
-      (engine?.continuationPending || engine?.executionYieldPending || engine?.roomEntryPending)
-    )
-      return true;
-    // Keep an uninterrupted batch of raw keys together for the native poll.
-    return (
-      input.inputBuffer.length > 0 ||
-      (event.kind !== "key" &&
-        (input.keyQueue.some(characterKey) || engine?.hasQueuedKey(characterKey) === true))
-    );
-  }
-
-  function needsRawKey(): boolean {
-    const engine = ctx.run.engine;
-    return (
-      engine !== null &&
-      ctx.run.input.keyQueue.length === 0 &&
-      (engine.awaitingKey ||
-        (engine.modalKind !== null &&
-          !engine.awaitingHostAnswer &&
-          !engine.hasQueuedKey(() => true)))
-    );
-  }
-
-  function applyParserInput(event: ParserInput): void {
-    switch (event.kind) {
-      case "key":
-        ctx.run.input.keyQueue.push(event.code);
-        break;
-      case "input":
-        ctx.run.input.inputBuffer.push(event.text);
-        break;
-      case "edit":
-        ctx.run.recording.recording?.tape.record(["edit", event.text]);
-        ctx.run.engine!.setEditLine(event.text);
-        // The widget owns the complete browser draft even if the AGI row is narrower.
-        ctx.run.presentation.lastInputEdit = browserInputDraft(ctx);
-        break;
-    }
-  }
-
-  function admitParserInput(event: ParserInput, recordedDeferred?: boolean): void {
-    // A live paste must fit both the History event and the accepted line in
-    // an engine checkpoint. Released events replay their original text.
-    if (event.kind !== "key" && ctx.replay.replay === null)
-      event.text = event.text.slice(0, MAX_PARSER_INPUT_LENGTH);
-    const queue = ctx.run.input.deferredInput;
-    // A modal or a parked key wait reads raw keys independently of the parser.
-    const rawWait = event.kind === "key" && needsRawKey();
-    const defer =
-      recordedDeferred ??
-      (ctx.replay.replay === null && !rawWait && (queue.length > 0 || waitsForParser(event)));
-    ctx.fns.historyRecord(defer ? { ...event, deferred: true } : event);
-    if (defer) {
-      // Only the last mirror between submissions is observable.
-      if (event.kind === "edit") {
-        if (queue.at(-1)?.kind === "edit") queue.pop();
-        ctx.run.presentation.lastInputEdit = event.text;
-      }
-      queue.push(event);
-    } else applyParserInput(event);
-    if (event.kind === "edit") ctx.fns.postFrame();
-  }
-
-  /** Release the next drafts and submission once the preceding input has actually drained. */
-  function flushParserInput(): void {
-    const queue = ctx.run.input.deferredInput;
-    if (!queue.length || ctx.fns.debugStoppedHeld()) return;
-    // A recorded host wait and its resumed logic form one tick operation.
-    // Keep queued mirrors outside that operation until the answer lands.
-    const engine = ctx.run.engine;
-    if (!engine) return;
-    if (!engine.awaitingHostAnswer && engine.modalKind === null) {
-      while (queue.length > 0 && !waitsForParser(queue[0]!)) applyParserInput(queue.shift()!);
-    }
-    if (queue.length && needsRawKey()) {
-      // A have.key loop reads the next raw key. A dialog can take an
-      // independent key, but the Enter submitting a later draft stays with it.
-      const keyWait = engine.hostInteraction?.kind === "key";
-      let hasDraft = false;
-      const next = queue.findIndex((event) => {
-        if (event.kind !== "key") {
-          hasDraft = event.kind === "edit" && event.text.length > 0;
-          return false;
-        }
-        const submitsDraft = hasDraft && (event.code & 0xff) === AGI_KEY.ENTER;
-        hasDraft = false;
-        return keyWait || !submitsDraft;
-      });
-      if (next >= 0) applyParserInput(queue.splice(next, 1)[0]!);
-    }
-  }
-
-  function onKey(msg: Inbound<"key">, deferred?: boolean): void {
+  function onKey(msg: Inbound<"key">): void {
     if (!ctx.run.owner.active) return;
     if (
       ctx.replay.replay &&
@@ -222,6 +103,7 @@ export function createInput(ctx: WorkerContext) {
       ctx.fns.postFrame();
       return;
     }
+    ctx.fns.historyRecord({ kind: "key", code: key });
     // A parked key wait answers from the queue directly — any key,
     // including a navigation key that would otherwise defer.
     const keyWaitParked = ctx.run.engine?.awaitingKey === true;
@@ -231,9 +113,8 @@ export function createInput(ctx: WorkerContext) {
       ctx.run.engine?.modalKind === null &&
       NAV_KEYS[key] !== undefined
     ) {
-      ctx.fns.historyRecord({ kind: "key", code: key });
       if (ctx.run.input.deferredMovement.length < 19) ctx.run.input.deferredMovement.push(key);
-    } else admitParserInput({ kind: "key", code: key }, deferred);
+    } else ctx.run.input.keyQueue.push(key);
     deliverQueuedKey();
   }
 
@@ -462,14 +343,25 @@ export function createInput(ctx: WorkerContext) {
     } else poll();
   }
 
-  function onInput(msg: Inbound<"input">, deferred?: boolean): void {
+  function onInput(msg: Inbound<"input">): void {
     if (!ctx.run.owner.active || ctx.fns.debugStoppedHeld()) return;
-    admitParserInput({ kind: "input", text: String(msg.text) }, deferred);
+    const raw = String(msg.text);
+    const text = ctx.replay.replay === null ? raw.slice(0, MAX_PARSER_INPUT_LENGTH) : raw;
+    ctx.fns.historyRecord({ kind: "input", text });
+    ctx.run.input.inputBuffer.push(text);
   }
 
-  function onEdit(msg: Inbound<"edit">, deferred?: boolean): void {
+  function onEdit(msg: Inbound<"edit">): void {
     if (!ctx.run.engine || !ctx.run.owner.active || ctx.fns.debugStoppedHeld()) return;
-    admitParserInput({ kind: "edit", text: String(msg.text) }, deferred);
+    const raw = String(msg.text);
+    const text = ctx.replay.replay === null ? raw.slice(0, MAX_PARSER_INPUT_LENGTH) : raw;
+    ctx.run.recording.recording?.tape.record(["edit", text]);
+    ctx.fns.historyRecord({ kind: "edit", text });
+    ctx.run.engine.setEditLine(text);
+    // The browser already owns this draft; keep its mirror aligned even if the
+    // AGI row is narrower.
+    ctx.run.presentation.lastInputEdit = ctx.run.engine.inputEdit;
+    ctx.fns.postFrame();
   }
 
   /**
@@ -527,7 +419,6 @@ export function createInput(ctx: WorkerContext) {
   }
 
   return {
-    flushParserInput,
     setKeyWaiting,
     flushDeferredMovement,
     deliverQueuedKey,

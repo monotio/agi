@@ -52,7 +52,7 @@ export const STUDIO_MODULES = [/^app\/src\/studio\//, /^src\/studio\//];
 
 /** Lazy authoring modules allowed to import Studio kernels statically. */
 export const STUDIO_AUTHORING_MODULES =
-  /^(?:src\/agent\/(?:selectionTools|pictureTools|referenceTools)|app\/src\/agent\/(?:workspaceSelection|revisionEdits))\.ts$/;
+  /^(?:src\/agent\/(?:selectionTools|pictureTools|referenceTools)|app\/src\/agent\/workspaceSelection)\.ts$/;
 
 /** Test editing loads on Save; execution loads in its own worker on Run. */
 export const TESTS_MODULES = [

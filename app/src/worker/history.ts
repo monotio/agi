@@ -26,7 +26,6 @@ import {
 } from "../../../src/authoring/projectWorkspace.ts";
 import { projectDocumentId } from "../../../src/authoring/projectContent.ts";
 import { sha256Hex } from "../../../src/crypto.ts";
-import { snapshotDeferredInput } from "./input.ts";
 import { bytesToBase64 } from "../project/bytes.ts";
 import { OperationRecorder } from "../../../src/agent/recordedReplay.ts";
 import { recordedEventFromCause } from "../authoring/gameRecording.ts";
@@ -271,7 +270,6 @@ export function createHistory(ctx: WorkerContext) {
       inputQueue: [...ctx.run.input.keyQueue],
       directionQueue: [...ctx.run.input.deferredMovement],
       inputLines: [...ctx.run.input.inputBuffer],
-      ...snapshotDeferredInput(ctx),
       ...(ctx.run.input.joystickObserved
         ? { joystick: ctx.run.input.joystick === null ? null : { ...ctx.run.input.joystick } }
         : {}),
@@ -678,7 +676,6 @@ export function createHistory(ctx: WorkerContext) {
       inputQueue: [...ctx.run.input.keyQueue],
       directionQueue: [...ctx.run.input.deferredMovement],
       inputLines: [...ctx.run.input.inputBuffer],
-      ...snapshotDeferredInput(ctx),
       ...(ctx.run.input.joystickObserved
         ? { joystick: ctx.run.input.joystick === null ? null : { ...ctx.run.input.joystick } }
         : {}),

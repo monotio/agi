@@ -5,7 +5,7 @@
  */
 import type { Engine } from "../../../src/runtime/engine.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
-import { browserInputDraft, pcModalClickToken } from "./input.ts";
+import { pcModalClickToken } from "./input.ts";
 
 export function createPresentation(ctx: WorkerContext) {
   function postFrame(capture = false): void {
@@ -21,9 +21,8 @@ export function createPresentation(ctx: WorkerContext) {
       ctx.run.presentation.lastControls = serialized;
       ctx.ports.presentation({ type: "controls", controls });
     }
-    const draft = browserInputDraft(ctx);
-    if (draft !== ctx.run.presentation.lastInputEdit) {
-      ctx.run.presentation.lastInputEdit = draft;
+    if (ctx.run.engine.inputEdit !== ctx.run.presentation.lastInputEdit) {
+      ctx.run.presentation.lastInputEdit = ctx.run.engine.inputEdit;
       ctx.ports.presentation({
         type: "inputEdit",
         text: ctx.run.presentation.lastInputEdit,
@@ -213,7 +212,7 @@ export function createPresentation(ctx: WorkerContext) {
         inputEnabled: ctx.run.engine.inputEnabled,
         inputReady: ctx.run.cycle.initialLogicStarted,
         holdToMove: ctx.run.engine.releaseGate !== 0,
-        edit: draft,
+        edit: ctx.run.engine.inputEdit,
         cycle: ctx.run.cycle.cycleCount,
         patchGeneration: ctx.run.engine.patchGeneration,
         ...(ownership ? { ownership } : {}),

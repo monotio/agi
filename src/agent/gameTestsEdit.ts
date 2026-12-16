@@ -25,7 +25,7 @@ export class GameTestsEditError extends Error {
 }
 
 /** Resolve an editable definition against the recording it updates, if any. */
-export function resolveGameTestEdit(
+function resolveGameTestEdit(
   value: unknown,
   label: string,
   profile: AgiProfile,

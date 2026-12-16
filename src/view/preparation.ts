@@ -409,26 +409,69 @@ function removeSourceSpeckles(
   return regions;
 }
 
-/** Keep strips with uneven spacing when their poses are separated by clear gaps. */
-function stripRegions(
+/** Merge overlapping 1D intervals into separated bands, returning midpoint split edges when the count matches. */
+function bandEdges(
+  intervals: readonly (readonly [number, number])[],
+  expected: number,
+  extent: number,
+): number[] | null {
+  const bands: { start: number; end: number }[] = [];
+  for (const [start, end] of [...intervals].sort((a, b) => a[0] - b[0])) {
+    const last = bands.at(-1);
+    if (last && last.end >= start) last.end = Math.max(last.end, end);
+    else bands.push({ start, end });
+  }
+  if (bands.length !== expected) return null;
+  return [
+    0,
+    ...bands.slice(1).map(({ start }, i) => Math.floor((bands[i]!.end + start) / 2)),
+    extent,
+  ];
+}
+
+/** Keep sheets with uneven spacing when rows and poses are separated by clear gutters. */
+function sheetRegions(
   components: readonly CelRegion[],
   width: number,
   height: number,
+  rows: number,
+  columns: number,
   grid: CelRegion[],
 ): CelRegion[] {
-  const bands: { left: number; right: number }[] = [];
-  for (const { x, width } of [...components].sort((a, b) => a.x - b.x)) {
-    const last = bands.at(-1);
-    if (last && last.right >= x) last.right = Math.max(last.right, x + width);
-    else bands.push({ left: x, right: x + width });
+  const rowEdges =
+    rows === 1
+      ? [0, height]
+      : bandEdges(
+          components.map(({ y, height: h }) => [y, y + h] as const),
+          rows,
+          height,
+        );
+  if (!rowEdges) return grid;
+  const regions: CelRegion[] = [];
+  for (let row = 0; row < rows; row++) {
+    const y0 = rowEdges[row]!;
+    const y1 = rowEdges[row + 1]!;
+    const rowComponents =
+      rows === 1 ? components : components.filter(({ y, height: h }) => y >= y0 && y + h <= y1);
+    const colEdges =
+      bandEdges(
+        rowComponents.map(({ x, width: w }) => [x, x + w] as const),
+        columns,
+        width,
+      ) ??
+      Array.from({ length: columns + 1 }, (_, col) =>
+        col === columns ? width : Math.floor((col * width) / columns),
+      );
+    for (let col = 0; col < columns; col++) {
+      regions.push({
+        x: colEdges[col]!,
+        y: y0,
+        width: colEdges[col + 1]! - colEdges[col]!,
+        height: y1 - y0,
+      });
+    }
   }
-  if (bands.length !== grid.length) return grid;
-  const edges = [
-    0,
-    ...bands.slice(1).map(({ left }, i) => Math.floor((bands[i]!.right + left) / 2)),
-    width,
-  ];
-  return bands.map((_, i) => ({ x: edges[i]!, y: 0, width: edges[i + 1]! - edges[i]!, height }));
+  return regions;
 }
 
 function cleanGeneratedCel(mask: Uint8Array, rgba: Uint8Array, width: number) {
@@ -508,7 +551,7 @@ export function prepareGeneratedView(
       (areas[Math.floor((areas.length - 1) / 2)] ?? 0)) /
     2;
   const components = removeSourceSpeckles(mask, width, height, median * 0.02);
-  const regions = rows === 1 ? stripRegions(components, width, height, grid) : grid;
+  const regions = sheetRegions(components, width, height, rows, columns, grid);
   if (
     components.some(
       (part) =>

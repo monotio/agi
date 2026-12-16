@@ -26,7 +26,6 @@ test("the emitted bundle classifies Studio-consuming authoring tools as lazy", (
     "src/agent/pictureTools.ts",
     "src/agent/referenceTools.ts",
     "app/src/agent/workspaceSelection.ts",
-    "app/src/agent/revisionEdits.ts",
   ]) {
     assert.ok(
       AUTHORING_MODULES.some((pattern) => pattern.test(module)),
@@ -34,11 +33,7 @@ test("the emitted bundle classifies Studio-consuming authoring tools as lazy", (
     );
     assert.ok(STUDIO_AUTHORING_MODULES.test(module), module);
   }
-  for (const module of [
-    "app/src/agent/agentRun.ts",
-    "app/src/agent/revisionEdits.test.ts",
-    "app/src/agent/archive/revisionEdits.ts",
-  ])
+  for (const module of ["app/src/agent/agentRun.ts"])
     assert.equal(
       AUTHORING_MODULES.some((pattern) => pattern.test(module)),
       false,

@@ -76,7 +76,6 @@ import { colourIdForProfile, colourTableForProfile } from "../../../src/runtime/
 import { parseWordsTok } from "../../../src/logic/words.ts";
 import { disassembleLogic } from "../../../src/logic/disassembler.ts";
 import { disassemblePicture } from "../../../src/picture/source.ts";
-import { createRevisionEdits } from "./revisionEdits.ts";
 import type { ProjectProposal } from "../../../src/authoring/projectModel.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
@@ -135,14 +134,6 @@ function followupReply(turn: LlmTurnResult): string {
     .join("\n")
     .trim();
 }
-
-interface FollowupRevision {
-  readonly answerStart: number;
-  phase: "reading" | "editing" | "finish rejected";
-  readonly edits: ReturnType<typeof createRevisionEdits>;
-}
-
-const REPAIR_REVISION = "Repair or withdraw the failed revision before finishing.";
 
 class CreatorTestReviewRequired extends Error {}
 export interface AgentReview {
@@ -995,35 +986,17 @@ export function createWorkspaceAgent(options: Options) {
     }
     let awaitingFollowupAnswer = false;
     let followupAnswerStart = 0;
-    let followupQuestions: readonly string[] = [];
-    const followupReads = new Map<string, ProjectContent | undefined>();
-    let followupAnswers: {
-      text: string;
-      questions: readonly string[];
-      changes?: readonly ProjectChange[] | undefined;
-      reads: readonly (readonly [string, ProjectContent | undefined])[];
-      needsHandover: boolean;
-    }[] = [];
-    let revision: FollowupRevision | undefined;
-    function abandonRevision() {
-      if (!revision) return;
-      followupAnswers.length = Math.min(followupAnswers.length, revision.answerStart);
-      followupAnswerStart = Math.min(followupAnswerStart, revision.answerStart);
-      followupReads.clear();
+    const followupAnswers: { text: string; needsHandover: boolean }[] = [];
+    let followupPhase: "none" | "reading" | "editing" | "finish rejected" = "none";
+    let followupAnswerMark = 0;
+    let hadFollowupFailure = false;
+    function abandonFollowup() {
+      if (followupPhase === "none") return;
+      followupAnswers.length = Math.min(followupAnswers.length, followupAnswerMark);
+      followupAnswerStart = Math.min(followupAnswerStart, followupAnswerMark);
       awaitingFollowupAnswer = true;
-      revision = undefined;
-    }
-    function checkRevision(proposal: ProjectProposal) {
-      if (revision?.edits.hasRejections && !revision.edits.permitsFinish(proposal.documents()))
-        throw new Error(REPAIR_REVISION);
-    }
-    function revisionProposal() {
-      try {
-        return stagedProposal();
-      } catch {
-        // An invalid working candidate cannot establish a repair.
-        return undefined;
-      }
+      followupPhase = "none";
+      hadFollowupFailure = false;
     }
     function keepFollowupAnswer(turn: LlmTurnResult, batchFailed = false) {
       if (!awaitingFollowupAnswer && followupAnswerStart === followupAnswers.length) return;
@@ -1035,49 +1008,33 @@ export function createWorkspaceAgent(options: Options) {
       if (turn.stopReason === "refusal" || turn.stopReason === "max_tokens") return;
       const answer = followupReply(turn);
       if (!answer) return;
-      const changes = readOnly ? undefined : revisionProposal()?.changes();
-      const written = new Set(changes?.map(({ key }) => key));
-      followupAnswers[followupAnswerStart] = {
-        text: answer,
-        questions: followupQuestions,
-        changes,
-        reads: [...followupReads].filter(([key]) => !written.has(key)),
-        needsHandover: !readOnly && (!changes || changes.length > 0),
-      };
+      const needsHandover =
+        !readOnly &&
+        Boolean(validatedHandover || staged || stagedNotes !== undefined || driver.pending());
+      followupAnswers[followupAnswerStart] = { text: answer, needsHandover };
       awaitingFollowupAnswer = false;
     }
-    async function receiveNextSteps(textOnly = false, refresh: readonly string[] = []) {
+    async function receiveNextSteps(textOnly = false) {
       assertLive();
       const receiving = nextSteps;
       nextSteps = [];
-      // Answers stay provisional until the candidate they describe is handed over.
-      // A completed inspection can keep its answer when another follow-up starts.
       if (
         !textOnly &&
         !readOnly &&
-        (!revision || (revision.phase === "reading" && validatedHandover))
-      )
-        revision = {
-          answerStart: followupAnswers.length,
-          phase: "reading",
-          edits: createRevisionEdits(profileId),
-        };
+        (followupPhase === "none" || (followupPhase === "reading" && validatedHandover))
+      ) {
+        followupPhase = "reading";
+        followupAnswerMark = followupAnswers.length;
+        hadFollowupFailure = false;
+      }
       awaitingFollowupAnswer = true;
       followupAnswerStart = followupAnswers.length;
-      followupReads.clear();
       const questions = receiving.map((step) => step.text);
-      followupQuestions = textOnly ? [...refresh, ...followupQuestions, ...questions] : questions;
       const instruction = textOnly
         ? "The task has finished. Use the conversation and final tool results to answer every outstanding creator follow-up directly. Give only the answer text. Mention any requested changes still needed."
         : `Follow-up for the current task. Keep this turn's original capabilities and context. Reconsider pending changes before handover. Give a direct written answer to every unanswered follow-up. When including the answer alongside tool calls, put it last and start it on a new line with "${FOLLOWUP_ANSWER}". Use that label only when you can answer all outstanding follow-ups. Keep progress updates separate.`;
       const response = await provider!.sendUserMessage(
-        [
-          instruction,
-          ...(refresh.length
-            ? ["Refresh these earlier answers using the final tool results.", ...new Set(refresh)]
-            : []),
-          ...questions,
-        ].join("\n\n"),
+        [instruction, ...questions].join("\n\n"),
         undefined,
         textOnly ? { textOnly: true } : undefined,
       );
@@ -1121,7 +1078,7 @@ export function createWorkspaceAgent(options: Options) {
       finishStatus = validatedHandover.status;
       finishLines = validatedHandover.lines;
       selectionReview = validatedHandover.selectionReview;
-      abandonRevision();
+      abandonFollowup();
       return validatedHandover.proposal;
     }
     function openNativeToolState(tool: string) {
@@ -1342,11 +1299,8 @@ export function createWorkspaceAgent(options: Options) {
             let finishedProposal: ProjectProposal | undefined;
             let documentRead: Readonly<Record<string, ProjectContent>> | undefined;
             let nativeState: ReturnType<typeof openNativeToolState> | undefined;
-            const editing =
-              call.name !== "finish" && !ASK_TOOLS.includes(call.name) ? revision : undefined;
-            const recordEdit = editing?.edits.begin(call.name, call.input, () =>
-              revisionProposal()?.documents(),
-            );
+            const followupMutating =
+              followupPhase !== "none" && call.name !== "finish" && !ASK_TOOLS.includes(call.name);
             try {
               const definition = WORKSPACE_AGENT_TOOLS.find((tool) => tool.name === call.name);
               if (!definition || !allowedTools.includes(call.name))
@@ -1511,13 +1465,17 @@ export function createWorkspaceAgent(options: Options) {
                 result = driver.execute(
                   call.name,
                   call.input,
-                  revision || staged || stagedNotes !== undefined || driver.pending()
+                  followupPhase !== "none" ||
+                    staged ||
+                    stagedNotes !== undefined ||
+                    driver.pending()
                     ? () => {
                         let proposal: ProjectProposal | undefined;
                         try {
                           proposal = stagedProposal();
                         } catch (cause) {
-                          if (revision || !(cause instanceof AgentCandidateError)) throw cause;
+                          if (followupPhase !== "none" || !(cause instanceof AgentCandidateError))
+                            throw cause;
                         }
                         const capturedWorkspace = editWorkspace();
                         const documents = (documentRead = (
@@ -1544,7 +1502,6 @@ export function createWorkspaceAgent(options: Options) {
                     touched.add(change.key);
               } else if (call.name === "finish" || call.name === "run_game_tests") {
                 const candidate = stagedProposal();
-                if (call.name === "finish") checkRevision(candidate);
                 result =
                   call.name === "finish" && !hasHandoverDocuments(candidate)
                     ? { success: true, message: "Finished without document changes." }
@@ -1575,15 +1532,12 @@ export function createWorkspaceAgent(options: Options) {
               ) {
                 openWorkspace(base.documents());
                 validatedHandover = undefined;
-                if (revision) {
-                  abandonRevision();
+                if (followupPhase !== "none") {
+                  abandonFollowup();
                   // A response alongside a withdrawal may describe discarded edits.
                   turn = { toolCalls: turn.toolCalls };
-                  revision = {
-                    answerStart: followupAnswers.length,
-                    phase: "reading",
-                    edits: createRevisionEdits(profileId),
-                  };
+                  followupPhase = "reading";
+                  followupAnswerMark = followupAnswers.length;
                 }
                 finishStatus = "";
                 finishLines = [];
@@ -1643,12 +1597,15 @@ export function createWorkspaceAgent(options: Options) {
                 lines: finishLines,
                 selectionReview,
               };
-              revision = undefined;
-            } else if (revision && call.name === "finish") {
-              revision.phase = "finish rejected";
-            } else if (editing && editing === revision) {
-              if (editing.phase === "reading") editing.phase = "editing";
-              recordEdit?.(result);
+              // Require manual review when an earlier mutating tool failed during a follow-up.
+              if (hadFollowupFailure) forceReview = true;
+              followupPhase = "none";
+              hadFollowupFailure = false;
+            } else if (followupPhase !== "none" && call.name === "finish") {
+              followupPhase = "finish rejected";
+            } else if (followupMutating && followupPhase !== "none") {
+              if (followupPhase === "reading") followupPhase = "editing";
+              if (!result.success) hadFollowupFailure = true;
             }
             if (!result.success) {
               // A red test run is evidence for the model, not why the turn stopped.
@@ -1689,14 +1646,6 @@ export function createWorkspaceAgent(options: Options) {
                     });
                 documents = native.documents(resourceKeys);
                 dependencies = native.documents(["words", "inventory"]);
-              }
-              if (!readOnly && followupQuestions.length) {
-                // Native reads use the authored representation when the working proposal verifies it.
-                const readDocuments =
-                  call.name === "read_document"
-                    ? documents
-                    : (revisionProposal()?.documents() ?? documents);
-                for (const key of resourceKeys) followupReads.set(key, readDocuments[key]);
               }
               for (const key of resourceKeys) {
                 const content = documents[key];
@@ -1751,17 +1700,18 @@ export function createWorkspaceAgent(options: Options) {
         }
         let handoverRejected = false;
         let candidate =
-          retainedHandover || !revision || revision.phase === "reading"
+          retainedHandover || followupPhase === "none" || followupPhase === "reading"
             ? validatedHandover?.proposal
             : undefined;
-        if (revision && (revision.phase === "finish rejected" || revision.edits.hasRejections))
+        if (followupPhase === "finish rejected" || hadFollowupFailure) {
           candidate ??= retainPreviousHandover();
+          if (hadFollowupFailure) forceReview = true;
+        }
         let handoverPassed = candidate !== undefined;
         if (!readOnly && !candidate) {
           let verdict: AgentToolResult | undefined;
           try {
             candidate = stagedProposal();
-            checkRevision(candidate);
             if (hasHandoverDocuments(candidate))
               verdict = validateAgentHandover(handoverState(candidate));
           } catch (cause) {
@@ -1781,7 +1731,7 @@ export function createWorkspaceAgent(options: Options) {
             candidate = retainPreviousHandover();
             if (!candidate) {
               handoverRejected = true;
-              abandonRevision();
+              abandonFollowup();
               error = verdict.error ?? "Handover rejected.";
               progress.push(error);
               delete chat.pendingReview;
@@ -1795,31 +1745,11 @@ export function createWorkspaceAgent(options: Options) {
             }
           }
         }
-        const refresh: string[] = [];
-        if (candidate && followupAnswers.length) {
-          const documents = candidate.documents();
-          const changeCount = candidate.changes().length;
-          followupAnswers = followupAnswers.filter(
-            ({ changes, reads, needsHandover, questions }, index) => {
-              const current =
-                reads.every(([key, content]) => sameProjectContent(content, documents[key])) &&
-                (changes
-                  ? (index !== followupAnswerStart || changes.length === changeCount) &&
-                    changes.every(({ key, content }) => sameProjectContent(content, documents[key]))
-                  : !needsHandover);
-              if (!current) {
-                awaitingFollowupAnswer = true;
-                refresh.push(...questions);
-              }
-              return current;
-            },
-          );
-        }
         if (handoverPassed && !retainedHandover && awaitingFollowupAnswer) {
           notify();
           try {
             await run.checkpoint();
-            keepFollowupAnswer(await receiveNextSteps(true, refresh));
+            keepFollowupAnswer(await receiveNextSteps(true));
           } catch {
             // A failed reply leaves a review. Discard and project closure
             // still interrupt the task.
@@ -1894,7 +1824,7 @@ export function createWorkspaceAgent(options: Options) {
         }
       });
     } catch (cause) {
-      abandonRevision();
+      abandonFollowup();
       const desired = new Map<string, ProjectContent | null>();
       if (workspace) {
         let changes: readonly ProjectChange[];

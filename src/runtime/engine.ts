@@ -217,8 +217,6 @@ export interface EngineHost {
   takeKeys(): number[];
   /** Ordered drain of host queues at an accepted room transition. */
   roomInputBoundary?(): void;
-  /** A native restore has installed its image and reset the parser. */
-  restoreInputBoundary?(): void;
   /**
    * Left-button-down clicks pending since last cycle, as [x, y] in the
    * 320x200 screen's pixels. Profiles without click-to-walk ignore them
@@ -2808,10 +2806,7 @@ export class Engine {
     try {
       this.applyRestore(image, null, true);
     } catch (error) {
-      if (error instanceof ContinuationAbort) {
-        this.host.restoreInputBoundary?.();
-        throw error;
-      }
+      if (error instanceof ContinuationAbort) throw error;
       // Block-read/decode failure is fatal only after its error dialog. The
       // parked interaction waits for the window to drain through the ordinary
       // modal path, then applyInteraction ends the game.
@@ -3026,11 +3021,6 @@ export class Engine {
       this.queueHostKeys(false);
       this.inputQueue.enqueue({ type: 2, value: 0 });
     }
-  }
-
-  /** A host release can transfer raw keys here ahead of the next interpreter poll. */
-  hasQueuedKey(matches: (word: number) => boolean): boolean {
-    return this.inputQueue.snapshot().some((event) => event.type === 1 && matches(event.value));
   }
 
   /** Key-release event gate (action 0xad / 0xb5); nonzero enqueues release events. */

@@ -750,3 +750,56 @@ test("toolCatalogWithImageGen and Genesis prompt expose image generation only wh
   assert.match(promptOn, /generate_picture_art/);
   assert.match(promptOn, /generate_view_art/);
 });
+
+test("four_direction sheets slice along clear row and column gutters when poses drift across equal thirds", async () => {
+  const width = 256;
+  const height = 240;
+  const rgba = new Uint8Array(width * height * 4);
+  const paint = (x0: number, x1: number, y0: number, y1: number, colour: number[]) => {
+    for (let y = y0; y < y1; y++)
+      for (let x = x0; x < x1; x++) rgba.set(colour, (y * width + x) * 4);
+  };
+  // Equal thirds would cut at y = 80 and y = 160; row 0 extends to y = 88 and
+  // column 0 extends to x = 70 (crossing x = 64), but clear gutters remain.
+  const rowRanges: readonly [number, number, number[]][] = [
+    [16, 88, [170, 0, 0, 255]],
+    [98, 166, [0, 170, 0, 255]],
+    [176, 232, [0, 0, 170, 255]],
+  ];
+  const colRanges: readonly [number, number][] = [
+    [10, 70],
+    [82, 128],
+    [140, 192],
+    [206, 248],
+  ];
+  for (const [y0, y1, colour] of rowRanges)
+    for (const [x0, x1] of colRanges) paint(x0, x1, y0, y1, colour);
+
+  const session = createAgentSessionState();
+  const result = await executeAgentToolAsync(
+    session,
+    "generate_view_art",
+    {
+      ...walkerArgs,
+      layout: "four_direction",
+      cels: 4,
+      height: 24,
+    },
+    {
+      allowedTools: AUTHORING_TOOL_NAMES,
+      imageGenerator: {
+        ...fakeCelSheetGenerator(),
+        async generate() {
+          return {
+            ok: true,
+            image: { width, height, rgba, encodedBytes: rgba, mime: "image/png" },
+          };
+        },
+      },
+    },
+  );
+  assert.equal(result.success, true, result.error);
+  const view = parseView(session.container.getResource("view", 7)!);
+  assert.equal(view.loops.length, 4);
+  for (const loop of view.loops) assert.equal(loop.cels.length, 4);
+});

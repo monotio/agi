@@ -23,7 +23,6 @@ export function createEngineHost(ctx: WorkerContext): EngineHost {
     input.keyQueue.length = 0;
     input.deferredMovement.length = 0;
     input.inputBuffer.length = 0;
-    input.deferredInput.length = 0;
     input.clickQueue.length = 0;
     if (input.sentence !== null) {
       input.sentence = null;
@@ -128,18 +127,6 @@ export function createEngineHost(ctx: WorkerContext): EngineHost {
       const keys = ctx.run.input.keyQueue.splice(0);
       ctx.run.recording.recording?.tape.host(["keys", keys.slice()]);
       return keys;
-    },
-    restoreInputBoundary() {
-      const input = ctx.run.input;
-      const clear =
-        ctx.replay.replay === null || (ctx.replay.historyReplay && ctx.replay.restoreClearsInput);
-      if (clear) return clearInput();
-      // Earlier histories drained only a batch containing deferred parser edits.
-      if (input.deferredInput.length) {
-        input.deferredInput.length = 0;
-        input.inputBuffer.length = 0;
-        input.keyQueue.length = 0;
-      }
     },
     roomInputBoundary: clearInput,
     takePointerClicks() {

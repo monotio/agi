@@ -149,13 +149,16 @@ export function deathWindowSource(bindings: Bindings = {}): string {
   return `set(${systemOperand("flag", 15, bindings)}); print("You have died.\\n\\nPress F7 to restore, F9 to restart, or ESC for the menu.");`;
 }
 
+/** Classic Sierra AGI rooms allocate up to 16 screen objects (o0..o15). */
+const MAX_DEATH_FREEZE_OBJECT_INDEX = 15;
+
 export function deathSetupSource(
   names: { dead: string; sound: string; done: string },
-  maximumDrawableObjectIndex = 255,
+  maximumDrawableObjectIndex = MAX_DEATH_FREEZE_OBJECT_INDEX,
 ): string {
-  // stop.update takes a literal object index. Stop each declared actor before
-  // the print so the updating list cannot erase window pixels next cycle.
-  const count = Math.min(maximumDrawableObjectIndex, 255) + 1;
+  // stop.update takes a literal object index. Freeze standard room actors (up
+  // to o15, capped at OBJECT's limit) so they hold their pose behind the window.
+  const count = Math.min(maximumDrawableObjectIndex, MAX_DEATH_FREEZE_OBJECT_INDEX) + 1;
   const stopActorUpdates = Array.from({ length: Math.ceil(count / 8) }, (_, row) =>
     Array.from(
       { length: Math.min(8, count - row * 8) },
@@ -213,7 +216,7 @@ ${menuDispatchSource(bindings, true)}`;
 export function gameOverSource(
   names: { gameOverLogic: string; dead: string; sound: string; done: string },
   bindings: Bindings = {},
-  maximumDrawableObjectIndex = 255,
+  maximumDrawableObjectIndex = MAX_DEATH_FREEZE_OBJECT_INDEX,
 ): string {
   const room = systemOperand("variable", 0, bindings);
   const window = deathWindowSource(bindings);
