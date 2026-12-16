@@ -83,6 +83,11 @@ function onKeydown(event: KeyboardEvent): void {
   if (key !== undefined) tabElement(key)?.focus();
 }
 
+function selectTab(event: MouseEvent, key: string): void {
+  (event.currentTarget as HTMLButtonElement).focus({ preventScroll: true });
+  emit("select", key);
+}
+
 function onFocusout(event: FocusEvent): void {
   if (!root.value?.contains(event.relatedTarget as Node | null)) focusWithin.value = false;
 }
@@ -167,7 +172,7 @@ function tabLabel(tab: ProjectStudioTab): string {
         :data-tab-key="tab.key"
         :data-testid="`project-tab-${tab.key}`"
         :title="tab.name !== undefined ? `${tab.label}: ${tab.name}` : tab.label"
-        @click="emit('select', tab.key)"
+        @click="selectTab($event, tab.key)"
         @focus="focusKey = tab.key"
       >
         <span

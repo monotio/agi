@@ -679,7 +679,7 @@ onBeforeUnmount(() => {
         pending
         :tabs="tabRows"
         :selected-key="editor.selected.value ?? null"
-        @select="(key) => openPart(key)"
+        @select="(key) => openPart(key, undefined, 'select-tab')"
         @close="editor.close"
       />
       <div class="workspace-frame-controls">

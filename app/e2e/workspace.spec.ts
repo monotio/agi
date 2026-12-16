@@ -909,6 +909,26 @@ test("Quick open focuses retained studios and respects a later Tab during loadin
   await expect(parts).toBeFocused();
   await keyboardOpen(page, "VIEW 0");
   await expect(view).toBeFocused();
+
+  await keyboardOpen(page, "LOGIC 1");
+  await expect(page.getByTestId("workspace-logic-editor")).toBeVisible();
+  const pictureTab = page.getByTestId("project-tab-picture:1");
+  const viewTab = page.getByTestId("project-tab-view:0");
+  await pictureTab.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(viewTab).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(viewTab).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ArrowRight");
+  await expect(pictureTab).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("project-tab-logic:1")).toBeFocused();
+
+  await pictureTab.click();
+  await expect(pictureTab).toHaveAttribute("aria-selected", "true");
+  await expect(pictureTab).toBeFocused();
+  await keyboardOpen(page, "PICTURE 1");
+  await expect(page.getByTestId("picture-studio")).toBeFocused();
 });
 
 test("keyboard creates a Blank game and adds its first room @webkit-desktop", async ({ page }) => {

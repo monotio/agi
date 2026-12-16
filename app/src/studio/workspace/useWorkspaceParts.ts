@@ -31,7 +31,7 @@ import {
 } from "./stateBindings.ts";
 import type { AgiProfile } from "../../../../src/runtime/profile.ts";
 import type { EngineApi } from "../../engine/engineContext.ts";
-import type { createWorkspaceEditor } from "../../shell/workspaceEditor.ts";
+import type { createWorkspaceEditor, WorkspaceOpenIntent } from "../../shell/workspaceEditor.ts";
 import type { CreateWorkspace } from "../../shell/useCreateWorkspace.ts";
 import type { useWorkspaceSession } from "./useWorkspaceSession.ts";
 
@@ -89,10 +89,10 @@ export function useWorkspaceParts(input: {
     { flush: "sync" },
   );
   const roomHint = shallowRef<{ key: string; room: number }>();
-  function openPart(key: string, room?: number): void {
+  function openPart(key: string, room?: number, intent?: WorkspaceOpenIntent): void {
     roomHint.value = room === undefined ? undefined : { key, room };
     if ((key === "words" || key === "inventory") && text(key) === undefined) edit(key, "[]\n");
-    editor.open(key);
+    editor.open(key, intent);
     if (window.innerWidth <= 600) {
       editor.partsOpen.value = false;
     }
@@ -394,7 +394,7 @@ export function useWorkspaceParts(input: {
       editor.parts.value = workspaceOpenParts(next).map((row) => ({
         id: row.key,
         title: row.label,
-        run: () => openPart(row.key),
+        run: () => openPart(row.key, undefined, "quick-open"),
       }));
     },
     { immediate: true },

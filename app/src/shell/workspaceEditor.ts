@@ -27,6 +27,8 @@ import type { AgentTarget } from "../agent/agentNavigation.ts";
 /** The dock a Create panel sits in. */
 export type DockSide = "left" | "right";
 
+export type WorkspaceOpenIntent = "open" | "select-tab" | "quick-open";
+
 /** A dock panel: one tab in the left or right dock. */
 export interface CreatePanel {
   /** Stable id; the tab's test id is `dock-tab-<id>`. */
@@ -331,13 +333,14 @@ export function createWorkspaceEditor(engine: EngineApi) {
           : split.value,
   );
   const kind = computed(() => selected.value?.split(":")[0] ?? "");
-  /** Open or focus a tab; tabs stay until the person closes them. */
-  function open(key: string): void {
+  /** Show a part in the workspace; tabs stay until the person closes them. */
+  function open(key: string, intent: WorkspaceOpenIntent = "open"): void {
     const selectionChanged = selected.value !== key;
     phonePlaytest.value = false;
     // Focus is a moment, not a setting: opening another part returns to the full layout.
     if (selectionChanged) focus.value = false;
-    studioFocusRequest.value = selectionChanged && /^(picture|view):/.test(key) ? key : undefined;
+    const focusStudio = intent !== "select-tab" && (selectionChanged || intent === "quick-open");
+    studioFocusRequest.value = focusStudio && /^(picture|view):/.test(key) ? key : undefined;
     selected.value = key;
     agentContext.value = agentContexts[key] ?? null;
     if (!tabs.value.includes(key)) tabs.value.push(key);
