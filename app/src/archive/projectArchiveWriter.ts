@@ -2,6 +2,7 @@ import { projectConventions } from "../../../src/authoring/projectConventions.ts
 import { readConversationHistory } from "./projectConversation.ts";
 import { readAgentChats } from "../../../src/agent/chats.ts";
 import { externalizeImageAttachments, preflightChatWorkspaces } from "./projectImageArchive.ts";
+import { MAX_GAME_ZIP_ENTRIES } from "./gameZipLimits.ts";
 import { sha256Hex as sha256HexSync } from "../../../src/crypto.ts";
 import {
   readProjectHistory,
@@ -138,7 +139,7 @@ export async function collectProjectArchiveEntries(
   const attachments = new Map<string, string>();
   async function visit(value: unknown, path?: readonly ArchiveField[]): Promise<unknown> {
     if (path && isChatWorkspace(path))
-      return images.storeWorkspace(value as PortableProjectWorkspace);
+      return images.storeWorkspace(value as PortableProjectWorkspace, true);
     function child(key: string | number, item: unknown) {
       return visit(item, path && [...path, [key, item]]);
     }
@@ -286,6 +287,8 @@ export async function collectProjectArchiveEntries(
     validatedChats === undefined
       ? undefined
       : await visit(validatedChats, [["chats", validatedChats]]);
+  // All required entries, including ordinary chat images, are known. Reserve PROJECT.JSON.
+  images.storeChatAttachments(MAX_GAME_ZIP_ENTRIES - entries.length - 1);
   const project = {
     authoringConventions: projectConventions(data),
     format: "monotio.agi.project",

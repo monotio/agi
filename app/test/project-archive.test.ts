@@ -13,7 +13,7 @@ import {
   readProjectContext,
 } from "../src/archive/projectArchive.ts";
 import { sha256Hex } from "../../src/crypto.ts";
-import { traceImageChanges } from "../../src/creative/imageOperations.ts";
+import { readImageReferences, traceImageChanges } from "../../src/creative/imageOperations.ts";
 import { encodePngRgba } from "../../src/creative/composite.ts";
 import { readGameZip, readZipEntries } from "../src/archive/gameZip.ts";
 import { buildZip } from "../src/archive/zip.ts";
@@ -321,6 +321,102 @@ test("Project ZIP shares image files across named chats, review versions and cap
   assert.throws(() => readProjectContext(encoded, entries, ""), /corrupt image attachment/i);
 });
 
+/** Released image records can point to separate encoded PNG and raw RGBA attachments. */
+function legacyImageWorkspace(ids: number[]) {
+  const documents: Record<string, Uint8Array | string> = { "picture:1": Uint8Array.of(255) };
+  const images = Object.fromEntries(
+    ids.map((id) => {
+      const rgba = Uint8Array.of(id & 255, id >> 8, 0, 255);
+      const png = encodePngRgba(1, 1, rgba);
+      const encoded = sha256Hex(png);
+      const raster = sha256Hex(rgba);
+      documents[`attachment:${encoded}`] = png;
+      documents[`attachment:${raster}`] = rgba;
+      return [
+        encoded,
+        { title: String(id), mime: "image/png", encoded, raster, width: 1, height: 1 },
+      ];
+    }),
+  );
+  documents["images"] = JSON.stringify({
+    format: "agi.image-references",
+    version: 1,
+    images,
+    traces: {},
+  });
+  assert.equal(Object.keys(readImageReferences(documents).images).length, ids.length);
+  return writeProjectWorkspace(documents);
+}
+
+for (const mainImages of [508, 507]) {
+  test(`a Project with ${mainImages} image pairs can back up released inline chat snapshots`, async () => {
+    const { data, chat, review } = reviewArchiveFixture(1);
+    const workspace = legacyImageWorkspace(Array.from({ length: mainImages }, (_, id) => id));
+    const entries = await readZipEntries(await buildProjectZip({ ...data, workspace }));
+    assert.equal(entries.size, 8 + mainImages * 2);
+    const snapshot = legacyImageWorkspace([0, 508, 509, 510, 511]);
+    chat.pendingReview = { ...review, candidate: snapshot };
+    chat.messages.push(
+      {
+        id: "kept",
+        role: "assistant",
+        text: "Kept",
+        review: { ...review, messageId: "kept", candidate: snapshot },
+      },
+      {
+        id: "read",
+        role: "assistant",
+        text: "Picture",
+        result: {
+          kind: "resources",
+          documentId: review.baseDocumentId,
+          resources: ["picture:1"],
+          snapshot,
+          resourceSnapshots: { "picture:1": snapshot },
+        },
+      },
+    );
+    const project = JSON.parse(new TextDecoder().decode(entries.get("PROJECT.JSON")));
+    project.chats = data.chats;
+    entries.set("PROJECT.JSON", new TextEncoder().encode(JSON.stringify(project)));
+    const opened = await readGameZip(
+      buildZip(Array.from(entries, ([name, data]) => ({ name, data }))),
+    );
+    assert.deepEqual(opened.project?.chats, data.chats);
+    assert.deepEqual(opened.project?.workspace, workspace);
+    const restored = opened.project!.chats!;
+    const transcript = restored.chats[0]!.transcript;
+    const imageMessage = {
+      role: "user",
+      content: [
+        "data:image/png;base64," +
+          Buffer.from(encodePngRgba(1, 1, Uint8Array.of(12, 0, 1, 255))).toString("base64"),
+      ],
+    };
+    // At 507 pairs the ordinary chat image uses one of the two remaining slots.
+    if (mainImages === 507) transcript.push(imageMessage);
+    const offered = { ...data, ...opened.project, files: opened.files, words: opened.words };
+    const zip = await buildProjectZip(offered);
+    const saved = await readZipEntries(zip);
+    assert.equal(saved.size, 1024);
+    const stored = JSON.parse(new TextDecoder().decode(saved.get("PROJECT.JSON")));
+    const candidate = stored.chats.chats[0].pendingReview.candidate;
+    assert.equal(
+      candidate.documents.filter(
+        (doc: { content: { type: string } }) => doc.content.type === "attachment",
+      ).length,
+      mainImages === 508 ? 2 : 3,
+    );
+    const reopened = await readGameZip(zip);
+    assert.deepEqual(reopened.project?.workspace, workspace);
+    assert.deepEqual(reopened.project?.chats, restored);
+    if (mainImages === 508) {
+      transcript.push(imageMessage);
+      await assert.rejects(buildProjectZip(offered), /more than 1024 archive entries/);
+    }
+  });
+}
+
 for (const position of [
   "main workspace",
   "pending review",
@@ -405,43 +501,56 @@ for (const position of [
   });
 }
 
-test("chat review attachment fan-out counts every snapshot before expanding any image", async () => {
+test("chat review attachment fan-out counts inline and shared bytes in every snapshot", async () => {
   const { data, chat, review } = reviewArchiveFixture(1);
   const bytes = encodePngRgba(128, 128, new Uint8Array(128 * 128 * 4).fill(255));
   const hash = sha256Hex(bytes);
-  const stored = {
-    ...review.base,
-    documents: [{ key: `attachment:${hash}`, content: { type: "attachment", hash } }],
-  };
-  const chats = {
-    ...data.chats,
-    chats: [
-      {
-        ...chat,
-        messages: Array.from({ length: 350 }, (_, i) => ({
-          id: String(i),
-          role: "assistant",
-          text: "Review",
-          review: {
-            ...review,
-            messageId: String(i),
-            base: stored,
-            baseImage: stored,
-            candidate: stored,
-          },
-        })),
-      },
-    ],
-  };
+  const small = encodePngRgba(1, 1, Uint8Array.of(9, 9, 9, 255));
+  const snapshot = writeProjectWorkspace({
+    [`attachment:${hash}`]: bytes,
+    [`attachment:${sha256Hex(small)}`]: small,
+  });
+  // 1,020 copies of the large image fit under 64 MiB with 43,864 bytes to spare.
+  // Adding the small inline image at every position exceeds that budget.
+  chat.messages = Array.from({ length: 340 }, (_, i) => ({
+    id: String(i),
+    role: "assistant",
+    text: "Review",
+    review: {
+      ...review,
+      messageId: String(i),
+      base: snapshot,
+      baseImage: snapshot,
+      candidate: snapshot,
+    },
+  }));
+  const chats = data.chats;
   const entries = [
     ...Object.entries(data.files).map(([name, data]) => ({ name, data })),
     {
       name: "PROJECT.JSON",
-      data: JSON.stringify({ format: "monotio.agi.project", version: 1, chats }),
+      data: JSON.stringify({ format: "monotio.agi.project", version: 1, chats }, (_, doc) =>
+        doc?.key === `attachment:${hash}`
+          ? { key: doc.key, content: { type: "attachment", hash } }
+          : doc,
+      ),
     },
     { name: `ATTACHMENTS/${hash}.bin`, data: bytes },
   ];
   await assert.rejects(readGameZip(buildZip(entries)), /chat workspace payloads exceed/);
+  const workspace = legacyImageWorkspace(Array.from({ length: 507 }, (_, id) => id));
+  const map = {
+    discovered: { rooms: {}, edges: [] },
+    journal: [],
+    layout: {},
+    notes: { "1": "Lake" },
+    edgeNotes: {},
+  };
+  // MAP.JSON takes one remaining entry. Only the large image fits externally.
+  await assert.rejects(
+    buildProjectZip({ ...data, workspace }, undefined, map),
+    /chat workspace payloads exceed/,
+  );
 });
 
 test("export checks the hash on every review copy of an image", async () => {

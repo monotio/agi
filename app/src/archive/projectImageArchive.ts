@@ -1,4 +1,4 @@
-/** Private archives store shared image bytes once, outside the JSON envelopes. */
+/** Private archives share image files across the workspace, History and chat snapshots. */
 import { sha256Hex } from "../../../src/crypto.ts";
 import {
   preflightProjectWorkspace,
@@ -12,6 +12,7 @@ import { checkChatWorkspaceBytes } from "./projectArchiveShared.ts";
 import type { ZipFileInput } from "./zip.ts";
 
 type InlineContent = PortableProjectWorkspace["documents"][number]["content"];
+type StoredContent = InlineContent | { type: "attachment"; hash: string };
 
 function inlineAttachmentBytes(hash: string, content: InlineContent): Uint8Array {
   if (content.type !== "bytes") throw new Error("Image attachments must contain bytes.");
@@ -27,29 +28,51 @@ export function externalizeImageAttachments(
 ) {
   const attached: Record<string, string> = {};
   const written = new Set<string>();
-  function attach(hash: string, content: InlineContent) {
-    const owned = inlineAttachmentBytes(hash, content);
+  const chatOnly = new Map<string, { bytes: Uint8Array; copies: { content: StoredContent }[] }>();
+  function attach(hash: string, bytes: Uint8Array) {
     if (!written.has(hash)) {
-      entries.push({ name: `ATTACHMENTS/${hash}.bin`, data: owned });
+      entries.push({ name: `ATTACHMENTS/${hash}.bin`, data: bytes });
       written.add(hash);
     }
-    return { type: "attachment", hash };
+    return { type: "attachment" as const, hash };
   }
   for (const commit of history?.commits ?? [])
     for (const [key, blob] of Object.entries(commit.documents)) {
       if (key.startsWith("attachment:") && blob !== null) attached[blob] = key.slice(11);
     }
-  function storeWorkspace(value: PortableProjectWorkspace) {
+  function storeWorkspace(value: PortableProjectWorkspace, chat = false) {
     return {
       ...value,
       documents: value.documents.map((document) => {
         if (!document.key.startsWith("attachment:")) return document;
-        return { ...document, content: attach(document.key.slice(11), document.content) };
+        const hash = document.key.slice(11);
+        const bytes = inlineAttachmentBytes(hash, document.content);
+        if (!chat || written.has(hash)) return { ...document, content: attach(hash, bytes) };
+        const copy: { key: string; content: StoredContent } = { ...document };
+        const image = chatOnly.get(hash) ?? { bytes, copies: [] };
+        image.copies.push(copy);
+        chatOnly.set(hash, image);
+        return copy;
       }),
     };
   }
   return {
     storeWorkspace,
+    storeChatAttachments(slots: number) {
+      if (slots <= 0) return;
+      const images = [...chatOnly];
+      // When entries are scarce, move the largest total payloads out of PROJECT.JSON.
+      if (images.length > slots) {
+        images.sort(
+          ([, a], [, b]) => b.bytes.length * b.copies.length - a.bytes.length * a.copies.length,
+        );
+        images.length = slots;
+      }
+      for (const [hash, { bytes, copies }] of images) {
+        const reference = attach(hash, bytes);
+        for (const copy of copies) copy.content = reference;
+      }
+    },
     workspace: workspace === undefined ? undefined : storeWorkspace(workspace),
     history:
       history === undefined
@@ -60,7 +83,7 @@ export function externalizeImageAttachments(
               Object.entries(history.blobs).map(([id, blob]) => {
                 const hash = attached[id];
                 if (hash === undefined) return [id, blob];
-                return [id, attach(hash, blob)];
+                return [id, attach(hash, inlineAttachmentBytes(hash, blob))];
               }),
             ),
           },
@@ -102,10 +125,7 @@ export function hydrateImageAttachments(
   if (workspace !== undefined) preflightProjectWorkspace(workspace, size);
   if (history !== undefined) preflightProjectHistory(history, sha256Hex, size);
   preflightChatWorkspaces(chatWorkspaces, inlineBytes, size);
-  function hydrate(
-    content: InlineContent | { type: "attachment"; hash: string },
-    key?: string,
-  ): InlineContent {
+  function hydrate(content: StoredContent, key?: string): InlineContent {
     if (content.type !== "attachment") {
       if (key?.startsWith("attachment:")) inlineAttachmentBytes(key.slice(11), content);
       return content;

@@ -20,7 +20,13 @@ import {
 } from "../../../src/authoring/projectRecoveryCodec.ts";
 import type { PortableProjectRecovery } from "../../../src/authoring/projectRecoveryCodec.ts";
 import { readConversationHistory } from "./projectConversation.ts";
-import { checkGameMetadataSize } from "./gameZipLimits.ts";
+import {
+  checkGameMetadataSize,
+  MAX_ENTRY_BYTES,
+  MAX_EXPANDED_BYTES,
+  MAX_GAME_ZIP_BYTES,
+  MAX_GAME_ZIP_ENTRIES,
+} from "./gameZipLimits.ts";
 import { buildZip, type ZipFileInput } from "./zip.ts";
 import { bytesToBase64 } from "../project/bytes.ts";
 import { validateAuthoringState } from "../../../src/agent/authoringState.ts";
@@ -150,7 +156,8 @@ function measureStoredArchive(entries: readonly ZipFileInput[]): {
   expanded: number;
   packed: number;
 } {
-  if (entries.length > 1024) throw new Error("This project has more than 1024 archive entries.");
+  if (entries.length > MAX_GAME_ZIP_ENTRIES)
+    throw new Error("This project has more than 1024 archive entries.");
   const encoder = new TextEncoder();
   let expanded = 0;
   // Exact stored-ZIP size — a 30+name local header and 46+name central
@@ -164,11 +171,11 @@ function measureStoredArchive(entries: readonly ZipFileInput[]): {
     if (entry.name === "GAME.JSON") checkGameMetadataSize(size);
     expanded += size;
     packed += size + 76 + 2 * encoder.encode(entry.name).length;
-    if (size > 64 * 1024 * 1024 || expanded > 256 * 1024 * 1024)
+    if (size > MAX_ENTRY_BYTES || expanded > MAX_EXPANDED_BYTES)
       throw new Error(
         "This project exceeds the supported archive size. Choose Settings → This game → Download…, then Playable game, to keep its playable resources.",
       );
-    if (packed > 128 * 1024 * 1024)
+    if (packed > MAX_GAME_ZIP_BYTES)
       throw new Error(
         "This project exceeds the 128 MB archive limit. Choose Settings → This game → Download…, then Playable game, to keep its playable resources.",
       );
