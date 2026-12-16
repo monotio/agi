@@ -39,6 +39,9 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 - When the Agent retries a failed image request, it checks that the artwork
   changed. A comment alone can no longer make an old picture look like a
   successful retry. Opaque cels keep small details inside the artwork.
+- The Agent can correct a game test even when the same request includes
+  unchanged tests. After several attempts, it checks every required
+  correction before handing the changes over.
 - Opening Agent while switching to Play now waits for the game and opens Ask.
 - Changing a flag number and switching it on right away keeps both edits.
   Renaming a room keeps pending Launch edits. Running a Launch and undoing
@@ -48,9 +51,10 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
   a command.
 - Home keeps the download dialog open when a download fails. A successful
   backup also tells you if the browser could not save the latest edits locally.
-- Private imports keep named Agent chats and pending reviews, including
-  large pictures. Home warns when it cannot confirm the latest edits from
-  another tab.
+- Project files keep named Agent chats and pending reviews. Reviews and
+  project history can share a single copy of a large image. Downloads
+  check the limits on archived conversations and game details before
+  saving the file. Home warns when it cannot confirm another tab’s edits.
 - Closing a remix as it opens keeps your draft. If you already edited
   the same part in the remix, those edits take priority.
 - Backups and reopened projects keep the same world edits after a number
