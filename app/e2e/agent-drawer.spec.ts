@@ -5,6 +5,7 @@ import {
   isolateStorage,
   openWorkspaceAgent,
   openWorkspacePicture,
+  playFromCreate,
   textHook,
   waitForRoom,
 } from "./engineProbe.ts";
@@ -29,71 +30,126 @@ async function editorBox(page: Page) {
   return (await editor.boundingBox())!;
 }
 
+test("Agent clicked during the switch to Play opens Ask after acknowledgement @webkit-desktop", async ({
+  page,
+}) => {
+  await startStarter(page);
+  const play = await page.evaluateHandle(() => {
+    const worker = window.__AGI_PROJECT__?.getWorker();
+    if (!worker) throw new Error("Create has no running worker");
+    const post = worker.postMessage;
+    let held: Extract<WorkerInbound, { type: "projectPlay" }> | undefined;
+    let openingQueries = 0;
+    const intercept: Worker["postMessage"] = function (message: WorkerInbound, transfer) {
+      if (message.type === "projectPlay") {
+        held = message;
+        return;
+      }
+      if (message.type === "state" && window.__AGI_STATE__?.powerUp.opening) openingQueries++;
+      post.call(worker, message, Array.isArray(transfer) ? { transfer } : transfer);
+    };
+    worker.postMessage = intercept;
+    return {
+      get held() {
+        return held !== undefined;
+      },
+      get openingQueries() {
+        return openingQueries;
+      },
+      release() {
+        if (held !== undefined) post.call(worker, held);
+        held = undefined;
+      },
+      restore() {
+        worker.postMessage = post;
+      },
+    };
+  });
+  const panel = page.getByTestId("workspace-agent-panel");
+  const toggle = page.getByTestId("menu-agent");
+  try {
+    await page.getByRole("radio", { name: "Play", exact: true }).click();
+    await expect.poll(() => play.evaluate((gate) => gate.held)).toBe(true);
+    await toggle.click();
+    expect(await toggle.getAttribute("aria-expanded")).toBe("false");
+    await expect(panel).toBeHidden();
+    expect(await play.evaluate((gate) => gate.openingQueries)).toBe(0);
+
+    await play.evaluate((gate) => gate.release());
+    await expect(panel).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.__AGI_STATE__?.powerUp.mode)).toBe("ask");
+    await expect.poll(() => play.evaluate((gate) => gate.openingQueries)).toBe(1);
+    await expect.poll(async () => (await textHook(page)).paused).toBe(true);
+    await panel.getByTestId("agent-panel-close").click();
+    await expect(panel).toBeHidden();
+    await expect.poll(async () => (await textHook(page)).paused).toBe(false);
+    expect(await play.evaluate((gate) => gate.openingQueries)).toBe(1);
+  } finally {
+    await play.evaluate((gate) => {
+      gate.restore();
+      gate.release();
+    });
+    await play.dispose();
+  }
+});
+
 for (const reopened of [false, true]) {
   test(`closing Agent during a held opening resumes Play${reopened ? " and preserves the replacement opening" : ""} @webkit-desktop`, async ({
     page,
   }) => {
     await startStarter(page);
-    await page.getByRole("radio", { name: "Play", exact: true }).click();
+    await playFromCreate(page);
     await expect.poll(async () => (await textHook(page)).paused).toBe(false);
-    await page.evaluate(() => {
-      const probe = window as unknown as {
-        __AGI_PROJECT__: { getWorker(): Worker };
-        __AGI_E2E_RELEASE_OPENING__: () => void;
-        __AGI_E2E_OPENING_HELD__: boolean;
-      };
-      const worker = probe.__AGI_PROJECT__.getWorker();
+    const opening = await page.evaluateHandle(() => {
+      const worker = window.__AGI_PROJECT__?.getWorker();
+      if (!worker) throw new Error("Play has no running worker");
       const post = worker.postMessage;
-      let held: WorkerInbound | undefined;
-      worker.postMessage = function (message: WorkerInbound, transfer) {
-        if (message.type === "state" && held === undefined) {
+      let held: Extract<WorkerInbound, { type: "state" }> | undefined;
+      const hold: Worker["postMessage"] = function (message: WorkerInbound, transfer) {
+        // The controller marks the opening before it sends its state query.
+        if (message.type === "state" && window.__AGI_STATE__?.powerUp.opening) {
           held = message;
-          probe.__AGI_E2E_OPENING_HELD__ = true;
           worker.postMessage = post;
           return;
         }
         post.call(worker, message, Array.isArray(transfer) ? { transfer } : transfer);
       };
-      probe.__AGI_E2E_RELEASE_OPENING__ = () => {
-        if (held !== undefined) post.call(worker, held);
-        held = undefined;
+      worker.postMessage = hold;
+      return {
+        get held() {
+          return held !== undefined;
+        },
+        release() {
+          if (worker.postMessage === hold) worker.postMessage = post;
+          if (held !== undefined) post.call(worker, held);
+          held = undefined;
+        },
       };
     });
-    await page.getByRole("button", { name: "Agent", exact: true }).click();
+    const toggle = page.getByRole("button", { name: "Agent", exact: true });
     const panel = page.getByTestId("workspace-agent-panel");
-    await expect(panel).toBeVisible();
-    await expect
-      .poll(() =>
-        page.evaluate(
-          () =>
-            (window as unknown as { __AGI_E2E_OPENING_HELD__: boolean }).__AGI_E2E_OPENING_HELD__,
-        ),
-      )
-      .toBe(true);
-    await panel.getByTestId("agent-panel-close").click();
-    await expect(panel).toBeHidden();
-    await expect.poll(async () => (await textHook(page)).paused).toBe(false);
+    try {
+      await toggle.click();
+      await expect(panel).toBeVisible();
+      await expect.poll(() => opening.evaluate((gate) => gate.held)).toBe(true);
+      await panel.getByTestId("agent-panel-close").click();
+      await expect(panel).toBeHidden();
+      await expect.poll(async () => (await textHook(page)).paused).toBe(false);
+      if (reopened) {
+        await toggle.click();
+        await expect(panel).toBeVisible();
+        await expect(panel.getByTestId("agent-message")).toBeEnabled();
+      }
+    } finally {
+      await opening.evaluate((gate) => gate.release());
+      await opening.dispose();
+    }
+    // The next state reply arrives after the released opening's reply.
+    await page.evaluate(() => window.__AGI_PROJECT__!.query("state"));
+    await expect.poll(() => page.evaluate(() => window.__AGI_STATE__?.powerUp.busy)).toBe(false);
     if (reopened) {
-      await page.getByRole("button", { name: "Agent", exact: true }).click();
       await expect(panel).toBeVisible();
       await expect(panel.getByTestId("agent-message")).toBeEnabled();
-    }
-    await page.evaluate(() =>
-      (
-        window as unknown as { __AGI_E2E_RELEASE_OPENING__: () => void }
-      ).__AGI_E2E_RELEASE_OPENING__(),
-    );
-    await expect
-      .poll(() =>
-        page.evaluate(
-          () =>
-            (window as unknown as { __AGI_STATE__: { powerUp: { busy: boolean } } }).__AGI_STATE__
-              .powerUp.busy,
-        ),
-      )
-      .toBe(false);
-    if (reopened) {
-      await expect(panel).toBeVisible();
       await expect.poll(async () => (await textHook(page)).paused).toBe(true);
       await panel.getByTestId("agent-panel-close").click();
     }
