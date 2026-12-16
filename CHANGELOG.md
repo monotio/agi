@@ -11,7 +11,7 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 - Compare the current VIEW with the Agent’s proposed changes before applying
   them. Play both loops side by side, step through cels, or overlay the two
-  poses to spot shifts in movement.
+  poses to spot shifts in movement. Focusing a cel pauses playback.
 - A private Project file can carry unfinished edits to another browser.
   Open the copy in Create to continue editing. The game still plays your
   last update, and Playable game downloads leave out the drafts.
@@ -26,19 +26,21 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 - The Agent can build a four-direction walk from one image. Its previews
   show how cels line up in the game and flag large changes in width.
 - A game test can check an exit into a planned room before you build it.
-  The game must request the expected room. Any steps inside it still need
-  the room to exist.
+  The game must use every queued reply and request the expected room.
+  Any steps inside it still need the room to exist.
 
 ### Fixed
 
 - Answers to questions sent during an edit now appear alongside the changes
   and stay in the conversation after review. If the Agent cannot answer, you
   can still review the edits.
-- When the Agent retries an art change successfully, the updated artwork
-  stays in the proposal for review.
+- When the Agent retries a failed image request, it checks that the artwork
+  changed. A comment alone can no longer make an old picture look like a
+  successful retry. Opaque cels keep small details inside the artwork.
 - Opening Agent while switching to Play now waits for the game and opens Ask.
 - Changing a flag number and switching it on right away keeps both edits.
-  Running a Launch waits for the changes to save.
+  Renaming a room keeps pending Launch edits. Running a Launch and undoing
+  an edit both wait for those changes to save.
 - Closing AI settings keeps the cursor in the Agent if you’ve started typing
   a message. On phones, Type becomes available as soon as the game can take
   a command.
@@ -46,19 +48,26 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
   backup also tells you if the browser could not save the latest edits locally.
 - Private imports keep named Agent chats and pending reviews. Home warns
   when it cannot confirm the latest edits from another tab.
+- Backups and reopened projects keep the same world edits after a number
+  change. Moving a draft checks both numbers for edits from another tab.
 - Enter submits only what you’ve already typed. If you start typing the
   next command straight away, its first letters stay on the command line.
   Typing also works immediately after Start over. Restoring a game with
-  an empty command line clears the previous command.
+  an empty command line clears the previous command. Enter for a queued
+  command can no longer confirm a save, restore or quit dialog.
 - Starter characters stop walking in place when they reach a wall.
+- In new Starter and Boilerplate games, the key that triggers a death leaves
+  the recovery instructions visible. Esc opens the menu even if the room
+  had turned it off.
 - A sprite crossing text no longer hides an entire letter when it covers
   only part of it. The visible portions survive saving and reopening.
 - Text typed over a sprite stays visible in a prompt. History can still
   replay older recordings that covered an entire letter.
 - Keyboard users can move between the Sound editor’s Grid and Tracker tabs.
   Pressing Space on Help opens the explanation and Esc returns focus.
-- Quick open moves keyboard focus to a picture or animation you already
-  have open. If you move to Parts while the editor loads, focus stays there.
+- Quick open moves keyboard focus from Game command into the picture or
+  animation editor. If you start typing or move to Parts while the editor
+  loads, focus stays where you put it.
 - Pressing Enter on an editor tab keeps the arrow keys working in the tab list.
 
 ## [1.3.1] - 2026-12-15
