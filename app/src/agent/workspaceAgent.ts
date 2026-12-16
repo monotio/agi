@@ -76,6 +76,7 @@ import { colourIdForProfile, colourTableForProfile } from "../../../src/runtime/
 import { parseWordsTok } from "../../../src/logic/words.ts";
 import { disassembleLogic } from "../../../src/logic/disassembler.ts";
 import { disassemblePicture } from "../../../src/picture/source.ts";
+import { createRevisionEdits } from "./revisionEdits.ts";
 import type { ProjectProposal } from "../../../src/authoring/projectModel.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
@@ -135,65 +136,10 @@ function followupReply(turn: LlmTurnResult): string {
     .trim();
 }
 
-interface EditTarget {
-  key: string;
-  content?: string | null;
-}
-
-// Only writes with an explicit document target can establish a repair.
-function editTargets(name: string, input: Record<string, unknown>): readonly EditTarget[] {
-  if (name === "propose_changes") {
-    const changes = input["changes"];
-    return Array.isArray(changes) &&
-      changes.every(
-        (change: unknown): change is EditTarget =>
-          change !== null &&
-          typeof change === "object" &&
-          "key" in change &&
-          typeof change.key === "string" &&
-          change.key.length > 0 &&
-          "content" in change &&
-          (typeof change.content === "string" || change.content === null),
-      )
-      ? changes
-      : [];
-  }
-  if (name === "edit_source") {
-    const { kind, num } = input;
-    return (kind === "logic" || kind === "picture") &&
-      typeof num === "number" &&
-      Number.isInteger(num) &&
-      num >= 0 &&
-      num <= 255
-      ? [{ key: `${kind}:${num}` }]
-      : [];
-  }
-  const document = Object.hasOwn(DOCUMENT_WRITES, name) ? DOCUMENT_WRITES[name] : undefined;
-  if (typeof document === "string") return [{ key: document }];
-  if (!document) return [];
-  const id = input[document.parameter];
-  return typeof id === "number" && Number.isInteger(id) && id >= 0 && id <= 255
-    ? [{ key: `${document.kind}:${id}` }]
-    : [];
-}
-
-const DOCUMENT_WRITES: Readonly<Record<string, string | { kind: string; parameter: string }>> = {
-  write_logic: { kind: "logic", parameter: "room" },
-  write_picture: { kind: "picture", parameter: "room" },
-  write_view: { kind: "view", parameter: "num" },
-  write_sound: { kind: "sound", parameter: "num" },
-  write_notes: "notes",
-  write_words: "words",
-  write_objects: "inventory",
-};
-
 interface FollowupRevision {
   readonly answerStart: number;
   phase: "reading" | "editing" | "finish rejected";
-  readonly rejectedEdits: Map<
-    string | null,
-    { before: ProjectContent | undefined; removal: boolean; repaired?: ProjectContent | null }
-  >;
+  readonly edits: ReturnType<typeof createRevisionEdits>;
 }
 
 const REPAIR_REVISION = "Repair or withdraw the failed revision before finishing.";
@@ -1057,16 +1003,8 @@ export function createWorkspaceAgent(options: Options) {
       revision = undefined;
     }
     function checkRevision(proposal: ProjectProposal) {
-      if (!revision?.rejectedEdits.size) return;
-      const documents = proposal.documents();
-      for (const [key, edit] of revision.rejectedEdits) {
-        if (
-          key === null ||
-          edit.repaired === undefined ||
-          !sameProjectContent(edit.repaired, documents[key])
-        )
-          throw new Error(REPAIR_REVISION);
-      }
+      if (revision?.edits.hasRejections && !revision.edits.permitsFinish(proposal.documents()))
+        throw new Error(REPAIR_REVISION);
     }
     function revisionDocuments() {
       try {
@@ -1074,37 +1012,6 @@ export function createWorkspaceAgent(options: Options) {
       } catch {
         // An invalid working candidate cannot establish a repair.
         return undefined;
-      }
-    }
-    function recordRevisionEdit(
-      edits: FollowupRevision,
-      targets: readonly EditTarget[],
-      success: boolean,
-      repairBase: ReturnType<typeof revisionDocuments>,
-    ) {
-      if (edits.phase === "reading") edits.phase = "editing";
-      if (success && !repairBase) return;
-      const documents = revisionDocuments();
-      if (!success) {
-        if (!documents || !targets.length) {
-          edits.rejectedEdits.set(null, { before: undefined, removal: false });
-          return;
-        }
-        const effective = targets.filter(
-          ({ key, content }) =>
-            content === undefined || !sameProjectContent(content, documents[key]),
-        );
-        for (const { key, content } of effective.length ? effective : targets)
-          edits.rejectedEdits.set(key, { before: documents[key], removal: content === null });
-      } else if (repairBase && documents) {
-        for (const { key } of targets) {
-          const edit = edits.rejectedEdits.get(key);
-          const content = documents[key];
-          if (!edit || sameProjectContent(repairBase[key], content)) continue;
-          if (edit.removal !== (content === undefined) || sameProjectContent(edit.before, content))
-            delete edit.repaired;
-          else edit.repaired = content ?? null;
-        }
       }
     }
     function keepFollowupAnswer(turn: LlmTurnResult) {
@@ -1128,7 +1035,7 @@ export function createWorkspaceAgent(options: Options) {
         revision = {
           answerStart: followupAnswers.length,
           phase: "reading",
-          rejectedEdits: new Map(),
+          edits: createRevisionEdits(profileId),
         };
       awaitingFollowupAnswer = true;
       const instruction = textOnly
@@ -1403,10 +1310,7 @@ export function createWorkspaceAgent(options: Options) {
             let nativeState: ReturnType<typeof openNativeToolState> | undefined;
             const editing =
               call.name !== "finish" && !ASK_TOOLS.includes(call.name) ? revision : undefined;
-            const targets = editing ? editTargets(call.name, call.input) : [];
-            const repairBase = targets.some(({ key }) => editing?.rejectedEdits.has(key))
-              ? revisionDocuments()
-              : undefined;
+            const recordEdit = editing?.edits.begin(call.name, call.input, revisionDocuments);
             try {
               const definition = WORKSPACE_AGENT_TOOLS.find((tool) => tool.name === call.name);
               if (!definition || !allowedTools.includes(call.name))
@@ -1632,7 +1536,7 @@ export function createWorkspaceAgent(options: Options) {
                   revision = {
                     answerStart: followupAnswers.length,
                     phase: "reading",
-                    rejectedEdits: new Map(),
+                    edits: createRevisionEdits(profileId),
                   };
                 }
                 finishStatus = "";
@@ -1697,7 +1601,8 @@ export function createWorkspaceAgent(options: Options) {
             } else if (revision && call.name === "finish") {
               revision.phase = "finish rejected";
             } else if (editing && editing === revision) {
-              recordRevisionEdit(editing, targets, result.success, repairBase);
+              if (editing.phase === "reading") editing.phase = "editing";
+              recordEdit?.(result);
             }
             if (!result.success) {
               // A red test run is evidence for the model, not why the turn stopped.
@@ -1794,7 +1699,7 @@ export function createWorkspaceAgent(options: Options) {
           retainedHandover || !revision || revision.phase === "reading"
             ? validatedHandover?.proposal
             : undefined;
-        if (revision && (revision.phase === "finish rejected" || revision.rejectedEdits.size))
+        if (revision && (revision.phase === "finish rejected" || revision.edits.hasRejections))
           candidate ??= retainPreviousHandover();
         let handoverPassed = candidate !== undefined;
         if (!readOnly && !candidate) {
