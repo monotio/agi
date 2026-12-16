@@ -18,22 +18,24 @@ import {
   installProjectLifecycleStorage,
   openLifecycleProject,
   storeLifecycleProject,
+  submitLifecycleLogic,
 } from "./projectLifecycleFixture.ts";
 
-installProjectLifecycleStorage();
+const { records } = installProjectLifecycleStorage();
 
 const initial: Launch = { id: "practice", name: "Practice", flags: { "1": false } };
 const alternative: Launch = { id: "other", name: "Other" };
 const world = (entries: Launch[]) =>
   JSON.stringify({ rooms: { "1": { title: "Home" } }, launches: { "1": { entries } } });
 
-async function openOwner(t: TestContext, name: string) {
+async function openOwner(t: TestContext, name: string, onAdmit?: () => Promise<void>) {
   const owner = await openLifecycleProject(
     await storeLifecycleProject(name, {
       "logic:0": "return;",
       "logic:1": "return;",
       world: world([initial, alternative]),
     }),
+    onAdmit,
   );
   t.after(() => owner.dispose());
   await owner.ready;
@@ -96,8 +98,10 @@ function mountWorkspace(t: TestContext, first: ProjectSession) {
       return {
         editor,
         project,
+        parts,
         launches,
         launched,
+        state,
         switchOwner(next: ProjectSession) {
           owner = next;
           state.patchTick++;
@@ -192,6 +196,119 @@ test("a rejected Launch edit reports its error and cancels the waiting run", asy
   assert.equal(editor.error.value, "Launch edit could not be saved.");
   assert.deepEqual(launches.roomLaunches(1)?.entries[0], initial);
   assert.equal(editor.busy.value, false);
+});
+
+test("a later complete Launch edit saves after the earlier edit is refused", async (t) => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  t.after(() => release.resolve());
+  let admissions = 0;
+  const owner = await openOwner(t, "retry-queued-launch-edit", async () => {
+    if (++admissions !== 1) return;
+    entered.resolve();
+    await release.promise;
+  });
+  const { editor, launches, launched, project } = mountWorkspace(t, owner);
+  await launches.selectRoomLaunch(1, initial.id);
+  editFirst(launches, { flags: { "70": true } });
+  await entered.promise;
+  editFirst(launches, { name: "Latest edit" });
+  const run = editor.update.value!();
+  release.reject(new Error("Launch edit could not be saved."));
+  await run;
+  await project.flushWorkspace();
+  const expected = { ...initial, name: "Latest edit", flags: { "70": true } };
+  assert.deepEqual(
+    JSON.parse(String(owner.model.capture().read("world")?.content)).launches["1"].entries[0],
+    expected,
+  );
+  assert.deepEqual(launches.roomLaunches(1)?.entries[0], expected);
+  assert.deepEqual(launched, []);
+  assert.equal(editor.error.value, "Launch edit could not be saved.");
+});
+
+for (const conflict of [false, true]) {
+  test(`a queued Launch edit stops when ${conflict ? "the project loses its write lock" : "another tab takes play ownership"}`, async (t) => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    t.after(() => release.resolve());
+    const owner = await openOwner(t, `read-only-queued-launch-edit-${conflict}`, async () => {
+      entered.resolve();
+      await release.promise;
+    });
+    const { editor, launches, launched, state } = mountWorkspace(t, owner);
+    const stage = t.mock.method(owner, "stage");
+    editFirst(launches, { name: "First edit" });
+    await entered.promise;
+    editFirst(launches, { name: "Queued edit" });
+    const run = editor.update.value!();
+    if (conflict) owner.stopWrites();
+    else state.otherTab = true;
+    assert.equal(editor.readOnly.value, true);
+    release.resolve();
+    await run;
+    assert.equal(stage.mock.callCount(), 1);
+    assert.deepEqual(launched, []);
+    assert.equal(
+      launches.roomLaunches(1)?.entries[0]?.name,
+      conflict ? initial.name : "First edit",
+    );
+  });
+}
+
+for (const action of ["undo", "run"] as const) {
+  test(`${action} waits for a durable Launch save and stops when storage refuses it`, async (t) => {
+    const name = `launch-quota-${action}`;
+    const owner = await openOwner(t, name);
+    const { editor, launches, launched, project } = mountWorkspace(t, owner);
+    const undo = t.mock.method(owner, "undo");
+    const set = records.set.bind(records);
+    const refusal = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+      if (key === name) throw new DOMException("Test disk full", "QuotaExceededError");
+      return set(key, value);
+    });
+    editFirst(launches, { name: "Keep on retry" });
+    await (action === "undo" ? editor.step("undo") : editor.update.value!());
+    assert.equal(owner.saveStatus().state, "failed");
+    assert.equal(undo.mock.callCount(), 0);
+    assert.deepEqual(launched, []);
+    assert.match(editor.error.value, /retry/i);
+    assert.equal(launches.roomLaunches(1)?.entries[0]?.name, "Keep on retry");
+    refusal.mock.restore();
+    await project.flushWorkspace();
+    assert.equal(owner.saveStatus().state, "saved");
+  });
+}
+
+for (const launchFirst of [true, false]) {
+  test(`Launch edits and a room rename both survive when ${launchFirst ? "the Launch" : "the room"} changes first`, async (t) => {
+    const owner = await openOwner(t, `room-rename-beside-launch-${launchFirst}`);
+    const { launches, parts, project } = mountWorkspace(t, owner);
+    if (launchFirst) editFirst(launches, { name: "Changed Launch" });
+    parts.renameRoom(1, "Changed room");
+    if (!launchFirst) editFirst(launches, { name: "Changed Launch" });
+    await project.flushWorkspace();
+    const saved = JSON.parse(String(owner.model.capture().read("world")?.content));
+    const working = JSON.parse(String(owner.workingSnapshot().read("world")?.content));
+    assert.equal(saved.launches["1"].entries[0].name, "Changed Launch");
+    assert.equal(working.launches["1"].entries[0].name, "Changed Launch");
+    assert.equal(working.rooms["1"].title, "Changed room");
+    assert.equal(saved.rooms["1"].title, "Home");
+  });
+}
+
+test("editing Launch JSON in the world document keeps a queued room rename", async (t) => {
+  const owner = await openOwner(t, "world-document-launch-repair");
+  const { editor, launches, parts, project } = mountWorkspace(t, owner);
+  editor.open("world");
+  parts.renameRoom(1, "Changed room");
+  const source = JSON.parse(project.text("world")!);
+  source.launches["1"].entries[0].name = "Edited in world";
+  project.edit(editor.selected.value!, JSON.stringify(source));
+  await project.flushWorkspace();
+  assert.equal(launches.roomLaunches(1)?.entries[0]?.name, "Edited in world");
+  const working = JSON.parse(String(owner.workingSnapshot().read("world")?.content));
+  assert.equal(working.rooms["1"].title, "Changed room");
 });
 
 test("replacing a workspace while a Launch edit is held cancels its queued edit and run", async (t) => {
@@ -299,6 +416,67 @@ test("a rejected Launch edit leaves Undo history intact and explains the failure
   assert.equal(launches.roomLaunches(1)?.entries[0]?.name, "Saved rename");
   assert.equal(editor.error.value, "Launch edit could not be saved.");
   assert.equal(editor.busy.value, false);
+});
+
+test("a Launch edit emitted while Undo waits cannot overtake the history step", async (t) => {
+  const owner = await openOwner(t, "launch-emitted-during-undo");
+  const { editor, launches, project } = mountWorkspace(t, owner);
+  editFirst(launches, { name: "Saved rename" });
+  await project.flushWorkspace();
+  const held = holdStages(t, owner);
+  const [first, second] = held.gates;
+  editFirst(launches, { name: "Held rename" });
+  await first.entered.promise;
+  const undo = editor.step("undo");
+  editFirst(launches, { name: "Late rename" });
+  first.release.resolve();
+  await undo;
+  second.release.resolve();
+  await project.flushWorkspace();
+  assert.equal(held.calls(), 1);
+  assert.equal(launches.roomLaunches(1)?.entries[0]?.name, "Saved rename");
+});
+
+test("Undo of a draft can start without waiting for a save", async (t) => {
+  const owner = await openOwner(t, "ordinary-draft-undo");
+  const { editor, project } = mountWorkspace(t, owner);
+  project.edit("logic:1", "// Draft\nreturn;");
+  const undo = t.mock.method(owner, "undo");
+  const step = editor.step("undo");
+  assert.equal(undo.mock.callCount(), 1);
+  await step;
+  assert.equal(owner.workingSnapshot().read("logic:1")?.content, "return;");
+});
+
+test("a rejected ordinary Undo leaves the replacement workspace's action and notice intact", async (t) => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  t.after(() => release.resolve());
+  let admissions = 0;
+  const owner = await openOwner(t, "undo-retired-owner", async () => {
+    if (++admissions !== 2) return;
+    entered.resolve();
+    await release.promise;
+  });
+  await submitLifecycleLogic(owner, "// Saved change\nreturn;");
+  await owner.flush();
+  const next = await openOwner(t, "undo-current-owner");
+  const { editor, switchOwner, project } = mountWorkspace(t, owner);
+  const step = editor.step("undo");
+  await entered.promise;
+  switchOwner(next);
+  owner.dispose();
+  await nextTick();
+  editor.error.value = "Replacement notice";
+  const finish = project.beginAction(project.getConnection()!);
+  try {
+    release.reject(new Error("Old Undo failed."));
+    await step;
+    assert.equal(editor.busy.value, true);
+    assert.equal(editor.error.value, "Replacement notice");
+  } finally {
+    finish();
+  }
 });
 
 test("a held Undo does not step history or clear a replacement workspace's action", async (t) => {

@@ -14,6 +14,7 @@ import {
   type ProjectValidationPolicy,
 } from "../../../../src/authoring/projectEdit.ts";
 import type { ProjectHistoryState } from "../../../../src/authoring/projectHistoryData.ts";
+import type { ComputedRoomRemovalReview } from "../../project/projectSessionCore.ts";
 import type { ProjectSession } from "../../project/projectSession.ts";
 import { soundProjectChanges } from "../sound/soundEdits.ts";
 import { parseWordsTok } from "../../../../src/logic/words.ts";
@@ -28,7 +29,7 @@ import {
   type Launch,
   type WorldLaunches,
 } from "../../../../src/authoring/launches.ts";
-import { copyWorldLaunches } from "../../project/projectWorld.ts";
+import { copyWorldLaunches, rebaseWorldDraft } from "../../project/projectWorld.ts";
 import type { EngineApi } from "../../engine/engineContext.ts";
 import type { RuntimePauseLease } from "../../engine/runtimePauseLease.ts";
 import type { createWorkspaceEditor } from "../../shell/workspaceEditor.ts";
@@ -56,8 +57,13 @@ export interface WorkspaceSessionHooks {
 
 interface WorkspaceConnection {
   readonly owner: ProjectSession;
+  readonly pendingWorldEdits: Set<WorldEdit>;
   finishRenumber?: () => Promise<void>;
-  pendingLaunchEdit?: { readonly launches: WorldLaunches; readonly done: Promise<void> };
+}
+
+interface WorldEdit {
+  readonly launches: WorldLaunches | undefined;
+  readonly done: Promise<void>;
 }
 
 export function useWorkspaceSession(input: {
@@ -100,7 +106,10 @@ export function useWorkspaceSession(input: {
   const sessionRef = shallowRef<ProjectSession | null>(null);
   let session: ProjectSession | null = null;
   const connection = shallowRef<WorkspaceConnection>();
-  const pendingLaunches = computed(() => getConnection()?.pendingLaunchEdit?.launches);
+  const pendingLaunches = computed(
+    () =>
+      [...(getConnection()?.pendingWorldEdits ?? [])].findLast((edit) => edit.launches)?.launches,
+  );
   /** Notes render before the project opens; until then they have no stored text to edit. */
   const sessionOpen = ref(false);
   const madeRoomArt: Record<string, string> = {};
@@ -159,9 +168,13 @@ export function useWorkspaceSession(input: {
     entry: Parameters<NonNullable<WorkspaceSessionHooks["runSelectedLaunch"]>>[0],
   ): Promise<void> {
     requireConnection(active);
+    if (editingPaused.value) return;
     if (!updateHooks.runSelectedLaunch)
       throw new Error("The room launcher is still opening. Try again.");
-    await updateHooks.runSelectedLaunch(entry, () => ownsConnection(active));
+    await updateHooks.runSelectedLaunch(
+      entry,
+      () => ownsConnection(active) && !editingPaused.value,
+    );
   }
   function refresh(): void {
     const ticket = ++imageRefresh;
@@ -170,7 +183,7 @@ export function useWorkspaceSession(input: {
     const active = connection.value;
     if (owner.closed) {
       busyActions.clear();
-      if (active) delete active.pendingLaunchEdit;
+      active?.pendingWorldEdits.clear();
     }
     const capture = owner.capture();
     roomGeneration.value = owner.allowMissingRooms;
@@ -193,12 +206,12 @@ export function useWorkspaceSession(input: {
       });
     } else if (Object.keys(traceUnderlays.value).length) traceUnderlays.value = {};
     const draftStatus = owner.drafts().status();
-    const savingLaunch = active?.pendingLaunchEdit !== undefined;
+    const savingWorld = !!active?.pendingWorldEdits.size;
     writeConflict.value =
       capture.save.state === "conflict" || draftStatus.error.includes("another tab");
     editor.readOnly.value = editingPaused.value;
     editor.pendingChanges.value =
-      savingLaunch ||
+      savingWorld ||
       owner.pendingChanges ||
       editor.busy.value ||
       draftStatus.pending ||
@@ -211,7 +224,7 @@ export function useWorkspaceSession(input: {
       capture.save.state === "saved"
         ? draftStatus.error
           ? "Could not save. Retry"
-          : savingLaunch
+          : savingWorld
             ? "Saving…"
             : draftStatus.pending || draftStatus.busy
               ? "Draft saving…"
@@ -245,7 +258,9 @@ export function useWorkspaceSession(input: {
         buildErrorLocation.value = undefined;
       }
       session = next;
-      const active = next ? shallowReactive<WorkspaceConnection>({ owner: next }) : undefined;
+      const active: WorkspaceConnection | undefined = next
+        ? { owner: next, pendingWorldEdits: shallowReactive(new Set<WorldEdit>()) }
+        : undefined;
       connection.value = active;
       busyActions.clear();
       sessionOpen.value = session !== null;
@@ -410,23 +425,6 @@ export function useWorkspaceSession(input: {
       if (ownsConnection(active)) busyActions.delete(token);
     };
   }
-  function beginHistoryStepWithLaunchEdits(owner: ProjectSession) {
-    const active = getConnection();
-    if (active?.owner !== owner || !active.pendingLaunchEdit) return undefined;
-    return {
-      current: () => ownsConnection(active),
-      finish: beginAction(active),
-      ready: active.pendingLaunchEdit.done.then(
-        async () => {
-          if (!ownsConnection(active)) return false;
-          await owner.flush();
-          return ownsConnection(active);
-        },
-        () => false, // The pending edit reports its own failure.
-      ),
-    };
-  }
-  editor.beginHistoryStepWithLaunchEdits.value = beginHistoryStepWithLaunchEdits;
   function changedPartKeys(changes: readonly ProjectChange[], fallback = true): string[] {
     const parts = new Set<string>();
     for (const change of changes) {
@@ -538,7 +536,7 @@ export function useWorkspaceSession(input: {
       languageSnapshot.value = owner.workingSnapshot();
     }
     editor.pendingChanges.value =
-      active.pendingLaunchEdit !== undefined ||
+      active.pendingWorldEdits.size > 0 ||
       state.pending ||
       state.busy ||
       !!state.error ||
@@ -551,7 +549,7 @@ export function useWorkspaceSession(input: {
           : gameSave.message
         : state.error
           ? "Could not save. Retry"
-          : active.pendingLaunchEdit
+          : active.pendingWorldEdits.size
             ? "Saving…"
             : state.pending || state.busy
               ? "Draft saving…"
@@ -566,12 +564,16 @@ export function useWorkspaceSession(input: {
     }
   }
   /** Commit every staged draft byte before a validating or navigating action reads the project. */
-  async function flushWriteBuffers(active = connection.value): Promise<void> {
+  async function flushWriteBuffers(
+    active = connection.value,
+    pending = [...(active?.pendingWorldEdits ?? [])],
+  ): Promise<void> {
     requireConnection(active);
     const { owner } = active;
-    if (active.pendingLaunchEdit) {
-      await active.pendingLaunchEdit.done;
+    while (pending.length) {
+      await Promise.all(pending.map((edit) => edit.done));
       requireConnection(active);
+      pending = [...active.pendingWorldEdits];
     }
     await owner.drafts().flush();
     requireConnection(active);
@@ -580,6 +582,57 @@ export function useWorkspaceSession(input: {
     requireConnection(active);
     draftChanged();
   }
+
+  async function stepHistory(
+    direction: "undo" | "redo",
+    review?: ComputedRoomRemovalReview,
+  ): Promise<void> {
+    const active = getConnection();
+    if (!active || editor.busy.value || editingPaused.value) return;
+    const { owner } = active;
+    const finish = beginAction(active);
+    editor.updatedParts.value = 0;
+    editor.updateResult.value = "";
+    editor.save.value = "Saving…";
+    editor.error.value = "";
+    try {
+      if (active.pendingWorldEdits.size) {
+        await flushWriteBuffers(active);
+        requireConnection(active);
+        if (editingPaused.value) return;
+      }
+      const outcome = direction === "undo" ? await owner.undo(review) : await owner.redo();
+      if (!ownsConnection(active)) return;
+      if (outcome?.status === "reviewRequired") {
+        editor.removalReview.value = outcome.review;
+        return;
+      }
+      editor.removalReview.value = undefined;
+      if (outcome?.status === "diagnostics") {
+        const problem =
+          outcome.diagnostics.find(
+            (d) => d.severity === "error" && d.code !== "computed-room-jump",
+          ) ?? outcome.diagnostics.find((d) => d.severity === "error");
+        if (problem)
+          editor.error.value = `${problem.message} Change its references and try Undo again.`;
+      } else if (
+        outcome &&
+        !["committed", "draft", "diagnostics", "unchanged", "restartRequired"].includes(
+          outcome.status,
+        )
+      )
+        editor.error.value =
+          ("diagnostics" in outcome &&
+            outcome.diagnostics.find((d) => d.severity === "error")?.message) ||
+          "This change needs a fresh room. Return to the room and retry.";
+    } catch (cause) {
+      if (ownsConnection(active) && !writeConflict.value)
+        editor.error.value = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      finish();
+    }
+  }
+  editor.historyStep.value = stepHistory;
 
   const buildErrorLocation = ref<{ problem: ProjectEditDiagnostic; message: string }>();
   const missingRoomNotice = computed(() =>
@@ -631,11 +684,11 @@ export function useWorkspaceSession(input: {
     const active = getConnection();
     if (!active || actionBusy.value || imageBusy.value || editingPaused.value) return;
     const { owner } = active;
-    const pendingLaunchEdit = active.pendingLaunchEdit;
+    const pendingWorldEdits = [...active.pendingWorldEdits];
     const firstError = diagnostics.value.find(
       (entry) =>
         entry.severity === "error" &&
-        (entry.code !== "launch-input" || (restartRoom && !pendingLaunchEdit)),
+        (entry.code !== "launch-input" || (restartRoom && !pendingLaunches.value)),
     );
     if (editor.problemCount.value && firstError) {
       refuseBuild(firstError);
@@ -655,9 +708,9 @@ export function useWorkspaceSession(input: {
         pause = await engine.acquireRuntimePauseLease("debugLaunch");
         requireConnection(active);
       }
-      if (pendingLaunchEdit) await pendingLaunchEdit.done;
-      await flushWriteBuffers(active);
+      await flushWriteBuffers(active, pendingWorldEdits);
       requireConnection(active);
+      if (editingPaused.value) return;
       let state: Launch | undefined;
       if (restartRoom && room !== undefined && !beginning && !fromMyGame && launchId !== "carry") {
         const source = owner.workingSnapshot().read("world")?.content;
@@ -673,8 +726,9 @@ export function useWorkspaceSession(input: {
           ? undefined
           : { room, ...(state ? { state } : {}), beginning, fromMyGame };
       if (restartRoom && updateHooks.armRun) {
-        await updateHooks.armRun(() => ownsConnection(active));
+        await updateHooks.armRun(() => ownsConnection(active) && !editingPaused.value);
         requireConnection(active);
+        if (editingPaused.value) return;
       }
       const changes = pendingParts.changes(snapshot.value, owner.drafts().changes());
       if (!changes.length && !owner.pendingRestart) {
@@ -732,7 +786,7 @@ export function useWorkspaceSession(input: {
       refresh();
       draftChanged(true);
     } catch (cause) {
-      if (ownsConnection(active))
+      if (ownsConnection(active) && !writeConflict.value)
         editor.error.value = cause instanceof Error ? cause.message : String(cause);
     } finally {
       try {
@@ -824,36 +878,55 @@ export function useWorkspaceSession(input: {
       /* The save notice keeps the cause and Retry. */
     }
   }
-  function editLaunches(launches: WorldLaunches): void {
-    const active = getConnection();
-    if (!active || editingPaused.value) return;
-    const { owner, pendingLaunchEdit: previous } = active;
-    const next = readWorldLaunches(launches);
-    if (JSON.stringify(next) === JSON.stringify(previous?.launches)) return;
-    const edited = JSON.stringify(Object.keys(next).length ? { launches: next } : {});
+  function stageWorld(
+    active: WorkspaceConnection,
+    update: (current: ProjectContent | undefined) => ProjectContent | null | undefined,
+    launches?: WorldLaunches,
+  ): void {
+    const { owner, pendingWorldEdits } = active;
+    const previous = [...pendingWorldEdits].at(-1);
     editor.error.value = "";
     buildErrorLocation.value = undefined;
-    // Keep the newest complete Launches visible while earlier edits are published.
     const done = (async () => {
-      await previous?.done;
+      // Each edit can proceed after a refusal. Actions waiting for these writes still see it.
+      await previous?.done.catch(() => {});
       requireConnection(active);
+      if (editingPaused.value)
+        throw new Error("Editing is paused. Try again when editing resumes.");
       const current = owner.workingSnapshot().read("world")?.content;
-      const content = copyWorldLaunches(current, edited);
-      if (content !== copyWorldLaunches(current, String(current ?? "{}")))
+      const content = update(current);
+      if (content !== undefined && content !== current)
         await owner.stage([{ key: "world", content }]);
     })();
-    active.pendingLaunchEdit = { launches: next, done };
+    const edit = { launches, done };
+    pendingWorldEdits.add(edit);
     editor.updatedParts.value = 0;
     draftChanged();
     const settle = (error: string) => {
-      if (!ownsConnection(active) || active.pendingLaunchEdit?.done !== done) return;
-      delete active.pendingLaunchEdit;
+      pendingWorldEdits.delete(edit);
+      if (!ownsConnection(active)) return;
       refresh();
-      if (error) editor.error.value = error;
+      if (error && !writeConflict.value && (!launches || !pendingLaunches.value))
+        editor.error.value = error;
     };
     void done.then(
       () => settle(""),
       (cause: unknown) => settle(cause instanceof Error ? cause.message : String(cause)),
+    );
+  }
+  function editLaunches(launches: WorldLaunches): void {
+    const active = getConnection();
+    if (!active || editingPaused.value || actionBusy.value) return;
+    const next = readWorldLaunches(launches);
+    if (JSON.stringify(next) === JSON.stringify(pendingLaunches.value)) return;
+    const edited = JSON.stringify(Object.keys(next).length ? { launches: next } : {});
+    stageWorld(
+      active,
+      (current) => {
+        const content = copyWorldLaunches(current, edited);
+        if (content !== copyWorldLaunches(current, String(current ?? "{}"))) return content;
+      },
+      next,
     );
   }
   function edit(key: string, value: ProjectContent, transaction = false): void {
@@ -869,15 +942,26 @@ export function useWorkspaceSession(input: {
       before.every((byte, index) => value[index] === byte)
     )
       return;
+    if (key === "world") {
+      if (actionBusy.value) return;
+      stageWorld(active, (current) => {
+        if (current === before) return value;
+        const rebased = rebaseWorldDraft(before, current, value);
+        if (typeof rebased !== "string") return rebased;
+        try {
+          // Parts renames carry old Launches. The world text editor can edit them explicitly.
+          const edited = copyWorldLaunches(rebased, value);
+          return edited === copyWorldLaunches(rebased, String(before ?? "{}")) ? rebased : edited;
+        } catch {
+          return rebased;
+        }
+      });
+      return;
+    }
     editor.error.value = "";
     buildErrorLocation.value = undefined;
     const changes = editorChanges(key, value);
-    if (key === "world") {
-      void owner.stage(changes).catch((cause: unknown) => {
-        if (ownsConnection(active))
-          editor.error.value = cause instanceof Error ? cause.message : String(cause);
-      });
-    } else if (transaction) owner.drafts().stageTransaction(changes);
+    if (transaction) owner.drafts().stageTransaction(changes);
     else owner.drafts().stage(changes);
     const next = { ...optimistic.value };
     for (const change of changes) if (change.content !== null) next[change.key] = change.content;
@@ -1058,6 +1142,7 @@ export function useWorkspaceSession(input: {
     try {
       await flushWriteBuffers(active);
       requireConnection(active);
+      if (editingPaused.value) return false;
       await action(owner);
       requireConnection(active);
       applied = true;
@@ -1153,8 +1238,7 @@ export function useWorkspaceSession(input: {
       editor.busy.value = false;
     }
     if (editor.discardDrafts.value === discardChanges) editor.discardDrafts.value = undefined;
-    if (editor.beginHistoryStepWithLaunchEdits.value === beginHistoryStepWithLaunchEdits)
-      editor.beginHistoryStepWithLaunchEdits.value = undefined;
+    if (editor.historyStep.value === stepHistory) editor.historyStep.value = undefined;
     editor.changeCount.value = 0;
     if (editor.unsavedEdits.value === unsavedEditsCallback) editor.unsavedEdits.value = undefined;
     editor.pendingChanges.value = false;

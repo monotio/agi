@@ -18,7 +18,7 @@ import type { EngineApi } from "../engine/engineContext.ts";
 import type { ChooserItem } from "./commands/chooserItems.ts";
 import type { LessonSession } from "../lessons/lessonCheck.ts";
 import type { ReplyFormatter } from "../agent/workspaceAgent.ts";
-import type { ComputedRoomRemovalReview, ProjectSession } from "../project/projectSessionCore.ts";
+import type { ComputedRoomRemovalReview } from "../project/projectSessionCore.ts";
 import type { IconName } from "../ui/icons.ts";
 import type { BindingInfo } from "../../../src/logic/projectNames.ts";
 import type { Launch } from "../../../src/authoring/launches.ts";
@@ -279,12 +279,8 @@ export function createWorkspaceEditor(engine: EngineApi) {
   const canUndo = ref(false);
   const canRedo = ref(false);
   const busy = ref(false);
-  const beginHistoryStepWithLaunchEdits =
-    shallowRef<
-      (
-        session: ProjectSession,
-      ) => { current: () => boolean; finish: () => void; ready: Promise<boolean> } | undefined
-    >();
+  const historyStep =
+    shallowRef<(direction: "undo" | "redo", review?: ComputedRoomRemovalReview) => Promise<void>>();
   const error = ref("");
   const exitRefusal = ref(false);
   const split = ref(50);
@@ -389,46 +385,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     direction: "undo" | "redo",
     review?: ComputedRoomRemovalReview,
   ): Promise<void> {
-    const session = engine.getProjectSession();
-    if (!session || busy.value || readOnly.value) return;
-    const action = beginHistoryStepWithLaunchEdits.value?.(session);
-    if (!action) busy.value = true;
-    updatedParts.value = 0;
-    updateResult.value = "";
-    save.value = "Saving…";
-    error.value = "";
-    try {
-      if (action && (!(await action.ready) || !action.current() || readOnly.value)) return;
-      const outcome = direction === "undo" ? await session.undo(review) : await session.redo();
-      if (action && !action.current()) return;
-      if (outcome?.status === "reviewRequired") {
-        removalReview.value = outcome.review;
-        return;
-      }
-      removalReview.value = undefined;
-      if (outcome?.status === "diagnostics") {
-        const problem =
-          outcome.diagnostics.find(
-            (d) => d.severity === "error" && d.code !== "computed-room-jump",
-          ) ?? outcome.diagnostics.find((d) => d.severity === "error");
-        if (problem) error.value = `${problem.message} Change its references and try Undo again.`;
-      } else if (
-        outcome &&
-        !["committed", "draft", "diagnostics", "unchanged", "restartRequired"].includes(
-          outcome.status,
-        )
-      )
-        error.value =
-          ("diagnostics" in outcome &&
-            outcome.diagnostics.find((d) => d.severity === "error")?.message) ||
-          "This change needs a fresh room. Return to the room and retry.";
-    } catch (cause) {
-      if (!action || action.current())
-        error.value = String(cause instanceof Error ? cause.message : cause);
-    } finally {
-      if (action) action.finish();
-      else busy.value = false;
-    }
+    await historyStep.value?.(direction, review);
   }
   async function downloadUnsavedEdits(): Promise<void> {
     error.value = "";
@@ -552,7 +509,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     canUndo,
     canRedo,
     busy,
-    beginHistoryStepWithLaunchEdits,
+    historyStep,
     error,
     exitRefusal,
     split,
