@@ -1532,6 +1532,7 @@ defineExpose({
     <TouchControls
       v-if="touchControls && state.phase === 'running'"
       :disabled="agentBlocksGame || state.paused"
+      :keyboard-disabled="inputDisabled"
       :navigating="state.modal !== null"
       :hold="state.holdToMove"
       :profile="state.profile"
@@ -1540,7 +1541,7 @@ defineExpose({
       @direction="onTouchDirection"
       @key="onVirtualKey"
       @menu="onTouchMenu"
-      @keyboard="inputEl?.focus({ preventScroll: true })"
+      @keyboard="focusInput"
     />
 
     <!-- The slim strip under the stage: the one transport, then quiet key hints.

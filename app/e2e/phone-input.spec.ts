@@ -6,7 +6,7 @@ import { buildView } from "../../src/view/view.ts";
 import { buildObjectFile } from "../../src/agent/agentState.ts";
 import { SCREEN_WIDTH } from "../../src/types.ts";
 import { buildPublicGameZip } from "../src/archive/projectArchive.ts";
-import type { WorkerInbound } from "../src/worker/workerProtocol.ts";
+import type { WorkerInbound, WorkerOutbound } from "../src/worker/workerProtocol.ts";
 import { gameHint, isolateStorage, textHook, waitForCycles } from "./engineProbe.ts";
 
 test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
@@ -89,6 +89,47 @@ async function boot(
   await page.getByTestId("btn-resume-cached").click();
   await expect.poll(async () => (await textHook(page)).egoX).toBe(60);
 }
+
+test("Type accepts the first tap once the game command is ready @phone", async ({ page }) => {
+  await page.addInitScript(() => {
+    // Let the room start while the page is still waiting for its input-ready frame.
+    const onmessage = Object.getOwnPropertyDescriptor(Worker.prototype, "onmessage")!;
+    let holding = true;
+    let deliverFrame: (() => void) | undefined;
+    window.addEventListener(
+      "release-input-frame",
+      () => {
+        holding = false;
+        deliverFrame?.();
+        deliverFrame = undefined;
+      },
+      { once: true },
+    );
+    Object.defineProperty(Worker.prototype, "onmessage", {
+      ...onmessage,
+      set(this: Worker, listener: (event: MessageEvent<WorkerOutbound>) => void) {
+        onmessage.set!.call(this, (event: MessageEvent<WorkerOutbound>) => {
+          if (holding && event.data?.type === "frame" && event.data.inputReady)
+            deliverFrame = () => listener.call(this, event);
+          else listener.call(this, event);
+        });
+      },
+    });
+  });
+  await boot(page);
+  const command = page.getByRole("textbox", { name: "Game command", exact: true });
+  const pad = page.getByTestId("touch-controls");
+  const type = pad.getByRole("button", { name: "Keyboard", exact: true });
+  await expect(command).toBeDisabled();
+  await expect(pad.getByRole("button", { name: "Enter", exact: true })).toBeEnabled();
+  await expect(type).toBeDisabled();
+
+  await page.evaluate(() => window.dispatchEvent(new Event("release-input-frame")));
+  await expect(command).toBeEnabled();
+  await expect(command).not.toBeFocused();
+  await type.tap();
+  await expect(command).toBeFocused();
+});
 
 test("touch Backspace updates the engine-rendered parser draft @phone", async ({ page }) => {
   await boot(page);
