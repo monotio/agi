@@ -36,6 +36,9 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
   can still review the edits.
 - When the Agent retries an art change successfully, the updated artwork
   stays in the proposal for review.
+- Opening Agent while switching to Play now waits for the game and opens Ask.
+- Changing a flag number and switching it on right away keeps both edits.
+  Running a Launch waits for the changes to save.
 - Closing AI settings keeps the cursor in the Agent if you’ve started typing
   a message. On phones, Type becomes available as soon as the game can take
   a command.
@@ -56,6 +59,7 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
   Pressing Space on Help opens the explanation and Esc returns focus.
 - Quick open moves keyboard focus to a picture or animation you already
   have open. If you move to Parts while the editor loads, focus stays there.
+- Pressing Enter on an editor tab keeps the arrow keys working in the tab list.
 
 ## [1.3.1] - 2026-12-15
 
