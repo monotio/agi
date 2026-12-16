@@ -1948,6 +1948,101 @@ for (const scenario of [
   });
 }
 
+for (const scenario of [
+  "adds an unrelated test",
+  "changes one of two requested definitions",
+  "omits a requested name",
+  "retains an intended deletion",
+  "fixes the changed definition alongside an echoed entry",
+] as const) {
+  test(`Replacing tests repairs the named definitions (${scenario})`, async () => {
+    const { session } = fixture();
+    const testInput = (name: string, ticks = 0) => ({
+      name,
+      room: 1,
+      spawnX: null,
+      spawnY: null,
+      steps: ticks ? [{ action: "wait", ticks }] : [],
+      expect: null,
+      cycleBudget: null,
+      rngVersion: null,
+      setup: null,
+    });
+    const original = testInput("Opening");
+    const updated = testInput("Opening", 2);
+    const echo = testInput("Echo");
+    const retired = testInput("Retired");
+    const unrelated = testInput("Unrelated");
+    const needsNew = [
+      "changes one of two requested definitions",
+      "omits a requested name",
+    ].includes(scenario);
+    const failedTests = [
+      updated,
+      updated,
+      echo,
+      ...(needsNew ? [testInput("Arrival", 3)] : []),
+      ...(scenario === "adds an unrelated test" ? [retired] : []),
+    ];
+    const retryTests = {
+      "adds an unrelated test": [original, echo, retired, unrelated],
+      "changes one of two requested definitions": [original, echo, testInput("Arrival", 3)],
+      "omits a requested name": [updated, echo],
+      "retains an intended deletion": [updated, echo, retired],
+      "fixes the changed definition alongside an echoed entry": [updated, echo, unrelated],
+    }[scenario];
+    const replace = (id: string, tests: readonly ReturnType<typeof testInput>[]) => ({
+      id,
+      name: "write_game_tests",
+      input: { mode: "replace", names: null, tests },
+    });
+    const repaired = scenario === "fixes the changed definition alongside an echoed entry";
+    try {
+      await creatorSavesTests(session, [original, echo, retired]);
+      const { agent, results } = await runArtFollowup({
+        session,
+        autoApprove: true,
+        finishReasons: [
+          { test: "Opening", reason: "Its room is still being built." },
+          { test: "Echo", reason: "Its room is still being built." },
+          { test: "Retired", reason: "It is no longer needed." },
+          { test: "Unrelated", reason: "Its room is still being built." },
+          { test: "Arrival", reason: "Its room is still being built." },
+        ],
+        initial: [
+          { id: "logic", name: "write_logic", input: { room: 0, source: 'print("Hi"); return;' } },
+        ],
+        followup: [replace("duplicate", failedTests)],
+        retry: () => [replace("replacement", retryTests)],
+      });
+      assert.match(results["duplicate"]?.error ?? "", /Duplicate test name/);
+      assert.equal(results["replacement"]?.success, true, results["replacement"]?.error);
+      assert.equal(results["revised-finish"]?.success, repaired, results["revised-finish"]?.error);
+      const review = agent.pending();
+      assert.ok(review);
+      const changedTests = review.changes().find(({ key }) => key === "tests");
+      if (repaired) {
+        assert.ok(changedTests);
+        const { tests } = JSON.parse(String(changedTests.content));
+        assert.deepEqual(
+          tests.map(({ name }: { name: string }) => name),
+          retryTests.map(({ name }) => name),
+        );
+        assert.equal(tests[0].steps[0].ticks, 2);
+      } else {
+        assert.equal(changedTests, undefined);
+        assert.match(results["revised-finish"]?.error ?? "", /Repair or withdraw/);
+      }
+      assert.deepEqual(
+        JSON.parse(String(session.model.capture().read("tests")?.content)).tests[0].steps,
+        [],
+      );
+    } finally {
+      session.dispose();
+    }
+  });
+}
+
 for (const retry of [
   "restore source",
   "delete instead",
@@ -3035,6 +3130,122 @@ async function queuedFollowup(laterChange: "none" | "an additional picture" | "a
   } finally {
     secondQueued.resolve();
     session.dispose();
+  }
+}
+
+for (const read of ["read_document", "read_logic"] as const) {
+  for (const changeSign of [true, false]) {
+    test(`A queued follow-up keeps an answer current after ${read} (${changeSign ? "sign edit" : "vocabulary edit"})`, async () => {
+      const { session } = fixture();
+      const green = 'print("Green"); return;';
+      const yellow = 'print("Yellow"); return;';
+      const question = "What does the sign say?";
+      const readComplete = Promise.withResolvers<void>();
+      const continueAnswer = Promise.withResolvers<void>();
+      const initial = Promise.withResolvers<void>();
+      const finish = { id: "finish", name: "finish", input: { testReasons: [] } };
+      const requests: string[] = [];
+      const results: Record<string, AgentToolResult> = {};
+      const agent = createWorkspaceAgent({
+        session,
+        profileId: "2.936",
+        config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+        conversation: () => ({
+          setAvailableTools() {},
+          getTranscript: () => [],
+          appendToolResults(entries) {
+            for (const { toolCallId, result } of entries) results[toolCallId] = result;
+          },
+          async sendUserMessage(text, _images, options) {
+            requests.push(text);
+            if (requests.length === 1) {
+              await initial.promise;
+              return {
+                toolCalls: [
+                  {
+                    id: "paint",
+                    name: "write_picture",
+                    input: { room: 1, source: "vis 2\nfill 0,0\nend\n" },
+                  },
+                ],
+              };
+            }
+            if (requests.length === 2) {
+              return {
+                toolCalls: [
+                  {
+                    id: "read",
+                    name: read,
+                    input:
+                      read === "read_document"
+                        ? { key: "logic:0", offset: null, limit: null }
+                        : { num: 0, offset: null, limit: null },
+                  },
+                ],
+              };
+            }
+            if (options?.textOnly) return { text: "The sign says Yellow.", toolCalls: [] };
+            const write = changeSign
+              ? { id: "write", name: "write_logic", input: { room: 0, source: yellow } }
+              : {
+                  id: "write",
+                  name: "propose_changes",
+                  input: {
+                    label: "Vocabulary",
+                    changes: [{ key: "words", content: '[["look",1],["sign",2]]' }],
+                  },
+                };
+            return {
+              text: `Follow-up answer: ${changeSign ? "The sign was updated." : "SIGN was added."}`,
+              toolCalls: [write, finish],
+            };
+          },
+          async complete() {
+            readComplete.resolve();
+            await continueAnswer.promise;
+            return { text: "Follow-up answer: The sign says Green.", toolCalls: [] };
+          },
+        }),
+      });
+      agent.autoApprove = true;
+      try {
+        await session.submit({
+          proposal: session.model.propose(session.model.capture(), "Green sign", [
+            { key: "logic:0", content: green },
+          ]),
+          label: "Green sign",
+          origin: "logic",
+          author: "creator",
+        });
+        const running = agent.send("Repaint the room");
+        agent.steer(question);
+        initial.resolve();
+        await Promise.race([readComplete.promise, running]);
+        assert.equal(results["read"]?.success, true);
+        assert.match(results["read"]?.message ?? "", /Green/);
+        agent.steer(changeSign ? "Change the sign to Yellow" : "Add SIGN to the vocabulary");
+        continueAnswer.resolve();
+        await running;
+        const reply = agent
+          .current()
+          .messages.find((message) => message.result?.kind === "changes");
+        assert.ok(reply);
+        assert.equal(agent.reviewOutcome(reply.id), "Applied automatically");
+        assert.equal(session.model.capture().read("logic:0")?.content, changeSign ? yellow : green);
+        assert.match(reply.text, changeSign ? /The sign says Yellow/ : /The sign says Green/);
+        if (changeSign) {
+          assert.doesNotMatch(reply.text, /The sign says Green/);
+          assert.ok(requests.at(-1)?.includes(question));
+        } else {
+          assert.equal(requests.length, 3);
+          assert.equal(session.model.capture().read("words")?.content, '[["look",1],["sign",2]]');
+        }
+      } finally {
+        initial.resolve();
+        continueAnswer.resolve();
+        session.dispose();
+      }
+    });
   }
 }
 

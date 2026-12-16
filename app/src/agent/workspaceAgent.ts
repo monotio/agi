@@ -996,10 +996,12 @@ export function createWorkspaceAgent(options: Options) {
     let awaitingFollowupAnswer = false;
     let followupAnswerStart = 0;
     let followupQuestions: readonly string[] = [];
+    const followupReads = new Map<string, ProjectContent | undefined>();
     let followupAnswers: {
       text: string;
       questions: readonly string[];
       changes?: readonly ProjectChange[] | undefined;
+      reads: readonly (readonly [string, ProjectContent | undefined])[];
       needsHandover: boolean;
     }[] = [];
     let revision: FollowupRevision | undefined;
@@ -1007,6 +1009,7 @@ export function createWorkspaceAgent(options: Options) {
       if (!revision) return;
       followupAnswers.length = Math.min(followupAnswers.length, revision.answerStart);
       followupAnswerStart = Math.min(followupAnswerStart, revision.answerStart);
+      followupReads.clear();
       awaitingFollowupAnswer = true;
       revision = undefined;
     }
@@ -1033,10 +1036,12 @@ export function createWorkspaceAgent(options: Options) {
       const answer = followupReply(turn);
       if (!answer) return;
       const changes = readOnly ? undefined : revisionProposal()?.changes();
+      const written = new Set(changes?.map(({ key }) => key));
       followupAnswers[followupAnswerStart] = {
         text: answer,
         questions: followupQuestions,
         changes,
+        reads: [...followupReads].filter(([key]) => !written.has(key)),
         needsHandover: !readOnly && (!changes || changes.length > 0),
       };
       awaitingFollowupAnswer = false;
@@ -1059,6 +1064,7 @@ export function createWorkspaceAgent(options: Options) {
         };
       awaitingFollowupAnswer = true;
       followupAnswerStart = followupAnswers.length;
+      followupReads.clear();
       const questions = receiving.map((step) => step.text);
       followupQuestions = textOnly ? [...refresh, ...followupQuestions, ...questions] : questions;
       const instruction = textOnly
@@ -1684,6 +1690,14 @@ export function createWorkspaceAgent(options: Options) {
                 documents = native.documents(resourceKeys);
                 dependencies = native.documents(["words", "inventory"]);
               }
+              if (!readOnly && followupQuestions.length) {
+                // Native reads use the authored representation when the working proposal verifies it.
+                const readDocuments =
+                  call.name === "read_document"
+                    ? documents
+                    : (revisionProposal()?.documents() ?? documents);
+                for (const key of resourceKeys) followupReads.set(key, readDocuments[key]);
+              }
               for (const key of resourceKeys) {
                 const content = documents[key];
                 if (content === undefined) continue;
@@ -1786,12 +1800,13 @@ export function createWorkspaceAgent(options: Options) {
           const documents = candidate.documents();
           const changeCount = candidate.changes().length;
           followupAnswers = followupAnswers.filter(
-            ({ changes, needsHandover, questions }, index) => {
-              // A later question can add work while the earlier answer's changes still stand.
-              const current = changes
-                ? (index !== followupAnswerStart || changes.length === changeCount) &&
-                  changes.every(({ key, content }) => sameProjectContent(content, documents[key]))
-                : !needsHandover;
+            ({ changes, reads, needsHandover, questions }, index) => {
+              const current =
+                reads.every(([key, content]) => sameProjectContent(content, documents[key])) &&
+                (changes
+                  ? (index !== followupAnswerStart || changes.length === changeCount) &&
+                    changes.every(({ key, content }) => sameProjectContent(content, documents[key]))
+                  : !needsHandover);
               if (!current) {
                 awaitingFollowupAnswer = true;
                 refresh.push(...questions);

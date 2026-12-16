@@ -1,7 +1,10 @@
 import type { AgentToolResult } from "../../../src/agent/agentState.ts";
 import { sameGameTestDefinition } from "../../../src/agent/gameTestComparison.ts";
-import type { GameTest } from "../../../src/agent/gameTestFormat.ts";
-import { readGameTestReviewSide } from "../../../src/agent/gameTestReview.ts";
+import { validateGameTest, type GameTest } from "../../../src/agent/gameTestFormat.ts";
+import {
+  gameTestDefinitionChanges,
+  readGameTestReviewSide,
+} from "../../../src/agent/gameTestReview.ts";
 import { sameProjectContent, type ProjectContent } from "../../../src/authoring/projectContent.ts";
 import { renderPicture } from "../../../src/picture/renderer.ts";
 import { compilePictureSource } from "../../../src/picture/source.ts";
@@ -264,9 +267,7 @@ function editContents(documents: Documents, profileId: ProfileId) {
           const test = tests.find(({ name }) => name === part.name);
           return test && [test];
         }
-        return part.names.every((name) => tests.some((test) => test.name === name))
-          ? [...tests]
-          : undefined;
+        return [...tests];
       }
       if (part.kind === "generated picture") {
         const planes = picture(key);
@@ -330,9 +331,51 @@ interface RejectedEdit {
   before: EditContent | undefined;
   removal: boolean;
   originalArtwork: EditContent | undefined;
+  changedTestNames?: ReadonlySet<string>;
   pictureVisualWrite?: Uint8Array;
   writtenLoops?: Set<number>;
   repaired?: EditContent | null;
+}
+
+function changedReplacementNames(
+  definitions: readonly { name: string }[],
+  before: readonly GameTest[],
+  profileId: ProfileId,
+): ReadonlySet<string> {
+  const changed = new Set<string>();
+  for (const definition of definitions) {
+    try {
+      const test = validateGameTest(definition, "test", PROFILES[profileId]);
+      if (
+        !sameGameTestDefinition(
+          before.find(({ name }) => name === test.name),
+          test,
+        )
+      )
+        changed.add(test.name);
+    } catch {
+      // The retry must supply a usable definition for an invalid named entry.
+      changed.add(definition.name);
+    }
+  }
+  return changed;
+}
+
+function repairedTestReplacement(
+  names: readonly string[],
+  edited: RejectedEdit,
+  after: EditContent | undefined,
+): boolean {
+  if (!Array.isArray(after) || !names.every((name) => after.some((test) => test.name === name)))
+    return false;
+  const before = Array.isArray(edited.before) ? edited.before : [];
+  const intendedRemovals = before.filter(({ name }) => !names.includes(name));
+  if (intendedRemovals.some(({ name }) => after.some((test) => test.name === name))) return false;
+  const changes = new Set(gameTestDefinitionChanges(before, after).map(({ name }) => name));
+  const required = edited.changedTestNames;
+  return required?.size
+    ? [...required].every((name) => changes.has(name))
+    : intendedRemovals.length > 0 || names.some((name) => changes.has(name));
 }
 
 /** Track failed targets against the content a follow-up can hand over. */
@@ -383,6 +426,15 @@ export function createRevisionEdits(profileId: ProfileId) {
               target,
               before,
               removal: target.content === null,
+              ...(target.part?.kind === "game tests replacement"
+                ? {
+                    changedTestNames: changedReplacementNames(
+                      input["tests"] as readonly { name: string }[],
+                      Array.isArray(before) ? before : [],
+                      profileId,
+                    ),
+                  }
+                : {}),
               // Keep the first artwork baseline across failed retries.
               originalArtwork: prior
                 ? prior.originalArtwork
@@ -479,6 +531,8 @@ export function createRevisionEdits(profileId: ProfileId) {
           if (!completesLoops && sameEditContent(oldContent, newContent)) continue;
           if (
             newContent === UNREADABLE_TESTS ||
+            (part?.kind === "game tests replacement" &&
+              !repairedTestReplacement(part.names, edit, newContent)) ||
             edit.removal !== (newContent === undefined) ||
             sameEditContent(edit.before, newContent)
           )
