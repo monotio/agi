@@ -1,6 +1,7 @@
 import type { AgentToolResult } from "../../../src/agent/agentState.ts";
 import { sameGameTestDefinition } from "../../../src/agent/gameTestComparison.ts";
-import { validateGameTest, type GameTest } from "../../../src/agent/gameTestFormat.ts";
+import { resolveGameTestEdit } from "../../../src/agent/gameTestsEdit.ts";
+import type { GameTest } from "../../../src/agent/gameTestFormat.ts";
 import {
   gameTestDefinitionChanges,
   readGameTestReviewSide,
@@ -24,7 +25,7 @@ type EditPart =
   | { kind: "item priority"; itemId: string }
   | { kind: "generated picture"; includePriority: boolean }
   | { kind: "game test"; name: string }
-  | { kind: "game tests replacement"; names: readonly string[] };
+  | { kind: "game tests replacement"; names: readonly string[]; changedNames: readonly string[] };
 
 interface EditTarget {
   key: string;
@@ -37,12 +38,16 @@ function validResourceIndex(value: unknown, maximum: number): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= maximum;
 }
 
-function gameTestTargets(input: Record<string, unknown>): readonly EditTarget[] {
+function gameTestTargets(
+  input: Record<string, unknown>,
+  baseline?: { tests: readonly GameTest[]; profileId: ProfileId },
+): readonly EditTarget[] {
   const mode = input["mode"] ?? "merge";
   if (mode !== "merge" && mode !== "remove" && mode !== "replace") return [];
   const entries = mode === "remove" ? input["names"] : input["tests"];
   if (!Array.isArray(entries) || !entries.length) return [];
-  const names: string[] = [];
+  const names = new Set<string>();
+  const changed = new Set<string>();
   for (const entry of entries as unknown[]) {
     const name =
       mode === "remove"
@@ -51,13 +56,34 @@ function gameTestTargets(input: Record<string, unknown>): readonly EditTarget[] 
           ? entry.name
           : undefined;
     if (typeof name !== "string" || !name.length) return [];
-    names.push(name);
+    names.add(name);
+    if (!baseline || mode === "remove") continue;
+    const previous = baseline.tests.find((test) => test.name === name);
+    try {
+      const resolved = resolveGameTestEdit(
+        entry,
+        "test",
+        PROFILES[baseline.profileId],
+        mode === "merge" ? previous : undefined,
+      );
+      if (!sameGameTestDefinition(previous, resolved)) changed.add(name);
+    } catch {
+      // A malformed named definition still needs a usable correction.
+      changed.add(name);
+    }
   }
   if (mode === "replace")
     return [
-      { key: "tests", part: { kind: "game tests replacement", names: [...new Set(names)].sort() } },
+      {
+        key: "tests",
+        part: {
+          kind: "game tests replacement",
+          names: [...names].sort(),
+          changedNames: [...changed].sort(),
+        },
+      },
     ];
-  return names.map((name) => ({
+  return [...(changed.size ? changed : names)].map((name) => ({
     key: "tests",
     part: { kind: "game test", name },
     ...(mode === "remove" ? { content: null } : {}),
@@ -251,7 +277,12 @@ function editContents(documents: Documents, profileId: ProfileId) {
     return pictures.get(key);
   }
 
+  function tests() {
+    return (gameTests ??= readGameTestReviewSide(documents["tests"], profile));
+  }
+
   return {
+    tests,
     picture,
     hasPriority(key: string) {
       return picture(key)?.priority.some((priority) => priority !== 4) ?? false;
@@ -260,14 +291,13 @@ function editContents(documents: Documents, profileId: ProfileId) {
       const content = documents[key];
       if (!part || content === undefined) return content;
       if (part.kind === "game test" || part.kind === "game tests replacement") {
-        gameTests ??= readGameTestReviewSide(content, profile);
-        if (gameTests.cause) return UNREADABLE_TESTS;
-        const tests = gameTests.tests;
+        const side = tests();
+        if (side.cause) return UNREADABLE_TESTS;
         if (part.kind === "game test") {
-          const test = tests.find(({ name }) => name === part.name);
+          const test = side.tests.find(({ name }) => name === part.name);
           return test && [test];
         }
-        return [...tests];
+        return [...side.tests];
       }
       if (part.kind === "generated picture") {
         const planes = picture(key);
@@ -331,38 +361,13 @@ interface RejectedEdit {
   before: EditContent | undefined;
   removal: boolean;
   originalArtwork: EditContent | undefined;
-  changedTestNames?: ReadonlySet<string>;
   pictureVisualWrite?: Uint8Array;
   writtenLoops?: Set<number>;
   repaired?: EditContent | null;
 }
 
-function changedReplacementNames(
-  definitions: readonly { name: string }[],
-  before: readonly GameTest[],
-  profileId: ProfileId,
-): ReadonlySet<string> {
-  const changed = new Set<string>();
-  for (const definition of definitions) {
-    try {
-      const test = validateGameTest(definition, "test", PROFILES[profileId]);
-      if (
-        !sameGameTestDefinition(
-          before.find(({ name }) => name === test.name),
-          test,
-        )
-      )
-        changed.add(test.name);
-    } catch {
-      // The retry must supply a usable definition for an invalid named entry.
-      changed.add(definition.name);
-    }
-  }
-  return changed;
-}
-
 function repairedTestReplacement(
-  names: readonly string[],
+  { names, changedNames }: Extract<EditPart, { kind: "game tests replacement" }>,
   edited: RejectedEdit,
   after: EditContent | undefined,
 ): boolean {
@@ -372,9 +377,8 @@ function repairedTestReplacement(
   const intendedRemovals = before.filter(({ name }) => !names.includes(name));
   if (intendedRemovals.some(({ name }) => after.some((test) => test.name === name))) return false;
   const changes = new Set(gameTestDefinitionChanges(before, after).map(({ name }) => name));
-  const required = edited.changedTestNames;
-  return required?.size
-    ? [...required].every((name) => changes.has(name))
+  return changedNames.length
+    ? changedNames.every((name) => changes.has(name))
     : intendedRemovals.length > 0 || names.some((name) => changes.has(name));
 }
 
@@ -413,12 +417,16 @@ export function createRevisionEdits(profileId: ProfileId) {
             return;
           }
           const content = editContents(after, profileId);
-          const changed = targets.filter(
+          const failedTargets =
+            name === "write_game_tests" && input["mode"] !== "remove"
+              ? gameTestTargets(input, { tests: content.tests().tests, profileId })
+              : targets;
+          const changed = failedTargets.filter(
             (target) =>
               target.content === undefined ||
               !sameEditContent(target.content, content.read(target)),
           );
-          for (const target of changed.length ? changed : targets) {
+          for (const target of changed.length ? changed : failedTargets) {
             const id = JSON.stringify([target.key, target.part, target.generatedViewReplacement]);
             const prior = rejected.get(id);
             const before = content.read(target);
@@ -426,15 +434,6 @@ export function createRevisionEdits(profileId: ProfileId) {
               target,
               before,
               removal: target.content === null,
-              ...(target.part?.kind === "game tests replacement"
-                ? {
-                    changedTestNames: changedReplacementNames(
-                      input["tests"] as readonly { name: string }[],
-                      Array.isArray(before) ? before : [],
-                      profileId,
-                    ),
-                  }
-                : {}),
               // Keep the first artwork baseline across failed retries.
               originalArtwork: prior
                 ? prior.originalArtwork
@@ -532,7 +531,7 @@ export function createRevisionEdits(profileId: ProfileId) {
           if (
             newContent === UNREADABLE_TESTS ||
             (part?.kind === "game tests replacement" &&
-              !repairedTestReplacement(part.names, edit, newContent)) ||
+              !repairedTestReplacement(part, edit, newContent)) ||
             edit.removal !== (newContent === undefined) ||
             sameEditContent(edit.before, newContent)
           )

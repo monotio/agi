@@ -1129,18 +1129,25 @@ test("recorded test reads omit opaque setup and paginate complete editable defin
   );
 });
 
-test("merge edits preserve opaque recorded setup when the model omits it or sends null", () => {
+test("merge edits preserve the recorded setup and legacy RNG when the model omits them or sends null", () => {
   const state = world();
   const setup = { image: recordSetupImage(state) };
-  state.testsPayload = serializeGameTests([{ ...takeKey, setup }]);
+  state.testsPayload = serializeGameTests([{ ...takeKey, setup, rngVersion: 1 }]);
   for (const supplied of [undefined, null]) {
     const result = executeAgentTool(state, "write_game_tests", {
       mode: "merge",
       names: null,
-      tests: [{ ...takeKey, ...(supplied === undefined ? {} : { setup: supplied }) }],
+      tests: [
+        {
+          ...takeKey,
+          ...(supplied === undefined ? {} : { setup: supplied, rngVersion: supplied }),
+        },
+      ],
     });
     assert.equal(result.success, true, result.error ?? "");
-    assert.deepEqual(parseGameTests(state.testsPayload).tests[0]!.setup, setup);
+    const stored: GameTest = parseGameTests(state.testsPayload).tests[0]!;
+    assert.deepEqual(stored.setup, setup);
+    assert.equal(stored.rngVersion, 1);
   }
   const replaced = executeAgentTool(state, "write_game_tests", {
     mode: "replace",
@@ -1148,7 +1155,9 @@ test("merge edits preserve opaque recorded setup when the model omits it or send
     tests: [takeKey],
   });
   assert.equal(replaced.success, true, replaced.error ?? "");
-  assert.equal(parseGameTests(state.testsPayload).tests[0]!.setup, undefined);
+  const stored = parseGameTests(state.testsPayload).tests[0]!;
+  assert.equal(stored.setup, undefined);
+  assert.equal(stored.rngVersion, undefined);
 });
 
 test("test-read summaries remain bounded at capacity and JSON pages preserve escaped text", () => {

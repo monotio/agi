@@ -1948,9 +1948,79 @@ for (const scenario of [
   });
 }
 
+{
+  const opening = { name: "Opening", room: 1, steps: [] };
+  const arrival = { ...opening, name: "Arrival" };
+  const changed = { ...opening, room: 2 };
+  const added = { ...opening, name: "Lake" };
+  const duplicate = [changed, arrival, changed];
+  const write = (id: string, tests: readonly unknown[]) => ({
+    id,
+    name: "write_game_tests",
+    input: { mode: "merge", names: null, tests },
+  });
+  for (const [scenario, requested, retry, expected] of [
+    ["corrected batch", duplicate, [arrival, changed], changed],
+    ["duplicate echoes and a new test", [arrival, added, arrival], [added, arrival], added],
+    ["invalid named entry", [{ ...changed, room: 0 }, arrival], [arrival, changed], changed],
+    ["partial correction", [opening, changed, added, arrival], [opening, added], null],
+    ["unrelated write", duplicate, [added], null],
+    ["unchanged retry", duplicate, [opening, arrival], null],
+  ] as const) {
+    test(`Merging tests hands over the corrected definitions (${scenario})`, async () => {
+      const { session } = fixture();
+      try {
+        await creatorSavesTests(session, [opening, { ...arrival, rngVersion: 1 }]);
+        const { agent, results } = await runArtFollowup({
+          session,
+          finishReasons: [opening, arrival, added].map(({ name }) => ({
+            test: name,
+            reason: "Its room is still being built.",
+          })),
+          initial: [
+            {
+              id: "logic",
+              name: "write_logic",
+              input: { room: 0, source: 'print("Hi"); return;' },
+            },
+          ],
+          followup: [write("bad", requested), write("again", [...requested].reverse())],
+          retry: () => [write("retry", retry)],
+        });
+        for (const id of ["bad", "again"])
+          assert.match(
+            results[id]?.error ?? "",
+            scenario === "invalid named entry" ? /room must/ : /Duplicate test name/,
+          );
+        assert.equal(results["retry"]?.success, true, results["retry"]?.error);
+        assert.equal(
+          results["revised-finish"]?.success,
+          !!expected,
+          results["revised-finish"]?.error,
+        );
+        const review = agent.pending();
+        assert.ok(review);
+        const content = review.changes().find(({ key }) => key === "tests")?.content;
+        if (expected) {
+          assert.equal(roomOf(content, expected.name), expected.room);
+          assert.equal(
+            JSON.parse(String(content)).tests.find(
+              (entry: { name: string }) => entry.name === "Arrival",
+            ).rngVersion,
+            1,
+          );
+        } else assert.equal(content, undefined);
+      } finally {
+        session.dispose();
+      }
+    });
+  }
+}
+
 for (const scenario of [
   "adds an unrelated test",
   "changes one of two requested definitions",
+  "echoes a required change in a second failed batch",
   "omits a requested name",
   "retains an intended deletion",
   "fixes the changed definition alongside an echoed entry",
@@ -1975,6 +2045,7 @@ for (const scenario of [
     const unrelated = testInput("Unrelated");
     const needsNew = [
       "changes one of two requested definitions",
+      "echoes a required change in a second failed batch",
       "omits a requested name",
     ].includes(scenario);
     const failedTests = [
@@ -1987,6 +2058,11 @@ for (const scenario of [
     const retryTests = {
       "adds an unrelated test": [original, echo, retired, unrelated],
       "changes one of two requested definitions": [original, echo, testInput("Arrival", 3)],
+      "echoes a required change in a second failed batch": [
+        original,
+        echo,
+        testInput("Arrival", 3),
+      ],
       "omits a requested name": [updated, echo],
       "retains an intended deletion": [updated, echo, retired],
       "fixes the changed definition alongside an echoed entry": [updated, echo, unrelated],
@@ -2012,10 +2088,17 @@ for (const scenario of [
         initial: [
           { id: "logic", name: "write_logic", input: { room: 0, source: 'print("Hi"); return;' } },
         ],
-        followup: [replace("duplicate", failedTests)],
+        followup: [
+          replace("duplicate", failedTests),
+          ...(scenario === "echoes a required change in a second failed batch"
+            ? [replace("again", [echo, testInput("Arrival", 3), original, original])]
+            : []),
+        ],
         retry: () => [replace("replacement", retryTests)],
       });
       assert.match(results["duplicate"]?.error ?? "", /Duplicate test name/);
+      if (scenario === "echoes a required change in a second failed batch")
+        assert.match(results["again"]?.error ?? "", /Duplicate test name/);
       assert.equal(results["replacement"]?.success, true, results["replacement"]?.error);
       assert.equal(results["revised-finish"]?.success, repaired, results["revised-finish"]?.error);
       const review = agent.pending();

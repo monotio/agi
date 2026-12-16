@@ -24,6 +24,23 @@ export class GameTestsEditError extends Error {
   }
 }
 
+/** Resolve an editable definition against the recording it updates, if any. */
+export function resolveGameTestEdit(
+  value: unknown,
+  label: string,
+  profile: AgiProfile,
+  previous?: GameTest,
+): GameTest {
+  const validated = validateGameTest(value, label, profile);
+  return {
+    ...validated,
+    ...((value as Record<string, unknown>)["rngVersion"] == null && previous?.rngVersion === 1
+      ? { rngVersion: 1 as const }
+      : {}),
+    ...(!validated.setup && previous?.setup ? { setup: previous.setup } : {}),
+  };
+}
+
 export function editGameTests(
   input: {
     readonly document: string | Uint8Array | undefined;
@@ -96,18 +113,13 @@ export function editGameTests(
             `${op.kind} needs at least one test in tests.`,
           );
         written = tests.map((test, index) => {
-          const validated = validateGameTest(test, `tests[${index}]`, input.profile);
-          const previous = stored.find(
-            (entry) => entry.name === (op.kind === "update" ? op.name : validated.name),
+          const name = op.kind === "update" ? op.name : test?.name;
+          return resolveGameTestEdit(
+            test,
+            `tests[${index}]`,
+            input.profile,
+            stored.find((entry) => entry.name === name),
           );
-          return {
-            ...validated,
-            ...((test as Record<string, unknown>)["rngVersion"] == null &&
-            previous?.rngVersion === 1
-              ? { rngVersion: 1 as const }
-              : {}),
-            ...(!validated.setup && previous?.setup ? { setup: previous.setup } : {}),
-          };
         });
       }
       const seen = new Set<string>();
