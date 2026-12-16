@@ -1363,6 +1363,36 @@ for (const [name, room, spawnX, steps] of [
   });
 }
 
+test("a stored planned exit accepts replies consumed in this room or an earlier room", () => {
+  const state = world(PLANNED_EXITS_LOGIC);
+  state.container.putResource(
+    "logic",
+    2,
+    assembleLogic(PLANNED_EXITS_LOGIC.replace("new.room(2)", "new.room(3)"), {
+      dictionary: DICTIONARY,
+    }).payload,
+  );
+  state.authoring.world.rooms["3"] = { title: "Future", description: "", exits: {} };
+  const reply = { action: "answer", answer: "Ada" };
+  const prompt = { action: "command", command: "look" };
+  const exit = { action: "command", command: "dont" };
+  for (const [name, steps, passed] of [
+    ["reply consumed in room 2", [exit, reply, prompt, exit], true],
+    ["reply consumed in room 1", [reply, prompt, exit, exit], true],
+    ["one reply still queued", [reply, reply, prompt, exit, exit], false],
+  ] as const) {
+    const scenario = { name, room: 1, steps, expect: { room: 3 } };
+    const probe = playtestRoom(state, scenario);
+    assert.equal(probe.success, true, probe.error);
+    assert.equal(probe.details?.["plannedRoom"], 3);
+    assert.match(probe.message ?? "", /steps and expectations after the transition were not run/);
+    const write = executeAgentTool(state, "write_game_tests", { tests: [scenario] });
+    assert.equal(write.success, true, write.error);
+    const run = executeAgentTool(state, "run_game_tests", { names: [name] });
+    assert.equal(run.success, passed, run.error ?? name);
+  }
+});
+
 test("a stored planned exit leaves unfinished actions and assertions failing", () => {
   const state = world(PLANNED_EXITS_LOGIC);
   state.authoring.world.rooms["2"] = { title: "Future", description: "", exits: {} };

@@ -1501,7 +1501,10 @@ export function playtestRoom(
       reached !== undefined &&
       Object.hasOwn(state.authoring.world.rooms, String(reached))
     )
-      return simulation.result(true, "reached_planned_room", undefined, { plannedRoom: reached });
+      return simulation.result(true, "reached_planned_room", undefined, {
+        plannedRoom: reached,
+        pendingAnswers: simulation.answers.length,
+      });
     const details = {
       failures: [
         stepFailure ??

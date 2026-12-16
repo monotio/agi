@@ -115,9 +115,7 @@ function plannedExitTarget(session: AgentSessionState, test: GameTest): number |
     !["command", "move", "direction", "wait", "key", "enter"].includes(String(step["action"])) ||
     Object.entries(expected).some(
       ([key, value]) => key !== "room" && value != null && !(Array.isArray(value) && !value.length),
-    ) ||
-    // The full simulator normally checks unused replies after the steps end.
-    test.steps.some((step) => step["action"] === "answer")
+    )
   )
     return undefined;
   const until = step["until"] as UntilPredicate | null;
@@ -294,6 +292,8 @@ function testEvidenceKey(session: AgentSessionState, test: GameTest): string {
 
 /** A missing room interrupts the tick, so only a terminal transition can complete the test. */
 function completedPlannedExit(test: GameTest, details: Record<string, unknown>): boolean {
+  // The missing room interrupts the simulator before its usual unused-reply check.
+  if (details["pendingAnswers"] !== 0) return false;
   const step = test.steps.at(-1)!;
   const observed = (details["steps"] as readonly Record<string, unknown>[] | undefined)?.at(-1);
   if (observed?.["index"] !== test.steps.length - 1) return false;
