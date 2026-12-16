@@ -102,11 +102,19 @@ export function createInput(ctx: WorkerContext) {
 
   function waitsForParser(event: ParserInput): boolean {
     const input = ctx.run.input;
+    const engine = ctx.run.engine;
+    // A resumed pass can restart before its next parser poll. Keep a new
+    // submission in the recorded deferred batch until that pass completes.
+    if (
+      event.kind === "input" &&
+      (engine?.continuationPending || engine?.executionYieldPending || engine?.roomEntryPending)
+    )
+      return true;
     // Keep an uninterrupted batch of raw keys together for the native poll.
     return (
       input.inputBuffer.length > 0 ||
       (event.kind !== "key" &&
-        (input.keyQueue.some(characterKey) || ctx.run.engine?.hasQueuedKey(characterKey) === true))
+        (input.keyQueue.some(characterKey) || engine?.hasQueuedKey(characterKey) === true))
     );
   }
 

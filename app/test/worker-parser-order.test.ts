@@ -270,6 +270,113 @@ for (const modal of ["print", "quit", "save", "restore"] as const) {
   });
 }
 
+for (const [choice, pending] of [
+  ["Enter", "draft"],
+  ["Enter", "line"],
+  ["Enter", "line during prompt"],
+  ["f16", "line and key"],
+  ["decline", "draft"],
+  ["decline", "line"],
+] as const) {
+  const outcome = choice === "decline" ? "declining restart keeps" : `restart via ${choice} drops`;
+  test(`${outcome} the pending ${pending}, live and in History`, () => {
+    const { ctx, container, control, presentation, edit, submit, enter, poll } = parserGame(`
+      if (said(10)) { ${choice === "f16" ? "set(f16);" : ""} restart.game(); }
+      if (said(11)) { display(10,0,"Look ran"); }
+      if (said(12)) { display(11,0,"Fresh input"); }
+    `);
+    onWorkerMessage(ctx, {
+      type: "boot",
+      files: Object.fromEntries(container.files),
+      words: [
+        ["restart", 10],
+        ["look", 11],
+        ["fresh", 12],
+      ],
+    });
+    ctx.fns.stopTimers();
+    poll();
+    const engine = ctx.run.engine!;
+    const link = { sendInput: submit, sendEdit: edit };
+    submitBrowserLine(link, "restart");
+    if (pending !== "line during prompt") {
+      edit("look");
+      if (pending !== "draft") submitBrowserLine(link, "look");
+      if (pending === "line and key") ctx.fns.onKey({ type: "key", code: 65 });
+    }
+    poll();
+    if (choice !== "f16") {
+      assert.equal(engine.hostInteraction?.kind, "confirm");
+      presentation.length = 0;
+      if (pending === "line during prompt") submitBrowserLine(link, "look");
+      if (choice === "Enter") enter();
+      else ctx.fns.onKey({ type: "key", code: 27 });
+    }
+    poll();
+    poll();
+    const expectedDraft = choice === "decline" && pending === "draft" ? "look" : "";
+    const expectedLook = choice === "decline" && pending === "line";
+    const check = (run: typeof engine) => {
+      assert.equal(run.runResetSerial, choice === "decline" ? 0 : 1);
+      assert.equal(run.inputEdit, expectedDraft);
+      assert.equal(run.textRow(10).includes("Look ran"), expectedLook);
+    };
+    check(engine);
+    if (pending === "draft" && choice === "Enter")
+      assert.equal(presentation.findLast((m) => m.type === "inputEdit")?.text, "");
+    ctx.fns.historyEnd("eject");
+    const [segment] = collectSegments(control);
+    assert.ok(segment);
+    const replay = replayHistorySegment(segment);
+    assert.equal(replay.error, null);
+    assert.equal(replay.diverged, null);
+    assert.equal(replay.incompatible, null);
+    check(replay.ctx.run.engine!);
+    if (pending === "line during prompt") {
+      // Released workers buffered this line immediately, even during the prompt.
+      const legacy = structuredClone(segment);
+      const look = legacy.events.find((e) => e.cause.kind === "input" && e.cause.text === "look");
+      assert.ok(look?.cause.kind === "input" && look.cause.deferred);
+      delete look.cause.deferred;
+      const released = replayHistorySegment(legacy);
+      assert.equal(released.error, null);
+      assert.equal(released.diverged, null);
+      assert.match(released.ctx.run.engine!.textRow(10), /Look ran/);
+    }
+    submitBrowserLine(link, "fresh");
+    poll();
+    assert.match(engine.textRow(11), /Fresh input/);
+  });
+}
+
+test("keys queued before restart leave the new game's restore slot for the player to choose", () => {
+  const { ctx, control, edit, enter, submit, poll, answer } = parserGame(`
+    if (isset(f6)) { restore.game(); }
+    if (isset(f2)) { set(f16); restart.game(); }
+  `);
+  const image = Buffer.from(ctx.run.engine!.serialize()).toString("base64");
+  submit("restart");
+  edit("look");
+  enter();
+  ctx.fns.onKey({ type: "key", code: 0x5000 });
+  poll();
+  answer(
+    "saveList",
+    JSON.stringify([
+      { slot: 1, image },
+      { slot: 2, image },
+    ]),
+  );
+  poll();
+  assert.ok(!control.some((m) => m.type === "hostRequest" && m.op === "restore"));
+  enter();
+  const read = control.findLast((m) => m.type === "hostRequest");
+  assert.ok(read?.type === "hostRequest" && read.op === "restore");
+  assert.equal(read.context["slot"], 1);
+  answer("restore", image);
+  assert.equal(ctx.run.engine!.modalKind, null);
+});
+
 test("history replays a draft from its arrival and from a pending anchor, retaining released edit timing", () => {
   const { ctx, control, enter, edit } = parserGame();
   ctx.fns.historyResume();

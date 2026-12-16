@@ -31,8 +31,17 @@ export function createCycle(ctx: WorkerContext) {
     // branch below.
     if (ctx.fns.debugStoppedHeld()) return false;
     const armedSerial = engine.executionControlActive ? engine.completedCycleSerial : null;
+    const resetSerial = engine.runResetSerial;
     run();
-    ctx.fns.flushParserInput();
+    // Abandon type-ahead before it can enter the restarted game. Released
+    // histories have no deferred batch and keep their recorded input order.
+    if (
+      ctx.run.engine === engine &&
+      engine.runResetSerial !== resetSerial &&
+      ctx.run.input.deferredInput.length > 0
+    )
+      ctx.host.roomInputBoundary?.();
+    else ctx.fns.flushParserInput();
     // Timed confirmations can finish at any resumed tick entry, including
     // host answers and queued input outside the host poll.
     if (ctx.run.input.keyWaiting && !engine.awaitingKey && !engine.hostInteractionPending)
