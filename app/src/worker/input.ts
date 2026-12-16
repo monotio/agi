@@ -168,13 +168,25 @@ export function createInput(ctx: WorkerContext) {
     if (!queue.length || ctx.fns.debugStoppedHeld()) return;
     // A recorded host wait and its resumed logic form one tick operation.
     // Keep queued mirrors outside that operation until the answer lands.
-    if (!ctx.run.engine?.awaitingHostAnswer) {
+    const engine = ctx.run.engine;
+    if (!engine) return;
+    if (!engine.awaitingHostAnswer && engine.modalKind === null) {
       while (queue.length > 0 && !waitsForParser(queue[0]!)) applyParserInput(queue.shift()!);
     }
-    // A line can wait across a modal or a have.key suspension. Let the next
-    // raw key answer that wait while the parser still owns its queued lines.
     if (queue.length && needsRawKey()) {
-      const next = queue.findIndex((event) => event.kind === "key");
+      // A have.key loop reads the next raw key. A dialog can take an
+      // independent key, but the Enter submitting a later draft stays with it.
+      const keyWait = engine.hostInteraction?.kind === "key";
+      let hasDraft = false;
+      const next = queue.findIndex((event) => {
+        if (event.kind !== "key") {
+          hasDraft = event.kind === "edit" && event.text.length > 0;
+          return false;
+        }
+        const submitsDraft = hasDraft && (event.code & 0xff) === AGI_KEY.ENTER;
+        hasDraft = false;
+        return keyWait || !submitsDraft;
+      });
       if (next >= 0) applyParserInput(queue.splice(next, 1)[0]!);
     }
   }

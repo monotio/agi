@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { newProjectAdmissionState } from "../src/worker/projectAdmissionState.ts";
 import { adoptResumePoint } from "../src/worker/resumePoint.ts";
 import { submitBrowserLine } from "../src/worker/workerProtocol.ts";
 import { validateRecordedReplay } from "../../src/agent/recordedReplay.ts";
@@ -41,7 +42,23 @@ function parserGame(extra = "") {
     const engine = ctx.run.engine!;
     return [engine.vars[100], engine.vars[101], engine.inputEdit];
   };
-  return { ctx, control, presentation, edit, submit, enter, observed, container };
+  let now = 0;
+  ctx.ports.now = () => now;
+  const poll = () => {
+    now += 200;
+    ctx.fns.hostTick();
+  };
+  const answer = (op: string, response: string) => {
+    const request = control.findLast((m) => m.type === "hostRequest");
+    assert.ok(request?.type === "hostRequest" && request.op === op);
+    onWorkerMessage(ctx, {
+      type: "hostAnswer",
+      generation: ctx.run.generation,
+      id: request.id,
+      response,
+    });
+  };
+  return { ctx, control, presentation, edit, submit, enter, observed, container, poll, answer };
 }
 
 for (const transfer of [false, true]) {
@@ -200,6 +217,59 @@ test("an Enter dismisses the reply before the following draft and Enter reach th
   assert.deepEqual(observed(), [13, 2, ""]);
 });
 
+for (const modal of ["print", "quit", "save", "restore"] as const) {
+  test(`a queued command waits for the player's choice in a ${modal} dialog`, () => {
+    const action = {
+      print: 'print("Taken")',
+      quit: "quit(0)",
+      save: "save.game()",
+      restore: "restore.game()",
+    }[modal];
+    const { ctx, control, edit, enter, presentation, poll, answer } = parserGame(
+      `if (isset(f2) && equaln(v101,1)) { ${action}; }`,
+    );
+    const engine = ctx.run.engine!;
+    const image = Buffer.from(engine.serialize()).toString("base64");
+    ctx.fns.historyResume();
+    edit("first");
+    enter();
+    edit("look");
+    enter();
+    poll();
+    if (modal === "save" || modal === "restore") {
+      answer("saveList", JSON.stringify([{ slot: 1, image }]));
+      assert.equal(engine.awaitingKey, true);
+    }
+    poll();
+    assert.equal(engine.modalKind, modal === "quit" ? "print" : modal);
+    if (modal === "save") assert.match(engine.textRow(18), /ENTER: accept/);
+    assert.ok(!presentation.some((m) => m.type === "quit"));
+    assert.ok(
+      !control.some(
+        (m) => m.type === "hostRequest" && (m.op === "restore" || m.op === "saveDescription"),
+      ),
+    );
+    if (modal === "restore") {
+      enter();
+      answer("restore", image);
+    } else {
+      ctx.fns.onKey({ type: "key", code: modal === "print" ? 13 : 27 });
+    }
+    poll();
+    poll();
+    assert.equal(engine.modalKind, null);
+    assert.equal(engine.lastInputLine, modal === "restore" ? "" : "look");
+    ctx.fns.historyEnd("eject");
+    const [segment] = collectSegments(control);
+    assert.ok(segment);
+    const replay = replayHistorySegment(segment);
+    assert.equal(replay.error, null);
+    assert.equal(replay.diverged, null);
+    assert.equal(replay.incompatible, null);
+    assert.equal(replay.ctx.run.engine!.lastInputLine, engine.lastInputLine);
+  });
+}
+
 test("history replays a draft from its arrival and from a pending anchor, retaining released edit timing", () => {
   const { ctx, control, enter, edit } = parserGame();
   ctx.fns.historyResume();
@@ -275,6 +345,44 @@ test("restoring a numbered save clears the old command batch and accepts fresh t
   assert.deepEqual(observed(), [0, 0, "fresh"]);
 });
 
+test("restoring an earlier room abandons the interrupted sentence observation", () => {
+  const { ctx, control, container, submit, enter, answer } = parserGame(`
+    if (said(100)) { new.room(1); }
+    if (equaln(v0,1) && isset(f2)) { restore.game(); }
+  `);
+  onWorkerMessage(ctx, {
+    type: "boot",
+    files: Object.fromEntries(container.files),
+    words: [
+      ["go", 100],
+      ["restore", 101],
+      ["look", 102],
+    ],
+  });
+  ctx.fns.stopTimers();
+  const engine = ctx.run.engine!;
+  ctx.run.projectAdmission = newProjectAdmissionState("test", engine);
+  onWorkerMessage(ctx, { type: "observeSentences", enabled: true });
+  ctx.fns.tickEngine();
+  const image = Buffer.from(engine.serialize()).toString("base64");
+  submit("go");
+  ctx.fns.tickEngine();
+  assert.equal(engine.vars[0], 1);
+  submit("restore");
+  ctx.fns.tickEngine();
+  answer("saveList", JSON.stringify([{ slot: 1, image }]));
+  enter();
+  assert.equal(ctx.run.input.sentence?.text, "restore");
+  answer("restore", image);
+  assert.equal(engine.vars[0], 0);
+  submit("look");
+  ctx.fns.tickEngine();
+  assert.deepEqual(
+    control.filter((m) => m.type === "missedSentence").map((m) => [m.text, m.room]),
+    [["look", 0]],
+  );
+});
+
 test("returning to a changed room discards the parser batch captured before re-entry", () => {
   const { ctx, edit, enter, submit, container, observed } = parserGame();
   submit("old room");
@@ -348,28 +456,12 @@ test("the browser receives echo.line for the last submitted command and keeps su
 
 for (const key of [65, 13]) {
   test(`a raw key (${key}) during a numbered read stays out of the restored game and its history`, () => {
-    const { ctx, control, edit, observed } = parserGame(
+    const { ctx, control, edit, observed, poll, answer } = parserGame(
       "if (isset(f205)) { reset(f205); restore.game(); }",
     );
     const image = Buffer.from(ctx.run.engine!.serialize()).toString("base64");
     ctx.run.engine!.flags[205] = 1;
     ctx.fns.historyResume();
-    let now = 0;
-    ctx.ports.now = () => now;
-    const poll = () => {
-      now += 200;
-      ctx.fns.hostTick();
-    };
-    const answer = (op: string, response: string) => {
-      const request = control.findLast((m) => m.type === "hostRequest");
-      assert.ok(request?.type === "hostRequest" && request.op === op);
-      ctx.fns.onHostAnswer({
-        type: "hostAnswer",
-        generation: ctx.run.generation,
-        id: request.id,
-        response,
-      });
-    };
     poll();
     answer("saveList", JSON.stringify([{ slot: 1, image }]));
     ctx.fns.onKey({ type: "key", code: 13 });

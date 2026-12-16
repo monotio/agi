@@ -18,6 +18,19 @@ function allocateWorkerSoundStreamGeneration(): number {
 export function createEngineHost(ctx: WorkerContext): EngineHost {
   let stream = allocateWorkerSoundStreamGeneration();
   let soundTick = 0;
+  function clearInput(): void {
+    const input = ctx.run.input;
+    input.keyQueue.length = 0;
+    input.deferredMovement.length = 0;
+    input.inputBuffer.length = 0;
+    input.deferredInput.length = 0;
+    input.clickQueue.length = 0;
+    if (input.sentence !== null) {
+      input.sentence = null;
+      ctx.fns.applyTraceChannel();
+    }
+  }
+
   const host: EngineHost = {
     randomByte() {
       // Live and replay share the interpreter's 16-bit RNG
@@ -120,22 +133,15 @@ export function createEngineHost(ctx: WorkerContext): EngineHost {
       const input = ctx.run.input;
       const clear =
         ctx.replay.replay === null || (ctx.replay.historyReplay && ctx.replay.restoreClearsInput);
-      if (clear) input.deferredMovement.length = 0;
+      if (clear) return clearInput();
       // Earlier histories drained only a batch containing deferred parser edits.
-      if (clear || input.deferredInput.length) {
+      if (input.deferredInput.length) {
         input.deferredInput.length = 0;
         input.inputBuffer.length = 0;
         input.keyQueue.length = 0;
       }
     },
-    roomInputBoundary() {
-      ctx.run.input.keyQueue.length = 0;
-      ctx.run.input.deferredMovement.length = 0;
-      ctx.run.input.inputBuffer.length = 0;
-      ctx.run.input.deferredInput.length = 0;
-      ctx.run.input.clickQueue.length = 0;
-      ctx.run.input.sentence = null;
-    },
+    roomInputBoundary: clearInput,
     takePointerClicks() {
       const clicks = ctx.run.input.clickQueue.splice(0);
       // Recorded only when non-empty, so pre-click tapes stay byte-identical.

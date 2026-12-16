@@ -2163,10 +2163,12 @@ differs from it only in relocated data operands.
 
 ### Text under later graphics
 
-Text and graphics share one bitmap. A live cel hides older text at the pixels it owns after
-priority and transparency checks. The engine keeps those cells so their text returns when the cel
-moves away. Erasing or redrawing restores the previous draw rectangle and removes newer text pixels
-inside it. A cel stamped into the picture replaces text only where the blit accepted a pixel.
+**Engine caption rule.** Text and graphics share one bitmap. A live cel hides older text at the
+pixels it owns after priority and transparency checks. The engine keeps those cells so their text
+returns when the cel moves away. Erasing or redrawing restores the previous draw rectangle and
+removes newer text pixels inside it. A cel stamped into the picture replaces text only where the
+blit accepted a pixel. The PC probes below measured display writes across transparent pixels and
+the gap between cels. The effect of those full-span writes on an existing caption remains unmeasured.
 The demo pack stamps game cards over black menu rows, and a Mother Goose demo redraws its speech
 bubble over stale words. `show.pic` repaints the picture band, with window handling selected by
 the profile (F-picture-01).
