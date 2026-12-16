@@ -1222,9 +1222,9 @@ for (const size of [{ width: 1440, height: 900 }]) {
     expect(optionsFit).toBe(true);
     const edit = (await page.getByTestId("workspace-editor").boundingBox())!;
     const game = (await page.locator(".play-area").boundingBox())!;
-    // Stacked is the default: the editor sits under the game at the same width.
-    expect(edit.y).toBeGreaterThan(game.y);
-    expect(edit.width).toBe(game.width);
+    // Side by side is the default on wide viewports: the editor sits beside the game.
+    expect(edit.x).toBeGreaterThanOrEqual(game.x + game.width);
+    expect(edit.height).toBeCloseTo(game.height, 0);
     await shot("view");
     await page.getByTestId("part-words").click();
     await expect(

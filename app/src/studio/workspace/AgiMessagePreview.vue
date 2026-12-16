@@ -139,6 +139,7 @@ onBeforeUnmount(() => {
   display: block;
   width: 100%;
   max-width: 480px;
+  height: auto;
   aspect-ratio: var(--game-aspect, 8 / 5);
   image-rendering: pixelated;
   border-radius: var(--radius);

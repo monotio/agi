@@ -19,6 +19,7 @@ import { useGameLibrary } from "../../library/useGameLibrary.ts";
 import { useEngineApi } from "../../engine/engineContext.ts";
 import { useShellBridge } from "../../shell/shellBridge.ts";
 import { useShell } from "../../shell/useShell.ts";
+import { useCreateWorkspace } from "../../shell/useCreateWorkspace.ts";
 import { useWorkspaceEditor } from "../../shell/workspaceEditor.ts";
 import PlayBar from "../../shell/PlayBar.vue";
 import PartsList from "./PartsList.vue";
@@ -40,6 +41,7 @@ const bridge = useShellBridge();
 const library = useGameLibrary();
 const bootFailed = computed(() => emptyStageBootFailure.value === project);
 const editor = useWorkspaceEditor();
+const workspace = useCreateWorkspace();
 const groups = workspaceParts({ keys: [], rooms: [], currentRoom: null });
 const busy = ref(false);
 const error = ref("");
@@ -151,9 +153,11 @@ onBeforeUnmount(() => {
 function resize(event: PointerEvent): void {
   endResize?.();
   const target = event.currentTarget as HTMLElement;
-  const area = target.parentElement!.getBoundingClientRect();
-  const left =
-    target.parentElement!.querySelector(".parts-list")?.getBoundingClientRect().width ?? 0;
+  const host = target.parentElement!;
+  const area = host.getBoundingClientRect();
+  const left = host.querySelector(".parts-list")?.getBoundingClientRect().width ?? 0;
+  const right = parseFloat(getComputedStyle(host).paddingRight) || 0;
+  const usableWidth = Math.max(1, area.width - left - right);
   target.setPointerCapture(event.pointerId);
   let value = editor.effectiveSplit.value;
   const move = (e: PointerEvent) => {
@@ -163,7 +167,7 @@ function resize(event: PointerEvent): void {
         75,
         editor.stackedLayout.value
           ? (100 * (e.clientY - area.top)) / area.height
-          : (100 * (e.clientX - area.left - left)) / (area.width - left),
+          : (100 * (e.clientX - area.left - left)) / usableWidth,
       ),
     );
     resizeFrame.schedule(() => {
@@ -211,6 +215,7 @@ function resize(event: PointerEvent): void {
       :class="{
         'shell-body--stacked': editor.stackedLayout.value,
         'shell-body--no-editor': editor.phoneFrame.value,
+        'shell-body--fold-left': !editor.phoneFrame.value && workspace.collapsed.left,
       }"
       :style="{
         '--workspace-game': `minmax(var(--workspace-game-min), ${draftSplit ?? editor.effectiveSplit.value}fr)`,
@@ -218,6 +223,7 @@ function resize(event: PointerEvent): void {
       }"
     >
       <PartsList
+        v-show="editor.phoneFrame.value || !workspace.collapsed.left || editor.partsOpen.value"
         :class="{ 'parts-list--open': editor.partsOpen.value }"
         :groups="groups"
         :selected="undefined"
@@ -262,14 +268,14 @@ function resize(event: PointerEvent): void {
           :aria-label="editor.stackedLayout.value ? 'Editor height' : 'Editor width'"
           :aria-orientation="editor.stackedLayout.value ? 'horizontal' : 'vertical'"
           tabindex="0"
-          :aria-valuenow="editor.split.value"
+          :aria-valuenow="Math.round(editor.effectiveSplit.value)"
           aria-valuemin="25"
           aria-valuemax="75"
           @pointerdown="resize"
-          @keydown.left.prevent="editor.resize(editor.split.value - 2)"
-          @keydown.right.prevent="editor.resize(editor.split.value + 2)"
-          @keydown.up.prevent="editor.resize(editor.split.value - 2)"
-          @keydown.down.prevent="editor.resize(editor.split.value + 2)"
+          @keydown.left.prevent="editor.resize(editor.effectiveSplit.value - 2)"
+          @keydown.right.prevent="editor.resize(editor.effectiveSplit.value + 2)"
+          @keydown.up.prevent="editor.resize(editor.effectiveSplit.value - 2)"
+          @keydown.down.prevent="editor.resize(editor.effectiveSplit.value + 2)"
         ></div>
         <section class="workspace-editor" aria-label="Editor">
           <header class="workspace-editor__header"></header>

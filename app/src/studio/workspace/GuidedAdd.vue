@@ -3,7 +3,15 @@ import UiInput from "../../ui/UiInput.vue";
 import UiDisclosure from "../../ui/UiDisclosure.vue";
 import { ROOM_ACTION_LABELS as labels, type RoomActionKind } from "./guidedActions.ts";
 import { roomEgoView, roomPictureNumber } from "../logic/guided/guidedPreview.ts";
-import { computed, onBeforeUnmount, onWatcherCleanup, ref, useTemplateRef, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onWatcherCleanup,
+  ref,
+  useTemplateRef,
+  watch,
+} from "vue";
 import { prepareWorkspaceAction, type WorkspaceAction } from "./workspaceGuided.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
 import { PROFILES, type ProfileId } from "../../../../src/runtime/profile.ts";
@@ -32,6 +40,8 @@ import SentenceFields from "./SentenceFields.vue";
 import ActionMenu from "../../ui/ActionMenu.vue";
 import UiButton from "../../ui/UiButton.vue";
 import UiIcon from "../../ui/UiIcon.vue";
+import UiIconButton from "../../ui/UiIconButton.vue";
+import { openExplainer } from "../../ui/explain.ts";
 const props = defineProps<{
   room: number;
   busy: boolean;
@@ -102,9 +112,58 @@ const y2 = ref(150);
 const roomActionKind = computed<RoomActionKind | undefined>(() =>
   kind.value !== undefined && kind.value in labels ? (kind.value as RoomActionKind) : undefined,
 );
+const formVisible = computed(() => roomActionKind.value !== undefined && !placing.value);
 watch(kind, (next) => {
   if (next !== undefined && next in labels) open(next as RoomActionKind);
 });
+watch(
+  [formVisible, roomActionKind],
+  ([visible]) => {
+    if (!visible) return;
+    function onOutsidePointerDown(event: PointerEvent): void {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (form.value?.contains(target)) return;
+      if (
+        target.closest(
+          '[data-testid="room-actions-menu"], [role="menu"], .ui-explain__pop, dialog[open]',
+        )
+      )
+        return;
+      kind.value = undefined;
+    }
+    function onDocumentEscape(event: KeyboardEvent): void {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (openExplainer.value !== null || document.querySelector('dialog[open], [role="menu"]'))
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      kind.value = undefined;
+    }
+    document.addEventListener("pointerdown", onOutsidePointerDown, true);
+    document.addEventListener("keydown", onDocumentEscape);
+    onWatcherCleanup(() => {
+      document.removeEventListener("pointerdown", onOutsidePointerDown, true);
+      document.removeEventListener("keydown", onDocumentEscape);
+    });
+    void nextTick(() => {
+      const root = form.value;
+      if (!root || !formVisible.value) return;
+      const fields = [
+        ...root.querySelectorAll<HTMLElement>(
+          'input:not([disabled]):not([type="hidden"]), textarea:not([disabled])',
+        ),
+      ].filter((element) => element.offsetParent !== null);
+      const fallback = [
+        ...root.querySelectorAll<HTMLElement>(
+          'button:not([disabled]):not([data-testid="guided-close"])',
+        ),
+      ].filter((element) => element.offsetParent !== null);
+      (fields[0] ?? fallback[0])?.focus();
+    });
+  },
+  { flush: "post" },
+);
 const rooms = computed(
   () =>
     props.groups
@@ -512,7 +571,16 @@ function add(): void {
       @submit.prevent="add"
       @keydown.esc.stop="kind = undefined"
     >
-      <strong>{{ labels[roomActionKind] }}</strong>
+      <div class="workspace-guided__header">
+        <strong>{{ labels[roomActionKind] }}</strong>
+        <UiIconButton
+          icon="x"
+          size="sm"
+          label="Close"
+          data-testid="guided-close"
+          @click="kind = undefined"
+        />
+      </div>
       <SentenceFields
         v-if="kind === 'response' || kind === 'play-sound'"
         v-model:command="command"
@@ -721,11 +789,17 @@ function add(): void {
 
 <style scoped>
 .workspace-guided__form {
-  width: min(340px, calc(100vw - var(--space-8)));
+  width: min(340px, calc(100vw - var(--space-6)));
   max-height: calc(100dvh - 160px);
   box-sizing: border-box;
   overflow: auto;
   border-radius: var(--radius-lg);
+}
+.workspace-guided__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 .workspace-guided__form p {
   font-size: var(--text-sm);

@@ -88,7 +88,7 @@ for (const [width, height] of [
       await page.setViewportSize({ width, height });
       await roomTwo(page);
       await shot(page, `before-field-${width}`, browserName);
-      const more = page.getByTestId("context-more-actions");
+      const more = page.getByTestId("workspace-more");
       const button = page.getByRole("menuitem", { name: "Change number…", exact: true });
       await more.click();
       await expect(button).toBeVisible();

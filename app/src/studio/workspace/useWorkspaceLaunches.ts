@@ -327,21 +327,6 @@ export function useWorkspaceLaunches(input: {
       void readLivePreview();
     },
   );
-  /** The context row shows only when the open tab has tools to offer. */
-  const contextRow = computed(() => {
-    const kind = editor.kind.value;
-    return (
-      kind === "picture" ||
-      kind === "view" ||
-      kind === "sound" ||
-      (kind === "logic" && snapshot.value !== undefined) ||
-      (debug.value?.state.epoch !== undefined &&
-        debug.value.state.epoch > 0 &&
-        (kind === "logic" || debug.value.stopped.value || debug.value.state.stepping)) ||
-      unusedArt.value
-    );
-  });
-
   const contextActions = computed(() => {
     const actions: ContextAction[] = [];
     const disabled = actionBusy.value || editingPaused.value;
@@ -382,6 +367,23 @@ export function useWorkspaceLaunches(input: {
         run: () => guidedAction({ kind: "make-room", key: editor.selected.value! }),
       });
     return actions;
+  });
+
+  /** The context row shows only when the open tab has visible primary controls. */
+  const contextRow = computed(() => {
+    const kind = editor.kind.value;
+    const hasGuided =
+      (kind === "logic" || kind === "picture") &&
+      selectedRoom.value !== undefined &&
+      snapshot.value !== undefined;
+    return (
+      Boolean(debug.value?.stopped.value) ||
+      Boolean(editor.debugStatus.value) ||
+      hasGuided ||
+      contextActions.value.length > 0 ||
+      unusedArt.value ||
+      kind === "picture"
+    );
   });
 
   const returnRoom = ref<number>();

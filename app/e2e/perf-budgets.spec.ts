@@ -292,7 +292,7 @@ for (const arrangement of ["Stacked", "Side by side"] as const) {
       const stacked = arrangement === "Stacked";
       const layout = page.getByTestId("workspace-layout");
       await expect(layout).toBeVisible();
-      if (!stacked) await layout.click();
+      if (stacked) await layout.click();
       await expect(layout).toHaveAttribute("aria-pressed", stacked ? "false" : "true");
       const splitter = page.getByRole("separator", {
         name: stacked ? "Editor height" : "Editor width",

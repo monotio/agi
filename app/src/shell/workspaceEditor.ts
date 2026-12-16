@@ -277,6 +277,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
   const partsOpen = ref(false);
   const partsScroll = ref(0);
   const history = ref(false);
+  const openGameDetails = shallowRef<() => void>();
   /**
    * The context row's slot for the open editor's own context (the picture's drawing place). The
    * row unmounts while an editor without context is selected, so editors teleport to this live
@@ -296,14 +297,17 @@ export function createWorkspaceEditor(engine: EngineApi) {
     shallowRef<(direction: "undo" | "redo", review?: ComputedRoomRemovalReview) => Promise<void>>();
   const error = ref("");
   const exitRefusal = ref(false);
-  const split = ref(50);
-  const chosenSplit = ref(false);
-  const splitAxis = ref<"horizontal" | "vertical">("vertical");
+  const verticalSplit = ref(50);
+  const chosenVerticalSplit = ref(false);
+  const horizontalSplit = ref(38);
+  const defaultAxis: "horizontal" | "vertical" =
+    typeof window !== "undefined" && window.innerWidth >= 1200 ? "horizontal" : "vertical";
+  const splitAxis = ref<"horizontal" | "vertical">(defaultAxis);
   try {
-    if (localStorage.getItem("monotio_agi.workspaceSplitAxis") === "horizontal")
-      splitAxis.value = "horizontal";
+    const storedAxis = localStorage.getItem("monotio_agi.workspaceSplitAxis");
+    if (storedAxis === "horizontal" || storedAxis === "vertical") splitAxis.value = storedAxis;
   } catch {
-    /* Stay stacked. */
+    /* Keep the default arrangement. */
   }
   /** Viewport queries the frame layout shares: phones, and the narrow
       fallback that turns Side by side into Stacked instead of squeezing. */
@@ -330,23 +334,33 @@ export function createWorkspaceEditor(engine: EngineApi) {
     }
   }
   try {
-    const stored = Number(localStorage.getItem("monotio_agi.workspaceSplit"));
-    if (stored >= 25 && stored <= 75) {
-      split.value = stored;
-      chosenSplit.value = true;
+    const storedVertical = Number(
+      localStorage.getItem("monotio_agi.workspaceSplit.vertical") ??
+        localStorage.getItem("monotio_agi.workspaceSplit"),
+    );
+    if (storedVertical >= 25 && storedVertical <= 75) {
+      verticalSplit.value = storedVertical;
+      chosenVerticalSplit.value = true;
+    }
+    const storedHorizontal = Number(localStorage.getItem("monotio_agi.workspaceSplit.horizontal"));
+    if (storedHorizontal >= 25 && storedHorizontal <= 75) {
+      horizontalSplit.value = storedHorizontal;
     }
   } catch {
-    /* Use the default split. */
+    /* Use the default splits. */
   }
-  const effectiveSplit = computed(() =>
-    chosenSplit.value
-      ? split.value
-      : kind.value === "view"
-        ? Math.min(split.value, 30)
+  const split = computed(() => (stackedLayout.value ? verticalSplit.value : horizontalSplit.value));
+  const effectiveSplit = computed(() => {
+    if (stackedLayout.value) {
+      if (chosenVerticalSplit.value) return verticalSplit.value;
+      return kind.value === "view"
+        ? Math.min(verticalSplit.value, 30)
         : kind.value === "sound"
-          ? Math.max(split.value, 60)
-          : split.value,
-  );
+          ? Math.max(verticalSplit.value, 60)
+          : verticalSplit.value;
+    }
+    return horizontalSplit.value;
+  });
   const kind = computed(() => selected.value?.split(":")[0] ?? "");
   /** Show a part in the workspace; tabs stay until the person closes them. */
   function open(key: string, intent: WorkspaceOpenIntent = "open"): void {
@@ -391,12 +405,22 @@ export function createWorkspaceEditor(engine: EngineApi) {
     if (focus.value) history.value = false;
   }
   function resize(value: number): void {
-    chosenSplit.value = true;
-    split.value = Math.min(75, Math.max(25, value));
-    try {
-      localStorage.setItem("monotio_agi.workspaceSplit", String(split.value));
-    } catch {
-      /* Remember for this page. */
+    const clamped = Math.min(75, Math.max(25, value));
+    if (stackedLayout.value) {
+      chosenVerticalSplit.value = true;
+      verticalSplit.value = clamped;
+      try {
+        localStorage.setItem("monotio_agi.workspaceSplit.vertical", String(clamped));
+      } catch {
+        /* Remember for this page. */
+      }
+    } else {
+      horizontalSplit.value = clamped;
+      try {
+        localStorage.setItem("monotio_agi.workspaceSplit.horizontal", String(clamped));
+      } catch {
+        /* Remember for this page. */
+      }
     }
   }
   async function step(
@@ -455,6 +479,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     statusMeta.value = {};
     frameActions.value = {};
     history.value = false;
+    openGameDetails.value = undefined;
     parts.value = [];
   }
   return {
@@ -517,6 +542,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     narrowFrame,
     phoneFrame,
     history,
+    openGameDetails,
     contextTarget,
     parts,
     save,

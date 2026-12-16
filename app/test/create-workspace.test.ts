@@ -2,6 +2,7 @@ import { effectScope, nextTick, ref } from "vue";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createWorkspaceEditor } from "../src/shell/workspaceEditor.ts";
+import { workspaceParts } from "../src/studio/host/workspaceParts.ts";
 
 import type { EngineApi } from "../src/engine/engineContext.ts";
 import { createCreateWorkspace, DOCKS_STORAGE_KEY } from "../src/shell/useCreateWorkspace.ts";
@@ -22,19 +23,78 @@ function memoryStorage(seed: Record<string, string> = {}) {
   };
 }
 
-test("workspace split orientation defaults stacked and remembers side by side", () => {
+test("workspace split orientation defaults side by side on wide windows, stacked on narrow, and remembers each split ratio", () => {
   const storage = memoryStorage();
-  const previous = globalThis.localStorage;
+  const previousStorage = globalThis.localStorage;
+  const previousWindow = globalThis.window;
   Object.assign(globalThis, { localStorage: storage });
   try {
-    const editor = createWorkspaceEditor({} as EngineApi);
-    assert.equal(editor.splitAxis.value, "vertical");
-    editor.setSplitAxis("horizontal");
-    assert.equal(storage.data.get("monotio_agi.workspaceSplitAxis"), "horizontal");
-    assert.equal(createWorkspaceEditor({} as EngineApi).splitAxis.value, "horizontal");
+    // Narrow viewport (or no window) defaults to stacked at 50%.
+    Object.assign(globalThis, { window: { innerWidth: 1063 } });
+    const narrow = createWorkspaceEditor({} as EngineApi);
+    assert.equal(narrow.splitAxis.value, "vertical");
+    assert.equal(narrow.effectiveSplit.value, 50);
+
+    // Wide viewport (>= 1200px) defaults to side by side at 38%.
+    Object.assign(globalThis, { window: { innerWidth: 1280 } });
+    const wide = createWorkspaceEditor({} as EngineApi);
+    assert.equal(wide.splitAxis.value, "horizontal");
+    assert.equal(wide.effectiveSplit.value, 38);
+
+    // Resizing side-by-side and stacked persist independently.
+    wide.resize(44);
+    assert.equal(storage.data.get("monotio_agi.workspaceSplit.horizontal"), "44");
+    assert.equal(wide.effectiveSplit.value, 44);
+    wide.setSplitAxis("vertical");
+    assert.equal(storage.data.get("monotio_agi.workspaceSplitAxis"), "vertical");
+    assert.equal(wide.effectiveSplit.value, 50);
+    wide.resize(62);
+    assert.equal(storage.data.get("monotio_agi.workspaceSplit.vertical"), "62");
+    wide.setSplitAxis("horizontal");
+    assert.equal(wide.effectiveSplit.value, 44);
+
+    // Explicit stacked choice persists even on a wide window.
+    wide.setSplitAxis("vertical");
+    const reopened = createWorkspaceEditor({} as EngineApi);
+    assert.equal(reopened.splitAxis.value, "vertical");
+    assert.equal(reopened.effectiveSplit.value, 62);
+    reopened.setSplitAxis("horizontal");
+    assert.equal(reopened.effectiveSplit.value, 44);
   } finally {
-    Object.assign(globalThis, { localStorage: previous });
+    Object.assign(globalThis, { localStorage: previousStorage, window: previousWindow });
   }
+});
+
+test("workspaceParts orders ROOMS first and summarizes multi-room usage", () => {
+  const groups = workspaceParts({
+    keys: ["logic:0", "logic:1", "logic:2", "picture:1", "view:0", "sound:1"],
+    rooms: [
+      { room: 1, title: "Meadow", pictures: [1], resources: ["view:0"] },
+      { room: 2, title: "Forest", pictures: [], resources: ["view:0"] },
+    ],
+    names: { "view:0": "Hero" },
+    currentRoom: 1,
+  });
+  assert.deepEqual(
+    groups.map((g) => g.label),
+    [
+      "ROOMS",
+      "SHARED LOGIC",
+      "PICTURES",
+      "VIEWS",
+      "SOUNDS",
+      "OBJECTS",
+      "WORDS",
+      "GAME STATE",
+      "TOOLS",
+    ],
+  );
+  const view = groups.find((g) => g.label === "VIEWS")?.entries[0];
+  assert.equal(view?.secondary, "2 rooms");
+  assert.equal(view?.secondaryTitle, "Meadow · Room 1, Forest · Room 2");
+  const pic = groups.find((g) => g.label === "PICTURES")?.entries[0];
+  assert.equal(pic?.secondary, "Meadow · Room 1");
+  assert.equal(pic?.secondaryTitle, undefined);
 });
 
 function workspace(

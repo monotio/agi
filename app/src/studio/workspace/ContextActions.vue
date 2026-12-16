@@ -10,10 +10,10 @@ export interface ContextAction {
   testId?: string;
   run(): unknown;
 }
-const { actions, secondary } = defineProps<{
+const { actions, secondary = [] } = defineProps<{
   /** Frequent actions in descending priority. */
   actions: readonly ContextAction[];
-  secondary: readonly ContextAction[];
+  secondary?: readonly ContextAction[];
 }>();
 const row = useTemplateRef("row");
 const measure = useTemplateRef("measure");

@@ -240,14 +240,51 @@ p.workspace-error,
   z-index: 2;
 }
 .workspace-splitter {
+  position: relative;
+  z-index: 2;
   grid-column: 3;
   grid-row: 1;
   background: var(--hairline);
   cursor: col-resize;
   touch-action: none;
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
-.workspace-splitter:hover {
+.workspace-splitter::before {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+}
+.workspace-splitter::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 28px;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+.shell-body--stacked > .workspace-splitter::before {
+  inset: -4px 0;
+}
+.shell-body--stacked > .workspace-splitter::after {
+  width: 28px;
+  height: 3px;
+}
+.workspace-splitter:hover,
+.workspace-splitter:focus-visible {
   background: var(--action);
+}
+.workspace-splitter:hover::after,
+.workspace-splitter:focus-visible::after {
+  background: var(--surface-0);
+}
+.workspace-splitter:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
 }
 /* Fixed notes ride above the shared status bar on phones. */
 .shell:has(.workspace-status) {
@@ -425,14 +462,21 @@ p.workspace-error,
 
 .workspace-guided__form {
   position: absolute;
-  top: 42px;
-  right: 0;
+  top: calc(100% + var(--space-1));
+  left: var(--space-3);
+  right: auto;
   z-index: var(--z-popover);
-  width: 280px;
+  width: min(340px, calc(100vw - var(--space-6)));
   padding: var(--space-5);
   background: var(--surface-2);
   border: 1px solid var(--hairline);
   box-shadow: var(--shadow-pop);
+}
+.workspace-guided__form .message-preview {
+  width: auto;
+  max-width: min(100%, calc(140px * var(--game-ratio, 1.6)));
+  max-height: 140px;
+  margin: var(--space-2) 0;
 }
 .workspace-guided__form label {
   display: block;
@@ -558,13 +602,6 @@ p.workspace-error,
   z-index: var(--z-dock);
   background: var(--surface-1);
 }
-.state-row .part small {
-  display: block;
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  font-weight: normal;
-}
-
 .workspace-placement-preview {
   margin: 0;
   padding: var(--space-2) var(--space-3);
@@ -577,9 +614,20 @@ p.workspace-error,
 .shell-body--workspace:has(> .parts-list--auto-fold) {
   --workspace-parts: 0px;
 }
-@media (min-width: 601px) and (max-width: 1199px) {
-  .in-game:has(.shell-body--workspace.agent-open) .play-bar__parts {
-    display: inline-flex;
+/* Keep the remix notice wide and readable clear of the narrow Parts column. */
+@media (min-width: 601px) {
+  .shell:has(.shell-body--workspace) .copy-created-note {
+    position: fixed;
+    top: auto;
+    left: auto;
+    right: var(--space-4);
+    bottom: calc(26px + var(--space-3));
+    width: max-content;
+    min-width: min(320px, calc(100vw - var(--space-8)));
+    max-width: min(440px, calc(100vw - var(--space-8)));
+  }
+  .shell:has(.shell-body--workspace.agent-open) .copy-created-note {
+    right: calc(min(var(--agent-drawer-w), 100vw) + var(--space-4));
   }
 }
 .workspace-note {

@@ -51,7 +51,8 @@ for (const [width, height] of [
       await expect(
         context.getByRole("button", { name: "Change number…", exact: true }),
       ).toHaveCount(0);
-      const more = context.getByRole("button", { name: "More actions", exact: true });
+      await expect(context.getByTestId("context-more-actions")).toHaveCount(0);
+      const more = page.getByTestId("workspace-more");
       await expect(more).toBeVisible();
       const buttons = context.locator("button:visible");
       const bounds = (await context.boundingBox())!;
@@ -63,7 +64,7 @@ for (const [width, height] of [
       }
       await more.focus();
       await more.press("ArrowDown");
-      const menu = page.getByRole("menu", { name: "More actions", exact: true });
+      const menu = page.getByTestId("workspace-more-menu");
       await expect(menu).toBeVisible();
       await expect(
         menu.getByRole("menuitem", { name: "Change number…", exact: true }),
@@ -81,7 +82,12 @@ for (const [width, height] of [
         await expect(context.getByRole("button", { name: /^▶ Play |^Debug / })).toHaveCount(0);
         await expect(page.getByTestId("workspace-update")).toBeVisible();
         await more.click();
-        await expect(menu.getByRole("menuitem")).toHaveText(["Change number…", "Format document"]);
+        await expect(
+          menu.getByRole("menuitem", { name: "Change number…", exact: true }),
+        ).toBeVisible();
+        await expect(
+          menu.getByRole("menuitem", { name: "Format document", exact: true }),
+        ).toBeVisible();
         await page.keyboard.press("Escape");
         await page.setViewportSize({ width, height });
         await expect(context.getByRole("button", { name: "Add", exact: true })).toBeVisible();
