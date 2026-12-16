@@ -30,10 +30,11 @@ storage, save and sync, worker and engine internals, and complex architecture.
 When a lane fails review or the gate, consider giving the fix to a stronger
 model: Devin → Sol high → Astra high. Sol low or medium goes to Sol high. The fix
 lane's report names the root cause (for example, only new tests were run) so the
-brief or the checks change too; a stronger model is never the diagnosis. After two
-fix rounds in the same mechanism, stop and check the design from the player's side
-before a third: reviews that check code against its brief never question the
-design itself.
+brief or the checks change too; a stronger model is never the diagnosis. After two fix rounds in the same mechanism — whether from lane failures or automated PR review
+threads — stop and check the design from the player's side with the owner before a third: reviews
+that check code against its brief rarely question the design itself, and automated review loops can
+compound complexity fast. Keep briefs anchored to a concrete user failure rather than a theoretical
+permutation matrix.
 
 ### Agent CLI facts
 

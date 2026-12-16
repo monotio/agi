@@ -72,7 +72,11 @@ If a choice is still open, tell the owner directly what blocks the merge. A pass
 permission to push does not settle a product question. Follow the [pull request guide](CONTRIBUTING.md#pull-requests)
 for public descriptions and the [release notes guide](docs/hosting.md#release-notes) for releases.
 
-Before a release candidate is accepted, answer every automated review thread against the code. Then
+Before a release candidate is accepted, answer every automated review thread against the code — not
+necessarily with code. Declining a disproportionate finding with a plain technical reason is a valid
+resolution. Before adding a new subsystem (>100 LOC), adding fields to a persisted format, or doing
+a third round of fixes inside the same mechanism (from CI or automated review), stop and ask the
+owner whether a simpler boundary (manual review, editable boilerplate, or preview) is better. Then
 review the whole change once for failure paths, a second tab, and closing before a write commits;
 reviews of one push at a time miss properties of the whole system. For minor release candidates,
 prepare bounded multi-angle outside-expert consultations with the `candidate-expert-review` and
@@ -113,8 +117,9 @@ original and fan games before release.
   complete change transactionally against the intended resource revision, including references and
   vocabulary and inventory bindings. Keep IDs that are still referenced, and apply changes at a safe
   continuation boundary.
-- The base template is ordinary editable boilerplate. The agent may use, extend or replace its boot,
-  menus, death handling, sounds and state conventions.
+- The base template is ordinary editable boilerplate. Keep generated boilerplate concise and idiomatic
+  for creators (such as classic `o0..o15` actor loops) rather than machine-unrolled tables. The agent
+  may use, extend or replace its boot, menus, death handling, sounds and state conventions.
 
 ## Release contract
 
@@ -126,10 +131,12 @@ real recovery paths working.
 
 - `app/test/archive-formats.test.ts` must keep reading the released archives in `app/test/formats/`;
   never regenerate them.
-- Extend a released format with new optional fields at the same version, so older files still parse.
-  Bump the version only when older files cannot express the change by omission: a changed meaning, a
-  removed or restructured field, or a change to the engine replay state that tapes and recorded
-  tests carry. Add one migration from the released version and keep its original fixture.
+- Adding a persisted field to `History`, `PROJECT.JSON`, or `GAME.JSON` is a permanent 1.x
+  commitment and requires an explicit owner decision before coding. Extend a released format with new
+  optional fields at the same version, so older files still parse. Bump the version only when older
+  files cannot express the change by omission: a changed meaning, a removed or restructured field, or
+  a change to the engine replay state that tapes and recorded tests carry. Add one migration from the
+  released version and keep its original fixture.
 - Stored identities stay fixed: the resource revision (pinned in `app/test/game-library.test.ts`)
   and profile ids (pinned in `test/profile.test.ts`). Hashes and canonical serializations order by
   code point, never by locale.
@@ -195,6 +202,8 @@ The audience includes children building their first game, so copy is plain and c
   Cancel plus the named action. No button reads a bare "Close".
 - Never estimate what an AI request will cost before it runs. Show the budget with Stop, pause near
   it, and label provider-reported usage as spent.
+- Protect workspace space on a 13-inch laptop (`1280×720`): every new toolbar, header row, or `⋯`
+  menu must justify its pixels. Merge actions into existing surfaces rather than stacking new bars.
 
 ## Tests and evals
 
@@ -233,9 +242,11 @@ The audience includes children building their first game, so copy is plain and c
   Warn on a large relative regression only against main measured in the same job. Step deadlines
   come from the shared helper by kind of work and allow slow machines to finish; only hangs fail.
 - In-app agent authority lives in code: tools are deny-by-default, the assembler and container
-  validate last, and destructive actions are previewed. Validate model and prompt changes against
-  the stored bad cases within the authorized spend, and report paid-run limits. Limits on agents
-  (rounds, reads, tokens) follow evidence about the task.
+  validate last, and destructive or uncertain changes go to manual review. Protect the creator with
+  transactional validation and review rather than heuristic subsystems trying to infer creative
+  intent from tool-call history. Validate model and prompt changes against the stored bad cases
+  within the authorized spend, and report paid-run limits. Limits on agents (rounds, reads, tokens)
+  follow evidence about the task.
 
 ## Game fixtures and provenance
 
