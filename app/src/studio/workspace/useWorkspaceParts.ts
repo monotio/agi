@@ -53,6 +53,7 @@ export function useWorkspaceParts(input: {
     draftMembership,
     deletedParts,
     groupMetadata,
+    pendingLaunches,
     sessionOpen,
     editingPaused,
     actionBusy,
@@ -402,14 +403,15 @@ export function useWorkspaceParts(input: {
 
   const parsedWorld = computed<AuthoringState["world"]>(() => {
     const worldText = groupMetadata.value.world ?? content("world");
+    let world: AuthoringState["world"] = { rooms: {}, facts: {}, quests: {} };
     if (typeof worldText === "string") {
       try {
-        return JSON.parse(worldText);
+        world = JSON.parse(worldText);
       } catch {
         /* Stored world may be unparseable during edits. */
       }
     }
-    return {};
+    return pendingLaunches.value ? { ...world, launches: pendingLaunches.value } : world;
   });
 
   function roomName(room: number): string {

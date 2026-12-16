@@ -428,10 +428,40 @@ test("create a Launch for Room 2 with a flag and Came from, select it, Restart R
   await page.getByRole("menuitem", { name: "Flag" }).click();
   await expect(page.getByTestId("launch-row-flag")).toBeVisible();
 
-  // Renumbering publishes a new keyed row; wait for its rendered value before toggling.
+  await workspaceSaved(page);
+  const flagStages = await page.evaluateHandle(() => {
+    const session = (
+      window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
+    ).__AGI_PROJECT__.getSession();
+    const stage = session.stage;
+    const holds = [0, 1].map(() => ({
+      entered: Promise.withResolvers<void>(),
+      release: Promise.withResolvers<void>(),
+    }));
+    let writes = 0;
+    session.stage = async (changes) => {
+      const hold = holds[writes++];
+      if (!hold) throw new Error("Unexpected Launch edit");
+      hold.entered.resolve();
+      await hold.release.promise;
+      return stage.call(session, changes);
+    };
+    return {
+      waitFor(index: number) {
+        return holds[index]!.entered.promise;
+      },
+      release(index: number) {
+        holds[index]!.release.resolve();
+        if (index === holds.length - 1) session.stage = stage;
+      },
+    };
+  });
+
+  // The Flag 70 row can be toggled while renumbering is still saving.
   const flagSelect = page.getByTestId("launch-flag-select");
   await flagSelect.selectOption("70");
-  await expect(flagSelect).toHaveAttribute("value", "70");
+  await flagStages.evaluate((stages) => stages.waitFor(0));
+  await expect(flagSelect).toHaveValue("70");
   const flagToggle = page.getByTestId("launch-flag-toggle");
   if ((await flagToggle.getAttribute("aria-checked")) === "false") await flagToggle.click();
   await expect(flagToggle).toHaveAttribute("aria-checked", "true");
@@ -488,6 +518,16 @@ test("create a Launch for Room 2 with a flag and Came from, select it, Restart R
   // 7. The button names the selected launch; click it to start Room 2 with it.
   await expect(action).toHaveAccessibleName(/ Meadow with the launch Launch 1$/);
   await action.click();
+  await expect(action).toBeDisabled();
+  expect((await textHook(page)).room).toBe(1);
+  await flagStages.evaluate(async (stages) => {
+    stages.release(0);
+    await stages.waitFor(1);
+  });
+  await expect(flagSelect).toHaveValue("70");
+  await expect(flagToggle).toHaveAttribute("aria-checked", "true");
+  await flagStages.evaluate((stages) => stages.release(1));
+  await flagStages.dispose();
   await expect.poll(() => screenText(page)).toContain("Flag 70 is active");
   await page.screenshot({
     path: test.info().outputPath("launch-run1-1440.png"),

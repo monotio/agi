@@ -809,8 +809,16 @@ onBeforeUnmount(() => {
       role="alert"
       data-testid="launch-recovery-error"
     >
-      {{ launchRecovery.error }} Repair launches to remove the inputs set by a room transition.
+      {{ launchRecovery.error }}
+      <template v-if="launchRecovery.repair === 'room-keys'">
+        Repair launches to remove leading zeros from room keys and clear the inputs set by a room
+        transition.
+      </template>
+      <template v-else-if="launchRecovery.repair === 'inputs'">
+        Repair launches to remove the inputs set by a room transition.
+      </template>
       <UiButton
+        v-if="launchRecovery.repair"
         :disabled="editingPaused"
         :title="editingPaused ? 'Editing is paused while another tab has this game.' : ''"
         @click="repairSavedLaunches"

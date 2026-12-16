@@ -23,7 +23,12 @@ import { createWorkspacePending } from "./workspacePending.ts";
 import { createWorkspaceHistorySummary } from "./workspaceHistorySummary.ts";
 import type { BindingKind } from "../../../../src/agent/authoringState.ts";
 import type { AgiProfile } from "../../../../src/runtime/profile.ts";
-import type { Launch } from "../../../../src/authoring/launches.ts";
+import {
+  readWorldLaunches,
+  type Launch,
+  type WorldLaunches,
+} from "../../../../src/authoring/launches.ts";
+import { copyWorldLaunches } from "../../project/projectWorld.ts";
 import type { EngineApi } from "../../engine/engineContext.ts";
 import type { RuntimePauseLease } from "../../engine/runtimePauseLease.ts";
 import type { createWorkspaceEditor } from "../../shell/workspaceEditor.ts";
@@ -52,6 +57,7 @@ export interface WorkspaceSessionHooks {
 interface WorkspaceConnection {
   readonly owner: ProjectSession;
   finishRenumber?: () => Promise<void>;
+  pendingLaunchEdit?: { readonly launches: WorldLaunches; readonly done: Promise<void> };
 }
 
 export function useWorkspaceSession(input: {
@@ -93,7 +99,8 @@ export function useWorkspaceSession(input: {
   const editorEpoch = ref(0);
   const sessionRef = shallowRef<ProjectSession | null>(null);
   let session: ProjectSession | null = null;
-  let connection: WorkspaceConnection | undefined;
+  const connection = shallowRef<WorkspaceConnection>();
+  const pendingLaunches = computed(() => getConnection()?.pendingLaunchEdit?.launches);
   /** Notes render before the project opens; until then they have no stored text to edit. */
   const sessionOpen = ref(false);
   const madeRoomArt: Record<string, string> = {};
@@ -128,7 +135,7 @@ export function useWorkspaceSession(input: {
     return (
       !retired &&
       active !== undefined &&
-      active === connection &&
+      active === connection.value &&
       engine.getProjectSession() === active.owner
     );
   }
@@ -139,7 +146,7 @@ export function useWorkspaceSession(input: {
     return isMountedConnection(active) && active.owner.saveStatus().state === "conflict";
   }
   function getConnection(): WorkspaceConnection | undefined {
-    return ownsConnection(connection) ? connection : undefined;
+    return ownsConnection(connection.value) ? connection.value : undefined;
   }
   function requireConnection(
     active: WorkspaceConnection | undefined,
@@ -160,10 +167,11 @@ export function useWorkspaceSession(input: {
     const ticket = ++imageRefresh;
     const owner = session;
     if (retired || !owner || engine.getProjectSession() !== owner) return;
+    const active = connection.value;
     if (owner.closed) {
       busyActions.clear();
+      if (active) delete active.pendingLaunchEdit;
     }
-    const active = connection;
     const capture = owner.capture();
     roomGeneration.value = owner.allowMissingRooms;
     snapshot.value = capture.snapshot;
@@ -185,11 +193,16 @@ export function useWorkspaceSession(input: {
       });
     } else if (Object.keys(traceUnderlays.value).length) traceUnderlays.value = {};
     const draftStatus = owner.drafts().status();
+    const savingLaunch = active?.pendingLaunchEdit !== undefined;
     writeConflict.value =
       capture.save.state === "conflict" || draftStatus.error.includes("another tab");
     editor.readOnly.value = editingPaused.value;
     editor.pendingChanges.value =
-      owner.pendingChanges || editor.busy.value || draftStatus.pending || !!draftStatus.error;
+      savingLaunch ||
+      owner.pendingChanges ||
+      editor.busy.value ||
+      draftStatus.pending ||
+      !!draftStatus.error;
     if (writeConflict.value) editor.error.value = "";
     historyState.value = capture.history;
     historySummary.update(capture.history);
@@ -198,11 +211,13 @@ export function useWorkspaceSession(input: {
       capture.save.state === "saved"
         ? draftStatus.error
           ? "Could not save. Retry"
-          : draftStatus.pending || draftStatus.busy
-            ? "Draft saving…"
-            : editor.changeCount.value
-              ? "Draft saved"
-              : "Saved"
+          : savingLaunch
+            ? "Saving…"
+            : draftStatus.pending || draftStatus.busy
+              ? "Draft saving…"
+              : editor.changeCount.value
+                ? "Draft saved"
+                : "Saved"
         : capture.save.state === "pending" || capture.save.state === "saving"
           ? "Saving…"
           : capture.save.message;
@@ -230,8 +245,8 @@ export function useWorkspaceSession(input: {
         buildErrorLocation.value = undefined;
       }
       session = next;
-      const active = next ? { owner: next } : undefined;
-      connection = active;
+      const active = next ? shallowReactive<WorkspaceConnection>({ owner: next }) : undefined;
+      connection.value = active;
       busyActions.clear();
       sessionOpen.value = session !== null;
       historySummary.update(undefined);
@@ -395,6 +410,23 @@ export function useWorkspaceSession(input: {
       if (ownsConnection(active)) busyActions.delete(token);
     };
   }
+  function beginHistoryStepWithLaunchEdits(owner: ProjectSession) {
+    const active = getConnection();
+    if (active?.owner !== owner || !active.pendingLaunchEdit) return undefined;
+    return {
+      current: () => ownsConnection(active),
+      finish: beginAction(active),
+      ready: active.pendingLaunchEdit.done.then(
+        async () => {
+          if (!ownsConnection(active)) return false;
+          await owner.flush();
+          return ownsConnection(active);
+        },
+        () => false, // The pending edit reports its own failure.
+      ),
+    };
+  }
+  editor.beginHistoryStepWithLaunchEdits.value = beginHistoryStepWithLaunchEdits;
   function changedPartKeys(changes: readonly ProjectChange[], fallback = true): string[] {
     const parts = new Set<string>();
     for (const change of changes) {
@@ -506,7 +538,11 @@ export function useWorkspaceSession(input: {
       languageSnapshot.value = owner.workingSnapshot();
     }
     editor.pendingChanges.value =
-      state.pending || state.busy || !!state.error || owner.pendingChanges;
+      active.pendingLaunchEdit !== undefined ||
+      state.pending ||
+      state.busy ||
+      !!state.error ||
+      owner.pendingChanges;
     const gameSave = owner.saveStatus();
     editor.save.value =
       gameSave.state !== "saved"
@@ -515,11 +551,13 @@ export function useWorkspaceSession(input: {
           : gameSave.message
         : state.error
           ? "Could not save. Retry"
-          : state.pending || state.busy
-            ? "Draft saving…"
-            : parts.length
-              ? "Draft saved"
-              : "Saved";
+          : active.pendingLaunchEdit
+            ? "Saving…"
+            : state.pending || state.busy
+              ? "Draft saving…"
+              : parts.length
+                ? "Draft saved"
+                : "Saved";
     if (state.error) {
       editor.error.value = state.error;
       if (state.error.includes("another tab")) {
@@ -528,9 +566,13 @@ export function useWorkspaceSession(input: {
     }
   }
   /** Commit every staged draft byte before a validating or navigating action reads the project. */
-  async function flushWriteBuffers(active = connection): Promise<void> {
+  async function flushWriteBuffers(active = connection.value): Promise<void> {
     requireConnection(active);
     const { owner } = active;
+    if (active.pendingLaunchEdit) {
+      await active.pendingLaunchEdit.done;
+      requireConnection(active);
+    }
     await owner.drafts().flush();
     requireConnection(active);
     if (active.finishRenumber) await active.finishRenumber();
@@ -589,8 +631,11 @@ export function useWorkspaceSession(input: {
     const active = getConnection();
     if (!active || actionBusy.value || imageBusy.value || editingPaused.value) return;
     const { owner } = active;
+    const pendingLaunchEdit = active.pendingLaunchEdit;
     const firstError = diagnostics.value.find(
-      (entry) => entry.severity === "error" && (restartRoom || entry.code !== "launch-input"),
+      (entry) =>
+        entry.severity === "error" &&
+        (entry.code !== "launch-input" || (restartRoom && !pendingLaunchEdit)),
     );
     if (editor.problemCount.value && firstError) {
       refuseBuild(firstError);
@@ -599,16 +644,10 @@ export function useWorkspaceSession(input: {
     buildErrorLocation.value = undefined;
     const room = editor.actionRoom.value;
     const roomName = editor.actionRoomName.value;
-    const state = editor.launchChoices.value.find(
-      (entry) => entry.id === editor.selectedLaunch.value,
-    );
+    const launchId = editor.selectedLaunch.value;
     const beginning =
-      editor.actionBeginning.value ||
-      launchOverride === "beginning" ||
-      editor.selectedLaunch.value === "beginning";
-    const fromMyGame = !beginning && editor.selectedLaunch.value === "my-game";
-    const launch =
-      room === undefined ? undefined : { room, ...(state ? { state } : {}), beginning, fromMyGame };
+      editor.actionBeginning.value || launchOverride === "beginning" || launchId === "beginning";
+    const fromMyGame = !beginning && launchId === "my-game";
     const finish = beginAction(active);
     let pause: RuntimePauseLease | undefined;
     try {
@@ -616,8 +655,23 @@ export function useWorkspaceSession(input: {
         pause = await engine.acquireRuntimePauseLease("debugLaunch");
         requireConnection(active);
       }
+      if (pendingLaunchEdit) await pendingLaunchEdit.done;
       await flushWriteBuffers(active);
       requireConnection(active);
+      let state: Launch | undefined;
+      if (restartRoom && room !== undefined && !beginning && !fromMyGame && launchId !== "carry") {
+        const source = owner.workingSnapshot().read("world")?.content;
+        const world = JSON.parse(String(source ?? "{}")) as { launches?: unknown };
+        state = readWorldLaunches(world.launches ?? {})[room]?.entries.find(
+          (entry) => entry.id === launchId,
+        );
+        if (!state)
+          throw new Error("The selected Launch was removed. Choose a Launch and try again.");
+      }
+      const launch =
+        room === undefined
+          ? undefined
+          : { room, ...(state ? { state } : {}), beginning, fromMyGame };
       if (restartRoom && updateHooks.armRun) {
         await updateHooks.armRun(() => ownsConnection(active));
         requireConnection(active);
@@ -720,12 +774,12 @@ export function useWorkspaceSession(input: {
   editor.update.value = updateGame;
   editor.discardDrafts.value = discardChanges;
   async function saveWorkspace(retry = false): Promise<void> {
-    if (!connection && !retired) {
+    if (!connection.value && !retired) {
       if (!engine.getProjectSession()) return;
       // The engine can publish the first owner before the workspace watcher runs.
       attach();
     }
-    const active = connection;
+    const active = connection.value;
     if (hasMountedWriteConflict(active)) return;
     requireConnection(active);
     try {
@@ -745,7 +799,7 @@ export function useWorkspaceSession(input: {
     }
   }
   const discardCallback = async () => {
-    const active = connection;
+    const active = connection.value;
     if (!active && !retired && !engine.getProjectSession()) return;
     if (hasMountedWriteConflict(active)) return;
     requireConnection(active);
@@ -769,6 +823,38 @@ export function useWorkspaceSession(input: {
     } catch {
       /* The save notice keeps the cause and Retry. */
     }
+  }
+  function editLaunches(launches: WorldLaunches): void {
+    const active = getConnection();
+    if (!active || editingPaused.value) return;
+    const { owner, pendingLaunchEdit: previous } = active;
+    const next = readWorldLaunches(launches);
+    if (JSON.stringify(next) === JSON.stringify(previous?.launches)) return;
+    const edited = JSON.stringify(Object.keys(next).length ? { launches: next } : {});
+    editor.error.value = "";
+    buildErrorLocation.value = undefined;
+    // Keep the newest complete Launches visible while earlier edits are published.
+    const done = (async () => {
+      await previous?.done;
+      requireConnection(active);
+      const current = owner.workingSnapshot().read("world")?.content;
+      const content = copyWorldLaunches(current, edited);
+      if (content !== copyWorldLaunches(current, String(current ?? "{}")))
+        await owner.stage([{ key: "world", content }]);
+    })();
+    active.pendingLaunchEdit = { launches: next, done };
+    editor.updatedParts.value = 0;
+    draftChanged();
+    const settle = (error: string) => {
+      if (!ownsConnection(active) || active.pendingLaunchEdit?.done !== done) return;
+      delete active.pendingLaunchEdit;
+      refresh();
+      if (error) editor.error.value = error;
+    };
+    void done.then(
+      () => settle(""),
+      (cause: unknown) => settle(cause instanceof Error ? cause.message : String(cause)),
+    );
   }
   function edit(key: string, value: ProjectContent, transaction = false): void {
     const active = getConnection();
@@ -1057,6 +1143,7 @@ export function useWorkspaceSession(input: {
 
   onScopeDispose(() => {
     retired = true;
+    connection.value = undefined;
     busyActions.clear();
     offDrafts?.();
     clearSessionCaches();
@@ -1066,6 +1153,8 @@ export function useWorkspaceSession(input: {
       editor.busy.value = false;
     }
     if (editor.discardDrafts.value === discardChanges) editor.discardDrafts.value = undefined;
+    if (editor.beginHistoryStepWithLaunchEdits.value === beginHistoryStepWithLaunchEdits)
+      editor.beginHistoryStepWithLaunchEdits.value = undefined;
     editor.changeCount.value = 0;
     if (editor.unsavedEdits.value === unsavedEditsCallback) editor.unsavedEdits.value = undefined;
     editor.pendingChanges.value = false;
@@ -1092,6 +1181,7 @@ export function useWorkspaceSession(input: {
     draftMembership,
     deletedParts,
     groupMetadata,
+    pendingLaunches,
     editorEpoch,
     sessionOpen,
     writeConflict,
@@ -1120,6 +1210,7 @@ export function useWorkspaceSession(input: {
     soundTempo,
     stagedRequest,
     edit,
+    editLaunches,
     editRoom,
     editView,
     editSound,
