@@ -74,8 +74,8 @@ const STARTER_PROFILE_ID: ProfileId = "2.936";
 const STARTER_PROFILE: AgiProfile = PROFILES[STARTER_PROFILE_ID]!;
 /** Bump the revision of each template whose contents change. */
 const STARTER_TEMPLATE_REVISION: Record<StarterKind, number> = {
-  starter: 7,
-  boilerplate: 4,
+  starter: 8,
+  boilerplate: 5,
   blank: 2,
 };
 

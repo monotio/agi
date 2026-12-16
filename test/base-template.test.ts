@@ -177,7 +177,6 @@ const UNKNOWN_WORD = [
 const EXPECTED_LOGIC0_CODE = [
   ...branch([0xfd, 0x07, 200], BOOT_CODE),
   ...branch([0x07, 12], [0xa0, 215]), // restore re-enables all menu items
-  ...branch([0xfd, 0x07, 202], [0x17, 0]), // run the room while alive
   ...branch(
     [0x07, 202],
     [
@@ -192,6 +191,9 @@ const EXPECTED_LOGIC0_CODE = [
       0x00,
     ],
   ),
+  0x17,
+  0, // call.v(current_room)
+  ...branch([0x07, 202], [0x00]), // a new death consumes this cycle's input
   ...onController(200, 0xa1, 0x00),
   ...onController(202, 0x7e, 0x00),
   ...onController(203, 0x80, 0x00),
@@ -219,6 +221,8 @@ const EXPECTED_DEATH_CODE = [
   ...branch(
     [0xfd, 0x07, 202],
     [
+      0x0c,
+      14, // enable the recovery menu
       0x0c,
       202,
       0x83,
@@ -718,6 +722,46 @@ if (said("die")) { call(255); }
       "closing the window exposes the intact scene",
     );
     assert.deepEqual(host.sounds, [255], "the sting plays once");
+  });
+
+  for (const [trigger, condition] of [
+    ["empty Enter", "equaln(v19, 13)"],
+    ["unhandled command", "isset(f2) && !isset(f4)"],
+  ] as const) {
+    test(`a death on ${trigger} keeps the recovery instructions until fresh input`, () => {
+      const { engine, host } = templateEngine(
+        `if (isset(f5)) { accept.input(); } if (${condition}) { call(255); }`,
+      );
+      tick(engine, 4);
+      if (trigger === "empty Enter") host.keys.push(13);
+      else host.lines.push("take");
+      tick(engine);
+      assert.equal(engine.modalOpen, true);
+      assert.match(surfaceRows(engine).join("\n"), /Press F7 to restore/);
+      tick(engine);
+      assert.equal(engine.modalOpen, true);
+      host.keys.push(13);
+      tick(engine);
+      assert.equal(engine.modalOpen, false);
+      assert.deepEqual(host.sounds, [255]);
+    });
+  }
+
+  test("Escape opens the recovery menu after a room disables menus and dies", () => {
+    const { engine, host } = templateEngine(
+      'if (isset(f5)) { accept.input(); } if (said("die")) { reset(f14); call(255); }',
+    );
+    tick(engine, 4);
+    host.lines.push("die");
+    tick(engine);
+    assert.match(surfaceRows(engine).join("\n"), /Press F7 to restore/);
+    host.keys.push(27);
+    tick(engine, 2);
+    assert.equal(engine.modalKind, "menu");
+    assert.deepEqual(
+      engine.readMenuState().headings.map((h) => h.title),
+      ["File", "Action", "Speed", "Sound", "Help"],
+    );
   });
 
   test("die reaches the death box through the shared logic and plays the sound", () => {

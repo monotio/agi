@@ -46,11 +46,12 @@ function baseTemplateLogic0Source(typedCommands: boolean): string {
   new.room.v(current_room);
 }
 ${menuAfterRestoreSource()}
-if (!isset(f202)) { call.v(current_room); }
 if (isset(f202)) {
   ${deadDispatch.trimEnd().replaceAll("\n", "\n  ")}
   return;
 }
+call.v(current_room);
+if (isset(f202)) { return; }
 ${menuDispatchSource({}, typedCommands)}if (isset(input_received) && !isset(input_handled)) {
   if (greatern(parser_status, 0)) {
     if (equaln(parser_status, 1)) { word.to.string(s11, 0); }
@@ -77,6 +78,7 @@ export const SEEDED_TEMPLATE_LOGIC0_SOURCE = baseTemplateLogic0Source(true);
 
 /** A room calls this once when the player dies. LOGIC 0 handles recovery. */
 export const BASE_TEMPLATE_DEATH_LOGIC_SOURCE = `${MENU_CONTROLLERS}if (!isset(f202)) {
+  set(menus_on);
   ${deathSetupSource({ dead: "f202", sound: "255", done: "f201" })}
 }
 ${deathWindowSource()}
