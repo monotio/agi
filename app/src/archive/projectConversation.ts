@@ -3,6 +3,28 @@ import type { CachedGameData } from "../project/gameTypes.ts";
 import { validateTranscript } from "../../../src/agent/transcript.ts";
 export { validateTranscript } from "../../../src/agent/transcript.ts";
 
+/** Histories carry the original provider's transcript across model changes. */
+export function readConversationHistory(
+  history: unknown,
+): NonNullable<CachedGameData["conversationHistory"]> {
+  if (!Array.isArray(history) || history.length > 100)
+    throw new Error("Invalid project conversation archive.");
+  return Array.from(history, (item) => {
+    if (
+      !item ||
+      typeof item !== "object" ||
+      typeof item.provider !== "string" ||
+      typeof item.model !== "string"
+    )
+      throw new Error("Invalid archived conversation metadata.");
+    return {
+      provider: item.provider,
+      model: item.model,
+      transcript: validateTranscript(item.transcript, item.provider),
+    };
+  });
+}
+
 /** Provider changes retain a readable archive without replaying incompatible protocol items. */
 export function continuationTranscript(
   data: Pick<CachedGameData, "provider" | "model" | "transcript">,

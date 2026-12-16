@@ -148,6 +148,65 @@ function reviewArchiveFixture(commands = 6500) {
   return { data, chat, review, workspace };
 }
 
+test("a Project backup preserves 100 archived conversations and refuses the 101st before download", async () => {
+  const { data } = reviewArchiveFixture(1);
+  const history = Array.from({ length: 100 }, (_, i) => ({
+    provider: "stub",
+    model: String(i),
+    transcript: [],
+  }));
+  const project = { ...data, provider: "stub", model: "m", conversationHistory: history };
+  assert.deepEqual(
+    (await readGameZip(await buildProjectZip(project))).project?.conversationHistory,
+    history,
+  );
+  history.push({ provider: "stub", model: "100", transcript: [] });
+  const offered = structuredClone(history);
+  await assert.rejects(buildProjectZip(project), /Invalid project conversation archive/);
+  assert.deepEqual(history, offered);
+});
+
+for (const [label, entry, reason] of [
+  [
+    "unknown provider",
+    { provider: "unknown", model: "m", transcript: [] },
+    /Unsupported project conversation provider/,
+  ],
+  [
+    "malformed transcript",
+    { provider: "stub", model: "m", transcript: [{ role: "system", content: "invalid" }] },
+    /only user and assistant/,
+  ],
+] as const) {
+  test(`a Project backup refuses archived conversation with ${label} before download`, async () => {
+    const { data } = reviewArchiveFixture(1);
+    await assert.rejects(
+      buildProjectZip({
+        ...data,
+        provider: "stub",
+        model: "m",
+        conversationHistory: [{ ...entry, transcript: [...entry.transcript] }],
+      }),
+      reason,
+    );
+  });
+}
+
+test("Game and Project downloads enforce the reader's exact encoded GAME.JSON limit", async () => {
+  const { data } = reviewArchiveFixture(1);
+  const partial = { ...data, title: "雪".repeat(5000) };
+  const entries = await readZipEntries(buildPublicGameZip(partial));
+  const size = entries.get("GAME.JSON")!.length;
+  partial.title += "a".repeat(16383 - size);
+  const game = buildPublicGameZip(partial);
+  assert.equal((await readZipEntries(game)).get("GAME.JSON")!.length, 16383);
+  await readGameZip(game);
+  await readGameZip(await buildProjectZip(partial));
+  partial.title += "a";
+  assert.throws(() => buildPublicGameZip(partial), /GAME.JSON is too large/);
+  await assert.rejects(buildProjectZip(partial), /GAME.JSON is too large/);
+});
+
 test("a Project backup reopens a pending review with a native picture in both workspaces", async () => {
   const { data, chat, review } = reviewArchiveFixture();
   const withoutReview = await readGameZip(await buildProjectZip(data));

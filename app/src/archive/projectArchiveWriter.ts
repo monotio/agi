@@ -1,4 +1,5 @@
 import { projectConventions } from "../../../src/authoring/projectConventions.ts";
+import { readConversationHistory } from "./projectConversation.ts";
 import { readAgentChats } from "../../../src/agent/chats.ts";
 import { externalizeImageAttachments, preflightChatWorkspaces } from "./projectImageArchive.ts";
 import { sha256Hex as sha256HexSync } from "../../../src/crypto.ts";
@@ -220,7 +221,10 @@ export async function collectProjectArchiveEntries(
     (typeof data.sessionId !== "string" || !PROJECT_SESSION_ID_PATTERN.test(data.sessionId))
   )
     throw new Error("Invalid project session field.");
-  if (hasConversation) validateTranscript(data.transcript ?? [], provider!);
+  if (hasConversation) {
+    validateTranscript(data.transcript ?? [], provider!);
+    readConversationHistory(data.conversationHistory ?? []);
+  }
   const agent = hasConversation
     ? {
         provider: provider!,

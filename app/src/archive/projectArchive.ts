@@ -19,6 +19,8 @@ import {
   writeProjectRecovery,
 } from "../../../src/authoring/projectRecoveryCodec.ts";
 import type { PortableProjectRecovery } from "../../../src/authoring/projectRecoveryCodec.ts";
+import { readConversationHistory } from "./projectConversation.ts";
+import { checkGameMetadataSize } from "./gameZipLimits.ts";
 import { buildZip, type ZipFileInput } from "./zip.ts";
 import { bytesToBase64 } from "../project/bytes.ts";
 import { validateAuthoringState } from "../../../src/agent/authoringState.ts";
@@ -159,6 +161,7 @@ function measureStoredArchive(entries: readonly ZipFileInput[]): {
   for (const entry of entries) {
     const size =
       typeof entry.data === "string" ? encoder.encode(entry.data).length : entry.data.length;
+    if (entry.name === "GAME.JSON") checkGameMetadataSize(size);
     expanded += size;
     packed += size + 76 + 2 * encoder.encode(entry.name).length;
     if (size > 64 * 1024 * 1024 || expanded > 256 * 1024 * 1024)
@@ -390,23 +393,7 @@ export function readProjectContext(
   const recoveryDraft =
     recovered === undefined ? undefined : writeProjectRecovery(recovered.base, recovered.recovery);
   const chats = restoredChats === undefined ? undefined : readAgentChats(restoredChats);
-  const history = restore(raw.conversationHistory ?? []);
-  if (!Array.isArray(history) || history.length > 100)
-    throw new Error("Invalid project conversation archive.");
-  const conversationHistory = history.map((item) => {
-    if (
-      !item ||
-      typeof item !== "object" ||
-      typeof item.provider !== "string" ||
-      typeof item.model !== "string"
-    )
-      throw new Error("Invalid archived conversation metadata.");
-    return {
-      provider: item.provider,
-      model: item.model,
-      transcript: validateTranscript(item.transcript, item.provider),
-    };
-  });
+  const conversationHistory = readConversationHistory(restore(raw.conversationHistory ?? []));
   // Reference art: metadata without its image bytes; each image's bytes are a
   // REFERENCES/<id>.<index>.<ext> entry reattached by declared position.
   const references = Array.isArray(raw.references)
