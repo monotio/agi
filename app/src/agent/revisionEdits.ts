@@ -10,6 +10,8 @@ import { openViewDocument, type ViewDocument } from "../../../src/view/viewDocum
 
 type Documents = Readonly<Record<string, ProjectContent>>;
 
+const TRANSPARENT_PIXEL = 16; // Outside the EGA palette.
+
 type EditPart =
   | { kind: "view loops"; loops: readonly number[] }
   | { kind: "view cel"; loop: number; cel: number }
@@ -233,16 +235,22 @@ function editContents(documents: Documents, profileId: ProfileId) {
         )
       )
         return undefined;
-      const artwork = (generatedViewReplacement ? view.loops.map(({ cels }) => cels) : loops).map(
-        (cels) =>
-          cels!.map(({ width, height, transparent, pixels }) => [
-            width,
-            height,
-            transparent,
-            pixels.join(","),
-          ]),
+      const artworkLoops = generatedViewReplacement ? view.loops.map(({ cels }) => cels) : loops;
+      return JSON.stringify(
+        artworkLoops.map((cels) =>
+          cels!.map(({ width, height, transparent, pixels }) =>
+            part.kind === "view loops"
+              ? [
+                  width,
+                  height,
+                  pixels
+                    .map((pixel) => (pixel === transparent ? TRANSPARENT_PIXEL : pixel))
+                    .join(","),
+                ]
+              : [width, height, transparent, pixels.join(",")],
+          ),
+        ),
       );
-      return JSON.stringify(generatedViewReplacement ? [view.description ?? "", artwork] : artwork);
     },
   };
 }

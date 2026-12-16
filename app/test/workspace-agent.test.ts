@@ -1852,6 +1852,113 @@ for (const retry of [
 }
 
 for (const scenario of [
+  { retry: "drop the description", row: "4444", nextRow: "4444", key: "0", replace: true },
+  { retry: "remap transparent pixels", row: "4.44", nextRow: "4.44", key: "1", replace: false },
+  { retry: "swap unused indices", row: "4444", nextRow: "4444", key: "1", replace: true },
+  { retry: "change opacity", row: "4.44", nextRow: "4444", key: "0", replace: true },
+] as const) {
+  test(`A generated VIEW follow-up requires a visible repair (${scenario.retry})`, async () => {
+    const { parseView } = await import("../../src/view/view.ts");
+    const { session } = fixture();
+    const { retry, row, nextRow, key, replace } = scenario;
+    const description = "A red lantern";
+    const write = (id: string, row: string, key: string) => ({
+      id,
+      name: "write_view",
+      input: {
+        num: 7,
+        source: `view\ndescription "${description}"\ncel lantern 4 8 ${key}\n${`${row}\n`.repeat(8)}endcel\nloop 0 lantern\nendview`,
+      },
+    });
+    const art = {
+      name: "generate_view_art",
+      input: {
+        num: 7,
+        prompt: description,
+        layout: "strip",
+        cels: 1,
+        height: 8,
+        loop: 0,
+        replace,
+        mirrorOppositeLoop: false,
+        transparent: true,
+        quality: null,
+      },
+    };
+    const dropDescription = retry === "drop the description";
+    const failure = "Image generator busy";
+    let generations = 0;
+    try {
+      const { agent, results } = await runArtFollowup({
+        session,
+        initial: [write("lantern", row, "0")],
+        followup: [{ id: "rejected", ...art }],
+        retry: () => [
+          dropDescription ? { id: "retry", ...art } : write("retry", nextRow, key),
+          { id: "read-retry", name: "read_view", input: { num: 7, cels: null, rows: true } },
+        ],
+        imageGenerator: {
+          provider: "gemini",
+          model: "stub",
+          supportsTransparency: true,
+          async generate() {
+            if (++generations === 1) return { ok: false, error: failure };
+            const rgba = new Uint8Array(12 * 12 * 4);
+            for (let y = 2; y < 10; y++) {
+              for (let x = 2; x < 10; x++) rgba.set([170, 0, 0, 255], (y * 12 + x) * 4);
+            }
+            return {
+              ok: true,
+              image: {
+                width: 12,
+                height: 12,
+                rgba,
+                encodedBytes: new Uint8Array(),
+                mime: "image/png",
+              },
+            };
+          },
+        },
+      });
+      assert.equal(results["lantern"]?.success, true, results["lantern"]?.error);
+      assert.equal(results["rejected"]?.error, failure);
+      assert.equal(results["retry"]?.success, true, results["retry"]?.error);
+      const candidate = results["read-retry"]?.details;
+      assert.ok(candidate);
+      assert.equal(candidate["description"], dropDescription ? undefined : description);
+      assert.deepEqual(candidate["rows"], [
+        { loop: 0, cel: 0, rows: Array<string>(8).fill(nextRow.replaceAll(".", key)) },
+      ]);
+
+      const repaired = retry === "change opacity";
+      assert.equal(results["revised-finish"]?.success, repaired, results["revised-finish"]?.error);
+      if (!repaired) assert.match(results["revised-finish"]?.error ?? "", /Repair or withdraw/);
+      const review = agent.pending();
+      assert.ok(review);
+      const reply = agent.current().messages.find((message) => message.id === review.messageId);
+      assert.ok(reply);
+      assert.match(reply.text, repaired ? /The art is ready/ : /follow-up.*unanswered/i);
+      const compiled = compileProjectDocuments({
+        files: Object.fromEntries(createContainer().files),
+        documents: review.proposal.documents(),
+        profileId: "2.936",
+      });
+      const payload = openContainer(compiled.files()).getResource("view", 7);
+      assert.ok(payload);
+      const view = parseView(payload);
+      assert.equal(view.description, description);
+      const cel = view.loops[0]?.cels[0];
+      assert.ok(cel);
+      assert.equal(cel.transparentColor, 0);
+      const reviewedRow = (repaired ? nextRow : row).replaceAll(".", "0");
+      assert.deepEqual(cel.pixels, Uint8Array.from(reviewedRow.repeat(8), Number));
+    } finally {
+      session.dispose();
+    }
+  });
+}
+
+for (const scenario of [
   { retry: "refine a repaired sheet", replace: false },
   { retry: "refine a repaired sheet", replace: true },
   { retry: "only the back changes", replace: false },
