@@ -8,6 +8,8 @@ import {
 } from "../../../../src/authoring/projectDocuments.ts";
 import type { ProjectChange, ProjectContent } from "../../../../src/authoring/projectContent.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
+import type { AuthoringState } from "../../../../src/authoring/authoringState.ts";
+import { renameRoomTitle } from "../../../../src/authoring/world.ts";
 import {
   prepareProjectEdit,
   type ProjectEditDiagnostic,
@@ -929,6 +931,17 @@ export function useWorkspaceSession(input: {
       next,
     );
   }
+  function renameRoom(room: number, title: string): void {
+    const active = getConnection();
+    if (!active || editingPaused.value || actionBusy.value) return;
+    stageWorld(active, (current) => {
+      const world: AuthoringState["world"] =
+        typeof current === "string" ? JSON.parse(current) : { rooms: {}, facts: {}, quests: {} };
+      const entry = world.rooms?.[room];
+      if (entry?.title === title && entry.titleIsDefault === undefined) return;
+      return JSON.stringify(renameRoomTitle({ ...world, rooms: world.rooms ?? {} }, room, title));
+    });
+  }
   function edit(key: string, value: ProjectContent, transaction = false): void {
     const active = getConnection();
     if (!active || editingPaused.value) return;
@@ -949,7 +962,7 @@ export function useWorkspaceSession(input: {
         const rebased = rebaseWorldDraft(before, current, value);
         if (typeof rebased !== "string") return rebased;
         try {
-          // Parts renames carry old Launches. The world text editor can edit them explicitly.
+          // Keep the latest Launches unless the text edit changes them.
           const edited = copyWorldLaunches(rebased, value);
           return edited === copyWorldLaunches(rebased, String(before ?? "{}")) ? rebased : edited;
         } catch {
@@ -1295,6 +1308,7 @@ export function useWorkspaceSession(input: {
     stagedRequest,
     edit,
     editLaunches,
+    renameRoom,
     editRoom,
     editView,
     editSound,

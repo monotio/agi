@@ -26,13 +26,17 @@ const { records } = installProjectLifecycleStorage();
 const initial: Launch = { id: "practice", name: "Practice", flags: { "1": false } };
 const alternative: Launch = { id: "other", name: "Other" };
 const world = (entries: Launch[]) =>
-  JSON.stringify({ rooms: { "1": { title: "Home" } }, launches: { "1": { entries } } });
+  JSON.stringify({
+    rooms: { "1": { title: "Home" }, "2": { title: "Meadow" } },
+    launches: { "1": { entries } },
+  });
 
 async function openOwner(t: TestContext, name: string, onAdmit?: () => Promise<void>) {
   const owner = await openLifecycleProject(
     await storeLifecycleProject(name, {
       "logic:0": "return;",
       "logic:1": "return;",
+      "logic:2": "return;",
       world: world([initial, alternative]),
     }),
     onAdmit,
@@ -198,7 +202,7 @@ test("a rejected Launch edit reports its error and cancels the waiting run", asy
   assert.equal(editor.busy.value, false);
 });
 
-test("a later complete Launch edit saves after the earlier edit is refused", async (t) => {
+test("queued Launch and room name edits survive an earlier Launch refusal", async (t) => {
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   t.after(() => release.resolve());
@@ -208,11 +212,15 @@ test("a later complete Launch edit saves after the earlier edit is refused", asy
     entered.resolve();
     await release.promise;
   });
-  const { editor, launches, launched, project } = mountWorkspace(t, owner);
+  const { editor, launches, launched, parts, project } = mountWorkspace(t, owner);
   await launches.selectRoomLaunch(1, initial.id);
   editFirst(launches, { flags: { "70": true } });
   await entered.promise;
+  parts.renameRoom(1, "Garden");
   editFirst(launches, { name: "Latest edit" });
+  parts.renameRoom(2, "Clearing");
+  parts.renameRoom(1, "Home");
+  assert.equal(editor.save.value, "Saving…");
   const run = editor.update.value!();
   release.reject(new Error("Launch edit could not be saved."));
   await run;
@@ -223,8 +231,38 @@ test("a later complete Launch edit saves after the earlier edit is refused", asy
     expected,
   );
   assert.deepEqual(launches.roomLaunches(1)?.entries[0], expected);
+  assert.equal(parts.roomName(1), "Home");
+  assert.equal(parts.roomName(2), "Clearing");
+  assert.equal(editor.save.value, "Draft saved");
   assert.deepEqual(launched, []);
   assert.equal(editor.error.value, "Launch edit could not be saved.");
+});
+
+test("a room renamed back to its saved name while a Launch waits stays at that name", async (t) => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  t.after(() => release.resolve());
+  const owner = await openOwner(t, "reverse-queued-room-rename", async () => {
+    entered.resolve();
+    await release.promise;
+  });
+  const { editor, launches, parts, project } = mountWorkspace(t, owner);
+  editFirst(launches, { name: "Changed Launch" });
+  await entered.promise;
+  parts.renameRoom(1, "Garden");
+  parts.renameRoom(1, "Home");
+  assert.equal(editor.save.value, "Saving…");
+  assert.equal(editor.pendingChanges.value, true);
+
+  release.resolve();
+  await project.flushWorkspace();
+  assert.equal(parts.roomName(1), "Home");
+  const working = JSON.parse(String(owner.workingSnapshot().read("world")?.content));
+  assert.equal(working.rooms["1"].title, "Home");
+  assert.equal(working.launches["1"].entries[0].name, "Changed Launch");
+  assert.equal(editor.save.value, "Saved");
+  assert.equal(editor.pendingChanges.value, false);
+  assert.equal(editor.error.value, "");
 });
 
 for (const conflict of [false, true]) {
@@ -281,11 +319,12 @@ for (const action of ["undo", "run"] as const) {
 }
 
 for (const launchFirst of [true, false]) {
-  test(`Launch edits and a room rename both survive when ${launchFirst ? "the Launch" : "the room"} changes first`, async (t) => {
+  test(`Launch edits and both room renames survive when ${launchFirst ? "the Launch" : "a room name"} changes first`, async (t) => {
     const owner = await openOwner(t, `room-rename-beside-launch-${launchFirst}`);
     const { launches, parts, project } = mountWorkspace(t, owner);
     if (launchFirst) editFirst(launches, { name: "Changed Launch" });
     parts.renameRoom(1, "Changed room");
+    parts.renameRoom(2, "Clearing");
     if (!launchFirst) editFirst(launches, { name: "Changed Launch" });
     await project.flushWorkspace();
     const saved = JSON.parse(String(owner.model.capture().read("world")?.content));
@@ -293,7 +332,9 @@ for (const launchFirst of [true, false]) {
     assert.equal(saved.launches["1"].entries[0].name, "Changed Launch");
     assert.equal(working.launches["1"].entries[0].name, "Changed Launch");
     assert.equal(working.rooms["1"].title, "Changed room");
+    assert.equal(working.rooms["2"].title, "Clearing");
     assert.equal(saved.rooms["1"].title, "Home");
+    assert.equal(saved.rooms["2"].title, "Meadow");
   });
 }
 
