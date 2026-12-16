@@ -34,6 +34,9 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 - Answers to questions sent during an edit now appear alongside the changes
   and stay in the conversation after review. If the Agent cannot answer, you
   can still review the edits.
+- Closing AI settings keeps the cursor in the Agent if you’ve started typing
+  a message. On phones, Type becomes available as soon as the game can take
+  a command.
 - Home keeps the download dialog open when a download fails. A successful
   backup also tells you if the browser could not save the latest edits locally.
 - Private imports keep named Agent chats and pending reviews. Home warns
