@@ -995,11 +995,17 @@ export function createWorkspaceAgent(options: Options) {
     }
     let awaitingFollowupAnswer = false;
     let followupAnswerStart = 0;
-    const followupAnswers: { text: string; needsHandover: boolean }[] = [];
+    let followupQuestions: readonly string[] = [];
+    let followupAnswers: {
+      text: string;
+      questions: readonly string[];
+      changes?: readonly ProjectChange[] | undefined;
+      needsHandover: boolean;
+    }[] = [];
     let revision: FollowupRevision | undefined;
     function abandonRevision() {
       if (!revision) return;
-      followupAnswers.length = revision.answerStart;
+      followupAnswers.length = Math.min(followupAnswers.length, revision.answerStart);
       followupAnswerStart = Math.min(followupAnswerStart, revision.answerStart);
       awaitingFollowupAnswer = true;
       revision = undefined;
@@ -1008,9 +1014,9 @@ export function createWorkspaceAgent(options: Options) {
       if (revision?.edits.hasRejections && !revision.edits.permitsFinish(proposal.documents()))
         throw new Error(REPAIR_REVISION);
     }
-    function revisionDocuments() {
+    function revisionProposal() {
       try {
-        return stagedProposal().documents();
+        return stagedProposal();
       } catch {
         // An invalid working candidate cannot establish a repair.
         return undefined;
@@ -1026,15 +1032,16 @@ export function createWorkspaceAgent(options: Options) {
       if (turn.stopReason === "refusal" || turn.stopReason === "max_tokens") return;
       const answer = followupReply(turn);
       if (!answer) return;
-      const documents = readOnly ? undefined : revisionDocuments();
-      const needsHandover =
-        !readOnly &&
-        (!documents ||
-          diffProjectDocuments(session.model.capture().documents(), documents).length > 0);
-      followupAnswers[followupAnswerStart] = { text: answer, needsHandover };
+      const changes = readOnly ? undefined : revisionProposal()?.changes();
+      followupAnswers[followupAnswerStart] = {
+        text: answer,
+        questions: followupQuestions,
+        changes,
+        needsHandover: !readOnly && (!changes || changes.length > 0),
+      };
       awaitingFollowupAnswer = false;
     }
-    async function receiveNextSteps(textOnly = false) {
+    async function receiveNextSteps(textOnly = false, refresh: readonly string[] = []) {
       assertLive();
       const receiving = nextSteps;
       nextSteps = [];
@@ -1052,11 +1059,19 @@ export function createWorkspaceAgent(options: Options) {
         };
       awaitingFollowupAnswer = true;
       followupAnswerStart = followupAnswers.length;
+      const questions = receiving.map((step) => step.text);
+      followupQuestions = textOnly ? [...refresh, ...followupQuestions, ...questions] : questions;
       const instruction = textOnly
         ? "The task has finished. Use the conversation and final tool results to answer every outstanding creator follow-up directly. Give only the answer text. Mention any requested changes still needed."
         : `Follow-up for the current task. Keep this turn's original capabilities and context. Reconsider pending changes before handover. Give a direct written answer to every unanswered follow-up. When including the answer alongside tool calls, put it last and start it on a new line with "${FOLLOWUP_ANSWER}". Use that label only when you can answer all outstanding follow-ups. Keep progress updates separate.`;
       const response = await provider!.sendUserMessage(
-        [instruction, ...receiving.map((step) => step.text)].join("\n\n"),
+        [
+          instruction,
+          ...(refresh.length
+            ? ["Refresh these earlier answers using the final tool results.", ...new Set(refresh)]
+            : []),
+          ...questions,
+        ].join("\n\n"),
         undefined,
         textOnly ? { textOnly: true } : undefined,
       );
@@ -1323,7 +1338,9 @@ export function createWorkspaceAgent(options: Options) {
             let nativeState: ReturnType<typeof openNativeToolState> | undefined;
             const editing =
               call.name !== "finish" && !ASK_TOOLS.includes(call.name) ? revision : undefined;
-            const recordEdit = editing?.edits.begin(call.name, call.input, revisionDocuments);
+            const recordEdit = editing?.edits.begin(call.name, call.input, () =>
+              revisionProposal()?.documents(),
+            );
             try {
               const definition = WORKSPACE_AGENT_TOOLS.find((tool) => tool.name === call.name);
               if (!definition || !allowedTools.includes(call.name))
@@ -1764,11 +1781,30 @@ export function createWorkspaceAgent(options: Options) {
             }
           }
         }
+        const refresh: string[] = [];
+        if (candidate && followupAnswers.length) {
+          const documents = candidate.documents();
+          const changeCount = candidate.changes().length;
+          followupAnswers = followupAnswers.filter(
+            ({ changes, needsHandover, questions }, index) => {
+              // A later question can add work while the earlier answer's changes still stand.
+              const current = changes
+                ? (index !== followupAnswerStart || changes.length === changeCount) &&
+                  changes.every(({ key, content }) => sameProjectContent(content, documents[key]))
+                : !needsHandover;
+              if (!current) {
+                awaitingFollowupAnswer = true;
+                refresh.push(...questions);
+              }
+              return current;
+            },
+          );
+        }
         if (handoverPassed && !retainedHandover && awaitingFollowupAnswer) {
           notify();
           try {
             await run.checkpoint();
-            keepFollowupAnswer(await receiveNextSteps(true));
+            keepFollowupAnswer(await receiveNextSteps(true, refresh));
           } catch {
             // A failed reply leaves a review. Discard and project closure
             // still interrupt the task.

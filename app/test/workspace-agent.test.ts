@@ -1387,6 +1387,8 @@ for (const mode of ["review", "auto"] as const) {
     "incomplete repair",
     "repair",
     "corrected answer",
+    "answer after a later edit",
+    "no answer after a later edit",
     "withdraw and start over",
     "cancel",
     "cancel after answer",
@@ -1403,6 +1405,8 @@ for (const mode of ["review", "auto"] as const) {
       const words = '[["look",1],["sign",2]]';
       const earlierAnswer = "The sign stands at the path entrance.";
       const abandonedAnswer = "The sign says Green.";
+      const laterEdit = scenario.endsWith("after a later edit");
+      let requestedAnswerOnly = false;
       const finish = { id: "finish", name: "finish", input: { testReasons: [] } };
       const read = {
         id: "read",
@@ -1436,7 +1440,7 @@ for (const mode of ["review", "auto"] as const) {
           appendToolResults(entries) {
             for (const { toolCallId, result } of entries) results[toolCallId] = result;
           },
-          async sendUserMessage() {
+          async sendUserMessage(_text, _images, options) {
             if (++requests === 1) {
               await initial.promise;
               return {
@@ -1448,6 +1452,20 @@ for (const mode of ["review", "auto"] as const) {
                   },
                   ...(scenario === "inspect before finish" ? [] : [finish]),
                 ],
+              };
+            }
+            if (laterEdit) {
+              if (requests === 2)
+                return {
+                  text: `Follow-up answer: ${abandonedAnswer}`,
+                  toolCalls: [
+                    { id: "green", name: "write_logic", input: { room: 0, source: green } },
+                  ],
+                };
+              requestedAnswerOnly = options?.textOnly === true;
+              return {
+                text: scenario === "answer after a later edit" ? "The sign says Yellow." : "",
+                toolCalls: [],
               };
             }
             if (scenario === "inspect before finish") return { toolCalls: [context, read] };
@@ -1496,6 +1514,13 @@ for (const mode of ["review", "auto"] as const) {
           },
           async complete() {
             completions++;
+            if (laterEdit)
+              return {
+                toolCalls: [
+                  { id: "yellow", name: "write_logic", input: { room: 0, source: yellow } },
+                  { ...finish, id: "yellow-finish" },
+                ],
+              };
             if (scenario === "inspect before finish") {
               const source = results["read"]?.message;
               return {
@@ -1615,11 +1640,12 @@ for (const mode of ["review", "auto"] as const) {
         const manuallyReview =
           scenario === "unrelated edit" ||
           scenario === "lost reply" ||
-          scenario === "incomplete repair";
+          scenario === "incomplete repair" ||
+          scenario === "no answer after a later edit";
         const source =
           scenario === "repair"
             ? green
-            : scenario === "withdraw and start over" || scenario === "corrected answer"
+            : laterEdit || scenario === "withdraw and start over" || scenario === "corrected answer"
               ? yellow
               : blue;
         if (mode === "auto" && !manuallyReview) {
@@ -1646,6 +1672,22 @@ for (const mode of ["review", "auto"] as const) {
           assert.equal(results["repaired"]?.success, true);
           assert.equal(results["repaired-source"]?.message?.split("\n").at(-1), green);
           assert.ok(reply.text.includes(abandonedAnswer));
+        } else if (laterEdit) {
+          assert.equal(results["yellow-finish"]?.success, true);
+          assert.equal(requestedAnswerOnly, true);
+          assert.doesNotMatch(reply.text, /The sign says Green/);
+          assert.match(
+            reply.text,
+            scenario === "answer after a later edit"
+              ? /The sign says Yellow/
+              : /follow-up.*unanswered/i,
+          );
+          if (agent.pending()) await agent.approve();
+          assert.equal(session.model.capture().read("logic:0")?.content, yellow);
+          assert.doesNotMatch(
+            agent.current().messages.find((message) => message.id === reply.id)?.text ?? "",
+            /The sign says Green/,
+          );
         } else if (scenario === "corrected answer") {
           assert.equal(results["bad"]?.success, false);
           assert.equal(results["run"]?.success, true, results["run"]?.error);
@@ -1739,9 +1781,11 @@ async function runArtFollowup(options: {
   retry: (results: Record<string, AgentToolResult>) => LlmTurnResult["toolCalls"];
   refine?: ((results: Record<string, AgentToolResult>) => LlmTurnResult["toolCalls"]) | undefined;
   imageGenerator?: AgentImageGenerator;
+  autoApprove?: boolean;
+  finishReasons?: Record<string, string>[];
 }) {
   const initial = Promise.withResolvers<void>();
-  const finish = { name: "finish", input: { testReasons: [] } };
+  const finish = { name: "finish", input: { testReasons: options.finishReasons ?? [] } };
   const results: Record<string, AgentToolResult> = {};
   let requests = 0;
   let completions = 0;
@@ -1756,7 +1800,11 @@ async function runArtFollowup(options: {
       appendToolResults(entries) {
         for (const { toolCallId, result } of entries) results[toolCallId] = result;
       },
-      async sendUserMessage() {
+      async sendUserMessage(_text, _images, requestOptions) {
+        if (requestOptions?.textOnly && options.refine) {
+          assert.equal(results["revised-finish"]?.success, true);
+          return { text: "The art is ready.", toolCalls: [] };
+        }
         if (++requests === 2)
           return {
             toolCalls: options.followup,
@@ -1781,12 +1829,123 @@ async function runArtFollowup(options: {
       },
     }),
   });
+  agent.autoApprove = options.autoApprove ?? false;
   const running = agent.send("Add artwork and a hint");
   agent.steer("Revise the art");
   initial.resolve();
   await running;
   assert.equal(results["initial-finish"]?.success, true, results["initial-finish"]?.error);
   return { agent, results };
+}
+
+for (const scenario of [
+  "new test",
+  "existing test",
+  "echoed test definition",
+  "unrelated test",
+  "one of two names",
+  "replacement",
+  "replacement with an unrelated test",
+  "merge after a failed replacement",
+  "remove",
+  "merge after a failed removal",
+] as const) {
+  test(`A failed game-test write needs a matching repair (${scenario})`, async () => {
+    const { session } = fixture();
+    const testInput = {
+      name: "Opening",
+      room: 1,
+      spawnX: null,
+      spawnY: null,
+      steps: [],
+      expect: null,
+      cycleBudget: null,
+      rngVersion: null,
+      setup: null,
+    };
+    const replacing = scenario.includes("replacement");
+    const removing = scenario === "remove" || scenario === "merge after a failed removal";
+    const existing =
+      removing || scenario === "existing test" || scenario === "echoed test definition";
+    const write = (id: string, mode: string, tests: unknown, names: string[] | null = null) => ({
+      id,
+      name: "write_game_tests",
+      input: { mode, names, tests },
+    });
+    const rejection = removing
+      ? write("bad-test", "remove", null, ["Opening", "Missing"])
+      : write("bad-test", replacing ? "replace" : "merge", [
+          testInput,
+          testInput,
+          ...(scenario === "one of two names" ? [{ ...testInput, name: "Second" }] : []),
+        ]);
+    const updated =
+      scenario === "echoed test definition"
+        ? testInput
+        : { ...testInput, steps: [{ action: "wait", ticks: 2 }] };
+    const retry =
+      scenario === "remove"
+        ? write("retry-test", "remove", null, ["Opening"])
+        : write("retry-test", scenario.startsWith("replacement") ? "replace" : "merge", [
+            scenario.includes("unrelated test") ? { ...updated, name: "Another" } : updated,
+          ]);
+    try {
+      if (existing) await creatorSavesTests(session, [testInput]);
+      const { agent, results } = await runArtFollowup({
+        session,
+        autoApprove: existing,
+        finishReasons: [{ test: "Opening", reason: "Its room is still being built." }],
+        initial: [
+          { id: "logic", name: "write_logic", input: { room: 0, source: 'print("Hi"); return;' } },
+        ],
+        followup: [rejection],
+        retry: () => [
+          retry,
+          {
+            id: "read-tests",
+            name: "read_document",
+            input: { key: "tests", offset: null, limit: null },
+          },
+        ],
+      });
+      assert.match(
+        results["bad-test"]?.error ?? "",
+        removing ? /No game test named/ : /Duplicate test name/,
+      );
+      assert.equal(results["retry-test"]?.success, true, results["retry-test"]?.error);
+      assert.equal(results["read-tests"]?.success, true, results["read-tests"]?.error);
+      const page = results["read-tests"]?.message ?? "";
+      assert.deepEqual(
+        JSON.parse(page.slice(page.indexOf("\n") + 1)).tests.map(
+          ({ name }: { name: string }) => name,
+        ),
+        scenario === "remove" ? [] : [scenario.includes("unrelated test") ? "Another" : "Opening"],
+      );
+      const repaired = ["new test", "existing test", "replacement", "remove"].includes(scenario);
+      assert.equal(results["revised-finish"]?.success, repaired, results["revised-finish"]?.error);
+      const review = agent.pending();
+      assert.ok(review);
+      assert.equal(
+        review.changes().some(({ key }) => key === "tests"),
+        repaired,
+      );
+      if (existing)
+        assert.equal(roomOf(session.model.capture().read("tests")?.content, "Opening"), 1);
+      if (scenario === "existing test") {
+        const shown = review.tests()!.touched;
+        await creatorSavesTests(session, [{ ...testInput, room: 9 }]);
+        await assert.rejects(
+          agent.approve(undefined, { shownTests: shown }),
+          /A test in this review changed/,
+        );
+        assert.equal(roomOf(session.model.capture().read("tests")?.content, "Opening"), 9);
+        await agent.approve(undefined, { shownTests: agent.pending()!.tests()!.touched });
+        assert.equal(roomOf(session.model.capture().read("tests")?.content, "Opening"), 1);
+      }
+    } finally {
+      session.dispose();
+    }
+  });
 }
 
 for (const retry of [
@@ -2773,12 +2932,40 @@ for (const itemId of ["tree", "rock"]) {
   });
 }
 
-test("A second follow-up preserves the first answer through automatic approval", async () => {
+test("A second follow-up preserves the first answer through automatic approval", () =>
+  queuedFollowup("none"));
+for (const laterChange of ["an additional picture", "a different sign"] as const)
+  test(`A second follow-up keeps answers for the edits it hands over (${laterChange})`, () =>
+    queuedFollowup(laterChange));
+
+async function queuedFollowup(laterChange: "none" | "an additional picture" | "a different sign") {
   const { session } = fixture();
   const answeringFirst = Promise.withResolvers<void>();
   const secondQueued = Promise.withResolvers<void>();
   const firstAnswer = "The sign stands at the path entrance.";
-  const secondAnswer = "LOOK SIGN reads it.";
+  const secondAnswer =
+    laterChange === "a different sign"
+      ? "The sign stands by the gate. LOOK SIGN reads it."
+      : "LOOK SIGN reads it.";
+  const firstQuestion = "Where will the sign be?";
+  const laterWrites =
+    laterChange === "a different sign"
+      ? [
+          {
+            id: "move",
+            name: "write_logic",
+            input: { room: 0, source: 'print("At the gate"); return;' },
+          },
+        ]
+      : laterChange === "an additional picture"
+        ? [
+            {
+              id: "picture",
+              name: "write_picture",
+              input: { room: 1, source: "vis 2\nfill 0,0\nend\n" },
+            },
+          ]
+        : [];
   const requests: string[] = [];
   const replies: LlmTurnResult[] = [
     { toolCalls: [{ id: "read", name: "read_project_context", input: {} }] },
@@ -2797,7 +2984,7 @@ test("A second follow-up preserves the first answer through automatic approval",
     },
     {
       text: "I’ll check the command.",
-      toolCalls: [{ id: "finish", name: "finish", input: { testReasons: [] } }],
+      toolCalls: [...laterWrites, { id: "finish", name: "finish", input: { testReasons: [] } }],
     },
     { text: secondAnswer, toolCalls: [] },
   ];
@@ -2825,7 +3012,7 @@ test("A second follow-up preserves the first answer through automatic approval",
   agent.autoApprove = true;
   try {
     const running = agent.send("Add a welcome sign");
-    agent.steer("Where will the sign be?");
+    agent.steer(firstQuestion);
     await Promise.race([answeringFirst.promise, running]);
     agent.steer("What do I type to read it?");
     secondQueued.resolve();
@@ -2836,16 +3023,20 @@ test("A second follow-up preserves the first answer through automatic approval",
       ["received", "received"],
     );
     assert.equal(requests.length, 4);
-    assert.doesNotMatch(requests[3]!, /Where will the sign be|What do I type to read it/);
+    if (laterChange === "a different sign") assert.ok(requests[3]?.includes(firstQuestion));
+    else assert.doesNotMatch(requests[3]!, /Where will the sign be|What do I type to read it/);
     assert.equal(agent.pending(), null);
     const result = messages.find((message) => message.result?.kind === "changes")!;
     assert.equal(agent.reviewOutcome(result.id), "Applied automatically");
-    assert.equal(result.text, `${firstAnswer}\n\n${secondAnswer}`);
+    assert.equal(
+      result.text,
+      laterChange === "a different sign" ? secondAnswer : `${firstAnswer}\n\n${secondAnswer}`,
+    );
   } finally {
     secondQueued.resolve();
     session.dispose();
   }
-});
+}
 
 test("one coordinated review selects resources, records a chat progress entry and undoes all admitted changes", async () => {
   const { session, agent, documents } = fixture();

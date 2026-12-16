@@ -1,4 +1,7 @@
 import type { AgentToolResult } from "../../../src/agent/agentState.ts";
+import { sameGameTestDefinition } from "../../../src/agent/gameTestComparison.ts";
+import type { GameTest } from "../../../src/agent/gameTestFormat.ts";
+import { readGameTestReviewSide } from "../../../src/agent/gameTestReview.ts";
 import { sameProjectContent, type ProjectContent } from "../../../src/authoring/projectContent.ts";
 import { renderPicture } from "../../../src/picture/renderer.ts";
 import { compilePictureSource } from "../../../src/picture/source.ts";
@@ -16,7 +19,9 @@ type EditPart =
   | { kind: "view loops"; loops: readonly number[] }
   | { kind: "view cel"; loop: number; cel: number }
   | { kind: "item priority"; itemId: string }
-  | { kind: "generated picture"; includePriority: boolean };
+  | { kind: "generated picture"; includePriority: boolean }
+  | { kind: "game test"; name: string }
+  | { kind: "game tests replacement"; names: readonly string[] };
 
 interface EditTarget {
   key: string;
@@ -27,6 +32,33 @@ interface EditTarget {
 
 function validResourceIndex(value: unknown, maximum: number): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= maximum;
+}
+
+function gameTestTargets(input: Record<string, unknown>): readonly EditTarget[] {
+  const mode = input["mode"] ?? "merge";
+  if (mode !== "merge" && mode !== "remove" && mode !== "replace") return [];
+  const entries = mode === "remove" ? input["names"] : input["tests"];
+  if (!Array.isArray(entries) || !entries.length) return [];
+  const names: string[] = [];
+  for (const entry of entries as unknown[]) {
+    const name =
+      mode === "remove"
+        ? entry
+        : entry && typeof entry === "object" && "name" in entry
+          ? entry.name
+          : undefined;
+    if (typeof name !== "string" || !name.length) return [];
+    names.push(name);
+  }
+  if (mode === "replace")
+    return [
+      { key: "tests", part: { kind: "game tests replacement", names: [...new Set(names)].sort() } },
+    ];
+  return names.map((name) => ({
+    key: "tests",
+    part: { kind: "game test", name },
+    ...(mode === "remove" ? { content: null } : {}),
+  }));
 }
 
 // Only writes with an explicit document target can establish a repair.
@@ -53,6 +85,7 @@ function editTargets(name: string, input: Record<string, unknown>): readonly Edi
       ? [{ key: `${kind}:${num}` }]
       : [];
   }
+  if (name === "write_game_tests") return gameTestTargets(input);
   const document = Object.hasOwn(DOCUMENT_WRITES, name) ? DOCUMENT_WRITES[name] : undefined;
   if (typeof document === "string") return [{ key: document }];
   if (!document) return [];
@@ -132,9 +165,21 @@ function coversPart(retry: EditTarget, failed: EditTarget): boolean {
     );
   if (!attempted || (attempted.kind === "generated picture" && !attempted.includePriority))
     return true;
-  if (!part) return attempted.kind === "generated picture" || !!retry.generatedViewReplacement;
+  if (!part)
+    return (
+      attempted.kind === "generated picture" ||
+      attempted.kind === "game tests replacement" ||
+      !!retry.generatedViewReplacement
+    );
   if (failed.generatedViewReplacement && !retry.generatedViewReplacement) return false;
   switch (part.kind) {
+    case "game test":
+      return (
+        attempted.kind === "game tests replacement" ||
+        (attempted.kind === part.kind && attempted.name === part.name)
+      );
+    case "game tests replacement":
+      return attempted.kind === part.kind;
     case "item priority":
       return attempted.kind === part.kind && attempted.itemId === part.itemId;
     case "view loops":
@@ -154,7 +199,13 @@ function touchesPart(retry: EditTarget, failed: EditTarget): boolean {
   if (coversPart(retry, failed)) return true;
   const part = failed.part;
   const attempted = retry.part;
-  if (!part || part.kind === "generated picture" || failed.generatedViewReplacement) return true;
+  if (
+    !part ||
+    part.kind === "generated picture" ||
+    part.kind === "game tests replacement" ||
+    failed.generatedViewReplacement
+  )
+    return true;
   if (part.kind === "view loops" && attempted?.kind === "view loops")
     return attempted.loops.some((loop) => part.loops.includes(loop));
   return (
@@ -164,10 +215,21 @@ function touchesPart(retry: EditTarget, failed: EditTarget): boolean {
   );
 }
 
+const UNREADABLE_TESTS = Symbol("unreadable tests");
+type EditContent = ProjectContent | GameTest[] | typeof UNREADABLE_TESTS;
+
+function sameEditContent(a: EditContent | null | undefined, b: EditContent | null | undefined) {
+  if (a === UNREADABLE_TESTS || b === UNREADABLE_TESTS) return a === b;
+  if (Array.isArray(a) || Array.isArray(b))
+    return Array.isArray(a) && Array.isArray(b) && sameGameTestDefinition(a, b);
+  return sameProjectContent(a, b);
+}
+
 function editContents(documents: Documents, profileId: ProfileId) {
   const profile = PROFILES[profileId]!;
   const views = new Map<string, ViewDocument | null>();
   const pictures = new Map<string, PictureSurface | null>();
+  let gameTests: ReturnType<typeof readGameTestReviewSide> | undefined;
 
   function picture(key: string) {
     if (!pictures.has(key)) {
@@ -191,9 +253,21 @@ function editContents(documents: Documents, profileId: ProfileId) {
     hasPriority(key: string) {
       return picture(key)?.priority.some((priority) => priority !== 4) ?? false;
     },
-    read({ key, part, generatedViewReplacement }: EditTarget): ProjectContent | undefined {
+    read({ key, part, generatedViewReplacement }: EditTarget): EditContent | undefined {
       const content = documents[key];
       if (!part || content === undefined) return content;
+      if (part.kind === "game test" || part.kind === "game tests replacement") {
+        gameTests ??= readGameTestReviewSide(content, profile);
+        if (gameTests.cause) return UNREADABLE_TESTS;
+        const tests = gameTests.tests;
+        if (part.kind === "game test") {
+          const test = tests.find(({ name }) => name === part.name);
+          return test && [test];
+        }
+        return part.names.every((name) => tests.some((test) => test.name === name))
+          ? [...tests]
+          : undefined;
+      }
       if (part.kind === "generated picture") {
         const planes = picture(key);
         if (!planes) return undefined;
@@ -253,12 +327,12 @@ function editContents(documents: Documents, profileId: ProfileId) {
 
 interface RejectedEdit {
   target: EditTarget;
-  before: ProjectContent | undefined;
+  before: EditContent | undefined;
   removal: boolean;
-  originalArtwork: ProjectContent | undefined;
+  originalArtwork: EditContent | undefined;
   pictureVisualWrite?: Uint8Array;
   writtenLoops?: Set<number>;
-  repaired?: ProjectContent | null;
+  repaired?: EditContent | null;
 }
 
 /** Track failed targets against the content a follow-up can hand over. */
@@ -274,8 +348,7 @@ export function createRevisionEdits(profileId: ProfileId) {
       const content = editContents(documents, profileId);
       return [...rejected.values()].every(
         (edit) =>
-          edit.repaired !== undefined &&
-          sameProjectContent(edit.repaired, content.read(edit.target)),
+          edit.repaired !== undefined && sameEditContent(edit.repaired, content.read(edit.target)),
       );
     },
     begin(
@@ -298,8 +371,9 @@ export function createRevisionEdits(profileId: ProfileId) {
           }
           const content = editContents(after, profileId);
           const changed = targets.filter(
-            ({ key, content: replacement }) =>
-              replacement === undefined || !sameProjectContent(replacement, after[key]),
+            (target) =>
+              target.content === undefined ||
+              !sameEditContent(target.content, content.read(target)),
           );
           for (const target of changed.length ? changed : targets) {
             const id = JSON.stringify([target.key, target.part, target.generatedViewReplacement]);
@@ -335,7 +409,7 @@ export function createRevisionEdits(profileId: ProfileId) {
               ? current.picture(edit.target.key)?.visual
               : undefined;
           const repaired =
-            edit.repaired !== undefined && sameProjectContent(edit.repaired, oldContent);
+            edit.repaired !== undefined && sameEditContent(edit.repaired, oldContent);
           const partialPicture =
             name === "generate_picture_art" && result.details?.["warnings"] !== undefined;
           const partialView =
@@ -366,9 +440,8 @@ export function createRevisionEdits(profileId: ProfileId) {
             }
           }
           if (
-            (part?.kind === "generated picture" &&
-              sameProjectContent(edit.originalArtwork, visual)) ||
-            (part?.kind === "view loops" && sameProjectContent(edit.originalArtwork, newContent))
+            (part?.kind === "generated picture" && sameEditContent(edit.originalArtwork, visual)) ||
+            (part?.kind === "view loops" && sameEditContent(edit.originalArtwork, newContent))
           ) {
             if (edit.repaired !== undefined || completesLoops) delete edit.writtenLoops;
             delete edit.repaired;
@@ -403,10 +476,11 @@ export function createRevisionEdits(profileId: ProfileId) {
           }
           if (!covered && !(repaired && writes.some((target) => touchesPart(target, edit.target))))
             continue;
-          if (!completesLoops && sameProjectContent(oldContent, newContent)) continue;
+          if (!completesLoops && sameEditContent(oldContent, newContent)) continue;
           if (
+            newContent === UNREADABLE_TESTS ||
             edit.removal !== (newContent === undefined) ||
-            sameProjectContent(edit.before, newContent)
+            sameEditContent(edit.before, newContent)
           )
             delete edit.repaired;
           else edit.repaired = newContent ?? null;
