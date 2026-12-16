@@ -213,6 +213,7 @@ function captureSemanticState(
   if (template.inputQueue !== undefined) out.inputQueue = [...ctx.run.input.keyQueue];
   if (template.directionQueue !== undefined)
     out.directionQueue = [...ctx.run.input.deferredMovement];
+  if (template.deferredInput !== undefined) out.deferredInput = [...ctx.run.input.deferredInput];
   if (template.inputLines !== undefined) out.inputLines = [...ctx.run.input.inputBuffer];
   if (template.joystick !== undefined)
     out.joystick = ctx.run.input.joystick === null ? null : { ...ctx.run.input.joystick };
@@ -439,6 +440,7 @@ export function openHistoryDrive(
           inputQueue: anchor ? anchor.inputQueue : (segment.boot.inputQueue ?? []),
           directionQueue: anchor ? anchor.directionQueue : (segment.boot.directionQueue ?? []),
           inputLines: anchor ? anchor.inputLines : (segment.boot.inputLines ?? []),
+          deferredInput: (anchor ?? segment.boot).deferredInput ?? [],
           clickQueue: anchor ? (anchor.clickQueue ?? []) : (segment.boot.clickQueue ?? []),
           ...((anchor ?? segment.boot).joystick !== undefined
             ? { joystick: (anchor ?? segment.boot).joystick! }
@@ -564,7 +566,7 @@ export function openHistoryDrive(
     const cause = event.cause;
     switch (cause.kind) {
       case "key":
-        ctx.fns.onKey({ type: "key", code: cause.code });
+        ctx.fns.onKey({ type: "key", code: cause.code }, cause.deferred === true);
         return;
       case "direction":
         ctx.fns.onDirection({ type: "direction", dir: cause.dir });
@@ -592,10 +594,10 @@ export function openHistoryDrive(
         });
         return;
       case "input":
-        ctx.fns.onInput({ type: "input", text: cause.text });
+        ctx.fns.onInput({ type: "input", text: cause.text }, cause.deferred === true);
         return;
       case "edit":
-        ctx.fns.onEdit({ type: "edit", text: cause.text });
+        ctx.fns.onEdit({ type: "edit", text: cause.text }, cause.deferred === true);
         return;
       case "dismiss":
         ctx.fns.onDismissPrint();

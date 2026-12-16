@@ -335,7 +335,11 @@ export function adoptResumePoint(
   ctx.fns.setKeyWaiting(candidate.awaitingKey);
   // The owed entry is the room's next transition; the resumed segment boots
   // once that entry has drawn the room on the current files.
-  if (roomReentry) ctx.fns.markReenter();
+  if (roomReentry) {
+    // The detached host could not drain the captured queues at new.room.
+    ctx.host.roomInputBoundary?.();
+    ctx.fns.markReenter();
+  }
   ctx.fns.historyResume();
   ctx.fns.postFrame(true);
   return roomReentry;

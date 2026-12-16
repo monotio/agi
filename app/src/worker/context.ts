@@ -55,6 +55,7 @@ import type {
   HistoryEndReason,
   HistoryEvent,
   HistoryEventCause,
+  ParserInput,
   HistoryRecording,
   HistoryRoomMark,
   HistorySyncMark,
@@ -117,6 +118,7 @@ interface InputState {
   /** Admitted walking releases and later walking keys wait for ordinary input. */
   deferredMovement: number[];
   inputBuffer: string[];
+  deferredInput: ParserInput[];
   /** Pointer clicks awaiting the next input phase's takePointerClicks drain. */
   clickQueue: [number, number][];
   joystick: JoystickSample | null;
@@ -444,14 +446,15 @@ export interface WorkerFns {
   setKeyWaiting(waiting: boolean): void;
   flushDeferredMovement(): void;
   deliverQueuedKey(): void;
-  onKey(msg: Inbound<"key">): void;
+  flushParserInput(): void;
+  onKey(msg: Inbound<"key">, deferred?: boolean): void;
   onDirection(msg: Inbound<"direction">): void;
   onClick(msg: Inbound<"click">): void;
   onMenu(msg: Inbound<"menu">): void;
   onJoystick(msg: Inbound<"joystick">): void;
   pollJoystickInput(): void;
-  onInput(msg: Inbound<"input">): void;
-  onEdit(msg: Inbound<"edit">): void;
+  onInput(msg: Inbound<"input">, deferred?: boolean): void;
+  onEdit(msg: Inbound<"edit">, deferred?: boolean): void;
   onDismissPrint(msg?: Inbound<"dismissPrint">): void;
   onPcModalClick(msg: Inbound<"pcModalClick">): void;
   // hostRequests.ts

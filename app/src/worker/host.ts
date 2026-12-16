@@ -116,10 +116,21 @@ export function createEngineHost(ctx: WorkerContext): EngineHost {
       ctx.run.recording.recording?.tape.host(["keys", keys.slice()]);
       return keys;
     },
+    restoreInputBoundary() {
+      const input = ctx.run.input;
+      // The submitted line or Enter and the drafts waiting on it belong
+      // to the same abandoned batch. Released tapes have no deferred input.
+      if (input.deferredInput.length) {
+        input.deferredInput.length = 0;
+        input.inputBuffer.length = 0;
+        input.keyQueue.length = 0;
+      }
+    },
     roomInputBoundary() {
       ctx.run.input.keyQueue.length = 0;
       ctx.run.input.deferredMovement.length = 0;
       ctx.run.input.inputBuffer.length = 0;
+      ctx.run.input.deferredInput.length = 0;
       ctx.run.input.clickQueue.length = 0;
       ctx.run.input.sentence = null;
     },

@@ -4,12 +4,28 @@
  * context — importable under Node for unit tests.
  */
 import { AGI_KEY, DIRECTION_KEYS, NAV_KEYS, isJoystickSample } from "../../../src/runtime/keys.ts";
+import type { HistoryBoot, ParserInput } from "../../../src/agent/history.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
 
 /** Bind the engine's eligible modal serial to this live run across engine replacements. */
 export function pcModalClickToken(ctx: WorkerContext): string | null {
   const serial = ctx.run.engine?.pcDismissibleModalSerial;
   return serial === undefined || serial === null ? null : `${ctx.run.generation}:${serial}`;
+}
+
+/** Keep a resume point independent of the live queue; empty queues keep the released fingerprint. */
+export function snapshotDeferredInput(ctx: WorkerContext): Pick<HistoryBoot, "deferredInput"> {
+  const events = ctx.run.input.deferredInput;
+  return events.length ? { deferredInput: events.map((event) => ({ ...event })) } : {};
+}
+
+/** The browser may already show a later edit than the interpreter can consume. */
+export function browserInputDraft(ctx: WorkerContext): string {
+  return (
+    ctx.run.input.deferredInput.findLast((event) => event.kind === "edit")?.text ??
+    ctx.run.engine?.inputEdit ??
+    ""
+  );
 }
 
 export function createInput(ctx: WorkerContext) {
@@ -79,7 +95,86 @@ export function createInput(ctx: WorkerContext) {
       ctx.fns.postReplay(null, !ctx.replay.isSeeking);
   }
 
-  function onKey(msg: Inbound<"key">): void {
+  // Character words include Enter and the platform button aliases. Navigation
+  // and extended scan codes can share a poll with an ordinary browser edit.
+  const characterKey = (word: number) => (word & 0xff) !== 0;
+
+  function waitsForParser(event: ParserInput): boolean {
+    const input = ctx.run.input;
+    // Keep an uninterrupted batch of raw keys together for the native poll.
+    return (
+      input.inputBuffer.length > 0 ||
+      (event.kind !== "key" &&
+        (input.keyQueue.some(characterKey) || ctx.run.engine?.hasQueuedKey(characterKey) === true))
+    );
+  }
+
+  function needsRawKey(): boolean {
+    const engine = ctx.run.engine;
+    return (
+      engine !== null &&
+      ctx.run.input.keyQueue.length === 0 &&
+      (engine.awaitingKey ||
+        (engine.modalKind !== null &&
+          !engine.awaitingHostAnswer &&
+          !engine.hasQueuedKey(() => true)))
+    );
+  }
+
+  function applyParserInput(event: ParserInput): void {
+    switch (event.kind) {
+      case "key":
+        ctx.run.input.keyQueue.push(event.code);
+        break;
+      case "input":
+        ctx.run.input.inputBuffer.push(event.text);
+        break;
+      case "edit":
+        ctx.run.recording.recording?.tape.record(["edit", event.text]);
+        ctx.run.engine!.setEditLine(event.text);
+        // The widget owns the complete browser draft even if the AGI row is narrower.
+        ctx.run.presentation.lastInputEdit = browserInputDraft(ctx);
+        break;
+    }
+  }
+
+  function admitParserInput(event: ParserInput, recordedDeferred?: boolean): void {
+    const queue = ctx.run.input.deferredInput;
+    // A modal or a parked key wait reads raw keys independently of the parser.
+    const rawWait = event.kind === "key" && needsRawKey();
+    const defer =
+      recordedDeferred ??
+      (ctx.replay.replay === null && !rawWait && (queue.length > 0 || waitsForParser(event)));
+    ctx.fns.historyRecord(defer ? { ...event, deferred: true } : event);
+    if (defer) {
+      // Only the last mirror between submissions is observable.
+      if (event.kind === "edit") {
+        if (queue.at(-1)?.kind === "edit") queue.pop();
+        ctx.run.presentation.lastInputEdit = event.text;
+      }
+      queue.push(event);
+    } else applyParserInput(event);
+    if (event.kind === "edit") ctx.fns.postFrame();
+  }
+
+  /** Release the next drafts and submission once the preceding input has actually drained. */
+  function flushParserInput(): void {
+    const queue = ctx.run.input.deferredInput;
+    if (!queue.length || ctx.fns.debugStoppedHeld()) return;
+    // A recorded host wait and its resumed logic form one tick operation.
+    // Keep queued mirrors outside that operation until the answer lands.
+    if (!ctx.run.engine?.awaitingHostAnswer) {
+      while (queue.length > 0 && !waitsForParser(queue[0]!)) applyParserInput(queue.shift()!);
+    }
+    // A line can wait across a modal or a have.key suspension. Let the next
+    // raw key answer that wait while the parser still owns its queued lines.
+    if (queue.length && needsRawKey()) {
+      const next = queue.findIndex((event) => event.kind === "key");
+      if (next >= 0) applyParserInput(queue.splice(next, 1)[0]!);
+    }
+  }
+
+  function onKey(msg: Inbound<"key">, deferred?: boolean): void {
     if (!ctx.run.owner.active) return;
     if (
       ctx.replay.replay &&
@@ -96,8 +191,8 @@ export function createInput(ctx: WorkerContext) {
     flushDeferredMovement();
     const key = Number(msg.code) & 0xffff;
     if (msg.pointer && (key !== 0x0401 || !ctx.run.engine?.pointerRightDoubleClickAllowed)) return;
-    ctx.fns.historyRecord({ kind: "key", code: key });
     if (ctx.run.engine?.consumePlatformKey(key)) {
+      ctx.fns.historyRecord({ kind: "key", code: key });
       ctx.run.recording.recording?.tape.recordSound(ctx.run.engine.flags[9] !== 0);
       ctx.fns.postFrame();
       return;
@@ -111,8 +206,9 @@ export function createInput(ctx: WorkerContext) {
       ctx.run.engine?.modalKind === null &&
       NAV_KEYS[key] !== undefined
     ) {
+      ctx.fns.historyRecord({ kind: "key", code: key });
       if (ctx.run.input.deferredMovement.length < 19) ctx.run.input.deferredMovement.push(key);
-    } else ctx.run.input.keyQueue.push(key);
+    } else admitParserInput({ kind: "key", code: key }, deferred);
     deliverQueuedKey();
   }
 
@@ -341,22 +437,14 @@ export function createInput(ctx: WorkerContext) {
     } else poll();
   }
 
-  function onInput(msg: Inbound<"input">): void {
+  function onInput(msg: Inbound<"input">, deferred?: boolean): void {
     if (!ctx.run.owner.active || ctx.fns.debugStoppedHeld()) return;
-    const text = String(msg.text);
-    ctx.fns.historyRecord({ kind: "input", text });
-    ctx.run.input.inputBuffer.push(text);
+    admitParserInput({ kind: "input", text: String(msg.text) }, deferred);
   }
 
-  function onEdit(msg: Inbound<"edit">): void {
+  function onEdit(msg: Inbound<"edit">, deferred?: boolean): void {
     if (!ctx.run.engine || !ctx.run.owner.active || ctx.fns.debugStoppedHeld()) return;
-    // Live mirror of the host's input widget onto the engine's input row.
-    ctx.fns.historyRecord({ kind: "edit", text: String(msg.text) });
-    ctx.run.recording.recording?.tape.record(["edit", String(msg.text)]);
-    ctx.run.engine.setEditLine(String(msg.text));
-    // Host typing is already in the input widget. Publish only edits made by game logic.
-    ctx.run.presentation.lastInputEdit = ctx.run.engine.inputEdit;
-    ctx.fns.postFrame();
+    admitParserInput({ kind: "edit", text: String(msg.text) }, deferred);
   }
 
   /**
@@ -414,6 +502,7 @@ export function createInput(ctx: WorkerContext) {
   }
 
   return {
+    flushParserInput,
     setKeyWaiting,
     flushDeferredMovement,
     deliverQueuedKey,

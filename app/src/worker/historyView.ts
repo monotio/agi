@@ -15,6 +15,7 @@
  * rewritten, only continued.
  */
 import { adoptResumePoint, runUnstarted } from "./resumePoint.ts";
+import { snapshotDeferredInput } from "./input.ts";
 import { bytesToBase64 } from "../project/bytes.ts";
 import {
   stampBoot,
@@ -484,6 +485,7 @@ export function createHistoryView(
       inputQueue: [...scratch.run.input.keyQueue],
       directionQueue: [...scratch.run.input.deferredMovement],
       inputLines: [...scratch.run.input.inputBuffer],
+      ...snapshotDeferredInput(scratch),
       ...(scratch.run.input.joystickObserved
         ? {
             joystick:
