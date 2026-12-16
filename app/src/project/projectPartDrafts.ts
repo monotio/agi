@@ -271,10 +271,11 @@ const moveConflictError =
   "Both resource numbers have new drafts. Resolve the edits before retrying.";
 
 function decodeDraftJournal(text: string) {
-  const { deletion, arrival, writing, ...raw } = JSON.parse(text) as PartDraft & {
+  const { deletion, arrival, writing, provisional, ...raw } = JSON.parse(text) as PartDraft & {
     deletion?: Pick<DraftDeletion, "parent" | "move">;
     arrival?: DraftArrival;
     writing?: string;
+    provisional?: true;
   };
   if (arrival !== undefined) {
     if (
@@ -292,9 +293,12 @@ function decodeDraftJournal(text: string) {
     checkProjectDocumentKey(arrival.to);
   }
   const content = raw.content === null ? null : readProjectWorkspace(raw.content)[raw.key];
-  if (writing !== undefined && typeof writing !== "string")
+  if (
+    (writing !== undefined && typeof writing !== "string") ||
+    (provisional !== undefined && provisional !== true)
+  )
     throw new Error("This draft is damaged. Download your unsaved edits.");
-  return { draft: readDraft({ ...raw, content })!, deletion, arrival, writing };
+  return { draft: readDraft({ ...raw, content })!, deletion, arrival, writing, provisional };
 }
 
 function savedHistoryAncestors(history: SavedHistory | undefined): ReadonlySet<string> {
@@ -465,6 +469,10 @@ export async function capturePartDraftRecovery<
       },
     ];
   });
+  const destinationParts = new Set([
+    ...stored.keys(),
+    ...entries.filter((entry) => !entry.provisional).map((entry) => entry.draft.key),
+  ]);
   const availableReceipts = new Set([
     ...[...stored.values()].map(({ receipt }) => receipt),
     ...entries.map(({ draft }) => draft.receipt),
@@ -484,6 +492,7 @@ export async function capturePartDraftRecovery<
 
   for (const entry of entries) {
     const { draft, arrival } = entry;
+    if (entry.provisional && destinationParts.has(draft.key)) continue;
     if (selected.get(draft.key)?.receipt === draft.receipt) continue;
     if (arrival?.from === draft.key) return undefined;
     if (arrival?.to === draft.key) {
@@ -641,15 +650,10 @@ export function openProjectDrafts(input: {
   const prefix = `monotio_agi.${manifest}/`;
   const client = crypto.randomUUID();
   const clientKey = `${prefix}${client}`;
-  const ownership = claimProjectSaveJournal(clientKey);
   const drafts: Record<string, PartDraft> = {};
   const receipts: Record<string, string> = {};
   const recoveredJournals: Record<string, { key: string; raw: string }[]> = {};
   const pending = new Set<string>();
-  liveJournals.set(clientKey, {
-    lifetime: input.lifetime,
-    pendingReceipts: () => [...pending].map((key) => drafts[key]!.receipt),
-  });
   const creatorVersions = new Map<string, number>();
   const deleting = new Map<string, DraftDeletion>();
   const writing = new Map<string, string>();
@@ -699,7 +703,7 @@ export function openProjectDrafts(input: {
   function journalPart(key: string, raw: string | null) {
     if (raw === null) return undefined;
     try {
-      const entry = JSON.parse(raw) as PartDraft | null;
+      const entry = JSON.parse(raw) as (PartDraft & { provisional?: true }) | null;
       if (
         entry?.format === "monotio.agi.part-draft" &&
         entry.version === 1 &&
@@ -708,7 +712,14 @@ export function openProjectDrafts(input: {
         key.endsWith(`/${entry.key}`) &&
         typeof entry.receipt === "string"
       )
-        return { path: key, raw, key: entry.key, receipt: entry.receipt, parent: entry.parent };
+        return {
+          path: key,
+          raw,
+          key: entry.key,
+          receipt: entry.receipt,
+          parent: entry.parent,
+          provisional: entry.provisional === true,
+        };
     } catch {
       // Unreadable journals stay recoverable under their original keys.
     }
@@ -755,11 +766,15 @@ export function openProjectDrafts(input: {
   ) {
     return receipt === local || receipt === previous?.receipt || receipt === previous?.parent;
   }
+  function provisionalTransfer(key: string) {
+    return seededTransferKeys.has(key) && !localKeys.has(key);
+  }
   function encode(draft: PartDraft): string {
     const deletion = deleting.get(draft.key);
     const predecessor = writing.get(draft.key);
     return JSON.stringify({
       ...draft,
+      ...(provisionalTransfer(draft.key) && { provisional: true }),
       ...(predecessor === undefined || predecessor === draft.receipt
         ? {}
         : { writing: predecessor }),
@@ -838,14 +853,8 @@ export function openProjectDrafts(input: {
   ) {
     renumber = initialTransfer.renumber;
     if (renumber !== undefined) creatorEditVersion = initialTransfer.editVersion;
-    // Journal carried catalog drafts synchronously so closing inside saved()
-    // before ready finishes still recovers them under the remix store.
-    const occupied = new Set(
-      journalKeys().map((path) => journalPart(path, storage!.getItem(path))?.key),
-    );
+    // A carried part is a fallback until the remix checks its rows and journal receipts.
     for (const entry of initialTransfer.entries) {
-      // Wait for ready to check ownership before creating another recovery copy for this part.
-      if (occupied.has(entry.key)) continue;
       const draft: PartDraft = {
         projectId: `${manifest}/${entry.key}`,
         format: "monotio.agi.part-draft",
@@ -864,7 +873,6 @@ export function openProjectDrafts(input: {
       if (renumber !== undefined) creatorVersions.set(entry.key, entry.editVersion);
       seededTransferKeys.add(entry.key);
       pending.add(entry.key);
-      writeRecoveryCopy(draft);
     }
     if (initialTransfer.past.length) {
       past.push(
@@ -886,6 +894,12 @@ export function openProjectDrafts(input: {
     }
     seededHistory = true;
   }
+  const ownership = claimProjectSaveJournal(clientKey);
+  liveJournals.set(clientKey, {
+    lifetime: input.lifetime,
+    pendingReceipts: () => [...pending].map((key) => drafts[key]!.receipt),
+  });
+  for (const key of seededTransferKeys) writeRecoveryCopy(drafts[key]!);
   const ready = readBodyRecords(manifest, (raw) =>
     readKeys(raw).map((key) => `${manifest}/${key}`),
   ).then(async (snapshot) => {
@@ -914,8 +928,9 @@ export function openProjectDrafts(input: {
       stored.set(draft.key, draft);
       receipts[draft.key] = draft.receipt;
       destinationKeys.add(draft.key);
-      if (seededTransferKeys.has(draft.key) && !localKeys.has(draft.key)) {
+      if (provisionalTransfer(draft.key)) {
         // Another tab already saved a draft under the destination; discard the provisional seed.
+        seededTransferKeys.delete(draft.key);
         drafts[draft.key] = draft;
         pending.delete(draft.key);
         storage?.removeItem(journalKey(draft.key));
@@ -934,10 +949,30 @@ export function openProjectDrafts(input: {
     // A terminated page may have journaled a part before opening its IDB transaction.
     const recover = (
       key: string,
-      { draft, deletion, arrival, writing, raw }: DecodedDraftJournal & { raw: string },
+      {
+        draft,
+        deletion,
+        arrival,
+        writing,
+        raw,
+        provisional,
+      }: DecodedDraftJournal & { raw: string },
     ) => {
       let recovered = draft;
       if (recovered.lifetime !== input.lifetime) return;
+      if (
+        provisional &&
+        (stored.has(draft.key) ||
+          localKeys.has(draft.key) ||
+          journalKeys().some((path) => {
+            if (!path.endsWith(`/${draft.key}`)) return false;
+            const entry = journalPart(path, storage!.getItem(path));
+            return entry !== undefined && !entry.provisional && !retiredDraft(entry, retirements);
+          }))
+      ) {
+        removeSettledJournal(key, raw);
+        return;
+      }
       if (arrival?.from === draft.key) {
         blocked = true;
         error = draftConflict;
@@ -961,10 +996,11 @@ export function openProjectDrafts(input: {
       }
       destinationKeys.add(recovered.key);
       if (
-        seededTransferKeys.has(recovered.key) &&
-        !localKeys.has(recovered.key) &&
+        !provisional &&
+        provisionalTransfer(recovered.key) &&
         !Object.hasOwn(receipts, recovered.key)
       ) {
+        seededTransferKeys.delete(recovered.key);
         delete drafts[recovered.key];
         pending.delete(recovered.key);
         storage!.removeItem(journalKey(recovered.key));
@@ -993,6 +1029,7 @@ export function openProjectDrafts(input: {
         (parentDeleted && deletion.move === undefined)
       ) {
         recovered = { ...recovered, parent: current?.receipt ?? null };
+        if (provisional) seededTransferKeys.add(recovered.key);
         drafts[recovered.key] = recovered;
         pending.add(recovered.key);
         try {
@@ -1293,6 +1330,7 @@ export function openProjectDrafts(input: {
                   entry.content instanceof Uint8Array ? entry.content.slice() : entry.content,
               };
               drafts[entry.key] = draft;
+              seededTransferKeys.add(entry.key);
               if (renumber !== undefined) creatorVersions.set(entry.key, entry.editVersion);
               pending.add(entry.key);
               writeRecoveryCopy(draft);
@@ -1342,6 +1380,7 @@ export function openProjectDrafts(input: {
   async function persist(key: string): Promise<void> {
     checkWriter();
     const draft = drafts[key]!;
+    const provisional = provisionalTransfer(key);
     const path = journalKey(key);
     const own = journalPart(path, storage?.getItem(path) ?? null);
     const recovered = recoveredJournals[key] ?? [];
@@ -1360,7 +1399,9 @@ export function openProjectDrafts(input: {
           checkWriter();
           const previous = readDraft(records.get(`${manifest}/${key}`));
           const { journals, retirements } = sampleRetirements(raw, key, recoveredPaths);
+          if (provisional && retiredDraft(draft, retirements)) throw new Error(draftConflict);
           if (
+            provisional ||
             key === draft.renumber?.from ||
             key === draft.renumber?.to ||
             pendingRetirement?.entries.some((entry) => entry.key === key)
@@ -1368,6 +1409,7 @@ export function openProjectDrafts(input: {
             for (const entry of journals.values())
               if (
                 entry.key === key &&
+                (provisional || !entry.provisional) &&
                 !ownsJournal(key, entry) &&
                 !matchesReceipt(entry.receipt, draft.receipt, previous) &&
                 !retiredDraft(entry, retirements)
@@ -1392,7 +1434,9 @@ export function openProjectDrafts(input: {
           for (const entry of journals.values())
             if (
               entry.key === key &&
-              (entry.receipt === previous?.receipt || entry.receipt === previous?.parent)
+              ((entry.provisional && !provisional) ||
+                entry.receipt === previous?.receipt ||
+                entry.receipt === previous?.parent)
             )
               retirements.receipts.add(entry.receipt);
           return {
@@ -1407,6 +1451,7 @@ export function openProjectDrafts(input: {
       historyLifetimeGuard(input.projectId, input.lifetime),
     ).finally(() => writing.delete(key));
     if (disposed) return;
+    seededTransferKeys.delete(key);
     receipts[key] = draft.receipt;
     if (drafts[key] === draft) {
       pending.delete(key);
@@ -1541,7 +1586,7 @@ export function openProjectDrafts(input: {
         content: content instanceof Uint8Array ? content.slice() : content,
       };
       drafts[key] = draft;
-      localKeys.add(key);
+      if (creatorEdit || !provisionalTransfer(key)) localKeys.add(key);
       pending.add(key);
       try {
         storage?.setItem(journalKey(key), encode(draft));
@@ -1724,7 +1769,11 @@ export function openProjectDrafts(input: {
                   if (entry.key !== key && !owned) continue;
                   if (!matches && !owned) continue;
                   const known =
-                    owned || matchesReceipt(entry.receipt, drafts[key]?.receipt, previous);
+                    owned ||
+                    (entry.provisional &&
+                      (previous !== undefined ||
+                        (drafts[key] !== undefined && !provisionalTransfer(key)))) ||
+                    matchesReceipt(entry.receipt, drafts[key]?.receipt, previous);
                   if (!known && !retiredDraft(entry, retirements)) {
                     if (explicitDiscard || key === protectedMove?.from || key === protectedMove?.to)
                       throw new Error("A draft changed in another tab. Reopen before discarding.");

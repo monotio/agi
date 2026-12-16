@@ -2152,3 +2152,190 @@ for (const closeBeforeReady of [false, true])
     await reopened.flush();
     assert.deepEqual(reopened.changes(), [{ key: "notes", content: "remix edit" }]);
   });
+
+for (const state of ["saved", "saved during rebase", "discarded", "pending", "empty"] as const)
+  test(`an immediate close during a fork recovers Notes when remix Notes are ${state}`, async (t) => {
+    const storage = journal();
+    const projectId = `early-fork-remix-${state}`;
+    let image = "base";
+    const savedImage = state === "saved during rebase" ? "next" : image;
+    const capture = captureDrafts(t, projectId, storage, {
+      image: savedImage,
+      documents: {},
+      history: { cursor: null, commits: [] },
+    });
+    const catalog = open(`early-fork-catalog-${state}`, storage, "base");
+    const other = open(projectId, storage, savedImage);
+    t.after(() => {
+      catalog.dispose();
+      other.dispose();
+    });
+    await Promise.all([catalog.ready, other.ready]);
+    catalog.stage([{ key: "notes", content: "catalog Notes" }]);
+    await catalog.flush();
+    if (state !== "empty") other.stage([{ key: "notes", content: "remix Notes" }]);
+    if (state.startsWith("saved")) await other.flush();
+    if (state === "discarded") {
+      const put = records.set.bind(records);
+      const closing = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+        if (key === `part-drafts/${projectId}`) other.dispose();
+        return put(key, value);
+      });
+      await other.clear();
+      closing.mock.restore();
+      assert.equal(storage.length, 1, "discard committed before journal removal");
+    }
+    const remix = openProjectDrafts({
+      projectId,
+      lifetime: "initial",
+      journal: storage,
+      currentImage: () => image,
+      transferFrom: catalog,
+    });
+    if (image !== savedImage) {
+      image = savedImage;
+      remix.rebase(
+        { documentId: "base", world: undefined },
+        { documentId: image, world: undefined },
+      );
+    }
+    remix.dispose();
+    await remix.ready;
+    other.dispose();
+    const notes = [
+      {
+        key: "notes",
+        content: state.startsWith("saved") || state === "pending" ? "remix Notes" : "catalog Notes",
+      },
+    ];
+    const backup = await capture();
+    const reopened = open(projectId, storage, savedImage);
+    t.after(() => reopened.dispose());
+    await reopened.ready;
+    await reopened.flush();
+    assert.deepEqual(reopened.changes(), notes);
+    assert.ok(backup && backup !== "unconfirmed");
+    assert.deepEqual(
+      backup.recovery.changes.map(({ key, content }) => ({ key, content })),
+      notes,
+    );
+  });
+
+for (const failure of ["image read", "journal enumeration"])
+  test(`a failed fork releases its writer lock after a refused ${failure}`, async (t) => {
+    const storage = journal();
+    const projectId = `failed-fork-lock-${failure}`;
+    captureDrafts(t, projectId, storage);
+    const catalog = open(`failed-fork-source-${failure}`, storage, "base");
+    t.after(() => catalog.dispose());
+    await catalog.ready;
+    catalog.stage([{ key: "notes", content: "catalog Notes" }]);
+    const denied = () => {
+      throw new DOMException("Read denied", "SecurityError");
+    };
+    const input = { projectId, lifetime: "initial", journal: storage, transferFrom: catalog };
+    if (failure === "image read")
+      assert.throws(() => openProjectDrafts({ ...input, currentImage: denied }), /Read denied/);
+    else {
+      t.mock.method(storage, "key", denied, { times: 1 });
+      const remix = openProjectDrafts(input);
+      try {
+        await assert.rejects(remix.ready, /Read denied/);
+      } finally {
+        remix.dispose();
+      }
+    }
+    catalog.dispose();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual((await navigator.locks.query()).held, []);
+  });
+
+test("discarding the current remix edit also retires a fork copy left before readiness", async (t) => {
+  const storage = journal();
+  const projectId = "discard-remix-after-fork";
+  const catalog = open("catalog-before-remix-discard", storage);
+  const other = open(projectId, storage);
+  t.after(() => {
+    catalog.dispose();
+    other.dispose();
+  });
+  await Promise.all([catalog.ready, other.ready]);
+  other.stage([{ key: "notes", content: "current remix Notes" }]);
+  catalog.stage([{ key: "notes", content: "carried Notes" }]);
+  const remix = openProjectDrafts({
+    projectId,
+    lifetime: "initial",
+    journal: storage,
+    transferFrom: catalog,
+  });
+  remix.dispose();
+  await remix.ready;
+  await other.clear();
+  other.dispose();
+  const reopened = open(projectId, storage);
+  t.after(() => reopened.dispose());
+  await reopened.ready;
+  assert.deepEqual(reopened.changes(), []);
+});
+
+test("typing in the remix before readiness preserves a genuine competing journal", async (t) => {
+  const storage = journal();
+  const projectId = "real-remix-edit-before-ready";
+  const other = open(projectId, storage);
+  const catalog = open("catalog-before-remix-edit", storage);
+  t.after(() => {
+    catalog.dispose();
+    other.dispose();
+  });
+  await Promise.all([catalog.ready, other.ready]);
+  other.stage([{ key: "notes", content: "other remix Notes" }]);
+  await other.flush();
+  catalog.stage([{ key: "notes", content: "catalog Notes" }]);
+  const remix = openProjectDrafts({
+    projectId,
+    lifetime: "initial",
+    journal: storage,
+    transferFrom: catalog,
+  });
+  remix.stage([{ key: "notes", content: "typed in remix" }]);
+  remix.dispose();
+  await remix.ready;
+  other.dispose();
+  const reopened = open(projectId, storage);
+  t.after(() => reopened.dispose());
+  await reopened.ready;
+  await assert.rejects(reopened.flush(), /another tab/);
+  assert.deepEqual(reopened.changes(), [{ key: "notes", content: "other remix Notes" }]);
+  assert.ok(
+    Array.from({ length: storage.length }, (_, i) => storage.key(i)!).some((key) =>
+      storage.getItem(key)?.includes("typed in remix"),
+    ),
+  );
+});
+
+test("a live handoff cannot replay a seed retired by the remix editor", async (t) => {
+  const storage = journal();
+  const projectId = "remix-discard-live-seed";
+  const catalog = open("catalog-with-live-seed", storage);
+  const other = open(projectId, storage);
+  t.after(() => {
+    catalog.dispose();
+    other.dispose();
+  });
+  await Promise.all([catalog.ready, other.ready]);
+  catalog.stage([{ key: "notes", content: "catalog Notes" }]);
+  await catalog.flush();
+  const remix = openProjectDrafts({
+    projectId,
+    lifetime: "initial",
+    journal: storage,
+    transferFrom: catalog,
+  });
+  t.after(() => remix.dispose());
+  await remix.ready;
+  other.stage([{ key: "notes", content: "real remix Notes" }]);
+  await other.clear();
+  await assert.rejects(remix.flush(), /another tab/);
+  assert.deepEqual(catalog.changes(), [{ key: "notes", content: "catalog Notes" }]);
+  assert.equal(records.has(`part-drafts/${projectId}/notes`), false);
+});
