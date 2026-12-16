@@ -214,7 +214,7 @@ for (const size of [
       const spend = page.getByTestId("room-generation-spent");
       await expect(spend).toBeVisible();
       await expect(spend).toHaveText("$0.47 of $5 spent");
-      expect(requests).toBe(2);
+      await expect.poll(() => requests).toBe(2);
       await expect(page.getByTestId("room-generation-continue")).toBeHidden();
       release();
       await expect(page.getByTestId("room-generation-continue")).toBeVisible();
