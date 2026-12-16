@@ -158,12 +158,17 @@ function openCel() {
 
 const onScreen = ref(false);
 const pageVisible = ref(false);
+function togglePlayback() {
+  playing.value = !playing.value;
+  if (playing.value && !onScreen.value) stages.value?.scrollIntoView({ block: "nearest" });
+}
+
 let observer: IntersectionObserver | undefined;
 const updatePageVisibility = () => (pageVisible.value = document.visibilityState === "visible");
 onMounted(() => {
   if (stages.value) {
-    observer = new IntersectionObserver(([entry]) => {
-      onScreen.value = entry?.isIntersecting === true;
+    observer = new IntersectionObserver((entries) => {
+      onScreen.value = entries.at(-1)?.isIntersecting === true;
     });
     observer.observe(stages.value);
   }
@@ -297,7 +302,7 @@ watch(
           class="view-review__play"
           :icon="playing ? 'pause' : 'play'"
           :aria-label="playing ? 'Pause animation' : 'Play animation'"
-          @click="playing = !playing"
+          @click="togglePlayback"
           >{{ playing ? "Pause" : "Play" }}</UiButton
         >
         <UiIconButton size="sm" icon="chevron-right" label="Next cel" @click="step(1)" />
@@ -320,7 +325,7 @@ watch(
         >Overlay</UiButton
       >
     </div>
-    <div v-if="canStep || hasEditorCel" class="view-review__timeline">
+    <div v-if="canStep || hasEditorCel" class="view-review__timeline" @focusin="playing = false">
       <template v-for="side in sides" :key="side.key">
         <template v-if="side.thumbs.length">
           <span>{{ before ? side.title : "Cels" }}</span>
@@ -366,7 +371,6 @@ watch(
               hasEditorCel ? 'Open this cel in the VIEW editor' : 'This cel is only in the proposal'
             "
             :disabled="!hasEditorCel"
-            @focus="playing = false"
             @click="openCel"
           />
         </template>

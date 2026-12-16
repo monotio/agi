@@ -112,7 +112,16 @@ for (const [width, height, tag] of [
     await expect(button("Overlay")).toHaveAttribute("aria-pressed", "true");
     await view.screenshot({ path: test.info().outputPath("overlay.png") });
     await view.getByRole("combobox", { name: "Animation speed" }).selectOption({ label: "3 fps" });
+    const firstStage = view.getByRole("figure").first();
+    if (width === 390) {
+      await view
+        .locator(".view-review__controls")
+        .evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await expect(button("Play animation")).toBeInViewport({ ratio: 0.9 });
+      await expect(firstStage).not.toBeInViewport();
+    }
     await button("Play animation").click();
+    await expect(firstStage).toBeInViewport();
     await expect(frame("After", 1)).toHaveAttribute("aria-pressed", "false");
     // Scrolling down to another change suspends both clocks. Returning
     // resumes the same pair of loops without another click.
@@ -120,7 +129,7 @@ for (const [width, height, tag] of [
     await expect(stages).toHaveCount(2);
     await expect(views).toHaveCount(3);
     await views.last().evaluate((el) => el.scrollIntoView({ block: "end" }));
-    await expect(view.getByRole("figure").first()).not.toBeInViewport();
+    await expect(firstStage).not.toBeInViewport();
     const poses = () =>
       stages.evaluateAll((images) => images.map((img) => img.getAttribute("alt")));
     const held = await poses();
@@ -130,8 +139,27 @@ for (const [width, height, tag] of [
     await expect(stages.first()).toBeInViewport();
     await expect.poll(async () => (await poses()).every((p, i) => p !== held[i])).toBe(true);
     await button("Pause animation").click();
-    await frame("Before", 0).press("ArrowRight");
+    await expect(button("Play animation")).toBeVisible();
+    await firstStage.scrollIntoViewIfNeeded();
+    const paused = await poses();
+    await page.clock.runFor(800);
+    expect(await poses()).toEqual(paused);
+
+    // Focusing the selected cel holds the animation so the arrow keys start there.
+    await button("Play animation").click();
+    const focusedCel = view
+      .getByRole("group", { name: "Before cels" })
+      .locator('button[aria-pressed="true"]');
+    await focusedCel.focus();
+    const focused = await poses();
+    await page.clock.runFor(800);
+    await expect(button("Play animation")).toBeVisible();
+    await expect(focusedCel).toBeFocused();
+    expect(await poses()).toEqual(focused);
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowRight");
     await selected("Before", 1);
+    await expect(frame("Before", 1)).toBeFocused();
     await view.getByRole("button", { name: /^Loop 1\b/ }).click();
     await selected("Before", 0);
     await selected("After", 0);
