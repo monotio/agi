@@ -453,6 +453,7 @@ export function createHostRequests(ctx: WorkerContext) {
         // A room answer's raw response is the agent's compiled source; the
         // committed patch bytes are the replayable content.
         response: outcome.room !== undefined ? "" : String(msg.response ?? ""),
+        ...(outcome.restored ? { clearsInput: true } : {}),
         ...(outcome.room !== undefined ? { room: outcome.room } : {}),
         ...(outcome.prepared !== undefined ? { prepared: outcome.prepared } : {}),
         ...(outcome.patch !== undefined ? { patch: outcome.patch } : {}),

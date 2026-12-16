@@ -93,6 +93,16 @@ import type { PreviewUpdateStatus } from "../../../src/runtime/previewAdmission.
 import type { BindingKind } from "../../../src/agent/authoringState.ts";
 import type { PreviewWorkerInbound, PreviewWorkerOutbound } from "../library/gameInspection.ts";
 
+/** Publish the browser's parser submission over the existing edit and input messages. */
+export function submitBrowserLine(
+  link: { sendInput(text: string): void; sendEdit(text: string): void },
+  text: string,
+): void {
+  // LOGIC may echo the submitted line as soon as the worker receives it.
+  link.sendEdit("");
+  link.sendInput(text);
+}
+
 /** Ops the worker may suspend on; see agent/hostRequests.ts. */
 export type HostRequestOp = LlmRequest["op"];
 

@@ -11,6 +11,7 @@ import {
   useTemplateRef,
   watch,
 } from "vue";
+import { submitBrowserLine } from "../worker/workerProtocol.ts";
 import { layoutDragging } from "./layoutDrag.ts";
 import { guidedPlacement } from "./guidedPlacement.ts";
 import { gameRoomMenu } from "./roomActionMenu.ts";
@@ -84,7 +85,6 @@ const {
   resumeWalkthrough,
   dismissModal,
   dismissPcModal,
-  sendInput,
   sendEdit,
   sendDirection,
   sendKey,
@@ -1330,10 +1330,9 @@ function submit(): void {
     sendKey(0x000d);
     return;
   }
-  sendInput(text);
   inputLine.value = "";
   if (inputEl.value) inputEl.value.value = "";
-  sendEdit("");
+  submitBrowserLine(engine, text);
 }
 
 /** Split-mode wipe handle: a thin drag strip tracking the composited divider. */

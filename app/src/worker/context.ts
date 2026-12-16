@@ -163,6 +163,8 @@ interface ReplayState {
    * a walkthrough replay drives the engine's own dialogs with recorded keys.
    */
   historyReplay: boolean;
+  /** Whether the recorded restore answer drains raw-only queues. */
+  restoreClearsInput?: boolean;
   /**
    * Restore points the runner asked for at walkthrough checkpoints — the
    * same payload a history anchor carries, held in memory for backward

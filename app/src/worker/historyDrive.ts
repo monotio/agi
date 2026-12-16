@@ -676,6 +676,7 @@ export function openHistoryDrive(
         });
         return;
       case "answer":
+        if (cause.op === "restore") ctx.replay.restoreClearsInput = cause.clearsInput === true;
         if (cause.op === "room")
           ctx.fns.onHostAnswer(
             {

@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { adoptResumePoint } from "../src/worker/resumePoint.ts";
+import { submitBrowserLine } from "../src/worker/workerProtocol.ts";
+import { validateRecordedReplay } from "../../src/agent/recordedReplay.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
-import { HISTORY_FORMAT_VERSION, validateHistoryRecording } from "../../src/agent/history.ts";
+import {
+  HISTORY_FORMAT_VERSION,
+  validateHistoryBoot,
+  validateHistoryRecording,
+} from "../../src/agent/history.ts";
 import { testProjectId, testRevision } from "./identity.ts";
 import {
   collectSegments,
@@ -302,4 +308,165 @@ test("mirroring a delayed draft into the interpreter's narrower row preserves th
     presentation.filter((message) => message.type === "inputEdit"),
     [],
   );
+});
+
+test("the browser receives echo.line for the last submitted command and keeps subsequent typing", () => {
+  const { ctx, edit, submit, observed, presentation } = parserGame(
+    "if (isset(f2)) { echo.line(); }",
+  );
+  const link = { sendInput: submit, sendEdit: edit };
+  const cycle = () => {
+    ctx.fns.tickEngine();
+    ctx.fns.postFrame();
+  };
+  for (const command of ["first", "second"]) {
+    edit(command);
+    submitBrowserLine(link, command);
+  }
+  presentation.length = 0;
+  cycle();
+  assert.equal(ctx.run.engine!.lastInputLine, "first");
+  assert.deepEqual(
+    presentation.filter((m) => m.type === "inputEdit"),
+    [],
+  );
+  cycle();
+  assert.deepEqual(observed(), [0, 2, "second"]);
+  assert.deepEqual(
+    presentation.filter((m) => m.type === "inputEdit").map((m) => m.text),
+    ["second"],
+  );
+  submitBrowserLine(link, "second");
+  edit("third");
+  submitBrowserLine(link, "third");
+  edit("next");
+  cycle();
+  cycle();
+  assert.deepEqual(observed(), [0, 4, "next"]);
+  assert.equal(ctx.run.engine!.lastInputLine, "third");
+});
+
+for (const key of [65, 13]) {
+  test(`a raw key (${key}) during a numbered read stays out of the restored game and its history`, () => {
+    const { ctx, control, edit, observed } = parserGame(
+      "if (isset(f205)) { reset(f205); restore.game(); }",
+    );
+    const image = Buffer.from(ctx.run.engine!.serialize()).toString("base64");
+    ctx.run.engine!.flags[205] = 1;
+    ctx.fns.historyResume();
+    let now = 0;
+    ctx.ports.now = () => now;
+    const poll = () => {
+      now += 200;
+      ctx.fns.hostTick();
+    };
+    const answer = (op: string, response: string) => {
+      const request = control.findLast((m) => m.type === "hostRequest");
+      assert.ok(request?.type === "hostRequest" && request.op === op);
+      ctx.fns.onHostAnswer({
+        type: "hostAnswer",
+        generation: ctx.run.generation,
+        id: request.id,
+        response,
+      });
+    };
+    poll();
+    answer("saveList", JSON.stringify([{ slot: 1, image }]));
+    ctx.fns.onKey({ type: "key", code: 13 });
+    ctx.fns.onKey({ type: "key", code: key });
+    answer("restore", image);
+    poll();
+    assert.deepEqual(observed(), [0, 0, ""]);
+    ctx.fns.historyEnd("eject");
+    const [segment] = collectSegments(control);
+    assert.ok(segment);
+    const [saved] = validateHistoryRecording({
+      version: HISTORY_FORMAT_VERSION,
+      profile: ctx.run.engine!.profile.id,
+      startedAt: 0,
+      identity: { project: testProjectId("restore"), revision: testRevision("restore") },
+      resourceSet: segment.boot.resourceSet,
+      segments: [segment],
+    }).segments;
+    assert.ok(saved);
+    const replay = replayHistorySegment(saved);
+    assert.equal(replay.error, null);
+    assert.equal(replay.diverged, null);
+    assert.equal(replay.ctx.run.engine!.vars[100], 0);
+    assert.equal(replay.ctx.run.engine!.inputEdit, "");
+    // A restore from a released recorder kept its pending raw-only poll.
+    const released = structuredClone(saved);
+    const restore = released.events.find(
+      (e) => e.cause.kind === "answer" && e.cause.op === "restore",
+    );
+    assert.ok(restore?.cause.kind === "answer" && restore.cause.clearsInput);
+    delete restore.cause.clearsInput;
+    const legacy = replayHistorySegment(released);
+    assert.equal(legacy.error, null);
+    assert.equal(legacy.ctx.run.engine!.vars[100], key);
+    assert.equal(legacy.ctx.run.engine!.inputEdit, key === 65 ? "A" : "");
+    edit("fresh");
+    assert.deepEqual(observed(), [0, 0, "fresh"]);
+  });
+}
+
+test("a 1025-character paste can be retained before Enter and restored after submission", () => {
+  const { ctx, control, enter, edit, submit } = parserGame();
+  ctx.fns.historyResume();
+  ctx.fns.onStartRecording({ type: "startRecording", id: 1 });
+  const start = ctx.run.engine!.captureReplayState();
+  const pasted = "x".repeat(1025);
+  enter();
+  edit(pasted);
+  const pending = ctx.fns.historySnapshot();
+  assert.ok(pending);
+  const retained = parserGame();
+  retained.ctx.fns.onHistoryViewRestore({
+    type: "historyViewRestore",
+    id: 2,
+    boot: pending,
+    from: null,
+  });
+  const reply = retained.control.findLast((m) => m.type === "historyViewRestored");
+  assert.ok(reply?.type === "historyViewRestored" && reply.ok, reply?.message);
+  assert.equal(
+    retained.presentation.findLast((m) => m.type === "inputEdit")?.text,
+    pasted.slice(0, 1024),
+  );
+  submitBrowserLine({ sendEdit: edit, sendInput: submit }, pasted);
+  const queued = ctx.fns.historySnapshot();
+  assert.ok(queued);
+  validateHistoryBoot(queued);
+  let now = 0;
+  ctx.ports.now = () => now;
+  for (let i = 0; i < 2; i++) {
+    now += 200;
+    ctx.fns.hostTick();
+  }
+  assert.equal(ctx.run.engine!.vars[101], 1);
+  const accepted = ctx.run.engine!.lastInputLine;
+  assert.equal(accepted, pasted.slice(0, 1024));
+  edit(pasted);
+  const tape = validateRecordedReplay({
+    state: start,
+    operations: ctx.run.recording.recording!.tape.operations,
+  });
+  assert.ok(tape.operations.some((op) => op[0] === "edit" && op[1] === accepted));
+  const after = ctx.fns.historySnapshot();
+  assert.ok(after);
+  adoptResumePoint(ctx, validateHistoryBoot(after), { currentFiles: false, paused: true });
+  assert.equal(ctx.run.engine!.lastInputLine, accepted);
+  const [segment] = collectSegments(control);
+  const history = validateHistoryRecording({
+    version: HISTORY_FORMAT_VERSION,
+    profile: ctx.run.engine!.profile.id,
+    startedAt: 0,
+    identity: { project: testProjectId("paste"), revision: testRevision("paste") },
+    resourceSet: segment!.boot.resourceSet,
+    segments: [segment],
+  });
+  const replay = replayHistorySegment(history.segments[0]!);
+  assert.equal(replay.error, null);
+  assert.equal(replay.diverged, null);
+  assert.equal(replay.ctx.run.engine!.lastInputLine, accepted);
 });

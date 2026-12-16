@@ -244,8 +244,11 @@ function bool(value: unknown): boolean {
   if (typeof value !== "boolean") throw new Error("Replay state requires boolean.");
   return value;
 }
-function text(value: unknown): string {
-  if (typeof value !== "string" || value.length > 1000)
+/** Browser parser text can occupy an input event, a recorded operation and a resume point. */
+export const MAX_PARSER_INPUT_LENGTH = 1024;
+
+function text(value: unknown, maxLength = 1000): string {
+  if (typeof value !== "string" || value.length > maxLength)
     throw new Error("Replay state text is invalid.");
   return value;
 }
@@ -677,11 +680,11 @@ export function validateEngineReplayState(
     saidMatched: number(s["saidMatched"], 0, 1),
     controllers,
     parsedWords: array(s["parsedWords"], 10, (v) => number(v, 0, 65535)),
-    parsedWordTexts: array(s["parsedWordTexts"], 10, text),
+    parsedWordTexts: array(s["parsedWordTexts"], 10, (v) => text(v, MAX_PARSER_INPUT_LENGTH)),
     parserCount: number(s["parserCount"], 0, 255),
-    lastInputLine: text(s["lastInputLine"]),
+    lastInputLine: text(s["lastInputLine"], MAX_PARSER_INPUT_LENGTH),
     editLine: text(s["editLine"]),
-    acceptedLine: text(s["acceptedLine"]),
+    acceptedLine: text(s["acceptedLine"], MAX_PARSER_INPUT_LENGTH),
     inputWidthCap: nullable(s["inputWidthCap"], 40),
     pendingController: nullable(s["pendingController"]),
     inputQueue: array(s["inputQueue"], 19, (v) => {

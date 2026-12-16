@@ -118,9 +118,11 @@ export function createEngineHost(ctx: WorkerContext): EngineHost {
     },
     restoreInputBoundary() {
       const input = ctx.run.input;
-      // The submitted line or Enter and the drafts waiting on it belong
-      // to the same abandoned batch. Released tapes have no deferred input.
-      if (input.deferredInput.length) {
+      const clear =
+        ctx.replay.replay === null || (ctx.replay.historyReplay && ctx.replay.restoreClearsInput);
+      if (clear) input.deferredMovement.length = 0;
+      // Earlier histories drained only a batch containing deferred parser edits.
+      if (clear || input.deferredInput.length) {
         input.deferredInput.length = 0;
         input.inputBuffer.length = 0;
         input.keyQueue.length = 0;

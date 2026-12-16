@@ -4,6 +4,7 @@
  * context — importable under Node for unit tests.
  */
 import { AGI_KEY, DIRECTION_KEYS, NAV_KEYS, isJoystickSample } from "../../../src/runtime/keys.ts";
+import { MAX_PARSER_INPUT_LENGTH } from "../../../src/runtime/replayState.ts";
 import type { HistoryBoot, ParserInput } from "../../../src/agent/history.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
 
@@ -139,6 +140,10 @@ export function createInput(ctx: WorkerContext) {
   }
 
   function admitParserInput(event: ParserInput, recordedDeferred?: boolean): void {
+    // A live paste must fit both the History event and the accepted line in
+    // an engine checkpoint. Released events replay their original text.
+    if (event.kind !== "key" && ctx.replay.replay === null)
+      event.text = event.text.slice(0, MAX_PARSER_INPUT_LENGTH);
     const queue = ctx.run.input.deferredInput;
     // A modal or a parked key wait reads raw keys independently of the parser.
     const rawWait = event.kind === "key" && needsRawKey();

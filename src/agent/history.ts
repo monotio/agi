@@ -19,7 +19,11 @@ import { isJoystickSample, type JoystickSample } from "../runtime/keys.ts";
  * take structural types so both the live worker and a scratch replayer can
  * feed them.
  */
-import { validateEngineReplayState, type EngineReplayState } from "../runtime/replayState.ts";
+import {
+  MAX_PARSER_INPUT_LENGTH,
+  validateEngineReplayState,
+  type EngineReplayState,
+} from "../runtime/replayState.ts";
 import type { EngineMenuState } from "../runtime/engine.ts";
 import { sha256Hex } from "../crypto.ts";
 import { projectDocumentId } from "../authoring/projectContent.ts";
@@ -131,6 +135,8 @@ export type HistoryEventCause =
       op: string;
       request: number;
       response: string;
+      /** Successful numbered restore drains keys and lines waiting on the old game. */
+      clearsInput?: true;
       /** op "room": which room was authored and what the patch committed. */
       room?: number;
       prepared?: boolean;
@@ -733,14 +739,15 @@ function numberList(value: unknown, name: string, max = 4096): number[] {
 
 function stringList(value: unknown, name: string, max = 1024): string[] {
   if (!Array.isArray(value) || value.length > max) fail(`${name} must be a bounded list.`);
-  return value.map((v) => text(v, name, 1024));
+  return value.map((v) => text(v, name, MAX_PARSER_INPUT_LENGTH));
 }
 
 function parserInput(value: unknown): ParserInput {
   if (!isObj(value)) fail("parser input must be an object.");
   const kind = value["kind"];
   if (kind === "key") return { kind, code: int(value["code"], "key code", 0xffff) };
-  if (kind === "edit" || kind === "input") return { kind, text: text(value["text"], kind, 1024) };
+  if (kind === "edit" || kind === "input")
+    return { kind, text: text(value["text"], kind, MAX_PARSER_INPUT_LENGTH) };
   return fail("parser input kind is invalid.");
 }
 
@@ -928,6 +935,7 @@ function eventCause(
         request: int(value["request"], "answer request"),
         response: text(value["response"], "answer response", MAX_HISTORY_B64),
       };
+      if (out.op === "restore" && value["clearsInput"] === true) out.clearsInput = true;
       if (value["room"] !== undefined) out.room = int(value["room"], "answer room", 255);
       if (value["prepared"] !== undefined) out.prepared = value["prepared"] === true;
       if (value["patch"] !== undefined) out.patch = committedPatch(value["patch"]);
