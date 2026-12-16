@@ -2086,8 +2086,230 @@ for (const scenario of [
   });
 }
 
+for (const {
+  retry,
+  includePriority = false,
+  binary = false,
+  color,
+  refinement,
+  generic = false,
+  repeatFailure = false,
+} of [
+  { retry: "comment only" },
+  { retry: "Priority only (Visual requested)" },
+  { retry: "Priority only (Visual and Priority requested)", includePriority: true },
+  { retry: "equivalent binary baseline", binary: true },
+  { retry: "equivalent shape composition" },
+  { retry: "equivalent coordinated proposal" },
+  { retry: "equivalent generated art" },
+  { retry: "visible source edit", color: 2 },
+  { retry: "generic source comment", generic: true, color: 1 },
+  { retry: "another room" },
+  { retry: "invalid source" },
+  { retry: "restores the original Visual", refinement: "restore Visual" },
+  {
+    retry: "restores the original Visual after another failure",
+    refinement: "restore Visual",
+    repeatFailure: true,
+  },
+  { retry: "retains the Visual repair", color: 2, refinement: "add Priority" },
+  { retry: "drops requested Priority", includePriority: true, refinement: "drop Priority" },
+]) {
+  const rule = generic
+    ? "A generic PICTURE retry can change source only"
+    : "Repairing a generated PICTURE requires a visible change";
+  test(`${rule} (${retry})`, async () => {
+    const { compilePictureSource } = await import("../../src/picture/source.ts");
+    const { renderPicture } = await import("../../src/picture/renderer.ts");
+    const { createPictureSurface } = await import("../../src/types.ts");
+    const { session } = fixture();
+    const original = "vis 1\nfill 0,0\nend\n";
+    const green = original.replace("vis 1", "vis 2");
+    const depth = "vis off\npri 7\nline 80,110 90,110\n";
+    const withDepth = (scene: string) => scene.replace("end\n", depth + "end\n");
+    const write = (id: string, source: string, room = 1) => ({
+      id,
+      name: "write_picture",
+      input: { room, source },
+    });
+    const read = {
+      id: "read",
+      name: "read_picture",
+      input: { num: 1, offset: null, limit: null, include: "source" },
+    };
+    const edit = (id: string, revision: unknown, find: string, replace: string) => ({
+      id,
+      name: "edit_source",
+      input: { kind: "picture", num: 1, expectedRevision: revision, edits: [{ find, replace }] },
+    });
+    const art = {
+      name: "generate_picture_art",
+      input: { room: 1, prompt: "A forest", includePriority, quality: null, priorityBase: null },
+    };
+    const failure = "Image generator busy";
+    const baseline = binary ? compilePictureSource(original).bytes : original;
+    let generations = 0;
+    try {
+      if (binary) {
+        await session.submit({
+          proposal: session.model.propose(session.model.capture(), "Native picture", [
+            { key: "picture:1", content: baseline },
+          ]),
+          label: "Native picture",
+          origin: "picture",
+          author: "creator",
+        });
+        assert.deepEqual(session.model.capture().read("picture:1")?.content, baseline);
+      }
+      const { agent, results } = await runArtFollowup({
+        session,
+        initial: [
+          {
+            id: "logic",
+            name: "write_logic",
+            input: { room: 0, source: 'print("Find the forest."); return;' },
+          },
+        ],
+        followup: [
+          generic ? edit("rejected", "stale", "vis 1", "vis 2") : { id: "rejected", ...art },
+          ...(generic || retry === "visible source edit" ? [read] : []),
+        ],
+        retry: (results) => {
+          switch (retry) {
+            case "Priority only (Visual requested)":
+            case "Priority only (Visual and Priority requested)":
+              return [write("retry", withDepth(original))];
+            case "equivalent binary baseline":
+              return [write("retry", original)];
+            case "equivalent shape composition":
+              return [
+                {
+                  id: "retry",
+                  name: "draw_picture_items",
+                  input: { room: 1, backgroundColor: 1, shapes: [] },
+                },
+              ];
+            case "equivalent coordinated proposal":
+              return [
+                {
+                  id: "retry",
+                  name: "propose_changes",
+                  input: {
+                    label: "Forest",
+                    changes: [{ key: "picture:1", content: "# retry\n" + original }],
+                  },
+                },
+              ];
+            case "equivalent generated art":
+              return [{ id: "retry", ...art }];
+            case "visible source edit":
+            case "generic source comment":
+              return [
+                edit(
+                  "retry",
+                  results["read"]?.details?.["revision"],
+                  "vis 1",
+                  generic ? "# retry\nvis 1" : "vis 2",
+                ),
+              ];
+            case "another room":
+              return [write("retry", green, 2)];
+            case "invalid source":
+              return [write("retry", "vis invalid\nend\n")];
+            default:
+              return [
+                write(
+                  "retry",
+                  includePriority ? withDepth(green) : refinement ? green : "# retry\n" + original,
+                ),
+                ...(repeatFailure ? [{ id: "rejected-again", ...art }] : []),
+              ];
+          }
+        },
+        refine: refinement
+          ? (results) => {
+              if (refinement === "restore Visual") return [write("refine", withDepth(original))];
+              return refinement === "drop Priority"
+                ? [
+                    edit(
+                      "refine",
+                      results["retry"]?.details?.["revision"],
+                      depth,
+                      "# removed Priority\n",
+                    ),
+                  ]
+                : [
+                    edit(
+                      "refine",
+                      results["retry"]?.details?.["revision"],
+                      "end\n",
+                      depth + "end\n",
+                    ),
+                  ];
+            }
+          : undefined,
+        imageGenerator: {
+          provider: "gemini",
+          model: "stub",
+          supportsTransparency: true,
+          async generate() {
+            if (++generations === 1 || repeatFailure) return { ok: false, error: failure };
+            const rgba = new Uint8Array(8 * 8 * 4);
+            for (let i = 0; i < rgba.length; i += 4) rgba.set([0, 0, 170, 255], i);
+            return {
+              ok: true,
+              image: {
+                width: 8,
+                height: 8,
+                rgba,
+                encodedBytes: new Uint8Array(),
+                mime: "image/png",
+              },
+            };
+          },
+        },
+      });
+      if (generic) assert.match(results["rejected"]?.error ?? "", /changed/i);
+      else assert.equal(results["rejected"]?.error, failure);
+      if (repeatFailure) assert.equal(results["rejected-again"]?.error, failure);
+      assert.equal(results["retry"]?.success, retry !== "invalid source", results["retry"]?.error);
+      if (refinement) assert.equal(results["refine"]?.success, true, results["refine"]?.error);
+      const repaired = color !== undefined;
+      assert.equal(results["revised-finish"]?.success, repaired, results["revised-finish"]?.error);
+      if (!repaired && retry !== "invalid source")
+        assert.match(results["revised-finish"]?.error ?? "", /Repair or withdraw/);
+      const review = agent.pending();
+      assert.ok(review);
+      assert.deepEqual(
+        review
+          .changes()
+          .map(({ key }) => key)
+          .sort(),
+        repaired ? ["logic:0", "picture:1"] : ["logic:0"],
+      );
+      if (!repaired) assert.deepEqual(review.proposal.documents()["picture:1"], baseline);
+      const reply = agent.current().messages.find((message) => message.id === review.messageId);
+      assert.match(reply?.text ?? "", repaired ? /The art is ready/ : /follow-up.*unanswered/i);
+      const compiled = compileProjectDocuments({
+        files: Object.fromEntries(createContainer().files),
+        documents: review.proposal.documents(),
+        profileId: "2.936",
+      });
+      const payload = openContainer(compiled.files()).getResource("picture", 1);
+      assert.ok(payload);
+      const surface = createPictureSurface();
+      renderPicture(payload, surface);
+      assert.ok(surface.visual.every((pixel) => pixel === (color ?? 1)));
+      assert.equal(surface.priority[110 * 160 + 80], refinement === "add Priority" ? 7 : 4);
+    } finally {
+      session.dispose();
+    }
+  });
+}
+
 for (const retry of [
   "full generation",
+  "refined generation with default Priority",
   "fallback",
   "omitted Priority",
   "complete source",
@@ -2107,6 +2329,7 @@ for (const retry of [
       },
     };
     const sourceWrite = ["complete source", "visual-only source", "refined source"].includes(retry);
+    const refineDefault = retry === "refined generation with default Priority";
     const picturedTree = '# @item tree "Tree" art\nvis 2\nrect 20,20 30,30\nfill 25,25\n# @end\n';
     let generations = 0;
     try {
@@ -2154,7 +2377,20 @@ for (const retry of [
                   },
                 },
               ]
-            : undefined,
+            : refineDefault
+              ? (results) => [
+                  {
+                    id: "refine",
+                    name: "edit_source",
+                    input: {
+                      kind: "picture",
+                      num: 1,
+                      expectedRevision: results["retry"]?.details?.["revision"],
+                      edits: [{ find: "end", replace: "vis 2\nline 0,0 1,0\nend" }],
+                    },
+                  },
+                ]
+              : undefined,
         imageGenerator: {
           provider: "gemini",
           model: "stub",
@@ -2182,10 +2418,15 @@ for (const retry of [
         results["retry"]?.message?.includes("Priority pass failed"),
         retry === "fallback",
       );
-      if (retry === "refined source")
+      if (refineDefault)
+        assert.match(results["retry"]?.message ?? "", /Priority pass found no standing foreground/);
+      if (retry === "refined source" || refineDefault)
         assert.equal(results["refine"]?.success, true, results["refine"]?.error);
       const repaired =
-        retry === "full generation" || retry === "complete source" || retry === "refined source";
+        retry === "full generation" ||
+        retry === "complete source" ||
+        retry === "refined source" ||
+        refineDefault;
       assert.equal(results["revised-finish"]?.success, repaired, results["revised-finish"]?.error);
       if (!repaired) assert.match(results["revised-finish"]?.error ?? "", /Repair or withdraw/);
       if (retry === "refined source")

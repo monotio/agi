@@ -16,7 +16,7 @@ type EditPart =
   | { kind: "view loops"; loops: readonly number[] }
   | { kind: "view cel"; loop: number; cel: number }
   | { kind: "item priority"; itemId: string }
-  | { kind: "picture with priority" };
+  | { kind: "generated picture"; includePriority: boolean };
 
 interface EditTarget {
   key: string;
@@ -100,7 +100,7 @@ function editTargets(name: string, input: Record<string, unknown>): readonly Edi
     case "generate_picture_art": {
       const includePriority = input["includePriority"];
       if (typeof includePriority !== "boolean") return [];
-      return includePriority ? [{ key, part: { kind: "picture with priority" } }] : [{ key }];
+      return [{ key, part: { kind: "generated picture", includePriority } }];
     }
     default:
       return [{ key }];
@@ -125,15 +125,16 @@ const DOCUMENT_WRITES: Readonly<Record<string, string | { kind: string; paramete
 function coversPart(retry: EditTarget, failed: EditTarget): boolean {
   const part = failed.part;
   const attempted = retry.part;
-  if (!part)
+  if (part?.kind === "generated picture")
     return (
-      !attempted || attempted.kind === "picture with priority" || !!retry.generatedViewReplacement
+      !attempted ||
+      (attempted.kind === part.kind && (!part.includePriority || attempted.includePriority))
     );
-  if (!attempted) return true;
+  if (!attempted || (attempted.kind === "generated picture" && !attempted.includePriority))
+    return true;
+  if (!part) return attempted.kind === "generated picture" || !!retry.generatedViewReplacement;
   if (failed.generatedViewReplacement && !retry.generatedViewReplacement) return false;
   switch (part.kind) {
-    case "picture with priority":
-      return attempted.kind === part.kind;
     case "item priority":
       return attempted.kind === part.kind && attempted.itemId === part.itemId;
     case "view loops":
@@ -153,8 +154,7 @@ function touchesPart(retry: EditTarget, failed: EditTarget): boolean {
   if (coversPart(retry, failed)) return true;
   const part = failed.part;
   const attempted = retry.part;
-  if (!part || part.kind === "picture with priority" || failed.generatedViewReplacement)
-    return true;
+  if (!part || part.kind === "generated picture" || failed.generatedViewReplacement) return true;
   if (part.kind === "view loops" && attempted?.kind === "view loops")
     return attempted.loops.some((loop) => part.loops.includes(loop));
   return (
@@ -187,15 +187,17 @@ function editContents(documents: Documents, profileId: ProfileId) {
   }
 
   return {
+    picture,
     hasPriority(key: string) {
       return picture(key)?.priority.some((priority) => priority !== 4) ?? false;
     },
     read({ key, part, generatedViewReplacement }: EditTarget): ProjectContent | undefined {
       const content = documents[key];
       if (!part || content === undefined) return content;
-      if (part.kind === "picture with priority") {
+      if (part.kind === "generated picture") {
         const planes = picture(key);
         if (!planes) return undefined;
+        if (!part.includePriority) return planes.visual;
         const pixels = new Uint8Array(planes.visual.length + planes.priority.length);
         pixels.set(planes.visual);
         pixels.set(planes.priority, planes.visual.length);
@@ -259,6 +261,7 @@ interface RejectedEdit {
   target: EditTarget;
   before: ProjectContent | undefined;
   removal: boolean;
+  originalVisual: Uint8Array | undefined;
   repaired?: ProjectContent | null;
 }
 
@@ -302,15 +305,20 @@ export function createRevisionEdits(profileId: ProfileId) {
             ({ key, content: replacement }) =>
               replacement === undefined || !sameProjectContent(replacement, after[key]),
           );
-          for (const target of changed.length ? changed : targets)
-            rejected.set(
-              JSON.stringify([target.key, target.part, target.generatedViewReplacement]),
-              {
-                target,
-                before: content.read(target),
-                removal: target.content === null,
-              },
-            );
+          for (const target of changed.length ? changed : targets) {
+            const id = JSON.stringify([target.key, target.part, target.generatedViewReplacement]);
+            const prior = rejected.get(id);
+            rejected.set(id, {
+              target,
+              before: content.read(target),
+              removal: target.content === null,
+              // Keep the first Visual baseline across failed retries.
+              originalVisual:
+                !prior && target.part?.kind === "generated picture"
+                  ? content.picture(target.key)?.visual
+                  : prior?.originalVisual,
+            });
+          }
           return;
         }
         if (!before || !after) return;
@@ -331,11 +339,20 @@ export function createRevisionEdits(profileId: ProfileId) {
             delete edit.repaired;
             continue;
           }
-          if (edit.target.part?.kind === "picture with priority") {
+          if (edit.target.part?.kind === "generated picture") {
+            const visual = current.picture(edit.target.key)?.visual;
+            if (sameProjectContent(edit.originalVisual, visual)) {
+              delete edit.repaired;
+              continue;
+            }
+          }
+          if (edit.target.part?.kind === "generated picture" && edit.target.part.includePriority) {
             const explicitPriority = writes.some(
-              ({ part }) => part?.kind === "picture with priority",
+              ({ part }) => part?.kind === "generated picture" && part.includePriority,
             );
-            const completeWrite = name !== "edit_source" && writes.some(({ part }) => !part);
+            const completeWrite =
+              name !== "edit_source" &&
+              writes.some(({ part }) => !part || part.kind === "generated picture");
             const hasPriority = current.hasPriority(edit.target.key);
             const preservesDefaultPriority =
               repaired && !completeWrite && !previous.hasPriority(edit.target.key);
