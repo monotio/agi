@@ -1,6 +1,6 @@
 import { projectConventions } from "../../../src/authoring/projectConventions.ts";
 import { readAgentChats } from "../../../src/agent/chats.ts";
-import { externalizeImageAttachments } from "./projectImageArchive.ts";
+import { externalizeImageAttachments, preflightChatWorkspaces } from "./projectImageArchive.ts";
 import { sha256Hex as sha256HexSync } from "../../../src/crypto.ts";
 import {
   readProjectHistory,
@@ -13,6 +13,7 @@ import {
  * and loads this module when a project export asks for the full entry list.
  */
 import {
+  type PortableProjectWorkspace,
   readProjectWorkspace,
   writeProjectWorkspace,
 } from "../../../src/authoring/projectWorkspace.ts";
@@ -38,6 +39,8 @@ import { historyArchiveData, type ProjectHistory } from "./historyArchive.ts";
 import type { BackupReport } from "./historyBackup.ts";
 import type { CachedGameData } from "../project/gameTypes.ts";
 import {
+  type ArchiveField,
+  isChatWorkspace,
   checkProjectArchiveContent,
   gameEntries,
   PROJECT_SESSION_ID_PATTERN,
@@ -132,7 +135,12 @@ export async function collectProjectArchiveEntries(
   if (history && history.recording.segments.length)
     entries.push({ name: "HISTORY.JSON", data: historyArchiveData(history) });
   const attachments = new Map<string, string>();
-  async function visit(value: unknown): Promise<unknown> {
+  async function visit(value: unknown, path?: readonly ArchiveField[]): Promise<unknown> {
+    if (path && isChatWorkspace(path))
+      return images.storeWorkspace(value as PortableProjectWorkspace);
+    function child(key: string | number, item: unknown) {
+      return visit(item, path && [...path, [key, item]]);
+    }
     if (typeof value === "string" && /^(data:image\/(?:png|jpeg|webp);base64,)/.test(value)) {
       const [, mime, b64] = /^data:(image\/[^;]+);base64,(.*)$/.exec(value)!;
       return { projectImage: await attach(b64!, mime!) };
@@ -140,7 +148,7 @@ export async function collectProjectArchiveEntries(
     if (Array.isArray(value)) {
       // Native payloads are already captured and have no image references to rewrite.
       if (value.every((item: unknown) => typeof item === "number")) return value;
-      return Promise.all(value.map(visit));
+      return Promise.all(value.map((item, index) => child(index, item)));
     }
     if (value && typeof value === "object") {
       const object = value as Record<string, unknown>;
@@ -171,7 +179,7 @@ export async function collectProjectArchiveEntries(
       }
       return Object.fromEntries(
         await Promise.all(
-          Object.entries(object).map(async ([key, child]) => [key, await visit(child)]),
+          Object.entries(object).map(async ([key, item]) => [key, await child(key, item)]),
         ),
       );
     }
@@ -269,7 +277,11 @@ export async function collectProjectArchiveEntries(
       ? undefined
       : writeProjectHistory(readProjectHistory(data.projectHistory, sha256HexSync), sha256HexSync);
   const images = externalizeImageAttachments(workspace, projectHistory, entries);
-  const chats = data.chats === undefined ? undefined : await visit(readAgentChats(data.chats));
+  const validatedChats = data.chats === undefined ? undefined : readAgentChats(data.chats);
+  const chats =
+    validatedChats === undefined
+      ? undefined
+      : await visit(validatedChats, [["chats", validatedChats]]);
   const project = {
     authoringConventions: projectConventions(data),
     format: "monotio.agi.project",
@@ -283,7 +295,12 @@ export async function collectProjectArchiveEntries(
     ...(references !== undefined ? { references } : {}),
   };
   const entrySizes = new Map(entries.map(({ name, data }) => [name.toUpperCase(), data.length]));
-  checkProjectArchiveContent(project, (path) => entrySizes.get(path.toUpperCase()));
+  const { chatWorkspaces, chatWorkspaceBytes } = checkProjectArchiveContent(project, (path) =>
+    entrySizes.get(path.toUpperCase()),
+  );
+  preflightChatWorkspaces(chatWorkspaces, chatWorkspaceBytes, (hash) =>
+    entrySizes.get(`ATTACHMENTS/${hash}.bin`.toUpperCase())!,
+  );
   entries.push({ name: "PROJECT.JSON", data: JSON.stringify(project) });
   return entries;
 }

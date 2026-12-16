@@ -8,6 +8,7 @@ import {
   preflightProjectHistory,
   type PortableProjectHistory,
 } from "../../../src/authoring/projectHistoryCodec.ts";
+import { checkChatWorkspaceBytes } from "./projectArchiveShared.ts";
 import type { ZipFileInput } from "./zip.ts";
 
 export function externalizeImageAttachments(
@@ -31,22 +32,20 @@ export function externalizeImageAttachments(
     for (const [key, blob] of Object.entries(commit.documents)) {
       if (key.startsWith("attachment:") && blob !== null) attached[blob] = key.slice(11);
     }
+  function storeWorkspace(value: PortableProjectWorkspace) {
+    return {
+      ...value,
+      documents: value.documents.map((document) => {
+        if (!document.key.startsWith("attachment:")) return document;
+        if (document.content.type !== "bytes")
+          throw new Error("Image attachments must contain bytes.");
+        return { ...document, content: attach(document.key.slice(11), document.content.bytes) };
+      }),
+    };
+  }
   return {
-    workspace:
-      workspace === undefined
-        ? undefined
-        : {
-            ...workspace,
-            documents: workspace.documents.map((document) => {
-              if (!document.key.startsWith("attachment:")) return document;
-              if (document.content.type !== "bytes")
-                throw new Error("Image attachments must contain bytes.");
-              return {
-                ...document,
-                content: attach(document.key.slice(11), document.content.bytes),
-              };
-            }),
-          },
+    storeWorkspace,
+    workspace: workspace === undefined ? undefined : storeWorkspace(workspace),
     history:
       history === undefined
         ? undefined
@@ -64,12 +63,30 @@ export function externalizeImageAttachments(
   };
 }
 
-/** Preflight both envelopes before sharing verified attachment arrays across them. */
+/** Charge each occurrence against the same budget as inline workspace bytes. */
+export function preflightChatWorkspaces(
+  workspaces: Iterable<unknown>,
+  inlineBytes: number,
+  attachmentSize: (hash: string) => number,
+): void {
+  let total = inlineBytes;
+  for (const workspace of workspaces)
+    preflightProjectWorkspace(workspace, (hash) => {
+      const size = attachmentSize(hash);
+      total += size;
+      checkChatWorkspaceBytes(total);
+      return size;
+    });
+}
+
+/** Check every workspace and History before expanding their shared attachments. */
 export function hydrateImageAttachments(
   workspace: unknown,
   history: unknown,
   entries: ReadonlyMap<string, Uint8Array>,
   root: string,
+  chatWorkspaces: readonly Record<string, unknown>[] = [],
+  inlineBytes = 0,
 ): { workspace: unknown; history: unknown } {
   const expanded: Record<string, readonly number[]> = Object.create(null);
   function attachment(hash: string): Uint8Array {
@@ -80,6 +97,7 @@ export function hydrateImageAttachments(
   const size = (hash: string) => attachment(hash).length;
   if (workspace !== undefined) preflightProjectWorkspace(workspace, size);
   if (history !== undefined) preflightProjectHistory(history, sha256Hex, size);
+  preflightChatWorkspaces(chatWorkspaces, inlineBytes, size);
   function hydrate(value: unknown): unknown {
     const holder = value as Record<string, unknown>;
     if (holder["type"] !== "attachment") return value;
@@ -94,17 +112,23 @@ export function hydrateImageAttachments(
   }
   const storedWorkspace = workspace as PortableProjectWorkspace | undefined;
   const storedHistory = history as PortableProjectHistory | undefined;
+  function hydrateDocuments(value: PortableProjectWorkspace) {
+    return value.documents.map((document) => ({
+      ...document,
+      content: hydrate(document.content),
+    }));
+  }
+  // These are private, restored chat records; keep their position in the chat tree.
+  for (const chatWorkspace of chatWorkspaces) {
+    chatWorkspace["documents"] = hydrateDocuments(
+      chatWorkspace as unknown as PortableProjectWorkspace,
+    );
+  }
   return {
     workspace:
       storedWorkspace === undefined
         ? undefined
-        : {
-            ...storedWorkspace,
-            documents: storedWorkspace.documents.map((document) => ({
-              ...document,
-              content: hydrate(document.content),
-            })),
-          },
+        : { ...storedWorkspace, documents: hydrateDocuments(storedWorkspace) },
     history:
       storedHistory === undefined
         ? undefined

@@ -12,7 +12,10 @@ import {
   buildPublicGameZip,
   readProjectContext,
 } from "../src/archive/projectArchive.ts";
-import { readGameZip } from "../src/archive/gameZip.ts";
+import { sha256Hex } from "../../src/crypto.ts";
+import { traceImageChanges } from "../../src/creative/imageOperations.ts";
+import { encodePngRgba } from "../../src/creative/composite.ts";
+import { readGameZip, readZipEntries } from "../src/archive/gameZip.ts";
 import { buildZip } from "../src/archive/zip.ts";
 import { Engine, type EngineHost } from "../../src/runtime/engine.ts";
 import { buildView } from "../../src/view/view.ts";
@@ -181,6 +184,130 @@ test("Project backups preserve base images, retained reviews and captured resour
     },
   );
   assert.deepEqual((await readGameZip(await buildProjectZip(data))).project?.chats, data.chats);
+});
+
+test("Project ZIP shares image files across named chats, review versions and captured resources", async () => {
+  const { data, chat, review } = reviewArchiveFixture(1);
+  function reference(shade: number) {
+    const rgba = new Uint8Array(64 * 64 * 4).fill(shade);
+    const png = encodePngRgba(64, 64, rgba);
+    const changes = traceImageChanges({}, "picture:1", {
+      title: "Sky",
+      mime: "image/png",
+      width: 64,
+      height: 64,
+      encoded: png,
+      rgba,
+    });
+    const hash = sha256Hex(png);
+    return {
+      hash,
+      workspace: writeProjectWorkspace({
+        ...Object.fromEntries(changes.map(({ key, content }) => [key, content!])),
+        "picture:1": Uint8Array.of(255),
+      }),
+    };
+  }
+  const original = reference(255);
+  const proposed = reference(192);
+  const pending = {
+    ...review,
+    base: original.workspace,
+    baseImage: original.workspace,
+    candidate: proposed.workspace,
+  };
+  data.chats.chats.push({
+    ...chat,
+    id: "saved",
+    archived: true,
+    messages: [
+      { id: "offer", role: "assistant", text: "Review", review: pending },
+      {
+        id: "read",
+        role: "assistant",
+        text: "Picture",
+        result: {
+          kind: "resources",
+          documentId: review.baseDocumentId,
+          resources: ["picture:1"],
+          snapshot: original.workspace,
+          resourceSnapshots: { "picture:1": proposed.workspace },
+        },
+      },
+    ],
+  });
+  chat.pendingReview = pending;
+  const zip = await buildProjectZip({ ...data, workspace: original.workspace });
+  const entries = await readZipEntries(zip);
+  const encoded = entries.get("PROJECT.JSON")!;
+  assert.ok(encoded.length < 16_384, "image bytes stay outside PROJECT.JSON");
+  for (const { hash } of [original, proposed])
+    assert.ok(entries.has(`ATTACHMENTS/${hash}.BIN`.toUpperCase()));
+  assert.deepEqual((await readGameZip(zip)).project?.chats, data.chats);
+  const inline = new TextEncoder().encode(
+    JSON.stringify({
+      format: "monotio.agi.project",
+      version: 1,
+      chats: data.chats,
+    }),
+  );
+  assert.deepEqual(readProjectContext(inline, new Map(), "").chats, data.chats);
+  const path = `ATTACHMENTS/${proposed.hash}.BIN`.toUpperCase();
+  entries.delete(path);
+  assert.throws(() => readProjectContext(encoded, entries, ""), /missing image attachment/i);
+  entries.set(path, Uint8Array.of(255));
+  assert.throws(() => readProjectContext(encoded, entries, ""), /corrupt image attachment/i);
+});
+
+test("chat review attachment fan-out counts every snapshot before expanding any image", async () => {
+  const { data, chat, review } = reviewArchiveFixture(1);
+  const bytes = encodePngRgba(128, 128, new Uint8Array(128 * 128 * 4).fill(255));
+  const hash = sha256Hex(bytes);
+  const stored = {
+    ...review.base,
+    documents: [{ key: `attachment:${hash}`, content: { type: "attachment", hash } }],
+  };
+  const chats = {
+    ...data.chats,
+    chats: [
+      {
+        ...chat,
+        messages: Array.from({ length: 350 }, (_, i) => ({
+          id: String(i),
+          role: "assistant",
+          text: "Review",
+          review: {
+            ...review,
+            messageId: String(i),
+            base: stored,
+            baseImage: stored,
+            candidate: stored,
+          },
+        })),
+      },
+    ],
+  };
+  const entries = [
+    ...Object.entries(data.files).map(([name, data]) => ({ name, data })),
+    {
+      name: "PROJECT.JSON",
+      data: JSON.stringify({ format: "monotio.agi.project", version: 1, chats }),
+    },
+    { name: `ATTACHMENTS/${hash}.bin`, data: bytes },
+  ];
+  await assert.rejects(readGameZip(buildZip(entries)), /chat workspace payloads exceed/);
+});
+
+test("export checks the hash on every review copy of an image", async () => {
+  const { data, chat, review } = reviewArchiveFixture(1);
+  const png = encodePngRgba(1, 1, Uint8Array.of(255, 255, 255, 255));
+  const key = `attachment:${sha256Hex(png)}`;
+  chat.pendingReview = {
+    ...review,
+    base: writeProjectWorkspace({ [key]: png }),
+    candidate: writeProjectWorkspace({ [key]: Uint8Array.of(0) }),
+  };
+  await assert.rejects(buildProjectZip(data), /bytes differ from their hash/);
 });
 
 test("Project imports validate review bytes and count workspace lookalikes outside chats", async () => {

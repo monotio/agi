@@ -30,7 +30,7 @@ const MAX_RECONSTRUCTED_CONTENT_CHARS = 8 * 1024 * 1024;
 // Up to 256 SOUND sources with a 65,535-byte resource per source.
 const MAX_SOUND_SOURCE_PAYLOAD_BYTES = 256 * 65_535;
 
-type ArchiveField = readonly [key: string | number, value: unknown];
+export type ArchiveField = readonly [key: string | number, value: unknown];
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -38,32 +38,28 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-/** Recognize byte content only at workspace positions admitted by the chat codec. */
-function chatWorkspaceDocument(path: readonly ArchiveField[]): string | undefined {
+/** Workspace positions that the Agent chat codec validates and preserves. */
+export function isChatWorkspace(path: readonly ArchiveField[]): boolean {
   if (path[0]?.[0] !== "chats" || path[1]?.[0] !== "chats" || typeof path[2]?.[0] !== "number")
-    return undefined;
-  const [workspace, documents, document, content, bytes] = path.slice(-5);
-  if (
-    record(workspace?.[1])?.["format"] !== PROJECT_WORKSPACE_FORMAT ||
-    documents?.[0] !== "documents" ||
-    typeof document?.[0] !== "number" ||
-    content?.[0] !== "content" ||
-    record(content[1])?.["type"] !== "bytes" ||
-    bytes?.[0] !== "bytes"
-  )
-    return undefined;
-  const key = record(document[1])?.["key"];
-  if (typeof key !== "string") return undefined;
+    return false;
+  const workspace = path.at(-1);
+  if (record(workspace?.[1])?.["format"] !== PROJECT_WORKSPACE_FORMAT) return false;
   const reviewWorkspace =
     workspace?.[0] === "base" || workspace?.[0] === "baseImage" || workspace?.[0] === "candidate";
-  if (path.length === 9 && path[3]?.[0] === "pendingReview" && reviewWorkspace) return key;
-  if (path[3]?.[0] !== "messages" || typeof path[4]?.[0] !== "number") return undefined;
+  if (path.length === 5 && path[3]?.[0] === "pendingReview") return reviewWorkspace;
+  if (path[3]?.[0] !== "messages" || typeof path[4]?.[0] !== "number") return false;
   const field = path[5];
-  if (path.length === 11 && field?.[0] === "review" && reviewWorkspace) return key;
-  if (field?.[0] !== "result" || record(field[1])?.["kind"] !== "resources") return undefined;
-  if (path.length === 11 && workspace?.[0] === "snapshot") return key;
-  if (path.length === 12 && path[6]?.[0] === "resourceSnapshots") return key;
-  return undefined;
+  if (path.length === 7 && field?.[0] === "review") return reviewWorkspace;
+  if (field?.[0] !== "result" || record(field[1])?.["kind"] !== "resources") return false;
+  return (
+    (path.length === 7 && workspace?.[0] === "snapshot") ||
+    (path.length === 8 && path[6]?.[0] === "resourceSnapshots" && record(path[6][1]) !== undefined)
+  );
+}
+
+export function checkChatWorkspaceBytes(bytes: number): void {
+  if (bytes > PROJECT_WORKSPACE_LIMITS.maxTotalBytes)
+    throw new Error("Project chat workspace payloads exceed the archive's byte budget.");
 }
 
 /** Check the limits of the stored content before restoring or offering a Project ZIP. */
@@ -76,7 +72,8 @@ export function checkProjectArchiveContent(
     chats?: unknown;
   },
   imageSize: (path: string) => number | undefined,
-): ReadonlySet<unknown[]> {
+) {
+  const chatWorkspaces = new Set<unknown>();
   const path: ArchiveField[] = [];
   const byteArrays = new Set<unknown[]>();
   let nodeCount = 0;
@@ -98,6 +95,7 @@ export function checkProjectArchiveContent(
     if (typeof value === "string") countChars(value.length);
     if (!value || typeof value !== "object") return;
     path.push([key, value]);
+    if (isChatWorkspace(path)) chatWorkspaces.add(value);
     if (Array.isArray(value)) {
       const soundPayload =
         path.length === 6 &&
@@ -108,14 +106,22 @@ export function checkProjectArchiveContent(
         path[4]?.[0] === 1 &&
         isSoundDocumentEnvelopeClaim(path[4][1]) &&
         key === "payload";
-      const document = key === "bytes" ? chatWorkspaceDocument(path) : undefined;
-      if (soundPayload || document !== undefined) {
+      const document =
+        key === "bytes" &&
+        path.at(-2)?.[0] === "content" &&
+        record(path.at(-2)?.[1])?.["type"] === "bytes" &&
+        typeof path.at(-3)?.[0] === "number" &&
+        path.at(-4)?.[0] === "documents" &&
+        chatWorkspaces.has(path.at(-5)?.[1])
+          ? record(path.at(-3)?.[1])?.["key"]
+          : undefined;
+      if (soundPayload || typeof document === "string") {
         if (soundPayload) {
           soundBytes += value.length;
           if (soundBytes > MAX_SOUND_SOURCE_PAYLOAD_BYTES)
             throw new Error("Project sound document payloads exceed the archive's byte budget.");
         }
-        if (document !== undefined) {
+        if (typeof document === "string") {
           const limit = document.startsWith("attachment:")
             ? PROJECT_WORKSPACE_LIMITS.maxAttachmentBytes
             : PROJECT_WORKSPACE_LIMITS.maxDocumentBytes;
@@ -124,8 +130,7 @@ export function checkProjectArchiveContent(
               `Invalid project workspace: document '${document}' payload exceeds the per-document limit.`,
             );
           chatWorkspaceBytes += value.length;
-          if (chatWorkspaceBytes > PROJECT_WORKSPACE_LIMITS.maxTotalBytes)
-            throw new Error("Project chat workspace payloads exceed the archive's byte budget.");
+          checkChatWorkspaceBytes(chatWorkspaceBytes);
         }
         const invalidByte = value.findIndex(
           (byte: unknown) =>
@@ -185,7 +190,7 @@ export function checkProjectArchiveContent(
   if (project.conversationHistory) scan("conversationHistory", project.conversationHistory);
   if (project.references !== undefined) scan("references", project.references);
   if (project.chats !== undefined) scan("chats", project.chats);
-  return byteArrays;
+  return { byteArrays, chatWorkspaces, chatWorkspaceBytes };
 }
 
 /**

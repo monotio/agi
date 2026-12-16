@@ -249,30 +249,7 @@ export function readProjectContext(
     (typeof raw.sessionId !== "string" || !PROJECT_SESSION_ID_PATTERN.test(raw.sessionId))
   )
     throw new Error("Invalid project session field.");
-  const hydrated = hydrateImageAttachments(
-    envelope.workspace,
-    envelope.projectHistory,
-    entries,
-    root,
-  );
-  envelope.workspace = hydrated.workspace;
-  envelope.projectHistory = hydrated.history;
-  const projectHistory =
-    envelope.projectHistory === undefined
-      ? undefined
-      : writeProjectHistory(
-          readProjectHistory(envelope.projectHistory, sha256HexSync),
-          sha256HexSync,
-        );
-  const workspace =
-    envelope.workspace !== undefined
-      ? writeProjectWorkspace(readProjectWorkspace(envelope.workspace))
-      : undefined;
-  const recovered =
-    envelope.recoveryDraft !== undefined ? readProjectRecovery(envelope.recoveryDraft) : undefined;
-  const recoveryDraft =
-    recovered === undefined ? undefined : writeProjectRecovery(recovered.base, recovered.recovery);
-  const byteArrays = checkProjectArchiveContent(
+  const { byteArrays, chatWorkspaces, chatWorkspaceBytes } = checkProjectArchiveContent(
     raw,
     (path) => entries.get(`${root}${path}`.toUpperCase())?.length,
   );
@@ -280,6 +257,7 @@ export function readProjectContext(
   const base64Cache = new Map<string, string>();
   const attachmentCache = new Map<string, unknown>();
 
+  const restoredWorkspaces: Record<string, unknown>[] = [];
   function restore(value: unknown): unknown {
     if (Array.isArray(value)) return byteArrays.has(value) ? value : value.map(restore);
     if (value && typeof value === "object") {
@@ -314,9 +292,11 @@ export function readProjectContext(
         attachmentCache.set(cacheKey, encoded);
         return encoded;
       }
-      return Object.fromEntries(
+      const restored = Object.fromEntries(
         Object.entries(object).map(([key, child]) => [key, restore(child)]),
       );
+      if (chatWorkspaces.has(value)) restoredWorkspaces.push(restored);
+      return restored;
     }
     return value;
   }
@@ -383,7 +363,33 @@ export function readProjectContext(
         } else if (typeof entry[1] !== "string") throw new Error("Invalid project text source.");
       }
     }
-  const chats = envelope.chats === undefined ? undefined : readAgentChats(restore(envelope.chats));
+  const restoredChats = restore(envelope.chats);
+  const hydrated = hydrateImageAttachments(
+    envelope.workspace,
+    envelope.projectHistory,
+    entries,
+    root,
+    restoredWorkspaces,
+    chatWorkspaceBytes,
+  );
+  envelope.workspace = hydrated.workspace;
+  envelope.projectHistory = hydrated.history;
+  const projectHistory =
+    envelope.projectHistory === undefined
+      ? undefined
+      : writeProjectHistory(
+          readProjectHistory(envelope.projectHistory, sha256HexSync),
+          sha256HexSync,
+        );
+  const workspace =
+    envelope.workspace !== undefined
+      ? writeProjectWorkspace(readProjectWorkspace(envelope.workspace))
+      : undefined;
+  const recovered =
+    envelope.recoveryDraft !== undefined ? readProjectRecovery(envelope.recoveryDraft) : undefined;
+  const recoveryDraft =
+    recovered === undefined ? undefined : writeProjectRecovery(recovered.base, recovered.recovery);
+  const chats = restoredChats === undefined ? undefined : readAgentChats(restoredChats);
   const history = restore(raw.conversationHistory ?? []);
   if (!Array.isArray(history) || history.length > 100)
     throw new Error("Invalid project conversation archive.");
