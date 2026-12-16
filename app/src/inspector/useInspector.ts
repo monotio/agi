@@ -77,15 +77,19 @@ export function createInspector(
     return out;
   }
 
-  async function pollState(): Promise<void> {
+  let pollEpoch = 0;
+
+  async function pollState(epoch = pollEpoch): Promise<void> {
     try {
       const r: InspectorStateReport = (await engine.readEngineState()) ?? EMPTY_REPORT;
+      if (epoch !== pollEpoch) return;
       changedVars.value = changed(prevVars, r.vars);
       changedFlags.value = changed(prevFlags, r.flags);
       prevVars = r.vars;
       prevFlags = r.flags;
       report.value = r;
     } catch {
+      if (epoch !== pollEpoch) return;
       // Worker gone (eject / HMR) — stop polling.
       stopPoll();
     }
@@ -94,13 +98,20 @@ export function createInspector(
   const events = ref<DebugEvent[]>([]);
   let lastEventSeq = 0;
 
-  async function pollEvents(): Promise<void> {
+  async function pollEvents(epoch = pollEpoch): Promise<void> {
     try {
       const r = await engine.debugEventsSince(lastEventSeq);
-      const batch = (r["events"] as DebugEvent[] | undefined) ?? [];
+      if (epoch !== pollEpoch) return;
+      const batch = ((r["events"] as DebugEvent[] | undefined) ?? []).filter(
+        (e) => e.seq > lastEventSeq,
+      );
       if (batch.length) {
         events.value = [...events.value, ...batch].slice(-800);
-        lastEventSeq = Number(r["latestSeq"] ?? lastEventSeq);
+        lastEventSeq = Math.max(
+          lastEventSeq,
+          Number(r["latestSeq"] ?? lastEventSeq),
+          batch[batch.length - 1]!.seq,
+        );
       }
     } catch {
       /* same story as pollState */
@@ -159,16 +170,18 @@ export function createInspector(
   });
 
   watch(debugOpen, (open) => {
+    pollEpoch++;
+    const epoch = pollEpoch;
     // The inspector needs the live object table and ownership buffer; the
     // trace consumer stays opt-in from the Timeline tab.
     engine.setDebugConsumer("dock", open);
     stopPoll();
     if (open) {
-      void pollState();
-      void pollEvents();
+      void pollState(epoch);
+      void pollEvents(epoch);
       pollTimer = setInterval(() => {
-        void pollState();
-        void pollEvents();
+        void pollState(epoch);
+        void pollEvents(epoch);
       }, 500);
       return;
     }

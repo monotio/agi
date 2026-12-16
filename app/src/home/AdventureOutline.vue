@@ -40,9 +40,9 @@ const blocks = computed(() => parseOutline(source));
 <style scoped>
 .outline {
   box-sizing: border-box;
-  max-height: 360px;
+  max-height: min(240px, 32dvh);
   overflow: auto;
-  padding: var(--space-6);
+  padding: var(--space-4);
   border: 1px solid var(--hairline);
   border-radius: var(--radius);
   background: var(--surface-1);

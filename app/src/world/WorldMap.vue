@@ -191,7 +191,7 @@ function addStandaloneRoom(): void {
       </span>
     </div>
     <p
-      :class="{ 'is-clear': !runtimeExits }"
+      v-show="runtimeExits"
       :aria-hidden="!runtimeExits"
       class="map-runtime"
       data-testid="map-runtime-exits"
@@ -270,9 +270,6 @@ function addStandaloneRoom(): void {
   padding: 0 var(--space-6) var(--space-3);
   color: var(--ink-3);
   font-size: var(--text-sm);
-}
-.map-runtime.is-clear {
-  visibility: hidden;
 }
 .map-body {
   display: grid;

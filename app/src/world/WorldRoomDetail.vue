@@ -303,9 +303,13 @@ defineExpose({ focusHeading: () => heading.value?.focus() });
             :size="14"
           />
           <span class="ri-exit__main">
-            <span class="ri-exit__room">{{
-              numberedLabel("room", side === "out" ? e.to : e.from, labels, "row")
-            }}</span>
+            <button
+              type="button"
+              class="ri-exit__room ri-exit__room--link"
+              @click="map.select(side === 'out' ? e.to : e.from)"
+            >
+              {{ numberedLabel("room", side === "out" ? e.to : e.from, labels, "row") }}
+            </button>
             <span class="ri-exit__how" :class="`ri-exit__how--${e.provenance}`">{{
               edgeWord(e)
             }}</span>
@@ -552,6 +556,22 @@ defineExpose({ focusHeading: () => heading.value?.focus() });
   font-weight: var(--weight-semibold);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.ri-exit__room--link {
+  justify-self: start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: var(--weight-semibold);
+  text-align: left;
+  cursor: pointer;
+}
+.ri-exit__room--link:hover {
+  color: var(--action);
+  text-decoration: underline;
 }
 .ri-exit__name {
   margin-left: var(--space-2);

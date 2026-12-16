@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useProjectLabels } from "../shell/useProjectLabels.ts";
-import { numberedLabel, numberedSlot } from "../../../src/logic/numberedLabels.ts";
+import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
 /**
  * The detail pane's plan editor: when the selected room is in the plan it
  * edits its title, brief and exits; a planned room can be dropped from the
@@ -12,7 +12,6 @@ import { numberedLabel, numberedSlot } from "../../../src/logic/numberedLabels.t
 import { computed, ref, watch } from "vue";
 import UiButton from "../ui/UiButton.vue";
 import UiField from "../ui/UiField.vue";
-import UiIconButton from "../ui/UiIconButton.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
 import type { RoomGraphNode } from "../../../src/agent/roomMap.ts";
 import type { PlanRoomEdit } from "./useRoomMap.ts";
@@ -23,7 +22,6 @@ const engine = useEngineApi();
 const map = engine.roomMap;
 
 const entry = computed(() => map.plannedEntry(props.node.room));
-const planExits = computed(() => Object.entries(entry.value?.exits ?? {}));
 
 /**
  * The field-edit session for the selected room: drafts carry per-field
@@ -167,21 +165,7 @@ const building = computed(() => map.buildingRoom.value === props.node.room);
         </UiButton>
       </div>
       <div class="plan-exits">
-        <p class="plan-label">Planned exits</p>
-        <p v-if="!planExits.length" class="plan-none">None planned.</p>
-        <ul v-else class="plan-exit-list">
-          <li v-for="[name, to] in planExits" :key="name">
-            <span class="plan-exit-name">{{ name }}</span>
-            <span class="plan-exit-to">→ {{ numberedSlot("room", to) }}</span>
-            <UiIconButton
-              icon="trash"
-              size="sm"
-              :label="`Remove the ${name} exit`"
-              :data-testid="`plan-exit-remove-${name}`"
-              @click="map.removePlannedExit(node.room, name)"
-            />
-          </li>
-        </ul>
+        <p class="plan-label">Add planned exit</p>
         <form class="plan-inline-form" @submit.prevent="addExit">
           <input
             v-model="newExitName"
@@ -297,26 +281,6 @@ const building = computed(() => map.buildingRoom.value === props.node.room);
   margin: 0;
   color: var(--ink-3);
   font-size: var(--text-xs);
-}
-.plan-exit-list {
-  display: grid;
-  gap: 0;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--text-sm);
-}
-.plan-exit-list li {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.plan-exit-name {
-  font-weight: var(--weight-semibold);
-}
-.plan-exit-to {
-  flex: 1;
-  color: var(--ink-2);
 }
 .plan-inline-form {
   display: grid;

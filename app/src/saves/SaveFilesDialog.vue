@@ -235,26 +235,31 @@ function onDialogClosed(): void {
         <p class="sav-dialog__hint">
           Download an original interpreter save file for DOS, Amiga or Apple IIgs.
         </p>
-        <label class="sav-dialog__field">
-          <span>Description</span>
-          <UiInput
-            size="sm"
-            v-model="description"
-            type="text"
-            maxlength="30"
-            :disabled="busy || unsupportedProfile"
-            data-testid="sav-description"
-          />
-        </label>
-        <UiButton
-          variant="primary"
-          :disabled="exportDisabledReason !== ''"
-          :title="exportDisabledReason"
-          data-testid="sav-export-btn"
-          @click="void onExport()"
-        >
-          Export .SAV
-        </UiButton>
+        <form class="sav-dialog__export" @submit.prevent="void onExport()">
+          <label class="sav-dialog__field">
+            <span>Description</span>
+            <UiInput
+              size="sm"
+              v-model="description"
+              type="text"
+              maxlength="30"
+              :disabled="busy || unsupportedProfile"
+              data-testid="sav-description"
+            />
+          </label>
+          <UiButton
+            type="submit"
+            variant="primary"
+            :disabled="exportDisabledReason !== ''"
+            :title="exportDisabledReason"
+            data-testid="sav-export-btn"
+          >
+            Export .SAV
+          </UiButton>
+          <p v-if="exportDisabledReason" class="sav-dialog__reason" data-testid="sav-export-reason">
+            {{ exportDisabledReason }}
+          </p>
+        </form>
       </section>
 
       <section class="sav-dialog__section">
@@ -278,6 +283,9 @@ function onDialogClosed(): void {
         >
           Choose save file…
         </UiButton>
+        <p v-if="importDisabledReason" class="sav-dialog__reason" data-testid="sav-import-reason">
+          {{ importDisabledReason }}
+        </p>
       </section>
     </div>
 
@@ -316,6 +324,15 @@ function onDialogClosed(): void {
 .sav-dialog__hint {
   margin: 0;
   color: var(--ink-2);
+  font-size: var(--text-xs);
+}
+.sav-dialog__export {
+  display: grid;
+  gap: var(--space-2);
+}
+.sav-dialog__reason {
+  margin: 0;
+  color: var(--ink-3);
   font-size: var(--text-xs);
 }
 .sav-dialog__field {

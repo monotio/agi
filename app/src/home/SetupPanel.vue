@@ -177,7 +177,7 @@ function onDrop(event: DragEvent): void {
   width: var(--shell-width);
   box-sizing: border-box;
   flex-direction: column;
-  gap: var(--space-8);
+  gap: var(--space-5);
   margin-bottom: var(--space-4);
   font-family: var(--font-sans);
   border-radius: var(--radius-lg);
@@ -186,11 +186,11 @@ function onDrop(event: DragEvent): void {
   transition: outline-color var(--duration-fast) var(--ease-out);
 }
 .new-game-page {
-  margin-top: calc(-1 * var(--space-8));
+  margin-top: calc(-1 * var(--space-4));
 }
 @media (max-width: 700px) {
   .new-game-page {
-    margin-top: calc(-1 * var(--space-5));
+    margin-top: calc(-1 * var(--space-4));
   }
 }
 .route-note {

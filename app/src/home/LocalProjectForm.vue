@@ -23,11 +23,13 @@ const {
   aiUnavailable,
   aiValid,
   initialChoice = undefined,
+  suggestedTitle = undefined,
 } = defineProps<{
   aiReady: boolean;
   aiUnavailable: boolean;
   aiValid: boolean;
   initialChoice?: NewGameChoice | undefined;
+  suggestedTitle?: string | undefined;
 }>();
 const emit = defineEmits<{
   created: [projectId: ProjectId, kind: StarterKind];
@@ -40,12 +42,26 @@ const TemplatePicture = defineAsyncComponent(() => import("./TemplatePicture.vue
 const TITLE_MAX = 160;
 type PreparedProject = ReturnType<typeof prepareLocalProject>;
 
-const title = ref("My adventure");
+const DEFAULT_TITLE = "My adventure";
+const title = ref(DEFAULT_TITLE);
+let autoTitle = DEFAULT_TITLE;
 const choice = createNewGameChoice(initialChoice);
 const { selected: kind, aiVisible } = choice;
 watch(kind, (value) => {
   if (value) emit("choice", value);
 });
+watch(
+  [() => suggestedTitle, aiVisible],
+  ([suggested, isAi]) => {
+    const trimmed = title.value.trim();
+    const untouched = !trimmed || title.value === autoTitle;
+    if (!untouched) return;
+    const next = isAi && suggested ? suggested : DEFAULT_TITLE;
+    title.value = next;
+    autoTitle = next;
+  },
+  { immediate: true },
+);
 const saving = ref(false);
 const titleError = ref("");
 const error = ref("");
@@ -225,7 +241,7 @@ defineExpose({ focus, select: choice.select });
 <style scoped>
 .local-create {
   display: grid;
-  gap: var(--space-7);
+  gap: var(--space-4);
 }
 .namefield {
   max-width: 420px;
@@ -236,7 +252,7 @@ defineExpose({ focus, select: choice.select });
 .templates {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-5);
+  gap: var(--space-3);
 }
 .tpl {
   padding: 0;
@@ -263,7 +279,7 @@ defineExpose({ focus, select: choice.select });
   box-shadow: 0 0 0 1px var(--action);
 }
 .tpl-b {
-  padding: var(--space-4) var(--space-5) var(--space-5);
+  padding: var(--space-3) var(--space-4);
   display: grid;
   gap: var(--space-0);
 }

@@ -833,6 +833,22 @@ function newChat() {
   void action(() => agent.value?.newChat());
   chatList.value = false;
 }
+function toggleChatList(): void {
+  chatList.value = !chatList.value;
+  if (chatList.value) settingsOpen.value = false;
+}
+function toggleSettings(): void {
+  settingsOpen.value = !settingsOpen.value;
+  if (settingsOpen.value) chatList.value = false;
+}
+function runModEnter(): void {
+  if (input.value.trim()) {
+    void send();
+    return;
+  }
+  if (review.value) void approve();
+  else void send();
+}
 // Esc belongs to the panel only while focus is inside it: the game, the
 // editors and their popups keep their own Esc.
 function onEscapeKey(event: KeyboardEvent) {
@@ -841,6 +857,10 @@ function onEscapeKey(event: KeyboardEvent) {
   event.stopPropagation();
   if (resultMessageId.value) {
     resultMessageId.value = undefined;
+    return;
+  }
+  if (settingsOpen.value) {
+    settingsOpen.value = false;
     return;
   }
   if (chatList.value) {
@@ -858,8 +878,7 @@ function keys(event: KeyboardEvent) {
   if (event.key === "Enter") {
     event.preventDefault();
     event.stopPropagation();
-    if (review.value) void approve();
-    else void send();
+    runModEnter();
   }
   if (event.key.toLowerCase() === "n") {
     event.preventDefault();
@@ -874,10 +893,7 @@ const offApprove = commands?.register({
   title: "Approve changes",
   keys: [{ key: "Mod+Enter", textInput: true }],
   when: (context) => context.agentFocus === true && !context.dialogOpen,
-  run: () => {
-    if (review.value) void approve();
-    else void send();
-  },
+  run: runModEnter,
 });
 const offNewChat = commands?.register({
   id: "agent.newChat",
@@ -910,18 +926,37 @@ onBeforeUnmount(() => {
       >
         Agent
       </h2>
+      <button
+        type="button"
+        class="agent-panel__status"
+        data-testid="agent-header-status"
+        :title="
+          creating
+            ? `${settings.aiModelLabel.value} · ${autoApprove ? VOCABULARY.autoApprove.label : VOCABULARY.review.label}`
+            : settings.aiModelLabel.value
+        "
+        @click="toggleSettings"
+      >
+        <span class="agent-panel__status-model">{{ settings.aiModelLabel.value }}</span>
+        <span
+          v-if="creating"
+          class="agent-panel__status-mode"
+          :class="{ 'agent-panel__status-mode--auto': autoApprove }"
+          >{{ autoApprove ? "Auto" : "Review" }}</span
+        >
+      </button>
       <UiIconButton
         icon="history"
         label="Chats"
         size="sm"
         :aria-expanded="chatList"
-        @click="chatList = !chatList"
+        @click="toggleChatList"
       /><UiIconButton
         icon="settings"
         label="Agent settings"
         size="sm"
         :aria-expanded="settingsOpen"
-        @click="settingsOpen = !settingsOpen"
+        @click="toggleSettings"
       />
       <UiIconButton
         icon="x"
@@ -1008,6 +1043,7 @@ onBeforeUnmount(() => {
       :creating
       :disabled="editor.readOnly.value || busy || !selected.length"
       :stale="review.stale()"
+      :show-shortcut="!input.trim()"
       @apply="approve"
       @reject="reject"
       @create="shell.setMode('create')"
@@ -1236,7 +1272,10 @@ onBeforeUnmount(() => {
           variant="primary"
           :disabled="!canSend || !input.trim() || !settings.aiConfigured.value"
           data-testid="agent-send"
-          >{{ busy ? "Send next step" : "Send" }}</UiButton><UiKbd>⌘↵</UiKbd>
+          >{{ busy ? "Send next step" : "Send" }}</UiButton><UiKbd
+          v-if="!review || !creating || input.trim()"
+          >⌘↵</UiKbd
+        >
       </div>
     </form>
     <section
@@ -1256,6 +1295,7 @@ onBeforeUnmount(() => {
         :creating
         :disabled="editor.readOnly.value || busy || !selected.length"
         :stale="review.stale()"
+        :show-shortcut="!input.trim()"
         @apply="approve"
         @reject="reject"
         @create="shell.setMode('create')"
