@@ -34,16 +34,20 @@ export async function openStoredWorkspace(page: Page, title: string): Promise<vo
   await workspaceSaved(page);
 }
 
-export async function openWorkspaceLogic(page: Page, num = 1): Promise<Locator> {
-  await enterCreateMode(page);
-  const show = page.getByTestId("workspace-show-game");
-  if (await show.isVisible()) await show.click();
-  // Room analysis inserts PICTURE rows above LOGIC when it finishes; click after the list settles.
+// Analysis can insert PICTURE rows and wrap LOGIC labels, moving every row below them.
+async function waitForPartRows(page: Page): Promise<void> {
   await expect(page.getByTestId("parts-list")).toHaveAttribute(
     "data-analysis",
     /^(idle|resolved|failed)$/,
     { timeout: FIRST_LOAD_BUDGET_MS },
   );
+}
+
+export async function openWorkspaceLogic(page: Page, num = 1): Promise<Locator> {
+  await enterCreateMode(page);
+  const show = page.getByTestId("workspace-show-game");
+  if (await show.isVisible()) await show.click();
+  await waitForPartRows(page);
   const row = page.getByTestId(`part-room:${num}:logic`).or(page.getByTestId(`part-logic:${num}`));
   // Mid widths fold Parts away while the Agent is open; Parts brings the list back.
   const partsButton = page.getByTestId("workspace-parts");
@@ -180,6 +184,7 @@ export async function replaceWorkspaceDocument(
   } else if (key === "words") {
     const show = page.getByTestId("workspace-show-game");
     if (await show.isVisible()) await show.click();
+    await waitForPartRows(page);
     await page.getByTestId("part-words").click();
     const editor = page.getByTestId("workspace-words-editor").filter({ visible: true });
     const desired = JSON.parse(text) as [string, number][];
@@ -206,6 +211,7 @@ export async function replaceWorkspaceDocument(
   } else {
     const show = page.getByTestId("workspace-show-game");
     if (await show.isVisible()) await show.click();
+    await waitForPartRows(page);
     await page.getByTestId(`part-${key}`).click();
     const table = page.getByTestId("workspace-table-editor").filter({ visible: true });
     const rows =
