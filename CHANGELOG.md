@@ -41,9 +41,10 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
   backup also tells you if the browser could not save the latest edits locally.
 - Private imports keep named Agent chats and pending reviews. Home warns
   when it cannot confirm the latest edits from another tab.
-- After Start over, a delayed update can no longer erase letters from a
-  command you are typing. Restoring a game with an empty command line
-  clears the previous command.
+- Enter submits only what you’ve already typed. If you start typing the
+  next command straight away, its first letters stay on the command line.
+  Typing also works immediately after Start over. Restoring a game with
+  an empty command line clears the previous command.
 - Starter characters stop walking in place when they reach a wall.
 - A sprite crossing text no longer hides an entire letter when it covers
   only part of it. The visible portions survive saving and reopening.
