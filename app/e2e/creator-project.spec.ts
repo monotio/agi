@@ -113,13 +113,16 @@ for (const touch of [false, true]) {
     test(`shares the last update and restores the private draft ${touch ? "@phone" : "@webkit-desktop"}`, async ({
       baseURL,
       browser,
+      browserName,
       context,
       page,
     }, info) => {
-      if (info.project.name === "desktop-webkit") {
+      if (browserName === "webkit") {
         // Creating, exporting and reopening in two fresh browsers took up to
         // 91 seconds under load. Keep the individual step deadlines intact.
         info.setTimeout(270_000);
+      }
+      if (info.project.name === "desktop-webkit") {
         await page.setViewportSize({ width: 1440, height: 900 });
       }
       const screenshot = (name: string) =>
