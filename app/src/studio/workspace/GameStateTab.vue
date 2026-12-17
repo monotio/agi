@@ -123,9 +123,14 @@ function matchesFilter(row: BindingInfo & { meaning?: string }): boolean {
 }
 const filteredCreatorRows = computed(() => creatorRows.value.filter(matchesFilter));
 const filteredBuiltinRows = computed(() => builtinRows.value.filter(matchesFilter));
-watch(filter, (value) => {
-  if (value.trim() && filteredBuiltinRows.value.length && builtin.value) builtin.value.open = true;
-});
+watch(
+  filter,
+  (value) => {
+    if (value.trim() && filteredBuiltinRows.value.length && builtin.value)
+      builtin.value.open = true;
+  },
+  { flush: "post" },
+);
 watch(
   () => [props.active, workspace.stateLocation.value, creatorRows.value, builtinRows.value],
   async () => {

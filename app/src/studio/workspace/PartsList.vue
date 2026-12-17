@@ -102,7 +102,18 @@ function setSectionExpanded(label: string, expanded: boolean): void {
   }
 }
 function toggleSection(label: string): void {
-  setSectionExpanded(label, !sectionExpanded(label));
+  const next = !sectionExpanded(label);
+  setSectionExpanded(label, next);
+  if (!next && label === "SHARED LOGIC") sharedOpen.value = false;
+}
+function hasCollapsibleBody(group: WorkspacePartGroup): boolean {
+  return group.label !== "GAME STATE" || creatorNames.value.length > 0;
+}
+function closeSharedAdd(restoreFocus = false): void {
+  sharedOpen.value = false;
+  if (restoreFocus) {
+    root.value?.querySelector<HTMLButtonElement>('[data-testid="add-shared-logic"]')?.focus();
+  }
 }
 function sectionSlug(label: string): string {
   return label.toLowerCase().replaceAll(" ", "-");
@@ -524,10 +535,11 @@ function onKey(event: KeyboardEvent): void {
     <section v-for="group in groups" :key="group.label">
       <header>
         <button
+          v-if="hasCollapsibleBody(group)"
           type="button"
           class="parts-toggle"
           :aria-expanded="sectionExpanded(group.label)"
-          :aria-controls="sectionBodyId(group.label)"
+          :aria-controls="sectionExpanded(group.label) ? sectionBodyId(group.label) : undefined"
           :aria-label="`${sectionExpanded(group.label) ? 'Collapse' : 'Expand'} ${group.label}`"
           :data-testid="`parts-toggle-${sectionSlug(group.label)}`"
           @click="toggleSection(group.label)"
@@ -557,7 +569,13 @@ function onKey(event: KeyboardEvent): void {
           class="parts-add"
           :disabled="readOnly"
           :aria-expanded="group.label === 'SHARED LOGIC' ? sharedOpen : undefined"
-          :data-testid="group.label === 'GAME STATE' ? 'add-game-state' : undefined"
+          :data-testid="
+            group.label === 'GAME STATE'
+              ? 'add-game-state'
+              : group.label === 'SHARED LOGIC'
+                ? 'add-shared-logic'
+                : undefined
+          "
           :title="readOnly ? 'Editing is paused. Download your unsaved edits, then reload.' : ''"
           :aria-label="`Add ${group.label === 'GAME STATE' ? 'a flag or variable' : group.label === 'ROOMS' ? 'a room' : group.label === 'SHARED LOGIC' ? 'shared logic' : group.label === 'PICTURES' ? 'a picture' : group.label === 'VIEWS' ? 'a view' : group.label === 'OBJECTS' ? 'an object' : group.label === 'WORDS' ? 'a word' : 'a sound'}`"
           @click="sectionAdd(group.label)"
@@ -573,7 +591,7 @@ function onKey(event: KeyboardEvent): void {
         role="menu"
         aria-label="Shared code"
         data-testid="shared-add"
-        @keydown.esc.stop="sharedOpen = false"
+        @keydown.esc.stop="closeSharedAdd(true)"
       >
         <button type="button" role="menuitem" @click="addShared('menus')">
           Menus and Save/Restore

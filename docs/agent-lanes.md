@@ -310,7 +310,9 @@ cross-cutting changes, the independent plan review happens before any lane
 starts: a design problem costs far less to fix in a plan than in a pushed
 branch. It reads each report and the actual diff, examines
 test assertions and gate evidence, and resolves conflicts and cross-lane effects.
-A green report requires review before integration.
+A green report requires review before integration. Decline disproportionate review findings with a
+plain technical reason rather than layering speculative machinery; reproducible incorrect approval
+or lost work stays open until fixed.
 
 Merge a lane's reviewed local branch into the shared
 integration branch, in the main checkout, resolve conflicts, and run the affected checks and the full

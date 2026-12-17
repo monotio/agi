@@ -74,9 +74,10 @@ for public descriptions and the [release notes guide](docs/hosting.md#release-no
 
 Before a release candidate is accepted, answer every automated review thread against the code — not
 necessarily with code. Declining a disproportionate finding with a plain technical reason is a valid
-resolution. Before adding a new subsystem (>100 LOC), adding fields to a persisted format, or doing
-a third round of fixes inside the same mechanism (from CI or automated review), stop and ask the
-owner whether a simpler boundary (manual review, editable boilerplate, or preview) is better. Then
+resolution (reproducible incorrect approval or lost work stays open). Before adding a new subsystem
+(>100 LOC), changing a persisted format or adding persisted fields (a permanent 1.x commitment), or
+doing a third round of fixes inside the same mechanism (from CI or automated review), stop and ask
+the owner whether a simpler boundary (manual review, editable boilerplate, or preview) is better. Then
 review the whole change once for failure paths, a second tab, and closing before a write commits;
 reviews of one push at a time miss properties of the whole system. For minor release candidates,
 prepare bounded multi-angle outside-expert consultations with the `candidate-expert-review` and

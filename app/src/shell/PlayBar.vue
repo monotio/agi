@@ -148,11 +148,13 @@ const shortcutsBlocked = computed(
         variant="ghost"
         data-testid="workspace-saved"
         :title="
-          blank === undefined && editor.readOnly.value
-            ? editor.save.value
-            : editor.save.value.startsWith('Draft')
-              ? 'Draft saved · View history'
-              : 'Saved · View history'
+          blank !== undefined
+            ? 'Saved · View history'
+            : editor.readOnly.value
+              ? editor.save.value
+              : editor.save.value === 'Saved' || editor.save.value === 'Draft saved'
+                ? `${editor.save.value} · View history`
+                : editor.save.value
         "
         @click="
           blank !== undefined

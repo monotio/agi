@@ -77,6 +77,8 @@ function close(): void {
 }
 
 function onAgentProviderChange(): void {
+  showAgentKey.value = false;
+  showImageKey.value = false;
   const prev = previousAgentProvider.value;
   const next = draft.value.provider;
   previousAgentProvider.value = next;
@@ -99,6 +101,8 @@ function applyModelDefault(): void {
 }
 
 function onImageProviderChange(): void {
+  showAgentKey.value = false;
+  showImageKey.value = false;
   imageCustomized.value = true;
   draftImage.value.model = DEFAULT_IMAGE_MODELS[draftImage.value.provider];
 }

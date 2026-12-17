@@ -23,6 +23,7 @@ import { CONTROL_VALUES, patternOn, priorityMeaning, type StudioLens } from "./s
  * column has room for it (focus mode hides it: then it opens to the right).
  */
 const {
+  active = true,
   lens,
   unlocks,
   values,
@@ -30,6 +31,7 @@ const {
   frozen,
   cursorY = undefined,
 } = defineProps<{
+  active?: boolean;
   lens: StudioLens;
   unlocks: LensUnlocks;
   values: PaletteValues;
@@ -44,7 +46,7 @@ const emit = defineEmits<{
 
 const open = ref<"visual" | "priority">();
 watch(
-  () => [paletteAction, lens, frozen],
+  () => [active, paletteAction, lens, frozen],
   () => {
     open.value = undefined;
   },
@@ -150,14 +152,27 @@ function positionPop(): void {
   });
 }
 
+function focusPicker(): void {
+  void nextTick(() => {
+    if (!open.value || !pop.value) return;
+    const choice =
+      pop.value.querySelector<HTMLElement>('[aria-checked="true"]:not([disabled])') ??
+      pop.value.querySelector<HTMLElement>("button:not([disabled])");
+    choice?.focus({ preventScroll: true });
+  });
+}
+
 function toggle(plane: "visual" | "priority"): void {
   if (unavailable(plane)) return;
   open.value = open.value === plane ? undefined : plane;
-  if (open.value) positionPop();
+  if (open.value) {
+    positionPop();
+    focusPicker();
+  }
 }
 function pick(patch: Partial<CurrentValues>): void {
   emit("values", patch);
-  open.value = undefined;
+  closeAndRestoreFocus();
 }
 </script>
 

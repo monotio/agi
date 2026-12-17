@@ -81,7 +81,9 @@ const addBlank = (l: number, at: number) => {
 const addLoop = () => {
   const at = document.loops.length;
   edit({ type: "addLoop", at, from: "blank" }, "Add loop");
-  select(at, 0, true);
+  void nextTick(() => {
+    if (document.loops.length > at) select(at, 0, true);
+  });
 };
 const deleteCel = (l: number, c: number) => {
   edit({ type: "deleteCel", loop: l, cel: c }, "Delete cel");

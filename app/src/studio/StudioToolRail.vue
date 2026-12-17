@@ -28,6 +28,7 @@ import type { StudioLens } from "./studioView.ts";
  * the canvas: focus reaches every tool.
  */
 const {
+  active = true,
   frozen,
   probeActive,
   probeAvailable,
@@ -38,6 +39,7 @@ const {
   cursorY = undefined,
   doorsEditable = false,
 } = defineProps<{
+  active?: boolean;
   /** Drawing is blocked: the drawing tools are disabled. */
   frozen: boolean;
   probeActive: boolean;
@@ -227,6 +229,7 @@ watch(scroller, (el) => {
     </div>
     <span class="tool-rail__spacer"></span>
     <StudioCurrentValues
+      :active
       :lens
       :unlocks
       :values

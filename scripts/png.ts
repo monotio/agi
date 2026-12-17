@@ -191,6 +191,7 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
   let bitDepth = 0;
   let colorType = -1;
   let palette: Uint8Array | null = null;
+  let trns: Uint8Array | null = null;
   const idat: Uint8Array[] = [];
   let pos = 8;
   while (pos + 8 <= bytes.length) {
@@ -206,6 +207,8 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
       if (data[12] !== 0) throw new Error("interlaced PNGs are not supported");
     } else if (type === "PLTE") {
       palette = data;
+    } else if (type === "tRNS") {
+      trns = data;
     } else if (type === "IDAT") {
       idat.push(data);
     } else if (type === "IEND") {
@@ -218,7 +221,10 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
       `unsupported PNG: bit depth ${bitDepth}, colour type ${colorType} (need 8-bit RGB, RGBA or indexed)`,
     );
   }
-  if (colorType === 3 && (!palette || palette.length < 3 || palette.length % 3 !== 0)) {
+  if (
+    colorType === 3 &&
+    (!palette || palette.length < 3 || palette.length > 768 || palette.length % 3 !== 0)
+  ) {
     throw new Error("indexed PNG missing valid PLTE chunk");
   }
   const channels = colorType === 6 ? 4 : colorType === 3 ? 1 : 3;
@@ -279,12 +285,19 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
   if (channels === 4) return { width, height, rgba: out };
   const rgba = new Uint8Array(width * height * 4);
   if (colorType === 3) {
+    const entries = palette!.length / 3;
     for (let i = 0; i < width * height; i++) {
-      const idx = out[i]! * 3;
-      rgba[i * 4] = palette![idx] ?? 0;
-      rgba[i * 4 + 1] = palette![idx + 1] ?? 0;
-      rgba[i * 4 + 2] = palette![idx + 2] ?? 0;
-      rgba[i * 4 + 3] = 0xff;
+      const index = out[i]!;
+      if (index >= entries) {
+        throw new Error(
+          `indexed PNG pixel references palette index ${index} outside 0..${entries - 1}`,
+        );
+      }
+      const idx = index * 3;
+      rgba[i * 4] = palette![idx]!;
+      rgba[i * 4 + 1] = palette![idx + 1]!;
+      rgba[i * 4 + 2] = palette![idx + 2]!;
+      rgba[i * 4 + 3] = trns && index < trns.length ? trns[index]! : 0xff;
     }
     return { width, height, rgba };
   }

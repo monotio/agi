@@ -1030,6 +1030,7 @@ function onKeyup(event: KeyboardEvent): void {
     <StudioToolRail
       :tool="tools.tool.value"
       class="studio__rail"
+      :active
       :frozen="frozen()"
       :probe-active="standIn.active.value"
       :probe-available="views.length > 0"

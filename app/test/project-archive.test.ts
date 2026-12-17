@@ -1231,3 +1231,114 @@ test("project export recompresses large legacy stored-deflate PNGs losslessly an
     "already-compressed PNGs stay byte-identical",
   );
 });
+
+test("project export rescues >32 MiB of legacy stored PNGs, deduplicates concurrent copies, preserves private chunks, and charges displayName budget", async () => {
+  const container = createContainer();
+  container.putResource("logic", 0, assembleLogic("return;", { dictionary: new Map() }).payload);
+  // 20 distinct 968x608 stored PNGs (~35.4 MiB total pre-rescue) + duplicate concurrent copy of sheet 0.
+  const sheets = Array.from({ length: 20 }, (_, i) =>
+    legacyStoredRgbPng(968, 608, (i * 11) & 0xff),
+  );
+  const rawTotal = sheets.reduce((sum, s) => sum + s.length, 0);
+  assert.ok(rawTotal > 32 * 1024 * 1024, `expected >32 MiB raw total, got ${rawTotal}`);
+
+  // Stored PNG with an unknown chunk ("acTL", e.g. APNG animation) must stay byte-identical (not repacked).
+  const withPrivateChunk = (() => {
+    const base = legacyStoredRgbPng(120, 120, 0x44);
+    const iendOffset = base.length - 12;
+    const textData = Uint8Array.of(0, 0, 0, 2, 0, 0, 0, 0);
+    const chunkBuf = new Uint8Array(12 + textData.length);
+    const view = new DataView(chunkBuf.buffer);
+    view.setUint32(0, textData.length);
+    chunkBuf.set([0x61, 0x63, 0x54, 0x4c], 4);
+    chunkBuf.set(textData, 8);
+    let crc = 0xffffffff;
+    for (const byte of chunkBuf.subarray(4, 8 + textData.length)) {
+      crc ^= byte;
+      for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+    }
+    view.setUint32(8 + textData.length, (crc ^ 0xffffffff) >>> 0);
+    const combined = new Uint8Array(base.length + chunkBuf.length);
+    combined.set(base.subarray(0, iendOffset), 0);
+    combined.set(chunkBuf, iendOffset);
+    combined.set(base.subarray(iendOffset), iendOffset + chunkBuf.length);
+    return combined;
+  })();
+
+  const data = {
+    projectId: testProjectId("legacy-over-32mb"),
+    title: "Over 32MB Rescue",
+    provider: "gemini",
+    model: "gemini-3-pro",
+    authoredAt: "2026-01-01",
+    files: { ...Object.fromEntries(container.files), "WORDS.TOK": new Uint8Array(52) },
+    words: [] as [string, number][],
+    transcript: [
+      {
+        role: "user",
+        parts: [
+          ...sheets.map((sheet) => ({
+            inlineData: { mimeType: "image/png", data: Buffer.from(sheet).toString("base64") },
+          })),
+          // Duplicate of sheet 0 processed concurrently inside Promise.all.
+          {
+            inlineData: { mimeType: "image/png", data: Buffer.from(sheets[0]!).toString("base64") },
+          },
+          {
+            inlineData: {
+              mimeType: "image/png",
+              data: Buffer.from(withPrivateChunk).toString("base64"),
+            },
+          },
+        ],
+      },
+    ],
+    authoringState: {},
+  };
+
+  const zip = await buildProjectZip(data);
+  const entries = await readZipEntries(zip);
+  const imageEntries = [...entries.entries()].filter(([name]) => name.startsWith("IMAGES/"));
+  assert.equal(
+    imageEntries.length,
+    21,
+    "20 unique rescued sheets + 1 private-chunk PNG (duplicate deduplicated)",
+  );
+  const opened = await readGameZip(zip);
+  const parts = (opened.project?.transcript as { parts: { inlineData: { data: string } }[] }[])[0]!
+    .parts;
+  assert.equal(parts[0]!.inlineData.data, parts[20]!.inlineData.data);
+  assert.deepEqual(
+    pngIdatInflated(new Uint8Array(Buffer.from(parts[0]!.inlineData.data, "base64"))),
+    pngIdatInflated(sheets[0]!),
+  );
+  assert.deepEqual(
+    new Uint8Array(Buffer.from(parts[21]!.inlineData.data, "base64")),
+    withPrivateChunk,
+    "PNG with private chunk is preserved byte-for-byte",
+  );
+
+  // checkProjectArchiveContent charges displayName length on projectImage references against the content budget.
+  const { checkProjectArchiveContent } = await import("../src/archive/projectArchiveShared.ts");
+  const imageRef = `IMAGES/${"a".repeat(64)}.png`;
+  assert.throws(
+    () =>
+      checkProjectArchiveContent(
+        {
+          format: "monotio.agi.project",
+          version: 1,
+          conversation: {
+            messages: [
+              {
+                projectImage: imageRef,
+                geminiInlineData: true,
+                displayName: "x".repeat(32 * 1024 * 1024 + 1),
+              },
+            ],
+          },
+        },
+        (name) => (name === imageRef ? 10 : undefined),
+      ),
+    /content budget/i,
+  );
+});

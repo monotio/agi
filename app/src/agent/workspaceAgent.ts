@@ -598,7 +598,7 @@ export function createWorkspaceAgent(options: Options) {
   async function approve(keys?: readonly string[], approval: ApproveOptions = {}) {
     const { automatic = false, taskRuntime } = approval;
     const approving = review;
-    if (approving === null || applying) return;
+    if (approving === null || applying || (!automatic && busy)) return;
     applying = true;
     notify();
     try {

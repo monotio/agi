@@ -132,9 +132,15 @@ export function createCreateWorkspace(deps: {
       toggleDock("left");
       return;
     }
+    const wasFocused = parts.focus.value;
     parts.focus.value = false;
     if (compactAgent.value || parts.phone()) {
-      parts.open.value = !parts.open.value;
+      parts.open.value = wasFocused ? true : !parts.open.value;
+      return;
+    }
+    if (wasFocused) {
+      parts.open.value = false;
+      if (collapsed.left) toggleDock("left");
       return;
     }
     const reopened = parts.open.value;

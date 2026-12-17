@@ -24,7 +24,7 @@ Project export reliability, AI authoring ergonomics, and a 13-inch laptop UX ref
 
 ### Fixed
 
-- Fixed Project downloads failing on AI-generated games with `"Project reconstructed size exceeds content budget."`: PNG outputs now use lossless DEFLATE compression, exporting losslessly recompresses previously stored uncompressed PNGs, and the reconstructed content budget accommodates full multi-room projects.
+- Fixed Project downloads failing on AI-generated games with `"Project reconstructed size exceeds content budget."`: PNG outputs now use lossless DEFLATE compression, exporting losslessly recompresses eligible previously stored uncompressed PNGs, and the reconstructed content budget was raised for generated projects.
 - Fixed a close-and-reopen race in the Play Inspector, prevented `⌘↵` / `Ctrl+Enter` from inadvertently triggering Agent approval, and fixed the blank Keyboard Shortcuts dialog in LOGIC and Sound editors.
 - Fixed Picture editor toolbar wrap detection, revealed the Stand-in readout on `Items`, teleported the drawing-color picker so it stays unclipped, kept zoom controls visible in narrow status bars, and kept the guided `Add` popover and remix notice clear of editor controls and the status bar.
 - Fixed multi-row sprite-sheet slicing to prefer the nominal grid before gutter fallbacks, removed an unused View grid row, fixed the stretched Launch hero preview canvas, and fixed a Parts sidebar hover/focus layout shift that could swallow clicks on neighboring rows.

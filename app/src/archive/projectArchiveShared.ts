@@ -171,7 +171,9 @@ export function checkProjectArchiveContent(
           throw new Error("Invalid project image reference.");
         const size = imageSize(image);
         if (size === undefined) throw new Error("A project image attachment is missing.");
-        countChars(Math.ceil((size * 4) / 3) + 64);
+        const displayNameChars =
+          typeof object["displayName"] === "string" ? object["displayName"].length : 0;
+        countChars(Math.ceil((size * 4) / 3) + 64 + displayNameChars);
       } else {
         for (const [field, child] of Object.entries(object)) {
           if (["__proto__", "constructor", "prototype"].includes(field))

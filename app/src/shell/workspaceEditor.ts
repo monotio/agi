@@ -334,15 +334,20 @@ export function createWorkspaceEditor(engine: EngineApi) {
     }
   }
   try {
+    const legacyAxis = localStorage.getItem("monotio_agi.workspaceSplitAxis");
+    const legacySplit = localStorage.getItem("monotio_agi.workspaceSplit");
     const storedVertical = Number(
       localStorage.getItem("monotio_agi.workspaceSplit.vertical") ??
-        localStorage.getItem("monotio_agi.workspaceSplit"),
+        (legacyAxis === "horizontal" ? null : legacySplit),
     );
     if (storedVertical >= 25 && storedVertical <= 75) {
       verticalSplit.value = storedVertical;
       chosenVerticalSplit.value = true;
     }
-    const storedHorizontal = Number(localStorage.getItem("monotio_agi.workspaceSplit.horizontal"));
+    const storedHorizontal = Number(
+      localStorage.getItem("monotio_agi.workspaceSplit.horizontal") ??
+        (legacyAxis === "horizontal" ? legacySplit : null),
+    );
     if (storedHorizontal >= 25 && storedHorizontal <= 75) {
       horizontalSplit.value = storedHorizontal;
     }
@@ -398,6 +403,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     tabs.value = tabs.value.filter((tab) => tab !== key);
     if (selected.value === key)
       selected.value = tabs.value[Math.min(index, tabs.value.length - 1)] ?? undefined;
+    if (selected.value === undefined) focus.value = false;
   }
   function toggleFocus(): void {
     if (selected.value === undefined) return;

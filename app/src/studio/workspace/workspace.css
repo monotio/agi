@@ -342,12 +342,20 @@ p.workspace-error,
   min-width: 0;
   overflow: hidden;
 }
+#workspace-status-left .studio__status [data-role="status"],
+#workspace-status-left .view-studio__status [data-role="status"],
 #workspace-status-left .studio__hint,
-#workspace-status-left .view-studio__hint {
+#workspace-status-left .view-studio__hint,
+#workspace-status-left [data-testid="studio-source-kind"] {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#workspace-status-left .studio__status .studio-zoom,
+#workspace-status-left .view-studio__status .studio-zoom {
+  flex: none;
 }
 #workspace-status-left .studio__spacer,
 #workspace-status-left .view-studio__spacer {

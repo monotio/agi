@@ -334,3 +334,62 @@ test("the missing-room action starts once from the beginning without changing th
   assert.equal(editor.selectedLaunch.value, "carry");
   assert.equal(editor.actionRoom.value, 3);
 });
+
+test("legacy workspaceSplit restores to the previously saved axis, closing the last tab exits Focus, and toggleParts leaves Focus", () => {
+  const previousStorage = globalThis.localStorage;
+  const previousWindow = globalThis.window;
+  try {
+    // Legacy horizontal user keeps their saved side-by-side ratio after upgrade.
+    Object.assign(globalThis, {
+      localStorage: memoryStorage({
+        "monotio_agi.workspaceSplit": "46",
+        "monotio_agi.workspaceSplitAxis": "horizontal",
+      }),
+      window: { innerWidth: 1280 },
+    });
+    const legacyHoriz = createWorkspaceEditor({} as EngineApi);
+    assert.equal(legacyHoriz.splitAxis.value, "horizontal");
+    assert.equal(legacyHoriz.effectiveSplit.value, 46);
+
+    // Legacy vertical user keeps their saved stacked ratio after upgrade.
+    Object.assign(globalThis, {
+      localStorage: memoryStorage({
+        "monotio_agi.workspaceSplit": "60",
+        "monotio_agi.workspaceSplitAxis": "vertical",
+      }),
+      window: { innerWidth: 1280 },
+    });
+    const legacyVert = createWorkspaceEditor({} as EngineApi);
+    assert.equal(legacyVert.splitAxis.value, "vertical");
+    assert.equal(legacyVert.effectiveSplit.value, 60);
+
+    // Closing the last open tab exits Focus mode.
+    legacyHoriz.open("logic:1");
+    legacyHoriz.toggleFocus();
+    assert.equal(legacyHoriz.focus.value, true);
+    legacyHoriz.close("logic:1");
+    assert.equal(legacyHoriz.selected.value, undefined);
+    assert.equal(legacyHoriz.focus.value, false);
+
+    // toggleParts from Focus exits Focus and reveals Parts in a single click (even if left dock was folded).
+    const partsOpen = ref(false);
+    const ws = createCreateWorkspace({
+      panelDock: () => undefined,
+      storage: memoryStorage(),
+      compactAgent: () => false,
+      agentOpen: () => false,
+      parts: { open: partsOpen, focus: legacyHoriz.focus, phone: () => false },
+    });
+    ws.toggleDock("left");
+    assert.equal(ws.collapsed.left, true);
+    legacyHoriz.open("logic:1");
+    legacyHoriz.toggleFocus();
+    assert.equal(legacyHoriz.focus.value, true);
+    ws.toggleParts();
+    assert.equal(legacyHoriz.focus.value, false);
+    assert.equal(partsOpen.value, false);
+    assert.equal(ws.collapsed.left, false);
+  } finally {
+    Object.assign(globalThis, { localStorage: previousStorage, window: previousWindow });
+  }
+});

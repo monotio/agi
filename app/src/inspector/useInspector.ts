@@ -6,7 +6,15 @@
  * the worker only while the inspector is on, and switching it off releases
  * every debug channel it armed.
  */
-import { inject, provide, ref, watch, type InjectionKey } from "vue";
+import {
+  getCurrentScope,
+  inject,
+  onScopeDispose,
+  provide,
+  ref,
+  watch,
+  type InjectionKey,
+} from "vue";
 import type { EngineApi } from "../engine/engineContext.ts";
 import type { Presentation } from "../play/usePresentation.ts";
 import { latchIsStale, type DebugEvent, type LatchedPick, type PickPoint } from "./debugView.ts";
@@ -78,8 +86,12 @@ export function createInspector(
   }
 
   let pollEpoch = 0;
+  let stateInFlight = false;
+  let eventsInFlight = false;
 
   async function pollState(epoch = pollEpoch): Promise<void> {
+    if (stateInFlight) return;
+    stateInFlight = true;
     try {
       const r: InspectorStateReport = (await engine.readEngineState()) ?? EMPTY_REPORT;
       if (epoch !== pollEpoch) return;
@@ -89,9 +101,9 @@ export function createInspector(
       prevFlags = r.flags;
       report.value = r;
     } catch {
-      if (epoch !== pollEpoch) return;
-      // Worker gone (eject / HMR) — stop polling.
-      stopPoll();
+      /* Transient timeout or worker restart: keep polling until closed or disposed. */
+    } finally {
+      if (epoch === pollEpoch) stateInFlight = false;
     }
   }
 
@@ -99,22 +111,27 @@ export function createInspector(
   let lastEventSeq = 0;
 
   async function pollEvents(epoch = pollEpoch): Promise<void> {
+    if (eventsInFlight) return;
+    eventsInFlight = true;
     try {
       const r = await engine.debugEventsSince(lastEventSeq);
       if (epoch !== pollEpoch) return;
+      const latest = Number(r["latestSeq"] ?? 0);
+      if (latest < lastEventSeq) {
+        lastEventSeq = 0;
+        events.value = [];
+      }
       const batch = ((r["events"] as DebugEvent[] | undefined) ?? []).filter(
         (e) => e.seq > lastEventSeq,
       );
       if (batch.length) {
         events.value = [...events.value, ...batch].slice(-800);
-        lastEventSeq = Math.max(
-          lastEventSeq,
-          Number(r["latestSeq"] ?? lastEventSeq),
-          batch[batch.length - 1]!.seq,
-        );
+        lastEventSeq = Math.max(lastEventSeq, latest, batch[batch.length - 1]!.seq);
       }
     } catch {
-      /* same story as pollState */
+      /* Transient timeout or worker restart: keep polling until closed or disposed. */
+    } finally {
+      if (epoch === pollEpoch) eventsInFlight = false;
     }
   }
 
@@ -137,7 +154,7 @@ export function createInspector(
     if (!e) return;
     const v = Number.parseInt(e.text, 10);
     if (Number.isInteger(v) && v >= 0 && v <= 255) await engine.debugWrite([[e.index, v]], []);
-    varEdit.value = undefined;
+    if (varEdit.value === e) varEdit.value = undefined;
   }
 
   async function toggleFlag(i: number): Promise<void> {
@@ -171,6 +188,8 @@ export function createInspector(
 
   watch(debugOpen, (open) => {
     pollEpoch++;
+    stateInFlight = false;
+    eventsInFlight = false;
     const epoch = pollEpoch;
     // The inspector needs the live object table and ownership buffer; the
     // trace consumer stays opt-in from the Timeline tab.
@@ -204,6 +223,13 @@ export function createInspector(
     presentation.setExplodedMode(false);
     presentation.repaint();
   });
+
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      pollEpoch++;
+      stopPoll();
+    });
+  }
 
   return {
     debugOpen,

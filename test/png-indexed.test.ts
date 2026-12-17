@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { deflateSync, inflateSync } from "node:zlib";
 import { encodePngPaletteRgb, encodePngPaletteRgbDeflated } from "../src/picture/png.ts";
 import { PROVIDER_IMAGE_BYTES } from "../src/agent/toolTransport.ts";
+import { decodePng } from "../scripts/png.ts";
 
 interface ParsedPng {
   chunks: Map<string, Uint8Array>;
@@ -190,5 +191,66 @@ describe("indexed palette PNG encoder", () => {
       `expected compressed 968x608 EGA contact sheet under 40 KB, got ${png.length} bytes`,
     );
     assert.deepEqual(reconstruct(parsePng(png)), rgb);
+  });
+
+  it("decodes indexed PNG tRNS alpha and rejects oversize palettes or out-of-range indices", () => {
+    const chunk = (type: string, data: Uint8Array): Uint8Array => {
+      const out = new Uint8Array(12 + data.length);
+      const view = new DataView(out.buffer);
+      view.setUint32(0, data.length);
+      for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+      out.set(data, 8);
+      view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
+      return out;
+    };
+    const buildIndexed = (
+      width: number,
+      height: number,
+      plte: Uint8Array,
+      rawScanlines: Uint8Array,
+      trns?: Uint8Array,
+    ): Uint8Array => {
+      const ihdr = new Uint8Array(13);
+      const view = new DataView(ihdr.buffer);
+      view.setUint32(0, width);
+      view.setUint32(4, height);
+      ihdr[8] = 8;
+      ihdr[9] = 3;
+      const parts = [
+        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]),
+        chunk("IHDR", ihdr),
+        chunk("PLTE", plte),
+        ...(trns ? [chunk("tRNS", trns)] : []),
+        chunk("IDAT", new Uint8Array(deflateSync(rawScanlines))),
+        chunk("IEND", new Uint8Array(0)),
+      ];
+      const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+      let off = 0;
+      for (const p of parts) {
+        out.set(p, off);
+        off += p.length;
+      }
+      return out;
+    };
+
+    const withTrns = buildIndexed(
+      3,
+      1,
+      Uint8Array.of(255, 0, 0, 0, 255, 0, 0, 0, 255),
+      Uint8Array.of(0, 0, 1, 2),
+      Uint8Array.of(0, 128),
+    );
+    const decoded = decodePng(withTrns);
+    assert.deepEqual(
+      [...decoded.rgba],
+      [255, 0, 0, 0, 0, 255, 0, 128, 0, 0, 255, 255],
+      "tRNS maps alpha per palette index and defaults trailing entries to 255",
+    );
+
+    const outOfRange = buildIndexed(1, 1, Uint8Array.of(255, 0, 0, 0, 255, 0), Uint8Array.of(0, 5));
+    assert.throws(() => decodePng(outOfRange), /outside 0\.\.1/i);
+
+    const oversizedPlte = buildIndexed(1, 1, new Uint8Array(257 * 3), Uint8Array.of(0, 0));
+    assert.throws(() => decodePng(oversizedPlte), /PLTE/i);
   });
 });

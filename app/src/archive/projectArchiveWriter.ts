@@ -138,7 +138,7 @@ export async function collectProjectArchiveEntries(
   if (history && history.recording.segments.length)
     entries.push({ name: "HISTORY.JSON", data: historyArchiveData(history) });
   const attachments = new Map<string, string>();
-  const attachedByInput = new Map<string, string>();
+  const attachedByInput = new Map<string, Promise<string>>();
   async function visit(value: unknown, path?: readonly ArchiveField[]): Promise<unknown> {
     if (path && isChatWorkspace(path))
       return images.storeWorkspace(value as PortableProjectWorkspace, true);
@@ -189,24 +189,29 @@ export async function collectProjectArchiveEntries(
     }
     return value;
   }
-  async function attach(b64: string, mime: string): Promise<string> {
+  function attach(b64: string, mime: string): Promise<string> {
     const inputKey = `${mime}\0${b64}`;
-    const cached = attachedByInput.get(inputKey);
-    if (cached) return cached;
-    const binary = atob(b64);
-    let bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-    if (mime === "image/png" && bytes.length > STORED_PNG_REPACK_THRESHOLD) {
-      bytes = await repackStoredPng(bytes);
-    }
-    const hash = await sha256Hex(bytes);
-    let path = attachments.get(hash);
-    if (!path) {
-      path = `IMAGES/${hash}.${mime.split("/")[1]}`;
-      attachments.set(hash, path);
-      entries.push({ name: path, data: bytes });
-    }
-    attachedByInput.set(inputKey, path);
-    return path;
+    const existing = attachedByInput.get(inputKey);
+    if (existing) return existing;
+    const task = (async () => {
+      let bytes = base64ToBytes(b64);
+      if (mime === "image/png" && bytes.length > STORED_PNG_REPACK_THRESHOLD) {
+        bytes = await repackStoredPng(bytes);
+      }
+      const hash = await sha256Hex(bytes);
+      let path = attachments.get(hash);
+      if (!path) {
+        path = `IMAGES/${hash}.${mime.split("/")[1]}`;
+        attachments.set(hash, path);
+        entries.push({ name: path, data: bytes });
+      }
+      return path;
+    })();
+    attachedByInput.set(inputKey, task);
+    task.catch(() => {
+      if (attachedByInput.get(inputKey) === task) attachedByInput.delete(inputKey);
+    });
+    return task;
   }
   // An empty provider/model is the stored "no session recorded" sentinel —
   // the same claim as an absent field — so the writer treats it identically.
@@ -360,7 +365,30 @@ function buildPngChunk(type: string, data: Uint8Array): Uint8Array {
 }
 
 /** Extract uncompressed scanlines iff `idat` is a valid stored-only (BTYPE=00) RFC 1950 zlib stream. */
-function extractStoredZlib(idat: Uint8Array): Uint8Array | null {
+const MAX_STORED_ZLIB_BLOCKS = 4_096;
+const SAFE_REPACK_CHUNKS: Readonly<Record<string, true>> = {
+  IHDR: true,
+  PLTE: true,
+  tRNS: true,
+  gAMA: true,
+  cHRM: true,
+  sRGB: true,
+  iCCP: true,
+  sBIT: true,
+  bKGD: true,
+  hIST: true,
+  pHYs: true,
+  sPLT: true,
+  tIME: true,
+  tEXt: true,
+  zTXt: true,
+  iTXt: true,
+  IDAT: true,
+  IEND: true,
+};
+const PNG_COLOR_CHANNELS: Readonly<Record<number, number>> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+
+function extractStoredZlib(idat: Uint8Array, expectedRawLength: number): Uint8Array | null {
   if (idat.length < 11) return null;
   const cmf = idat[0]!;
   const flg = idat[1]!;
@@ -373,7 +401,7 @@ function extractStoredZlib(idat: Uint8Array): Uint8Array | null {
   const trailerStart = idat.length - 4;
   let sawFinal = false;
   while (pos < trailerStart) {
-    if (pos + 5 > trailerStart) return null;
+    if (slices.length >= MAX_STORED_ZLIB_BLOCKS || pos + 5 > trailerStart) return null;
     const header = idat[pos++]!;
     const bfinal = header & 1;
     const btype = (header >>> 1) & 3;
@@ -384,13 +412,14 @@ function extractStoredZlib(idat: Uint8Array): Uint8Array | null {
     if (((len ^ 0xffff) & 0xffff) !== nlen || pos + len > trailerStart) return null;
     slices.push(idat.subarray(pos, pos + len));
     rawLength += len;
+    if (rawLength > expectedRawLength) return null;
     pos += len;
     if (bfinal === 1) {
       sawFinal = true;
       break;
     }
   }
-  if (!sawFinal || pos !== trailerStart) return null;
+  if (!sawFinal || pos !== trailerStart || rawLength !== expectedRawLength) return null;
 
   const raw = new Uint8Array(rawLength);
   let offset = 0;
@@ -416,9 +445,10 @@ async function deflateZlib(raw: Uint8Array): Promise<Uint8Array> {
 }
 
 /**
- * Losslessly recompress a valid PNG whose IDAT stream uses uncompressed stored
- * deflate blocks (such as 1.3.2 feedback sheets). Returns the original bytes
- * untouched unless the PNG validates completely and repacking strictly shrinks it.
+ * Losslessly recompress an eligible 8-bit non-interlaced PNG whose IDAT stream
+ * uses uncompressed stored deflate blocks (such as 1.3.2 feedback sheets).
+ * Returns the original bytes untouched unless every chunk, IHDR constraint,
+ * scanline filter and checksum validates and repacking strictly shrinks it.
  */
 async function repackStoredPng(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
   if (bytes.length <= STORED_PNG_REPACK_THRESHOLD) return bytes;
@@ -434,6 +464,9 @@ async function repackStoredPng(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Arr
   let sawIdat = false;
   let idatEnded = false;
   let sawIend = false;
+  let imgWidth = 0;
+  let imgHeight = 0;
+  let channels = 0;
 
   while (offset < bytes.length) {
     if (offset + 12 > bytes.length) return bytes;
@@ -445,10 +478,36 @@ async function repackStoredPng(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Arr
       bytes[offset + 6]!,
       bytes[offset + 7]!,
     );
+    if (!SAFE_REPACK_CHUNKS[type]) return bytes;
     const expectedCrc = view.getUint32(offset + 8 + length);
     if (pngCrc32(bytes.subarray(offset + 4, offset + 8 + length)) !== expectedCrc) return bytes;
 
-    if (chunkIndex === 0 && (type !== "IHDR" || length !== 13)) return bytes;
+    if (chunkIndex === 0) {
+      if (type !== "IHDR" || length !== 13) return bytes;
+      imgWidth = view.getUint32(offset + 8);
+      imgHeight = view.getUint32(offset + 12);
+      const bitDepth = bytes[offset + 16]!;
+      const colorType = bytes[offset + 17]!;
+      const compression = bytes[offset + 18]!;
+      const filterMethod = bytes[offset + 19]!;
+      const interlace = bytes[offset + 20]!;
+      const ch = PNG_COLOR_CHANNELS[colorType];
+      if (
+        imgWidth === 0 ||
+        imgHeight === 0 ||
+        imgWidth > 16_384 ||
+        imgHeight > 16_384 ||
+        bitDepth !== 8 ||
+        ch === undefined ||
+        compression !== 0 ||
+        filterMethod !== 0 ||
+        interlace !== 0
+      )
+        return bytes;
+      channels = ch;
+    } else if (type === "IHDR") {
+      return bytes;
+    }
     if (sawIend) return bytes;
 
     const fullChunk = bytes.subarray(offset, offset + 12 + length);
@@ -470,6 +529,10 @@ async function repackStoredPng(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Arr
   }
   if (!sawIdat || !sawIend || offset !== bytes.length) return bytes;
 
+  const rowBytes = imgWidth * channels + 1;
+  const expectedRawLength = rowBytes * imgHeight;
+  if (!Number.isSafeInteger(expectedRawLength) || expectedRawLength <= 0) return bytes;
+
   let idat: Uint8Array;
   if (idatSlices.length === 1) {
     idat = idatSlices[0]!;
@@ -482,8 +545,11 @@ async function repackStoredPng(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Arr
     }
   }
 
-  const raw = extractStoredZlib(idat);
+  const raw = extractStoredZlib(idat, expectedRawLength);
   if (!raw) return bytes;
+  for (let y = 0; y < imgHeight; y++) {
+    if (raw[y * rowBytes]! > 4) return bytes;
+  }
 
   const deflated = await deflateZlib(raw);
   if (deflated.length < 6) return bytes;

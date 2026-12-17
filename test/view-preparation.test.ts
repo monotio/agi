@@ -923,4 +923,114 @@ describe("prepareGeneratedView", () => {
       assert.deepEqual(opaqueColours(slicedView.loops[loopIndex]!.cels[2]!), [15]);
     }
   });
+
+  it("keeps detached accessories in drifting rows, preserves clean rows on single-row overflow, and rejects scrambled multi-row cuts", () => {
+    const width = 180;
+    const height = 180;
+    // 1. Drifting 3-row sheet where row 0 col 0 has a detached floating crown/orb above the body.
+    const driftingAccessory = new Uint8Array(width * height * 4);
+    const rowRanges: readonly [number, number][] = [
+      [10, 66],
+      [78, 124],
+      [134, 172],
+    ];
+    for (let r = 0; r < 3; r++) {
+      const [y0, y1] = rowRanges[r]!;
+      if (r === 0) {
+        // Detached blue crown at top of cell + red body below it, crossing nominal y=60.
+        paintRect(driftingAccessory, width, 16, y0, 44, y0 + 10, BLUE);
+        paintRect(driftingAccessory, width, 16, y0 + 20, 44, y1, RED);
+      } else {
+        paintRect(driftingAccessory, width, 16, y0, 44, y1, RED);
+      }
+      paintRect(driftingAccessory, width, 76, y0, 104, y1, GREEN);
+      paintRect(driftingAccessory, width, 136, y0, 164, y1, WHITE);
+    }
+    const accPrepared = prepareGeneratedView(
+      { width, height, rgba: driftingAccessory },
+      {
+        rows: 3,
+        columns: 3,
+        targetHeight: 16,
+        background: null,
+        transparent: true,
+        paletteId: "ega",
+        palette: EGA_PALETTE,
+      },
+      PROFILE,
+    );
+    const accDecoded = parseView(accPrepared.payload, PROFILE);
+    assert.deepEqual(
+      opaqueColours(accDecoded.loops[0]!.cels[0]!),
+      [1, 4],
+      "detached accessory stays in row 0 col 0",
+    );
+
+    // 2. Single-row overflow in row 1 preserves clean nominal row 0 even when row 0 has detached parts.
+    const singleRowOverflow = new Uint8Array(width * height * 4);
+    // Row 0: clean nominal columns, col 0 has two horizontal detached pieces.
+    paintRect(singleRowOverflow, width, 8, 12, 22, 48, RED);
+    paintRect(singleRowOverflow, width, 34, 12, 48, 48, BLUE);
+    paintRect(singleRowOverflow, width, 76, 12, 104, 48, GREEN);
+    paintRect(singleRowOverflow, width, 136, 12, 164, 48, WHITE);
+    // Row 1: col 0 drifts across x=60 to x=66, but leaves clear gutter before col 1 at x=76.
+    paintRect(singleRowOverflow, width, 12, 72, 66, 108, RED);
+    paintRect(singleRowOverflow, width, 76, 72, 104, 108, GREEN);
+    paintRect(singleRowOverflow, width, 136, 72, 164, 108, WHITE);
+    // Row 2: clean nominal columns.
+    paintRect(singleRowOverflow, width, 16, 132, 44, 168, RED);
+    paintRect(singleRowOverflow, width, 76, 132, 104, 168, GREEN);
+    paintRect(singleRowOverflow, width, 136, 132, 164, 168, WHITE);
+    const partialPrepared = prepareGeneratedView(
+      { width, height, rgba: singleRowOverflow },
+      {
+        rows: 3,
+        columns: 3,
+        targetHeight: 16,
+        background: null,
+        transparent: true,
+        paletteId: "ega",
+        palette: EGA_PALETTE,
+      },
+      PROFILE,
+    );
+    const partialDecoded = parseView(partialPrepared.payload, PROFILE);
+    assert.deepEqual(opaqueColours(partialDecoded.loops[0]!.cels[0]!), [1, 4]);
+    assert.deepEqual(opaqueColours(partialDecoded.loops[0]!.cels[1]!), [2]);
+    assert.deepEqual(opaqueColours(partialDecoded.loops[0]!.cels[2]!), [15]);
+    assert.deepEqual(opaqueColours(partialDecoded.loops[2]!.cels[0]!), [4]);
+    assert.deepEqual(opaqueColours(partialDecoded.loops[2]!.cels[1]!), [2]);
+    assert.deepEqual(opaqueColours(partialDecoded.loops[2]!.cels[2]!), [15]);
+
+    // 3. Asymmetric boundary crossing in row 0 (merging cols 1+2 with a detached col 0) rejects cleanly
+    // instead of silently scrambling poses.
+    const scrambled = new Uint8Array(width * height * 4);
+    paintRect(scrambled, width, 8, 12, 22, 48, RED);
+    paintRect(scrambled, width, 34, 12, 48, 48, BLUE);
+    paintRect(scrambled, width, 76, 10, 122, 30, GREEN);
+    paintRect(scrambled, width, 118, 32, 164, 52, WHITE);
+    for (let row = 1; row < 3; row++) {
+      const y0 = row * 60 + 12;
+      paintRect(scrambled, width, 16, y0, 44, y0 + 36, RED);
+      paintRect(scrambled, width, 76, y0, 104, y0 + 36, GREEN);
+      paintRect(scrambled, width, 136, y0, 164, y0 + 36, WHITE);
+    }
+    assert.throws(
+      () =>
+        prepareGeneratedView(
+          { width, height, rgba: scrambled },
+          {
+            rows: 3,
+            columns: 3,
+            targetHeight: 16,
+            background: null,
+            transparent: true,
+            paletteId: "ega",
+            palette: EGA_PALETTE,
+          },
+          PROFILE,
+        ),
+      /overlapping|clean grid|pose/i,
+    );
+  });
 });

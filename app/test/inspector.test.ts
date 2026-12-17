@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextTick, ref, shallowRef } from "vue";
+import { effectScope, nextTick, ref, shallowRef } from "vue";
 import { createInspector } from "../src/inspector/useInspector.ts";
 import type { DebugEvent, DebugViewMode } from "../src/inspector/debugView.ts";
 import type { EngineApi } from "../src/engine/engineContext.ts";
@@ -152,17 +152,17 @@ test("closing and reopening the inspector ignores stale in-flight polls and refe
   );
 });
 
-test("overlapping event poll ticks within one open session do not duplicate entries", async (t) => {
+test("in-flight event poll skips overlapping ticks and still deduplicates replayed entries", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
 
   const pollA = deferred<Record<string, unknown>>();
   const pollB = deferred<Record<string, unknown>>();
-  let calls = 0;
+  const requestedSince: number[] = [];
 
   const { inspector, debugOpen } = createHarness({
-    debugEventsSince: () => {
-      calls++;
-      return calls === 1 ? pollA.promise : pollB.promise;
+    debugEventsSince: (since) => {
+      requestedSince.push(since);
+      return requestedSince.length === 1 ? pollA.promise : pollB.promise;
     },
   });
   t.after(() => {
@@ -171,14 +171,18 @@ test("overlapping event poll ticks within one open session do not duplicate entr
 
   debugOpen.value = true;
   await nextTick();
-  // Second tick fires before first poll completes, so both requested since 0.
+  // Second tick fires while pollA is still in-flight: must not launch a duplicate request.
   t.mock.timers.tick(500);
-  assert.equal(calls, 2);
+  assert.deepEqual(requestedSince, [0]);
 
   pollA.resolve({ events: [1, 2, 3].map(makeEvent), latestSeq: 3 });
   await Promise.resolve();
   await Promise.resolve();
-  pollB.resolve({ events: [1, 2, 3, 4].map(makeEvent), latestSeq: 4 });
+
+  // Next tick polls from seq 3; even if the worker replays seq 3, events stay deduplicated.
+  t.mock.timers.tick(500);
+  assert.deepEqual(requestedSince, [0, 3]);
+  pollB.resolve({ events: [3, 4].map(makeEvent), latestSeq: 4 });
   await Promise.resolve();
   await Promise.resolve();
 
@@ -186,4 +190,71 @@ test("overlapping event poll ticks within one open session do not duplicate entr
     inspector.events.value.map((e) => e.seq),
     [1, 2, 3, 4],
   );
+});
+
+test("inspector recovers from transient poll failures, resets on worker restart, preserves newer var edits, and stops on scope dispose", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+
+  let stateCalls = 0;
+  let eventCalls = 0;
+  const writeDeferred = deferred<Record<string, unknown>>();
+  const scope = effectScope();
+  let harness!: ReturnType<typeof createHarness>;
+  scope.run(() => {
+    harness = createHarness({
+      readEngineState: () => {
+        stateCalls++;
+        if (stateCalls === 1) return Promise.reject(new Error("worker busy"));
+        return Promise.resolve(stateReport(stateCalls));
+      },
+      debugEventsSince: () => {
+        eventCalls++;
+        if (eventCalls === 1) return Promise.reject(new Error("worker timeout"));
+        if (eventCalls === 2) return Promise.resolve({ events: [makeEvent(5)], latestSeq: 5 });
+        // Simulate worker restart where latestSeq regresses below 5.
+        return Promise.resolve({ events: [makeEvent(1)], latestSeq: 1 });
+      },
+      debugWrite: () => writeDeferred.promise,
+    });
+  });
+
+  harness.debugOpen.value = true;
+  await nextTick();
+  await Promise.resolve();
+  await Promise.resolve();
+
+  // First tick rejected transiently; timer must stay alive and succeed on next tick.
+  t.mock.timers.tick(500);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(harness.inspector.report.value?.room, 2);
+  assert.deepEqual(
+    harness.inspector.events.value.map((e) => e.seq),
+    [5],
+  );
+
+  // Worker restart resets sequence cursor and event log cleanly.
+  t.mock.timers.tick(500);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(
+    harness.inspector.events.value.map((e) => e.seq),
+    [1],
+  );
+
+  // applyVar must not clobber a newer varEdit opened while debugWrite is awaiting.
+  const firstEdit = { index: 1, text: "42" };
+  harness.inspector.varEdit.value = firstEdit;
+  const applyPromise = harness.inspector.applyVar();
+  const secondEdit = { index: 2, text: "99" };
+  harness.inspector.varEdit.value = secondEdit;
+  writeDeferred.resolve({});
+  await applyPromise;
+  assert.deepEqual(harness.inspector.varEdit.value, secondEdit);
+
+  // Disposing the owning scope stops polling cleanly.
+  const callsBeforeDispose = stateCalls;
+  scope.stop();
+  t.mock.timers.tick(2000);
+  assert.equal(stateCalls, callsBeforeDispose);
 });

@@ -727,8 +727,8 @@ onMounted(() => {
   border-radius: var(--radius-sm);
 }
 .tone-roll {
-  flex: 1;
-  min-height: 200px;
+  flex: 1 1 200px;
+  min-height: 120px;
   overflow-y: auto;
   overflow-x: hidden;
 }

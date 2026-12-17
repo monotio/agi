@@ -20,6 +20,7 @@ import { pendingReferences, removePendingReference } from "../references/referen
 import AgentReply from "./AgentReply.ts";
 import AgentResult from "./AgentResult.vue";
 import AgentReviewActions from "./AgentReviewActions.vue";
+import { blankAgentOpen } from "./openAgent.ts";
 import {
   AgentTestReviewChanged,
   borrowWorkspaceAgent,
@@ -771,7 +772,22 @@ function currentReviewOwner(): ReviewOwner | undefined {
     creating.value && !editor.readOnly.value,
   );
 }
+const reviewActionsVisible = computed(
+  () =>
+    Boolean(review.value) &&
+    (!resultMessageId.value || review.value?.messageId === resultMessage.value?.id),
+);
+const canManualApprove = computed(
+  () =>
+    creating.value &&
+    !editor.readOnly.value &&
+    !busy.value &&
+    reviewActionsVisible.value &&
+    selected.value.length > 0 &&
+    !(review.value?.stale() ?? true),
+);
 async function approve() {
+  if (!canManualApprove.value) return;
   const captured = currentReviewOwner();
   if (!captured?.writable || !captured.review) return;
   // Apply carries the Tests comparison on screen at the click. The chat banner
@@ -816,7 +832,7 @@ function close() {
 // However the Agent closes in Play (its ×, the bar's Resume, a finished map
 // build), the game takes the keyboard back.
 watch(
-  () => engine.state.powerUp.open,
+  () => (props.session !== undefined ? blankAgentOpen.value : engine.state.powerUp.open),
   (open, wasOpen) => {
     if (wasOpen && !open) {
       settingsOpen.value = false;
@@ -850,7 +866,7 @@ function runModEnter(): void {
     void send();
     return;
   }
-  if (review.value) void approve();
+  if (canManualApprove.value) void approve();
   else void send();
 }
 // Esc belongs to the panel only while focus is inside it: the game, the
@@ -874,6 +890,7 @@ function onEscapeKey(event: KeyboardEvent) {
   close();
 }
 function keys(event: KeyboardEvent) {
+  if (event.repeat || event.isComposing) return;
   if (event.key === "Escape") {
     onEscapeKey(event);
     return;
@@ -896,8 +913,26 @@ const offApprove = commands?.register({
   id: "agent.approve",
   title: "Approve changes",
   keys: [{ key: "Mod+Enter", textInput: true }],
-  when: (context) => context.agentFocus === true && !context.dialogOpen,
-  run: runModEnter,
+  when: (context) =>
+    context.agentFocus === true &&
+    !context.dialogOpen &&
+    canManualApprove.value &&
+    !input.value.trim(),
+  run: () => {
+    if (canManualApprove.value) void approve();
+  },
+});
+const offSend = commands?.register({
+  id: "agent.send",
+  title: "Send message",
+  keys: [{ key: "Mod+Enter", textInput: true }],
+  when: (context) =>
+    context.agentFocus === true &&
+    !context.dialogOpen &&
+    (!canManualApprove.value || Boolean(input.value.trim())),
+  run: () => {
+    void send();
+  },
 });
 const offNewChat = commands?.register({
   id: "agent.newChat",
@@ -910,6 +945,7 @@ onBeforeUnmount(() => {
   retired = true;
   off?.();
   offApprove?.();
+  offSend?.();
   offNewChat?.();
 });
 </script>
@@ -1047,7 +1083,7 @@ onBeforeUnmount(() => {
       :creating
       :disabled="editor.readOnly.value || busy || !selected.length"
       :stale="review.stale()"
-      :show-shortcut="!input.trim()"
+      :show-shortcut="canManualApprove && !input.trim()"
       @apply="approve"
       @reject="reject"
       @create="shell.setMode('create')"
@@ -1277,7 +1313,7 @@ onBeforeUnmount(() => {
           :disabled="!canSend || !input.trim() || !settings.aiConfigured.value"
           data-testid="agent-send"
           >{{ busy ? "Send next step" : "Send" }}</UiButton><UiKbd
-          v-if="!review || !creating || input.trim()"
+          v-if="!canManualApprove || Boolean(input.trim())"
           >⌘↵</UiKbd
         >
       </div>
@@ -1299,7 +1335,7 @@ onBeforeUnmount(() => {
         :creating
         :disabled="editor.readOnly.value || busy || !selected.length"
         :stale="review.stale()"
-        :show-shortcut="!input.trim()"
+        :show-shortcut="canManualApprove && !input.trim()"
         @apply="approve"
         @reject="reject"
         @create="shell.setMode('create')"

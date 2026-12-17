@@ -49,10 +49,16 @@ export async function openWorkspaceLogic(page: Page, num = 1): Promise<Locator> 
   if (await show.isVisible()) await show.click();
   await waitForPartRows(page);
   const row = page.getByTestId(`part-room:${num}:logic`).or(page.getByTestId(`part-logic:${num}`));
-  // Mid widths fold Parts away while the Agent is open; Parts brings the list back.
+  // Mid widths and phones fold Parts away; only open Parts when its toggle reports closed.
   const partsButton = page.getByTestId("workspace-parts");
-  if (!(await row.first().isVisible()) && (await partsButton.isVisible()))
+  if (
+    (await partsButton.isVisible()) &&
+    (await partsButton.getAttribute("aria-pressed")) === "false"
+  ) {
     await partsButton.click();
+  }
+  await expect(page.getByTestId("parts-list")).toBeVisible({ timeout: FIRST_LOAD_BUDGET_MS });
+  await expect(row).toBeVisible({ timeout: FIRST_LOAD_BUDGET_MS });
   await row.click();
   if (await show.isVisible()) await show.click();
   const editor = page.getByTestId("workspace-logic-editor").filter({ visible: true });

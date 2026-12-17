@@ -1684,12 +1684,12 @@ defineExpose({
   min-width: 0;
 }
 /* The inspector docks just outside the screen's right edge on wide windows. */
-@media (min-width: 1180px) {
-  .play-area.inspecting:not(.with-touch) .stage {
+@media (min-width: 1180px) and (orientation: landscape) {
+  .play-area.inspecting:not(.with-touch):has(.debug-dock:not(.floating)) .stage {
     box-sizing: border-box;
     padding-right: 344px;
   }
-  .play-area.inspecting:not(.with-touch) .stage-actions {
+  .play-area.inspecting:not(.with-touch):has(.debug-dock:not(.floating)) .stage-actions {
     right: calc(344px + var(--space-2));
     max-width: calc(100% - 344px - 2 * var(--space-2));
   }

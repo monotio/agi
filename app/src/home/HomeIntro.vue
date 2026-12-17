@@ -382,9 +382,12 @@ function onPrimary(): void {
     </div>
 
     <figure class="continue" data-testid="home-continue">
-      <div
+      <button
+        type="button"
         class="continue-screen"
         :class="{ 'continue-screen--playable': !primaryDisabled }"
+        :disabled="primaryDisabled"
+        :aria-label="`Open ${last ? last.title : featuredCatalog.title}`"
         @click="onPrimary"
       >
         <img
@@ -401,7 +404,7 @@ function onPrimary(): void {
         <span v-if="!primaryDisabled" class="continue-pill" aria-hidden="true">
           <UiIcon name="play" :size="16" />{{ last && !last.older ? "Continue" : "Play" }}
         </span>
-      </div>
+      </button>
       <figcaption class="continue-meta">
         <div class="continue-text">
           <strong>{{ last ? last.title : featuredCatalog.title }}</strong>
@@ -526,9 +529,19 @@ function onPrimary(): void {
 }
 .continue-screen {
   position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
   overflow: hidden;
   aspect-ratio: 8 / 5;
   background: var(--agi-0);
+  font: inherit;
+  text-align: left;
+}
+.continue-screen:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 .continue-screen--playable {
   cursor: pointer;
@@ -565,11 +578,11 @@ function onPrimary(): void {
     opacity var(--duration-fast) var(--ease-out),
     transform var(--duration-fast) var(--ease-out);
 }
-.continue-screen--playable:hover .continue-pill {
+.continue-screen--playable:is(:hover, :focus-visible) .continue-pill {
   opacity: 1;
   transform: translate(-50%, -50%);
 }
-.continue-screen--playable:hover::after {
+.continue-screen--playable:is(:hover, :focus-visible)::after {
   opacity: 0.5;
 }
 .continue-screen img {

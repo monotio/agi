@@ -55,33 +55,28 @@ function write(next: [string, number][]): void {
 }
 let pendingFocusRow: number | undefined;
 function focusRowInput(index: number): void {
-  const row = root.value?.querySelectorAll("tbody tr").item(index);
+  if (!root.value || root.value.offsetParent === null) return;
+  const row = root.value.querySelectorAll("tbody tr").item(index);
   const field = row?.querySelector<HTMLInputElement>("input");
   field?.focus();
   field?.select();
 }
 watch(
   () => rows.value.length,
-  async (length) => {
+  (length) => {
     if (pendingFocusRow === undefined || length <= pendingFocusRow) return;
     const index = pendingFocusRow;
     pendingFocusRow = undefined;
-    await nextTick();
     focusRowInput(index);
   },
+  { flush: "post" },
 );
-async function add(): Promise<void> {
+function add(): void {
   pendingFocusRow = rows.value.length;
   write([
     ...rows.value.map((row) => [...row] as [string, number]),
     [VOCABULARY.objectColumn.label, 255],
   ]);
-  await nextTick();
-  if (pendingFocusRow !== undefined && rows.value.length > pendingFocusRow) {
-    const index = pendingFocusRow;
-    pendingFocusRow = undefined;
-    focusRowInput(index);
-  }
 }
 </script>
 <template>

@@ -108,7 +108,9 @@ function up(event: PointerEvent): void {
   pointer = undefined;
 }
 function onLostCapture(): void {
+  const pending = pendingMove;
   cancelMoveFrame();
+  if (pending && dragging.value) applyMove(pending.clientX, pending.clientY);
   dragging.value = false;
   pointer = undefined;
 }
@@ -127,7 +129,7 @@ function keys(event: KeyboardEvent): void {
   if (event.key === "Escape") {
     event.preventDefault();
     cancel();
-  } else if (event.key === "Enter") {
+  } else if (event.key === "Enter" && event.target === root.value) {
     event.preventDefault();
     finish();
   } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {

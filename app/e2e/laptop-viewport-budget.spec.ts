@@ -69,19 +69,29 @@ test.describe("13-inch laptop viewport budget", () => {
       (await picStage.boundingBox())!.height,
       "PICTURE stage keeps generous height",
     ).toBeGreaterThanOrEqual(360);
-    const zoomReset = page
-      .locator(".workspace-status")
-      .getByRole("button", { name: /Fit|Zoom/ })
-      .last();
-    const statusBox = (await page.locator(".workspace-status").boundingBox())!;
-    const zoomBox = (await zoomReset.boundingBox())!;
-    expect(
-      zoomBox.x + zoomBox.width,
-      "zoom controls stay unclipped inside status bar",
-    ).toBeLessThanOrEqual(statusBox.x + statusBox.width);
+    const leftStatus = page.locator("#workspace-status-left");
+    const assertZoomUnclipped = async (label: string) => {
+      const leftBox = (await leftStatus.boundingBox())!;
+      for (const name of ["Zoom out", "Zoom in", "Zoom to fit"]) {
+        const button = leftStatus.getByRole("button", { name, exact: true });
+        await expect(button, `${label}: ${name} visible`).toBeVisible();
+        const box = (await button.boundingBox())!;
+        expect(box.x, `${label}: ${name} inside left status edge`).toBeGreaterThanOrEqual(
+          leftBox.x - 1,
+        );
+        expect(box.x + box.width, `${label}: ${name} inside right status edge`).toBeLessThanOrEqual(
+          leftBox.x + leftBox.width + 1,
+        );
+      }
+      expect(
+        await leftStatus.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+        `${label}: left status does not overflow horizontally`,
+      ).toBe(true);
+    };
+    await assertZoomUnclipped("PICTURE 1");
     await expect(page.getByTestId("context-more-actions")).toHaveCount(0);
 
-    // VIEW 0: generous canvas height, All cels visible, and + Loop button present.
+    // VIEW 0: generous canvas height, All cels visible, + Loop button present, zoom unclipped.
     await nav
       .getByRole("button", { name: /^VIEW 0\b/ })
       .first()
@@ -94,6 +104,7 @@ test.describe("13-inch laptop viewport budget", () => {
     ).toBeGreaterThanOrEqual(300);
     await expect(page.getByRole("button", { name: "All cels" })).toBeVisible();
     await expect(page.getByRole("button", { name: "+ Loop" })).toBeVisible();
+    await assertZoomUnclipped("VIEW 0");
 
     // LOGIC 0 (shared logic): no empty .workspace-context bar renders.
     await nav
