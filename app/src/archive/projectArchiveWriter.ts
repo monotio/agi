@@ -139,6 +139,20 @@ export async function collectProjectArchiveEntries(
     entries.push({ name: "HISTORY.JSON", data: historyArchiveData(history) });
   const attachments = new Map<string, string>();
   const attachedByInput = new Map<string, Promise<string>>();
+  let activeRepacks = 0;
+  const repackQueue: (() => void)[] = [];
+  async function withRepackSlot<T>(work: () => Promise<T>): Promise<T> {
+    if (activeRepacks >= 4) {
+      await new Promise<void>((resolve) => repackQueue.push(resolve));
+    }
+    activeRepacks += 1;
+    try {
+      return await work();
+    } finally {
+      activeRepacks -= 1;
+      repackQueue.shift()?.();
+    }
+  }
   async function visit(value: unknown, path?: readonly ArchiveField[]): Promise<unknown> {
     if (path && isChatWorkspace(path))
       return images.storeWorkspace(value as PortableProjectWorkspace, true);
@@ -194,9 +208,9 @@ export async function collectProjectArchiveEntries(
     const existing = attachedByInput.get(inputKey);
     if (existing) return existing;
     const task = (async () => {
-      let bytes = base64ToBytes(b64);
+      let bytes: Uint8Array = base64ToBytes(b64);
       if (mime === "image/png" && bytes.length > STORED_PNG_REPACK_THRESHOLD) {
-        bytes = await repackStoredPng(bytes);
+        bytes = await withRepackSlot(() => repackStoredPng(bytes));
       }
       const hash = await sha256Hex(bytes);
       let path = attachments.get(hash);
@@ -450,7 +464,7 @@ async function deflateZlib(raw: Uint8Array): Promise<Uint8Array> {
  * Returns the original bytes untouched unless every chunk, IHDR constraint,
  * scanline filter and checksum validates and repacking strictly shrinks it.
  */
-async function repackStoredPng(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+async function repackStoredPng(bytes: Uint8Array): Promise<Uint8Array> {
   if (bytes.length <= STORED_PNG_REPACK_THRESHOLD) return bytes;
   for (let i = 0; i < 8; i++) if (bytes[i] !== PNG_SIGNATURE[i]) return bytes;
 

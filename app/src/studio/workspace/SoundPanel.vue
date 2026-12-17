@@ -313,8 +313,9 @@ function midiDownload(): void {
 function keys(key: KeyboardEvent): void {
   if (!props.active || key.defaultPrevented || key.ctrlKey || key.metaKey) return;
   const element = key.target;
-  if (!(element instanceof Element) || element.closest("button, input, select, textarea, summary"))
-    return;
+  if (!(element instanceof Element)) return;
+  const isTrackerCell = element.matches("input[data-cell]");
+  if (!isTrackerCell && element.closest("button, input, select, textarea, summary")) return;
   if (key.code === "Space") {
     key.preventDefault();
     key.stopPropagation();

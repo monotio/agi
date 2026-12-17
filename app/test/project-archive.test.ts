@@ -1325,8 +1325,7 @@ test("project export rescues >32 MiB of legacy stored PNGs, deduplicates concurr
     () =>
       checkProjectArchiveContent(
         {
-          format: "monotio.agi.project",
-          version: 1,
+          authoringState: {},
           conversation: {
             messages: [
               {

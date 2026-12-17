@@ -334,20 +334,22 @@ export function createWorkspaceEditor(engine: EngineApi) {
     }
   }
   try {
-    const legacyAxis = localStorage.getItem("monotio_agi.workspaceSplitAxis");
     const legacySplit = localStorage.getItem("monotio_agi.workspaceSplit");
-    const storedVertical = Number(
-      localStorage.getItem("monotio_agi.workspaceSplit.vertical") ??
-        (legacyAxis === "horizontal" ? null : legacySplit),
-    );
+    if (legacySplit !== null) {
+      const legacyAxis =
+        localStorage.getItem("monotio_agi.workspaceSplitAxis") === "horizontal"
+          ? "horizontal"
+          : "vertical";
+      const targetKey = `monotio_agi.workspaceSplit.${legacyAxis}`;
+      if (localStorage.getItem(targetKey) === null) localStorage.setItem(targetKey, legacySplit);
+      localStorage.removeItem?.("monotio_agi.workspaceSplit");
+    }
+    const storedVertical = Number(localStorage.getItem("monotio_agi.workspaceSplit.vertical"));
     if (storedVertical >= 25 && storedVertical <= 75) {
       verticalSplit.value = storedVertical;
       chosenVerticalSplit.value = true;
     }
-    const storedHorizontal = Number(
-      localStorage.getItem("monotio_agi.workspaceSplit.horizontal") ??
-        (legacyAxis === "horizontal" ? legacySplit : null),
-    );
+    const storedHorizontal = Number(localStorage.getItem("monotio_agi.workspaceSplit.horizontal"));
     if (storedHorizontal >= 25 && storedHorizontal <= 75) {
       horizontalSplit.value = storedHorizontal;
     }

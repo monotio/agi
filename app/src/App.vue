@@ -342,7 +342,7 @@ const { onKeydown: onGlobalKeydown, onKeyup: onGlobalKeyup } = useGameKeys({
       )
     ) {
       ev.preventDefault();
-      shell.toggleAsk();
+      if (!ev.repeat) shell.toggleAsk();
       return true;
     }
     if (

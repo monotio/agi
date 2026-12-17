@@ -20,6 +20,7 @@ function memoryStorage(seed: Record<string, string> = {}) {
     data,
     getItem: (key: string) => data.get(key) ?? null,
     setItem: (key: string, value: string) => void data.set(key, value),
+    removeItem: (key: string) => void data.delete(key),
   };
 }
 
@@ -339,17 +340,27 @@ test("legacy workspaceSplit restores to the previously saved axis, closing the l
   const previousStorage = globalThis.localStorage;
   const previousWindow = globalThis.window;
   try {
-    // Legacy horizontal user keeps their saved side-by-side ratio after upgrade.
+    // Legacy horizontal user keeps their saved side-by-side ratio after upgrade,
+    // even if they toggle to Stacked before reloading without dragging the splitter.
+    const horizStorage = memoryStorage({
+      "monotio_agi.workspaceSplit": "46",
+      "monotio_agi.workspaceSplitAxis": "horizontal",
+    });
     Object.assign(globalThis, {
-      localStorage: memoryStorage({
-        "monotio_agi.workspaceSplit": "46",
-        "monotio_agi.workspaceSplitAxis": "horizontal",
-      }),
+      localStorage: horizStorage,
       window: { innerWidth: 1280 },
     });
     const legacyHoriz = createWorkspaceEditor({} as EngineApi);
     assert.equal(legacyHoriz.splitAxis.value, "horizontal");
     assert.equal(legacyHoriz.effectiveSplit.value, 46);
+    assert.equal(horizStorage.data.get("monotio_agi.workspaceSplit.horizontal"), "46");
+    assert.equal(horizStorage.data.has("monotio_agi.workspaceSplit"), false);
+    legacyHoriz.setSplitAxis("vertical");
+    const reloadedAfterToggle = createWorkspaceEditor({} as EngineApi);
+    assert.equal(reloadedAfterToggle.splitAxis.value, "vertical");
+    assert.equal(reloadedAfterToggle.effectiveSplit.value, 50);
+    reloadedAfterToggle.setSplitAxis("horizontal");
+    assert.equal(reloadedAfterToggle.effectiveSplit.value, 46);
 
     // Legacy vertical user keeps their saved stacked ratio after upgrade.
     Object.assign(globalThis, {

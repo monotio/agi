@@ -493,12 +493,24 @@ function sheetRegions(
     );
     if (inferredCols && rows > 1) {
       // Guard against silently merging two poses and splitting another when a stray
-      // boundary pixel knocks a multi-row sheet out of its nominal column grid.
-      const centersPreserved = Array.from({ length: columns }, (_, col) => {
-        const center = ((col + 0.5) * width) / columns;
-        return center >= inferredCols[col]! && center < inferredCols[col + 1]!;
+      // boundary pixel knocks a multi-row sheet out of its nominal column grid:
+      // each inferred cell's actual pose center must map to its matching nominal column.
+      const posesAligned = Array.from({ length: columns }, (_, col) => {
+        const x0 = inferredCols[col]!;
+        const x1 = inferredCols[col + 1]!;
+        let minX = width;
+        let maxX = -1;
+        for (const part of rowComponents) {
+          if (part.x >= x0 && part.x + part.width <= x1) {
+            if (part.x < minX) minX = part.x;
+            if (part.x + part.width > maxX) maxX = part.x + part.width;
+          }
+        }
+        if (maxX <= minX) return false;
+        const poseCenter = (minX + maxX) / 2;
+        return Math.floor((poseCenter * columns) / width) === col;
       }).every(Boolean);
-      if (!centersPreserved) return null;
+      if (!posesAligned) return null;
     }
     const colEdges = inferredCols ?? nominalCols;
     for (let col = 0; col < columns; col++) {

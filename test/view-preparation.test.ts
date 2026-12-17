@@ -1002,7 +1002,36 @@ describe("prepareGeneratedView", () => {
     assert.deepEqual(opaqueColours(partialDecoded.loops[2]!.cels[1]!), [2]);
     assert.deepEqual(opaqueColours(partialDecoded.loops[2]!.cels[2]!), [15]);
 
-    // 3. Asymmetric boundary crossing in row 0 (merging cols 1+2 with a detached col 0) rejects cleanly
+    // 3. Clean unevenly spaced poses (e.g. x=10..39, 54..74, 101..159 where nominal center x=90
+    // falls past the gutter at x=88) still slice cleanly because each pose center maps to its column.
+    const uneven = new Uint8Array(width * height * 4);
+    for (let row = 0; row < 3; row++) {
+      const y0 = row * 60 + 12;
+      paintRect(uneven, width, 10, y0, 39, y0 + 36, RED);
+      paintRect(uneven, width, 54, y0, 74, y0 + 36, GREEN);
+      paintRect(uneven, width, 101, y0, 159, y0 + 36, WHITE);
+    }
+    const unevenPrepared = prepareGeneratedView(
+      { width, height, rgba: uneven },
+      {
+        rows: 3,
+        columns: 3,
+        targetHeight: 16,
+        background: null,
+        transparent: true,
+        paletteId: "ega",
+        palette: EGA_PALETTE,
+      },
+      PROFILE,
+    );
+    const unevenDecoded = parseView(unevenPrepared.payload, PROFILE);
+    for (const loopIndex of [0, 2, 3]) {
+      assert.deepEqual(opaqueColours(unevenDecoded.loops[loopIndex]!.cels[0]!), [4]);
+      assert.deepEqual(opaqueColours(unevenDecoded.loops[loopIndex]!.cels[1]!), [2]);
+      assert.deepEqual(opaqueColours(unevenDecoded.loops[loopIndex]!.cels[2]!), [15]);
+    }
+
+    // 4. Asymmetric boundary crossing in row 0 (merging cols 1+2 with a detached col 0) rejects cleanly
     // instead of silently scrambling poses.
     const scrambled = new Uint8Array(width * height * 4);
     paintRect(scrambled, width, 8, 12, 22, 48, RED);
