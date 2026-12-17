@@ -315,15 +315,18 @@ function keys(key: KeyboardEvent): void {
   const element = key.target;
   if (!(element instanceof Element)) return;
   const isTrackerCell = element.matches("input[data-cell]");
-  if (!isTrackerCell && element.closest("button, input, select, textarea, summary")) return;
+  if (key.key === "?" && !key.altKey && workspace) {
+    if (!isTrackerCell && element.closest("button, input, select, textarea, summary")) return;
+    key.preventDefault();
+    key.stopPropagation();
+    workspace.keysOpen.value = true;
+    return;
+  }
+  if (element.closest("button, input, select, textarea, summary")) return;
   if (key.code === "Space") {
     key.preventDefault();
     key.stopPropagation();
     if (!key.repeat) transport();
-  } else if (key.key === "?" && !key.altKey && workspace) {
-    key.preventDefault();
-    key.stopPropagation();
-    workspace.keysOpen.value = true;
   }
 }
 const workspace = useMaybeWorkspaceEditor();
@@ -331,19 +334,13 @@ const soundKeySheet = computed(() =>
   mode.value === "tracker"
     ? [
         {
-          title: "Playback",
-          rows: [
-            { keys: ["Space"], does: "Play or stop" },
-            { keys: ["?"], does: "This list" },
-          ],
-        },
-        {
           title: "Tracker",
           rows: [
             { keys: ["←↑→↓"], does: "Move between cells" },
             { keys: ["Enter"], does: "Commit the cell" },
             { keys: ["Esc"], does: "Cancel the edit" },
             { keys: ["Delete"], does: "Silence an empty note cell" },
+            { keys: ["?"], does: "This list" },
           ],
         },
       ]

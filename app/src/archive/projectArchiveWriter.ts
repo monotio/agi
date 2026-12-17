@@ -378,8 +378,9 @@ function buildPngChunk(type: string, data: Uint8Array): Uint8Array {
   return out;
 }
 
-/** Extract uncompressed scanlines iff `idat` is a valid stored-only (BTYPE=00) RFC 1950 zlib stream. */
+/** Cap on stored-only zlib blocks per PNG to bound repacking work. */
 const MAX_STORED_ZLIB_BLOCKS = 4_096;
+/** Standard PNG chunks safe to keep verbatim when recompressing IDAT. */
 const SAFE_REPACK_CHUNKS: Readonly<Record<string, true>> = {
   IHDR: true,
   PLTE: true,
@@ -400,8 +401,10 @@ const SAFE_REPACK_CHUNKS: Readonly<Record<string, true>> = {
   IDAT: true,
   IEND: true,
 };
+/** Channel count per supported 8-bit PNG color type. */
 const PNG_COLOR_CHANNELS: Readonly<Record<number, number>> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
 
+/** Extract uncompressed scanlines iff `idat` is a valid stored-only (BTYPE=00) RFC 1950 zlib stream. */
 function extractStoredZlib(idat: Uint8Array, expectedRawLength: number): Uint8Array | null {
   if (idat.length < 11) return null;
   const cmf = idat[0]!;

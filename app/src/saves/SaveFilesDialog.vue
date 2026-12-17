@@ -293,7 +293,11 @@ function onDialogClosed(): void {
         >
           Choose save file…
         </UiButton>
-        <p v-if="importDisabledReason" class="sav-dialog__reason" data-testid="sav-import-reason">
+        <p
+          v-if="importDisabledReason && importDisabledReason !== exportDisabledReason"
+          class="sav-dialog__reason"
+          data-testid="sav-import-reason"
+        >
           {{ importDisabledReason }}
         </p>
       </section>

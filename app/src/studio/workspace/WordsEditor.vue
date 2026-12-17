@@ -186,34 +186,40 @@ watch(entries, (words) => {
 function label(id: number | undefined): string {
   return id === undefined ? "" : numberedLabel("word", id, { words: entries.value });
 }
-function write(next: WordRows): void {
-  if (props.readOnly) return;
+function write(next: WordRows): boolean {
+  if (props.readOnly) return false;
   try {
     buildWordsTok(next.map(([word, id]) => ({ word, id })));
     error.value = "";
     emit("edit", JSON.stringify(next));
+    return true;
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause);
+    return false;
   }
 }
-function addWord(id: number, value?: string): void {
-  if (props.readOnly) return;
+function addWord(id: number, value?: string): boolean {
+  if (props.readOnly) return false;
   const word = (value ?? drafts.value[String(id)] ?? "")
     .trim()
     .replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-  if (!word) return;
+  if (!word) return false;
   if (entries.value.some(([entry]) => entry === word)) {
     error.value = `“${word}” already has a meaning. Choose Move to… to change it.`;
-    return;
+    return false;
   }
-  write([...entries.value, [word, id]]);
+  if (!write([...entries.value, [word, id]])) return false;
   drafts.value[String(id)] = "";
+  return true;
 }
 function blurAdd(id: number): void {
   if (adding.value !== id) return;
   const draft = (drafts.value[String(id)] ?? "").trim();
-  if (draft) addWord(id);
-  else drafts.value[String(id)] = "";
+  if (draft) {
+    if (!addWord(id)) return;
+  } else {
+    drafts.value[String(id)] = "";
+  }
   adding.value = undefined;
 }
 function wordKey(event: KeyboardEvent, id: number, words: readonly string[]): void {

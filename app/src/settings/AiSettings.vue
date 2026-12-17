@@ -208,7 +208,6 @@ defineExpose({ show, close });
             <UiButton
               size="sm"
               variant="ghost"
-              :aria-pressed="showAgentKey"
               :aria-label="showAgentKey ? 'Hide API key' : 'Show API key'"
               data-testid="api-key-toggle"
               @click="showAgentKey = !showAgentKey"
@@ -287,7 +286,6 @@ defineExpose({ show, close });
             <UiButton
               size="sm"
               variant="ghost"
-              :aria-pressed="showImageKey"
               :aria-label="showImageKey ? 'Hide image API key' : 'Show image API key'"
               data-testid="image-api-key-toggle"
               @click="showImageKey = !showImageKey"
