@@ -5,7 +5,7 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 ## [Unreleased]
 
-## [1.3.3] - 2026-12-16
+## [1.3.3] - 2026-12-17
 
 Project export reliability, AI authoring ergonomics, and a 13-inch laptop UX refresh across Home, Play, and Create.
 
