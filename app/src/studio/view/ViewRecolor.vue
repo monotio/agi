@@ -162,7 +162,9 @@ const tabStop = (chosen: number | null | undefined): number =>
           "
           :disabled="value === transparent"
           :title="
-            value === transparent ? 'The transparent colour: the eraser (E) paints it' : undefined
+            value === transparent
+              ? `Colour ${value}, ${EGA_COLOUR_NAMES[value]}: transparent (the eraser E paints it)`
+              : `Colour ${value}, ${EGA_COLOUR_NAMES[value]}`
           "
           :tabindex="value === tabStop(row === 'from' ? from : to) ? 0 : -1"
           :data-colour="value"

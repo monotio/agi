@@ -705,6 +705,11 @@ test("a corrupt autosave refuses recovery and preserves the stored progress entr
   const walked = await textHook(page);
   await waitForAutosaveAfter(page, walked.cycle);
 
+  // Pause before corrupting storage so a periodic autosave tick under heavy
+  // load cannot overwrite the damaged payload before reload.
+  await page.getByTestId("btn-transport-pause").click();
+  await expect.poll(async () => (await textHook(page)).paused).toBe(true);
+
   // Truncate the stored envelope past repair: the decode has to throw.
   const autosaveKey = `monotio_agi.autosave.${await progressStorageKey(page, "kq1")}`;
   const damaged = await page.evaluate((key) => {

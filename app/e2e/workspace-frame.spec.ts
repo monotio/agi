@@ -45,7 +45,7 @@ test("tabs persist until × and restore across reload @webkit-desktop", async ({
   await expect(page.getByTestId("project-tab-sound:255")).toHaveAttribute("aria-selected", "true");
 });
 
-test("stacked is the default; side by side toggles and falls back when narrow @webkit-desktop", async ({
+test("side by side is the default on wide viewports; stacked toggles and narrow viewports fall back @webkit-desktop", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -53,13 +53,22 @@ test("stacked is the default; side by side toggles and falls back when narrow @w
   await page.getByTestId("part-room:1:picture:1").click();
   const game = page.locator(".play-area");
   const editor = page.getByTestId("workspace-editor");
-  // Stacked by default: the editor sits below the game.
+  // Side by side by default on >= 1200px: the editor sits beside the game.
   let gameBox = (await game.boundingBox())!;
   let editBox = (await editor.boundingBox())!;
+  expect(editBox.x).toBeGreaterThanOrEqual(gameBox.x + gameBox.width);
+  // The tab bar's layout icon switches to Stacked.
+  const layout = page.getByTestId("workspace-layout");
+  await expect(layout).toBeVisible();
+  await expect(layout).toHaveAttribute("aria-pressed", "true");
+  await layout.click();
+  await expect(layout).toHaveAttribute("aria-pressed", "false");
+  gameBox = (await game.boundingBox())!;
+  editBox = (await editor.boundingBox())!;
   expect(editBox.y).toBeGreaterThanOrEqual(gameBox.y + gameBox.height);
-  // The tab bar's layout icon switches to Side by side.
-  await expect(page.getByTestId("workspace-layout")).toBeVisible();
-  await page.getByTestId("workspace-layout").click();
+  // Clicking again switches back to Side by side.
+  await layout.click();
+  await expect(layout).toHaveAttribute("aria-pressed", "true");
   gameBox = (await game.boundingBox())!;
   editBox = (await editor.boundingBox())!;
   expect(editBox.x).toBeGreaterThanOrEqual(gameBox.x + gameBox.width);

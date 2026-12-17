@@ -159,6 +159,30 @@ const offHelp = props.registry.register({
   when: (c) => !c.dialogOpen,
   run: () => bridge.openHelp("shortcuts"),
 });
+const offHistory = props.registry.register({
+  id: "workspace.history",
+  title: "History",
+  category: "Workspace",
+  when: (c) => !c.dialogOpen,
+  run: () => {
+    editor.history.value = !editor.history.value;
+  },
+});
+const offLayout = props.registry.register({
+  id: "workspace.layout",
+  title: "Toggle side-by-side",
+  category: "Workspace",
+  when: (c) => !c.dialogOpen && !editor.narrowFrame.value && !editor.phoneFrame.value,
+  run: () =>
+    editor.setSplitAxis(editor.splitAxis.value === "horizontal" ? "vertical" : "horizontal"),
+});
+const offDetails = props.registry.register({
+  id: "game.details",
+  title: "Game details",
+  category: "Game",
+  when: (c) => !c.dialogOpen && editor.openGameDetails.value !== undefined,
+  run: () => editor.openGameDetails.value?.(),
+});
 // Local popovers and nested dialogs keep Escape; the chooser is the only surface this adapter dismisses.
 const offEscape = props.registry.register({
   id: "overlay.close",
@@ -215,6 +239,9 @@ onScopeDispose(() => {
   offDefaults();
   offUpdateRestart();
   offHelp();
+  offHistory();
+  offLayout();
+  offDetails();
   offMap();
   offFocus();
   offClose();

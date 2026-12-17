@@ -113,6 +113,7 @@ function pick(value: number | null): void {
           variant="ghost"
           size="sm"
           :icon="action.icon"
+          :title="action.shortcut ? `${action.text} (${action.shortcut})` : action.text"
           :data-testid="`selection-${action.id}`"
           @click="action.run"
           >{{ action.text }}</UiButton

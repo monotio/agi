@@ -816,8 +816,8 @@ async function onRecordSave(): Promise<void> {
   gap: var(--space-3);
   align-self: stretch;
   box-sizing: border-box;
-  min-height: 56px;
-  margin-bottom: var(--space-8);
+  min-height: 48px;
+  margin-bottom: var(--space-4);
   padding: 0 var(--space-8);
   border-bottom: 1px solid var(--hairline);
 }
@@ -891,7 +891,7 @@ a.publisher:hover > span {
 /* Notices sit between the bar and the stage; the stage re-fits around them. */
 .shell-notices {
   position: relative;
-  z-index: var(--z-toast);
+  z-index: calc(var(--z-dock) + 1);
   display: flex;
   flex-direction: column;
   align-items: center;

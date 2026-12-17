@@ -8,8 +8,9 @@ import UiIcon from "../../ui/UiIcon.vue";
 import { gameRoomMenu } from "../../play/roomActionMenu.ts";
 import UiDialog from "../../ui/UiDialog.vue";
 import GuidedAdd from "./GuidedAdd.vue";
-import ContextActions, { type ContextAction } from "./ContextActions.vue";
-import { useOptionalCommands } from "../../shell/commands/commandContext.ts";
+import ContextActions from "./ContextActions.vue";
+import { emptyCommandContext, useOptionalCommands } from "../../shell/commands/commandContext.ts";
+import { keyLabel } from "../../ui/keyLabel.ts";
 import TestRunChip from "./TestRunChip.vue";
 import { VOCABULARY } from "../../../../src/vocabulary.ts";
 import "./workspace.css";
@@ -317,19 +318,45 @@ const partsVisible = computed(
 const stacked = computed(() => phoneWidth.value || editor.stackedLayout.value);
 /** The ⋯ menu's rare actions for the open tab, plus the frame's own. */
 const gameDetailsOpen = ref(false);
+const openGameDetails = (): void => {
+  gameDetailsOpen.value = true;
+};
+editor.openGameDetails.value = openGameDetails;
 const frameMenuItems = computed(() => {
   const key = editor.selected.value;
-  return [
-    ...(key ? (editor.frameActions.value[key]?.() ?? []) : []),
+  const items = [...(key ? (editor.frameActions.value[key]?.() ?? []) : [])];
+  if (numberedPart.value)
+    items.push({
+      id: "number",
+      label: "Change number…",
+      testId: "workspace-more-number",
+      disabled: editingPaused.value || actionBusy.value,
+      title: editingPaused.value
+        ? "Editing is paused. Download your unsaved edits, then reload."
+        : undefined,
+      run: changeNumber,
+    });
+  if (editor.kind.value === "logic") {
+    const id = `logic.format.${editor.selected.value}`;
+    items.push({
+      id: "format",
+      label: "Format document",
+      testId: "workspace-more-format",
+      disabled: editingPaused.value || actionBusy.value || !commands?.enabled(id),
+      title: editingPaused.value
+        ? "Editing is paused. Download your unsaved edits, then reload."
+        : undefined,
+      run: () => commands?.execute(id),
+    });
+  }
+  items.push(
     {
       id: "details",
       label: "Details…",
       testId: "workspace-more-details",
       disabled: undefined,
       title: undefined,
-      run: () => {
-        gameDetailsOpen.value = true;
-      },
+      run: openGameDetails,
     },
     {
       id: "history",
@@ -339,17 +366,43 @@ const frameMenuItems = computed(() => {
       title: undefined,
       run: () => (editor.history.value = true),
     },
-  ];
-});
-/** One shortcut sheet for the workspace, opened at the tab's own section. */
-const keySheet = computed(() => {
-  const key = editor.selected.value;
-  return (
-    (key ? editor.keySheets.value[key]?.() : undefined) ?? {
-      name: "Workspace",
-      sections: [],
-    }
   );
+  return items;
+});
+/** One shortcut sheet for the workspace, opened at the tab's own section or global shortcuts. */
+const registeredKeySheet = computed(() => {
+  const key = editor.selected.value;
+  return key ? editor.keySheets.value[key]?.() : undefined;
+});
+const keySheet = computed(() => {
+  if (registeredKeySheet.value) return registeredKeySheet.value;
+  const groups = new Map<string, { keys: readonly string[]; does: string }[]>();
+  const addRow = (section: string, keys: readonly string[], does: string): void => {
+    const list = groups.get(section) ?? [];
+    list.push({ keys, does });
+    groups.set(section, list);
+  };
+  const commandContext = emptyCommandContext();
+  for (const command of commands?.commands.value ?? []) {
+    if (!command.keys?.length || command.id === "overlay.close") continue;
+    const section = command.category ?? "Workspace";
+    addRow(
+      section,
+      command.keys.map((binding) => keyLabel(binding.key)),
+      typeof command.title === "function" ? command.title(commandContext) : command.title,
+    );
+  }
+  if (!groups.size) {
+    addRow("Workspace", [keyLabel("Mod+P")], "Quick open");
+    addRow("Workspace", [keyLabel("Mod+Shift+P")], "Command palette");
+    addRow("Workspace", [keyLabel("Mod+B")], "Toggle parts list");
+    addRow("Workspace", [keyLabel("Mod+I")], "Agent");
+  }
+  return {
+    name: "Workspace",
+    where: "Keys work anywhere in Create. Text fields take typing.",
+    sections: [...groups.entries()].map(([title, rows]) => ({ title, rows })),
+  };
 });
 /** The keys dot in the game bar: on while the game has focus. */
 const gameFocused = ref(false);
@@ -361,26 +414,6 @@ document.addEventListener("focusout", trackGameFocus);
 function focusGameInput(): void {
   document.getElementById("game-command")?.focus();
 }
-const contextSecondary = computed<ContextAction[]>(() => {
-  const actions: ContextAction[] = [];
-  if (numberedPart.value)
-    actions.push({
-      id: "number",
-      label: "Change number…",
-      disabled: editingPaused.value || actionBusy.value,
-      run: changeNumber,
-    });
-  if (editor.kind.value === "logic") {
-    const id = `logic.format.${editor.selected.value}`;
-    actions.push({
-      id: "format",
-      label: "Format document",
-      disabled: editingPaused.value || actionBusy.value || !commands?.enabled(id),
-      run: () => commands?.execute(id),
-    });
-  }
-  return actions;
-});
 let endResize: (() => void) | undefined;
 function resize(event: PointerEvent): void {
   endResize?.();
@@ -389,6 +422,8 @@ function resize(event: PointerEvent): void {
   target.setPointerCapture(event.pointerId);
   const area = host.getBoundingClientRect();
   const left = host.querySelector(".parts-list")?.getBoundingClientRect().width ?? 0;
+  const right = parseFloat(getComputedStyle(host).paddingRight) || 0;
+  const usableWidth = Math.max(1, area.width - left - right);
   let value = editor.effectiveSplit.value;
   let frame = 0;
   layoutDragging.value = true;
@@ -408,7 +443,7 @@ function resize(event: PointerEvent): void {
         25,
         stacked.value
           ? (100 * (e.clientY - area.top)) / area.height
-          : (100 * (e.clientX - area.left - left)) / (area.width - left),
+          : (100 * (e.clientX - area.left - left)) / usableWidth,
       ),
     );
     if (!frame) frame = requestAnimationFrame(paint);
@@ -455,6 +490,7 @@ function escape(event: KeyboardEvent): void {
 window.addEventListener("keydown", escape, true);
 onBeforeUnmount(() => {
   editor.step = workspaceStep;
+  if (editor.openGameDetails.value === openGameDetails) editor.openGameDetails.value = undefined;
   studioUndoSteps.clear();
   document.removeEventListener("focusin", trackGameFocus);
   document.removeEventListener("focusout", trackGameFocus);
@@ -537,7 +573,7 @@ onBeforeUnmount(() => {
     v-if="creating && phoneWidth && editor.selected.value"
     class="workspace-phone-toggle"
     role="group"
-    aria-label="Picture workspace"
+    aria-label="Workspace view"
   >
     <UiButton
       size="sm"
@@ -606,14 +642,14 @@ onBeforeUnmount(() => {
     :aria-label="stacked ? 'Editor height' : 'Editor width'"
     :aria-orientation="stacked ? 'horizontal' : 'vertical'"
     tabindex="0"
-    :aria-valuenow="editor.split.value"
+    :aria-valuenow="Math.round(editor.effectiveSplit.value)"
     aria-valuemin="25"
     aria-valuemax="75"
     @pointerdown="resize"
-    @keydown.left.prevent="editor.resize(editor.split.value - 2)"
-    @keydown.right.prevent="editor.resize(editor.split.value + 2)"
-    @keydown.up.prevent="editor.resize(editor.split.value - 2)"
-    @keydown.down.prevent="editor.resize(editor.split.value + 2)"
+    @keydown.left.prevent="editor.resize(editor.effectiveSplit.value - 2)"
+    @keydown.right.prevent="editor.resize(editor.effectiveSplit.value + 2)"
+    @keydown.up.prevent="editor.resize(editor.effectiveSplit.value - 2)"
+    @keydown.down.prevent="editor.resize(editor.effectiveSplit.value + 2)"
   ></div>
   <Teleport defer to=".play-area"
     ><UiButton
@@ -685,7 +721,7 @@ onBeforeUnmount(() => {
       <div class="workspace-frame-controls">
         <UiIconButton
           v-if="!phoneWidth"
-          icon="panel-left"
+          icon="columns"
           size="sm"
           label="Side by side"
           data-testid="workspace-layout"
@@ -701,7 +737,7 @@ onBeforeUnmount(() => {
           size="sm"
           label="Keyboard shortcuts"
           data-testid="workspace-keys"
-          aria-keyshortcuts="?"
+          :aria-keyshortcuts="registeredKeySheet ? '?' : undefined"
           aria-haspopup="dialog"
           @click="editor.keysOpen.value = true"
         />
@@ -773,7 +809,7 @@ onBeforeUnmount(() => {
         @add="guidedAction"
         @change="editor.error.value = ''"
       />
-      <ContextActions :actions="contextActions" :secondary="contextSecondary" />
+      <ContextActions v-if="contextActions.length" :actions="contextActions" />
       <span v-if="unusedArt" class="workspace-context__note" data-testid="workspace-unused"
         >Not used by a room yet</span
       >
@@ -1043,7 +1079,6 @@ onBeforeUnmount(() => {
         v-else-if="key === 'messages'"
         :container="container"
         :keys="snapshot?.keys ?? []"
-        :profile="profile"
       />
       <Suspense v-else-if="key === 'problems' || key.startsWith('debug:')">
         <DebugPanel

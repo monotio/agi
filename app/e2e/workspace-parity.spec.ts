@@ -57,9 +57,9 @@ for (const width of [1063, 1440, 390]) {
         await expect(page.locator(".play-area")).toBeVisible();
         const game = (await page.locator(".play-area").boundingBox())!;
         const editor = (await page.getByTestId("workspace-editor").boundingBox())!;
-        // Stacked is the default arrangement: the editor sits under the game.
-        expect(editor.y).toBeGreaterThanOrEqual(game.y + game.height);
-        expect(editor.width).toBeCloseTo(game.width, 0);
+        // Side by side is the default arrangement on >= 1200px viewports.
+        expect(editor.x).toBeGreaterThanOrEqual(game.x + game.width);
+        expect(editor.height).toBeCloseTo(game.height, 0);
       }
       await page.evaluate(() => document.fonts.ready);
       await page.screenshot({ path: test.info().outputPath(`picture-${width}.png`) });
@@ -170,9 +170,21 @@ test("draw order, Split and Priority bands are reachable in the workspace @phone
     .getByTestId("studio-options-bar")
     .getByRole("radio", { name: "Priority", exact: true })
     .click();
-  await studio.getByRole("radio", { name: "Split", exact: true }).click();
-  await expect(studio.locator(".studio-pane")).toHaveCount(2);
-  await expect(studio.getByRole("button", { name: "Band lines", exact: true })).toBeVisible();
+  const split = studio.getByRole("radio", { name: "Split", exact: true });
+  if (await split.isVisible()) {
+    await split.click();
+    await expect(studio.locator(".studio-pane")).toHaveCount(2);
+    await expect(studio.getByRole("button", { name: "Band lines", exact: true })).toBeVisible();
+  } else {
+    const viewMenu = studio.getByRole("button", { name: "View", exact: true });
+    await viewMenu.click();
+    await page.getByRole("menuitemradio", { name: "Split", exact: true }).click();
+    await expect(studio.locator(".studio-pane")).toHaveCount(2);
+    await expect(
+      page.getByRole("menuitemcheckbox", { name: "Band lines", exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
 });
 /**
  * Everything showing on the picture's rect that is not the picture's own
@@ -399,26 +411,26 @@ test.describe(() => {
     await expect(
       page.getByTestId("workspace-logic-editor").locator(".monaco-editor"),
     ).toBeVisible();
-    const separator = page.getByRole("separator", { name: "Editor height" });
+    const separator = page.getByRole("separator", { name: "Editor width" });
     await expect(separator).toBeVisible();
     const before = await page.evaluate(() => ({
-      stored: localStorage.getItem("monotio_agi.workspaceSplit"),
+      stored: localStorage.getItem("monotio_agi.workspaceSplit.horizontal"),
       width: document.querySelector<HTMLCanvasElement>('[data-testid="gpu-canvas"]')!.width,
     }));
     const box = (await separator.boundingBox())!;
-    await page.mouse.move(box.x + 40, box.y + box.height / 2);
+    await page.mouse.move(box.x + box.width / 2, box.y + 40);
     await page.mouse.down();
-    await page.mouse.move(box.x + 40, box.y + 160, { steps: 20 });
-    expect(await page.evaluate(() => localStorage.getItem("monotio_agi.workspaceSplit"))).toBe(
-      before.stored,
-    );
+    await page.mouse.move(box.x + 160, box.y + 40, { steps: 20 });
+    expect(
+      await page.evaluate(() => localStorage.getItem("monotio_agi.workspaceSplit.horizontal")),
+    ).toBe(before.stored);
     expect(
       await page.getByTestId("gpu-canvas").evaluate((canvas: HTMLCanvasElement) => canvas.width),
     ).toBe(before.width);
     await page.mouse.up();
-    expect(await page.evaluate(() => localStorage.getItem("monotio_agi.workspaceSplit"))).not.toBe(
-      before.stored,
-    );
+    expect(
+      await page.evaluate(() => localStorage.getItem("monotio_agi.workspaceSplit.horizontal")),
+    ).not.toBe(before.stored);
   });
 });
 

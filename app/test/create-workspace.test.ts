@@ -2,6 +2,7 @@ import { effectScope, nextTick, ref } from "vue";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createWorkspaceEditor } from "../src/shell/workspaceEditor.ts";
+import { workspaceParts } from "../src/studio/host/workspaceParts.ts";
 
 import type { EngineApi } from "../src/engine/engineContext.ts";
 import { createCreateWorkspace, DOCKS_STORAGE_KEY } from "../src/shell/useCreateWorkspace.ts";
@@ -19,22 +20,82 @@ function memoryStorage(seed: Record<string, string> = {}) {
     data,
     getItem: (key: string) => data.get(key) ?? null,
     setItem: (key: string, value: string) => void data.set(key, value),
+    removeItem: (key: string) => void data.delete(key),
   };
 }
 
-test("workspace split orientation defaults stacked and remembers side by side", () => {
+test("workspace split orientation defaults side by side on wide windows, stacked on narrow, and remembers each split ratio", () => {
   const storage = memoryStorage();
-  const previous = globalThis.localStorage;
+  const previousStorage = globalThis.localStorage;
+  const previousWindow = globalThis.window;
   Object.assign(globalThis, { localStorage: storage });
   try {
-    const editor = createWorkspaceEditor({} as EngineApi);
-    assert.equal(editor.splitAxis.value, "vertical");
-    editor.setSplitAxis("horizontal");
-    assert.equal(storage.data.get("monotio_agi.workspaceSplitAxis"), "horizontal");
-    assert.equal(createWorkspaceEditor({} as EngineApi).splitAxis.value, "horizontal");
+    // Narrow viewport (or no window) defaults to stacked at 50%.
+    Object.assign(globalThis, { window: { innerWidth: 1063 } });
+    const narrow = createWorkspaceEditor({} as EngineApi);
+    assert.equal(narrow.splitAxis.value, "vertical");
+    assert.equal(narrow.effectiveSplit.value, 50);
+
+    // Wide viewport (>= 1200px) defaults to side by side at 38%.
+    Object.assign(globalThis, { window: { innerWidth: 1280 } });
+    const wide = createWorkspaceEditor({} as EngineApi);
+    assert.equal(wide.splitAxis.value, "horizontal");
+    assert.equal(wide.effectiveSplit.value, 38);
+
+    // Resizing side-by-side and stacked persist independently.
+    wide.resize(44);
+    assert.equal(storage.data.get("monotio_agi.workspaceSplit.horizontal"), "44");
+    assert.equal(wide.effectiveSplit.value, 44);
+    wide.setSplitAxis("vertical");
+    assert.equal(storage.data.get("monotio_agi.workspaceSplitAxis"), "vertical");
+    assert.equal(wide.effectiveSplit.value, 50);
+    wide.resize(62);
+    assert.equal(storage.data.get("monotio_agi.workspaceSplit.vertical"), "62");
+    wide.setSplitAxis("horizontal");
+    assert.equal(wide.effectiveSplit.value, 44);
+
+    // Explicit stacked choice persists even on a wide window.
+    wide.setSplitAxis("vertical");
+    const reopened = createWorkspaceEditor({} as EngineApi);
+    assert.equal(reopened.splitAxis.value, "vertical");
+    assert.equal(reopened.effectiveSplit.value, 62);
+    reopened.setSplitAxis("horizontal");
+    assert.equal(reopened.effectiveSplit.value, 44);
   } finally {
-    Object.assign(globalThis, { localStorage: previous });
+    Object.assign(globalThis, { localStorage: previousStorage, window: previousWindow });
   }
+});
+
+test("workspaceParts orders ROOMS first and summarizes multi-room usage", () => {
+  const groups = workspaceParts({
+    keys: ["logic:0", "logic:1", "logic:2", "picture:1", "view:0", "sound:1"],
+    rooms: [
+      { room: 1, title: "Meadow", pictures: [1], resources: ["view:0"] },
+      { room: 2, title: "Forest", pictures: [], resources: ["view:0"] },
+    ],
+    names: { "view:0": "Hero" },
+    currentRoom: 1,
+  });
+  assert.deepEqual(
+    groups.map((g) => g.label),
+    [
+      "ROOMS",
+      "SHARED LOGIC",
+      "PICTURES",
+      "VIEWS",
+      "SOUNDS",
+      "OBJECTS",
+      "WORDS",
+      "GAME STATE",
+      "TOOLS",
+    ],
+  );
+  const view = groups.find((g) => g.label === "VIEWS")?.entries[0];
+  assert.equal(view?.secondary, "2 rooms");
+  assert.equal(view?.secondaryTitle, "Meadow · Room 1, Forest · Room 2");
+  const pic = groups.find((g) => g.label === "PICTURES")?.entries[0];
+  assert.equal(pic?.secondary, "Meadow · Room 1");
+  assert.equal(pic?.secondaryTitle, undefined);
 });
 
 function workspace(
@@ -273,4 +334,73 @@ test("the missing-room action starts once from the beginning without changing th
   assert.deepEqual(calls, [[true, "beginning"]]);
   assert.equal(editor.selectedLaunch.value, "carry");
   assert.equal(editor.actionRoom.value, 3);
+});
+
+test("legacy workspaceSplit restores to the previously saved axis, closing the last tab exits Focus, and toggleParts leaves Focus", () => {
+  const previousStorage = globalThis.localStorage;
+  const previousWindow = globalThis.window;
+  try {
+    // Legacy horizontal user keeps their saved side-by-side ratio after upgrade,
+    // even if they toggle to Stacked before reloading without dragging the splitter.
+    const horizStorage = memoryStorage({
+      "monotio_agi.workspaceSplit": "46",
+      "monotio_agi.workspaceSplitAxis": "horizontal",
+    });
+    Object.assign(globalThis, {
+      localStorage: horizStorage,
+      window: { innerWidth: 1280 },
+    });
+    const legacyHoriz = createWorkspaceEditor({} as EngineApi);
+    assert.equal(legacyHoriz.splitAxis.value, "horizontal");
+    assert.equal(legacyHoriz.effectiveSplit.value, 46);
+    assert.equal(horizStorage.data.get("monotio_agi.workspaceSplit.horizontal"), "46");
+    assert.equal(horizStorage.data.has("monotio_agi.workspaceSplit"), false);
+    legacyHoriz.setSplitAxis("vertical");
+    const reloadedAfterToggle = createWorkspaceEditor({} as EngineApi);
+    assert.equal(reloadedAfterToggle.splitAxis.value, "vertical");
+    assert.equal(reloadedAfterToggle.effectiveSplit.value, 50);
+    reloadedAfterToggle.setSplitAxis("horizontal");
+    assert.equal(reloadedAfterToggle.effectiveSplit.value, 46);
+
+    // Legacy vertical user keeps their saved stacked ratio after upgrade.
+    Object.assign(globalThis, {
+      localStorage: memoryStorage({
+        "monotio_agi.workspaceSplit": "60",
+        "monotio_agi.workspaceSplitAxis": "vertical",
+      }),
+      window: { innerWidth: 1280 },
+    });
+    const legacyVert = createWorkspaceEditor({} as EngineApi);
+    assert.equal(legacyVert.splitAxis.value, "vertical");
+    assert.equal(legacyVert.effectiveSplit.value, 60);
+
+    // Closing the last open tab exits Focus mode.
+    legacyHoriz.open("logic:1");
+    legacyHoriz.toggleFocus();
+    assert.equal(legacyHoriz.focus.value, true);
+    legacyHoriz.close("logic:1");
+    assert.equal(legacyHoriz.selected.value, undefined);
+    assert.equal(legacyHoriz.focus.value, false);
+
+    // toggleParts from Focus exits Focus and reveals Parts in a single click (even if left dock was folded).
+    const partsOpen = ref(false);
+    const ws = createCreateWorkspace({
+      panelDock: () => undefined,
+      storage: memoryStorage(),
+      compactAgent: () => false,
+      agentOpen: () => false,
+      parts: { open: partsOpen, focus: legacyHoriz.focus, phone: () => false },
+    });
+    ws.toggleDock("left");
+    assert.equal(ws.collapsed.left, true);
+    legacyHoriz.open("logic:1");
+    legacyHoriz.toggleFocus();
+    assert.equal(legacyHoriz.focus.value, true);
+    ws.toggleParts();
+    assert.equal(legacyHoriz.focus.value, false);
+    assert.equal(partsOpen.value, false);
+    assert.equal(ws.collapsed.left, false);
+  } finally {
+    Object.assign(globalThis, { localStorage: previousStorage, window: previousWindow });
+  }
 });

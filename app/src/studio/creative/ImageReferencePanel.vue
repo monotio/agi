@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { throttleTask } from "../../ui/frameTask.ts";
 import { numberedLabel } from "../../../../src/logic/numberedLabels.ts";
-import UiIcon from "../../ui/UiIcon.vue";
 import {
   computed,
   defineAsyncComponent,
@@ -101,7 +100,6 @@ const loopHeights = shallowRef<readonly number[]>([]);
 const palette = useGamePalette();
 const gameLook = useGamePaletteLook();
 const background = shallowRef<readonly [number, number, number] | null>(null);
-const replaceOpen = ref(false);
 const colourOpen = ref(false);
 const backgroundTransparent = ref(true);
 const colourNames = [
@@ -448,27 +446,14 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="image && !isPicture" class="image-source">
       <span class="image-source__chip"><img :src="sourceUrl" alt="" />{{ image.title }}</span>
-      <div class="image-source__menu">
-        <UiButton
-          size="sm"
-          variant="ghost"
-          :aria-expanded="replaceOpen"
-          @click="replaceOpen = !replaceOpen"
-          >Replace <UiIcon name="chevron-down" :size="16"
-        /></UiButton>
-        <div v-if="replaceOpen" class="image-source__popover">
-          <UiButton
-            size="sm"
-            :disabled="busy"
-            title="Choose an image file"
-            @click="
-              file?.click();
-              replaceOpen = false;
-            "
-            >Import image</UiButton
-          >
-        </div>
-      </div>
+      <UiButton
+        size="sm"
+        variant="ghost"
+        :disabled="busy"
+        title="Choose an image file"
+        @click="file?.click()"
+        >Replace</UiButton
+      >
       <div class="image-source__colour">
         <UiSwitch v-model="backgroundTransparent" size="sm">Background is see-through</UiSwitch>
         <UiButton
@@ -691,11 +676,8 @@ onBeforeUnmount(() => {
   object-fit: contain;
   image-rendering: pixelated;
 }
-.image-source__menu,
 .image-source__colour {
   position: relative;
-}
-.image-source__colour {
   margin-left: auto;
   display: flex;
   align-items: center;

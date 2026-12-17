@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
+import { inflateSync } from "node:zlib";
 import { testProjectId } from "./identity.ts";
 import { requireResourceRevision } from "../../src/gameIdentity.ts";
 import { createContainer } from "../../src/container/container.ts";
@@ -739,7 +740,7 @@ test("readProjectContext bounds depth, missing attachments, attachment fan-out a
     [largeImagePath.toUpperCase(), largeImageBytes],
   ]);
   const fanOutMessages = [];
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 300; i++) {
     fanOutMessages.push({
       role: "user",
       content: [{ type: "input_image", projectImage: largeImagePath }],
@@ -1039,4 +1040,304 @@ test("project export imports fragmented caption coverage and the text saved unde
     "the exploded text layer is transparent only at the stamp",
   );
   assert.deepEqual(sample(26), [170, 0, 0, 255]);
+});
+
+/** Build an uncompressed stored-deflate RGB PNG (the 1.3.2 format) for archive-rescue tests. */
+function legacyStoredRgbPng(width: number, height: number, fillByte: number): Uint8Array {
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (bytes: Uint8Array): number => {
+    let crc = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) crc = crcTable[(crc ^ bytes[i]!) & 0xff]! ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+  const adler32 = (bytes: Uint8Array): number => {
+    let a = 1;
+    let b = 0;
+    for (let i = 0; i < bytes.length; i++) {
+      a = (a + bytes[i]!) % 65521;
+      b = (b + a) % 65521;
+    }
+    return ((b << 16) | a) >>> 0;
+  };
+  const chunk = (type: string, data: Uint8Array): Uint8Array => {
+    const out = new Uint8Array(12 + data.length);
+    const view = new DataView(out.buffer);
+    view.setUint32(0, data.length);
+    for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+    out.set(data, 8);
+    view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
+    return out;
+  };
+  const stride = width * 3;
+  const raw = new Uint8Array((stride + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw[y * (stride + 1)] = 0;
+    raw.fill(fillByte, y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    // Vary one pixel per row so the sheets are distinct and non-trivial.
+    raw[y * (stride + 1) + 1 + ((y * 3) % stride)] = (fillByte + y) & 0xff;
+  }
+  const maxBlock = 0xffff;
+  const blocks = Math.max(1, Math.ceil(raw.length / maxBlock));
+  const zlib = new Uint8Array(2 + blocks * 5 + raw.length + 4);
+  let p = 0;
+  zlib[p++] = 0x78;
+  zlib[p++] = 0x01;
+  for (let i = 0; i < blocks; i++) {
+    const start = i * maxBlock;
+    const len = Math.min(maxBlock, raw.length - start);
+    zlib[p++] = i === blocks - 1 ? 1 : 0;
+    zlib[p++] = len & 0xff;
+    zlib[p++] = (len >> 8) & 0xff;
+    zlib[p++] = ~len & 0xff;
+    zlib[p++] = (~len >> 8) & 0xff;
+    zlib.set(raw.subarray(start, start + len), p);
+    p += len;
+  }
+  const sum = adler32(raw);
+  zlib[p] = (sum >>> 24) & 0xff;
+  zlib[p + 1] = (sum >>> 16) & 0xff;
+  zlib[p + 2] = (sum >>> 8) & 0xff;
+  zlib[p + 3] = sum & 0xff;
+
+  const ihdr = new Uint8Array(13);
+  const v = new DataView(ihdr.buffer);
+  v.setUint32(0, width);
+  v.setUint32(4, height);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const parts = [
+    new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", zlib),
+    chunk("IEND", new Uint8Array(0)),
+  ];
+  const png = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
+  let off = 0;
+  for (const part of parts) {
+    png.set(part, off);
+    off += part.length;
+  }
+  return png;
+}
+
+function pngIdatInflated(png: Uint8Array): Uint8Array {
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  const idats: Uint8Array[] = [];
+  let offset = 8;
+  while (offset < png.length) {
+    const length = view.getUint32(offset);
+    const type = String.fromCharCode(...png.subarray(offset + 4, offset + 8));
+    if (type === "IDAT") idats.push(png.subarray(offset + 8, offset + 8 + length));
+    offset += 12 + length;
+  }
+  return new Uint8Array(inflateSync(Buffer.concat(idats)));
+}
+
+test("project export recompresses large legacy stored-deflate PNGs losslessly and roundtrips", async () => {
+  const container = createContainer();
+  container.putResource("logic", 0, assembleLogic("return;", { dictionary: new Map() }).payload);
+  // Two 968x608 uncompressed RGB PNGs (~1.77 MB each) mirror a 1.3.2 Genesis transcript.
+  const sheetA = legacyStoredRgbPng(968, 608, 0x22);
+  const sheetB = legacyStoredRgbPng(968, 608, 0xaa);
+  assert.ok(sheetA.length > 1_700_000, `expected legacy sheet > 1.7 MB, got ${sheetA.length}`);
+  const tinyPng = encodePngRgba(1, 1, Uint8Array.of(9, 8, 7, 255));
+  // Already-compressed PNG over 16 KB (BTYPE != 00) stays byte-identical on export.
+  const compressedRgb = new Uint8Array(180 * 180 * 3);
+  let prng = 0x51a7b001;
+  for (let y = 0; y < 180; y++) {
+    for (let x = 0; x < 180; x++) {
+      // 4-pixel runs of pseudo-random colours compress under fixed Huffman (BTYPE=01) while staying > 16 KB.
+      if ((x & 3) === 0) prng = (Math.imul(prng, 1664525) + 1013904223) >>> 0;
+      const off = (y * 180 + x) * 3;
+      compressedRgb[off] = (prng >>> 24) & 0x7f;
+      compressedRgb[off + 1] = (prng >>> 16) & 0x7f;
+      compressedRgb[off + 2] = (prng >>> 8) & 0x7f;
+    }
+  }
+  const { encodePngRgb } = await import("../../src/picture/png.ts");
+  const alreadyCompressed = encodePngRgb(180, 180, compressedRgb);
+  assert.ok(alreadyCompressed.length > 16_384 && alreadyCompressed.length < 100_000);
+  const data = {
+    projectId: testProjectId("legacy-132-rescue"),
+    title: "Genesis Rescue",
+    provider: "gemini",
+    model: "gemini-3-pro",
+    authoredAt: "2026-01-01",
+    files: { ...Object.fromEntries(container.files), "WORDS.TOK": new Uint8Array(52) },
+    words: [] as [string, number][],
+    transcript: [
+      {
+        role: "user",
+        parts: [
+          {
+            inlineData: {
+              mimeType: "image/png",
+              data: Buffer.from(sheetA).toString("base64"),
+            },
+          },
+          {
+            inlineData: {
+              mimeType: "image/png",
+              data: Buffer.from(sheetB).toString("base64"),
+            },
+          },
+          {
+            inlineData: {
+              mimeType: "image/png",
+              data: Buffer.from(tinyPng).toString("base64"),
+            },
+          },
+          {
+            inlineData: {
+              mimeType: "image/png",
+              data: Buffer.from(alreadyCompressed).toString("base64"),
+            },
+          },
+        ],
+      },
+    ],
+    authoringState: {},
+  };
+
+  const zip = await buildProjectZip(data);
+  const entries = await readZipEntries(zip);
+  const imageEntries = [...entries.entries()].filter(([name]) => name.startsWith("IMAGES/"));
+  assert.equal(imageEntries.length, 4);
+  for (const [name, bytes] of imageEntries) {
+    assert.ok(
+      bytes.length < 100_000,
+      `${name} should be compressed well under 100 KB, got ${bytes.length}`,
+    );
+  }
+
+  const opened = await readGameZip(zip);
+  const parts = (opened.project?.transcript as { parts: { inlineData: { data: string } }[] }[])[0]!
+    .parts;
+  const restoredA = new Uint8Array(Buffer.from(parts[0]!.inlineData.data, "base64"));
+  const restoredB = new Uint8Array(Buffer.from(parts[1]!.inlineData.data, "base64"));
+  const restoredTiny = new Uint8Array(Buffer.from(parts[2]!.inlineData.data, "base64"));
+  const restoredCompressed = new Uint8Array(Buffer.from(parts[3]!.inlineData.data, "base64"));
+  assert.deepEqual(pngIdatInflated(restoredA), pngIdatInflated(sheetA));
+  assert.deepEqual(pngIdatInflated(restoredB), pngIdatInflated(sheetB));
+  assert.deepEqual(restoredTiny, tinyPng, "tiny PNGs stay byte-identical");
+  assert.deepEqual(
+    restoredCompressed,
+    alreadyCompressed,
+    "already-compressed PNGs stay byte-identical",
+  );
+});
+
+test("project export rescues >32 MiB of legacy stored PNGs, deduplicates concurrent copies, preserves private chunks, and charges displayName budget", async () => {
+  const container = createContainer();
+  container.putResource("logic", 0, assembleLogic("return;", { dictionary: new Map() }).payload);
+  // 20 distinct 968x608 stored PNGs (~35.4 MiB total pre-rescue) + duplicate concurrent copy of sheet 0.
+  const sheets = Array.from({ length: 20 }, (_, i) =>
+    legacyStoredRgbPng(968, 608, (i * 11) & 0xff),
+  );
+  const rawTotal = sheets.reduce((sum, s) => sum + s.length, 0);
+  assert.ok(rawTotal > 32 * 1024 * 1024, `expected >32 MiB raw total, got ${rawTotal}`);
+
+  // Stored PNG with an unknown chunk ("acTL", e.g. APNG animation) must stay byte-identical (not repacked).
+  const withPrivateChunk = (() => {
+    const base = legacyStoredRgbPng(120, 120, 0x44);
+    const iendOffset = base.length - 12;
+    const textData = Uint8Array.of(0, 0, 0, 2, 0, 0, 0, 0);
+    const chunkBuf = new Uint8Array(12 + textData.length);
+    const view = new DataView(chunkBuf.buffer);
+    view.setUint32(0, textData.length);
+    chunkBuf.set([0x61, 0x63, 0x54, 0x4c], 4);
+    chunkBuf.set(textData, 8);
+    let crc = 0xffffffff;
+    for (const byte of chunkBuf.subarray(4, 8 + textData.length)) {
+      crc ^= byte;
+      for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+    }
+    view.setUint32(8 + textData.length, (crc ^ 0xffffffff) >>> 0);
+    const combined = new Uint8Array(base.length + chunkBuf.length);
+    combined.set(base.subarray(0, iendOffset), 0);
+    combined.set(chunkBuf, iendOffset);
+    combined.set(base.subarray(iendOffset), iendOffset + chunkBuf.length);
+    return combined;
+  })();
+
+  const data = {
+    projectId: testProjectId("legacy-over-32mb"),
+    title: "Over 32MB Rescue",
+    provider: "gemini",
+    model: "gemini-3-pro",
+    authoredAt: "2026-01-01",
+    files: { ...Object.fromEntries(container.files), "WORDS.TOK": new Uint8Array(52) },
+    words: [] as [string, number][],
+    transcript: [
+      {
+        role: "user",
+        parts: [
+          ...sheets.map((sheet) => ({
+            inlineData: { mimeType: "image/png", data: Buffer.from(sheet).toString("base64") },
+          })),
+          // Duplicate of sheet 0 processed concurrently inside Promise.all.
+          {
+            inlineData: { mimeType: "image/png", data: Buffer.from(sheets[0]!).toString("base64") },
+          },
+          {
+            inlineData: {
+              mimeType: "image/png",
+              data: Buffer.from(withPrivateChunk).toString("base64"),
+            },
+          },
+        ],
+      },
+    ],
+    authoringState: {},
+  };
+
+  const zip = await buildProjectZip(data);
+  const entries = await readZipEntries(zip);
+  const imageEntries = [...entries.entries()].filter(([name]) => name.startsWith("IMAGES/"));
+  assert.equal(
+    imageEntries.length,
+    21,
+    "20 unique rescued sheets + 1 private-chunk PNG (duplicate deduplicated)",
+  );
+  const opened = await readGameZip(zip);
+  const parts = (opened.project?.transcript as { parts: { inlineData: { data: string } }[] }[])[0]!
+    .parts;
+  assert.equal(parts[0]!.inlineData.data, parts[20]!.inlineData.data);
+  assert.deepEqual(
+    pngIdatInflated(new Uint8Array(Buffer.from(parts[0]!.inlineData.data, "base64"))),
+    pngIdatInflated(sheets[0]!),
+  );
+  assert.deepEqual(
+    new Uint8Array(Buffer.from(parts[21]!.inlineData.data, "base64")),
+    withPrivateChunk,
+    "PNG with private chunk is preserved byte-for-byte",
+  );
+
+  // checkProjectArchiveContent charges displayName length on projectImage references against the content budget.
+  const { checkProjectArchiveContent } = await import("../src/archive/projectArchiveShared.ts");
+  const imageRef = `IMAGES/${"a".repeat(64)}.png`;
+  assert.throws(
+    () =>
+      checkProjectArchiveContent(
+        {
+          authoringState: {},
+          conversation: {
+            messages: [
+              {
+                projectImage: imageRef,
+                geminiInlineData: true,
+                displayName: "x".repeat(32 * 1024 * 1024 + 1),
+              },
+            ],
+          },
+        },
+        (name) => (name === imageRef ? 10 : undefined),
+      ),
+    /content budget/i,
+  );
 });

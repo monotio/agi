@@ -135,6 +135,16 @@ async function discardChanges(): Promise<void> {
   min-width: 0;
   max-width: 360px;
 }
+@media (max-width: 1360px) {
+  .workspace-action__label {
+    max-width: 240px;
+  }
+}
+@media (max-width: 1120px) {
+  .workspace-action__label {
+    max-width: 170px;
+  }
+}
 .workspace-action__room {
   min-width: 0;
   overflow: hidden;

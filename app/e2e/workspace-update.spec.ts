@@ -52,7 +52,7 @@ test("the approved Update game storyboard replaces per-edit patching", async ({ 
   const changed = `${before}\n// Waiting for Update\n`;
   await replaceWorkspaceDocument(page, "logic:1", changed, false);
   await expect(page.getByTestId("workspace-pending")).toBeVisible();
-  await expect(page.getByTestId("workspace-pending")).toHaveText("1 change not in the game yet");
+  await expect(page.getByTestId("workspace-pending")).toHaveText("1 pending");
   await expect(page.getByTestId("part-room:1:logic").getByLabel("Pending change")).toBeVisible();
   await workspaceSaved(page);
   expect(await runningWorkspaceDocument(page, "logic:1")).toBe(before);

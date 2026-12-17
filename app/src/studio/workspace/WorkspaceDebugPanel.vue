@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import UiIcon from "../../ui/UiIcon.vue";
+import UiInput from "../../ui/UiInput.vue";
+import UiSwitch from "../../ui/UiSwitch.vue";
 import { computed, ref } from "vue";
 import { VOCABULARY } from "../../../../src/vocabulary.ts";
 import type { WorkspaceDebug } from "./workspaceDebug.ts";
@@ -102,6 +104,7 @@ function editValue(kind: "variable" | "flag", slot: number, event: Event): void 
         <button
           v-for="(problem, index) in problems"
           :key="index"
+          type="button"
           class="workspace-debug-frame"
           @click="emit('problem', problem)"
         >
@@ -110,67 +113,77 @@ function editValue(kind: "variable" | "flag", slot: number, event: Event): void 
         </button>
       </template>
       <template v-else-if="view === 'variables' && debug">
-        <label class="workspace-debug-filter"
-          >Find a value <input v-model="filter" aria-label="Find a value"
-        /></label>
-        <p v-if="!debug.stopped.value">
-          Click left of a line number to stop there, then inspect and edit values.
-        </p>
-        <component
-          :is="group.expand ? 'details' : 'section'"
-          v-for="group in [
-            ...groups.map((group) => ({ ...group, expand: false })),
-            ...(filter.trim() ? [] : allGroups.map((group) => ({ ...group, expand: true }))),
-          ]"
-          :key="group.title"
-          class="workspace-debug-group"
-          :aria-label="group.title"
-        >
-          <summary v-if="group.expand">{{ group.title }}</summary>
-          <h3 v-else>{{ group.title }}</h3>
-          <p v-if="!group.rows.length">
-            {{ debug.stopped.value ? "No values referenced." : "Pause to inspect this LOGIC." }}
-          </p>
-          <div class="workspace-debug-values">
-            <label v-for="row in group.rows" :key="`${row.kind}:${row.slot}`">
-              <span
-                >{{ row.title }} <small v-if="row.title !== row.label">{{ row.label }}</small></span
-              >
-              <input
-                v-if="row.kind === 'flag'"
-                type="checkbox"
-                :aria-label="
-                  numberedLabel(
-                    row.kind,
-                    row.slot,
-                    { bindings: debug.bindings.value, name: row.names },
-                    'option',
-                  )
-                "
-                :checked="!!row.value"
-                :disabled="!debug.stopped.value || debug.state.busy"
-                @change="editValue(row.kind, row.slot, $event)"
-              />
-              <input
-                v-else
-                type="number"
-                min="0"
-                max="255"
-                :aria-label="
-                  numberedLabel(
-                    row.kind,
-                    row.slot,
-                    { bindings: debug.bindings.value, name: row.names },
-                    'option',
-                  )
-                "
-                :value="row.value"
-                :disabled="!debug.stopped.value || row.slot === 0 || debug.state.busy"
-                @change="editValue(row.kind, row.slot, $event)"
-              />
-            </label>
-          </div>
-        </component>
+        <template v-if="debug.stopped.value">
+          <label class="workspace-debug-filter"
+            >Find a value
+            <UiInput
+              size="sm"
+              v-model="filter"
+              class="workspace-debug-search"
+              aria-label="Find a value"
+            />
+          </label>
+          <component
+            :is="group.expand ? 'details' : 'section'"
+            v-for="group in [
+              ...groups.map((group) => ({ ...group, expand: false })),
+              ...(filter.trim() ? [] : allGroups.map((group) => ({ ...group, expand: true }))),
+            ]"
+            :key="group.title"
+            class="workspace-debug-group"
+            :aria-label="group.title"
+          >
+            <summary v-if="group.expand">{{ group.title }}</summary>
+            <h3 v-else>{{ group.title }}</h3>
+            <p v-if="!group.rows.length">No values referenced.</p>
+            <div class="workspace-debug-values">
+              <label v-for="row in group.rows" :key="`${row.kind}:${row.slot}`">
+                <span
+                  >{{ row.title }}
+                  <small v-if="row.title !== row.label">{{ row.label }}</small></span
+                >
+                <input
+                  v-if="row.kind === 'flag'"
+                  type="checkbox"
+                  :aria-label="
+                    numberedLabel(
+                      row.kind,
+                      row.slot,
+                      { bindings: debug.bindings.value, name: row.names },
+                      'option',
+                    )
+                  "
+                  :checked="!!row.value"
+                  :disabled="debug.state.busy"
+                  @change="editValue(row.kind, row.slot, $event)"
+                />
+                <UiInput
+                  v-else
+                  size="sm"
+                  type="number"
+                  min="0"
+                  max="255"
+                  class="workspace-debug-number"
+                  :aria-label="
+                    numberedLabel(
+                      row.kind,
+                      row.slot,
+                      { bindings: debug.bindings.value, name: row.names },
+                      'option',
+                    )
+                  "
+                  :model-value="row.value"
+                  :disabled="row.slot === 0 || debug.state.busy"
+                  :title="
+                    row.slot === 0 ? 'Current room number is managed by the engine' : undefined
+                  "
+                  @change="editValue(row.kind, row.slot, $event)"
+                />
+              </label>
+            </div>
+          </component>
+        </template>
+        <p v-else>Click left of a line number to stop there, then inspect and edit values.</p>
       </template>
       <template v-else-if="view === 'watch' && debug">
         <form
@@ -184,8 +197,10 @@ function editValue(kind: "variable" | "flag", slot: number, event: Event): void 
             }
           "
         >
-          <input
+          <UiInput
+            size="sm"
             v-model="expression"
+            class="workspace-debug-search"
             aria-label="Watch expression"
             placeholder="v40 or a binding name"
           /><UiButton size="sm" type="submit" :disabled="debug.state.busy">Add watch</UiButton>
@@ -212,6 +227,7 @@ function editValue(kind: "variable" | "flag", slot: number, event: Event): void 
         <button
           v-for="frame in [...(debug.stopped.value?.location?.frames ?? [])].reverse()"
           :key="frame.invocationId"
+          type="button"
           class="workspace-debug-frame"
           @click="emit('reveal', frame.logic, debug.framePosition(frame)?.line ?? 1)"
         >
@@ -222,23 +238,22 @@ function editValue(kind: "variable" | "flag", slot: number, event: Event): void 
         </button>
       </template>
       <template v-else-if="view === 'breakpoints' && debug">
-        <label class="workspace-debug-filter">
-          <input
-            type="checkbox"
-            role="switch"
-            aria-label="Disable breakpoints"
-            :checked="debug.state.breakpointsDisabled"
-            :disabled="debug.state.busy"
-            @change="
-              debug.run(() => debug!.setDisabled(($event.target as HTMLInputElement).checked))
-            "
-          />
-          Disable breakpoints
-        </label>
+        <UiSwitch
+          size="sm"
+          class="workspace-debug-switch"
+          :model-value="debug.state.breakpointsDisabled"
+          :disabled="debug.state.busy"
+          @update:model-value="debug.run(() => debug!.setDisabled($event))"
+          >Disable breakpoints</UiSwitch
+        >
         <p v-if="debug.state.breakpoints.length">{{ VOCABULARY.breakpoint.help }}</p>
         <p v-else>Click left of a line number to stop there, or press F9.</p>
         <div v-for="point in debug.state.breakpoints" :key="point.id" class="workspace-debug-row">
-          <button @click="emit('reveal', point.logic, point.line)">
+          <button
+            type="button"
+            class="workspace-debug-link"
+            @click="emit('reveal', point.logic, point.line)"
+          >
             {{ numberedLabel("logic", point.logic, { bindings: debug.bindings.value }, "row") }},
             line {{ point.line }}
           </button>
@@ -270,20 +285,24 @@ function editValue(kind: "variable" | "flag", slot: number, event: Event): void 
 .workspace-debug-panel {
   display: flex;
   flex-direction: column;
+  flex: 1;
   min-height: 0;
+  padding: var(--space-4) var(--space-5);
+  box-sizing: border-box;
 }
-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-button {
-  color: var(--ink-3);
+.workspace-debug-frame,
+.workspace-debug-link {
+  color: var(--ink);
   background: transparent;
   border: 0;
-  padding: var(--space-2);
+  padding: var(--space-2) 0;
   cursor: pointer;
   font: inherit;
+  text-align: left;
+}
+.workspace-debug-frame:hover,
+.workspace-debug-link:hover {
+  color: var(--action);
 }
 .workspace-debug-content {
   overflow: auto;
@@ -297,12 +316,11 @@ button {
   gap: var(--space-3);
   margin: var(--space-2) 0;
 }
-input {
-  background: var(--surface-0);
-  color: var(--ink);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-sm);
-  padding: var(--space-1);
+.workspace-debug-switch {
+  margin: var(--space-2) 0;
+}
+.workspace-debug-search {
+  max-width: 18rem;
 }
 .workspace-debug-values {
   display: grid;
@@ -315,7 +333,7 @@ input {
   align-items: center;
   gap: var(--space-2);
 }
-.workspace-debug-values input[type="number"] {
+.workspace-debug-number {
   width: 64px;
 }
 small {

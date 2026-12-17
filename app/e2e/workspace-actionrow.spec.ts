@@ -49,21 +49,25 @@ for (const [width, height] of [
         await page.keyboard.press("Escape");
         await expect(menu).toBeHidden();
         await expect(add).toBeFocused();
-        const more = row.getByRole("button", { name: "More actions", exact: true });
-        await more.click();
-        const overflow = page.getByTestId("context-more-actions-menu");
+        const frameMore = page.getByTestId("workspace-more");
+        await frameMore.click();
+        const frameMenu = page.getByTestId("workspace-more-menu");
         await expect(
-          overflow.getByRole("menuitem", { name: "Change number…", exact: true }),
+          frameMenu.getByRole("menuitem", { name: "Change number…", exact: true }),
         ).toBeVisible();
         for (const name of helpers)
-          await expect(overflow.getByRole("menuitem", { name, exact: true })).toHaveCount(0);
-        if (kind === "logic")
+          await expect(frameMenu.getByRole("menuitem", { name, exact: true })).toHaveCount(0);
+        if (kind === "logic") {
           await expect(
-            overflow.getByRole("menuitem", { name: "Format document", exact: true }),
+            frameMenu.getByRole("menuitem", { name: "Format document", exact: true }),
           ).toBeVisible();
+          await expect(row.getByTestId("context-more-actions")).toHaveCount(0);
+        }
         await page.keyboard.press("Escape");
         if (kind === "picture") {
           // Editor tools use the priority overflow when the available row is narrow.
+          const more = row.getByRole("button", { name: "More actions", exact: true });
+          const overflow = page.getByTestId("context-more-actions-menu");
           for (const name of ["Trace an image", "Generate"]) {
             const tool = row.getByRole("button", { name, exact: true });
             if (width === 1440) await expect(tool).toBeVisible();
@@ -125,7 +129,7 @@ for (const [width, height] of [
         await expect(row.getByRole("group", { name: "Debug controls" })).toBeVisible();
         await expect(row.getByTestId("workspace-debug-status")).toContainText("Paused at");
         await expect(add).toBeVisible();
-        await expect(more).toBeVisible();
+        await expect(frameMore).toBeVisible();
         const pausedBounds = (await row.boundingBox())!;
         for (const button of await row.locator("button:visible").all()) {
           const box = (await button.boundingBox())!;
@@ -218,7 +222,7 @@ for (const [width, height] of [
           editor.getModel()!.setValue(text);
           editor.focus();
         }, messy);
-        await page.getByTestId("context-more-actions").click();
+        await page.getByTestId("workspace-more").click();
         const format = page.getByRole("menuitem", { name: "Format document", exact: true });
         await expect(format).toBeVisible();
         await format.click();

@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef, onMounted } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 import { guidedPlacement, dockPicturePoint } from "./guidedPlacement.ts";
 import { celRgba } from "../render/palette.ts";
 import { useGamePalette } from "../render/useGamePalette.ts";
-import { watch } from "vue";
 import UiButton from "../ui/UiButton.vue";
 const { picRow } = defineProps<{ picRow: number }>();
 const root = useTemplateRef("root");
@@ -50,11 +49,14 @@ watch(
   },
   { flush: "post", immediate: true },
 );
-function move(event: PointerEvent): void {
+let moveFrame = 0;
+let pendingMove: { clientX: number; clientY: number } | null = null;
+
+function applyMove(clientX: number, clientY: number): void {
   const value = guidedPlacement.value;
   const rect = root.value?.getBoundingClientRect();
-  if (!value || !dragging.value || !rect || event.pointerId !== pointer) return;
-  const point = dockPicturePoint(event.clientX, event.clientY, rect, picRow);
+  if (!value || !rect) return;
+  const point = dockPicturePoint(clientX, clientY, rect, picRow);
   guidedPlacement.value =
     value.kind === "ego"
       ? { ...value, ...point }
@@ -68,6 +70,26 @@ function move(event: PointerEvent): void {
           },
         };
 }
+
+function cancelMoveFrame(): void {
+  if (moveFrame !== 0) {
+    cancelAnimationFrame(moveFrame);
+    moveFrame = 0;
+  }
+  pendingMove = null;
+}
+
+function move(event: PointerEvent): void {
+  if (!dragging.value || event.pointerId !== pointer) return;
+  pendingMove = { clientX: event.clientX, clientY: event.clientY };
+  if (moveFrame !== 0) return;
+  moveFrame = requestAnimationFrame(() => {
+    moveFrame = 0;
+    const next = pendingMove;
+    pendingMove = null;
+    if (next && dragging.value) applyMove(next.clientX, next.clientY);
+  });
+}
 function down(event: PointerEvent): void {
   if (event.button !== 0 || dragging.value) return;
   const rect = root.value!.getBoundingClientRect();
@@ -75,15 +97,24 @@ function down(event: PointerEvent): void {
   pointer = event.pointerId;
   root.value!.setPointerCapture(pointer);
   dragging.value = true;
-  move(event);
+  applyMove(event.clientX, event.clientY);
   event.preventDefault();
 }
 function up(event: PointerEvent): void {
   if (event.pointerId !== pointer) return;
-  move(event);
+  cancelMoveFrame();
+  applyMove(event.clientX, event.clientY);
   dragging.value = false;
   pointer = undefined;
 }
+function onLostCapture(): void {
+  const pending = pendingMove;
+  cancelMoveFrame();
+  if (pending && dragging.value) applyMove(pending.clientX, pending.clientY);
+  dragging.value = false;
+  pointer = undefined;
+}
+onBeforeUnmount(cancelMoveFrame);
 function finish(): void {
   const value = guidedPlacement.value;
   guidedPlacement.value = undefined;
@@ -98,7 +129,7 @@ function keys(event: KeyboardEvent): void {
   if (event.key === "Escape") {
     event.preventDefault();
     cancel();
-  } else if (event.key === "Enter") {
+  } else if (event.key === "Enter" && event.target === root.value) {
     event.preventDefault();
     finish();
   } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
@@ -142,7 +173,7 @@ function keys(event: KeyboardEvent): void {
     @pointermove.stop="move"
     @pointerup.stop="up"
     @pointercancel.stop="up"
-    @lostpointercapture="dragging = false"
+    @lostpointercapture="onLostCapture"
     @click.stop
     @keydown.stop="keys"
   >
@@ -167,7 +198,9 @@ function keys(event: KeyboardEvent): void {
     >
     <span v-else class="placement-box" :style="boxStyle" />
     <div class="placement-controls" @pointerdown.stop @click.stop>
-      <span>{{ guidedPlacement?.label }}</span>
+      <span class="placement-controls__label" :title="guidedPlacement?.label">{{
+        guidedPlacement?.label
+      }}</span>
       <UiButton size="sm" @click="finish">Done</UiButton>
       <UiButton size="sm" variant="ghost" @click="cancel">Cancel</UiButton>
     </div>
@@ -212,14 +245,33 @@ function keys(event: KeyboardEvent): void {
   left: 0;
   right: 0;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
-  padding: var(--space-2);
-  background: var(--surface-2);
+  gap: var(--space-1);
+  padding: var(--space-0) var(--space-2);
+  background: var(--surface-overlay);
+  border-top: 1px solid var(--hairline);
   color: var(--ink);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   cursor: default;
+}
+.placement-controls__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.placement-controls :deep(.ui-btn) {
+  min-height: var(--control-h-xs);
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+}
+@media (pointer: coarse) {
+  .placement-controls :deep(.ui-btn) {
+    min-height: var(--control-h-touch);
+    padding: 0 var(--space-3);
+  }
 }
 </style>

@@ -431,6 +431,8 @@ for (const [width, height] of [
     if (width <= 600 && !(await parts.isVisible()))
       await page.getByTestId("workspace-parts").click();
     await expect(parts).toBeVisible();
+    const stateToggle = parts.getByTestId("parts-toggle-game-state");
+    if ((await stateToggle.getAttribute("aria-expanded")) === "false") await stateToggle.click();
     const flag = parts
       .locator(".game-state > .state-row")
       .getByRole("button", { name: "chime_done Flag 204", exact: true });

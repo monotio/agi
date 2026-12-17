@@ -429,39 +429,90 @@ function bandEdges(
   ];
 }
 
+function containsRegion(cell: CelRegion, part: CelRegion): boolean {
+  return (
+    part.x >= cell.x &&
+    part.y >= cell.y &&
+    part.x + part.width <= cell.x + cell.width &&
+    part.y + part.height <= cell.y + cell.height
+  );
+}
+
 /** Keep sheets with uneven spacing when rows and poses are separated by clear gutters. */
 function sheetRegions(
   components: readonly CelRegion[],
+  mask: Uint8Array,
   width: number,
   height: number,
   rows: number,
   columns: number,
-  grid: CelRegion[],
-): CelRegion[] {
+): CelRegion[] | null {
+  const nominalRows = Array.from({ length: rows + 1 }, (_, row) =>
+    row === rows ? height : Math.floor((row * height) / rows),
+  );
+  const nominalCols = Array.from({ length: columns + 1 }, (_, col) =>
+    col === columns ? width : Math.floor((col * width) / columns),
+  );
+  // Prefer unambiguous vertical row gutters first so drifting rows with detached
+  // accessories stay grouped together; fall back to nominal rows when projections touch.
   const rowEdges =
     rows === 1
       ? [0, height]
-      : bandEdges(
+      : (bandEdges(
           components.map(({ y, height: h }) => [y, y + h] as const),
           rows,
           height,
-        );
-  if (!rowEdges) return grid;
+        ) ?? nominalRows);
   const regions: CelRegion[] = [];
   for (let row = 0; row < rows; row++) {
     const y0 = rowEdges[row]!;
     const y1 = rowEdges[row + 1]!;
     const rowComponents =
       rows === 1 ? components : components.filter(({ y, height: h }) => y >= y0 && y + h <= y1);
-    const colEdges =
-      bandEdges(
-        rowComponents.map(({ x, width: w }) => [x, x + w] as const),
-        columns,
-        width,
-      ) ??
-      Array.from({ length: columns + 1 }, (_, col) =>
-        col === columns ? width : Math.floor((col * width) / columns),
-      );
+    const nominalRowCells: CelRegion[] = Array.from({ length: columns }, (_, col) => ({
+      x: nominalCols[col]!,
+      y: y0,
+      width: nominalCols[col + 1]! - nominalCols[col]!,
+      height: y1 - y0,
+    }));
+    // On multi-row sheets, keep nominal columns for any row whose poses already sit
+    // cleanly inside every nominal cell (so detached parts or touching x-projections
+    // cannot mislead gutter inference, and one drifting row never disturbs clean rows).
+    if (
+      rows > 1 &&
+      rowComponents.every((part) => nominalRowCells.some((cell) => containsRegion(cell, part))) &&
+      nominalRowCells.every((cell) => foregroundBounds(mask, width, cell).count > 0)
+    ) {
+      regions.push(...nominalRowCells);
+      continue;
+    }
+    const inferredCols = bandEdges(
+      rowComponents.map(({ x, width: w }) => [x, x + w] as const),
+      columns,
+      width,
+    );
+    if (inferredCols && rows > 1) {
+      // Guard against silently merging two poses and splitting another when a stray
+      // boundary pixel knocks a multi-row sheet out of its nominal column grid:
+      // each inferred cell's actual pose center must map to its matching nominal column.
+      const posesAligned = Array.from({ length: columns }, (_, col) => {
+        const x0 = inferredCols[col]!;
+        const x1 = inferredCols[col + 1]!;
+        let minX = width;
+        let maxX = -1;
+        for (const part of rowComponents) {
+          if (part.x >= x0 && part.x + part.width <= x1) {
+            if (part.x < minX) minX = part.x;
+            if (part.x + part.width > maxX) maxX = part.x + part.width;
+          }
+        }
+        if (maxX <= minX) return false;
+        const poseCenter = (minX + maxX) / 2;
+        return Math.floor((poseCenter * columns) / width) === col;
+      }).every(Boolean);
+      if (!posesAligned) return null;
+    }
+    const colEdges = inferredCols ?? nominalCols;
     for (let col = 0; col < columns; col++) {
       regions.push({
         x: colEdges[col]!,
@@ -551,19 +602,10 @@ export function prepareGeneratedView(
       (areas[Math.floor((areas.length - 1) / 2)] ?? 0)) /
     2;
   const components = removeSourceSpeckles(mask, width, height, median * 0.02);
-  const regions = sheetRegions(components, width, height, rows, columns, grid);
-  if (
-    components.some(
-      (part) =>
-        !regions.some(
-          (cell) =>
-            part.x >= cell.x &&
-            part.y >= cell.y &&
-            part.x + part.width <= cell.x + cell.width &&
-            part.y + part.height <= cell.y + cell.height,
-        ),
-    )
-  )
+  const fits = (cells: readonly CelRegion[]) =>
+    components.every((part) => cells.some((cell) => containsRegion(cell, part)));
+  const regions = sheetRegions(components, mask, width, height, rows, columns);
+  if (!regions || !fits(regions))
     fail("a figure crosses a cell boundary. Generate a sheet with empty gutters between poses.");
 
   const frames = regions.map((region, i) => {

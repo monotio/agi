@@ -116,22 +116,31 @@ function onKeydown(event: KeyboardEvent): void {
 <template>
   <section class="scrubber" aria-label="Draw order">
     <div class="scrubber__transport">
-      <UiIconButton icon="skip-back" label="First" size="sm" @click="playhead = 0" />
+      <UiIconButton
+        icon="skip-back"
+        label="First"
+        shortcut="Home"
+        size="sm"
+        @click="playhead = 0"
+      />
       <UiIconButton
         icon="chevron-left"
         label="Earlier shape"
+        shortcut=","
         size="sm"
         @click="playhead = back(playhead)"
       />
       <UiIconButton
         icon="chevron-right"
         label="Later shape"
+        shortcut="."
         size="sm"
         @click="playhead = ahead(playhead)"
       />
       <UiIconButton
         icon="skip-forward"
         label="Back to the end"
+        shortcut="End"
         size="sm"
         @click="playhead = total"
       />
@@ -194,11 +203,11 @@ function onKeydown(event: KeyboardEvent): void {
 <style scoped>
 .scrubber {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) 220px;
+  grid-template-columns: auto minmax(0, 1fr) minmax(120px, 180px);
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-1) var(--space-3);
   height: 100%;
-  padding: var(--space-3) var(--space-5);
+  padding: var(--space-1) var(--space-3);
   border-top: 1px solid var(--hairline);
   background: var(--surface-1);
   box-sizing: border-box;
@@ -209,7 +218,7 @@ function onKeydown(event: KeyboardEvent): void {
 }
 .scrubber__track {
   position: relative;
-  height: 48px;
+  height: 30px;
   cursor: ew-resize;
   touch-action: none;
   outline: 0;
@@ -220,9 +229,9 @@ function onKeydown(event: KeyboardEvent): void {
 }
 .scrubber__ticks {
   position: absolute;
-  inset: 0 0 6px;
+  inset: 0 0 4px;
   width: 100%;
-  height: calc(100% - 6px);
+  height: calc(100% - 4px);
 }
 .scrubber__tick {
   opacity: 0.9;
@@ -248,8 +257,8 @@ function onKeydown(event: KeyboardEvent): void {
 }
 .scrubber__playhead {
   position: absolute;
-  top: -4px;
-  bottom: -4px;
+  top: -2px;
+  bottom: -2px;
   width: 2px;
   margin-left: -1px;
   border-radius: var(--radius-sm);
@@ -259,10 +268,10 @@ function onKeydown(event: KeyboardEvent): void {
 .scrubber__playhead::before {
   content: "";
   position: absolute;
-  top: -3px;
-  left: -4px;
-  width: 10px;
-  height: 10px;
+  top: -2px;
+  left: -3px;
+  width: 8px;
+  height: 8px;
   border-radius: var(--radius-sm);
   background: var(--action);
 }

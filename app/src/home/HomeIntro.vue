@@ -282,7 +282,15 @@ watch(whatsNewOpen, (isOpen) => {
   }
 });
 
+const primaryDisabled = computed(
+  () =>
+    libraryActionBusy.value ||
+    importBusy.value ||
+    (!last.value && catalogBusy.value[featuredCatalog.id] === true),
+);
+
 function onPrimary(): void {
+  if (primaryDisabled.value) return;
   const record = last.value?.record;
   if (record) void playGuarded(record.game.identity.project, onResumeAutosave);
   else
@@ -305,9 +313,7 @@ function onPrimary(): void {
           icon="play"
           class="intro-cta"
           data-testid="intro-primary"
-          :disabled="
-            libraryActionBusy || importBusy || (!last && catalogBusy[featuredCatalog.id] === true)
-          "
+          :disabled="primaryDisabled"
           @click="onPrimary"
         >
           {{
@@ -376,7 +382,14 @@ function onPrimary(): void {
     </div>
 
     <figure class="continue" data-testid="home-continue">
-      <div class="continue-screen">
+      <button
+        type="button"
+        class="continue-screen"
+        :class="{ 'continue-screen--playable': !primaryDisabled }"
+        :disabled="primaryDisabled"
+        :aria-label="`Open ${last ? last.title : featuredCatalog.title}`"
+        @click="onPrimary"
+      >
         <img
           v-if="last?.screen"
           :src="last.screen"
@@ -388,7 +401,10 @@ function onPrimary(): void {
           :alt="`${featuredCatalog.title} opening room`"
         />
         <div v-else class="continue-empty" aria-hidden="true"></div>
-      </div>
+        <span v-if="!primaryDisabled" class="continue-pill" aria-hidden="true">
+          <UiIcon name="play" :size="16" />{{ last && !last.older ? "Continue" : "Play" }}
+        </span>
+      </button>
       <figcaption class="continue-meta">
         <div class="continue-text">
           <strong>{{ last ? last.title : featuredCatalog.title }}</strong>
@@ -408,13 +424,13 @@ function onPrimary(): void {
 <style scoped>
 .intro {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  gap: var(--space-9);
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr);
+  gap: var(--space-7);
   align-items: center;
-  padding: var(--space-6) 0 0;
+  padding: var(--space-2) 0 0;
 }
 .intro-title {
-  margin: 0 0 var(--space-6);
+  margin: 0 0 var(--space-4);
   line-height: 0;
 }
 /* Visually hidden, still the heading's accessible name. */
@@ -428,7 +444,7 @@ function onPrimary(): void {
 }
 .intro-line {
   max-width: 34rem;
-  margin: 0 0 var(--space-7);
+  margin: 0 0 var(--space-5);
   color: var(--ink-2);
   font-size: var(--text-lg);
   line-height: var(--leading);
@@ -454,7 +470,7 @@ function onPrimary(): void {
   text-align: left;
 }
 .intro-release-row {
-  margin-top: var(--space-4);
+  margin-top: var(--space-3);
 }
 .intro-release {
   display: inline-flex;
@@ -498,15 +514,76 @@ function onPrimary(): void {
 }
 .continue {
   min-width: 0;
+  width: 100%;
+  max-width: 420px;
+  justify-self: end;
   margin: 0;
   overflow: hidden;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-lg);
   background: var(--surface-1);
+  transition: border-color var(--duration-fast) var(--ease-out);
+}
+.continue:hover {
+  border-color: var(--hairline-strong);
 }
 .continue-screen {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
   aspect-ratio: 8 / 5;
   background: var(--agi-0);
+  font: inherit;
+  text-align: left;
+}
+.continue-screen:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.continue-screen--playable {
+  cursor: pointer;
+}
+.continue-screen--playable::after {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  content: "";
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.continue-pill {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-5) var(--space-2) var(--space-4);
+  border: 1px solid var(--action-line);
+  border-radius: var(--radius-pill);
+  color: var(--action);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-pop);
+  font: var(--weight-semibold) var(--text-sm) / var(--leading-tight) var(--font-sans);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(0.96);
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+.continue-screen--playable:is(:hover, :focus-visible) .continue-pill {
+  opacity: 1;
+  transform: translate(-50%, -50%);
+}
+.continue-screen--playable:is(:hover, :focus-visible)::after {
+  opacity: 0.5;
 }
 .continue-screen img {
   display: block;
@@ -523,8 +600,8 @@ function onPrimary(): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-5);
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
 }
 .continue-text {
   display: flex;
@@ -544,8 +621,12 @@ function onPrimary(): void {
 @media (max-width: 860px) {
   .intro {
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-7);
+    gap: var(--space-6);
     padding: var(--space-3) 0 0;
+  }
+  .continue {
+    max-width: none;
+    justify-self: stretch;
   }
 }
 @media (max-width: 560px) {

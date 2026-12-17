@@ -52,6 +52,8 @@ const draftImage = ref<AiImageSettings>(resolveImageSettings(settings));
 const draftBudget = ref(budgetUsd);
 const previousAgentProvider = ref<AiSettingsProvider>(settings.provider);
 const imageCustomized = ref(false);
+const showAgentKey = ref(false);
+const showImageKey = ref(false);
 
 const imageSharesAgentKey = computed(() => draft.value.provider === draftImage.value.provider);
 const imageProviderLabel = computed(() => PROVIDER_LABELS[draftImage.value.provider]);
@@ -64,6 +66,8 @@ function show(): void {
   draftImage.value = resolveImageSettings(settings);
   previousAgentProvider.value = settings.provider;
   imageCustomized.value = false;
+  showAgentKey.value = false;
+  showImageKey.value = false;
   draftBudget.value = budgetUsd;
   open.value = true;
 }
@@ -73,6 +77,8 @@ function close(): void {
 }
 
 function onAgentProviderChange(): void {
+  showAgentKey.value = false;
+  showImageKey.value = false;
   const prev = previousAgentProvider.value;
   const next = draft.value.provider;
   previousAgentProvider.value = next;
@@ -95,6 +101,8 @@ function applyModelDefault(): void {
 }
 
 function onImageProviderChange(): void {
+  showAgentKey.value = false;
+  showImageKey.value = false;
   imageCustomized.value = true;
   draftImage.value.model = DEFAULT_IMAGE_MODELS[draftImage.value.provider];
 }
@@ -144,52 +152,69 @@ defineExpose({ show, close });
           <option value="gemini">Google Gemini</option>
           <option v-if="allowStub" value="stub">Offline test provider</option>
         </UiSelect>
-        <label for="ai-model">Model</label>
-        <UiSelect
-          id="ai-model"
-          v-model="draft.profiles[draft.provider].model"
-          block
-          data-testid="model-select"
-          @change="applyModelDefault"
-        >
-          <option v-for="option in models[draft.provider]" :key="option.id" :value="option.id">
-            {{ option.label }}
-          </option>
-        </UiSelect>
-        <template v-if="draft.provider !== 'stub'">
-          <label for="ai-effort">Reasoning effort</label>
-          <UiSelect
-            id="ai-effort"
-            v-model="draft.profiles[draft.provider].effort"
-            block
-            data-testid="effort-select"
-          >
-            <option
-              v-for="effort in modelEffortOptions(draft.profiles[draft.provider].model)"
-              :key="effort"
-              :value="effort"
+        <div class="ai-pair" :class="{ 'ai-pair--single': draft.provider === 'stub' }">
+          <div class="ai-field">
+            <label for="ai-model">Model</label>
+            <UiSelect
+              id="ai-model"
+              v-model="draft.profiles[draft.provider].model"
+              block
+              data-testid="model-select"
+              @change="applyModelDefault"
             >
-              {{ effort }}
-              {{
-                effort === defaultModelEffort(draft.profiles[draft.provider].model)
-                  ? "(default)"
-                  : ""
-              }}
-            </option>
-          </UiSelect>
+              <option v-for="option in models[draft.provider]" :key="option.id" :value="option.id">
+                {{ option.label }}
+              </option>
+            </UiSelect>
+          </div>
+          <div v-if="draft.provider !== 'stub'" class="ai-field">
+            <label for="ai-effort">Reasoning effort</label>
+            <UiSelect
+              id="ai-effort"
+              v-model="draft.profiles[draft.provider].effort"
+              block
+              data-testid="effort-select"
+            >
+              <option
+                v-for="effort in modelEffortOptions(draft.profiles[draft.provider].model)"
+                :key="effort"
+                :value="effort"
+              >
+                {{ effort }}
+                {{
+                  effort === defaultModelEffort(draft.profiles[draft.provider].model)
+                    ? "(default)"
+                    : ""
+                }}
+              </option>
+            </UiSelect>
+          </div>
+        </div>
+        <template v-if="draft.provider !== 'stub'">
           <div class="field-label-row">
             <label for="ai-api-key">API key</label>
             <a :href="API_KEY_URLS[draft.provider]" target="_blank" rel="noopener noreferrer">
               Get an API key
             </a>
           </div>
-          <UiInput
-            id="ai-api-key"
-            v-model="draft.profiles[draft.provider].apiKey"
-            type="password"
-            autocomplete="off"
-            data-testid="api-key-input"
-          />
+          <div class="api-key-row">
+            <UiInput
+              id="ai-api-key"
+              v-model="draft.profiles[draft.provider].apiKey"
+              :type="showAgentKey ? 'text' : 'password'"
+              autocomplete="off"
+              data-testid="api-key-input"
+            />
+            <UiButton
+              size="sm"
+              variant="ghost"
+              :aria-label="showAgentKey ? 'Hide API key' : 'Show API key'"
+              data-testid="api-key-toggle"
+              @click="showAgentKey = !showAgentKey"
+            >
+              {{ showAgentKey ? "Hide" : "Show" }}
+            </UiButton>
+          </div>
           <p class="privacy-note" data-testid="api-key-note">
             Saved in this browser and sent only to {{ PROVIDER_LABELS[draft.provider] }} with each
             request.
@@ -202,33 +227,39 @@ defineExpose({ show, close });
           <h3 id="ai-images-heading">Images</h3>
           <p class="section-note">Creates room art, characters and reference images.</p>
         </div>
-        <label for="ai-image-provider">Provider</label>
-        <UiSelect
-          id="ai-image-provider"
-          v-model="draftImage.provider"
-          block
-          data-testid="image-provider-select"
-          @change="onImageProviderChange"
-        >
-          <option value="gemini">Google Gemini</option>
-          <option value="openai">OpenAI</option>
-        </UiSelect>
-        <label for="ai-image-model">Model</label>
-        <UiSelect
-          id="ai-image-model"
-          v-model="draftImage.model"
-          block
-          data-testid="image-model-select"
-          @change="onImageModelChange"
-        >
-          <option
-            v-for="option in imageOptionsFor(draftImage.provider)"
-            :key="option.id"
-            :value="option.id"
-          >
-            {{ option.label }}
-          </option>
-        </UiSelect>
+        <div class="ai-pair">
+          <div class="ai-field">
+            <label for="ai-image-provider">Provider</label>
+            <UiSelect
+              id="ai-image-provider"
+              v-model="draftImage.provider"
+              block
+              data-testid="image-provider-select"
+              @change="onImageProviderChange"
+            >
+              <option value="gemini">Google Gemini</option>
+              <option value="openai">OpenAI</option>
+            </UiSelect>
+          </div>
+          <div class="ai-field">
+            <label for="ai-image-model">Model</label>
+            <UiSelect
+              id="ai-image-model"
+              v-model="draftImage.model"
+              block
+              data-testid="image-model-select"
+              @change="onImageModelChange"
+            >
+              <option
+                v-for="option in imageOptionsFor(draftImage.provider)"
+                :key="option.id"
+                :value="option.id"
+              >
+                {{ option.label }}
+              </option>
+            </UiSelect>
+          </div>
+        </div>
         <p v-if="imageSharesAgentKey" class="privacy-note" data-testid="image-key-shared">
           Uses your {{ imageProviderLabel }} API key.
         </p>
@@ -244,13 +275,24 @@ defineExpose({ show, close });
               {{ imageApiKeyLinkLabel }}
             </a>
           </div>
-          <UiInput
-            id="ai-image-api-key"
-            v-model="draft.profiles[draftImage.provider].apiKey"
-            type="password"
-            autocomplete="off"
-            data-testid="image-api-key-input"
-          />
+          <div class="api-key-row">
+            <UiInput
+              id="ai-image-api-key"
+              v-model="draft.profiles[draftImage.provider].apiKey"
+              :type="showImageKey ? 'text' : 'password'"
+              autocomplete="off"
+              data-testid="image-api-key-input"
+            />
+            <UiButton
+              size="sm"
+              variant="ghost"
+              :aria-label="showImageKey ? 'Hide image API key' : 'Show image API key'"
+              data-testid="image-api-key-toggle"
+              @click="showImageKey = !showImageKey"
+            >
+              {{ showImageKey ? "Hide" : "Show" }}
+            </UiButton>
+          </div>
           <p class="privacy-note" data-testid="image-api-key-note">
             Saved in this browser and sent only to {{ imageProviderLabel }} with each request.
           </p>
@@ -343,10 +385,38 @@ label {
 .field-label-row label {
   margin-top: 0;
 }
-/* The connection form keeps touch-size controls at every pointer. */
+.ai-pair {
+  display: grid;
+  gap: var(--space-2) var(--space-3);
+}
+.ai-field {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.api-key-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.api-key-row :deep(.ui-input) {
+  flex: 1;
+  min-width: 0;
+}
+@media (min-width: 520px) {
+  .ai-pair:not(.ai-pair--single) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .ai-settings-form :deep(.ui-input),
 .ai-settings-form :deep(.ui-select__control) {
-  min-height: var(--control-h-touch);
+  min-height: var(--control-h);
+}
+@media (pointer: coarse) {
+  .ai-settings-form :deep(.ui-input),
+  .ai-settings-form :deep(.ui-select__control) {
+    min-height: var(--control-h-touch);
+  }
 }
 a {
   color: var(--action);

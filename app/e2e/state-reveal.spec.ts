@@ -27,6 +27,7 @@ for (const [width, height] of [[1440, 900]] as const) {
     await replaceWorkspaceDocument(page, "logic:1", source);
     await showParts(page, width);
     const parts = page.getByTestId("parts-list");
+    await parts.getByTestId("parts-toggle-game-state").click();
     await parts.getByRole("button", { name: "chime_done Flag 204", exact: true }).click();
     const state = page.getByTestId("workspace-state");
     await expect(page.getByTestId("project-tab-state")).toHaveAttribute("aria-selected", "true");
@@ -200,6 +201,7 @@ test.describe("touch phone", () => {
     await start(page);
     await showParts(page, 390);
     const parts = page.getByTestId("parts-list");
+    await parts.getByTestId("parts-toggle-game-state").tap();
     await parts.getByRole("button", { name: "chime_done Flag 204", exact: true }).tap();
     const entry = page.getByTestId("state-flag-204");
     await expect(page.getByTestId("project-tab-state")).toHaveAttribute("aria-selected", "true");

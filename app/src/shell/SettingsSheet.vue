@@ -34,6 +34,7 @@ import { useClickWalk } from "../settings/clickWalk.ts";
 import type { UnbuiltRoomExit } from "../../../src/agent/roomFlow.ts";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { useAiSettings } from "../settings/useAiSettings.ts";
+import { useShell } from "./useShell.ts";
 import { useShellBridge } from "./shellBridge.ts";
 import { nextAudioMode, soundChipLabel, soundFamily } from "../audio/useAudioController.ts";
 
@@ -67,6 +68,7 @@ function onSoundToggle(): void {
   if (!toggleMute()) void resumeAudio();
 }
 const { aiModelLabel, aiSettingsUnavailable, openAiSettings } = useAiSettings();
+const shell = useShell();
 const bridge = useShellBridge();
 const { formatOnLeaving, setFormatOnLeaving } = useLogicFormatSettings();
 
@@ -189,6 +191,11 @@ function toggle(from: HTMLElement | null): void {
 function act(run: () => void): void {
   close("stay");
   run();
+}
+
+function onInspectorToggle(next: boolean): void {
+  emit("update:debugOpen", next);
+  if (next) close("trigger");
 }
 
 /** Download… asks which file before the sheet's export-zip goes out. */
@@ -323,7 +330,11 @@ defineExpose({ toggle, close, open });
         </UiSwitch>
       </section>
 
-      <section class="settings-sheet__group" aria-labelledby="settings-editor">
+      <section
+        v-if="state.phase === 'running' && shell.mode.value === 'create'"
+        class="settings-sheet__group"
+        aria-labelledby="settings-editor"
+      >
         <h3 id="settings-editor">LOGIC editor</h3>
         <UiSwitch
           class="settings-row"
@@ -494,7 +505,7 @@ defineExpose({ toggle, close, open });
               class="settings-row"
               data-testid="settings-inspect"
               :model-value="debugOpen"
-              @update:model-value="emit('update:debugOpen', $event)"
+              @update:model-value="onInspectorToggle"
             >
               Inspector<small>Priority layers, state and trace</small>
             </UiSwitch>
@@ -582,11 +593,11 @@ defineExpose({ toggle, close, open });
 .settings-sheet__group {
   display: grid;
   gap: var(--space-0);
-  padding: var(--space-2) var(--space-2) var(--space-3);
+  padding: var(--space-2);
   border-top: 1px solid var(--hairline);
 }
 .settings-sheet__group h3 {
-  margin: var(--space-2) var(--space-3) var(--space-1);
+  margin: var(--space-1) var(--space-3);
   color: var(--ink-3);
   font: var(--weight-bold) var(--text-2xs) / 1 var(--font-sans);
   letter-spacing: var(--tracking-caps);
@@ -611,18 +622,24 @@ defineExpose({ toggle, close, open });
 .settings-sheet .settings-row {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-3);
   width: 100%;
-  min-height: var(--control-h-touch);
+  min-height: 36px;
   box-sizing: border-box;
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border: 0;
   border-radius: var(--radius);
   color: var(--ink);
   background: transparent;
-  font: var(--weight-semibold) var(--text-md) / 1.4 var(--font-sans);
+  font: var(--weight-semibold) var(--text-md) / 1.35 var(--font-sans);
   text-align: left;
   cursor: pointer;
+}
+@media (pointer: coarse) {
+  .settings-sheet .settings-row {
+    min-height: var(--control-h-touch);
+    padding: var(--space-3);
+  }
 }
 .settings-sheet .settings-row:hover:not(:disabled) {
   background: var(--surface-3);

@@ -100,7 +100,7 @@ test("archive preparation refuses an image fan-out that would exceed the import 
   const { data } = fixture();
   data.provider = "openai";
   const image = `data:image/png;base64,${btoa("a".repeat(100_000))}`;
-  const content = Array.from({ length: 64 }, () => ({ type: "input_image", image_url: image }));
+  const content = Array.from({ length: 256 }, () => ({ type: "input_image", image_url: image }));
   data.transcript = [{ role: "user", content }];
 
   await assert.rejects(

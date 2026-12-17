@@ -109,9 +109,9 @@ test.describe("compact layout", () => {
       }
       if (size.width === 1063) {
         await openWorkspaceAgent(page);
-        await page.setViewportSize({ width: 1200, height: 815 });
+        await page.setViewportSize({ width: 1440, height: 815 });
         await expect(page.getByTestId("parts-list")).toBeVisible();
-        await page.setViewportSize({ width: 1199, height: 815 });
+        await page.setViewportSize({ width: 1439, height: 815 });
         await expect(page.getByTestId("parts-list")).toBeHidden();
         await page.setViewportSize(size);
         await page.getByTestId("workspace-parts").click();

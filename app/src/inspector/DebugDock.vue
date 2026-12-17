@@ -208,7 +208,7 @@ onBeforeUnmount(() => {
 
 /* Narrow/portrait screens: the docked position would overflow the viewport,
    so it starts as an in-frame floating panel instead. */
-@media (max-width: 1340px), (orientation: portrait) {
+@media (max-width: 1179px), (orientation: portrait) {
   .debug-dock:not(.floating) {
     top: var(--space-3);
     right: var(--space-3);

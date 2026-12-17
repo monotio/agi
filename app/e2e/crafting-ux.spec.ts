@@ -424,7 +424,7 @@ test("renumbering an unreferenced VIEW can restart instead of asking forever @we
     if (result.status !== "committed") throw new Error(result.status);
   });
   await open(page, "part-view:1");
-  await page.getByTestId("context-more-actions").click();
+  await page.getByTestId("workspace-more").click();
   await page.getByRole("menuitem", { name: "Change number…", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Change number", exact: true });
   await expect(dialog).toBeVisible();

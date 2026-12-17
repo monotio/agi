@@ -322,4 +322,10 @@ function onKey(event: KeyboardEvent): void {
 .room-preview__warn {
   color: var(--warn);
 }
+@media (max-height: 780px) {
+  .room-preview {
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-4);
+  }
+}
 </style>

@@ -5631,3 +5631,60 @@ test("newChat, resume, and deleteChat clear a previous turn's error", async () =
     session.dispose();
   }
 });
+
+test("manual approve is refused while a follow-up edit turn is still running", async () => {
+  const { session } = fixture();
+  let releaseSecondTurn!: () => void;
+  let calls = 0;
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "stub", model: "offline-stub", apiKey: "" }),
+    conversation: () => ({
+      setAvailableTools() {},
+      getTranscript: () => [],
+      async sendUserMessage() {
+        calls++;
+        if (calls === 1) {
+          return {
+            text: "First change ready.",
+            toolCalls: [
+              {
+                id: "w1",
+                name: "write_logic",
+                input: { room: 1, source: 'if (said("look")) { print("Bright room."); } return;' },
+              },
+              { id: "f1", name: "finish", input: { testReasons: null } },
+            ],
+          };
+        }
+        await new Promise<void>((resolve) => {
+          releaseSecondTurn = resolve;
+        });
+        return { text: "Answered.", toolCalls: [] };
+      },
+      appendToolResults() {},
+      async complete() {
+        return { text: "First change ready.", toolCalls: [] };
+      },
+    }),
+  });
+  try {
+    await agent.send("Make look say Bright room");
+    assert.ok(agent.pending(), "first turn leaves a pending proposal");
+
+    const followUp = agent.send("Also check the door");
+    await Promise.resolve();
+    assert.equal(agent.busy, true);
+    await agent.approve();
+    assert.ok(agent.pending(), "manual approve must leave pending proposal unapplied while busy");
+
+    releaseSecondTurn();
+    await followUp;
+    assert.equal(agent.busy, false);
+    await agent.approve();
+    assert.equal(agent.pending(), null, "manual approve applies once the turn settles");
+  } finally {
+    session.dispose();
+  }
+});

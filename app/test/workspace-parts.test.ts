@@ -22,8 +22,6 @@ test("type sections include room shortcuts and all other resources", () => {
   assert.deepEqual(
     groups.map((g) => g.label),
     [
-      "TOOLS",
-      "GAME STATE",
       "ROOMS",
       "SHARED LOGIC",
       "PICTURES",
@@ -31,23 +29,13 @@ test("type sections include room shortcuts and all other resources", () => {
       "SOUNDS",
       "OBJECTS",
       "WORDS",
+      "GAME STATE",
+      "TOOLS",
     ],
   );
-  // Tools have their own heading; GAME STATE holds only the names.
+  // ROOMS sits first; GAME STATE holds only the names; TOOLS sits at the bottom.
   assert.deepEqual(
-    groups[0]?.entries.map((entry) => [entry.label, entry.key]),
-    [
-      ["Problems", "problems"],
-      ["Messages", "messages"],
-      ["Notes", "notes"],
-    ],
-  );
-  assert.deepEqual(
-    groups[1]?.entries.map((entry) => [entry.label, entry.key]),
-    [["Game state", "state"]],
-  );
-  assert.deepEqual(
-    groups[2]?.entries.map((e) => [e.label, e.key, e.live]),
+    groups[0]?.entries.map((e) => [e.label, e.key, e.live]),
     [
       ["Meadow · Room 1", "logic:1", true],
       ["PICTURE 3", "picture:3", false],
@@ -55,14 +43,26 @@ test("type sections include room shortcuts and all other resources", () => {
     ],
   );
   assert.deepEqual(
-    groups[3]?.entries.map((e) => e.label),
+    groups[1]?.entries.map((e) => e.label),
     ["LOGIC 0", "LOGIC 255"],
   );
   assert.deepEqual(
-    groups[4]?.entries.map((e) => e.key),
+    groups[2]?.entries.map((e) => e.key),
     ["picture:3", "picture:9"],
   );
-  assert.equal(groups[5]?.entries[0]?.label, "Hero · VIEW 0");
+  assert.equal(groups[3]?.entries[0]?.label, "Hero · VIEW 0");
+  assert.deepEqual(
+    groups[7]?.entries.map((entry) => [entry.label, entry.key]),
+    [["Game state", "state"]],
+  );
+  assert.deepEqual(
+    groups[8]?.entries.map((entry) => [entry.label, entry.key]),
+    [
+      ["Problems", "problems"],
+      ["Messages", "messages"],
+      ["Notes", "notes"],
+    ],
+  );
 });
 
 test("a picture shared by rooms remains listed in each room and appears once in quick open", () => {
@@ -74,13 +74,14 @@ test("a picture shared by rooms remains listed in each room and appears once in 
     ],
     currentRoom: 2,
   });
-  assert.equal(groups[2]?.entries.filter((e) => e.key === "picture:4").length, 2);
-  assert.equal(groups[4]?.entries.length, 1);
-  assert.equal(groups[4]?.entries[0]?.secondary, "Room 1, Room 2");
+  assert.equal(groups[0]?.entries.filter((e) => e.key === "picture:4").length, 2);
+  assert.equal(groups[2]?.entries.length, 1);
+  assert.equal(groups[2]?.entries[0]?.secondary, "2 rooms");
+  assert.equal(groups[2]?.entries[0]?.secondaryTitle, "Room 1, Room 2");
   const quick = workspaceOpenParts(groups);
   assert.equal(quick.filter((row) => row.key === "picture:4").length, 1);
   assert.equal(quick.find((row) => row.key === "logic:1")?.label, "Room 1 · LOGIC 1");
-  assert.equal(groups[2]?.entries.find((e) => e.label === "Room 2")?.live, true);
+  assert.equal(groups[0]?.entries.find((e) => e.label === "Room 2")?.live, true);
 });
 
 test("the Objects and Words rows read in sentence case under their headings", () => {
@@ -98,7 +99,7 @@ test("room titles remain data even when their text contains the row separator", 
     rooms: [{ room: 1, title: "Atrium · West", pictures: [] }],
     currentRoom: 1,
   });
-  assert.equal(groups[2]!.entries[0]!.title, "Atrium · West");
+  assert.equal(groups[0]!.entries[0]!.title, "Atrium · West");
 });
 
 test("a blank game's first picture appears under PICTURES with its room", () => {
@@ -125,8 +126,8 @@ test("room shortcuts sort pictures and deleted rooms no longer label their resou
     currentRoom: null,
   });
   assert.deepEqual(
-    groups[2]?.entries.filter((row) => row.key.startsWith("picture:")).map((row) => row.key),
+    groups[0]?.entries.filter((row) => row.key.startsWith("picture:")).map((row) => row.key),
     ["picture:3", "picture:9"],
   );
-  assert.equal(groups[4]?.entries.find((row) => row.key === "picture:7")?.secondary, undefined);
+  assert.equal(groups[2]?.entries.find((row) => row.key === "picture:7")?.secondary, undefined);
 });

@@ -157,6 +157,11 @@ test("generate_picture_art compiles visual + depth priority, reports writtenReso
   assert.equal(result.images?.length, 1);
   const occluders = result.details?.["occluders"] as { priority: number }[];
   assert.ok(occluders.length >= 1 && occluders[0]!.priority >= 12);
+  assert.match(
+    result.message ?? "",
+    /# Priority and control plane[\s\S]*\bend\b/,
+    "response message includes the priority source tail for immediate edit_source follow-ups",
+  );
 
   // Agent can immediately refine the generated picture with edit_source using its returned revision.
   const edit = await executeAgentToolAsync(
@@ -749,6 +754,11 @@ test("toolCatalogWithImageGen and Genesis prompt expose image generation only wh
   assert.match(promptOn, /Image generation is configured for this session \(Nano Banana 3\)/);
   assert.match(promptOn, /generate_picture_art/);
   assert.match(promptOn, /generate_view_art/);
+  assert.match(promptOn, /write_view.*14px/i);
+  const playtestTool = AGENT_TOOLS.find((t) => t.name === "playtest_room")!;
+  assert.match(playtestTool.description, /at most 9 checkpoints total across all steps/);
+  const writeViewTool = AGENT_TOOLS.find((t) => t.name === "write_view")!;
+  assert.match(writeViewTool.description, /tiny geometric props under ~14px tall/);
 });
 
 test("four_direction sheets slice along clear row and column gutters when poses drift across equal thirds", async () => {

@@ -291,7 +291,7 @@ test("Game notes wait for the project to open, so a note typed after it opens wa
     release();
     await expect(notes).toHaveJSProperty("readOnly", false);
     await notes.fill("My first change");
-    await expect(page.getByTestId("workspace-pending")).toHaveText("1 change not in the game yet");
+    await expect(page.getByTestId("workspace-pending")).toHaveText("1 pending");
     await workspaceSaved(page);
     await expect(notes).toHaveValue("My first change");
   } finally {

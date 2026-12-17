@@ -88,6 +88,7 @@ async function messageFillTop(preview: Locator): Promise<number> {
       width: "320px",
       height: "200px",
       maxWidth: "none",
+      maxHeight: "none",
     });
   });
   try {

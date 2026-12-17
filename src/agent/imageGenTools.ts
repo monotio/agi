@@ -40,7 +40,35 @@ import type { AgentSessionState, AgentToolResult } from "./agentState.ts";
 import type { ToolDefinition } from "./tools.ts";
 
 const MAX_VIEW_BYTES = 65_535;
+const MAX_PRIORITY_TAIL_CHARS = 3_000;
 type AgentImageQuality = "low" | "medium" | "high";
+
+/** Extract the `# Priority` source tail (ending in `end`), capped for inline tool feedback. */
+function prioritySourceTail(source: string): string | null {
+  const start = source.indexOf("# Priority");
+  if (start === -1) return null;
+  const section = source.slice(start);
+  if (section.length <= MAX_PRIORITY_TAIL_CHARS) return section;
+  const headerEnd = section.indexOf("\n");
+  const header = headerEnd === -1 ? "# Priority and control plane" : section.slice(0, headerEnd);
+  const note = "# (earlier priority lines omitted; use read_picture for full source)";
+  const budget = Math.max(64, MAX_PRIORITY_TAIL_CHARS - header.length - note.length - 4);
+  const lines = (headerEnd === -1 ? "" : section.slice(headerEnd + 1)).split("\n");
+  const kept: string[] = [];
+  let used = 0;
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i]!;
+    const cost = kept.length > 0 ? line.length + 1 : line.length;
+    if (used + cost > budget) {
+      if (kept.length === 0) kept.push(line.slice(-budget));
+      break;
+    }
+    kept.push(line);
+    used += cost;
+  }
+  kept.reverse();
+  return `${header}\n${note}\n${kept.join("\n")}`;
+}
 
 export interface GeneratedImageBitmap {
   readonly width: number;
@@ -126,7 +154,7 @@ export const IMAGE_GEN_TOOLS: readonly ToolDefinition[] = [
     name: "generate_view_art",
     description: toolDescription(
       "generate_view_art",
-      'Generate 16-colour EGA artwork for VIEW `num` and return a compiled contact sheet, cel dimensions and revision. Prefer `layout: "four_direction"` with `cels: 4` for a walking actor: one sheet writes right, mirrored left, front and back loops together with cel 0 standing. The default `strip` writes one loop or a static prop and can mirror a side loop with `mirrorOppositeLoop: true`. All poses share a scale at AGI\'s 2:1 pixel aspect. Use `replace: false` to preserve other loops. Follow up with `edit_cels` for concrete pixel defects.',
+      'Generate 16-colour EGA artwork for VIEW `num` and return a compiled contact sheet, cel dimensions and revision. Prefer `layout: "four_direction"` with `cels: 4` for a walking actor: one sheet writes right, mirrored left, front and back loops together with cel 0 standing. The default `strip` writes one loop or a static prop and can mirror a side loop with `mirrorOppositeLoop: true`. Reserve generate_view_art for actors and organic creatures; use `write_view` for tiny geometric props. All poses share a scale at AGI\'s 2:1 pixel aspect. Use `replace: false` to preserve other loops. Follow up with `edit_cels` for concrete pixel defects.',
     ),
     parameters: parameterDescriptions("generate_view_art", {
       type: "object",
@@ -360,9 +388,11 @@ async function executeGeneratePictureArt(
   ];
 
   const metricsLine = `Metrics: ${(metrics.fillCoverage * 100).toFixed(0)}% filled, ${metrics.distinctColors} colours, ${metrics.priorityBands} priority bands, ${(metrics.walkableFraction * 100).toFixed(0)}% walkable.`;
+  const priorityTail = prioritySourceTail(vectorized.source);
+  const tailBlock = priorityTail ? `\nPriority source tail:\n${priorityTail}` : "";
   return {
     success: true,
-    message: `Picture ${room} generated with ${generator.model} and vectorized (${vectorized.bytes.length} bytes, ${vectorized.commandCount} commands).\n${metricsLine}\n${feedback.join("\n")}\nInspect the attached comparison image; use edit_source (expectedRevision: "${revision}") for any triggers, water, exits or wall adjustments.`,
+    message: `Picture ${room} generated with ${generator.model} and vectorized (${vectorized.bytes.length} bytes, ${vectorized.commandCount} commands).\n${metricsLine}\n${feedback.join("\n")}${tailBlock}\nInspect the attached comparison image; use edit_source (expectedRevision: "${revision}") for any triggers, water, exits or wall adjustments.`,
     ...(warnings.length > 0 ? { adjustments: warnings } : {}),
     images: [
       {

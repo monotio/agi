@@ -278,9 +278,7 @@ export function readProjectContext(
         let b64 = base64Cache.get(path);
         if (b64 === undefined) {
           const image = entries.get(`${root}${path}`.toUpperCase())!;
-          let binary = "";
-          for (const byte of image) binary += String.fromCharCode(byte);
-          b64 = btoa(binary);
+          b64 = bytesToBase64(image);
           base64Cache.set(path, b64);
         }
         if (object["geminiInlineData"]) {

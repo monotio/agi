@@ -20,6 +20,7 @@ import { pendingReferences, removePendingReference } from "../references/referen
 import AgentReply from "./AgentReply.ts";
 import AgentResult from "./AgentResult.vue";
 import AgentReviewActions from "./AgentReviewActions.vue";
+import { blankAgentOpen } from "./openAgent.ts";
 import {
   AgentTestReviewChanged,
   borrowWorkspaceAgent,
@@ -771,7 +772,22 @@ function currentReviewOwner(): ReviewOwner | undefined {
     creating.value && !editor.readOnly.value,
   );
 }
+const reviewActionsVisible = computed(
+  () =>
+    Boolean(review.value) &&
+    (!resultMessageId.value || review.value?.messageId === resultMessage.value?.id),
+);
+const canManualApprove = computed(
+  () =>
+    creating.value &&
+    !editor.readOnly.value &&
+    !busy.value &&
+    reviewActionsVisible.value &&
+    selected.value.length > 0 &&
+    !(review.value?.stale() ?? true),
+);
 async function approve() {
+  if (!canManualApprove.value) return;
   const captured = currentReviewOwner();
   if (!captured?.writable || !captured.review) return;
   // Apply carries the Tests comparison on screen at the click. The chat banner
@@ -816,9 +832,13 @@ function close() {
 // However the Agent closes in Play (its ×, the bar's Resume, a finished map
 // build), the game takes the keyboard back.
 watch(
-  () => engine.state.powerUp.open,
+  () => (props.session !== undefined ? blankAgentOpen.value : engine.state.powerUp.open),
   (open, wasOpen) => {
-    if (wasOpen && !open && !creating.value) void nextTick().then(() => bridge.focusGameInput());
+    if (wasOpen && !open) {
+      settingsOpen.value = false;
+      chatList.value = false;
+      if (!creating.value) void nextTick().then(() => bridge.focusGameInput());
+    }
   },
 );
 function showRoom(room: number): void {
@@ -833,6 +853,22 @@ function newChat() {
   void action(() => agent.value?.newChat());
   chatList.value = false;
 }
+function toggleChatList(): void {
+  chatList.value = !chatList.value;
+  if (chatList.value) settingsOpen.value = false;
+}
+function toggleSettings(): void {
+  settingsOpen.value = !settingsOpen.value;
+  if (settingsOpen.value) chatList.value = false;
+}
+function runModEnter(): void {
+  if (input.value.trim()) {
+    void send();
+    return;
+  }
+  if (canManualApprove.value) void approve();
+  else void send();
+}
 // Esc belongs to the panel only while focus is inside it: the game, the
 // editors and their popups keep their own Esc.
 function onEscapeKey(event: KeyboardEvent) {
@@ -843,6 +879,10 @@ function onEscapeKey(event: KeyboardEvent) {
     resultMessageId.value = undefined;
     return;
   }
+  if (settingsOpen.value) {
+    settingsOpen.value = false;
+    return;
+  }
   if (chatList.value) {
     chatList.value = false;
     return;
@@ -850,6 +890,7 @@ function onEscapeKey(event: KeyboardEvent) {
   close();
 }
 function keys(event: KeyboardEvent) {
+  if (event.repeat || event.isComposing) return;
   if (event.key === "Escape") {
     onEscapeKey(event);
     return;
@@ -858,8 +899,7 @@ function keys(event: KeyboardEvent) {
   if (event.key === "Enter") {
     event.preventDefault();
     event.stopPropagation();
-    if (review.value) void approve();
-    else void send();
+    runModEnter();
   }
   if (event.key.toLowerCase() === "n") {
     event.preventDefault();
@@ -873,10 +913,25 @@ const offApprove = commands?.register({
   id: "agent.approve",
   title: "Approve changes",
   keys: [{ key: "Mod+Enter", textInput: true }],
-  when: (context) => context.agentFocus === true && !context.dialogOpen,
+  when: (context) =>
+    context.agentFocus === true &&
+    !context.dialogOpen &&
+    canManualApprove.value &&
+    !input.value.trim(),
   run: () => {
-    if (review.value) void approve();
-    else void send();
+    if (canManualApprove.value) void approve();
+  },
+});
+const offSend = commands?.register({
+  id: "agent.send",
+  title: "Send message",
+  keys: [{ key: "Mod+Enter", textInput: true }],
+  when: (context) =>
+    context.agentFocus === true &&
+    !context.dialogOpen &&
+    (!canManualApprove.value || Boolean(input.value.trim())),
+  run: () => {
+    void send();
   },
 });
 const offNewChat = commands?.register({
@@ -890,6 +945,7 @@ onBeforeUnmount(() => {
   retired = true;
   off?.();
   offApprove?.();
+  offSend?.();
   offNewChat?.();
 });
 </script>
@@ -910,18 +966,37 @@ onBeforeUnmount(() => {
       >
         Agent
       </h2>
+      <button
+        type="button"
+        class="agent-panel__status"
+        data-testid="agent-header-status"
+        :title="
+          creating
+            ? `${settings.aiModelLabel.value} · ${autoApprove ? VOCABULARY.autoApprove.label : VOCABULARY.review.label}`
+            : settings.aiModelLabel.value
+        "
+        @click="toggleSettings"
+      >
+        <span class="agent-panel__status-model">{{ settings.aiModelLabel.value }}</span>
+        <span
+          v-if="creating"
+          class="agent-panel__status-mode"
+          :class="{ 'agent-panel__status-mode--auto': autoApprove }"
+          >{{ autoApprove ? "Auto" : "Review" }}</span
+        >
+      </button>
       <UiIconButton
         icon="history"
         label="Chats"
         size="sm"
         :aria-expanded="chatList"
-        @click="chatList = !chatList"
+        @click="toggleChatList"
       /><UiIconButton
         icon="settings"
         label="Agent settings"
         size="sm"
         :aria-expanded="settingsOpen"
-        @click="settingsOpen = !settingsOpen"
+        @click="toggleSettings"
       />
       <UiIconButton
         icon="x"
@@ -1008,6 +1083,7 @@ onBeforeUnmount(() => {
       :creating
       :disabled="editor.readOnly.value || busy || !selected.length"
       :stale="review.stale()"
+      :show-shortcut="canManualApprove && !input.trim()"
       @apply="approve"
       @reject="reject"
       @create="shell.setMode('create')"
@@ -1236,7 +1312,10 @@ onBeforeUnmount(() => {
           variant="primary"
           :disabled="!canSend || !input.trim() || !settings.aiConfigured.value"
           data-testid="agent-send"
-          >{{ busy ? "Send next step" : "Send" }}</UiButton><UiKbd>⌘↵</UiKbd>
+          >{{ busy ? "Send next step" : "Send" }}</UiButton><UiKbd
+          v-if="!canManualApprove || Boolean(input.trim())"
+          >⌘↵</UiKbd
+        >
       </div>
     </form>
     <section
@@ -1256,6 +1335,7 @@ onBeforeUnmount(() => {
         :creating
         :disabled="editor.readOnly.value || busy || !selected.length"
         :stale="review.stale()"
+        :show-shortcut="canManualApprove && !input.trim()"
         @apply="approve"
         @reject="reject"
         @create="shell.setMode('create')"

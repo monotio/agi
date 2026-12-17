@@ -709,22 +709,31 @@ onMounted(() => {
     />
   </div>
   <p class="sr-only" aria-live="polite" aria-atomic="true">{{ live }}</p>
-  <p id="sound-grid-keys" class="sound-grid-help">
+  <p id="sound-grid-keys" class="sr-only">
     Enter toggles a note. Drag a note to move it or its right edge to change length. Alt/Option +
     drag ignores snap. Shift + ← → changes length; Alt/Option + ↑ ↓ changes octave. Space plays.
   </p>
 </template>
 <style scoped>
 .sound-roll {
-  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-x: auto;
+  overflow-y: hidden;
   background: var(--surface-sunken);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-sm);
 }
 .tone-roll {
+  flex: 1 1 200px;
+  min-height: 120px;
   overflow-y: auto;
   overflow-x: hidden;
-  max-height: clamp(200px, calc(100dvh - 480px), 420px);
+}
+.sound-roll > canvas {
+  flex: none;
 }
 canvas {
   display: block;
@@ -734,11 +743,6 @@ canvas {
 canvas:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
-}
-.sound-grid-help {
-  margin: var(--space-3) 0;
-  font-size: var(--text-xs);
-  color: var(--ink-2);
 }
 .sr-only {
   position: absolute;

@@ -25,6 +25,7 @@ const open = defineModel<boolean>("open", { required: true });
 
 const {
   state,
+  getBootedGame,
   pauseEngine,
   resumeEngine,
   sendDirection,
@@ -63,8 +64,7 @@ const exportDisabledReason = computed(() => {
   if (state.walkthrough.active) return "Stop the walkthrough before exporting a save file.";
   return "";
 });
-const importDisabledReason = computed(() => {
-  if (busy.value) return "A save file action is in progress.";
+const importStateBlockReason = computed(() => {
   if (unsupportedProfile.value)
     return "PC booter 2.001 saves to floppy disk sectors; it has no standalone .SAV file.";
   if (isCreateMode.value) return "Switch to Play before importing a save file.";
@@ -73,6 +73,10 @@ const importDisabledReason = computed(() => {
   if (state.otherTab)
     return "This game is open in another tab. Take back control in this tab before importing a save.";
   return "";
+});
+const importDisabledReason = computed(() => {
+  if (busy.value) return "A save file action is in progress.";
+  return importStateBlockReason.value;
 });
 
 function syncPause(): void {
@@ -180,12 +184,18 @@ async function onFileSelected(event: Event): Promise<void> {
     return;
   }
   const token = ++requestToken;
+  const bootedGame = getBootedGame();
   busy.value = true;
   try {
     const buffer = await file.arrayBuffer();
-    if (token !== requestToken) return;
+    if (token !== requestToken || getBootedGame() !== bootedGame) return;
+    const blockedReason = importStateBlockReason.value;
+    if (blockedReason) {
+      error.value = blockedReason;
+      return;
+    }
     const result = await importOriginalSavFile(new Uint8Array(buffer));
-    if (token !== requestToken) return;
+    if (token !== requestToken || getBootedGame() !== bootedGame) return;
     if (!result.ok) {
       error.value = result.error || "That save file could not be loaded into this game.";
       return;
@@ -235,26 +245,31 @@ function onDialogClosed(): void {
         <p class="sav-dialog__hint">
           Download an original interpreter save file for DOS, Amiga or Apple IIgs.
         </p>
-        <label class="sav-dialog__field">
-          <span>Description</span>
-          <UiInput
-            size="sm"
-            v-model="description"
-            type="text"
-            maxlength="30"
-            :disabled="busy || unsupportedProfile"
-            data-testid="sav-description"
-          />
-        </label>
-        <UiButton
-          variant="primary"
-          :disabled="exportDisabledReason !== ''"
-          :title="exportDisabledReason"
-          data-testid="sav-export-btn"
-          @click="void onExport()"
-        >
-          Export .SAV
-        </UiButton>
+        <form class="sav-dialog__export" @submit.prevent="void onExport()">
+          <label class="sav-dialog__field">
+            <span>Description</span>
+            <UiInput
+              size="sm"
+              v-model="description"
+              type="text"
+              maxlength="30"
+              :disabled="busy || unsupportedProfile"
+              data-testid="sav-description"
+            />
+          </label>
+          <UiButton
+            type="submit"
+            variant="primary"
+            :disabled="exportDisabledReason !== ''"
+            :title="exportDisabledReason"
+            data-testid="sav-export-btn"
+          >
+            Export .SAV
+          </UiButton>
+          <p v-if="exportDisabledReason" class="sav-dialog__reason" data-testid="sav-export-reason">
+            {{ exportDisabledReason }}
+          </p>
+        </form>
       </section>
 
       <section class="sav-dialog__section">
@@ -278,6 +293,13 @@ function onDialogClosed(): void {
         >
           Choose save file…
         </UiButton>
+        <p
+          v-if="importDisabledReason && importDisabledReason !== exportDisabledReason"
+          class="sav-dialog__reason"
+          data-testid="sav-import-reason"
+        >
+          {{ importDisabledReason }}
+        </p>
       </section>
     </div>
 
@@ -316,6 +338,15 @@ function onDialogClosed(): void {
 .sav-dialog__hint {
   margin: 0;
   color: var(--ink-2);
+  font-size: var(--text-xs);
+}
+.sav-dialog__export {
+  display: grid;
+  gap: var(--space-2);
+}
+.sav-dialog__reason {
+  margin: 0;
+  color: var(--ink-3);
   font-size: var(--text-xs);
 }
 .sav-dialog__field {

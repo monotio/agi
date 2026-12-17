@@ -76,6 +76,16 @@ describe("contact sheet geometry", () => {
     // 5 frames -> ceil(sqrt(5)) = 3 columns, 2 rows.
     assert.deepEqual(grid, { cols: 3, rows: 2, width: 968, height: 404 });
     assert.deepEqual(pngSize(png), { width: 968, height: 404 });
+    assert.equal(png[25], 3, "contact sheets use indexed color type");
+    assert.ok(png.length < 40_000, `expected compressed contact sheet < 40 KB, got ${png.length}`);
+  });
+
+  it("compresses a 9-frame contact sheet below 40 KB", () => {
+    const frames = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((c) => fakeFrame(c));
+    const { png, grid } = framesToContactSheet(frames, "visual");
+    assert.deepEqual(grid, { cols: 3, rows: 3, width: 968, height: 608 });
+    assert.equal(png[25], 3);
+    assert.ok(png.length < 40_000, `expected 9-frame sheet < 40 KB, got ${png.length}`);
   });
 });
 

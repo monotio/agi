@@ -10,6 +10,7 @@ interface WorkspacePart {
   readonly room?: number;
   readonly title?: string;
   readonly secondary?: string;
+  readonly secondaryTitle?: string;
 }
 export interface WorkspacePartGroup {
   readonly label: string;
@@ -106,10 +107,25 @@ export function workspaceParts(input: {
         return row(
           key,
           numberedLabel(kind, num, { name: name ?? "" }, "row"),
-          usedBy.length ? { secondary: usedBy.join(", ") } : {},
+          usedBy.length > 1
+            ? { secondary: `${usedBy.length} rooms`, secondaryTitle: usedBy.join(", ") }
+            : usedBy.length === 1
+              ? { secondary: usedBy[0]! }
+              : {},
         );
       });
   return [
+    group("ROOMS", roomRows),
+    group(
+      "SHARED LOGIC",
+      resources("logic", (n) => !rooms.has(n)),
+    ),
+    group("PICTURES", resources("picture")),
+    group("VIEWS", resources("view")),
+    group("SOUNDS", resources("sound")),
+    group("OBJECTS", [row("inventory", "Objects")]),
+    group("WORDS", [row("words", "Words")]),
+    group("GAME STATE", [row("state", "Game state")]),
     group("TOOLS", [
       row("problems", "Problems"),
       row("messages", "Messages"),
@@ -123,17 +139,6 @@ export function workspaceParts(input: {
           ]
         : []),
     ]),
-    group("GAME STATE", [row("state", "Game state")]),
-    group("ROOMS", roomRows),
-    group(
-      "SHARED LOGIC",
-      resources("logic", (n) => !rooms.has(n)),
-    ),
-    group("PICTURES", resources("picture")),
-    group("VIEWS", resources("view")),
-    group("SOUNDS", resources("sound")),
-    group("OBJECTS", [row("inventory", "Objects")]),
-    group("WORDS", [row("words", "Words")]),
   ];
 }
 

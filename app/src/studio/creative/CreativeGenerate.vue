@@ -448,25 +448,6 @@ const noKey = computed(() => !credentialReady.value);
         {{ phase === "preparing" ? "Getting ready…" : "Generate" }}
       </UiButton>
       <UiDisclosure id="generate-options" label="Details" test-id="generate-options">
-        <p class="generate__hint"><strong>Style: Sierra EGA</strong></p>
-        <UiSwitch v-model="styleEnabled" size="sm">Use Sierra EGA</UiSwitch>
-        <p class="generate__hint" data-testid="generate-style">
-          {{ SIERRA_IMAGE_STYLE[styleTarget] }}
-        </p>
-        <p class="generate__hint">
-          {{
-            modelProvider === "gemini"
-              ? "One image per request"
-              : "Format: PNG · One image per request"
-          }}
-        </p>
-        <ul class="generate__limits">
-          <li>{{ activeLimits.maxInputImages }} input images</li>
-          <li>{{ bytes(activeLimits.maxInputBytesTotal) }} total input</li>
-          <li>{{ bytes(activeLimits.maxEncodedBytes) }} per image</li>
-          <li>{{ activeLimits.maxPromptLength }} prompt characters</li>
-        </ul>
-        <a :href="providerUsageUrl(modelProvider)" target="_blank" rel="noopener">See your usage</a>
         <UiSegmented v-model="kind" label="Request kind" :options="KIND_OPTIONS" block size="sm" />
         <div class="generate__row">
           <label class="generate__field">
@@ -623,44 +604,76 @@ const noKey = computed(() => !credentialReady.value);
             <span class="generate__region" :style="selectionStyle" aria-hidden="true" />
           </div>
           <div class="generate__quad">
-            <input
-              v-model.number="selection.x"
-              type="number"
-              min="0"
-              aria-label="Selection x"
-              :disabled="formDisabled"
-              data-testid="generate-selection-x"
-            />
-            <input
-              v-model.number="selection.y"
-              type="number"
-              min="0"
-              aria-label="Selection y"
-              :disabled="formDisabled"
-              data-testid="generate-selection-y"
-            />
-            <input
-              v-model.number="selection.width"
-              type="number"
-              min="1"
-              aria-label="Selection width"
-              :disabled="formDisabled"
-              data-testid="generate-selection-width"
-            />
-            <input
-              v-model.number="selection.height"
-              type="number"
-              min="1"
-              aria-label="Selection height"
-              :disabled="formDisabled"
-              data-testid="generate-selection-height"
-            />
+            <label class="generate__quad-field">
+              <span>X</span>
+              <input
+                v-model.number="selection.x"
+                type="number"
+                min="0"
+                aria-label="Selection x"
+                :disabled="formDisabled"
+                data-testid="generate-selection-x"
+              />
+            </label>
+            <label class="generate__quad-field">
+              <span>Y</span>
+              <input
+                v-model.number="selection.y"
+                type="number"
+                min="0"
+                aria-label="Selection y"
+                :disabled="formDisabled"
+                data-testid="generate-selection-y"
+              />
+            </label>
+            <label class="generate__quad-field">
+              <span>W</span>
+              <input
+                v-model.number="selection.width"
+                type="number"
+                min="1"
+                aria-label="Selection width"
+                :disabled="formDisabled"
+                data-testid="generate-selection-width"
+              />
+            </label>
+            <label class="generate__quad-field">
+              <span>H</span>
+              <input
+                v-model.number="selection.height"
+                type="number"
+                min="1"
+                aria-label="Selection height"
+                :disabled="formDisabled"
+                data-testid="generate-selection-height"
+              />
+            </label>
           </div>
           <p v-if="!selectionValid" class="generate__error" role="alert">
             The selection stays inside the asset's pixels.
           </p>
           <p class="generate__hint">Only this area may change; every other pixel is preserved.</p>
         </section>
+
+        <UiSwitch v-model="styleEnabled" size="sm">Use Sierra EGA</UiSwitch>
+        <p class="generate__hint"><strong>Style: Sierra EGA</strong></p>
+        <p class="generate__hint" data-testid="generate-style">
+          {{ SIERRA_IMAGE_STYLE[styleTarget] }}
+        </p>
+        <p class="generate__hint">
+          {{
+            modelProvider === "gemini"
+              ? "One image per request"
+              : "Format: PNG · One image per request"
+          }}
+        </p>
+        <ul class="generate__limits">
+          <li>{{ activeLimits.maxInputImages }} input images</li>
+          <li>{{ bytes(activeLimits.maxInputBytesTotal) }} total input</li>
+          <li>{{ bytes(activeLimits.maxEncodedBytes) }} per image</li>
+          <li>{{ activeLimits.maxPromptLength }} prompt characters</li>
+        </ul>
+        <a :href="providerUsageUrl(modelProvider)" target="_blank" rel="noopener">See your usage</a>
       </UiDisclosure>
     </form>
 
@@ -725,14 +738,17 @@ const noKey = computed(() => !credentialReady.value);
         alt="The provider's returned image"
         data-testid="generate-preview"
       />
-      <button
-        type="button"
-        class="generate__details"
-        aria-label="Result details"
-        :title="`${offer.width}×${offer.height} · ${offer.format} · ${bytes(offer.encoded.byteLength)} · ${offer.encoded.hash}${offer.usage ? ` · ${offer.usage.totalTokens} total tokens · ${offer.usage.outputImageTokens} image tokens` : ''}`"
-      >
-        Details
-      </button>
+      <UiDisclosure id="generate-result-details" label="Details" test-id="generate-result-details">
+        <p class="generate__hint">
+          {{ offer.width }}×{{ offer.height }} · {{ offer.format }} ·
+          {{ bytes(offer.encoded.byteLength) }} · {{ offer.encoded.hash
+          }}{{
+            offer.usage
+              ? ` · ${offer.usage.totalTokens} total tokens · ${offer.usage.outputImageTokens} image tokens`
+              : ""
+          }}
+        </p>
+      </UiDisclosure>
       <p v-if="offerStale" class="generate__error" role="alert" data-testid="generate-stale">
         This result belongs to an earlier version of your work. Dismiss it and start a new request.
       </p>
@@ -885,7 +901,16 @@ const noKey = computed(() => !credentialReady.value);
 }
 .generate__quad {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
+}
+.generate__quad-field {
+  display: grid;
+  gap: var(--space-1);
+}
+.generate__quad-field > span {
+  color: var(--ink-3);
+  font-size: var(--text-2xs);
 }
 .generate__quad input {
   width: 64px;
@@ -962,15 +987,6 @@ const noKey = computed(() => !credentialReady.value);
   max-height: 220px;
   border: 1px solid var(--hairline);
   image-rendering: pixelated;
-}
-.generate__details {
-  justify-self: start;
-  border: 0;
-  background: none;
-  color: var(--ink-3);
-  font: var(--text-xs) var(--font-sans);
-  cursor: help;
-  padding: 0;
 }
 .generate__form :deep(.ui-disclosure__body) {
   display: grid;

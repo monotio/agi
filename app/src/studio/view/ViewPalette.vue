@@ -84,6 +84,11 @@ function onKey(event: KeyboardEvent, value: number): void {
             ? `Colour ${value}, ${EGA_COLOUR_NAMES[value]}: this cel's transparent colour (use the eraser)`
             : `Colour ${value}, ${EGA_COLOUR_NAMES[value]}`
         "
+        :title="
+          value === transparent
+            ? `Colour ${value}, ${EGA_COLOUR_NAMES[value]} (transparent)`
+            : `Colour ${value}, ${EGA_COLOUR_NAMES[value]}`
+        "
         :tabindex="value === focusable ? 0 : -1"
         :data-colour="value"
         @click="choose(value)"
@@ -161,5 +166,14 @@ function onKey(event: KeyboardEvent, value: number): void {
 .view-palette__swatch:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
+}
+@media (max-height: 780px) {
+  .view-palette {
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-4);
+  }
+  .view-palette__swatch {
+    height: var(--space-6);
+  }
 }
 </style>

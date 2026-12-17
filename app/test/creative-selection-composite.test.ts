@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { inflateSync } from "node:zlib";
 import {
   buildBinarySelectionMaskPng,
   buildSelectionMaskPng,
@@ -144,21 +145,8 @@ function parsePng(bytes: Uint8Array): { type: string; data: Uint8Array }[] {
   return chunks;
 }
 
-function unzlibStored(zlib: Uint8Array): Uint8Array {
-  assert.equal(zlib[0], 0x78);
-  const out: number[] = [];
-  const view = new DataView(zlib.buffer, zlib.byteOffset, zlib.byteLength);
-  let pos = 2;
-  for (;;) {
-    const header = zlib[pos]!;
-    const length = view.getUint16(pos + 1, true);
-    const nlen = view.getUint16(pos + 3, true);
-    assert.equal(length & 0xffff, ~nlen & 0xffff);
-    out.push(...zlib.subarray(pos + 5, pos + 5 + length));
-    pos += 5 + length;
-    if (header & 1) break;
-  }
-  return new Uint8Array(out);
+function unzlib(zlib: Uint8Array): Uint8Array {
+  return new Uint8Array(inflateSync(zlib));
 }
 
 test("the provider mask is a same-size RGBA PNG with alpha 0 only inside the selection", () => {
@@ -174,7 +162,7 @@ test("the provider mask is a same-size RGBA PNG with alpha 0 only inside the sel
   assert.equal(ihdr.data[8], 8, "8-bit depth");
   assert.equal(ihdr.data[9], 6, "RGBA colour type");
   const idat = chunks.find((chunk) => chunk.type === "IDAT")!;
-  const raw = unzlibStored(idat.data);
+  const raw = unzlib(idat.data);
   // 2 rows of filter byte + 2 RGBA pixels: selection pixel alpha 0, rest 255.
   const expected = [
     0, 255, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 255, 255, 255, 255, 255, 255,
@@ -195,7 +183,7 @@ test("the binary selection mask is a 1-bit grayscale PNG with white inside the s
   assert.equal(ihdr.data[8], 1, "1-bit depth");
   assert.equal(ihdr.data[9], 0, "grayscale colour type");
   const idat = chunks.find((chunk) => chunk.type === "IDAT")!;
-  const raw = unzlibStored(idat.data);
+  const raw = unzlib(idat.data);
   // 2 rows of filter byte + 1 packed MSB-first byte: bit 7 set at (0,0), all other pixels 0.
   assert.deepEqual([...raw], [0, 0x80, 0, 0x00]);
 

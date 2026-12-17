@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { PROFILES } from "../src/runtime/profile.ts";
 import {
+  prepareGeneratedView,
   prepareView,
   PREPARATION_LIMITS,
   VIEW_PREPARATION_ALGORITHM,
@@ -11,6 +12,7 @@ import {
   type ViewRecipeCel,
   type ViewRecipeLoop,
 } from "../src/view/preparation.ts";
+import { EGA_PALETTE } from "../src/view/sheet.ts";
 import { parseView } from "../src/view/view.ts";
 
 /**
@@ -822,5 +824,242 @@ describe("prepareView", () => {
     // The below-baseline row is crop loss, not mask loss.
     assert.deepEqual(d.cropLoss.belowBaseline, { opaque: 1, transparent: 2 });
     assert.equal(d.cropLoss.outsideCanvas.opaque, 0);
+  });
+});
+
+describe("prepareGeneratedView", () => {
+  const GREEN: readonly [number, number, number, number] = [0x00, 0xaa, 0x00, 0xff];
+
+  function paintRect(
+    rgba: Uint8Array,
+    width: number,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    colour: readonly [number, number, number, number],
+  ): void {
+    for (let y = y0; y < y1; y++)
+      for (let x = x0; x < x1; x++) rgba.set(colour, (y * width + x) * 4);
+  }
+
+  function opaqueColours(cel: { pixels: Uint8Array; transparentColor: number }): number[] {
+    return [...new Set([...cel.pixels].filter((p) => p !== cel.transparentColor))].sort(
+      (a, b) => a - b,
+    );
+  }
+
+  it("keeps nominal grid cuts on a 3-row sheet with detached pose parts and touching x-projections, while still slicing drifting poses along gutters", () => {
+    const width = 180;
+    const height = 180;
+    const nominal = new Uint8Array(width * height * 4);
+    // Row 0 (y 0..60), col 0 (x 0..60): two detached pieces (red + blue).
+    paintRect(nominal, width, 8, 12, 22, 48, RED);
+    paintRect(nominal, width, 34, 12, 48, 48, BLUE);
+    // Row 0, cols 1 & 2: separate components inside [60, 120) and [120, 180)
+    // whose x-projections touch at x = 120.
+    paintRect(nominal, width, 76, 10, 120, 30, GREEN);
+    paintRect(nominal, width, 120, 32, 164, 52, WHITE);
+    // Rows 1 and 2: clean poses in every cell.
+    for (let row = 1; row < 3; row++) {
+      const y0 = row * 60 + 12;
+      paintRect(nominal, width, 16, y0, 44, y0 + 36, RED);
+      paintRect(nominal, width, 76, y0, 104, y0 + 36, GREEN);
+      paintRect(nominal, width, 136, y0, 164, y0 + 36, WHITE);
+    }
+
+    const prepared = prepareGeneratedView(
+      { width, height, rgba: nominal },
+      {
+        rows: 3,
+        columns: 3,
+        targetHeight: 16,
+        background: null,
+        transparent: true,
+        paletteId: "ega",
+        palette: EGA_PALETTE,
+      },
+      PROFILE,
+    );
+    const decoded = parseView(prepared.payload, PROFILE);
+    // Row 0 maps to loop 0 (loop 1 is its mirror; rows 1 & 2 map to loops 2 & 3).
+    assert.deepEqual(opaqueColours(decoded.loops[0]!.cels[0]!), [1, 4]);
+    assert.deepEqual(opaqueColours(decoded.loops[0]!.cels[1]!), [2]);
+    assert.deepEqual(opaqueColours(decoded.loops[0]!.cels[2]!), [15]);
+
+    // Drifting poses crossing nominal row (y=60) and column (x=60) cuts still
+    // slice cleanly along their clear gutters.
+    const drifting = new Uint8Array(width * height * 4);
+    const rowRanges: readonly [number, number][] = [
+      [10, 66],
+      [76, 124],
+      [134, 172],
+    ];
+    const colSpecs: readonly [number, number, readonly [number, number, number, number]][] = [
+      [8, 66, RED],
+      [76, 118, GREEN],
+      [130, 170, WHITE],
+    ];
+    for (const [y0, y1] of rowRanges) {
+      for (const [x0, x1, colour] of colSpecs) paintRect(drifting, width, x0, y0, x1, y1, colour);
+    }
+    const sliced = prepareGeneratedView(
+      { width, height, rgba: drifting },
+      {
+        rows: 3,
+        columns: 3,
+        targetHeight: 16,
+        background: null,
+        transparent: true,
+        paletteId: "ega",
+        palette: EGA_PALETTE,
+      },
+      PROFILE,
+    );
+    const slicedView = parseView(sliced.payload, PROFILE);
+    for (const loopIndex of [0, 2, 3]) {
+      assert.deepEqual(opaqueColours(slicedView.loops[loopIndex]!.cels[0]!), [4]);
+      assert.deepEqual(opaqueColours(slicedView.loops[loopIndex]!.cels[1]!), [2]);
+      assert.deepEqual(opaqueColours(slicedView.loops[loopIndex]!.cels[2]!), [15]);
+    }
+  });
+
+  it("keeps detached accessories in drifting rows, preserves clean rows on single-row overflow, and rejects scrambled multi-row cuts", () => {
+    const width = 180;
+    const height = 180;
+    // 1. Drifting 3-row sheet where row 0 col 0 has a detached floating crown/orb above the body.
+    const driftingAccessory = new Uint8Array(width * height * 4);
+    const rowRanges: readonly [number, number][] = [
+      [10, 66],
+      [78, 124],
+      [134, 172],
+    ];
+    for (let r = 0; r < 3; r++) {
+      const [y0, y1] = rowRanges[r]!;
+      if (r === 0) {
+        // Detached blue crown at top of cell + red body below it, crossing nominal y=60.
+        paintRect(driftingAccessory, width, 16, y0, 44, y0 + 10, BLUE);
+        paintRect(driftingAccessory, width, 16, y0 + 20, 44, y1, RED);
+      } else {
+        paintRect(driftingAccessory, width, 16, y0, 44, y1, RED);
+      }
+      paintRect(driftingAccessory, width, 76, y0, 104, y1, GREEN);
+      paintRect(driftingAccessory, width, 136, y0, 164, y1, WHITE);
+    }
+    const accPrepared = prepareGeneratedView(
+      { width, height, rgba: driftingAccessory },
+      {
+        rows: 3,
+        columns: 3,
+        targetHeight: 16,
+        background: null,
+        transparent: true,
+        paletteId: "ega",
+        palette: EGA_PALETTE,
+      },
+      PROFILE,
+    );
+    const accDecoded = parseView(accPrepared.payload, PROFILE);
+    assert.deepEqual(
+      opaqueColours(accDecoded.loops[0]!.cels[0]!),
+      [1, 4],
+      "detached accessory stays in row 0 col 0",
+    );
+
+    // 2. Single-row overflow in row 1 preserves clean nominal row 0 even when row 0 has detached parts.
+    const singleRowOverflow = new Uint8Array(width * height * 4);
+    // Row 0: clean nominal columns, col 0 has two horizontal detached pieces.
+    paintRect(singleRowOverflow, width, 8, 12, 22, 48, RED);
+    paintRect(singleRowOverflow, width, 34, 12, 48, 48, BLUE);
+    paintRect(singleRowOverflow, width, 76, 12, 104, 48, GREEN);
+    paintRect(singleRowOverflow, width, 136, 12, 164, 48, WHITE);
+    // Row 1: col 0 drifts across x=60 to x=66, but leaves clear gutter before col 1 at x=76.
+    paintRect(singleRowOverflow, width, 12, 72, 66, 108, RED);
+    paintRect(singleRowOverflow, width, 76, 72, 104, 108, GREEN);
+    paintRect(singleRowOverflow, width, 136, 72, 164, 108, WHITE);
+    // Row 2: clean nominal columns.
+    paintRect(singleRowOverflow, width, 16, 132, 44, 168, RED);
+    paintRect(singleRowOverflow, width, 76, 132, 104, 168, GREEN);
+    paintRect(singleRowOverflow, width, 136, 132, 164, 168, WHITE);
+    const partialPrepared = prepareGeneratedView(
+      { width, height, rgba: singleRowOverflow },
+      {
+        rows: 3,
+        columns: 3,
+        targetHeight: 16,
+        background: null,
+        transparent: true,
+        paletteId: "ega",
+        palette: EGA_PALETTE,
+      },
+      PROFILE,
+    );
+    const partialDecoded = parseView(partialPrepared.payload, PROFILE);
+    assert.deepEqual(opaqueColours(partialDecoded.loops[0]!.cels[0]!), [1, 4]);
+    assert.deepEqual(opaqueColours(partialDecoded.loops[0]!.cels[1]!), [2]);
+    assert.deepEqual(opaqueColours(partialDecoded.loops[0]!.cels[2]!), [15]);
+    assert.deepEqual(opaqueColours(partialDecoded.loops[2]!.cels[0]!), [4]);
+    assert.deepEqual(opaqueColours(partialDecoded.loops[2]!.cels[1]!), [2]);
+    assert.deepEqual(opaqueColours(partialDecoded.loops[2]!.cels[2]!), [15]);
+
+    // 3. Clean unevenly spaced poses (e.g. x=10..39, 54..74, 101..159 where nominal center x=90
+    // falls past the gutter at x=88) still slice cleanly because each pose center maps to its column.
+    const uneven = new Uint8Array(width * height * 4);
+    for (let row = 0; row < 3; row++) {
+      const y0 = row * 60 + 12;
+      paintRect(uneven, width, 10, y0, 39, y0 + 36, RED);
+      paintRect(uneven, width, 54, y0, 74, y0 + 36, GREEN);
+      paintRect(uneven, width, 101, y0, 159, y0 + 36, WHITE);
+    }
+    const unevenPrepared = prepareGeneratedView(
+      { width, height, rgba: uneven },
+      {
+        rows: 3,
+        columns: 3,
+        targetHeight: 16,
+        background: null,
+        transparent: true,
+        paletteId: "ega",
+        palette: EGA_PALETTE,
+      },
+      PROFILE,
+    );
+    const unevenDecoded = parseView(unevenPrepared.payload, PROFILE);
+    for (const loopIndex of [0, 2, 3]) {
+      assert.deepEqual(opaqueColours(unevenDecoded.loops[loopIndex]!.cels[0]!), [4]);
+      assert.deepEqual(opaqueColours(unevenDecoded.loops[loopIndex]!.cels[1]!), [2]);
+      assert.deepEqual(opaqueColours(unevenDecoded.loops[loopIndex]!.cels[2]!), [15]);
+    }
+
+    // 4. Asymmetric boundary crossing in row 0 (merging cols 1+2 with a detached col 0) rejects cleanly
+    // instead of silently scrambling poses.
+    const scrambled = new Uint8Array(width * height * 4);
+    paintRect(scrambled, width, 8, 12, 22, 48, RED);
+    paintRect(scrambled, width, 34, 12, 48, 48, BLUE);
+    paintRect(scrambled, width, 76, 10, 122, 30, GREEN);
+    paintRect(scrambled, width, 118, 32, 164, 52, WHITE);
+    for (let row = 1; row < 3; row++) {
+      const y0 = row * 60 + 12;
+      paintRect(scrambled, width, 16, y0, 44, y0 + 36, RED);
+      paintRect(scrambled, width, 76, y0, 104, y0 + 36, GREEN);
+      paintRect(scrambled, width, 136, y0, 164, y0 + 36, WHITE);
+    }
+    assert.throws(
+      () =>
+        prepareGeneratedView(
+          { width, height, rgba: scrambled },
+          {
+            rows: 3,
+            columns: 3,
+            targetHeight: 16,
+            background: null,
+            transparent: true,
+            paletteId: "ega",
+            palette: EGA_PALETTE,
+          },
+          PROFILE,
+        ),
+      /overlapping|clean grid|pose/i,
+    );
   });
 });

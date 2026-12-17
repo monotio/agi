@@ -1,7 +1,7 @@
 import { scanFootprint } from "../runtime/controlCheck.ts";
 import { decodeSave } from "../runtime/persistence.ts";
 import type { Engine } from "../runtime/engine.ts";
-import { encodePngRgb } from "../picture/png.ts";
+import { encodePngAutoRgb } from "../picture/png.ts";
 import { EGA_TABLE, type ColourTable } from "../runtime/colourTables.ts";
 import { walkableBounds, walkableMask } from "../runtime/walkable.ts";
 import {
@@ -488,7 +488,7 @@ export function renderNavigationSnapshot(
     from = point;
   }
   for (let x = o.x; x < o.x + o.width; x++) pixel(1, x, o.y, [0, 120, 255]);
-  const png = encodePngRgb(width, height, rgb);
+  const png = encodePngAutoRgb(width, height, rgb);
   const json = JSON.stringify(
     {
       legend:

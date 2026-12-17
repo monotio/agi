@@ -211,7 +211,7 @@ const workspace = createCreateWorkspace({
   panelDock: (id) => workspaceEditor.panelDock(id),
   viewOnly: () => phone.value,
   compactAgent: () =>
-    state.powerUp.open && viewport.value.width >= 601 && viewport.value.width < 1200,
+    state.powerUp.open && viewport.value.width >= 601 && viewport.value.width < 1440,
   agentOpen: () => state.powerUp.open,
   parts: {
     open: workspaceEditor.partsOpen,
@@ -327,6 +327,24 @@ const { onKeydown: onGlobalKeydown, onKeyup: onGlobalKeyup } = useGameKeys({
     if (onDockKey(ev)) return true;
     if (creating.value)
       return createKeyboard.value?.blocksGame(ev) ?? ev.target !== playArea.value?.inputEl;
+    if (
+      state.phase === "running" &&
+      (ev.metaKey || ev.ctrlKey) &&
+      !ev.altKey &&
+      !ev.shiftKey &&
+      !ev.isComposing &&
+      ev.key.toLowerCase() === "i" &&
+      !(ev.target instanceof Element && ev.target.closest("dialog[open]")) &&
+      !(
+        (state.powerUp.mode === "room" && state.powerUp.open) ||
+        state.recording.active ||
+        state.historyView.active
+      )
+    ) {
+      ev.preventDefault();
+      if (!ev.repeat) shell.toggleAsk();
+      return true;
+    }
     if (
       ev.key === "Escape" &&
       !ev.isComposing &&

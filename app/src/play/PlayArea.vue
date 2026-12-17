@@ -1684,10 +1684,14 @@ defineExpose({
   min-width: 0;
 }
 /* The inspector docks just outside the screen's right edge on wide windows. */
-@media (min-width: 1341px) {
-  .play-area.inspecting:not(.with-touch) .stage {
+@media (min-width: 1180px) and (orientation: landscape) {
+  .play-area.inspecting:not(.with-touch):has(.debug-dock:not(.floating)) .stage {
     box-sizing: border-box;
     padding-right: 344px;
+  }
+  .play-area.inspecting:not(.with-touch):has(.debug-dock:not(.floating)) .stage-actions {
+    right: calc(344px + var(--space-2));
+    max-width: calc(100% - 344px - 2 * var(--space-2));
   }
 }
 .stage-actions {
@@ -1836,6 +1840,32 @@ defineExpose({
 /* Keep the seek target steady when sound unlocks or playback pauses. */
 .sound-hint[aria-hidden="true"] {
   visibility: hidden;
+}
+/* Agent already resized the column when open, so collapse its away slot instead of holding space. */
+.play-hints :deep(.agent-button--away) {
+  display: none;
+}
+@container play-strip (max-width: 980px) {
+  .play-hints {
+    gap: var(--space-2);
+  }
+  :deep(.transport) {
+    flex-basis: 260px;
+  }
+  .fullscreen-button {
+    width: var(--control-h-sm);
+    padding: 0;
+  }
+  .fullscreen-button :deep(.ui-btn__label) {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  @container play-strip (max-width: 980px) {
+    .fullscreen-button {
+      width: var(--control-h-touch);
+    }
+  }
 }
 .key-help {
   position: relative;

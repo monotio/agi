@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** The new game page shares one name and one starting-point choice. */
 import {
+  computed,
   defineAsyncComponent,
   nextTick,
   onBeforeUnmount,
@@ -147,6 +148,9 @@ watch(selectedTemplateId, (id) => {
   if (id) form.value?.select("ai");
 });
 const editingOutline = ref(false);
+const selectedTemplateTitle = computed(
+  () => BUILTIN_TEMPLATES.find((template) => template.id === selectedTemplateId.value)?.title,
+);
 watch(selectedTemplateId, () => {
   opening++;
   editingOutline.value = false;
@@ -205,6 +209,7 @@ async function onAiCreated(title: string): Promise<void> {
       v-if="open"
       ref="form"
       :initial-choice="selectedTemplateId ? 'ai' : undefined"
+      :suggested-title="selectedTemplateTitle"
       :ai-ready="aiConfigured"
       :ai-unavailable="aiSettingsUnavailable"
       :ai-valid="Boolean(adventureDraft.brief.trim())"
@@ -277,7 +282,7 @@ async function onAiCreated(title: string): Promise<void> {
   width: min(960px, 100%);
   box-sizing: border-box;
   margin: 0 auto;
-  padding: var(--space-9) 0;
+  padding: var(--space-4) 0 var(--space-6);
   border: 0;
   color: var(--ink);
   background: transparent;
@@ -288,7 +293,7 @@ async function onAiCreated(title: string): Promise<void> {
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-4);
-  margin-bottom: var(--space-7);
+  margin-bottom: var(--space-4);
 }
 .create-head h1 {
   margin: 0;
@@ -302,8 +307,8 @@ async function onAiCreated(title: string): Promise<void> {
 }
 .ai-pick {
   display: grid;
-  grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
-  gap: var(--space-5);
+  grid-template-columns: minmax(0, 300px) minmax(0, 1fr);
+  gap: var(--space-4);
 }
 .ai-list {
   display: grid;
@@ -314,7 +319,7 @@ async function onAiCreated(title: string): Promise<void> {
   color: var(--ink);
   font: inherit;
   text-align: left;
-  padding: var(--space-4);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius);
   border: 1px solid var(--hairline);
   background: var(--surface-1);
@@ -332,7 +337,7 @@ async function onAiCreated(title: string): Promise<void> {
 }
 .ai-brief {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-2);
   align-content: start;
 }
 .ai-brief-h {
@@ -348,9 +353,9 @@ async function onAiCreated(title: string): Promise<void> {
 .ai-brief textarea {
   box-sizing: border-box;
   width: 100%;
-  min-height: 220px;
+  min-height: clamp(180px, 24dvh, 220px);
   resize: vertical;
-  padding: var(--space-4);
+  padding: var(--space-3) var(--space-4);
   border-radius: var(--radius);
   border: 1px solid var(--hairline-strong);
   background: var(--surface-0);

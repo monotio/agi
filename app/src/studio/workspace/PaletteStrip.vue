@@ -56,8 +56,11 @@ function key(event: KeyboardEvent, index: number): void {
 }
 </script>
 <template>
-  <div class="workspace-palette" :class="{ 'is-contextual': context !== undefined }">
-    <!-- With nothing to paint or recolour, the strip holds its place, empty. -->
+  <div
+    class="workspace-palette"
+    :class="{ 'is-contextual': context !== undefined, 'is-empty': state.action === 'hint' }"
+  >
+    <!-- Collapse when nothing is being painted or recoloured so the canvas keeps the room. -->
     <div
       v-if="state.action !== 'hint'"
       class="workspace-palette__choices"
@@ -100,10 +103,15 @@ function key(event: KeyboardEvent, index: number): void {
   display: flex;
   justify-content: center;
   align-items: center;
-  height: 56px;
+  height: 36px;
   box-sizing: border-box;
   min-width: 0;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-1) var(--space-3);
+}
+.workspace-palette.is-empty {
+  height: 0;
+  padding: 0;
+  overflow: hidden;
 }
 .workspace-palette__choices {
   display: flex;

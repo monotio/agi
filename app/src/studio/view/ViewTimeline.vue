@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiButton from "../../ui/UiButton.vue";
 import UiIcon from "../../ui/UiIcon.vue";
 import { computed, nextTick, shallowRef, useTemplateRef } from "vue";
 import UiExplain from "../../ui/UiExplain.vue";
@@ -76,6 +77,13 @@ const duplicateCel = (l: number, c: number) => {
 const addBlank = (l: number, at: number) => {
   edit({ type: "addCel", loop: l, at, from: "blank" }, "Add cel");
   select(l, at, true);
+};
+const addLoop = () => {
+  const at = document.loops.length;
+  edit({ type: "addLoop", at, from: "blank" }, "Add loop");
+  void nextTick(() => {
+    if (document.loops.length > at) select(at, 0, true);
+  });
 };
 const deleteCel = (l: number, c: number) => {
   edit({ type: "deleteCel", loop: l, cel: c }, "Delete cel");
@@ -404,7 +412,15 @@ function onMenuKey(event: KeyboardEvent): void {
   <section ref="root" class="timeline" aria-labelledby="timeline-title" data-testid="view-timeline">
     <header class="timeline__head">
       <h3 id="timeline-title">Loops <UiExplain v-bind="explain('loops')" /></h3>
-      <span>Right-click a cel for more</span>
+      <UiButton
+        variant="ghost"
+        size="sm"
+        :disabled="frozen"
+        :title="frozen ? PAUSED : 'Add a blank loop'"
+        data-testid="view-add-loop"
+        @click="addLoop"
+        >+ Loop</UiButton
+      >
     </header>
     <div class="timeline__rows" role="grid" aria-labelledby="timeline-title">
       <div
@@ -541,10 +557,10 @@ function onMenuKey(event: KeyboardEvent): void {
 }
 .timeline__head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  padding: var(--space-3) var(--space-4) var(--space-2);
+  padding: var(--space-1) var(--space-4);
 }
 .timeline__head h3 {
   display: flex;
@@ -569,7 +585,7 @@ function onMenuKey(event: KeyboardEvent): void {
 }
 .timeline__row {
   display: grid;
-  grid-template-columns: 14rem minmax(0, 1fr);
+  grid-template-columns: minmax(8.5rem, 11rem) minmax(0, 1fr);
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-1) var(--space-2);

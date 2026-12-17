@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import UiInput from "../../ui/UiInput.vue";
-import UiDisclosure from "../../ui/UiDisclosure.vue";
 import UiBanner from "../../ui/UiBanner.vue";
+import UiIcon from "../../ui/UiIcon.vue";
+import UiKbd from "../../ui/UiKbd.vue";
+import { keyLabel } from "../../ui/keyLabel.ts";
+import { useOptionalCommands } from "../../shell/commands/commandContext.ts";
 import { numberedLabel, numberedSlot } from "../../../../src/logic/numberedLabels.ts";
 import { systemName } from "../../../../src/logic/systemNames.ts";
 import ActionMenu from "../../ui/ActionMenu.vue";
@@ -62,6 +65,73 @@ const emit = defineEmits<{
 }>();
 const engine = useEngineApi();
 const workspace = useWorkspaceEditor();
+const commands = useOptionalCommands();
+const quickOpenShortcut = keyLabel("Mod+P");
+const hasQuickOpen = computed(
+  () => commands?.commands.value.some((command) => command.id === "parts.open") ?? false,
+);
+function openQuickOpen(): void {
+  commands?.execute("parts.open");
+}
+
+const SECTIONS_STORAGE_KEY = "monotio_agi.partsSections";
+function readCollapsedSections(): Record<string, boolean> {
+  const defaults: Record<string, boolean> = { "GAME STATE": true };
+  try {
+    const raw = JSON.parse(localStorage.getItem(SECTIONS_STORAGE_KEY) ?? "{}") as unknown;
+    if (raw && typeof raw === "object") {
+      for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+        if (typeof value === "boolean") defaults[key] = value;
+      }
+    }
+  } catch {
+    /* Use default section states. */
+  }
+  return defaults;
+}
+const collapsedSections = ref<Record<string, boolean>>(readCollapsedSections());
+function sectionExpanded(label: string): boolean {
+  return !(collapsedSections.value[label] ?? label === "GAME STATE");
+}
+function setSectionExpanded(label: string, expanded: boolean): void {
+  collapsedSections.value = { ...collapsedSections.value, [label]: !expanded };
+  try {
+    localStorage.setItem(SECTIONS_STORAGE_KEY, JSON.stringify(collapsedSections.value));
+  } catch {
+    /* Remember for this page. */
+  }
+}
+function toggleSection(label: string): void {
+  const next = !sectionExpanded(label);
+  setSectionExpanded(label, next);
+  if (!next && label === "SHARED LOGIC") sharedOpen.value = false;
+}
+function hasCollapsibleBody(group: WorkspacePartGroup): boolean {
+  return group.label !== "GAME STATE" || creatorNames.value.length > 0;
+}
+function closeSharedAdd(restoreFocus = false): void {
+  sharedOpen.value = false;
+  if (restoreFocus) {
+    root.value?.querySelector<HTMLButtonElement>('[data-testid="add-shared-logic"]')?.focus();
+  }
+}
+function sectionSlug(label: string): string {
+  return label.toLowerCase().replaceAll(" ", "-");
+}
+function sectionBodyId(label: string): string {
+  return `parts-section-${sectionSlug(label)}`;
+}
+function sectionCount(group: WorkspacePartGroup): number {
+  if (group.label === "ROOMS") return group.entries.filter((entry) => !entry.child).length;
+  if (group.label === "GAME STATE") return creatorNames.value.length;
+  return group.entries.length;
+}
+function rowDisplayLabel(row: WorkspacePartGroup["entries"][number]): string {
+  const binding = row.child ? resourceName(row.key) : undefined;
+  return binding
+    ? numberedLabel(binding.kind, binding.num, { name: binding.name }, "row")
+    : row.label;
+}
 const acceptedNames = shallowRef<BindingInfo[]>([]);
 const names = computed(() => {
   if (props.bindings === undefined) return acceptedNames.value;
@@ -228,6 +298,7 @@ async function submitName(): Promise<void> {
     fields?.[0]?.focus();
   } else {
     namingOpen.value = false;
+    setSectionExpanded("GAME STATE", true);
   }
 }
 const DEFAULT_ADD_GROUPS = [
@@ -244,8 +315,13 @@ const availableAddGroups = computed(() => props.addGroups ?? DEFAULT_ADD_GROUPS)
 const sharedOpen = ref(false);
 function sectionAdd(label: string): void {
   if (label === "GAME STATE") openNaming();
-  else if (label === "SHARED LOGIC") sharedOpen.value = !sharedOpen.value;
-  else emit("add", label);
+  else if (label === "SHARED LOGIC") {
+    sharedOpen.value = !sharedOpen.value;
+    if (sharedOpen.value) setSectionExpanded("SHARED LOGIC", true);
+  } else {
+    setSectionExpanded(label, true);
+    emit("add", label);
+  }
 }
 function addShared(option: string): void {
   sharedOpen.value = false;
@@ -275,7 +351,10 @@ function startRoomRename(room: number): void {
 watch(
   () => props.renameRoom,
   (room) => {
-    if (room !== undefined) roomTitle.value = roomLabel(room);
+    if (room !== undefined) {
+      roomTitle.value = roomLabel(room);
+      if (!sectionExpanded("ROOMS")) setSectionExpanded("ROOMS", true);
+    }
   },
   { immediate: true },
 );
@@ -379,12 +458,26 @@ watch(
   },
 );
 const focused = ref("");
-const rows = computed(() => props.groups.flatMap((group) => group.entries));
+const visibleRows = computed(() => {
+  const result: { id: string; key?: string }[] = [];
+  for (const group of props.groups) {
+    if (group.label === "GAME STATE") {
+      for (const entry of group.entries) result.push({ id: entry.id, key: entry.key });
+      if (sectionExpanded("GAME STATE")) {
+        for (const info of creatorNames.value) result.push({ id: `state:${info.name}` });
+      }
+      continue;
+    }
+    if (!sectionExpanded(group.label)) continue;
+    for (const entry of group.entries) result.push({ id: entry.id, key: entry.key });
+  }
+  return result;
+});
 const roving = computed(
   () =>
-    rows.value.find((row) => row.id === focused.value)?.id ??
-    rows.value.find((row) => row.key === props.selected)?.id ??
-    rows.value[0]?.id,
+    visibleRows.value.find((row) => row.id === focused.value)?.id ??
+    visibleRows.value.find((row) => row.key === props.selected)?.id ??
+    visibleRows.value[0]?.id,
 );
 let search = "";
 let lastKey = 0;
@@ -406,9 +499,9 @@ function onKey(event: KeyboardEvent): void {
   ) {
     search = (Date.now() - lastKey > 700 ? "" : search) + event.key.toLowerCase();
     lastKey = Date.now();
-    for (let offset = 1; offset <= rows.value.length; offset++) {
-      const at = (index + offset) % rows.value.length;
-      if (rows.value[at]?.label.toLowerCase().startsWith(search)) {
+    for (let offset = 1; offset <= buttons.length; offset++) {
+      const at = (index + offset) % buttons.length;
+      if (buttons[at]?.textContent?.trim().toLowerCase().startsWith(search)) {
         next = at;
         break;
       }
@@ -427,22 +520,62 @@ function onKey(event: KeyboardEvent): void {
     @keydown="onKey"
     @scroll="rememberScroll"
   >
+    <button
+      v-if="hasQuickOpen"
+      type="button"
+      class="parts-find"
+      data-testid="parts-find"
+      :title="`Find part (${quickOpenShortcut})`"
+      @click="openQuickOpen"
+    >
+      <UiIcon name="search" :size="14" />
+      <span class="parts-find__label">Find part…</span>
+      <UiKbd>{{ quickOpenShortcut }}</UiKbd>
+    </button>
     <section v-for="group in groups" :key="group.label">
       <header>
+        <button
+          v-if="hasCollapsibleBody(group)"
+          type="button"
+          class="parts-toggle"
+          :aria-expanded="sectionExpanded(group.label)"
+          :aria-controls="sectionExpanded(group.label) ? sectionBodyId(group.label) : undefined"
+          :aria-label="`${sectionExpanded(group.label) ? 'Collapse' : 'Expand'} ${group.label}`"
+          :data-testid="`parts-toggle-${sectionSlug(group.label)}`"
+          @click="toggleSection(group.label)"
+        >
+          <UiIcon
+            :name="sectionExpanded(group.label) ? 'chevron-down' : 'chevron-right'"
+            :size="12"
+          />
+        </button>
         <h2>
           <UiExplain
-            :term="`parts-${group.label.toLowerCase().replaceAll(' ', '-')}`"
+            :term="`parts-${sectionSlug(group.label)}`"
             :name="group.label"
             :says="group.help"
             >{{ group.label }}</UiExplain
           >
         </h2>
+        <span
+          v-if="!sectionExpanded(group.label) && sectionCount(group) > 0"
+          class="parts-count"
+          data-testid="parts-section-count"
+          >{{ sectionCount(group) }}</span
+        >
         <button
           v-if="availableAddGroups.includes(group.label)"
           type="button"
           class="parts-add"
           :disabled="readOnly"
-          :data-testid="group.label === 'GAME STATE' ? 'add-game-state' : undefined"
+          :aria-expanded="group.label === 'SHARED LOGIC' ? sharedOpen : undefined"
+          :data-testid="
+            group.label === 'GAME STATE'
+              ? 'add-game-state'
+              : group.label === 'SHARED LOGIC'
+                ? 'add-shared-logic'
+                : undefined
+          "
           :title="readOnly ? 'Editing is paused. Download your unsaved edits, then reload.' : ''"
           :aria-label="`Add ${group.label === 'GAME STATE' ? 'a flag or variable' : group.label === 'ROOMS' ? 'a room' : group.label === 'SHARED LOGIC' ? 'shared logic' : group.label === 'PICTURES' ? 'a picture' : group.label === 'VIEWS' ? 'a view' : group.label === 'OBJECTS' ? 'an object' : group.label === 'WORDS' ? 'a word' : 'a sound'}`"
           @click="sectionAdd(group.label)"
@@ -450,157 +583,153 @@ function onKey(event: KeyboardEvent): void {
           +
         </button>
       </header>
-      <UiDisclosure
+      <div
         v-if="
           group.label === 'SHARED LOGIC' && availableAddGroups.includes(group.label) && sharedOpen
         "
-        id="shared-logic-add"
-        v-model:open="sharedOpen"
-        label="Add shared logic"
-        variant="inline"
-        test-id="shared-logic-add"
+        class="shared-add"
+        role="menu"
+        aria-label="Shared code"
+        data-testid="shared-add"
+        @keydown.esc.stop="closeSharedAdd(true)"
       >
-        <div
-          class="shared-add"
-          role="menu"
-          aria-label="Shared code"
-          data-testid="shared-add"
-          @keydown.esc.stop="sharedOpen = false"
-        >
-          <button type="button" role="menuitem" @click="addShared('menus')">
-            Menus and Save/Restore
-          </button>
-          <button type="button" role="menuitem" @click="addShared('game-over')">Game over</button>
-          <button type="button" role="menuitem" @click="addShared('score')">Score screen</button>
-          <button type="button" role="menuitem" @click="addShared('empty')">
-            Empty shared code
-          </button>
-        </div>
-      </UiDisclosure>
-      <div v-for="row in group.entries" :key="row.id" class="part-row">
-        <form
-          v-if="row.id === `room:${row.room}` && editingRoom === row.room"
-          class="part part-rename-form"
-          data-testid="room-rename-form"
-          @submit.prevent="commitRoomRename(row.room!)"
-        >
+        <button type="button" role="menuitem" @click="addShared('menus')">
+          Menus and Save/Restore
+        </button>
+        <button type="button" role="menuitem" @click="addShared('game-over')">Game over</button>
+        <button type="button" role="menuitem" @click="addShared('score')">Score screen</button>
+        <button type="button" role="menuitem" @click="addShared('empty')">Empty shared code</button>
+      </div>
+      <div
+        v-if="group.label === 'GAME STATE' || sectionExpanded(group.label)"
+        :id="group.label === 'GAME STATE' ? undefined : sectionBodyId(group.label)"
+      >
+        <div v-for="row in group.entries" :key="row.id" class="part-row">
+          <form
+            v-if="row.id === `room:${row.room}` && editingRoom === row.room"
+            class="part part-rename-form"
+            data-testid="room-rename-form"
+            @submit.prevent="commitRoomRename(row.room!)"
+          >
+            <UiInput
+              size="sm"
+              ref="renameInput"
+              v-model="roomTitle"
+              data-testid="room-rename-input"
+              aria-label="Room name"
+              maxlength="160"
+              @focus="($event.target as HTMLInputElement).select()"
+              @keydown.enter="enterRoomRename($event, row.room!)"
+              @keydown.esc.stop="cancelRoomRename"
+              @blur="blurRename(row.room!)"
+            />
+          </form>
           <UiInput
             size="sm"
-            ref="renameInput"
-            v-model="roomTitle"
-            data-testid="room-rename-input"
-            aria-label="Room name"
-            maxlength="160"
-            @focus="($event.target as HTMLInputElement).select()"
-            @keydown.enter="enterRoomRename($event, row.room!)"
-            @keydown.esc.stop="cancelRoomRename"
-            @blur="blurRename(row.room!)"
+            v-else-if="renaming?.row === `part:${row.id}`"
+            ref="nameInput"
+            v-model="renameValue"
+            class="part part-name-input"
+            :class="{ 'part--child': row.child }"
+            :aria-label="`New name for ${renaming.name}`"
+            :aria-invalid="renameError ? 'true' : undefined"
+            maxlength="64"
+            :readonly="renameBusy"
+            @keydown.enter="enterRename"
+            @keydown.esc.stop.prevent="cancelRename"
+            @blur="blurName"
           />
-        </form>
-        <UiInput
-          size="sm"
-          v-else-if="renaming?.row === `part:${row.id}`"
-          ref="nameInput"
-          v-model="renameValue"
-          class="part part-name-input"
-          :class="{ 'part--child': row.child }"
-          :aria-label="`New name for ${renaming.name}`"
-          :aria-invalid="renameError ? 'true' : undefined"
-          maxlength="64"
-          :readonly="renameBusy"
-          @keydown.enter="enterRename"
-          @keydown.esc.stop.prevent="cancelRename"
-          @blur="blurName"
-        />
-        <button
-          v-else
-          type="button"
-          class="part"
-          :class="{ 'part--child': row.child, 'part--selected': row.key === selected }"
-          :tabindex="roving === row.id ? 0 : -1"
-          :aria-current="row.key === selected ? 'true' : undefined"
-          :data-part-row="row.id"
-          :data-testid="`part-${row.id}`"
-          @focus="focused = row.id"
-          @click="emit('open', row.key, row.room)"
-          @dblclick.stop.prevent="
-            row.id === `room:${row.room}`
-              ? !readOnly && startRoomRename(row.room!)
-              : resourceName(row.key) && startRename(`part:${row.id}`, resourceName(row.key)!.name)
-          "
-        >
-          <img v-if="thumbnails[row.id]" :src="thumbnails[row.id]" alt="" />
-          <ViewThumbnail
-            v-if="views?.[row.key] && profile"
-            :bytes="views[row.key]!"
-            :profile="profile"
-          />
-          <span
-            >{{
-              row.child && resourceName(row.key)
-                ? numberedLabel(
-                    resourceName(row.key)!.kind,
-                    resourceName(row.key)!.num,
-                    { name: resourceName(row.key)!.name },
-                    "row",
-                  )
-                : row.label
-            }}<small v-if="row.secondary"> · {{ row.secondary }}</small></span
-          ><i v-if="pending?.includes(row.key)" class="draft-dot" aria-label="Pending change"></i
-          ><i v-if="row.live" class="live-dot" aria-label="Hero here"></i>
-        </button>
-        <ActionMenu
-          v-if="
-            /^(logic|picture|view|sound):/.test(row.key) || ['inventory', 'words'].includes(row.key)
-          "
-          class="part-menu"
-          :label="`Actions for ${row.id === `room:${row.room}` ? roomLabel(row.room!) : (resourceName(row.key)?.name ?? row.label)}`"
-          icon="ellipsis"
-          icon-only
-          size="sm"
-          :disabled="readOnly"
-        >
           <button
-            v-if="row.id === `room:${row.room}`"
-            role="menuitem"
-            :aria-label="`Rename ${roomLabel(row.room!)}`"
-            @click="startRoomRename(row.room!)"
+            v-else
+            type="button"
+            class="part"
+            :class="{ 'part--child': row.child, 'part--selected': row.key === selected }"
+            :tabindex="roving === row.id ? 0 : -1"
+            :aria-current="row.key === selected ? 'true' : undefined"
+            :title="
+              row.secondaryTitle ? `${rowDisplayLabel(row)} · ${row.secondaryTitle}` : undefined
+            "
+            :data-part-row="row.id"
+            :data-testid="`part-${row.id}`"
+            @focus="focused = row.id"
+            @click="emit('open', row.key, row.room)"
+            @dblclick.stop.prevent="
+              row.id === `room:${row.room}`
+                ? !readOnly && startRoomRename(row.room!)
+                : resourceName(row.key) &&
+                  startRename(`part:${row.id}`, resourceName(row.key)!.name)
+            "
           >
-            Rename
+            <img v-if="thumbnails[row.id]" :src="thumbnails[row.id]" alt="" />
+            <ViewThumbnail
+              v-if="views?.[row.key] && profile"
+              :bytes="views[row.key]!"
+              :profile="profile"
+            />
+            <span
+              >{{ rowDisplayLabel(row)
+              }}<small v-if="row.secondary"> · {{ row.secondary }}</small></span
+            ><i v-if="pending?.includes(row.key)" class="draft-dot" aria-label="Pending change"></i
+            ><i v-if="row.live" class="live-dot" aria-label="Hero here"></i>
           </button>
-          <button
-            v-else-if="resourceName(row.key)"
-            role="menuitem"
-            :aria-label="`Rename ${resourceName(row.key)!.name}`"
-            @click="startRename(`part:${row.id}`, resourceName(row.key)!.name)"
+          <ActionMenu
+            v-if="
+              /^(logic|picture|view|sound):/.test(row.key) ||
+              ['inventory', 'words'].includes(row.key)
+            "
+            class="part-menu"
+            :label="`Actions for ${row.id === `room:${row.room}` ? roomLabel(row.room!) : (resourceName(row.key)?.name ?? row.label)}`"
+            icon="ellipsis"
+            icon-only
+            size="sm"
+            :disabled="readOnly"
           >
-            Rename
-          </button>
-          <button v-if="row.key.includes(':')" role="menuitem" @click="findPartReferences(row.key)">
-            Find references
-          </button>
-          <button
-            v-if="row.key.includes(':')"
-            role="menuitem"
-            @click="emit('number', row.key, row.room)"
+            <button
+              v-if="row.id === `room:${row.room}`"
+              role="menuitem"
+              :aria-label="`Rename ${roomLabel(row.room!)}`"
+              @click="startRoomRename(row.room!)"
+            >
+              Rename
+            </button>
+            <button
+              v-else-if="resourceName(row.key)"
+              role="menuitem"
+              :aria-label="`Rename ${resourceName(row.key)!.name}`"
+              @click="startRename(`part:${row.id}`, resourceName(row.key)!.name)"
+            >
+              Rename
+            </button>
+            <button
+              v-if="row.key.includes(':')"
+              role="menuitem"
+              @click="findPartReferences(row.key)"
+            >
+              Find references
+            </button>
+            <button
+              v-if="row.key.includes(':')"
+              role="menuitem"
+              @click="emit('number', row.key, row.room)"
+            >
+              Change number…
+            </button>
+            <button
+              role="menuitem"
+              class="danger"
+              @click="emit('remove', row.key, row.id === `room:${row.room}` ? row.room : undefined)"
+            >
+              {{ row.id === `room:${row.room}` ? "Delete room…" : "Delete…" }}
+            </button>
+          </ActionMenu>
+          <UiBanner
+            v-if="renaming?.row === `part:${row.id}` && renameError"
+            tone="warn"
+            class="part-name-error"
           >
-            Change number…
-          </button>
-          <button
-            role="menuitem"
-            class="danger"
-            @click="emit('remove', row.key, row.id === `room:${row.room}` ? row.room : undefined)"
-          >
-            {{ row.id === `room:${row.room}` ? "Delete room…" : "Delete…" }}
-          </button>
-        </ActionMenu>
-        <UiBanner
-          v-if="renaming?.row === `part:${row.id}` && renameError"
-          tone="warn"
-          class="part-name-error"
-        >
-          {{ renameError }}
-        </UiBanner>
+            {{ renameError }}
+          </UiBanner>
+        </div>
       </div>
       <form
         v-if="group.label === 'GAME STATE' && namingOpen"
@@ -662,7 +791,11 @@ function onKey(event: KeyboardEvent): void {
           >
         </div>
       </form>
-      <section v-if="group.label === 'GAME STATE' && creatorNames.length" class="game-state">
+      <section
+        v-if="group.label === 'GAME STATE' && creatorNames.length && sectionExpanded('GAME STATE')"
+        :id="sectionBodyId('GAME STATE')"
+        class="game-state"
+      >
         <div v-for="info in creatorNames" :key="info.name" class="state-row">
           <UiInput
             size="sm"
@@ -680,7 +813,12 @@ function onKey(event: KeyboardEvent): void {
           />
           <button
             v-else
+            type="button"
             class="part"
+            :tabindex="roving === `state:${info.name}` ? 0 : -1"
+            :data-part-row="`state:${info.name}`"
+            :data-testid="`part-state:${info.name}`"
+            @focus="focused = `state:${info.name}`"
             @click="revealState($event, info)"
             @dblclick.stop.prevent="startRename(`state:${info.name}`, info.name)"
           >
@@ -724,34 +862,87 @@ function onKey(event: KeyboardEvent): void {
   </nav>
 </template>
 <style scoped>
+.parts-find {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--control-h-sm);
+  margin-bottom: var(--space-3);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--surface-0);
+  color: var(--ink-3);
+  font: var(--text-xs) / var(--leading) var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.parts-find:hover,
+.parts-find:focus-visible {
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+.parts-find__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.parts-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  flex: none;
+}
+.parts-toggle:hover,
+.parts-toggle:focus-visible {
+  color: var(--ink);
+  background: var(--surface-3);
+}
+.parts-count {
+  color: var(--ink-3);
+  font: var(--text-2xs) / 1 var(--font-mono);
+  padding: 2px var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+}
 .state-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  margin-block: var(--space-2);
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-block: var(--space-1);
 }
 .state-row .part {
-  grid-column: 1;
+  flex: 1;
+  min-width: 0;
   flex-direction: column;
   align-items: flex-start;
+  gap: 0;
 }
 .state-row small {
-  grid-column: 1;
+  display: block;
   color: var(--ink-3);
   font-size: var(--text-2xs);
-  padding-inline: var(--space-3);
-}
-.state-actions {
-  grid-column: 2;
-  grid-row: 1;
-  align-self: center;
+  font-weight: normal;
+  padding-inline: 0;
 }
 .part-row {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
 }
 .part-name-input {
-  grid-column: 1;
   flex: 1;
   width: 100%;
   min-width: 0;
@@ -759,7 +950,6 @@ function onKey(event: KeyboardEvent): void {
 }
 .part-name-error {
   flex-basis: 100%;
-  grid-column: 1 / -1;
   margin: var(--space-1) 0 0;
   padding: var(--space-1) var(--space-2);
   font-size: var(--text-xs);
@@ -768,8 +958,39 @@ function onKey(event: KeyboardEvent): void {
   flex: 1;
   min-width: 0;
 }
-.part-menu {
-  flex: none;
+.part-menu,
+.state-actions {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.part-row:hover .part-menu,
+.part-row:focus-within .part-menu,
+.part-menu:has([aria-expanded="true"]),
+.state-row:hover .state-actions,
+.state-row:focus-within .state-actions,
+.state-actions:has([aria-expanded="true"]) {
+  opacity: 1;
+}
+.part-row:has(.part-menu) .part,
+.state-row .part {
+  padding-right: calc(var(--control-h-sm) + var(--space-1));
+}
+@media (pointer: coarse) {
+  .part {
+    min-height: var(--control-h-touch);
+  }
+}
+@media (hover: none) {
+  .part-menu,
+  .state-actions {
+    opacity: 1;
+  }
 }
 .part small {
   color: var(--ink-3);
@@ -854,6 +1075,12 @@ h2 {
 }
 .parts-add {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--ink-3);
@@ -899,6 +1126,11 @@ h2 {
 .part > span:not(.view-thumbnail) {
   flex: 1;
   min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: break-word;
 }
 .draft-dot {
   width: 6px;

@@ -17,6 +17,7 @@ import UiChip from "../ui/UiChip.vue";
 import { useCreateWorkspace } from "./useCreateWorkspace.ts";
 import { useWorkspaceEditor } from "./workspaceEditor.ts";
 import UiIconButton from "../ui/UiIconButton.vue";
+import { keyLabel } from "../ui/keyLabel.ts";
 import { useOptionalCommands } from "./commands/commandContext.ts";
 import UiSegmented from "../ui/UiSegmented.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
@@ -49,6 +50,14 @@ const shell = useShell();
 const commands = useOptionalCommands();
 const editor = useWorkspaceEditor();
 const workspace = useCreateWorkspace();
+const partsShortcut = keyLabel("Mod+B");
+const partsVisible = computed(() =>
+  editor.phoneFrame.value
+    ? editor.partsOpen.value
+    : !editor.focus.value &&
+      !(workspace.compactAgent.value && !editor.partsOpen.value) &&
+      (!workspace.collapsed.left || editor.partsOpen.value),
+);
 
 function showMap(): void {
   roomMap.openMap({ experience: shell.mode.value });
@@ -123,12 +132,15 @@ const shortcutsBlocked = computed(
       />
       <div class="play-bar__title">
         <h1 class="play-bar__game">{{ blank ?? game?.title ?? "AGI IS HERE" }}</h1>
-        <span v-if="originLabel" class="play-bar__room" data-testid="play-origin">{{
-          originLabel
-        }}</span>
-        <span v-else-if="roomLabel" class="play-bar__room" data-testid="play-room">{{
-          roomLabel
-        }}</span>
+        <div v-if="roomLabel || originLabel" class="play-bar__subtitle">
+          <span v-if="roomLabel" class="play-bar__room" data-testid="play-room">{{
+            roomLabel
+          }}</span>
+          <span v-if="roomLabel && originLabel" class="play-bar__sep" aria-hidden="true">·</span>
+          <span v-if="originLabel" class="play-bar__room" data-testid="play-origin">{{
+            originLabel
+          }}</span>
+        </div>
       </div>
       <UiButton
         v-if="mode === 'create'"
@@ -136,11 +148,13 @@ const shortcutsBlocked = computed(
         variant="ghost"
         data-testid="workspace-saved"
         :title="
-          blank === undefined && editor.readOnly.value
-            ? editor.save.value
-            : editor.save.value.startsWith('Draft')
-              ? 'Your draft saves in this browser.'
-              : VOCABULARY.saved.help
+          blank !== undefined
+            ? 'Saved'
+            : editor.readOnly.value
+              ? editor.save.value
+              : editor.save.value === 'Saved' || editor.save.value === 'Draft saved'
+                ? `${editor.save.value} · View history`
+                : editor.save.value
         "
         @click="
           blank !== undefined
@@ -175,8 +189,8 @@ const shortcutsBlocked = computed(
         v-if="editor.changeCount.value"
         class="play-bar__pending"
         data-testid="workspace-pending"
-        >{{ editor.changeCount.value }}
-        {{ editor.changeCount.value === 1 ? "change" : "changes" }} not in the game yet</span
+        :title="`${editor.changeCount.value} ${editor.changeCount.value === 1 ? 'change' : 'changes'} not in the game yet`"
+        >{{ editor.changeCount.value }} pending</span
       >
       <span
         v-else-if="editor.updateResult.value && mode === 'create'"
@@ -194,15 +208,15 @@ const shortcutsBlocked = computed(
       <UiSegmented v-model="mode" class="play-bar__modes" label="Mode" :options="modes" />
       <div class="play-bar__actions">
         <template v-if="mode === 'create'">
-          <UiButton
-            size="sm"
-            variant="ghost"
+          <UiIconButton
+            icon="panel-left"
+            label="Parts"
+            :title="`Toggle parts list (${partsShortcut})`"
+            :pressed="partsVisible"
             class="play-bar__parts"
             data-testid="workspace-parts"
-            :aria-pressed="editor.partsOpen.value"
             @click="workspace.toggleParts"
-            >Parts</UiButton
-          >
+          />
           <UiIconButton
             icon="undo"
             label="Undo"
@@ -321,6 +335,10 @@ const shortcutsBlocked = computed(
 .play-bar__pending {
   color: var(--ink-3);
   font: var(--text-xs) var(--font-sans);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .play-bar__pending button {
   color: var(--action);
@@ -354,9 +372,6 @@ const shortcutsBlocked = computed(
   border-bottom: 1px solid var(--hairline);
   background: var(--surface-0);
 }
-.play-bar__parts {
-  display: none;
-}
 .play-bar__nav {
   display: flex;
   align-items: center;
@@ -384,7 +399,20 @@ const shortcutsBlocked = computed(
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.play-bar__subtitle {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow: hidden;
+}
+.play-bar__sep {
+  flex: none;
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+}
 .play-bar__room {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -427,9 +455,6 @@ const shortcutsBlocked = computed(
   .play-bar__update {
     grid-column: 3;
     grid-row: 1;
-  }
-  .play-bar__parts {
-    display: inline-flex;
   }
   .play-bar__actions {
     grid-column: 1 / -1;

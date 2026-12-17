@@ -40,6 +40,8 @@ for (const [width, height] of [
     page,
   }) => {
     const parts = await start(page, width, height);
+    const stateToggle = parts.getByTestId("parts-toggle-game-state");
+    if ((await stateToggle.getAttribute("aria-expanded")) === "false") await stateToggle.click();
     const row = stateRow(page, "chime_done", 204);
     await row.getByLabel("Actions for chime_done", { exact: true }).click();
     const menu = page.getByRole("menu", { name: "Actions for chime_done", exact: true });

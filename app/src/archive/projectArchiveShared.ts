@@ -26,7 +26,7 @@ export const PROJECT_SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
 const MAX_PROJECT_DEPTH = 40;
 const MAX_PROJECT_NODES = 25_000;
-const MAX_RECONSTRUCTED_CONTENT_CHARS = 8 * 1024 * 1024;
+const MAX_RECONSTRUCTED_CONTENT_CHARS = 32 * 1024 * 1024;
 // Up to 256 SOUND sources with a 65,535-byte resource per source.
 const MAX_SOUND_SOURCE_PAYLOAD_BYTES = 256 * 65_535;
 
@@ -171,7 +171,9 @@ export function checkProjectArchiveContent(
           throw new Error("Invalid project image reference.");
         const size = imageSize(image);
         if (size === undefined) throw new Error("A project image attachment is missing.");
-        countChars(Math.ceil((size * 4) / 3) + 64);
+        const displayNameChars =
+          typeof object["displayName"] === "string" ? object["displayName"].length : 0;
+        countChars(Math.ceil((size * 4) / 3) + 64 + displayNameChars);
       } else {
         for (const [field, child] of Object.entries(object)) {
           if (["__proto__", "constructor", "prototype"].includes(field))

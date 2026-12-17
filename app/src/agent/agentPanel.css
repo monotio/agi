@@ -23,9 +23,50 @@
 }
 .agent-panel__header h2 {
   margin: 0;
-  flex: 1;
+  flex: none;
   font-size: var(--text-md);
   font-weight: var(--weight-semibold);
+}
+.agent-panel__status {
+  margin-right: auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--text-2xs);
+  line-height: var(--leading-tight);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+.agent-panel__status:hover {
+  color: var(--ink);
+  border-color: var(--action-line);
+  background: var(--surface-3);
+}
+.agent-panel__status-model {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-panel__status-mode {
+  flex: none;
+  padding-left: var(--space-1);
+  border-left: 1px solid var(--hairline-strong);
+  font-weight: var(--weight-semibold);
+  color: var(--ink);
+}
+.agent-panel__status-mode--auto {
+  color: var(--action);
 }
 .agent-panel__model,
 .agent-panel__context button,
@@ -310,6 +351,9 @@
 .agent-drawer--stage {
   top: 0;
 }
+.agent-drawer--stage .agent-panel__result {
+  top: 0;
+}
 @media (min-width: 901px) {
   .agent-drawer--play {
     position: relative;
@@ -426,6 +470,15 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
+}
+@media (max-width: 1399px) {
+  .agent-panel__result,
+  .agent-drawer--play .agent-panel__result {
+    right: 0;
+    width: min(560px, 100vw);
+    border-right: 0;
+    z-index: var(--z-dock);
+  }
 }
 @media (max-width: 600px) {
   .agent-panel__result {
