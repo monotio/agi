@@ -256,14 +256,9 @@ test("a host control's focus holds the controller: held input releases and retur
   await held.focus();
   await expect.poll(async () => (await textHook(page)).rows[5]?.trim()).toBe("Direction 0");
   await page.keyboard.press("Escape");
-  // Focus returns the way a player's does: a click on the game. Aim past
-  // ego so click-to-walk agrees with the held stick's rightward push.
-  const egoX = (await textHook(page)).egoX;
-  const box = (await page.locator(".screen").boundingBox())!;
-  await page.mouse.click(
-    box.x + ((Math.min(egoX + 40, 315) + 0.5) * box.width) / 320,
-    box.y + ((120 + 0.5) * box.height) / 200,
-  );
+  // Return focus without a click: a click also walks the hero, and whichever
+  // of the click and the held stick reaches the game last would win.
+  await page.getByTestId("input-line").focus();
   await expect.poll(async () => (await textHook(page)).rows[5]?.trim()).toBe("Direction 3");
 });
 

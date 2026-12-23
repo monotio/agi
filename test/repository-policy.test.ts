@@ -30,3 +30,20 @@ test("source and documentation do not reference local release plans", () => {
   );
   assert.deepEqual(references, [], "Committed sources must explain their contracts directly.");
 });
+
+test("lockfiles say which Linux C library each native package needs", () => {
+  // Without the field, npm installs the glibc and musl builds side by side.
+  // The @libsql packages publish no such field.
+  const unmarked = ["package-lock.json", "evals/package-lock.json"].flatMap((lockfile) => {
+    const { packages } = JSON.parse(readFileSync(lockfile, "utf8")) as {
+      packages: Record<string, { libc?: string[] }>;
+    };
+    return Object.entries(packages)
+      .filter(
+        ([path, { libc }]) =>
+          /linux.*-(?:gnu|musl)$/.test(path) && !path.includes("@libsql/") && libc === undefined,
+      )
+      .map(([path]) => `${lockfile}: ${path}`);
+  });
+  assert.deepEqual(unmarked, [], "npm 10 drops `libc`; restore it from the package registry.");
+});

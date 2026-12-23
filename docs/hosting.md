@@ -207,6 +207,10 @@ starts. An alert that affects the deployed site gets its own hotfix.
 Take a new TypeScript version only when `typescript-eslint` supports it. A
 Playwright update also moves its [container image](../CONTRIBUTING.md#ci-verification).
 
+npm 10, which comes with Node 22, drops the `libc` fields each time it writes a
+lockfile. Linux then installs two builds of every native package. Put the fields
+back before committing; `test/repository-policy.test.ts` checks both lockfiles.
+
 #### Release notes
 
 For minor releases and hotfixes, start the pull request with **Release notes**.
