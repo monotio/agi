@@ -1839,8 +1839,9 @@ export function openProjectDrafts(input: {
     // Once the game has been saved again after the move, no page stands on the move's own game
     // any more. The move is then finished with each edit judged against its own part: the
     // moved edit lands at its new number with that part unknown, and the others keep theirs.
+    // A page whose saved History has not reached the move is behind it, and is no such page.
     const savedSince =
-      input.savedHistory !== undefined && input.savedHistory.cursor !== operation.commit;
+      savedCommits.has(operation.commit) && input.savedHistory?.cursor !== operation.commit;
     // Until then, a stale tab must leave the saved move available to the matching game.
     const edits = Object.values(drafts);
     for (const { renumber, baseImage } of edits) {
@@ -2618,7 +2619,6 @@ export function openProjectDrafts(input: {
       typing = undefined;
       notify();
     },
-    /** Other parts with unsaved edits that were made together with this part's edit. */
     /**
      * Parts among `changes` whose unsaved edit would have to wait if the game took the change:
      * the edit and the change clash and cannot be combined. Nothing is changed.
@@ -2656,6 +2656,7 @@ export function openProjectDrafts(input: {
       typing = undefined;
       notify();
     },
+    /** Other parts with unsaved edits that were made together with this part's edit. */
     editedWith(key: string): readonly string[] {
       return (drafts[key]?.operation ?? []).filter(
         (other) => other !== key && Object.hasOwn(drafts, other) && held.get(other) !== "removed",

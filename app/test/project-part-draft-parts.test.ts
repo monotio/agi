@@ -129,7 +129,13 @@ function open(
 
 const row = (projectId: string, key: string) =>
   records.get(`part-drafts/${projectId}/${key}`) as
-    { content: ProjectContent | null; basePart?: string | null; baseImage?: string } | undefined;
+    | {
+        content: ProjectContent | null;
+        basePart?: string | null;
+        baseImage?: string;
+        renumber?: { commit: string; applied: boolean };
+      }
+    | undefined;
 
 test("an unsaved edit remembers the part it was typed over", async () => {
   const projectId = "parts-remember";
@@ -1280,6 +1286,8 @@ function interruptedNumberChange(projectId: string) {
       cursor: roomBuilt ? "room" : operation.commit,
       commits: roomBuilt ? [moved, commit("room", operation.commit, ["logic:3"])] : [moved],
     }),
+    /** Saved History as a page opened before the number change holds it. */
+    historyBefore: () => ({ cursor: "start", commits: [commit("start", null, ["notes"])] }),
   };
 }
 
@@ -1355,6 +1363,46 @@ test("a page on another game leaves an interrupted number change for the matchin
       "logic:2": "typed during the save",
       notes: "newer plan",
     });
+    await matching.clear();
+  } finally {
+    matching.dispose();
+  }
+});
+
+test("a page opened before a number change leaves the interrupted change for the matching game", async () => {
+  const setup = interruptedNumberChange("parts-renumber-earlier-page");
+  const before = setup.saved.copy();
+  await setup.interrupt("typed during the save");
+  setup.saved.change("logic:3", "generated room");
+  const stored = () =>
+    ["logic:1", "logic:2", "notes"].map((key) => {
+      const edit = row(setup.input.projectId, key);
+      return edit && [key, edit.content, edit.renumber?.commit, edit.renumber?.applied];
+    });
+  const left = stored();
+  assert.deepEqual(left, [
+    ["logic:1", "typed during the save", "move", false],
+    undefined,
+    ["notes", "newer plan", "move", false],
+  ]);
+  // This page still holds the game and the History from before the change. Its History has
+  // not reached the change, so the change is not this page's to finish.
+  const earlier = openProjectDrafts({
+    ...setup.input,
+    currentImage: before.image,
+    read: before.read,
+    savedHistory: setup.historyBefore(),
+  });
+  await earlier.ready;
+  await earlier.flush().catch(() => undefined);
+  earlier.dispose();
+  assert.deepEqual(stored(), left, "the stored edits are as the interrupted change left them");
+  const matching = openProjectDrafts({ ...setup.input, savedHistory: setup.history(true) });
+  try {
+    await matching.ready;
+    assert.equal(matching.status().error, "");
+    assert.deepEqual(contents(matching.changes()), { notes: "newer plan" });
+    assert.deepEqual(contents(matching.waiting()), { "logic:2": "typed during the save" });
     await matching.clear();
   } finally {
     matching.dispose();
