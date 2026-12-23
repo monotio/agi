@@ -110,7 +110,7 @@ export interface ScannedResources {
   readonly logic: Set<number>;
   readonly picture: Set<number>;
   readonly files: Record<string, Uint8Array>;
-  /** The interpreter the game boots under; null when nothing was scanned. */
+  /** The interpreter the game boots under; null without a booted game. */
   readonly profile: AgiProfile | null;
   /** Rooms stored game tests name — a definition reference, not a pass. */
   readonly testCoverage: { referenced: Set<number>; tests: number };
@@ -474,7 +474,8 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     );
   }
 
-  let logicPayloadsForScan = new Map<number, Uint8Array>();
+  /** The scanned game's LOGICs, or null when its container cannot be read. */
+  let logicPayloadsForScan: ReadonlyMap<number, Uint8Array> | null = null;
 
   /** The merged static scan of the booted resources — once per revision. */
   function scanResources(request = open.value || experience.value === "create"): ScannedResources {
@@ -495,7 +496,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     const override = game.authoredGame?.library?.profile;
     const key = `${game.revision}:${override ?? ""}`;
     if (scanned && scannedGame === game && scanned.key === key && scanned.files === game.files) {
-      if (request && scanned.profile && analysisOwner !== scanned)
+      if (request && logicPayloadsForScan && analysisOwner !== scanned)
         analyze(scanned, logicPayloadsForScan);
       return scanned;
     }
@@ -506,10 +507,18 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     const profile = detectProfile(new Map(Object.entries(game.files)), override);
     try {
       const container = openContainer(new Map(Object.entries(game.files)), { profile });
+      // Released games list records in volumes they never shipped: each costs only itself.
+      const read = (kind: "logic" | "picture", num: number): Uint8Array | null => {
+        try {
+          return container.getResource(kind, num);
+        } catch {
+          return null;
+        }
+      };
       for (let num = 0; num < 256; num++) {
-        const payload = container.getResource("logic", num);
+        const payload = read("logic", num);
         if (payload) logicPayloads.set(num, payload);
-        if (container.getResource("picture", num)) picture.add(num);
+        if (read("picture", num)) picture.add(num);
       }
     } catch {
       // A container that cannot enumerate degrades to journal+plan only.
@@ -520,10 +529,10 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
         logic: new Set(),
         picture,
         files: game.files,
-        profile: null,
-        testCoverage: storedTestCoverage(game.files, undefined),
+        profile,
+        testCoverage: storedTestCoverage(game.files, profile),
       };
-      logicPayloadsForScan = new Map();
+      logicPayloadsForScan = null;
       analysisOwner = scanned;
       analysisStatus.value = "failed";
       return scanned;
@@ -758,7 +767,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     cancelScan();
     scanned = null;
     scannedGame = null;
-    logicPayloadsForScan.clear();
+    logicPayloadsForScan = null;
     selected.value = undefined;
     planError.value = "";
     planSaveError.value = "";
