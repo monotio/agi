@@ -965,6 +965,115 @@ test("historyEnd posts its batch at full credit and replies once the tail is dur
   assert.equal(ended[0]!.type === "historyEnded" ? ended[0]!.id : null, 300);
 });
 
+/**
+ * Storage as the page keeps it (`appendHistoryBatch`): a boot batch opens its segment, any
+ * other batch lands only as the next number of an open segment, and only a landed batch is
+ * acked. While `refusing` nothing lands.
+ */
+function orderedStorage(h: HistoryHarness) {
+  const segments: Record<string, number> = {};
+  const stored: number[] = [];
+  let cursor = 0;
+  const storage = {
+    refusing: true,
+    stored,
+    /** Answer every batch the worker has posted since the last call. */
+    deliver(): void {
+      while (cursor < h.control.length) {
+        const message = h.control[cursor++]!;
+        if (message.type !== "historyBatch" || storage.refusing) continue;
+        const { segment, batch, boot } = message.batch;
+        const last = segments[segment];
+        if (last === undefined ? boot === undefined : batch > last + 1) continue;
+        if (last === undefined || batch === last + 1) {
+          segments[segment] = batch;
+          stored.push(batch);
+        }
+        h.send({ type: "historyAck", epoch: message.epoch, batch });
+      }
+    },
+  };
+  return storage;
+}
+const upTo = (last: number): number[] => Array.from({ length: last }, (_, index) => index + 1);
+
+// Rule: play history that storage refused is stored once storage works again, however the
+// refusal met the queue. A segment's end batch goes out ahead of the batches still waiting, so
+// the batches owed to storage are not held in their order.
+test("after storage recovers every batch lands and the held Exit is answered", () => {
+  const h = historyHarness(historyGame(), { rngSeed: 7 }, { autoAck: false });
+  const { ctx, send, tick } = h;
+  const storage = orderedStorage(h);
+  tick(4);
+  // More batches than the credit allows, while storage refuses them all.
+  for (let i = 0; i < 6; i++) {
+    send({ type: "key", code: 49 + (i % 9) });
+    tick(1);
+    send({ type: "flush", id: 100 + i });
+  }
+  assert.ok(ctx.history.queue.length > 0, "batches wait behind the credit");
+  send({ type: "historyEnd", id: 300 });
+  const last = ctx.history.batch;
+  storage.deliver();
+  assert.deepEqual(storage.stored, []);
+
+  storage.refusing = false;
+  // The backoff timer resends, and each batch that lands brings the next.
+  for (let round = 0; round < 4 && h.timers.length > 0; round++) {
+    h.fireTimer();
+    storage.deliver();
+  }
+  assert.deepEqual(storage.stored, upTo(last));
+  assert.equal(ctx.history.sent.length, 0);
+  assert.deepEqual(
+    h.control.filter((m) => m.type === "historyEnded").map((m) => m.id),
+    [300],
+  );
+});
+
+// The way a player meets it: Exit while storage refuses, play on, Exit again.
+test("a second Exit after a refused one stores the play between them", () => {
+  const h = historyHarness(historyGame(), { rngSeed: 7 }, { autoAck: false });
+  const { ctx, send, tick } = h;
+  const storage = orderedStorage(h);
+  send({ type: "debugWrite", id: 0, flags: [[200, 1]] });
+  tick(8);
+  // Storage worked until now, and stops.
+  storage.refusing = false;
+  storage.deliver();
+  assert.equal(ctx.history.sent.length, 0);
+  storage.refusing = true;
+  send({ type: "pause", paused: true });
+  send({ type: "historyEnd", id: 301 });
+  storage.deliver();
+  // Exit gave up waiting and the game plays on, in a new segment.
+  send({ type: "pause", paused: false });
+  tick(2);
+  assert.ok(ctx.history.segment, "recording goes on");
+  for (let i = 0; i < 6; i++) {
+    send({ type: "key", code: 49 + (i % 9) });
+    tick(1);
+    send({ type: "flush", id: 100 + i });
+  }
+  assert.ok(ctx.history.queue.length > 0, "the play between the two waits behind the credit");
+  storage.deliver();
+
+  storage.refusing = false;
+  send({ type: "pause", paused: true });
+  send({ type: "historyEnd", id: 302 });
+  const last = ctx.history.batch;
+  storage.deliver();
+  // The second segment's first batch may land before the first segment's last.
+  assert.deepEqual(
+    storage.stored.toSorted((a, b) => a - b),
+    upTo(last),
+  );
+  assert.deepEqual(
+    h.control.filter((m) => m.type === "historyEnded").map((m) => m.id),
+    [302],
+  );
+});
+
 test("a jittered wall clock replays to the same observed state", () => {
   // Main-thread stutter: nine 8 ms polls then a 150 ms catch-up, repeating.
   // The burst discharges nine sound ticks inside one poll and shifts the

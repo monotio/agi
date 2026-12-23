@@ -394,10 +394,15 @@ export function createHistory(ctx: WorkerContext) {
     });
   }
 
-  /** Resend the oldest un-acked batch, bypassing the new-batch credit. */
+  /**
+   * Resend the oldest un-acked batch, bypassing the new-batch credit. A segment's end batch
+   * is posted ahead of the queue, so the oldest is the lowest number and not always the first
+   * posted. Storage takes batches in order.
+   */
   function resend(): void {
-    const h = ctx.history;
-    if (h.sent.length > 0) send(h.sent[0]!);
+    const { sent } = ctx.history;
+    if (sent.length === 0) return;
+    send(sent.reduce((oldest, batch) => (batch.batch < oldest.batch ? batch : oldest)));
   }
 
   /**
