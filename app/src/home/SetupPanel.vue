@@ -20,6 +20,8 @@ import BootCard from "../ui/BootCard.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { useGameLibrary } from "../library/useGameLibrary.ts";
 import { useShell } from "../shell/useShell.ts";
+import { useShellBridge } from "../shell/shellBridge.ts";
+import { useAiSettings } from "../settings/useAiSettings.ts";
 
 /** Why Home opened instead of the game a link named (App.vue). */
 const {
@@ -40,6 +42,8 @@ const EmptyProjectStage = defineAsyncComponent(
 const { state, stopAgent, continueAgent, discardAgent, openStarterRecovery, currentGame } =
   useEngineApi();
 const shell = useShell();
+const bridge = useShellBridge();
+const { openAiSettings } = useAiSettings();
 
 /**
  * "Open starter" after a failed Create commits the prepared project and
@@ -148,6 +152,8 @@ function onDrop(event: DragEvent): void {
         @stop="stopAgent"
         @resume="continueAgent"
         @discard="discardAgent"
+        @settings="openAiSettings($event, 'create')"
+        @activity="bridge.openDeveloperActivity()"
       />
     </GenesisShowreel>
     <div v-else class="splash-card">
@@ -167,6 +173,8 @@ function onDrop(event: DragEvent): void {
           @stop="stopAgent"
           @resume="continueAgent"
           @discard="discardAgent"
+          @settings="openAiSettings($event, 'create')"
+          @activity="bridge.openDeveloperActivity()"
         />
       </div>
     </div>

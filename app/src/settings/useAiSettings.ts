@@ -8,6 +8,7 @@ import { computed, inject, nextTick, provide, ref, watch } from "vue";
 import type { InjectionKey, Ref } from "vue";
 import type { EngineApi } from "../engine/engineContext.ts";
 import type { LlmConfig, ProviderType } from "../agent/llmClient.ts";
+import type { PauseKind } from "../agent/taskPause.ts";
 import { DEFAULT_MODELS, MODEL_OPTIONS } from "../../../src/agent/modelEffort.ts";
 import {
   copyAiSettings,
@@ -17,6 +18,14 @@ import {
   type AiSettings,
 } from "./aiSettings.ts";
 import { DEFAULT_TASK_BUDGET_USD } from "./aiSettings.ts";
+
+/** A room or a new game that waits for one of these goes on with other AI settings. */
+const ENDED_BY_SETTINGS: ReadonlySet<PauseKind | undefined> = new Set([
+  "key",
+  "permission",
+  "model",
+  "refused",
+]);
 
 export type AiSettingsContext = "header" | "create" | "agent";
 
@@ -68,7 +77,7 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
     () =>
       (state.powerUp.busy && !state.powerUp.opening) ||
       state.agentTask?.status === "running" ||
-      state.agentTask?.status === "paused",
+      (state.agentTask?.status === "paused" && !ENDED_BY_SETTINGS.has(state.agentTask.pause)),
   );
   let aiSettingsReturnFocus: HTMLElement | null = null;
   let aiSettingsOwnedPause = false;

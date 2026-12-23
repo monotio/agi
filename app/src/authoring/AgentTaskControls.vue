@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from "vue";
 import UiButton from "../ui/UiButton.vue";
-import { taskResumeLabel, taskSpendLabel } from "../agent/agentTaskPresentation.ts";
+import { pauseActions, taskSpendLabel } from "../agent/agentTaskPresentation.ts";
 import type { AgentRunState } from "../agent/agentRun.ts";
 import { groupActivityFeed } from "./agentActivityFeed.ts";
 
@@ -17,7 +17,14 @@ const {
   /** One more sentence about a paused task. */
   detail?: string;
 }>();
-defineEmits<{ stop: []; resume: [requestLimit?: number]; discard: [] }>();
+defineEmits<{
+  stop: [];
+  resume: [requestLimit?: number];
+  discard: [];
+  settings: [event: Event];
+  activity: [];
+}>();
+const offers = computed(() => pauseActions(task?.pause));
 const now = ref(Date.now());
 let clock: ReturnType<typeof setInterval>;
 onMounted(() => {
@@ -154,8 +161,27 @@ watch(
         <UiButton variant="danger" data-testid="agent-discard" @click="$emit('discard')">
           Discard
         </UiButton>
-        <UiButton variant="primary" data-testid="agent-continue" @click="$emit('resume')">
-          {{ taskResumeLabel(task) }}
+        <UiButton
+          v-if="offers.activity"
+          data-testid="agent-pause-activity"
+          @click="$emit('activity')"
+        >
+          Open Developer activity
+        </UiButton>
+        <UiButton
+          v-if="offers.settings"
+          data-testid="agent-pause-settings"
+          @click="$emit('settings', $event)"
+        >
+          AI settings
+        </UiButton>
+        <UiButton
+          v-if="offers.resume"
+          variant="primary"
+          data-testid="agent-continue"
+          @click="$emit('resume')"
+        >
+          {{ offers.resume }}
         </UiButton>
       </div>
     </div>

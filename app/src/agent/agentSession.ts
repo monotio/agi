@@ -285,9 +285,12 @@ export class AgentSession implements AgentHandler {
   readonly state: AgentSessionState;
   /** The game's interpreter override; rebuilt state keeps it rather than re-detecting. */
   private profileOverride: ProfileId | undefined;
-  private readonly config: LlmConfig;
+  private config: LlmConfig;
   private readonly onEvent: AgentEventSink;
   private conversation: UnifiedConversation | null;
+  /** The game's own conversation while a room has one of its own. */
+  private outerConversation: UnifiedConversation | null = null;
+  private offeredTools: readonly string[] | undefined;
   private backgroundChats: AgentChat[] = [];
   private readonly stubFallback: StubAgent | null;
   /** Conversation data retained while a non-stub provider has no connected key. */
@@ -342,14 +345,60 @@ export class AgentSession implements AgentHandler {
   private createProviderConversation(
     transcript: unknown[],
     sessionId: string | undefined,
+    config = this.config,
   ): UnifiedConversation | null {
-    if (this.config.provider === "stub" || !this.config.apiKey.trim()) return null;
+    if (config.provider === "stub" || !config.apiKey.trim()) return null;
     return createLlmConversation({
-      config: this.config,
+      config,
       transcript,
       run: this.task,
       sessionId,
     });
+  }
+
+  /** The tools of this turn, kept so that a conversation rebuilt halfway offers the same ones. */
+  private offerTools(tools: readonly string[]): void {
+    this.offeredTools = tools;
+    this.conversation?.setAvailableTools(tools);
+  }
+
+  /** The conversation as `config` can send it: exactly, or as reference text for another model. */
+  private conversationFor(
+    config: LlmConfig,
+    conversation: UnifiedConversation | null,
+  ): UnifiedConversation | null {
+    const context = this.getProviderContext();
+    const same = context.provider === config.provider && context.model === config.model;
+    return this.createProviderConversation(
+      continuationTranscript(
+        {
+          ...context,
+          transcript: conversation?.getTranscript() ?? structuredClone(this.retainedTranscript),
+        },
+        config.provider,
+        config.model,
+      ) ?? [],
+      same ? (conversation?.getSessionId?.() ?? this.retainedSessionId) : undefined,
+      config,
+    );
+  }
+
+  /**
+   * Give a paused room or new game new AI settings; its next request uses them. `commit` stores
+   * the settings, so a refused write leaves the pause as it was.
+   */
+  changeSettings(config: LlmConfig, commit?: () => void): void {
+    if (this.task.snapshot().status !== "paused")
+      throw new Error("Wait for the current agent task to finish before changing AI settings.");
+    const next = this.conversationFor(config, this.conversation);
+    if (!next) throw new Error("Connect an API key in AI settings before using the agent.");
+    const outer = this.outerConversation && this.conversationFor(config, this.outerConversation);
+    commit?.();
+    this.config = { ...config };
+    this.conversation = next;
+    this.outerConversation = outer;
+    if (this.offeredTools) next.setAvailableTools(this.offeredTools);
+    this.task.useModel(config.model);
   }
 
   /**
@@ -391,7 +440,7 @@ export class AgentSession implements AgentHandler {
     }
     const art = await this.referenceTurn(attachments);
     const tools = withReferences(ASK_TOOLS, art.references);
-    this.conversation.setAvailableTools(tools);
+    this.offerTools(tools);
     const inspected = forkAgentState(this.state);
     const watch = createReferenceWatch(art.references);
     try {
@@ -634,7 +683,7 @@ Answer the player's question using evidence from inspection when needed. For hin
       withReferences(REMIX_TOOLS, art.references),
       Boolean(imageGenerator),
     );
-    this.conversation.setAvailableTools(tools);
+    this.offerTools(tools);
     const watch = createReferenceWatch(art.references);
     const imageNote = imageGenerationPromptNote(this.activeImageModelLabel(imageGenerator));
     const prompt =
@@ -918,7 +967,7 @@ Answer the player's question using evidence from inspection when needed. For hin
     return this.conversation?.getTranscript() ?? structuredClone(this.retainedTranscript);
   }
 
-  getProviderContext(): { provider: string; model: string } {
+  getProviderContext(): Pick<LlmConfig, "provider" | "model"> {
     return { provider: this.config.provider, model: this.config.model };
   }
 
@@ -1281,7 +1330,7 @@ Answer the player's question using evidence from inspection when needed. For hin
       withReferences(GENESIS_TOOLS, undefined),
       Boolean(imageGenerator),
     );
-    this.conversation?.setAvailableTools(genesisTools);
+    this.offerTools(genesisTools);
     if (this.stubFallback) {
       this.onEvent("request", "Starting Genesis using offline StubAgent");
       this.task.assertActive();
@@ -1444,7 +1493,7 @@ Answer the player's question using evidence from inspection when needed. For hin
   ): Promise<string> {
     return this.task.run(async () => {
       this.finishedBatches = 0;
-      const previous = this.conversation;
+      this.outerConversation = this.conversation;
       const previousMessages = this.messages;
       this.messages = [];
       if (this.config.provider !== "stub" && this.config.apiKey.trim())
@@ -1468,7 +1517,8 @@ Answer the player's question using evidence from inspection when needed. For hin
           messages: this.messages.map((message, index) => ({ ...message, id: `${id}-${index}` })),
           background: true,
         });
-        this.conversation = previous;
+        this.conversation = this.outerConversation;
+        this.outerConversation = null;
         this.messages = previousMessages;
       }
     });
@@ -1526,7 +1576,7 @@ Answer the player's question using evidence from inspection when needed. For hin
       withReferences(ROOM_AUTHORING_TOOLS, art.references),
       Boolean(imageGenerator),
     );
-    this.conversation.setAvailableTools(tools);
+    this.offerTools(tools);
     const watch = createReferenceWatch(art.references);
     const snapshot: AgentToolDeps = {
       allowedTools: tools,

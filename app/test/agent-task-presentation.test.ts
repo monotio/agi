@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { taskResumeLabel, taskSpendLabel } from "../src/agent/agentTaskPresentation.ts";
+import { pauseActions, taskSpendLabel } from "../src/agent/agentTaskPresentation.ts";
+import type { PauseKind } from "../src/agent/taskPause.ts";
 
 test("task spend separates reported charges from a budget and missing usage", () => {
   assert.equal(
@@ -71,11 +72,29 @@ test("task spend separates reported charges from a budget and missing usage", ()
   );
 });
 
-test("a task that failed offers Try again, and a paused one Continue", () => {
+test("a paused card offers only the buttons that can help", () => {
+  const buttons = (pause: PauseKind) => {
+    const { resume, settings, activity } = pauseActions(pause);
+    return [settings && "AI settings", activity && "Open Developer activity", resume].filter(
+      Boolean,
+    );
+  };
   for (const pause of ["stopped", "closed", "budget", "length", "repeating"] as const)
-    assert.equal(taskResumeLabel({ pause }), "Continue");
-  for (const pause of ["cut-off", "offline", "key", "general"] as const)
-    assert.equal(taskResumeLabel({ pause }), "Try again");
+    assert.deepEqual(buttons(pause), ["Continue"]);
+  for (const pause of [
+    "billing",
+    "rate-limit",
+    "unavailable",
+    "offline",
+    "timeout",
+    "cut-off",
+  ] as const)
+    assert.deepEqual(buttons(pause), ["Try again"]);
+  for (const pause of ["key", "permission", "model"] as const)
+    assert.deepEqual(buttons(pause), ["AI settings", "Try again"]);
+  assert.deepEqual(buttons("refused"), ["AI settings"]);
+  assert.deepEqual(buttons("new-chat"), ["Continue in new chat"]);
+  assert.deepEqual(buttons("general"), ["Open Developer activity", "Try again"]);
 });
 
 test("a task taken up again shows what it already spent before its next request", () => {

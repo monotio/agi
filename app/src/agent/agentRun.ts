@@ -111,7 +111,7 @@ export class AgentRun {
   /** Live in-flight request abort controllers for the current run, independent of lifecycle variant. */
   private readonly activeControllers = new Set<AbortController>();
   private account: ProviderBudget | null = null;
-  private readonly model: string;
+  private model: string;
   private readonly changed: (state: AgentRunState) => void;
   private readonly allowance: number;
   private signatures: string[] = [];
@@ -298,6 +298,13 @@ export class AgentRun {
     this.cancelled = true;
     this.abortActiveControllers();
     if (prev.kind === "paused") prev.resolve();
+  }
+  /** A paused task goes on with another model, so its next replies cost what that one costs. */
+  useModel(model: string): void {
+    const capability = MODEL_CAPABILITIES[model];
+    this.model = model;
+    this.state.usageUrl = providerUsageUrl(capability?.provider);
+    this.state.priceKnown &&= !!capability?.price;
   }
   /** End the run without discarding its task: the caller keeps the work and why it waits. */
   setAside(): void {

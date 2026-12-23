@@ -210,7 +210,7 @@ test("a failed task keeps its already reported spend visible", async ({ page }) 
   await page.getByTestId("agent-message").fill("Inspect the room");
   await page.getByTestId("agent-send").click();
   await expect(page.getByTestId("agent-pause-reason")).toHaveText(
-    "OpenAI could not complete the request. Try again, and open Settings → Advanced → Developer activity for details if it keeps failing.",
+    "OpenAI could not complete the request. Try again.",
   );
   await expect(page.getByTestId("agent-stop")).toHaveCount(0);
   await expect(page.getByTestId("agent-spent")).toHaveText("$0.07+ / $5 spent");

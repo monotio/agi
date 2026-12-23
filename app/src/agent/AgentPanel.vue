@@ -62,6 +62,8 @@ import AgentTaskControls from "../authoring/AgentTaskControls.vue";
 import "./agentPanel.css";
 import { ProviderRequestError, providerFailureDetail } from "./providerFailure.ts";
 import { AgentCancelledError } from "./agentRun.ts";
+import { LlmRefusalError } from "./llmShared.ts";
+import { pauseActions, type PauseActions } from "./agentTaskPresentation.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
 /**
@@ -151,6 +153,8 @@ watch(
   { immediate: true },
 );
 const error = ref("");
+/** The buttons that can help with a request that failed. */
+const errorOffers = shallowRef<PauseActions>();
 const chatList = ref(false);
 const settingsOpen = ref(false);
 const addContext = ref(false);
@@ -603,6 +607,10 @@ const task = computed(() => {
   void tick.value;
   return agent.value?.task ?? null;
 });
+const unanswered = computed(() => {
+  void tick.value;
+  return agent.value?.unanswered;
+});
 const taskControlsVisible = computed(
   () =>
     !!task.value &&
@@ -683,11 +691,18 @@ function showFailure(cause: unknown) {
   if (cause instanceof AgentCancelledError) return; // Discard has its own notice.
   const waiting = agent.value?.task?.status === "paused";
   error.value = waiting ? "" : cause instanceof Error ? cause.message : String(cause);
+  errorOffers.value =
+    cause instanceof ProviderRequestError
+      ? pauseActions(cause.kind)
+      : cause instanceof LlmRefusalError
+        ? pauseActions("refused")
+        : undefined;
   if (waiting || cause instanceof ProviderRequestError)
     engine.logAgent("error", providerFailureDetail(cause));
 }
 async function action(work: () => unknown) {
   error.value = "";
+  errorOffers.value = undefined;
   try {
     await work();
     tick.value++;
@@ -1174,6 +1189,16 @@ onBeforeUnmount(() => {
             <summary>Request details</summary>
             <pre>{{ message.context }}</pre>
           </details>
+          <div v-if="message.id === unanswered" class="agent-panel__checkpoints">
+            <UiButton
+              size="sm"
+              variant="ghost"
+              class="agent-panel__checkpoint-btn"
+              data-testid="agent-ask-again"
+              @click="action(async () => agent?.askAgain(await openTurn()))"
+              >Ask again</UiButton
+            >
+          </div>
           <div
             v-if="
               agent?.reviewOutcome(message.id) ||
@@ -1260,6 +1285,16 @@ onBeforeUnmount(() => {
         {{ recoveryError || error || agent?.error }}
       </p>
       <UiButton
+        v-if="errorOffers?.settings"
+        size="sm"
+        variant="ghost"
+        class="agent-panel__error-action"
+        data-testid="agent-error-settings"
+        @click="settings.openAiSettings($event, 'agent')"
+        >AI settings</UiButton
+      >
+      <UiButton
+        v-if="errorOffers?.activity"
         size="sm"
         variant="ghost"
         class="agent-panel__error-action"
@@ -1304,6 +1339,8 @@ onBeforeUnmount(() => {
       @stop="agent?.stop()"
       @resume="action(async () => agent?.continue(await openTurn()))"
       @discard="action(() => agent?.cancel())"
+      @settings="settings.openAiSettings($event, 'agent')"
+      @activity="bridge.openDeveloperActivity()"
     />
     <form class="agent-panel__composer" @submit.prevent="send">
       <PendingReferences

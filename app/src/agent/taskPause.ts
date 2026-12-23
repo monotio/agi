@@ -11,7 +11,14 @@ import {
 import { LlmRefusalError, LlmResponseError } from "./llmShared.ts";
 
 export type PauseKind =
-  ProviderFailureKind | "stopped" | "closed" | "budget" | "length" | "repeating" | "refused";
+  | ProviderFailureKind
+  | "stopped"
+  | "closed"
+  | "budget"
+  | "length"
+  | "repeating"
+  | "refused"
+  | "new-chat";
 
 export interface TaskPause {
   readonly kind: PauseKind;
@@ -32,6 +39,12 @@ export const CLOSED_PAUSE: TaskPause = {
 export const LENGTH_PAUSE: TaskPause = {
   kind: "length",
   reason: "The reply reached the model's length limit. Continue to let it finish.",
+};
+
+/** The model takes this conversation no longer; the edits go on without it. */
+export const NEW_CHAT_PAUSE: TaskPause = {
+  kind: "new-chat",
+  reason: "This conversation is too long for the model. Continue in a new chat to keep the work.",
 };
 
 /** The card for a request that failed. The provider's own words go to Developer activity. */

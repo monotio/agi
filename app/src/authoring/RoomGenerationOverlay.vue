@@ -3,13 +3,15 @@ import { computed } from "vue";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { useAiSettings } from "../settings/useAiSettings.ts";
 import { formatSpent } from "../agent/reportedSpend.ts";
-import { taskResumeLabel } from "../agent/agentTaskPresentation.ts";
+import { pauseActions } from "../agent/agentTaskPresentation.ts";
 import { agentActivity } from "./agentActivity.ts";
+import { useShellBridge } from "../shell/shellBridge.ts";
 import UiButton from "../ui/UiButton.vue";
 
 const engine = useEngineApi();
 const { state, stopAgent, stopRoomGeneration, retryRoomGeneration, continueAgent } = engine;
-const { taskBudget } = useAiSettings();
+const { taskBudget, openAiSettings } = useAiSettings();
+const bridge = useShellBridge();
 const generation = computed(() => state.roomGeneration);
 const visible = computed(
   () =>
@@ -24,6 +26,10 @@ const activity = computed(() => {
   );
   return agentActivity(latest, "Building the next room…", state.agentTask?.progress?.tool);
 });
+const offers = computed(() =>
+  pauseActions(generation.value?.error ? generation.value.failure : state.agentTask?.pause),
+);
+const waits = computed(() => !!generation.value?.error || state.agentTask?.status === "paused");
 const spend = computed(() => {
   const task = state.agentTask;
   return formatSpent({
@@ -65,6 +71,18 @@ function stop() {
       <p class="room-generation__spend" data-testid="room-generation-spent">{{ spend }}</p>
       <div class="room-generation__actions">
         <UiButton
+          v-if="waits && offers.activity"
+          data-testid="room-generation-activity"
+          @click="bridge.openDeveloperActivity()"
+          >Open Developer activity</UiButton
+        >
+        <UiButton
+          v-if="waits && offers.settings"
+          data-testid="room-generation-settings"
+          @click="openAiSettings($event, 'header')"
+          >AI settings</UiButton
+        >
+        <UiButton
           v-if="generation?.error"
           variant="primary"
           data-testid="room-generation-retry"
@@ -72,14 +90,14 @@ function stop() {
           >Retry</UiButton
         >
         <UiButton
-          v-else-if="state.agentTask?.status === 'paused'"
+          v-else-if="waits && offers.resume"
           variant="primary"
           data-testid="room-generation-continue"
           @click="continueAgent()"
-          >{{ taskResumeLabel(state.agentTask) }}</UiButton
+          >{{ offers.resume }}</UiButton
         >
         <UiButton
-          v-if="generation?.error || state.agentTask?.status === 'paused'"
+          v-if="waits"
           variant="danger"
           data-testid="room-generation-discard"
           @click="stopRoomGeneration"
@@ -132,6 +150,7 @@ progress {
 }
 .room-generation__actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: var(--space-3);
 }

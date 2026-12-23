@@ -23,6 +23,7 @@ import {
 import {
   LENGTH_PAUSE,
   pauseAfter,
+  NEW_CHAT_PAUSE,
   reachedLengthLimit,
   STOPPED,
   type TaskPause,
@@ -53,7 +54,7 @@ import {
   type LlmTurnResult,
   type UnifiedConversation,
 } from "./llmClient.ts";
-import { ProviderRequestError } from "./providerFailure.ts";
+import { ProviderRequestError, refusedAsSent } from "./providerFailure.ts";
 import { createProjectAgentDriver, PROJECT_AGENT_TOOLS } from "./projectAgentTools.ts";
 import {
   ASK_TOOLS,
@@ -204,6 +205,8 @@ interface TaskStart {
   readonly formatReply?: ReplyFormatter | undefined;
   readonly turnContext?: AgentTurnContext;
   readonly from?: UnfinishedTask;
+  /** The provider refused `from`'s conversation as it was. */
+  readonly refused?: boolean;
   /** The person pressed Continue at the budget: the task gets one more. */
   readonly addBudget?: boolean;
 }
@@ -430,7 +433,11 @@ function stubConversation(initial: unknown[]): UnifiedConversation {
   };
 }
 /** `turnContext` is missing for a task from an earlier page; the panel then gives its own. */
-type WaitingTask = PausedTask & { readonly turnContext?: AgentTurnContext };
+type WaitingTask = PausedTask & {
+  readonly turnContext?: AgentTurnContext;
+  /** The provider read its last request and refused it as it was. */
+  readonly refused?: boolean;
+};
 
 let sequence = 0;
 const owned = new WeakMap<
@@ -533,6 +540,8 @@ export function createWorkspaceAgent(options: Options) {
   }
   review = store.active === null ? null : (reviews.get(store.active) ?? null);
   let activeRun: AgentRun | null = null;
+  /** The AI settings of the task in progress. */
+  let runConfig: LlmConfig | undefined;
   /** The task in progress; settles once everything about it is saved. */
   let driving: Promise<void> = Promise.resolve();
   let activeRequest: AgentRequest | null = null;
@@ -541,6 +550,8 @@ export function createWorkspaceAgent(options: Options) {
   const completedRuns = new Map<string, AgentRunState>();
   /** Edit tasks that stopped before they finished, by chat; each waits for Continue or Discard. */
   const unfinished = new Map<string, WaitingTask>();
+  /** How the editor that asked a question shows its answer. */
+  const replyFormats = new Map<string, ReplyFormatter>();
   let autoApprove = false;
   /** Parts where the creator's unsaved edits clash with the review that Apply was asked for. */
   let clash: {
@@ -678,7 +689,9 @@ export function createWorkspaceAgent(options: Options) {
     if (session.closed) return;
     syncTasks();
     for (const { taskId, record } of found.tasks) {
-      const chat = store.chats.find((entry) => entry.id === record.chatId);
+      const chat = store.chats.find((entry) =>
+        entry.messages.some((message) => message.id === taskId && message.request),
+      );
       const messages = chat?.messages.filter((entry) => entry.taskId === taskId) ?? [];
       const request = chat?.messages.find((entry) => entry.id === taskId)?.request;
       // A saved reply that says what the task cost ended it; only the removal was cut short.
@@ -687,7 +700,16 @@ export function createWorkspaceAgent(options: Options) {
         void from.remove(taskId).catch(() => {});
         continue;
       }
-      unfinished.set(chat.id, storedTask(request, record, messages));
+      // A task that moved to a new chat left its conversation behind.
+      const moved = chat.id !== record.chatId;
+      unfinished.set(
+        chat.id,
+        storedTask(
+          request,
+          moved ? { ...record, transcript: null, decisions: chat.transcript.length } : record,
+          messages,
+        ),
+      );
     }
     foundTasks = found;
     notify();
@@ -1151,6 +1173,7 @@ export function createWorkspaceAgent(options: Options) {
       openWorkspace(documents, label);
     }
     const config = options.config();
+    runConfig = config;
     if (!automatic)
       beginProviderTask(config.budgetUsd ?? DEFAULT_TASK_BUDGET_USD, from?.spend, start.addBudget);
     const run = new AgentRun(
@@ -1173,6 +1196,7 @@ export function createWorkspaceAgent(options: Options) {
       context,
     };
     activeRequest = request;
+    if (formatReply) replyFormats.set(request.id, formatReply);
     nextSteps = chat.messages.flatMap(({ id, taskId, delivery, text }) =>
       taskId === request.id && delivery === "queued" ? [{ id, text }] : [],
     );
@@ -1201,6 +1225,8 @@ export function createWorkspaceAgent(options: Options) {
     /** What the record holds, and whether it was written for a pause. */
     let record = from && taskContent(chat.id, from);
     let recordWaits = false;
+    /** The conversation that was refused goes out once more; a reply ends that. */
+    let resent = false;
     let decisions = chat.transcript.length;
     let restored = from === undefined;
     actionQueue = [];
@@ -1555,6 +1581,7 @@ export function createWorkspaceAgent(options: Options) {
           for (const key of restaged.staged) touched.add(key);
           const decided = chat.transcript.slice(from.decisions);
           forceReview = from.review || restaged.changedSince.length > 0 || decided.length > 0;
+          resent = goesOn && start.refused === true;
           if (goesOn) initial = [...from.transcript!, ...decided];
           else if (otherModel) {
             const earlier = { ...chat, transcript: from.transcript ?? chat.transcript };
@@ -1675,6 +1702,7 @@ export function createWorkspaceAgent(options: Options) {
                 : llm.complete(),
         );
         while (true) {
+          resent = false;
           await run.checkpoint(false);
           if (session.closed) throw new Error("The project session was closed.");
           if (
@@ -2257,13 +2285,19 @@ export function createWorkspaceAgent(options: Options) {
       const dropped =
         cancelled && !aside && (session.closed || !stored || (await forgetTask(request.id)));
       if (!readOnly && !automatic && !dropped) {
+        const refused = refusedAsSent(cause);
         const pause: TaskPause =
           aside ??
-          (cancelled ? { kind: "stopped", reason: STOPPED } : pauseAfter(cause, config.provider));
+          (cancelled
+            ? { kind: "stopped", reason: STOPPED }
+            : refused && (resent || (cause as ProviderRequestError).kind === "too-large")
+              ? NEW_CHAT_PAUSE
+              : pauseAfter(cause, config.provider));
         kept = {
           task,
           pause,
           outcome,
+          refused,
           turnContext,
           state: {
             ...run.snapshot(),
@@ -2324,6 +2358,14 @@ export function createWorkspaceAgent(options: Options) {
     return store.chats.find((chat) => chat.id === store.active)!;
   }
   const isPaused = () => activeRun?.snapshot().status === "paused";
+  /** Whether a paused edit task would go on with AI settings that are no longer the saved ones. */
+  function settingsChanged(): boolean {
+    if (!runConfig || activeRequest?.capability !== "edit") return false;
+    const now = options.config();
+    return (["provider", "model", "apiKey", "effort"] as const).some(
+      (name) => now[name] !== runConfig![name],
+    );
+  }
   /**
    * End a paused run without ending its task: the task waits in its chat, and other chats,
    * reviews and settings are free. A question has no work to keep, so it ends.
@@ -2333,11 +2375,64 @@ export function createWorkspaceAgent(options: Options) {
     activeRun!.setAside();
     await driving.catch(() => {});
   }
+  function unansweredQuestion(): AgentChat["messages"][number] | undefined {
+    if (activeRun) return undefined;
+    const { messages } = activeChat();
+    const last = messages.findLast((message) => message.request);
+    if (last?.request?.capability !== "inspect") return undefined;
+    const answered = messages.some(
+      (message) => message.role === "assistant" && message.taskId === last.id,
+    );
+    return answered ? undefined : last;
+  }
+  /**
+   * The model takes a chat no longer. The task's request, its follow-ups and its edits go on in a
+   * new chat; the conversation stays behind, and what it was about comes along as a summary.
+   */
+  function moveToNewChat(
+    old: AgentChat,
+    waiting: WaitingTask,
+  ): { chat: AgentChat; waiting: WaitingTask } {
+    const { task } = waiting;
+    const taskId = task.request.id;
+    const moves = (message: AgentChat["messages"][number]) =>
+      message.id === taskId || (message.role === "user" && message.taskId === taskId);
+    const chat = newChat();
+    chat.messages = old.messages.filter(moves);
+    chat.title = chatTitle(chat.messages[0]!.text);
+    const decided = old.transcript.length > task.decisions;
+    old.messages = old.messages.filter((message) => !moves(message));
+    unfinished.delete(old.id);
+    if (old.messages.length)
+      chat.transcript = [
+        syntheticUserEntry(chat.provider, `Task summary:\n${agentHandoffContext(old)}`),
+      ];
+    else {
+      store.chats = store.chats.filter((entry) => entry !== old);
+      reviews.delete(old.id);
+    }
+    const moved: WaitingTask = {
+      ...waiting,
+      refused: false,
+      task: {
+        ...task,
+        provider: chat.provider,
+        model: chat.model,
+        transcript: null,
+        decisions: chat.transcript.length,
+        review: task.review || decided,
+      },
+    };
+    unfinished.set(chat.id, moved);
+    void saveMessages();
+    void tasks?.save(taskId, taskContent(chat.id, moved.task));
+    return { chat, waiting: moved };
+  }
   /** Start a task, or let a message join the one that waits in this chat. */
   async function begin(start: TaskStart): Promise<string> {
     if (restoring) await restoring;
     const joins = !start.readOnly && !start.formatReply;
-    if (isPaused() && joins) {
+    if (isPaused() && joins && !settingsChanged()) {
       steer(start.instruction);
       return "";
     }
@@ -2368,6 +2463,7 @@ export function createWorkspaceAgent(options: Options) {
       context: request.context,
       turnContext: waiting.turnContext ?? turnContext,
       from: waiting.task,
+      refused: waiting.refused === true,
       addBudget: waiting.pause.kind === "budget",
     });
   }
@@ -2740,14 +2836,43 @@ export function createWorkspaceAgent(options: Options) {
       activeRun?.stop();
     },
     /** Take the task up again: the same requests go on, from what it already spent. */
-    continue(turnContext?: AgentTurnContext): Promise<void> | undefined {
+    async continue(turnContext?: AgentTurnContext): Promise<void> {
+      if (isPaused() && settingsChanged()) await setAside();
       if (activeRun) {
         activeRun.resume();
-        return undefined;
+        return;
       }
       const chat = activeChat();
       const waiting = unfinished.get(chat.id);
-      return waiting && goOn(chat, waiting, turnContext);
+      if (!waiting) return;
+      if (waiting.pause.kind === "new-chat") {
+        const moved = moveToNewChat(chat, waiting);
+        await goOn(moved.chat, moved.waiting, turnContext);
+      } else await goOn(chat, waiting, turnContext);
+    },
+    /** The last question of this chat when nothing answered it, for Ask again. */
+    get unanswered(): string | undefined {
+      return unansweredQuestion()?.id;
+    },
+    /** Ask that question once more, in place of the one that got no answer. */
+    async askAgain(turnContext: AgentTurnContext = {}): Promise<string> {
+      const question = unansweredQuestion();
+      if (!question) return "";
+      const chat = activeChat();
+      const ofQuestion = (message: AgentChat["messages"][number]) =>
+        message.id === question.id || message.taskId === question.id;
+      const instruction = chat.messages
+        .filter((message) => ofQuestion(message) && message.role === "user")
+        .map((message) => message.text)
+        .join("\n\n");
+      chat.messages = chat.messages.filter((message) => !ofQuestion(message));
+      return begin({
+        instruction,
+        context: question.request!.context,
+        readOnly: true,
+        formatReply: replyFormats.get(question.id),
+        turnContext: { ...turnContext, mode: question.request!.mode },
+      });
     },
     /** Discard: the only way a task loses its work. */
     cancel(): Promise<void> | undefined {

@@ -319,11 +319,49 @@ test("room errors offer Retry and Discard with the drawer closed", async ({ page
   await expect(page.getByTestId("room-generation-error")).toBeVisible();
   // A provider refusal reads in plain words; the raw provider text stays in Activity.
   await expect(page.getByTestId("room-generation-error")).toHaveText(
-    "OpenAI could not complete the request. Try again, and open Settings → Advanced → Developer activity for details if it keeps failing.",
+    "OpenAI could not complete the request. Try again.",
   );
   await expect(page.getByTestId("room-generation-discard")).toBeVisible();
+  await expect(page.getByTestId("room-generation-activity")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("room-error.png") });
   await page.getByTestId("room-generation-retry").click();
   await expect.poll(async () => (await textHook(page)).room).toBe(2);
   await expect(page.getByTestId("room-generation")).toBeHidden();
   expect(requests).toBe(2);
+});
+
+test("a room that waits for a key goes on with the one saved in AI settings", async ({ page }) => {
+  await openGame(page, "Play");
+  const keys: (string | undefined)[] = [];
+  await page.route("**/api/openai/v1/responses", async (route) => {
+    const request = keys.push(route.request().headers()["authorization"]);
+    if (request === 1)
+      await route.fulfill(
+        providerReply("openai", {
+          id: "look",
+          usage: { input_tokens: 0, output_tokens: 1 },
+          output: [{ type: "function_call", call_id: "read", name: "read_plan", arguments: "{}" }],
+        }),
+      );
+    else if (request === 2)
+      await route.fulfill({
+        status: 401,
+        json: { error: { code: "invalid_api_key", message: "Incorrect API key provided." } },
+      });
+    else await route.fulfill(roomReply("built"));
+  });
+  await walkEast(page);
+  await expect(page.getByTestId("room-generation-step")).toHaveText(
+    "OpenAI did not accept your API key. Check it in AI settings.",
+  );
+  await page.screenshot({ path: test.info().outputPath("room-rejected-key.png") });
+  await page.getByTestId("room-generation-settings").click();
+  const dialog = page.getByTestId("ai-settings-dialog");
+  await dialog.getByTestId("api-key-input").fill("another-placeholder");
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  await page.getByTestId("room-generation-continue").click();
+  await expect.poll(async () => (await textHook(page)).room).toBe(2);
+  expect(keys[1]).toBe("Bearer test-placeholder");
+  expect(keys[2]).toBe("Bearer another-placeholder");
 });

@@ -1328,7 +1328,8 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
           projectId,
           templateId,
           title,
-          config,
+          // The settings may have changed while the new game waited for a key.
+          config: { ...config, ...genesisSession.getProviderContext() },
           initialProgressMode: bootOptions?.initialProgressMode,
         },
         bootEpoch,
@@ -1352,7 +1353,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
         return;
       state.phase = "error";
       state.genesisShowreel = null;
-      state.error = String(e);
+      state.error = String(e).replace(/^ProviderRequestError: /, "");
       if (resumeCarrier?.isCurrent()) throw e;
       if (genesisRun !== null) {
         const offer = genesisRun.recovery.fail(genesisRun.run);

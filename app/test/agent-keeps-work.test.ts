@@ -119,7 +119,7 @@ for (const [name, provider, ending] of ODD_ENDINGS)
     assert.equal(agent.task?.status, "paused");
     assert.equal(
       agent.task?.reason.replace(/^\w+( \w+)? could/, "X could"),
-      "X could not complete the request. Try again, and open Settings → Advanced → Developer activity for details if it keeps failing.",
+      "X could not complete the request. Try again.",
     );
     await agent.continue();
     assert.deepEqual(changed(agent), ["logic:1"]);

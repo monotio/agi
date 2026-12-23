@@ -88,6 +88,9 @@ function fakeAuthoring(run: () => Promise<BootResources>) {
       getAuthoringState(): Record<string, unknown> {
         return {};
       }
+      getProviderContext(): Pick<LlmConfig, "provider" | "model"> {
+        return { provider: "stub", model: "stub" };
+      }
       getMessages(): { role: "user" | "assistant"; text: string }[] {
         return [];
       }

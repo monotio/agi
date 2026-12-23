@@ -17,7 +17,11 @@ import type { AgentFrame, FrameRequest } from "../../../src/agent/frames.ts";
 import { continuationTranscript } from "../archive/projectConversation.ts";
 import { gameRevision, updateBootedResources } from "../project/gameMetadata.ts";
 import { buildWordsTok, parseWordsTok } from "../../../src/logic/words.ts";
-import { ProviderRequestError, providerFailureDetail } from "../agent/providerFailure.ts";
+import {
+  ProviderRequestError,
+  providerFailureDetail,
+  type ProviderFailureKind,
+} from "../agent/providerFailure.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import {
   createResourceCommit,
@@ -87,6 +91,8 @@ export interface RoomGenerationUiState {
   room: number;
   busy: boolean;
   error: string;
+  /** What kind of request failure `error` is about; it picks the buttons beside Retry. */
+  failure?: ProviderFailureKind | undefined;
   feedStartSeq?: number;
 }
 
@@ -966,6 +972,10 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     }
     requireConfigOwner();
     const current = session;
+    if (current?.task.snapshot().status === "paused") {
+      current.changeSettings(config, commit);
+      return;
+    }
     let replacement: AgentSession;
     if (current) {
       replacement = current.reconfigure(config);
@@ -1625,6 +1635,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       while (owned()) {
         progress.busy = true;
         progress.error = "";
+        progress.failure = undefined;
         try {
           let result =
             saveRoom ??
@@ -1653,6 +1664,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
           if (error instanceof ResourceCommitError && error.code === "stale")
             state.powerUp.offerReload = true;
           progress.busy = false;
+          progress.failure = error instanceof ProviderRequestError ? error.kind : undefined;
           progress.error = (error instanceof Error ? error.message : String(error)).replace(
             /^\d{3}\s+/,
             "",

@@ -79,6 +79,16 @@ const KIND_BY_CODE: Record<string, ProviderFailureKind> = {
   DEADLINE_EXCEEDED: "timeout",
 };
 
+/** The provider read the request and refused it as it is; sending it again cannot help. */
+export function refusedAsSent(error: unknown): boolean {
+  if (!(error instanceof ProviderRequestError)) return false;
+  const { kind, status = 0 } = error;
+  return (
+    kind === "too-large" ||
+    (kind === "general" && status >= 400 && status < 500 && status !== 408 && status !== 409)
+  );
+}
+
 /** Classify by error code or type first, since OpenAI reports quota as a 429, then by status. */
 export function classifyProviderFailure(fields: ProviderFailureFields): ProviderFailureKind {
   for (const name of [fields.code, fields.type]) {
@@ -121,7 +131,7 @@ export function providerFailureMessage(kind: ProviderFailureKind, provider: Prov
     case "cut-off":
       return `The reply from ${name} was cut off. Try again.`;
     case "general":
-      return `${name} could not complete the request. Try again, and open Settings → Advanced → Developer activity for details if it keeps failing.`;
+      return `${name} could not complete the request. Try again.`;
   }
 }
 
