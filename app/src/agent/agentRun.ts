@@ -7,7 +7,7 @@ import {
   type ProviderBudget,
 } from "./providerBudget.ts";
 import type { ReportedSpend } from "./reportedSpend.ts";
-import type { PauseKind } from "./taskPause.ts";
+import { STOPPED, type PauseKind } from "./taskPause.ts";
 import type { LlmUsage } from "./llmClient.ts";
 
 /** Thrown when a running agent task is cancelled so tool catch blocks rethrow it. */
@@ -121,6 +121,8 @@ export class AgentRun {
   private taskCachedInput = 0;
   private progressTimer: ReturnType<typeof setTimeout> | undefined;
 
+  /** Whether the last task was cancelled, whatever error its aborted request ended with. */
+  cancelled = false;
   /** Whether a message arrived that a stopped request should make way for. */
   hasNewMessage = (): boolean => false;
   constructor(
@@ -203,6 +205,7 @@ export class AgentRun {
   async run<T>(work: () => Promise<T>, earlier?: TaskSpend): Promise<T> {
     if (this.lifecycle.kind !== "idle") throw new Error("An agent task is already active.");
     const runId = ++this.nextRunId;
+    this.cancelled = false;
     this.state = {
       ...this.state,
       progress: null,
@@ -252,7 +255,7 @@ export class AgentRun {
     }
   }
   stop(): void {
-    const reason = "Stopped. Your work is kept.";
+    const reason = STOPPED;
     if (this.lifecycle.kind === "running") {
       this.clearProgressTimer();
       this.lifecycle = {
@@ -289,6 +292,7 @@ export class AgentRun {
     const prev = this.lifecycle;
     this.clearProgressTimer();
     this.lifecycle = { kind: "cancelled", runId: prev.runId };
+    this.cancelled = true;
     this.abortActiveControllers();
     if (prev.kind === "paused") prev.resolve();
   }

@@ -41,6 +41,7 @@ import { historyArchiveData, type ProjectHistory } from "../src/archive/historyA
 import { gameEntries } from "../src/archive/projectArchiveShared.ts";
 import { collectProjectArchiveEntries } from "../src/archive/projectArchiveWriter.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
+import { writeAgentTask, type AgentTaskContent } from "../src/project/agentTaskRecords.ts";
 import { commitProject } from "../src/project/gameStorage.ts";
 import { saveProjectDraft } from "../src/project/projectDrafts.ts";
 import { importedPartDraftRows } from "../src/project/projectPartDraftRecords.ts";
@@ -326,6 +327,16 @@ const DRAFT_FIELDS: FieldTable = {
   "workspaceDraft.expected": "generation lifetime",
   ...recoveryFields("workspaceDraft.recovery"),
   workspaceDraftList: "projectId format version workspaces",
+};
+
+/** The browser's record of an Agent task that has not finished. */
+const AGENT_TASK_FIELDS: FieldTable = {
+  "":
+    "projectId format version savedAt lifetime chatId provider model decisions transcript answers " +
+    "label changes review spend",
+  "answers[]": "text needsHandover",
+  "changes[]": "key before content",
+  spend: "amount budget priceKnown incomplete",
 };
 
 // ---------- reading names ----------
@@ -1248,4 +1259,21 @@ test("the browser's draft records hold the listed fields", async (t) => {
   });
   found.delete("");
   assertFields("Draft records", found, DRAFT_FIELDS);
+});
+
+test("an unfinished Agent task holds the listed fields", async () => {
+  const content: Complete<AgentTaskContent> = {
+    chatId: "chat-1",
+    provider: "anthropic",
+    model: "claude-opus-5-5",
+    decisions: 0,
+    transcript: ["the provider's own messages"],
+    answers: [{ text: "Yes.", needsHandover: false }],
+    label: "Room text",
+    changes: [{ key: "logic:1", before: "return;", content: null }],
+    review: false,
+    spend: { amount: 1, budget: 5, priceKnown: true, incomplete: false },
+  };
+  const key = await writeAgentTask({ projectId: "task", lifetime: "initial" }, "task-1", content);
+  assertFields("The task record", collect(records.get(key), {}), AGENT_TASK_FIELDS);
 });

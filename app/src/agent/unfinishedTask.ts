@@ -4,6 +4,7 @@
  */
 import type { AgentRequest } from "../../../src/agent/chats.ts";
 import { sameProjectContent, type ProjectContent } from "../../../src/authoring/projectContent.ts";
+import type { AgentTaskContent } from "../project/agentTaskRecords.ts";
 import type { AgentRunState, TaskSpend } from "./agentRun.ts";
 import type { TaskPause } from "./taskPause.ts";
 
@@ -34,6 +35,12 @@ export interface UnfinishedTask {
   /** The result must wait for the creator, whatever the approval mode. */
   readonly review: boolean;
   readonly spend: TaskSpend;
+}
+
+/** The stored form. The request is in the chat, and so is a follow-up that waits for its answer. */
+export function taskContent(chatId: string, task: UnfinishedTask): AgentTaskContent {
+  const { request: _saved, awaitingAnswer: _derived, label, ...rest } = task;
+  return { chatId, ...rest, label: label ?? null };
 }
 
 /** What a stopped task reports when it is discarded: the parts it drops and the ones it applied. */

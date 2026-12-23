@@ -554,6 +554,10 @@ function createSession(
         return next;
       });
     },
+    /** The saved game's id; it changes when a built-in game becomes a remix. */
+    get projectId() {
+      return data.projectId;
+    },
     get lifetime() {
       return journal.expected.lifetime;
     },

@@ -1,4 +1,5 @@
 /** A small game with a scripted provider: the real clients run, and every request is captured. */
+import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { providerSse } from "../../test/provider-stream.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
@@ -6,7 +7,13 @@ import type { CachedGameData } from "../src/project/gameTypes.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { createContainer } from "../../src/container/container.ts";
-import { requireProjectId } from "../../src/gameIdentity.ts";
+import { requireProjectId, type ProjectId } from "../../src/gameIdentity.ts";
+import {
+  loadAuthoredGameWithHistoryLifetime,
+  saveAuthoredGameWithLifetime,
+} from "../src/project/gameStorage.ts";
+import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { installWebLocksFixture } from "./webLocksFixture.ts";
 
 export type Provider = "anthropic" | "openai" | "gemini";
 export const PROVIDERS: readonly Provider[] = ["anthropic", "openai", "gemini"];
@@ -18,39 +25,96 @@ export const MODELS: Record<Provider, string> = {
 
 let games = 0;
 
-/** Room 1 with a picture; saves succeed at once and `saved()` returns the last one. */
-export function openGame(initial?: CachedGameData) {
-  let saved: CachedGameData | undefined = initial;
+/** Room 1 with a picture. */
+function newGame(extra: Record<string, string> = {}): CachedGameData {
   const documents = {
     "logic:0": "return;",
     "logic:1": "return;",
     "picture:1": "vis 1\nfill 0,0\nend\n",
     words: '[["look",1]]',
+    ...extra,
   };
   const compiled = compileProjectDocuments({
     files: Object.fromEntries(createContainer().files),
     documents,
     profileId: "2.936",
   });
+  return {
+    projectId: requireProjectId(`agent-task-game-${++games}`),
+    title: "Test",
+    authoredAt: "",
+    files: Object.fromEntries(compiled.files()),
+    words: [["look", 1]],
+    workspace: writeProjectWorkspace(documents),
+    library: {
+      version: 1,
+      source: "authored",
+      revision: compiled.build.identity.revision,
+      validation: { status: "ready", message: "Ready" },
+    },
+  };
+}
+const admission = {
+  admit: async () =>
+    ({ status: "committed", expected: null, current: null, patchGeneration: 1 }) as const,
+};
+
+export interface NewGame {
+  readonly builtIn?: boolean;
+  readonly parts?: Record<string, string>;
+}
+
+/** Browser storage and locks as one page after another sees them. */
+export function installBrowser() {
+  installWebLocksFixture();
+  const records = installIndexedDbFixture();
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      get length() {
+        return values.size;
+      },
+      key: (index: number) => [...values.keys()][index] ?? null,
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    },
+  });
+  let pages = 0;
+  return {
+    records,
+    tasks: () => [...records.keys()].map(String).filter((key) => key.startsWith("agent-task/")),
+    /** Store a new game; a built-in one becomes a remix with its first change. */
+    async addGame({ builtIn = false, parts = {} }: NewGame = {}): Promise<ProjectId> {
+      const { projectId, authoredAt: _none, ...game } = newGame(parts);
+      const library = builtIn
+        ? { ...game.library!, source: "catalog" as const, catalog: { id: "garden", version: "1" } }
+        : game.library!;
+      assert.ok(await saveAuthoredGameWithLifetime(projectId, { ...game, library }));
+      return projectId;
+    },
+    /** Open a stored game in this page. */
+    async open(projectId: ProjectId) {
+      const stored = await loadAuthoredGameWithHistoryLifetime(projectId);
+      return openProjectSession({
+        data: stored!.data,
+        lifetime: stored!.lifetime!,
+        admission: { runToken: `page-${++pages}`, ...admission },
+      });
+    },
+    /** The page is gone at once: its locks fall free, and nothing it held in memory is saved. */
+    crash: installWebLocksFixture,
+  };
+}
+
+/** Room 1 with a picture; saves succeed at once and `saved()` returns the last one. */
+export function openGame(initial?: CachedGameData) {
+  let saved: CachedGameData | undefined = initial;
   const session = openProjectSession({
-    data: initial ?? {
-      projectId: requireProjectId(`agent-task-game-${++games}`),
-      title: "Test",
-      authoredAt: "",
-      files: Object.fromEntries(compiled.files()),
-      words: [["look", 1]],
-      workspace: writeProjectWorkspace(documents),
-    },
+    data: initial ?? newGame(),
     lifetime: "test",
-    admission: {
-      runToken: "test",
-      admit: async () => ({
-        status: "committed",
-        expected: null,
-        current: null,
-        patchGeneration: 1,
-      }),
-    },
+    admission: { runToken: "test", ...admission },
     async write(request) {
       saved = { ...structuredClone(request.data), projectId: request.projectId, authoredAt: "" };
       return {

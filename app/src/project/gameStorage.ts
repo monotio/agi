@@ -2251,6 +2251,7 @@ async function removeProjectRecords(
         store.delete(`draft/${project}`);
         store.delete(`part-drafts/${project}`);
         queuePrefixScan(store, `part-drafts/${project}/`, (_key, cursor) => cursor.delete());
+        queuePrefixScan(store, `agent-task/${project}/`, (_key, cursor) => cursor.delete());
         // Obsolete creative storage rows belong to this
         // lifetime: a reimport under the same id must not inherit them.
         store.delete(`creative/${project}`);

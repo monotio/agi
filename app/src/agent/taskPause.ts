@@ -23,6 +23,7 @@ export function reachedLengthLimit(error: unknown): boolean {
   return error instanceof LlmResponseError && /output limit/i.test(error.message);
 }
 
+export const STOPPED = "Stopped. Your work is kept.";
 export const LENGTH_PAUSE: TaskPause = {
   kind: "length",
   reason: "The reply reached the model's length limit. Continue to let it finish.",
