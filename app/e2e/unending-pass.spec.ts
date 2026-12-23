@@ -10,6 +10,7 @@ import {
   playFromCreate,
   savedGameCard,
   textHook,
+  waitForAutosaveAfter,
   waitForCycles,
   workspaceSaved,
 } from "./engineProbe.ts";
@@ -251,7 +252,9 @@ test("once the loop is fixed in Create, Play goes on with the player's score", a
   await replaceWorkspaceDocument(page, "logic:1", healthy);
   await playFromCreate(page);
   await expectPlaysOn(page);
-  expect((await textHook(page)).rows[0]).toContain("Score:7");
+  const { cycle, rows } = await textHook(page);
+  expect(rows[0]).toContain("Score:7");
+  await waitForAutosaveAfter(page, cycle);
   await page.reload();
   await expectPlaysOn(page);
   expect((await textHook(page)).rows[0]).toContain("Score:7");
