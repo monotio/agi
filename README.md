@@ -98,7 +98,7 @@ restart** puts them in the game, and **Undo** works across every part.
 <p align="center">
   <a href="docs/media/workspace-picture-1.2.png"><img src="docs/media/workspace-picture-1.2.png" width="49%" alt="Create workspace with the parts list, running Starter game and PICTURE editor"></a>
   <a href="docs/media/logic-problems-1.2.png"><img src="docs/media/logic-problems-1.2.png" width="49%" alt="LOGIC source and Problems beside the running game"></a>
-  <a href="docs/media/agent-review-1.2.png"><img src="docs/media/agent-review-1.2.png" width="49%" alt="Agent review with code differences, PICTURE previews and Approve and Reject controls"></a>
+  <a href="docs/media/agent-review-1.2.png"><img src="docs/media/agent-review-1.2.png" width="49%" alt="Agent review with code differences, PICTURE previews and Apply and Reject controls"></a>
   <a href="docs/media/view-editor-1.2.png"><img src="docs/media/view-editor-1.2.png" width="49%" alt="VIEW editor with loops and cels prepared from an original project image"></a>
 </p>
 

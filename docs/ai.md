@@ -80,7 +80,7 @@ The same conversation follows you between Play and Create.
   at the parts it needs.
 - Preview the game's sounds as WAV clips.
 
-![Agent review with code differences, PICTURE previews and Approve and Reject controls](media/agent-review-1.2.png)
+![Agent review with code differences, PICTURE previews and Apply and Reject controls](media/agent-review-1.2.png)
 
 Play conversations save alongside the game without editing its resources. If a save fails, the
 answer stays visible and **Retry save** retries storage without another AI request. Result previews

@@ -246,7 +246,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         body: [
           VOCABULARY.agent.help,
           VOCABULARY.review.help,
-          "Select items and describe your change. The preview shows Before, After and the changed pixels. Approve applies the change as one Undo step.",
+          "Select items and describe your change. The preview shows Before, After and the changed pixels. Apply puts the change in the game as one Undo step.",
         ],
       },
       {
