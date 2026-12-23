@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { mergeText } from "../src/project/projectTextMerge.ts";
 
 // The rule: two edits of one text are combined when they change different lines with at least

@@ -313,7 +313,7 @@ const GAME_JSON_FIELDS: FieldTable = {
  */
 const DRAFT_FIELDS: FieldTable = {
   partDraft:
-    "projectId format version key lifetime receipt parent baseImage content editVersion " +
+    "projectId format version key lifetime receipt parent baseImage basePart content editVersion " +
     "operation renumber writing provisional seedReceipt deletion arrival",
   "partDraft.renumber": "from to commit before after owner applied worldBase worldBefore",
   "partDraft.arrival": "from to commit before after owner sourceParent parent receipt",
