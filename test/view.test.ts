@@ -122,6 +122,17 @@ describe("parseView", () => {
     assert.ok(shown < 1_000_000, `showing every cel holds ${shown} bytes`);
   });
 
+  it("keeps the bytes it checked when they came in a Node Buffer", () => {
+    // One 3x1 cel, stored row [1, 2, 0]. A Buffer's slice shares its memory.
+    const payload = Buffer.from([
+      0x00, 0x00, 0x01, 0x00, 0x00, 0x07, 0x00, 0x01, 0x03, 0x00, 0x03, 0x01, 0x00, 0x11, 0x21,
+      0x00,
+    ]);
+    const view = parseView(payload);
+    payload[14] = 0x31;
+    assert.deepEqual([...view.loops[0]!.cels[0]!.pixels], [1, 2, 0]);
+  });
+
   it("shows the file's own facings after play has turned a shared cel", () => {
     // The mirrored pair above: loop 0 shows [1, 2, 0] and loop 1 [0, 2, 1].
     const payload = new Uint8Array([

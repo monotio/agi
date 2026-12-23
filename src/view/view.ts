@@ -414,7 +414,7 @@ export function parseView(
     throw new RangeError("loop offset table extends past the payload");
   }
   // Later decoding reads the bytes that were checked, whatever the caller does next.
-  payload = payload.slice();
+  payload = new Uint8Array(payload);
   const packed = profile.packedViewLoopHeader;
   const celMask = profile.celMirrorLoopMask;
   const celsByOffset = new Map<number, LoadedCel>();
