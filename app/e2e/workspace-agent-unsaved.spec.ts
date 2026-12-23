@@ -27,17 +27,16 @@ const AGENT = 'print("Welcome sign")';
 const MINE = "// my own line";
 
 async function unsavedEdits(page: Page) {
+  // A page that just reloaded opens its project a moment after the game shows.
+  await page.waitForFunction(
+    () =>
+      (
+        window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession | null } }
+      ).__AGI_PROJECT__.getSession() !== null,
+  );
   return page.evaluate(async () => {
-    const probe = window as unknown as {
-      __AGI_PROJECT__: { getSession(): ProjectSession | null };
-    };
-    // A page that just reloaded opens its project a moment after the game shows.
-    let session = probe.__AGI_PROJECT__.getSession();
-    while (session === null) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      session = probe.__AGI_PROJECT__.getSession();
-    }
-    const drafts = session.drafts();
+    const probe = window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } };
+    const drafts = probe.__AGI_PROJECT__.getSession().drafts();
     await drafts.ready;
     const text = (edits: readonly { key: string; content: unknown }[]) =>
       Object.fromEntries(edits.map(({ key, content }) => [key, String(content)]));
