@@ -2866,86 +2866,192 @@ test("staging a remix draft inside saved() before transfer settles preserves the
   }
 });
 
-test("blocked stale-base catalog draft is neither transferred into the remix nor removed from the catalog", async () => {
-  const name = "compact-fork-blocked-catalog-draft";
+// The rule: changing a built-in game makes a remix, and every unsaved edit moves along with it.
+// An edit that no longer matches the game moves too: it waits beside the remix's part for the
+// creator to choose, and the built-in game is left without it. Nothing locks.
+const waitingNotes = [{ key: "notes", content: "typed over older notes" }];
+/** A built-in game with a Notes edit that was typed over notes the game no longer has. */
+async function catalogWithWaitingEdit(name: string) {
   const catalogId = testProjectId(name);
   const setup = await session(name, false, false, true);
   setup.dispose();
   const opened = (await loadAuthoredGameWithHistoryLifetime(catalogId))!;
-
-  // Seed a stale-base draft on catalog (baseImage from another tab).
-  const stale = openProjectDrafts({
-    read: savedNotes,
+  const earlier = openProjectDrafts({
+    read: (key) => (key === "notes" ? "older notes" : undefined),
     projectId: catalogId,
     lifetime: opened.lifetime!,
-    currentImage: () => "stale-other-tab-image",
+    currentImage: () => "an-older-game",
   });
-  await stale.ready;
-  stale.stage([{ key: "notes", content: "stale catalog draft" }]);
-  await stale.flush();
-  stale.dispose();
+  await earlier.ready;
+  earlier.stage(waitingNotes);
+  await earlier.flush();
+  earlier.dispose();
+  return { catalogId, opened };
+}
+const admitted = (runToken: string) => ({
+  runToken,
+  admit: async () =>
+    ({ status: "committed", expected: null, current: null, patchGeneration: 1 }) as const,
+});
+/** What a later visit finds waiting, in the remix first and then in the built-in game. */
+async function waitingAfterReopen(catalogId: string, remixId: string) {
+  const found: Record<string, readonly { key: string; content: unknown }[]> = {};
+  for (const [name, projectId] of [
+    ["remix", remixId],
+    ["catalog", catalogId],
+  ] as const) {
+    const stored = (await loadAuthoredGameWithHistoryLifetime(projectId as never))!;
+    const reopened = openProjectSession({
+      data: stored.data,
+      lifetime: stored.lifetime!,
+      admission: admitted(`reopen-${name}-${remixId}`),
+    });
+    try {
+      await reopened.drafts().ready;
+      assert.equal(reopened.drafts().status().error, "", `${name} opens without a lock`);
+      assert.equal(reopened.drafts().isBlocked(), false);
+      assert.deepEqual(reopened.drafts().changes(), []);
+      found[name] = reopened.drafts().waiting();
+      await reopened.drafts().flush();
+    } finally {
+      reopened.dispose();
+    }
+  }
+  return found;
+}
 
+test("a remix takes along an unsaved edit that no longer matches the game, and it waits there", async () => {
+  const name = "compact-fork-waiting-edit";
+  const { catalogId, opened } = await catalogWithWaitingEdit(name);
   let remixId: string | undefined;
-  let remixLifetime: string | undefined;
   const owner = openProjectSession({
     data: opened.data,
     lifetime: opened.lifetime!,
-    admission: {
-      runToken: `${name}-fork`,
-      admit: async () => ({
-        status: "committed",
-        expected: null,
-        current: null,
-        patchGeneration: 1,
-      }),
-    },
-    forked(forkedData, lifetime) {
+    admission: admitted(`${name}-fork`),
+    forked(forkedData) {
       remixId = forkedData.projectId;
-      remixLifetime = lifetime;
     },
   });
   try {
     await owner.drafts().ready;
-    assert.match(owner.drafts().status().error, /another tab/);
-    await edit(owner, 'print("fork-with-stale-draft"); return;');
+    assert.equal(owner.drafts().status().error, "");
+    assert.equal(owner.drafts().isBlocked(), false);
+    assert.deepEqual(owner.drafts().waiting(), waitingNotes);
+    await edit(owner, 'print("fork-with-waiting-edit"); return;');
     await owner.flush();
-    assert.ok(remixId && remixLifetime);
+    assert.ok(remixId);
     await owner.drafts().ready;
-    assert.deepEqual(
-      owner.drafts().changes(),
-      [],
-      "stale-base catalog draft must not be transferred into the remix",
-    );
+    assert.equal(owner.drafts().status().error, "");
+    assert.deepEqual(owner.drafts().waiting(), waitingNotes, "the edit waits in the remix");
+    assert.deepEqual(owner.drafts().changes(), []);
+    await owner.drafts().flush();
   } finally {
     owner.dispose();
   }
-
-  assert.equal(records.has(`part-drafts/${remixId}/notes`), false);
+  assert.equal(records.has(`part-drafts/${remixId}/notes`), true);
   assert.equal(
     records.has(`part-drafts/${catalogId}/notes`),
-    true,
-    "stale-base catalog draft must not be removed from the catalog on fork",
+    false,
+    "the built-in game no longer holds the edit",
   );
-  const verifyRemix = openProjectDrafts({
-    read: savedNotes,
-    projectId: remixId!,
-    lifetime: remixLifetime!,
+  assert.deepEqual(await waitingAfterReopen(catalogId, remixId!), {
+    catalog: [],
+    remix: waitingNotes,
   });
-  const verifyCatalog = openProjectDrafts({
-    read: savedNotes,
-    projectId: catalogId,
-    lifetime: opened.lifetime!,
-  });
-  try {
-    await verifyRemix.ready;
-    await verifyCatalog.ready;
-    assert.deepEqual(verifyRemix.changes(), []);
-    assert.deepEqual(verifyCatalog.changes(), [{ key: "notes", content: "stale catalog draft" }]);
-  } finally {
-    verifyRemix.dispose();
-    verifyCatalog.dispose();
-  }
 });
+
+test("a waiting edit stays with the built-in game until the remix has saved it", async () => {
+  const name = "compact-fork-waiting-edit-refused";
+  const { catalogId, opened } = await catalogWithWaitingEdit(name);
+  let remixId: string | undefined;
+  const owner = openProjectSession({
+    data: opened.data,
+    lifetime: opened.lifetime!,
+    admission: admitted(`${name}-fork`),
+    forked(forkedData) {
+      remixId = forkedData.projectId;
+    },
+  });
+  const origSet = records.set.bind(records);
+  let refuse = true;
+  records.set = (key: IDBValidKey, value: unknown) => {
+    if (
+      refuse &&
+      typeof key === "string" &&
+      key.startsWith("part-drafts/remix-") &&
+      key.endsWith("/notes")
+    )
+      throw new Error("Simulated remix draft write refusal");
+    return origSet(key, value);
+  };
+  try {
+    await owner.drafts().ready;
+    await edit(owner, 'print("fork-with-refused-write"); return;');
+    await owner.flush();
+    assert.ok(remixId);
+    await assert.rejects(owner.drafts().flush(), /Simulated remix draft write refusal/);
+    assert.equal(records.has(`part-drafts/${catalogId}/notes`), true, "still in the built-in game");
+    assert.deepEqual(owner.drafts().waiting(), waitingNotes, "and still on screen");
+    refuse = false;
+    await owner.drafts().flush();
+    assert.equal(records.has(`part-drafts/${catalogId}/notes`), false);
+    assert.equal(records.has(`part-drafts/${remixId}/notes`), true);
+    assert.deepEqual(owner.drafts().waiting(), waitingNotes);
+  } finally {
+    records.set = origSet;
+    owner.dispose();
+  }
+  assert.deepEqual(await waitingAfterReopen(catalogId, remixId!), {
+    catalog: [],
+    remix: waitingNotes,
+  });
+});
+
+for (const refused of [false, true])
+  test(`a waiting edit survives a tab closed right after the remix was made (${refused ? "its copy refused" : "its copy not yet saved"})`, async () => {
+    const name = `compact-fork-waiting-edit-closed-${refused}`;
+    const { catalogId, opened } = await catalogWithWaitingEdit(name);
+    let remixId: string | undefined;
+    const owner = openProjectSession({
+      data: opened.data,
+      lifetime: opened.lifetime!,
+      admission: admitted(`${name}-fork`),
+      forked(forkedData) {
+        remixId = forkedData.projectId;
+      },
+      saved() {
+        owner.dispose();
+      },
+    });
+    const origSet = records.set.bind(records);
+    if (refused)
+      records.set = (key: IDBValidKey, value: unknown) => {
+        if (
+          typeof key === "string" &&
+          key.startsWith("part-drafts/remix-") &&
+          key.endsWith("/notes")
+        )
+          throw new Error("Simulated remix draft write refusal");
+        return origSet(key, value);
+      };
+    try {
+      await owner.drafts().ready;
+      await edit(owner, 'print("fork-and-close"); return;');
+      await owner.flush().catch(() => {});
+    } finally {
+      owner.dispose();
+      records.set = origSet;
+    }
+    assert.ok(remixId);
+    // The remix shows the edit when it is next opened. The built-in game may still hold its
+    // own copy, as it does for every unsaved edit when the tab closes this early.
+    const found = await waitingAfterReopen(catalogId, remixId);
+    assert.deepEqual(found["remix"], waitingNotes);
+    assert.ok(
+      found["catalog"]!.every(({ content }) => content === waitingNotes[0]!.content),
+      "the built-in game holds nothing but the same edit",
+    );
+  });
 
 test("disposing the session inside saved() right after fork preserves the carried catalog draft on remix reopen", async () => {
   const name = "compact-fork-dispose-in-saved-draft";
