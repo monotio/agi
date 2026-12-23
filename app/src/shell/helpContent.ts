@@ -318,6 +318,13 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         action: { kind: "add-game", label: "Add a game" },
       },
       {
+        id: "keep",
+        title: "Keep your games",
+        body: [
+          "Your games are stored in this browser. Safari can delete them after seven days of Safari use without a visit here. A Project file is your backup: choose Download… under Settings → This game.",
+        ],
+      },
+      {
         id: "verified",
         title: "Games verified to boot",
         body: [
