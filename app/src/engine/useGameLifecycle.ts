@@ -1588,8 +1588,8 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     if (!game) return { status: "complete", exits: [], unresolvedCount: 0 };
     const files = await link.query("exportFiles");
     if (!files || booted !== game) return { status: "complete", exits: [], unresolvedCount: 0 };
-    const { inspectUnbuiltExitsInFiles } = await import("../world/unbuiltExits.ts");
-    return inspectUnbuiltExitsInFiles(files, game.authoredGame?.library?.profile);
+    const { inspectDownloadExits } = await import("../library/downloadExits.ts");
+    return inspectDownloadExits(files, game.authoredGame?.library?.profile);
   }
 
   return {

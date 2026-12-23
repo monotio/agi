@@ -281,6 +281,14 @@ test("a new game downloads under its own name, with no note about its starting c
   await page.getByTestId("local-create-title").fill("Who? Me: the quest");
   await page.getByRole("button", { name: "Start building", exact: true }).click();
   await waitForRoom(page, 1);
+  await openGameOptions(page, "settings-menu");
+  await page.getByTestId("btn-download-game").click();
+  const inGame = page.getByTestId("settings-download-dialog");
+  await expect(inGame).toBeVisible();
+  // The scan runs after the dialog opens: give a wrong note time to show.
+  await observe(page, 20);
+  await expect(inGame.getByTestId("export-scan-incomplete")).toHaveCount(0);
+  await inGame.getByTestId("download-cancel").click();
   await page.getByTestId("btn-exit").click();
   const card = savedGameCard(page, "Who? Me: the quest");
   for (const [width, height] of [
@@ -289,7 +297,6 @@ test("a new game downloads under its own name, with no note about its starting c
   ] as const) {
     await page.setViewportSize({ width, height });
     const dialog = await openGameDownload(page, card);
-    // The scan runs after the dialog opens: give a wrong note time to show.
     await observe(page, 20);
     await expect(dialog.getByTestId("export-scan-incomplete")).toHaveCount(0);
     await page.screenshot({
