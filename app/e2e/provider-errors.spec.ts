@@ -67,6 +67,55 @@ test("a rejected API key shows a plain sentence in the agent panel", async ({ pa
   expect(keys).toEqual(["Bearer another-placeholder"]);
 });
 
+test("a task that the model declined offers Continue once another model is chosen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await expect(page.getByTestId("input-line")).toBeEnabled();
+  await configureAi(page, { provider: "anthropic", key: "test-placeholder" });
+  await openWorkspaceAgent(page);
+  const models: string[] = [];
+  await page.route("**/api/anthropic/v1/messages*", (route) => {
+    const request = models.push((route.request().postDataJSON() as { model: string }).model);
+    return route.fulfill(
+      providerReply("anthropic", {
+        id: `reply-${request}`,
+        type: "message",
+        role: "assistant",
+        stop_reason: request === 1 ? "refusal" : "end_turn",
+        content: request === 1 ? [] : [{ type: "text", text: "A lamp needs a room first." }],
+        usage: { input_tokens: 0, output_tokens: 1 },
+      }),
+    );
+  });
+  await page.getByTestId("agent-message").fill("Add a lamp");
+  await page.getByTestId("agent-send").click();
+  const reason = page.getByTestId("agent-pause-reason");
+  await expect(reason).toHaveText(
+    "The model declined this request. Send a different message, or choose another model in AI settings.",
+  );
+  await expect(page.getByTestId("agent-continue")).toHaveCount(0);
+  await page.getByTestId("agent-pause-settings").click();
+  const dialog = page.getByTestId("ai-settings-dialog");
+  const other = await dialog
+    .getByTestId("model-select")
+    .locator("option:not(:checked)")
+    .first()
+    .getAttribute("value");
+  await dialog.getByTestId("model-select").selectOption(other!);
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  await expect(reason).toHaveText("Stopped. Your work is kept.");
+  await page.screenshot({ path: test.info().outputPath("agent-declined-other-model.png") });
+  await page.getByTestId("agent-continue").click();
+  await expect(page.getByText("A lamp needs a room first.")).toBeVisible();
+  expect(models.at(-1)).toBe(other);
+});
+
 test("a question the provider could not answer offers Ask again in its place", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await isolateStorage(page);

@@ -330,6 +330,64 @@ test("room errors offer Retry and Discard with the drawer closed", async ({ page
   expect(requests).toBe(2);
 });
 
+test("a room that the model declined goes on with another model", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openGame(page, "Play");
+  const models: string[] = [];
+  await page.route("**/api/openai/v1/responses", async (route) => {
+    const request = models.push((route.request().postDataJSON() as { model: string }).model);
+    const usage = { input_tokens: 0, output_tokens: 1 };
+    if (request === 1)
+      await route.fulfill(
+        providerReply("openai", {
+          id: "look",
+          usage,
+          output: [{ type: "function_call", call_id: "read", name: "read_plan", arguments: "{}" }],
+        }),
+      );
+    else if (request === 2)
+      await route.fulfill(
+        providerReply("openai", {
+          id: "declined",
+          usage,
+          output: [
+            {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "refusal", refusal: "I cannot help with that." }],
+            },
+          ],
+        }),
+      );
+    else await route.fulfill(roomReply("built"));
+  });
+  await walkEast(page);
+  const step = page.getByTestId("room-generation-step");
+  await expect(step).toHaveText(
+    "The model declined this request. Choose another model in AI settings.",
+  );
+  await expect(page.getByTestId("room-generation-continue")).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("room-declined-1280.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: test.info().outputPath("room-declined-390.png") });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.getByTestId("room-generation-settings").click();
+  const dialog = page.getByTestId("ai-settings-dialog");
+  const other = await dialog
+    .getByTestId("model-select")
+    .locator("option:not(:checked)")
+    .first()
+    .getAttribute("value");
+  await dialog.getByTestId("model-select").selectOption(other!);
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  await expect(step).toHaveText("Stopped. Your work is kept.");
+  await page.screenshot({ path: test.info().outputPath("room-declined-other-model.png") });
+  await page.getByTestId("room-generation-continue").click();
+  await expect.poll(async () => (await textHook(page)).room).toBe(2);
+  expect(models[2]).toBe(other);
+});
+
 test("a room that waits for a key goes on with the one saved in AI settings", async ({ page }) => {
   await openGame(page, "Play");
   const keys: (string | undefined)[] = [];

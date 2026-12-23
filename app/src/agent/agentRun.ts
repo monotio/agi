@@ -304,9 +304,13 @@ export class AgentRun {
   /** A paused task goes on with another model, so its next replies cost what that one costs. */
   useModel(model: string): void {
     const capability = MODEL_CAPABILITIES[model];
+    // What one model declined, another may do.
+    const declined = this.lifecycle.kind === "paused" && this.lifecycle.pause === "refused";
+    if (declined && model !== this.model) this.pause(STOPPED);
     this.model = model;
     this.state.usageUrl = providerUsageUrl(capability?.provider);
     this.state.priceKnown &&= !!capability?.price;
+    this.publish();
   }
   /** End the run without discarding its task: the caller keeps the work and why it waits. */
   setAside(): void {

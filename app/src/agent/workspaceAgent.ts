@@ -2799,13 +2799,16 @@ export function createWorkspaceAgent(options: Options) {
     get progress() {
       return [...progress];
     },
-    get task() {
-      return (
-        activeRun?.snapshot() ??
-        (store.active === null
-          ? null
-          : (unfinished.get(store.active)?.state ?? completedRuns.get(store.active) ?? null))
-      );
+    get task(): AgentRunState | null {
+      if (activeRun) return activeRun.snapshot();
+      if (store.active === null) return null;
+      const waiting = unfinished.get(store.active);
+      if (!waiting) return completedRuns.get(store.active) ?? null;
+      // What one model declined, another may do.
+      const declined = waiting.pause.kind === "refused";
+      return declined && options.config().model !== waiting.task.model
+        ? { ...waiting.state, pause: "stopped", reason: STOPPED }
+        : waiting.state;
     },
     subscribe(observer: () => void) {
       observers.add(observer);

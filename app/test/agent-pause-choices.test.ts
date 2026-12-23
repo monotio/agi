@@ -7,7 +7,17 @@ import type { AgentTaskRecord } from "../src/project/agentTaskRecords.ts";
 import type { ProjectId } from "../../src/gameIdentity.ts";
 import { createAgentSessionState } from "../../src/agent/agentState.ts";
 import { waitUntil } from "./async.ts";
-import { finish, installBrowser, MODELS, scriptProvider, write } from "./agentTaskFixture.ts";
+import type { LlmConfig } from "../src/agent/llmTypes.ts";
+import { pauseActions } from "../src/agent/agentTaskPresentation.ts";
+import {
+  declined,
+  finish,
+  installBrowser,
+  MODELS,
+  scriptProvider,
+  write,
+  type Step,
+} from "./agentTaskFixture.ts";
 
 const browser = installBrowser();
 const LOOK = 'if (said("look")) { print("A bright room."); }\nreturn;';
@@ -23,7 +33,7 @@ const settings = {
   apiKey: "first-key",
   budgetUsd: 5,
 };
-async function visit(projectId: ProjectId, config = settings) {
+async function visit(projectId: ProjectId, config: LlmConfig = settings) {
   const session = await browser.open(projectId);
   const agent = borrowWorkspaceAgent({
     session,
@@ -32,7 +42,7 @@ async function visit(projectId: ProjectId, config = settings) {
   });
   return { session, agent };
 }
-async function newGame(config = settings) {
+async function newGame(config: LlmConfig = settings) {
   browser.records.clear();
   const projectId = await browser.addGame();
   return { projectId, ...(await visit(projectId, config)) };
@@ -225,13 +235,9 @@ test("a question that a closed page never answered offers Ask again; an answered
 });
 
 /** A room that waits because its key was refused after the first step. */
-async function pausedRoom(t: TestContext) {
+async function pausedRoom(t: TestContext, failure: Step = { status: 401 }) {
   const picture = { name: "write_picture", input: { room: 2, source: "vis 1\nfill 0,0\nend" } };
-  const script = scriptProvider(t, "openai", [
-    [write(2, "return;"), picture],
-    { status: 401 },
-    finish,
-  ]);
+  const script = scriptProvider(t, "openai", [[write(2, "return;"), picture], failure, finish]);
   const session = new AgentSession(
     { provider: "openai", model: MODELS.openai, apiKey: "first-key" },
     () => {},
@@ -279,6 +285,54 @@ test("a room goes on with another model, which reads what was made so far", asyn
   await work;
   assert.equal(script.requests[2]!["model"], "gpt-6-astra");
   assert.match(script.conversation(2), /Previous authoring conversation.*write_picture/s);
+});
+
+test("a declined room or new game offers Continue once another model is saved, and only then", async (t) => {
+  const room = await pausedRoom(t, declined("I cannot help with that."));
+  assert.equal(room.session.task.snapshot().pause, "refused");
+  assert.equal(
+    room.session.task.snapshot().reason,
+    "The model declined this request. Choose another model in AI settings.",
+  );
+  room.session.changeSettings({
+    provider: "openai",
+    model: MODELS.openai,
+    apiKey: "second-key",
+  });
+  assert.equal(pauseActions(room.session.task.snapshot().pause).resume, null);
+  room.session.changeSettings({
+    provider: "openai",
+    model: "gpt-6-astra",
+    apiKey: "second-key",
+  });
+  const { pause, reason } = room.session.task.snapshot();
+  assert.equal(pauseActions(pause).resume, "Continue");
+  assert.equal(reason, "Stopped. Your work is kept.");
+  room.session.task.resume();
+  await room.work;
+  assert.equal(room.script.requests[2]!["model"], "gpt-6-astra");
+});
+
+test("a declined task in the Agent chat offers Continue while another model is chosen", async (t) => {
+  const config = { provider: "openai" as const, model: MODELS.openai, apiKey: "first-key" };
+  const { session, agent } = await newGame(config);
+  const script = scriptProvider(t, "openai", [
+    write(1, LOOK),
+    declined("I cannot help with that."),
+    finish,
+  ]);
+  await assert.rejects(agent.send("Describe the room"));
+  assert.equal(pauseActions(agent.task?.pause).resume, null);
+  config.model = "gpt-6-astra";
+  assert.equal(pauseActions(agent.task?.pause).resume, "Continue");
+  assert.equal(agent.task?.reason, "Stopped. Your work is kept.");
+  config.model = MODELS.openai;
+  assert.equal(pauseActions(agent.task?.pause).resume, null);
+  config.model = "gpt-6-astra";
+  await agent.continue();
+  assert.equal(script.requests[2]!["model"], "gpt-6-astra");
+  assert.deepEqual(changed(agent), ["logic:1"]);
+  session.dispose();
 });
 
 test("settings that cannot be stored leave a waiting room as it was", async (t) => {

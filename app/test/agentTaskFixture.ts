@@ -194,6 +194,16 @@ export const write = (room: number, source: string): Call => ({
   name: "write_logic",
   input: { room, source },
 });
+/** OpenAI answers that its model declines the request. */
+export const declined = (reason: string): Step => ({
+  reply: {
+    id: "declined",
+    output: [
+      { type: "message", role: "assistant", content: [{ type: "refusal", refusal: reason }] },
+    ],
+    usage: { input_tokens: 0, output_tokens: 1 },
+  },
+});
 export const finish: Call = { name: "finish", input: { testReasons: null } };
 
 function replyOf(provider: Provider, id: string, content: string | readonly Call[], cost: number) {

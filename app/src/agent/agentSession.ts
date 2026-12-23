@@ -942,7 +942,7 @@ Answer the player's question using evidence from inspection when needed. For hin
       // waits here for Continue. Before that there is nothing to keep.
       const madeSomething = (phase === "room" || phase === "genesis") && this.finishedBatches > 0;
       if (this.conversation && (madeSomething || reachedLengthLimit(error))) {
-        const pause = pauseAfter(error, this.config.provider);
+        const pause = pauseAfter(error, this.config.provider, false);
         if (!reachedLengthLimit(error))
           this.onEvent("error", `[Request] ${providerFailureDetail(error)}`);
         this.task.pause(pause.reason, pause.kind);

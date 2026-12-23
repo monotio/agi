@@ -51,14 +51,18 @@ export function newChatPause({ kind, provider }: ProviderRequestError): TaskPaus
   return { kind: "new-chat", reason: `${why} Continue in a new chat to keep the work.` };
 }
 
-/** The card for a request that failed. The provider's own words go to Developer activity. */
-export function pauseAfter(error: unknown, provider: string): TaskPause {
+/**
+ * The card for a request that failed. The provider's own words go to Developer activity. A room
+ * and a new game have no message field, so their card never asks for a message.
+ */
+export function pauseAfter(error: unknown, provider: string, inChat = true): TaskPause {
   if (reachedLengthLimit(error)) return LENGTH_PAUSE;
   if (error instanceof LlmRefusalError)
     return {
       kind: "refused",
-      reason:
-        "The model declined this request. Send a different message, or choose another model in AI settings.",
+      reason: inChat
+        ? "The model declined this request. Send a different message, or choose another model in AI settings."
+        : "The model declined this request. Choose another model in AI settings.",
     };
   if (error instanceof ProviderRequestError) return { kind: error.kind, reason: error.message };
   return {
