@@ -1,8 +1,10 @@
+import type { Page } from "@playwright/test";
 import { test, expect } from "./test.ts";
 import { createStarterProject } from "../../src/authoring/starterProject.ts";
 import {
   enterCreateMode,
   isolateStorage,
+  storedAutosave,
   textHook,
   waitForAutosaveAfter,
   waitForCycles,
@@ -70,4 +72,110 @@ test("Play explains refused progress entry storage and clears the notice when pr
   await enterCreateMode(page);
   await expect(notice).toBeHidden();
   expect(await page.evaluate(() => window.__AGI_STATE__?.checkpointProblem)).toBe("");
+});
+
+const TUTORIAL = "catalog-adventure-department-1.2.0";
+
+/** Play the tutorial, type a command, and open Create while that progress is still being saved. */
+async function openCreateDuringSave(
+  page: Page,
+): Promise<{ before: number; save(): Promise<void> }> {
+  await page.addInitScript(() => {
+    const fault = window as unknown as {
+      holdSaves: boolean;
+      heldSaves: (() => void)[];
+      refuseSaves: boolean;
+    };
+    Object.assign(fault, { holdSaves: false, heldSaves: [], refuseSaves: false });
+    const request = navigator.locks.request.bind(navigator.locks) as (
+      ...args: unknown[]
+    ) => Promise<unknown>;
+    navigator.locks.request = async (name: string, ...rest: unknown[]) => {
+      if (fault.holdSaves && name.startsWith("monotio_agi.checkpoint."))
+        await new Promise<void>((resolve) => fault.heldSaves.push(resolve));
+      return request(name, ...rest);
+    };
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (fault.refuseSaves && key.startsWith("monotio_agi.autosave."))
+        throw new DOMException("Injected full storage", "QuotaExceededError");
+      write.call(this, key, value);
+    };
+  });
+  await page.goto("/");
+  await page.getByTestId("catalog-play-adventure-department").click();
+  await waitForGameInput(page);
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  const before = await waitForAutosaveAfter(page, -1);
+  const input = page.getByTestId("input-line");
+  await input.fill("look");
+  await input.press("Enter");
+  await waitForCycles(page, 1);
+  await input.press("Enter");
+  await waitForCycles(page, 2);
+  await page.evaluate(() => {
+    (window as unknown as { holdSaves: boolean }).holdSaves = true;
+  });
+  await enterCreateMode(page);
+  await expect(page.getByTestId("part-state")).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as unknown as { heldSaves: unknown[] }).heldSaves.length),
+    )
+    .toBeGreaterThan(0);
+  return {
+    before,
+    save: () =>
+      page.evaluate(() => {
+        const held = window as unknown as { holdSaves: boolean; heldSaves: (() => void)[] };
+        held.holdSaves = false;
+        for (const release of held.heldSaves.splice(0)) release();
+      }),
+  };
+}
+
+test("leaving the tutorial from Create keeps the newest progress and reports no failure", async ({
+  page,
+}) => {
+  await isolateStorage(page);
+  const { before, save } = await openCreateDuringSave(page);
+  await save();
+  await page.getByTestId("btn-exit").click();
+  await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
+  await expect(page.getByTestId("eject-refusal")).toBeHidden();
+  expect((await storedAutosave(page, TUTORIAL))!.cycle).toBeGreaterThan(before);
+});
+
+test("leaving Create still says when the browser refused the latest progress", async ({ page }) => {
+  await isolateStorage(page);
+  const { before, save } = await openCreateDuringSave(page);
+  await page.evaluate(() => {
+    (window as unknown as { refuseSaves: boolean }).refuseSaves = true;
+  });
+  await save();
+  await page.getByTestId("btn-exit").click();
+  await expect(page.getByTestId("eject-refusal")).toContainText(
+    "Browser storage could not save latest progress.",
+  );
+  expect((await storedAutosave(page, TUTORIAL))!.cycle).toBe(before);
+});
+
+test("leaving Create reports no failure when a second tab holds the newer progress", async ({
+  page,
+  context,
+}) => {
+  await isolateStorage(page);
+  const { save } = await openCreateDuringSave(page);
+  const second = await context.newPage();
+  await second.goto("/");
+  await second.getByTestId("catalog-play-adventure-department").click();
+  await waitForGameInput(second);
+  await second.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await waitForAutosaveAfter(second, -1);
+  const newer = await storedAutosave(second, TUTORIAL);
+  await save();
+  await page.getByTestId("btn-exit").click();
+  await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
+  await expect(page.getByTestId("eject-refusal")).toBeHidden();
+  expect((await storedAutosave(page, TUTORIAL))!.cycle).toBeGreaterThanOrEqual(newer!.cycle);
 });

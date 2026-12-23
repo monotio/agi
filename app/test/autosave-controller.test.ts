@@ -1,5 +1,5 @@
 import { waitUntil } from "./async.ts";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import {
   autosaveMatches,
@@ -11,6 +11,7 @@ import {
   type AutosaveControllerContext,
 } from "../src/saves/useAutosaveController.ts";
 import { writeAutosave, type AutosaveRecord } from "../src/saves/gameProgress.ts";
+import { claimProgressWriter } from "../src/saves/progressWriter.ts";
 import { installedProgressLocator, projectProgressTarget } from "../src/project/progressTarget.ts";
 import { resolveProgressTarget } from "../src/project/progressBinding.ts";
 import { gameRevision } from "../src/project/gameMetadata.ts";
@@ -1456,6 +1457,136 @@ test("a progress entry queued behind its publication lock cannot write after its
     await controller.getAutosaveWrite();
   }
 });
+
+/** One Play save held at its publication lock, so another change can land while it is under way. */
+async function saveUnderWay(t: TestContext, name: string) {
+  installLocalStorageMock(t);
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, "navigator", descriptor);
+    else Reflect.deleteProperty(globalThis, "navigator");
+  });
+  const release = Promise.withResolvers<void>();
+  const waiting = Promise.withResolvers<void>();
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      locks: {
+        async request(_name: string, callback: () => unknown) {
+          waiting.resolve();
+          await release.promise;
+          return callback();
+        },
+      },
+    },
+  });
+  const id = testProjectId(name);
+  const files = { "VOL.0": Uint8Array.of(1) };
+  await saveAuthoredGame(id, { title: "Under way", files, words: [] });
+  const game: BootedGame = {
+    installed: false,
+    projectId: id,
+    title: "Under way",
+    files,
+    words: [],
+    revision: await gameRevision(files),
+    historyLifetime: await readHistoryLifetime(id),
+  };
+  const target = resolveProgressTarget(game)!;
+  const writer = claimProgressWriter(localStorage, target, "this-page").generation;
+  const scope: { run: string | undefined } = { run: undefined };
+  const state: AutosaveControllerContext["state"] = { resumed: false };
+  const posted: { id: number }[] = [];
+  const worker = {
+    postMessage(message: { id: number }) {
+      posted.push(message);
+    },
+  } as unknown as Worker;
+  const controller = useAutosaveController({
+    state,
+    getBootedGame: () => game,
+    getWorker: () => worker,
+    getRunScope: () => scope.run,
+    getWriterGeneration: () => writer,
+    logAgent() {},
+    isInstalledGame: () => false,
+    bootGame: async () => {},
+    bootAuthoredGame: async () => {},
+    configForGame: (_project, config) => config,
+    retireFailedRecovery() {},
+    prepareCheckpoint: async () => "legacy",
+  });
+  controller.handleAutosave({ image: "newest", revision: game.revision, cycle: 105, room: 1 });
+  await waiting.promise;
+  return {
+    controller,
+    game,
+    release: release.resolve,
+    scope,
+    state,
+    target,
+    /** Leaving from Create asks for a save; its playtest has none of its own to take. */
+    async leaveFromCreate() {
+      const flush = controller.flushAutosaveDetailed();
+      controller.handleFlushed({
+        id: posted.at(-1)!.id,
+        taken: false,
+        cycle: 105,
+        temporary: true,
+      });
+      return (await flush).status;
+    },
+  };
+}
+
+test("opening Create while a save is under way keeps the newest progress", async (t) => {
+  const save = await saveUnderWay(t, "create-during-save");
+  save.scope.run = "create-session";
+  save.release();
+  assert.equal(await save.leaveFromCreate(), "temporary");
+  assert.equal(readAutosave(save.target.locator)?.image, "newest");
+  assert.equal(await save.controller.getAutosaveWrite(), true);
+});
+
+test("a write the browser rejects while Create opens is still a storage failure", async (t) => {
+  const save = await saveUnderWay(t, "create-during-rejected-save");
+  save.scope.run = "create-session";
+  localStorage.setItem = () => {
+    throw new DOMException("Injected full storage", "QuotaExceededError");
+  };
+  save.release();
+  assert.equal(await save.leaveFromCreate(), "storage_failure");
+  assert.match(save.state.checkpointProblem ?? "", /Browser storage refused your progress/);
+  assert.equal(readAutosave(save.target.locator), null);
+});
+
+for (const moved of ["second page", "another version"] as const) {
+  test(`a save that ${moved === "second page" ? "a second page" : moved} outdates counts as replaced`, async (t) => {
+    const save = await saveUnderWay(t, `replaced-by-${moved.replaceAll(" ", "-")}`);
+    if (moved === "second page") {
+      const other = claimProgressWriter(localStorage, save.target, "second-page").generation;
+      assert.ok(
+        writeAutosave(localStorage, save.target, {
+          format: "monotio.agi.autosave",
+          version: 1,
+          image: "second page",
+          writerGeneration: other,
+          cycle: 200,
+          room: 2,
+          savedAt: 1,
+          game: { installed: false, identity: save.target.identity },
+        }),
+      );
+    } else save.game.revision = testRevision("newer-version");
+    save.release();
+    assert.equal(await save.leaveFromCreate(), "replaced");
+    assert.equal(await save.controller.getAutosaveWrite(), false);
+    assert.equal(
+      readAutosave(save.target.locator)?.image,
+      moved === "second page" ? "second page" : undefined,
+    );
+  });
+}
 
 for (const moved of ["revision", "lifetime", "run"] as const) {
   test(`an unchanged cycle in another project ${moved} is never already stored`, async (t) => {

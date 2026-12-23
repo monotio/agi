@@ -357,6 +357,13 @@ test("Exit leaves quietly when the current moment cannot be progress entryed", a
   assert.equal(state.leaving, false);
 });
 
+test("Exit leaves when newer progress replaced the save", async () => {
+  const { calls, state, lifecycle } = quitHarness({ status: "replaced" });
+  await lifecycle.ejectGame();
+  assert.deepEqual(calls, ["flush", "historyEnd", "terminate"]);
+  assert.equal(state.phase, "idle");
+});
+
 test("Exit still refuses when browser storage fails or the autosave times out", async () => {
   for (const status of ["storage_failure", "timeout"]) {
     const { calls, state, lifecycle } = quitHarness({ status });

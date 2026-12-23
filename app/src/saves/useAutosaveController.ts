@@ -256,8 +256,13 @@ type AutosaveFlushResult =
   | { status: "already_durable"; cycle: number }
   | { status: "not_checkpointable" }
   | { status: "not_ready" }
+  /** The game or its progress moved on during the save: another page, version or game owns it now. */
+  | { status: "replaced" }
   | { status: "storage_failure"; error?: unknown }
   | { status: "timeout" };
+
+/** How one checkpoint write ended. Only `failed` means progress could not be stored. */
+type AutosaveWriteOutcome = "saved" | "not_ready" | "replaced" | "failed";
 
 /**
  * What a selection spelling or physical locator resolves to: the physical
@@ -354,6 +359,16 @@ type ResumeOutcome =
   | { readonly status: "failed"; readonly message: string }
   | { readonly status: "superseded" }
   | { readonly status: "timeout" };
+
+/** Who a checkpoint was captured for: the game, worker and run that were live, and their writer. */
+interface CapturedOwner {
+  readonly game: BootedGame | null;
+  readonly worker: Worker | null;
+  readonly run: string | undefined;
+  readonly writerGeneration: number | undefined;
+  /** A play position without resource files, captured outside an editing run. */
+  readonly positionOnly: boolean;
+}
 
 /** One local recovery operation, carried through its own boot adapters. */
 export interface ResumeBootCarrier {
@@ -468,9 +483,7 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
       lastAutosaveScope = null;
     }
   }
-  let preparationNotReady = false;
-  let autosaveWrite: Promise<boolean> = Promise.resolve(true);
-  const flushWaiters = new Map<number, (saved: boolean) => void>();
+  let autosaveWrite: Promise<AutosaveWriteOutcome> = Promise.resolve("saved");
   const flushDetailedWaiters = new Map<number, (res: AutosaveFlushResult) => void>();
   let lastSeenCycle = 0;
   let nextFlushQueryId = 0;
@@ -696,6 +709,20 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
     return readGameProgress(localStorage, target).autosave?.preview;
   }
 
+  /**
+   * A play position captured before any editing run belongs to the live game,
+   * so it stays current while Create opens that same game. A checkpoint of a
+   * run, or one carrying resource files, is outdated once another run owns
+   * the project.
+   */
+  function captureCurrent(captured: CapturedOwner): boolean {
+    return (
+      ctx.getBootedGame() === captured.game &&
+      ctx.getWorker() === captured.worker &&
+      (captured.positionOnly || ctx.getRunScope?.() === captured.run)
+    );
+  }
+
   async function storeAutosave(
     msg: {
       image: string;
@@ -708,23 +735,11 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
       room: number;
       files?: Record<string, Uint8Array>;
     },
-    captured: {
-      game: BootedGame | null;
-      worker: Worker | null;
-      run: string | undefined;
-      writerGeneration: number | undefined;
-    },
-  ): Promise<boolean> {
+    captured: CapturedOwner,
+  ): Promise<AutosaveWriteOutcome> {
     try {
-      const booted = ctx.getBootedGame();
-      if (
-        !booted ||
-        booted !== captured.game ||
-        ctx.getWorker() !== captured.worker ||
-        ctx.getRunScope?.() !== captured.run
-      )
-        return false;
-      const game = booted;
+      const game = captured.game;
+      if (game === null || !captureCurrent(captured)) return "replaced";
       // The one physical address every read and write below answers to,
       // resolved before the body, files and progress it may touch — a
       // removed body and a game that never bound a target both refuse
@@ -736,7 +751,7 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
           (target !== null &&
             !progressWriterMatches(localStorage, target.locator, captured.writerGeneration)))
       )
-        return false;
+        return "replaced";
       // The incarnation this boot may write into: its captured lifetime
       // receipt, else the bound target's own epoch for a game carrying the
       // binding alone.
@@ -744,26 +759,26 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
         game.historyLifetime ?? (target?.kind === "project" ? target.bodyEpoch : undefined);
       // A removed project stores nothing: a checkpoint would bring its key
       // back, and Home would offer a game that no longer exists.
-      if (await projectRemoved(game, expectedEpoch)) return false;
+      if (await projectRemoved(game, expectedEpoch)) return "replaced";
       if (msg.files === undefined && msg.revision !== undefined && game.revision !== msg.revision)
-        return false;
+        return "replaced";
       if (target === null) {
         ctx.logAgent("log", "autosave skipped: the game has no resolvable progress target");
-        return false;
+        return "failed";
       }
       if (msg.files) {
-        if (booted.installed) return false;
+        if (game.installed) return "failed";
         // Behind storage (a commit saved but not installed, a newer write from
         // elsewhere) the running game's files are older than the record:
         // nothing is written over it until the game reloads from storage.
-        if (booted.behindStorage) return false;
+        if (game.behindStorage) return "replaced";
         // Conditional, as every project write is: only over the revision and
         // the live body epoch this game booted on (or a body already holding
         // these files). A newer save elsewhere — or a recreated body — refuses:
         // the game is behind storage from then on, and the reload it needs is
         // offered once.
         const current = await gameRevision(msg.files);
-        if (ctx.getBootedGame() !== game) return false;
+        if (ctx.getBootedGame() !== game) return "replaced";
         const documentEpoch =
           game.retainedProgressTarget === undefined ? expectedEpoch : game.historyLifetime;
         const outcome = await updateAuthoredGameFilesAt(game.projectId!, msg.files, {
@@ -773,15 +788,16 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
         });
         if (outcome === "stale") {
           if (ctx.getBootedGame() === game && markBehindStorage(game)) ctx.onBehindStorage?.();
-          return false;
+          return "replaced";
         }
-        if (outcome !== "saved" || ctx.getBootedGame() !== game) return false;
+        if (outcome !== "saved") return "failed";
+        if (ctx.getBootedGame() !== game) return "replaced";
         await updateBootedResources(game, msg.files);
-        if (ctx.getBootedGame() !== game) return false;
+        if (ctx.getBootedGame() !== game) return "replaced";
         // The installed bytes moved the revision: the checkpoint writes
         // under the rebound target so the record names what it stores.
         const rebound = bindProgressTarget(game);
-        if (rebound === null) return false;
+        if (rebound === null) return "failed";
         target = rebound;
       }
       // A checkpoint names the revision this game runs. Once storage holds
@@ -792,7 +808,7 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
         (msg.revision !== undefined &&
           (game.revision !== msg.revision || target.identity.revision !== msg.revision))
       )
-        return false;
+        return "replaced";
       // A snapshot without its own picture (the worker sends none for a black
       // screen) keeps the card's previous one — only this game's own
       // physical record supplies it.
@@ -815,18 +831,13 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
           identity: target.identity,
         },
       };
-      if (
-        ctx.getBootedGame() !== game ||
-        ctx.getWorker() !== captured.worker ||
-        ctx.getRunScope?.() !== captured.run
-      )
-        return false;
+      if (!captureCurrent(captured)) return "replaced";
       const stored = writeAutosave(localStorage, target, record);
       if (!stored) {
         ctx.state.checkpointProblem =
           "Browser storage refused your progress. Free some space, then keep playing to try again.";
         ctx.logAgent("log", "autosave failed: browser storage rejected the save record");
-        return false;
+        return "failed";
       }
       // The resume pointer moves only to the physical address this game
       // actually wrote under; an old tab's lastGame write cannot follow it.
@@ -837,7 +848,7 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
       // the key before it, or this lifetime check sees the receipt now.
       if (ctx.getBootedGame() === game && (await projectRemoved(game, expectedEpoch))) {
         clearCheckpointBytes(target.locator);
-        return false;
+        return "replaced";
       }
       // A document edit can land while the lifetime read waits. Re-prove its
       // owner before acknowledging a cycle as durable for the current project.
@@ -846,16 +857,13 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
         undefined,
         stored.game.identity.revision,
       );
-      if (ownership === "not_ready") preparationNotReady = true;
+      if (ownership === "not_ready") return "not_ready";
       if (
         ownership === "refused" ||
-        ownership === "not_ready" ||
-        ctx.getBootedGame() !== game ||
         game.revision !== stored.game.identity.revision ||
-        ctx.getWorker() !== captured.worker ||
-        ctx.getRunScope?.() !== captured.run
+        !captureCurrent(captured)
       )
-        return false;
+        return "replaced";
       ctx.state.checkpointProblem = "";
       ctx.onAutosaveStored?.(stored.cycle);
       lastAutosave = stored;
@@ -865,10 +873,10 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
         lifetime: resolveProgressLifetime(game),
         run: captured.run,
       };
-      return true;
+      return "saved";
     } catch (error) {
       ctx.logAgent("log", `autosave failed: ${String(error)}`);
-      return false;
+      return "failed";
     }
   }
 
@@ -886,32 +894,27 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
     const game = ctx.getBootedGame();
     invalidateOldCheckpoint();
     const revision = msg.revision ?? game?.revision;
-    const captured = {
+    const run = ctx.getRunScope?.();
+    const captured: CapturedOwner = {
       game,
       worker: ctx.getWorker(),
-      run: ctx.getRunScope?.(),
+      run,
       writerGeneration: msg.writerGeneration ?? ctx.getWriterGeneration?.(),
+      positionOnly: run === undefined && msg.files === undefined,
     };
     autosaveWrite = autosaveWrite
-      .then(async () => {
-        if (
-          game === null ||
-          ctx.getBootedGame() !== game ||
-          ctx.getWorker() !== captured.worker ||
-          ctx.getRunScope?.() !== captured.run
-        )
-          return false;
+      .then(async (): Promise<AutosaveWriteOutcome> => {
+        if (game === null || !captureCurrent(captured)) return "replaced";
         const ownership =
           (await ctx.prepareCheckpoint?.(game, msg.files, msg.revision)) ?? "legacy";
-        preparationNotReady = ownership === "not_ready";
-        if (ownership === "refused" || ownership === "not_ready" || ctx.getBootedGame() !== game)
-          return false;
+        if (ownership === "not_ready") return "not_ready";
+        if (ownership === "refused" || ctx.getBootedGame() !== game) return "replaced";
         if (ownership === "owned") {
-          if (game.revision !== revision) return false;
+          if (game.revision !== revision) return "replaced";
           const { files: _files, ...checkpoint } = msg;
           const target = resolveProgressTarget(game);
           return target === null
-            ? false
+            ? "failed"
             : withCheckpointLock(target.locator, () =>
                 storeAutosave({ ...checkpoint, revision: revision! }, captured),
               );
@@ -920,10 +923,10 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
         if (target === null)
           ctx.logAgent("log", "autosave skipped: the game has no resolvable progress target");
         return target === null
-          ? false
+          ? "failed"
           : withCheckpointLock(target.locator, () => storeAutosave(msg, captured));
       })
-      .catch(() => false);
+      .catch(() => "failed");
   }
 
   function handleFlushed(msg: {
@@ -934,29 +937,12 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
   }): void {
     const cycle = Number(msg.cycle ?? lastSeenCycle);
     lastSeenCycle = cycle;
-    const simpleResolve = flushWaiters.get(Number(msg.id));
-    const detailedResolve = flushDetailedWaiters.get(Number(msg.id));
+    const resolve = flushDetailedWaiters.get(Number(msg.id));
 
-    if (msg.temporary && !msg.taken) {
-      void autosaveWrite.then((saved) => {
-        simpleResolve?.(saved);
-        detailedResolve?.(
-          saved
-            ? { status: "temporary", cycle }
-            : { status: preparationNotReady ? "not_ready" : "storage_failure" },
-        );
-      });
-      return;
-    }
-
-    if (msg.taken) {
-      void autosaveWrite.then((saved) => {
-        simpleResolve?.(saved);
-        if (saved) {
-          detailedResolve?.({ status: "saved", cycle });
-        } else {
-          detailedResolve?.({ status: preparationNotReady ? "not_ready" : "storage_failure" });
-        }
+    if (msg.taken || msg.temporary) {
+      void autosaveWrite.then((outcome) => {
+        if (outcome === "saved") resolve?.({ status: msg.taken ? "saved" : "temporary", cycle });
+        else resolve?.({ status: outcome === "failed" ? "storage_failure" : outcome });
       });
       return;
     }
@@ -979,13 +965,11 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
       lastAutosaveScope.run === ctx.getRunScope?.();
 
     if (isCleanOpening || isUnchanged) {
-      simpleResolve?.(true);
-      detailedResolve?.({ status: "already_durable", cycle });
+      resolve?.({ status: "already_durable", cycle });
       return;
     }
 
-    simpleResolve?.(false);
-    detailedResolve?.({ status: "not_checkpointable" });
+    resolve?.({ status: "not_checkpointable" });
   }
 
   function handleRestored(msg: {
@@ -1186,7 +1170,6 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        flushWaiters.delete(id);
         flushDetailedWaiters.delete(id);
         resolve(res);
       };
@@ -1209,7 +1192,7 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
   }
 
   function getAutosaveWrite(): Promise<boolean> {
-    return autosaveWrite;
+    return autosaveWrite.then((outcome) => outcome === "saved");
   }
 
   async function resumeLastGame(config: LlmConfig): Promise<boolean> {
@@ -1776,9 +1759,7 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
   }
 
   function drainFlushWaiters(): void {
-    for (const done of flushWaiters.values()) done(false);
     for (const done of flushDetailedWaiters.values()) done({ status: "timeout" });
-    flushWaiters.clear();
     flushDetailedWaiters.clear();
     dropResumeIntent(true);
   }

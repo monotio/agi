@@ -208,7 +208,7 @@ for (const scenario of [
             cycle: 3,
           }),
         );
-        assert.equal((await controller.flushAutosaveDetailed()).status, "storage_failure");
+        assert.equal((await controller.flushAutosaveDetailed()).status, "replaced");
         assert.equal(readAutosave(locator)!.image, "other-tab-progress");
       }
       if (scenario === "closed page") session.dispose();
