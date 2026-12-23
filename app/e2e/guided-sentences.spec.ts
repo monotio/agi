@@ -9,7 +9,12 @@ import {
   workspaceUpdated,
   textHook,
 } from "./engineProbe.ts";
-import { clickContextAction, workspaceDocument } from "./workspaceShared.ts";
+import {
+  clickContextAction,
+  focusWorkspaceLogic,
+  workspaceDocument,
+  workspaceDocumentEnd,
+} from "./workspaceShared.ts";
 
 async function start(page: Page) {
   await isolateStorage(page);
@@ -93,6 +98,28 @@ test("responses check the whole sentence and show a live game message", async ({
   await expect(form).toBeHidden();
   await workspaceUpdated(page);
   expect(await workspaceDocument(page, "logic:1")).toContain('print("The sun shines.")');
+});
+
+test("Add reads the LOGIC as typed, not its first keystroke", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await start(page);
+  await focusWorkspaceLogic(page);
+  await workspaceDocumentEnd(page);
+  // A lone slash cannot build; the comment it grows into can.
+  await page.keyboard.type("/");
+  await expect.poll(() => workspaceDocument(page, "logic:1")).toMatch(/\n\/$/);
+  await page.keyboard.type("/ My first comment");
+  await expect.poll(() => workspaceDocument(page, "logic:1")).toMatch(/\n\/\/ My first comment$/);
+  await clickContextAction(page, "room-action-response");
+  const form = page.getByTestId("workspace-guided-form");
+  await form.getByLabel("When the player types…", { exact: true }).fill("take key");
+  await form.getByLabel("The game says…", { exact: true }).fill("You take it.");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(form).toBeHidden();
+  await workspaceUpdated(page);
+  const logic = await workspaceDocument(page, "logic:1");
+  expect(logic).toContain("// My first comment");
+  expect(logic).toContain('print("You take it.")');
 });
 
 test("WORDS teaches a new thing and its sentence reply in one Undo", async ({ page }) => {

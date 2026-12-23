@@ -518,10 +518,15 @@ export function useWorkspaceParts(input: {
     { flush: "sync" },
   );
 
-  /** Guided previews validate against the working snapshot, drafts included. */
+  /**
+   * An open guided form validates against the working snapshot and follows every edit, drafts
+   * included. Closed, it takes no snapshots, so typing in an editor stays light.
+   */
   const guidedSnapshot = computed(() => {
-    void editor.changeCount.value;
+    if (guidedKind.value === undefined) return undefined;
     void snapshot.value;
+    void optimistic.value;
+    void deletedParts.value;
     return workingSnapshot();
   });
 

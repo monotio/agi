@@ -397,6 +397,34 @@ function mountParts(h: ReturnType<typeof harness>) {
   return parts;
 }
 
+test("an open Add form reads the text as it is now, and a closed one costs nothing while typing", async (t) => {
+  const owner = openSession("workspace-guided-preview");
+  const h = harness(owner);
+  try {
+    await owner.ready;
+    await owner.drafts().ready;
+    const parts = mountParts(h);
+    h.editor.open(logicKey);
+    const shown = () => parts.guidedSnapshot.value?.read(logicKey)?.content;
+    shown();
+    const taken = t.mock.method(owner, "workingSnapshot");
+    h.workspace.edit(logicKey, "/return;");
+    shown();
+    const typing = taken.mock.callCount();
+    h.workspace.edit(logicKey, "//return;");
+    shown();
+    assert.equal(taken.mock.callCount(), typing);
+
+    parts.guidedKind.value = "response";
+    assert.equal(shown(), "//return;");
+    h.workspace.edit(logicKey, "// A comment.\nreturn;");
+    assert.equal(shown(), "// A comment.\nreturn;");
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
 test("a second delete cannot enter the same flush and apply the part twice", async (t) => {
   const owner = openSession("workspace-delete-part");
   const h = harness(owner);
