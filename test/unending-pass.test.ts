@@ -167,6 +167,15 @@ test("a long pass that ends reaches the same state, however many turns it takes"
   }
 });
 
+test("each LOGIC a host runs by itself gets a whole first turn", () => {
+  const engine = game({ 0: counted(4, 128) });
+  for (const run of ["first", "second"]) {
+    engine.flags[201] = engine.flags[202] = 0;
+    engine.execute(0);
+    assert.equal(engine.flags[202], 1, `the ${run} run ends`);
+  }
+});
+
 test("a playtest with an instruction budget still reports the endless pass as an error", () => {
   const engine = game({ 0: ENDLESS }, { instructionBudget: 2_000_000 });
   assert.throws(() => engine.tick(), /Playtest instruction budget exceeded in logic 0/);

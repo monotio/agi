@@ -6457,7 +6457,7 @@ export class Engine {
             this.runLogicStack(frames);
           } else {
             this.clockWaitMs = 0;
-            this.execute(0);
+            this.runLogic(0);
           }
           // A stop may leave nothing parked — the emptied stack's owed tail
           // sits on the phase cursor.
@@ -7486,8 +7486,16 @@ export class Engine {
 
   // ---------- logic execution ----------
 
-  /** Execute until return, stream end, or a modal instruction suspends the call stack. */
+  /**
+   * Execute until return, stream end, or a modal instruction suspends the call
+   * stack. Each call from outside a tick has its own work allowance.
+   */
   execute(logicNum: number): void {
+    this.passWork = PASS_WORK;
+    this.runLogic(logicNum);
+  }
+
+  private runLogic(logicNum: number): void {
     this.assertExecutionBoundary();
     const resource = this.loadLogic(logicNum);
     this.runLogicStack([{ logic: logicNum, resource, pc: this.scanStart.get(logicNum) ?? 0 }]);
@@ -8508,10 +8516,10 @@ export class Engine {
         this.loadLogicRecorded(this.vars[a(0)]!);
         return next;
       case 0x16:
-        this.execute(a(0));
+        this.runLogic(a(0));
         return next;
       case 0x17:
-        this.execute(this.vars[a(0)]!);
+        this.runLogic(this.vars[a(0)]!);
         return next;
 
       // picture
