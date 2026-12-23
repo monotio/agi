@@ -37,6 +37,11 @@ Open **Download…** from **Settings → This game** or Home's **Game actions**.
 source, history and saved progress alongside the game. **Playable game** contains
 playable resources and public metadata for sharing. API credentials are excluded
 from both. Downloads are local files; sharing them is a separate action.
+A Project file from someone else brings their chats, notes and project settings into your browser.
+Its AI rooms stay off until you turn them on.
+
+To remove a provider key from this browser, clear its **API key** field in **AI settings** and
+select **Save settings**. If someone else may have used the key, revoke it with your provider too.
 
 ## Trust boundaries
 
