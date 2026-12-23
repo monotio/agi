@@ -226,18 +226,17 @@ p.workspace-error,
   border-radius: var(--radius);
   box-shadow: var(--shadow-pop);
 }
+/* In Focus the way back to the game stands with the frame's controls, in the bar with the tabs. */
 .workspace-game-chip {
-  position: absolute;
-  bottom: calc(var(--space-3) + var(--space-7));
-  right: var(--space-4);
-  padding: var(--space-2) var(--space-3);
+  margin-right: var(--space-2);
+  padding: var(--space-1) var(--space-3);
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-pill);
   background: var(--surface-overlay);
   color: var(--ink-3);
   font: var(--text-xs) / var(--leading) var(--font-sans);
+  white-space: nowrap;
   cursor: pointer;
-  z-index: 2;
 }
 .workspace-splitter {
   position: relative;

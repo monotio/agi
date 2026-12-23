@@ -282,6 +282,28 @@ for (const size of [
   });
 }
 
+test("in Focus, the way back to the game sits in the bar with the tabs", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await start(page);
+  await open(page, "part-room:1:picture:1");
+  const studio = page.getByTestId("picture-studio").filter({ visible: true });
+  await expect(studio).toBeVisible();
+  const bar = page.getByTestId("workspace-editor").locator(".workspace-editor__header");
+  const before = (await bar.boundingBox())!;
+  await page.getByTestId("workspace-focus").click();
+  const show = page.getByTestId("workspace-show-game");
+  await expect(show).toHaveText("Game · Room 1 · Show");
+  // The bar holds it at the bar's own height, so it lies over no part of the editor.
+  const after = (await bar.boundingBox())!;
+  const chip = (await show.boundingBox())!;
+  expect(after.height).toBe(before.height);
+  expect(chip.y).toBeGreaterThanOrEqual(after.y);
+  expect(chip.y + chip.height).toBeLessThanOrEqual(after.y + after.height);
+  await page.screenshot({ path: test.info().outputPath("focus-1280.png"), animations: "disabled" });
+  await show.click();
+  await expect(page.locator(".play-area")).toBeVisible();
+});
+
 for (const size of [
   { width: 1063, height: 815 },
   { width: 390, height: 844 },

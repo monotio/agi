@@ -796,6 +796,15 @@ onBeforeUnmount(() => {
         @close="editor.close"
       />
       <div class="workspace-frame-controls">
+        <button
+          v-if="editor.focus.value && !phoneWidth"
+          type="button"
+          class="workspace-game-chip"
+          data-testid="workspace-show-game"
+          @click="editor.toggleFocus"
+        >
+          Game · {{ numberedSlot("room", engine.roomMap.currentRoom.value ?? 0) }} · Show
+        </button>
         <UiIconButton
           v-if="!phoneWidth"
           icon="columns"
@@ -1281,14 +1290,6 @@ onBeforeUnmount(() => {
         {{ preview }}
       </p>
     </div>
-    <button
-      v-if="editor.focus.value && !phoneWidth"
-      class="workspace-game-chip"
-      data-testid="workspace-show-game"
-      @click="editor.toggleFocus"
-    >
-      Game · {{ numberedSlot("room", engine.roomMap.currentRoom.value ?? 0) }} · Show
-    </button>
     <footer class="workspace-status" data-testid="workspace-status" aria-label="Status bar">
       <div id="workspace-status-left" class="workspace-status__left"></div>
       <button

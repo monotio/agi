@@ -123,7 +123,8 @@ steer the hero.
 
 ![Drawing a white fence across the Starter meadow with the Line tool, then Done](media/clip-picture-line.gif)
 
-- The items list names what the picture draws. "Insert here" on an item draws new shapes before it.
+- The items list names what the picture draws. **Insert here** in an item's ⋯ menu draws new shapes
+  before it.
 - The tool rail draws lines, rectangles, polygons, fills and brush strokes at the selected point in
   the draw order. A stand-in shows whether a character would stand in front of the scene or behind
   it.

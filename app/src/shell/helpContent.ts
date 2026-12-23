@@ -193,7 +193,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         body: [
           VOCABULARY.drawOrder.help,
           VOCABULARY.step.help,
-          "The transport under the canvas steps through the picture shape by shape. Insert here on an item makes new shapes draw before it, and Back to the end puts them last again. Select loose steps and Group them into a named item.",
+          "The transport under the canvas steps through the picture shape by shape. Insert here in an item's ⋯ menu makes new shapes draw before it, and Back to the end puts them last again. Select loose steps and Group them into a named item.",
         ],
       },
       {
