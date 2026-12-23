@@ -847,6 +847,48 @@ test("a Project file keeps, merges, drops or leaves waiting each edit typed over
   assert.equal(again.receipts, captured.receipts);
 });
 
+// Rule: a part that shows two versions in Create is left out of a Project file and named
+// there, also when its edit was set apart from a change the game made while the page was open.
+test("a Project file leaves out and names an edit set apart from the game's change", async (t) => {
+  const projectId = "capture-set-apart";
+  const storage = journal();
+  const text = (...lines: string[]) => lines.map((line) => `${line}\n`).join("");
+  const original = text("one", "two", "three", "four", "five");
+  const mine = text("one", "two", "three", "four", "MINE");
+  const games = text("AGENT", "two", "three", "four", "five");
+  const parts: Record<string, string> = { "logic:1": original };
+  let image = "before";
+  const drafts = openProjectDrafts({
+    read: (key) => parts[key],
+    projectId,
+    lifetime: "initial",
+    journal: storage,
+    currentImage: () => image,
+  });
+  await drafts.ready;
+  drafts.stage([{ key: "logic:1", content: mine }]);
+  drafts.endTyping();
+  // The game changes another line, and the two are combined. The creator takes that back.
+  const before = { documentId: image, world: undefined, read: () => original };
+  parts["logic:1"] = games;
+  image = "after";
+  drafts.rebase(before, { documentId: image, world: undefined, read: () => games });
+  assert.deepEqual(drafts.status().combined, ["logic:1"]);
+  drafts.separate("logic:1");
+  assert.deepEqual(drafts.waiting(), [{ key: "logic:1", content: mine }]);
+  await drafts.flush();
+  drafts.dispose();
+
+  const captured = await captureDrafts(t, projectId, storage, {
+    documents: { "logic:1": games },
+    image,
+    history: { cursor: null, commits: [] },
+  })();
+  assert.ok(captured && captured !== "unconfirmed");
+  assert.deepEqual(captured.recovery.changes, []);
+  assert.deepEqual(captured.waiting, ["logic:1"]);
+});
+
 test("Retry retires the exact journal recovered from a previous editor if the page closes during commit", async (t) => {
   const projectId = "retry-recovered-journal-close";
   const storage = journal();

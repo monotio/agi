@@ -616,9 +616,11 @@ export async function capturePartDraftRecovery<
     const game = base.documents[key];
     if (samePartContent(key, content, game)) continue;
     if (projected.has(key) || waiting.has(key)) return undefined;
-    if (baseImage !== base.image) {
-      // Typed over an earlier game: the edit is judged as the workspace judges it on opening.
-      if (move !== undefined) return undefined;
+    const earlier = baseImage !== base.image;
+    if (earlier && move !== undefined) return undefined;
+    // Typed over an earlier game, or set apart from a change this game made: the edit is
+    // judged by its own part, as the workspace judges it on opening.
+    if (earlier || (move === undefined && draft.basePart !== undefined)) {
       const verdict = judgePartDraft({ key, base: draft.basePart, game, draft: content });
       if (verdict === "remove") continue;
       if (verdict === "choose") {
