@@ -199,8 +199,10 @@ const {
   writeConflict,
   waitingEdits,
   unknownEdits,
+  combinedEdits,
   overlappingEdits,
   chooseWaitingEdit,
+  separateCombinedEdit,
   editingPaused,
   actionBusy,
   imageBusy,
@@ -323,9 +325,29 @@ phoneQuery.addEventListener("change", phoneLayout);
 const waitingElsewhere = computed(() =>
   waitingEdits.value.includes(editor.selected.value ?? "") ? [] : waitingEdits.value,
 );
-const keptEdits = computed(() =>
-  keptEditsNotice(waitingElsewhere.value, overlappingEdits.value, unknownEdits.value),
+/** Combined text parts to name. They wait their turn while a choice is open. */
+const combinedShown = computed(() =>
+  waitingEdits.value.includes(editor.selected.value ?? "") ? [] : combinedEdits.value,
 );
+/** The combined part that Undo sets apart: the open one, or else the first. */
+const combinedTarget = computed(() =>
+  combinedShown.value.includes(editor.selected.value ?? "")
+    ? editor.selected.value!
+    : combinedShown.value[0],
+);
+const keptEdits = computed(() =>
+  keptEditsNotice(
+    waitingElsewhere.value,
+    overlappingEdits.value,
+    unknownEdits.value,
+    combinedShown.value,
+  ),
+);
+/** Undo a combination: the creator's own text waits beside the game's, and the choice opens. */
+function undoCombined(key: string): void {
+  separateCombinedEdit(key);
+  if (waitingEdits.value.includes(key)) openChoice(key);
+}
 /** Show the choice. A part the game deleted has no editor to load, so only the tab opens. */
 function openChoice(key: string): void {
   editor.open(key);
@@ -909,6 +931,23 @@ onBeforeUnmount(() => {
         data-testid="kept-edits-open"
         @click="openChoice(waitingElsewhere[0]!)"
         >Open {{ documentLabel(waitingElsewhere[0]!) }}</UiButton
+      >
+      <UiButton
+        v-if="combinedTarget"
+        size="sm"
+        data-testid="combined-undo"
+        :disabled="editingPaused || actionBusy"
+        :title="
+          editingPaused
+            ? 'Editing is paused while another tab has this game.'
+            : actionBusy
+              ? 'Wait for the current action to finish.'
+              : `Keep your edit to ${documentLabel(combinedTarget)} apart from the game's change`
+        "
+        @click="undoCombined(combinedTarget)"
+        >{{
+          combinedShown.length > 1 ? `Undo for ${documentLabel(combinedTarget)}` : "Undo"
+        }}</UiButton
       >
     </p>
     <!-- Back stays available while the editor fills the workspace. -->

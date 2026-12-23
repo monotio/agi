@@ -133,6 +133,8 @@ export function useWorkspaceSession(input: {
   const writeConflict = ref(false);
   /** Parts whose unsaved edit waits because the game changed the same part. */
   const waitingEdits = shallowRef<readonly string[]>([]);
+  /** Text parts whose unsaved edit was combined with a change the game made. */
+  const combinedEdits = shallowRef<readonly string[]>([]);
   /** Waiting parts for which the app only knows that the two versions differ. */
   const unknownEdits = shallowRef<readonly string[]>([]);
   /** Documents merged with the game's where the creator's version of an entry stayed. */
@@ -278,6 +280,7 @@ export function useWorkspaceSession(input: {
       draftKeys = "";
       draftMembership.value = [];
       waitingEdits.value = overlappingEdits.value = unknownEdits.value = [];
+      combinedEdits.value = [];
       draftError = "";
       sessionRef.value = next;
       if (active) {
@@ -535,6 +538,8 @@ export function useWorkspaceSession(input: {
     draftError = state.error;
     if (state.waiting.join("\0") !== waitingEdits.value.join("\0"))
       waitingEdits.value = state.waiting;
+    if (state.combined.join("\0") !== combinedEdits.value.join("\0"))
+      combinedEdits.value = state.combined;
     if (state.unknown.join("\0") !== unknownEdits.value.join("\0"))
       unknownEdits.value = state.unknown;
     if (state.overlapping.join("\0") !== overlappingEdits.value.join("\0"))
@@ -975,6 +980,18 @@ export function useWorkspaceSession(input: {
       editor.error.value = cause instanceof Error ? cause.message : String(cause);
     }
   }
+  /** Set a combined text apart again: the creator's own text then waits beside the game's. */
+  function separateCombinedEdit(key: string): void {
+    const active = getConnection();
+    if (!active || editingPaused.value || actionBusy.value) return;
+    try {
+      active.owner.drafts().separate(key);
+      editor.error.value = "";
+      draftChanged(true);
+    } catch (cause) {
+      editor.error.value = cause instanceof Error ? cause.message : String(cause);
+    }
+  }
   /** Stage typed changes. A change that reaches a waiting part is refused, and says so. */
   function stageEdits(
     owner: ProjectSession,
@@ -1336,8 +1353,10 @@ export function useWorkspaceSession(input: {
     writeConflict,
     waitingEdits,
     unknownEdits,
+    combinedEdits,
     overlappingEdits,
     chooseWaitingEdit,
+    separateCombinedEdit,
     editingPaused,
     actionBusy,
     imageBusy,

@@ -1,4 +1,5 @@
 /** Unsaved edits are kept, shown and cleared part by part. */
+import { partSourceCompiles } from "../src/project/projectWorkingImage.ts";
 import { keptEditsNotice } from "../src/studio/workspace/workspacePending.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -1358,4 +1359,276 @@ test("a page on another game leaves an interrupted number change for the matchin
   } finally {
     matching.dispose();
   }
+});
+
+// Combining text. When the game and an unsaved edit changed different lines of one text, and the
+// text both started from is at hand, the edit becomes the text with both changes. The creator
+// is told, and can set the two apart again. No Undo step brings back a text without the game's
+// change. Lines that touch, and a combined text that stops compiling, make the part wait.
+const lines = (...rows: string[]) => rows.map((row) => `${row}\n`).join("");
+const roomBase = lines("one", "two", "three", "four", "five", "six");
+const roomAgent = lines("AGENT", "two", "three", "four", "five", "six");
+async function combinedLogic(
+  projectId: string,
+  storage: ReturnType<typeof journal>,
+  compiles?: Parameters<typeof openProjectDrafts>[0]["compiles"],
+) {
+  const saved = game({ "logic:1": roomBase, notes: "plan\n" });
+  const drafts = openProjectDrafts({
+    projectId,
+    lifetime: "initial",
+    journal: storage,
+    currentImage: saved.image,
+    read: saved.read,
+    ...(compiles && { compiles }),
+  });
+  await drafts.ready;
+  drafts.stage([{ key: "logic:1", content: lines("one", "two", "three", "four", "five", "MINE") }]);
+  drafts.endTyping();
+  drafts.stage([
+    { key: "logic:1", content: lines("one", "two", "three", "four", "five", "MINE", "more") },
+  ]);
+  drafts.endTyping();
+  changeLive(drafts, saved, { "logic:1": roomAgent });
+  return { saved, drafts };
+}
+const both = lines("AGENT", "two", "three", "four", "five", "MINE", "more");
+
+test("an edit elsewhere in the same LOGIC is combined with the game's change, and says so", async () => {
+  const projectId = "parts-combine";
+  const storage = journal();
+  const { saved, drafts } = await combinedLogic(projectId, storage);
+  try {
+    assert.deepEqual(drafts.waiting(), []);
+    assert.deepEqual(contents(drafts.changes()), { "logic:1": both });
+    assert.deepEqual(drafts.status().combined, ["logic:1"]);
+    await drafts.flush();
+    assert.equal(row(projectId, "logic:1")?.basePart, partBaseOf(roomAgent));
+  } finally {
+    drafts.dispose();
+  }
+  const reopened = open(projectId, storage, saved);
+  try {
+    await reopened.ready;
+    assert.deepEqual(reopened.waiting(), []);
+    assert.deepEqual(contents(reopened.changes()), { "logic:1": both });
+    await reopened.clear();
+  } finally {
+    reopened.dispose();
+  }
+});
+
+test("no Undo step of a combined text brings back a text without the game's change", async () => {
+  const { drafts } = await combinedLogic("parts-combine-undo", journal());
+  try {
+    const seen: string[] = [];
+    while (drafts.status().canUndo) {
+      drafts.undo();
+      seen.push(String(contents(drafts.changes())["logic:1"] ?? roomAgent));
+    }
+    assert.deepEqual(seen, [lines("AGENT", "two", "three", "four", "five", "MINE"), roomAgent]);
+    while (drafts.status().canRedo) drafts.redo();
+    assert.equal(contents(drafts.changes())["logic:1"], both);
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("a combined text can be set apart: the creator's own text waits beside the game's", async () => {
+  const projectId = "parts-combine-apart";
+  const storage = journal();
+  const { saved, drafts } = await combinedLogic(projectId, storage);
+  const mine = lines("one", "two", "three", "four", "five", "MINE", "more");
+  try {
+    drafts.separate("logic:1");
+    assert.deepEqual(drafts.status().combined, []);
+    assert.deepEqual(contents(drafts.changes()), {});
+    assert.deepEqual(contents(drafts.waiting()), { "logic:1": mine });
+    assert.deepEqual(drafts.status().unknown, [], "the game is known to have changed the part");
+    assert.equal(saved.read("logic:1"), roomAgent, "the game keeps its change");
+    await drafts.flush();
+  } finally {
+    drafts.dispose();
+  }
+  const reopened = open(projectId, storage, saved);
+  try {
+    await reopened.ready;
+    assert.deepEqual(contents(reopened.waiting()), { "logic:1": mine });
+    reopened.choose("logic:1", "edit");
+    assert.deepEqual(contents(reopened.changes()), { "logic:1": mine });
+    await reopened.clear();
+  } finally {
+    reopened.dispose();
+  }
+});
+
+test("typing on in a combined text accepts it", async () => {
+  const { drafts } = await combinedLogic("parts-combine-typing", journal());
+  try {
+    drafts.stage([{ key: "logic:1", content: `${both}typed on\n` }]);
+    assert.deepEqual(drafts.status().combined, []);
+    drafts.separate("logic:1");
+    assert.deepEqual(drafts.waiting(), []);
+    assert.equal(contents(drafts.changes())["logic:1"], `${both}typed on\n`);
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("edits to lines that touch are not combined: the part waits", async () => {
+  const saved = game({ "logic:1": roomBase });
+  const drafts = open("parts-combine-clash", journal(), saved);
+  try {
+    await drafts.ready;
+    const mine = lines("one", "MINE", "three", "four", "five", "six");
+    drafts.stage([{ key: "logic:1", content: mine }]);
+    changeLive(drafts, saved, { "logic:1": roomAgent });
+    assert.deepEqual(contents(drafts.waiting()), { "logic:1": mine });
+    assert.deepEqual(drafts.status().combined, []);
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("a combined text that stops compiling is not kept: the part waits", async () => {
+  // Compiles unless it holds both AGENT and MINE, as when each side declares the same name.
+  const asked: string[] = [];
+  const { drafts } = await combinedLogic("parts-combine-compile", journal(), (key, source) => {
+    asked.push(key);
+    return !(source.includes("AGENT") && source.includes("MINE"));
+  });
+  try {
+    assert.deepEqual(contents(drafts.waiting()), {
+      "logic:1": lines("one", "two", "three", "four", "five", "MINE", "more"),
+    });
+    assert.deepEqual(drafts.status().combined, []);
+    assert.deepEqual(asked, ["logic:1", "logic:1"]);
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("a text that did not compile before is still combined, and Notes is never compiled", async () => {
+  const asked: string[] = [];
+  const { saved, drafts } = await combinedLogic("parts-combine-broken", journal(), (key) => {
+    asked.push(key);
+    return false;
+  });
+  try {
+    assert.deepEqual(contents(drafts.changes()), { "logic:1": both });
+    drafts.stage([{ key: "notes", content: "plan\nmine\n" }]);
+    changeLive(drafts, saved, { notes: "agent\nplan\n" });
+    assert.equal(contents(drafts.changes())["notes"], "agent\nplan\nmine\n");
+    assert.deepEqual(drafts.status().combined.toSorted(), ["logic:1", "notes"]);
+    assert.deepEqual(asked, ["logic:1"], "the compiler was asked once, about the creator's LOGIC");
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("a name the combined text uses may come from another unsaved edit", async () => {
+  const saved = game({ "logic:1": roomBase, bindings: "{}" });
+  const seen: (string | undefined)[] = [];
+  const drafts = openProjectDrafts({
+    projectId: "parts-combine-names",
+    lifetime: "initial",
+    journal: journal(),
+    currentImage: saved.image,
+    read: saved.read,
+    compiles(_key, _source, read) {
+      seen.push(read("bindings") as string | undefined);
+      return true;
+    },
+  });
+  try {
+    await drafts.ready;
+    drafts.stage([{ key: "bindings", content: '{"mine":{"kind":"flag","num":41}}' }]);
+    drafts.stage([{ key: "logic:1", content: `${roomBase}set(mine);\n` }]);
+    changeLive(drafts, saved, { "logic:1": roomAgent });
+    assert.equal(contents(drafts.changes())["logic:1"], `${roomAgent}set(mine);\n`);
+    assert.deepEqual(seen, [
+      '{"mine":{"kind":"flag","num":41}}',
+      '{"mine":{"kind":"flag","num":41}}',
+    ]);
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("a combined text survives a refused save and a tab closed before it is saved", async (t) => {
+  const projectId = "parts-combine-close";
+  const storage = journal();
+  const { saved, drafts } = await combinedLogic(projectId, storage);
+  try {
+    const set = records.set.bind(records);
+    const write = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+      if (String(key).endsWith("/logic:1")) throw new Error("Storage refused the write");
+      return set(key, value);
+    });
+    await assert.rejects(drafts.flush(), /Storage refused the write/);
+    write.mock.restore();
+    assert.deepEqual(contents(drafts.changes()), { "logic:1": both });
+    assert.equal(drafts.status().conflict, false);
+  } finally {
+    drafts.dispose();
+  }
+  const reopened = open(projectId, storage, saved);
+  try {
+    await reopened.ready;
+    assert.deepEqual(reopened.waiting(), [], "the combined text is an ordinary edit");
+    assert.deepEqual(contents(reopened.changes()), { "logic:1": both });
+    await reopened.flush();
+    await reopened.clear();
+  } finally {
+    reopened.dispose();
+  }
+});
+
+test("picture source is combined like LOGIC, and other parts are never combined", async () => {
+  const saved = game({ "picture:1": roomBase, words: roomBase });
+  const drafts = open("parts-combine-kinds", journal(), saved);
+  try {
+    await drafts.ready;
+    const mine = lines("one", "two", "three", "four", "five", "MINE");
+    drafts.stage([{ key: "picture:1", content: mine }]);
+    drafts.stage([{ key: "words", content: mine }]);
+    changeLive(drafts, saved, { "picture:1": roomAgent, words: roomAgent });
+    assert.deepEqual(contents(drafts.changes()), {
+      "picture:1": lines("AGENT", "two", "three", "four", "five", "MINE"),
+    });
+    assert.deepEqual(contents(drafts.waiting()), { words: mine });
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("the compile check reads one LOGIC among the names it is given", () => {
+  const names = (key: string) =>
+    key === "bindings" ? '{"door_open":{"kind":"flag","num":41}}' : undefined;
+  const none = () => undefined;
+  const source = "if (isset(door_open)) {\n  reset(door_open);\n}\nreturn;\n";
+  assert.equal(partSourceCompiles("logic:1", source, names, "2.936"), true);
+  assert.equal(partSourceCompiles("logic:1", source, none, "2.936"), false, "an unknown name");
+  // Each side adding the same name is the clash a line merge cannot see.
+  const twice = `#define lamp 60\n#define lamp 61\n${source}`;
+  assert.equal(partSourceCompiles("logic:1", twice, names, "2.936"), false);
+  assert.equal(partSourceCompiles("logic:1", `#define lamp 60\n${source}`, names, "2.936"), true);
+});
+
+test("the notice says which edits were combined with the game's change", () => {
+  assert.equal(
+    keptEditsNotice([], [], [], ["logic:1"]),
+    "Your edit to LOGIC 1 was combined with the game's change.",
+  );
+  assert.equal(
+    keptEditsNotice(["logic:2"], [], [], ["logic:1", "notes"]),
+    "LOGIC 2 changed in the game after your unsaved edit. Choose the version to keep. Your edits to LOGIC 1 and Notes were combined with the game's changes.",
+  );
 });

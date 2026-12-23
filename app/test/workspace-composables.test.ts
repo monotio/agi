@@ -54,6 +54,7 @@ function fakeSession(name: string, documents: Record<string, ProjectContent>) {
       canRedo: false,
       waiting: waitingEdits.map(({ key }) => key),
       unknown: [],
+      combined: [],
       overlapping: [],
     }),
     waiting: () => waitingEdits.map((change) => ({ ...change })),

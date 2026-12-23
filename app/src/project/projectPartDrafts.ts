@@ -26,6 +26,7 @@ import {
   type RenumberReceipt,
 } from "./projectPartDraftRecords.ts";
 import { mergeDocumentDraft } from "./projectDocumentMerge.ts";
+import { mergeText } from "./projectTextMerge.ts";
 import { judgePartDraft, partBaseOf, samePartContent } from "./projectPartDraftRule.ts";
 import { rebaseWorldDraft, sameWorldGameContent } from "./projectWorld.ts";
 import type { ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
@@ -707,6 +708,15 @@ export function openProjectDrafts(input: {
   canWrite?(): boolean;
   /** The game's part as it stands. Every edit is judged against its own part. */
   read(key: string): ProjectContent | undefined;
+  /**
+   * Whether a LOGIC or picture source compiles among the parts `read` gives. A combined text
+   * that stops compiling where the creator's own text did is not kept; the part waits.
+   */
+  compiles?(
+    key: string,
+    source: string,
+    read: (key: string) => ProjectContent | undefined,
+  ): boolean;
   transferFrom?: PartDraftTransferSource;
 }) {
   const storage = input.journal ?? (typeof localStorage === "undefined" ? undefined : localStorage);
@@ -736,6 +746,18 @@ export function openProjectDrafts(input: {
   const overlapped = new Set<string>();
   /** Waiting parts whose typed-over text is unknown: the game may or may not have changed them. */
   const unknownBase = new Set<string>();
+  /**
+   * Text parts whose edit was combined with a change the game made, with the creator's own
+   * text and the part it was typed over, so the two can be set apart again.
+   */
+  const combined = new Map<string, { mine: string; base: PartBase; text: string }>();
+  /** The mark holds only while the edit is still the combined text. */
+  const combinedAt = (key: string) => {
+    const mark = combined.get(key);
+    return mark !== undefined && !held.has(key) && drafts[key]?.content === mark.text
+      ? mark
+      : undefined;
+  };
   const wait = (key: string, base: PartBase | undefined): void => {
     held.set(key, "waiting");
     if (base === undefined) unknownBase.add(key);
@@ -2190,6 +2212,7 @@ export function openProjectDrafts(input: {
     }
     const changes: ProjectChange[] = [];
     const bases = new Map<string, PartBase | undefined>();
+    const merges = new Map<string, { typed: string; game: string }>();
     const follow = (draft: PartDraft, base: PartBase | undefined, merge = typedOver(draft)) => {
       changes.push({
         key: draft.key,
@@ -2243,7 +2266,26 @@ export function openProjectDrafts(input: {
         if (merged.overlap) overlapped.add(key);
         changes.push({ key, content: merged.content });
         bases.set(key, partBaseOf(game));
-      } else wait(key, base);
+      } else {
+        const typed = before.read(key);
+        const text =
+          base !== undefined && base === partBaseOf(typed)
+            ? combineText(key, typed, game, draft.content, before, after)
+            : undefined;
+        if (text === undefined) wait(key, base);
+        else {
+          changes.push({ key, content: text });
+          bases.set(key, partBaseOf(game));
+          merges.set(key, { typed: typed as string, game: game as string });
+          // A text combined once more still goes back to the creator's own first text.
+          const earlier = combinedAt(key);
+          combined.set(key, {
+            mine: earlier?.mine ?? (draft.content as string),
+            base: earlier?.base ?? (base as PartBase),
+            text,
+          });
+        }
+      }
     }
     if (!changes.length) {
       if (all.length) notify();
@@ -2265,7 +2307,53 @@ export function openProjectDrafts(input: {
           Object.assign(change, {
             content: rebaseWorldDraft(before.world, after.world, change.content),
           });
+    // Earlier and later Undo steps of a combined text take the game's change too, so no step
+    // brings back a text without it. A step that clashes with the change lets go of the part.
+    if (merges.size)
+      for (const steps of [past, future]) {
+        const carried = steps.flatMap((step) => {
+          const onGame = (side: readonly ProjectChange[]) =>
+            side.flatMap((change) => {
+              const merge = merges.get(change.key);
+              if (merge === undefined) return [change];
+              const text =
+                typeof change.content === "string"
+                  ? mergeText(merge.typed, merge.game, change.content)
+                  : undefined;
+              return text === undefined ? [] : [{ ...change, content: text }];
+            });
+          const sides = { before: onGame(step.before), after: onGame(step.after) };
+          return sides.before.length || sides.after.length ? [{ ...step, ...sides }] : [];
+        });
+        steps.splice(0, steps.length, ...carried);
+      }
     notify();
+  }
+  /**
+   * The game's and the creator's changes to one text, when they leave each other's lines alone.
+   * `undefined` when they clash, or when the creator's text compiled and the combined one does not.
+   */
+  function combineText(
+    key: string,
+    typed: ProjectContent | undefined,
+    game: ProjectContent | undefined,
+    draft: ProjectContent | null,
+    before: GameStep,
+    after: GameStep,
+  ): string | undefined {
+    if (!/^(?:logic|picture):\d+$/.test(key) && key !== "notes") return undefined;
+    if (typeof typed !== "string" || typeof game !== "string" || typeof draft !== "string")
+      return undefined;
+    const text = mergeText(typed, game, draft);
+    if (text === undefined || key === "notes" || input.compiles === undefined) return text;
+    // The creator's other unsaved edits count: a name the text uses may be one of them.
+    const among = (step: GameStep) => (part: string) =>
+      part !== key && Object.hasOwn(drafts, part) && !held.has(part)
+        ? (drafts[part]!.content ?? undefined)
+        : step.read(part);
+    return input.compiles(key, draft, among(before)) && !input.compiles(key, text, among(after))
+      ? undefined
+      : text;
   }
   function backupJournals(): PartDraftJournalSample {
     const entries = new Map<string, string>();
@@ -2496,6 +2584,19 @@ export function openProjectDrafts(input: {
       notify();
     },
     /** Other parts with unsaved edits that were made together with this part's edit. */
+    /**
+     * Set a combined text apart again: the creator's own text waits beside the game's part, as
+     * if the two had clashed. The game's change stays in the game.
+     */
+    separate(key: string): void {
+      const apart = combinedAt(key);
+      if (apart === undefined) return;
+      stage([{ key, content: apart.mine }], false, undefined, new Map([[key, apart.base]]));
+      combined.delete(key);
+      wait(key, apart.base);
+      typing = undefined;
+      notify();
+    },
     editedWith(key: string): readonly string[] {
       return (drafts[key]?.operation ?? []).filter(
         (other) => other !== key && Object.hasOwn(drafts, other) && held.get(other) !== "removed",
@@ -2543,6 +2644,8 @@ export function openProjectDrafts(input: {
         ),
         /** Documents merged with the game's where the creator's version of an entry stayed. */
         overlapping: Object.keys(drafts).filter((key) => overlapped.has(key)),
+        /** Text parts whose edit was combined with a change the game made. */
+        combined: Object.keys(drafts).filter((key) => combinedAt(key) !== undefined),
         /** Another page wrote first, so this page reads only until it reopens. */
         conflict: blocked || refused,
         busy,

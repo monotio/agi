@@ -10,6 +10,31 @@ import { sha256Hex } from "../../../src/crypto.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
 
+/**
+ * Whether one LOGIC or picture source compiles on its own, among the names and words `read`
+ * gives. One LOGIC of 3,000 lines takes about 16 ms, so this belongs where the game changes and
+ * never on a keystroke.
+ */
+export function partSourceCompiles(
+  key: string,
+  source: string,
+  read: (key: string) => ProjectContent | undefined,
+  profileId: ProfileId,
+): boolean {
+  const documents: Record<string, ProjectContent> = { [key]: source };
+  if (key.startsWith("logic:"))
+    for (const dependency of ["words", "inventory", "bindings"]) {
+      const content = read(dependency);
+      if (content !== undefined) documents[dependency] = content;
+    }
+  try {
+    compileProjectDocuments({ files: {}, profileId, documents });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Documents that compileProjectDocuments carries verbatim without affecting compiled bytes. */
 const NON_COMPILING_METADATA_KEYS: Record<string, true> = {
   notes: true,

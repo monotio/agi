@@ -9,7 +9,7 @@ import { ProjectHistory } from "../../../src/authoring/projectHistory.ts";
 import { readProjectHistory } from "../../../src/authoring/projectHistoryCodec.ts";
 import { migrateScriptSize } from "../../../src/authoring/scriptSizeMigration.ts";
 import { sameWorldGameContent, copyWorldLaunches } from "./projectWorld.ts";
-import { compileWorkingProjectImage } from "./projectWorkingImage.ts";
+import { compileWorkingProjectImage, partSourceCompiles } from "./projectWorkingImage.ts";
 import {
   prepareProjectEdit,
   type PreparedProjectEdit,
@@ -314,6 +314,7 @@ function createSession(
       ...(transferFrom === undefined ? { savedHistory: acceptedHistory } : {}),
       canWrite: () => current() && journal.writeBlock === undefined && partDrafts?.store === store,
       read: (key) => model.capture().read(key)?.content,
+      compiles: (key, source, read) => partSourceCompiles(key, source, read, inspection.profileId),
       changed() {
         if (partDrafts?.store !== store) return;
         for (const observer of draftObservers) observer();
