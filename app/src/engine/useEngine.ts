@@ -2468,6 +2468,8 @@ export function useEngine(
       return progress;
     },
     flushAutosaveDetailed: autosaveController.flushAutosaveDetailed,
+    /** Store this session's play history, as Exit does before it leaves. */
+    sealHistory: lifecycle.sealHistory,
     lastAutosaveRecord: autosaveController.lastAutosaveRecord,
     loadExecutionDebug,
     get executionDebug() {

@@ -374,10 +374,26 @@ registerSaveBeforeReload(async () => {
     throw new Error("The agent is still working. Try Reload when it finishes.");
   await workspaceEditor.flush.value?.();
   if (state.phase !== "running") return;
-  const { status } = await engine.flushAutosaveDetailed(2000);
-  if (status === "storage_failure")
-    throw new Error("Browser storage could not save your progress.");
-  if (status === "timeout") throw new Error("Saving took too long. Try Reload again.");
+  // As Exit does: the game waits while its position and its play history are stored. At a
+  // moment the game cannot save its position the last save point stays, and the history holds
+  // what was played since. When Reload stays, the game plays on.
+  engine.pauseEngine("reload");
+  try {
+    const { status } = await engine.flushAutosaveDetailed(2000);
+    if (status === "storage_failure")
+      throw new Error("Browser storage could not save your progress.");
+    if (status === "timeout") throw new Error("Saving took too long. Try Reload again.");
+    await engine.sealHistory().catch((error: unknown) => {
+      if (!(error instanceof HistoryUnsavedError)) throw error;
+      throw new Error(
+        "This session's rewind timeline could not be saved. Try Reload again, or reload the page yourself to leave without the timeline.",
+        { cause: error },
+      );
+    });
+  } catch (error) {
+    engine.resumeEngine("reload");
+    throw error;
+  }
 });
 async function restartPlay(): Promise<void> {
   if (await engine.setProjectMode("play", true)) shell.setMode("play");

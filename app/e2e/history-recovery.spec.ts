@@ -201,6 +201,58 @@ test("Exit keeps the game playable after history failure and succeeds after stor
   });
 });
 
+// Rule: Reload in the notice about the app leaves only when this session's play history is
+// stored, as Exit does. While it cannot be stored the page stays, says why and the game plays on.
+test("Reload for a new version stays while play history cannot be stored, and leaves once it can", async ({
+  page,
+}) => {
+  await boot(page);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    const probe = window as unknown as { refuseHistory: boolean; stayed: boolean };
+    probe.refuseHistory = probe.stayed = true;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (
+        probe.refuseHistory &&
+        (value as { projectId?: string }).projectId?.startsWith("history/")
+      )
+        throw new Error("Injected history write refusal");
+      return key === undefined ? put.call(this, value) : put.call(this, value, key);
+    };
+    // A part of the app that fails to load raises the notice.
+    window.dispatchEvent(new Event("vite:preloadError"));
+  });
+  const notice = page.getByTestId("stale-version-notice");
+  const reload = notice.getByRole("button", { name: "Reload", exact: true });
+  await reload.click();
+  await expect(page.getByTestId("stale-version-problem")).toHaveText(
+    "Your latest work isn't saved yet. This session's rewind timeline could not be saved. Try Reload again, or reload the page yourself to leave without the timeline.",
+    { timeout: 15_000 },
+  );
+  await page.screenshot({
+    path: test.info().outputPath("reload-history-unsaved.png"),
+    animations: "disabled",
+  });
+  // The page is the one that was open, and the game plays on.
+  expect(await page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed)).toBe(true);
+  await waitForCycles(page, 2);
+
+  await page.evaluate(() => {
+    (window as unknown as { refuseHistory: boolean }).refuseHistory = false;
+  });
+  await reload.click();
+  await expect
+    .poll(
+      () => page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed === undefined),
+      { timeout: 20_000 },
+    )
+    .toBe(true);
+  // The new page opens the game again, and nothing is owed to storage.
+  await waitForCycles(page, 2);
+  await expect(page.getByTestId("history-unsaved")).toBeHidden();
+  await expect(page.getByTestId("stale-version-notice")).toBeHidden();
+});
+
 test("a stored timeline this version cannot extend says so once, never blocks Exit, and a new timeline can start", async ({
   page,
 }) => {
