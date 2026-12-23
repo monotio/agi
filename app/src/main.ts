@@ -1,8 +1,30 @@
 import { createApp } from "vue";
 import App from "./App.vue";
+import StaleVersionNotice from "./shell/StaleVersionNotice.vue";
+import { createStaleVersion } from "./shell/staleVersion.ts";
 import "./styles/tokens.css";
 import "./ui/motion.css";
 import "./styles/ui.css";
 import "./styles/app.css";
 
+const staleVersion = createStaleVersion({
+  entry:
+    [...document.scripts].find((tag) => tag.type === "module" && tag.src)?.getAttribute("src") ??
+    null,
+  servedPage: async () => {
+    try {
+      const response = await fetch(import.meta.env.BASE_URL, { cache: "no-store" });
+      return response.ok ? await response.text() : null;
+    } catch {
+      return null;
+    }
+  },
+  reload: () => location.reload(),
+});
+// Vite reports every part the built app fails to load on demand.
+window.addEventListener("vite:preloadError", () => void staleVersion.partFailed());
+
 createApp(App).mount("#app");
+createApp(StaleVersionNotice, { notice: staleVersion }).mount(
+  document.body.appendChild(document.createElement("div")),
+);
