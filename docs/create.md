@@ -66,7 +66,8 @@ the change and shows both versions; **Cancel** leaves the review and your edit a
 Auto-approve waits for the same answer.
 
 To keep working in another browser, download a private **Project file** and open it with
-**Add game**. Play starts from the last update. Create opens matching drafts so you can
+**Add game**. AI rooms start off in every imported game; turn on **AI makes new rooms when the hero
+walks into one** in **Details…** to have the agent build them. Play starts from the last update. Create opens matching drafts so you can
 edit them before you update the copy. An edit that still shows both versions stays in this browser:
 the download names its part, and **Download unsaved edits** in Create holds it. If the backup
 reports missing edits, keep the original project and follow the message before you switch browsers.
@@ -83,7 +84,8 @@ original project.
 entry LOGIC. Until then the game keeps running your last update. A source error keeps the game on
 its last working build, and **Saved** confirms the updated project.
 
-**Undo** and **Redo** step across edits to every part. **Saved** opens **History**, where you can
+**Undo** and **Redo** step across edits to every part. Pressed while an update is saving, they run
+right after it. **Saved** opens **History**, where you can
 name a checkpoint or restore an earlier one. **Discard changes…** returns parts to the last update.
 
 ## Launches
@@ -146,7 +148,7 @@ steer the hero.
 **Trace an image** blends a dropped, pasted or chosen image over a PICTURE at adjustable opacity,
 and **Behind art** places it beneath the drawing. Opacity and placement follow Undo and History.
 
-**Generate** uses your OpenAI key to draw from your words in Sierra EGA style. Details holds the
+**Generate** uses your OpenAI or Google Gemini key to draw from your words in Sierra EGA style. Details holds the
 model, quality and size, and the agent's task budget covers these images too. Images autosave with
 History and travel in private project downloads; public game exports carry the resulting AGI
 resources.
@@ -167,14 +169,14 @@ keeps mirrored loops together; editing one gives it its own cels.
 3. Try the animation on the running hero, then **Add cels** adds the frames and the image in one
    History step.
 
-**Find frames** again asks before replacing boxes you have edited.
+**Find cels again** asks before replacing boxes you have edited.
 
 ### LOGIC
 
 LOGIC has code completion, hover documentation, definition navigation and a Problems panel. Resource
-names open their editors, and flags and variables show where they are set and checked. **+ Add**
-guides **Add a room**, **Place hero** (with Start here or a drag), a drawn **Door**, **Answer a
-sentence** and **Play a sound when…**.
+names open their editors, and flags and variables show where they are set and checked. **Add**
+guides **Place hero** (with Start here or a drag), a drawn **Door**, **Answer a sentence** and
+**Sound when…**. The **+** beside **Rooms** in the parts list adds a room.
 
 The [LOGIC language reference](logic-language.md) lists every command. The same code intelligence
 runs in other editors through the [LOGIC language server](editor-setup.md).
@@ -231,6 +233,10 @@ selected room and Launch; **F5** runs the same action, or continues while paused
   settings are saved per project.
 
 Stopped runs show their exact running source. **Update and restart** starts a fresh room entry.
+
+A LOGIC that repeats forever pauses the game, and a note over the game names it, with a button that
+opens it. Fix the loop and update the game. The editor, **Undo**, History and the **Project file**
+download keep working meanwhile. In Play the note offers **Restart**.
 
 ## Keyboard shortcuts
 

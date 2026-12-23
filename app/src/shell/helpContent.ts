@@ -72,7 +72,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         title: "Saving and rewinding",
         body: [
           "Most Sierra games save with F5 and restore with F7. In Create, click the game to use its keys. Click the editor to use F5 for the top run action, or Continue while paused. Create runs pause at breakpoints; Disable breakpoints lets them pass. The app also autosaves, so Resume picks up where you stopped.",
-          "Every session records itself. Open History under the game to look back, then Resume from here to play on from that moment. Undo rewind takes you back if you went too far.",
+          "Every session records itself. Use the timeline under the game to look back, then Resume from here to play on from that moment. Undo rewind takes you back if you went too far.",
           "Settings → This game → Save files… imports and exports original Sierra .SAV files (including DOS KQ1SG.1, Amiga and Apple IIgs saves) for every build except the 2.001 booter.",
           "Start over keeps your earlier sessions: Undo start over, offered just after, returns to where you left off, and after that the timeline's mark where you started over is the way back.",
         ],
@@ -351,7 +351,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "share",
         title: "Download and share",
         body: [
-          "Choose Settings → This game → Download…. Share the Playable game ZIP to give someone your last update. The project file adds your editable drafts and available chats, images, notes, tests, history and saves. The backup report lists any limitations.",
+          "Choose Settings → This game → Download…. Share the Playable game ZIP to give someone your last update. The project file adds your editable drafts and available chats, images, notes, tests, history and saves, so keep it as your private backup. The backup report lists any limitations.",
           "Open either ZIP with Add game. Keep the original project until you see your edits in Create on the other browser. If a save fails, Download unsaved edits keeps a separate copy of the changes in that tab.",
         ],
       },

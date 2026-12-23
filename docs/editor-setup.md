@@ -22,7 +22,7 @@ node --experimental-strip-types /path/to/agi/scripts/agi-language-server.ts --st
 ```
 
 Use absolute paths in editor configurations. The executable reports the version
-from the clone's `package.json`. The clone includes the server; 1.2 has no dedicated
+from the clone's `package.json`. The clone includes the server. There is no dedicated
 AGI editor marketplace extension.
 
 ## Project files
