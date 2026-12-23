@@ -29,6 +29,8 @@ import {
   loadAuthoredGameWithHistoryLifetime,
   saveAuthoredGameCapture,
 } from "../src/project/gameStorage.ts";
+/** A game with none of the parts these edits touch. */
+const noParts = (): undefined => undefined;
 
 installWebLocksFixture();
 const records = installIndexedDbFixture();
@@ -1108,6 +1110,7 @@ test("a second tab cannot clean up the number change while the first tab still o
         operation.then(() => assert.fail("The number change did not reach the project write.")),
       ]);
       const second = openProjectDrafts({
+        read: noParts,
         projectId,
         lifetime: "initial",
         currentImage: () => owner.model.capture().documentId,

@@ -43,6 +43,8 @@ import type { CachedGameData } from "../src/project/gameTypes.ts";
 import type { ProjectCommitRequest } from "../src/project/gameStorage.ts";
 import { testProjectId } from "./identity.ts";
 import { roomReference } from "../src/references/referenceArt.ts";
+/** The Notes every project in these tests is saved with. */
+const savedNotes = (key: string) => (key === "notes" ? "UNEDITED_SENTINEL" : undefined);
 
 const records = installIndexedDbFixture();
 installWebLocksFixture();
@@ -2097,6 +2099,7 @@ test("draft transfer refuses to overwrite another tab's existing remix draft", a
 
     // Another tab saves a note draft directly under the newly created remix before transfer runs.
     const otherTabDrafts = openProjectDrafts({
+      read: savedNotes,
       projectId: remixId,
       lifetime: remixLifetime,
     });
@@ -2117,9 +2120,14 @@ test("draft transfer refuses to overwrite another tab's existing remix draft", a
   }
 
   // Verify the other tab's remix draft was NOT overwritten and the catalog draft was NOT deleted.
-  const verifyRemix = openProjectDrafts({ projectId: remixId!, lifetime: remixLifetime! });
+  const verifyRemix = openProjectDrafts({
+    read: savedNotes,
+    projectId: remixId!,
+    lifetime: remixLifetime!,
+  });
   const catalogOpened = (await loadAuthoredGameWithHistoryLifetime(catalogId))!;
   const verifyCatalog = openProjectDrafts({
+    read: savedNotes,
     projectId: catalogId,
     lifetime: catalogOpened.lifetime!,
   });
@@ -2867,6 +2875,7 @@ test("blocked stale-base catalog draft is neither transferred into the remix nor
 
   // Seed a stale-base draft on catalog (baseImage from another tab).
   const stale = openProjectDrafts({
+    read: savedNotes,
     projectId: catalogId,
     lifetime: opened.lifetime!,
     currentImage: () => "stale-other-tab-image",
@@ -2917,8 +2926,16 @@ test("blocked stale-base catalog draft is neither transferred into the remix nor
     true,
     "stale-base catalog draft must not be removed from the catalog on fork",
   );
-  const verifyRemix = openProjectDrafts({ projectId: remixId!, lifetime: remixLifetime! });
-  const verifyCatalog = openProjectDrafts({ projectId: catalogId, lifetime: opened.lifetime! });
+  const verifyRemix = openProjectDrafts({
+    read: savedNotes,
+    projectId: remixId!,
+    lifetime: remixLifetime!,
+  });
+  const verifyCatalog = openProjectDrafts({
+    read: savedNotes,
+    projectId: catalogId,
+    lifetime: opened.lifetime!,
+  });
   try {
     await verifyRemix.ready;
     await verifyCatalog.ready;

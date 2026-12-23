@@ -77,6 +77,8 @@ import {
 } from "../src/project/projectWorkspaceSource.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { testProjectId } from "./identity.ts";
+/** A game with none of the parts these edits touch. */
+const noParts = (): undefined => undefined;
 
 // gameTemplates.ts loads the bundled adventure briefs as `?raw` text — a
 // Vite transform Node does not know. The controller paths under test never
@@ -814,6 +816,7 @@ for (const duringFinalRead of [false, true])
       sha256Hex,
     );
     const writer = openProjectDrafts({
+      read: noParts,
       projectId: id,
       lifetime: target.bodyEpoch,
       currentImage: () => image,
@@ -902,7 +905,12 @@ for (const duringArchive of [false, true])
       sha256Hex,
     );
     cleanup.later(() => removeProjectWithProgress(target, []));
-    const options = { projectId: id, lifetime: target.bodyEpoch, currentImage: () => image };
+    const options = {
+      read: noParts,
+      projectId: id,
+      lifetime: target.bodyEpoch,
+      currentImage: () => image,
+    };
     const first = openProjectDrafts(options);
     const second = openProjectDrafts(options);
     t.after(() => {

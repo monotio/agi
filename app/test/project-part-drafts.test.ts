@@ -8,6 +8,14 @@ import {
   readPartDraftKeys,
   readPartDraftRetirements,
 } from "../src/project/projectPartDraftRecords.ts";
+/** A game with none of the parts these edits touch. */
+const noParts = (): undefined => undefined;
+/** The game on one side of a change, holding a World and no other part. */
+const gameStep = (documentId: string, world: string | undefined) => ({
+  documentId,
+  world,
+  read: (key: string) => (key === "world" ? world : undefined),
+});
 
 const records = installIndexedDbFixture();
 
@@ -18,7 +26,10 @@ for (const refuseWrite of [false, true])
     let image = "before-room";
     const world = { rooms: { "1": { title: "Home" } } };
     const next = { rooms: { "1": { title: "Home" }, "2": { title: "Hall" } } };
+    const read = (key: string) =>
+      key === "world" ? JSON.stringify(image === "before-room" ? world : next) : undefined;
     const drafts = openProjectDrafts({
+      read,
       projectId,
       lifetime: "initial",
       journal: storage,
@@ -32,8 +43,8 @@ for (const refuseWrite of [false, true])
     await drafts.flush();
     image = "after-room";
     drafts.rebase(
-      { documentId: "before-room", world: JSON.stringify(world) },
-      { documentId: image, world: JSON.stringify(next) },
+      gameStep("before-room", JSON.stringify(world)),
+      gameStep(image, JSON.stringify(next)),
     );
     const set = records.set.bind(records);
     if (refuseWrite) {
@@ -49,6 +60,7 @@ for (const refuseWrite of [false, true])
     }
     drafts.dispose();
     const recovered = openProjectDrafts({
+      read,
       projectId,
       lifetime: "initial",
       journal: storage,
@@ -66,7 +78,9 @@ for (const refuseWrite of [false, true])
         { rooms: { "1": { title: "Garden" }, "2": { title: "Hall" } } },
       );
       await recovered.flush();
+      // A page still showing the game from before the room reads the same edits.
       const olderPage = openProjectDrafts({
+        read: (key) => (key === "world" ? JSON.stringify(world) : undefined),
         projectId,
         lifetime: "initial",
         journal: journal(),
@@ -75,18 +89,25 @@ for (const refuseWrite of [false, true])
       try {
         await olderPage.ready;
         olderPage.rebase(
-          { documentId: "before-room", world: JSON.stringify(world) },
-          { documentId: image, world: JSON.stringify(next) },
+          gameStep("before-room", JSON.stringify(world)),
+          gameStep(image, JSON.stringify(next)),
         );
-        await assert.rejects(olderPage.flush(), /another tab/);
+        // An older page is no longer read-only: it keeps the edits and keeps saving.
+        await olderPage.flush();
+        assert.equal(olderPage.status().error, "");
         assert.equal(
           olderPage.changes().find((change) => change.key === "notes")!.content,
           "keep my draft",
         );
+        assert.deepEqual(
+          JSON.parse(String(olderPage.changes().find(({ key }) => key === "world")!.content)),
+          { rooms: { "1": { title: "Garden" }, "2": { title: "Hall" } } },
+        );
+        // The older page wrote last, so the cleanup is its to make.
+        await olderPage.clear();
       } finally {
         olderPage.dispose();
       }
-      await recovered.clear();
     } finally {
       recovered.dispose();
     }
@@ -199,7 +220,7 @@ test("closing after draft Undo recovers every reverted document", async () => {
   ]);
   drafts.undo();
   drafts.dispose();
-  const reopened = open("draft-undo-close", storage);
+  const reopened = open("draft-undo-close", storage, undefined, () => "before");
   await reopened.ready;
   assert.deepEqual(
     reopened.changes().map(({ content }) => content),
@@ -213,6 +234,7 @@ test("closing after draft Undo recovers every reverted document", async () => {
 test("draft Undo keeps its transaction when writing is blocked", async () => {
   let writable = true;
   const drafts = openProjectDrafts({
+    read: noParts,
     projectId: "draft-undo-blocked",
     lifetime: "initial",
     journal: journal(),
@@ -250,8 +272,14 @@ function journal() {
     },
   };
 }
-function open(project: string, storage: ReturnType<typeof journal>, image?: string) {
+function open(
+  project: string,
+  storage: ReturnType<typeof journal>,
+  image?: string,
+  read: (key: string) => string | undefined = noParts,
+) {
   return openProjectDrafts({
+    read,
     projectId: project,
     lifetime: "initial",
     journal: storage,
@@ -436,6 +464,7 @@ for (const closeBeforeAcknowledgment of [false, true])
     const storage = journal();
     const drafts = open(projectId, storage);
     const other = openProjectDrafts({
+      read: noParts,
       projectId,
       lifetime: "initial",
       journal: storage,
@@ -493,6 +522,7 @@ for (const disposed of [false, true])
     const storage = journal();
     let successor: ReturnType<typeof open> | undefined;
     const previous = openProjectDrafts({
+      read: noParts,
       projectId,
       lifetime: "initial",
       journal: storage,
@@ -849,10 +879,7 @@ for (const next of ["retry", "close", "renumber"] as const)
 
     if (next === "close") {
       // The accepted page can still have a journal from rebasing on the Update.
-      updater.rebase(
-        { documentId: "base", world: undefined },
-        { documentId: "update", world: undefined },
-      );
+      updater.rebase(gameStep("base", undefined), gameStep("update", undefined));
       const close = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
         if (key === manifest) updater.dispose();
         return set(key, value);
@@ -886,6 +913,7 @@ test("a later unrelated edit cannot bring back the drafts applied by Change numb
   const projectId = "draft-renumber-unrelated-edit";
   let image = "before";
   const drafts = openProjectDrafts({
+    read: noParts,
     projectId,
     lifetime: "initial",
     journal: journal(),
@@ -900,10 +928,7 @@ test("a later unrelated edit cannot bring back the drafts applied by Change numb
     const version = drafts.editVersion();
     drafts.stage([{ key: "notes", content: "later notes" }]);
     image = "after";
-    drafts.rebase(
-      { documentId: "before", world: undefined },
-      { documentId: image, world: undefined },
-    );
+    drafts.rebase(gameStep("before", undefined), gameStep(image, undefined));
     await drafts.flush();
     await drafts.clear(version, { from: "view:1", to: "view:2" });
     const reopened = open(projectId, journal());
@@ -941,7 +966,8 @@ test("a later edit to a renumbered resource follows its new number through Undo 
     await drafts.clear(version, { from: "logic:1", to: "logic:2" });
     assert.deepEqual(drafts.changes(), [{ key: "logic:2", content: "later source" }]);
     // A second tab reads the committed move without the first tab's recovery journal.
-    const otherTab = open(projectId, journal());
+    const moved = (key: string) => (key === "logic:2" ? "renumbered source" : undefined);
+    const otherTab = open(projectId, journal(), undefined, moved);
     try {
       await otherTab.ready;
       assert.deepEqual(otherTab.changes(), [{ key: "logic:2", content: "later source" }]);
@@ -956,7 +982,9 @@ test("a later edit to a renumbered resource follows its new number through Undo 
   } finally {
     drafts.dispose();
   }
-  const reopened = open(projectId, storage);
+  const reopened = open(projectId, storage, undefined, (key) =>
+    key === "logic:2" ? "renumbered source" : undefined,
+  );
   try {
     await reopened.ready;
     assert.deepEqual(reopened.changes(), [{ key: "logic:2", content: "later source" }]);
@@ -975,7 +1003,13 @@ test("another tab cannot clean up a number change while a copied recovery journa
   const storage = journal();
   const operation = { from: "logic:1", to: "logic:2", commit: "move", before: "old", after: "new" };
   let image = operation.before;
-  const input = { projectId, lifetime: "initial", journal: storage, currentImage: () => image };
+  const input = {
+    read: noParts,
+    projectId,
+    lifetime: "initial",
+    journal: storage,
+    currentImage: () => image,
+  };
   const first = openProjectDrafts(input);
   t.after(() => first.dispose());
   await first.ready;
@@ -1111,8 +1145,8 @@ function numberChange(
     save() {
       image = operation.after;
       drafts.rebase(
-        { documentId: operation.before, world: world?.before },
-        { documentId: operation.after, world: world?.after },
+        gameStep(operation.before, world?.before),
+        gameStep(operation.after, world?.after),
       );
     },
     reopen(recovery = storage, currentImage = input.currentImage) {
@@ -1479,6 +1513,7 @@ test("a refused number change reopens the world draft with its original room num
   const after = JSON.stringify({ rooms: { "7": { title: "Home" } }, facts: { clue: "Found" } });
   let documentId = "before";
   const drafts = openProjectDrafts({
+    read: noParts,
     projectId,
     lifetime: "initial",
     journal: storage,
@@ -1492,13 +1527,14 @@ test("a refused number change reopens the world draft with its original room num
       drafts.editVersion(),
     );
     documentId = "after";
-    drafts.rebase({ documentId: "before", world: before }, { documentId: "after", world: after });
+    drafts.rebase(gameStep("before", before), gameStep("after", after));
     await drafts.flush();
   } finally {
     drafts.dispose();
   }
   documentId = "before";
   const reopened = openProjectDrafts({
+    read: noParts,
     projectId,
     lifetime: "initial",
     journal: storage,
@@ -1518,6 +1554,7 @@ test("a system rebase keeps the same Update eligible to clear the applied drafts
   const storage = journal();
   let image = "before";
   const drafts = openProjectDrafts({
+    read: noParts,
     projectId,
     lifetime: "initial",
     journal: storage,
@@ -1528,10 +1565,7 @@ test("a system rebase keeps the same Update eligible to clear the applied drafts
   await drafts.flush();
   const updateVersion = drafts.editVersion();
   image = "after";
-  drafts.rebase(
-    { documentId: "before", world: undefined },
-    { documentId: image, world: undefined },
-  );
+  drafts.rebase(gameStep("before", undefined), gameStep(image, undefined));
   await drafts.flush();
   await drafts.clear(updateVersion);
   drafts.dispose();
@@ -1562,7 +1596,7 @@ for (const action of ["undo", "redo"] as const)
       assert.equal(drafts[action](), true);
       await drafts.flush();
       await drafts.clear(updateVersion);
-      const reopened = open(projectId, journal());
+      const reopened = open(projectId, journal(), undefined, () => "before");
       try {
         await reopened.ready;
         assert.deepEqual(reopened.changes(), [
@@ -1888,6 +1922,7 @@ test("a stopped session retains its draft without starting a storage write", asy
   let writable = true;
   const storage = journal();
   const drafts = openProjectDrafts({
+    read: noParts,
     projectId: "draft-stopped",
     lifetime: "initial",
     journal: storage,
@@ -2128,6 +2163,7 @@ for (const stored of [false, true])
     }
     source.stage([{ key: "notes", content: "carry this" }]);
     const remix = openProjectDrafts({
+      read: noParts,
       projectId: `destination-after-fork-${stored}`,
       lifetime: "initial",
       journal: storage,
@@ -2168,6 +2204,7 @@ for (const closeBeforeReady of [false, true])
     await catalog.flush();
     other.stage([{ key: "notes", content: "remix edit" }]);
     const remix = openProjectDrafts({
+      read: noParts,
       projectId: destination,
       lifetime: "initial",
       journal: storage,
@@ -2221,6 +2258,7 @@ for (const state of ["saved", "saved during rebase", "discarded", "pending", "em
       assert.equal(storage.length, 1, "discard committed before journal removal");
     }
     const remix = openProjectDrafts({
+      read: noParts,
       projectId,
       lifetime: "initial",
       journal: storage,
@@ -2229,10 +2267,7 @@ for (const state of ["saved", "saved during rebase", "discarded", "pending", "em
     });
     if (image !== savedImage) {
       image = savedImage;
-      remix.rebase(
-        { documentId: "base", world: undefined },
-        { documentId: image, world: undefined },
-      );
+      remix.rebase(gameStep("base", undefined), gameStep(image, undefined));
     }
     remix.dispose();
     await remix.ready;
@@ -2268,7 +2303,13 @@ for (const failure of ["image read", "journal enumeration"])
     const denied = () => {
       throw new DOMException("Read denied", "SecurityError");
     };
-    const input = { projectId, lifetime: "initial", journal: storage, transferFrom: catalog };
+    const input = {
+      read: noParts,
+      projectId,
+      lifetime: "initial",
+      journal: storage,
+      transferFrom: catalog,
+    };
     if (failure === "image read")
       assert.throws(() => openProjectDrafts({ ...input, currentImage: denied }), /Read denied/);
     else {
@@ -2298,6 +2339,7 @@ test("discarding the current remix edit also retires a fork copy left before rea
   other.stage([{ key: "notes", content: "current remix Notes" }]);
   catalog.stage([{ key: "notes", content: "carried Notes" }]);
   const remix = openProjectDrafts({
+    read: noParts,
     projectId,
     lifetime: "initial",
     journal: storage,
@@ -2327,6 +2369,7 @@ test("typing in the remix before readiness preserves a genuine competing journal
   await other.flush();
   catalog.stage([{ key: "notes", content: "catalog Notes" }]);
   const remix = openProjectDrafts({
+    read: noParts,
     projectId,
     lifetime: "initial",
     journal: storage,
@@ -2376,7 +2419,13 @@ for (const phase of [
     await Promise.all([catalog.ready, other.ready]);
     catalog.stage([{ key: "notes", content: "catalog Notes" }]);
     await catalog.flush();
-    const input = { projectId, lifetime: "initial", journal: storage, currentImage: () => image };
+    const input = {
+      read: noParts,
+      projectId,
+      lifetime: "initial",
+      journal: storage,
+      currentImage: () => image,
+    };
     let remix = openProjectDrafts({ ...input, transferFrom: catalog });
     t.after(() => remix.dispose());
     const recoveryRead = Promise.withResolvers<void>();
@@ -2402,10 +2451,7 @@ for (const phase of [
     if (phase === "during readiness") {
       await recoveryRead.promise;
       image = "after";
-      remix.rebase(
-        { documentId: "before", world: undefined },
-        { documentId: image, world: undefined },
-      );
+      remix.rebase(gameStep("before", undefined), gameStep(image, undefined));
     } else await remix.ready;
     other.stage([{ key: "notes", content: "real remix Notes" }]);
     try {
@@ -2417,10 +2463,7 @@ for (const phase of [
     await remix.ready;
     if (phase !== "unchanged" && phase !== "during readiness") {
       image = "after";
-      remix.rebase(
-        { documentId: "before", world: undefined },
-        { documentId: image, world: undefined },
-      );
+      remix.rebase(gameStep("before", undefined), gameStep(image, undefined));
     }
     if (phase === "creator edit") remix.stage([{ key: "notes", content: "new remix Notes" }]);
     if (phase === "unchanged" || phase === "flush") {
@@ -2463,12 +2506,20 @@ for (const interrupt of ["commit", "abort", "replacement after acknowledgment"])
       documents: { world: after },
       history: { cursor: null, commits: [] },
     });
-    const catalog = open(`catalog-world-${interrupt}`, storage, image);
+    const read = (key: string) =>
+      key === "world" ? (image === "before" ? before : after) : undefined;
+    const catalog = open(`catalog-world-${interrupt}`, storage, image, read);
     t.after(() => catalog.dispose());
     await catalog.ready;
     catalog.stage([{ key: "world", content: edit }]);
     await catalog.flush();
-    const input = { projectId, lifetime: "initial", journal: storage, currentImage: () => image };
+    const input = {
+      read,
+      projectId,
+      lifetime: "initial",
+      journal: storage,
+      currentImage: () => image,
+    };
     const remix = openProjectDrafts({ ...input, transferFrom: catalog });
     t.after(() => remix.dispose());
     await remix.ready;
@@ -2477,7 +2528,7 @@ for (const interrupt of ["commit", "abort", "replacement after acknowledgment"])
       if (key === `part-drafts/${projectId}/world`) {
         if (image === "after") throw new Error("successor write refused");
         image = "after";
-        remix.rebase({ documentId: "before", world: before }, { documentId: image, world: after });
+        remix.rebase(gameStep("before", before), gameStep(image, after));
         if (interrupt !== "replacement after acknowledgment") remix.dispose();
         if (interrupt === "abort") throw new Error("write interrupted");
       }
@@ -2489,7 +2540,9 @@ for (const interrupt of ["commit", "abort", "replacement after acknowledgment"])
     hook.mock.restore();
     if (interrupt === "replacement after acknowledgment") {
       // A second tab reads the committed predecessor before our Retry.
-      const other = open(projectId, storage, "before");
+      const other = open(projectId, storage, "before", (key) =>
+        key === "world" ? before : undefined,
+      );
       t.after(() => other.dispose());
       await other.ready;
       other.stage([{ key: "world", content: '{"facts":{"other":true}}' }]);

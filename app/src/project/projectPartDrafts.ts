@@ -671,11 +671,11 @@ interface TransferredPartDraftSnapshot {
   readonly renumber?: ActiveDraftRenumber | undefined;
   readonly editVersion: number;
 }
-/** The game on one side of a change, with its parts when the caller can read them. */
+/** The game on one side of a change, with its parts. */
 interface GameStep {
   readonly documentId: string;
   readonly world: ProjectContent | undefined;
-  read?(key: string): ProjectContent | undefined;
+  read(key: string): ProjectContent | undefined;
 }
 interface PartDraftTransferSource {
   isReady(): boolean;
@@ -703,7 +703,8 @@ export function openProjectDrafts(input: {
   currentImage?(): string;
   savedHistory?: SavedHistory;
   canWrite?(): boolean;
-  read?(key: string): ProjectContent | undefined;
+  /** The game's part as it stands. Every edit is judged against its own part. */
+  read(key: string): ProjectContent | undefined;
   transferFrom?: PartDraftTransferSource;
 }) {
   const storage = input.journal ?? (typeof localStorage === "undefined" ? undefined : localStorage);
@@ -721,7 +722,6 @@ export function openProjectDrafts(input: {
    */
   const held = new Map<string, "waiting" | "removed">();
   const heldAs = (key: string) => (Object.hasOwn(drafts, key) ? held.get(key) : undefined);
-  /** Without a reader for the game's parts, an edit can only be compared with the whole game. */
   const readPart = input.read;
   const creatorVersions = new Map<string, number>();
   const deleting = new Map<string, DraftDeletion>();
@@ -943,7 +943,7 @@ export function openProjectDrafts(input: {
     // A row that names no game at all stays as it is.
     if (draft.basePart === undefined && (draft.baseImage === undefined || image === undefined))
       return draft;
-    const game = readPart!(key);
+    const game = readPart(key);
     const verdict = judgePartDraft({
       key,
       base:
@@ -980,7 +980,7 @@ export function openProjectDrafts(input: {
   }
   /** An edit from an older game is carried when its own part can be judged. */
   function carries(entry: Pick<TransferredPartDraftEntry, "baseImage" | "renumber">): boolean {
-    return !fromOlderGame(entry) || (readPart !== undefined && entry.renumber === undefined);
+    return !fromOlderGame(entry) || entry.renumber === undefined;
   }
   function carried(entry: TransferredPartDraftEntry): PartDraft {
     const draft: PartDraft = {
@@ -1001,7 +1001,7 @@ export function openProjectDrafts(input: {
       content: entry.content instanceof Uint8Array ? entry.content.slice() : entry.content,
     };
     drafts[entry.key] = draft;
-    return readPart !== undefined && draft.renumber === undefined ? judge(draft) : draft;
+    return draft.renumber === undefined ? judge(draft) : draft;
   }
   const initialTransfer = input.transferFrom?.synchronousTransferSnapshot();
   if (
@@ -1348,33 +1348,10 @@ export function openProjectDrafts(input: {
     }
     const transferRebases = [...pendingRebases];
     for (const step of pendingRebases) {
-      if (readPart !== undefined) {
-        try {
-          reconcile(step.before, step.after, step.applied, true);
-        } catch {
-          // Every edit is still judged below against the game as it stands.
-        }
-        continue;
-      }
-      for (const draft of Object.values(drafts)) {
-        if (draft.baseImage !== step.before.documentId) continue;
-        const rebasedDraft: PartDraft = {
-          ...draft,
-          receipt: crypto.randomUUID(),
-          parent: receipts[draft.key] ?? draft.parent,
-          baseImage: step.after.documentId,
-          content:
-            draft.key === "world"
-              ? rebaseWorldDraft(step.before.world, step.after.world, draft.content)
-              : draft.content,
-        };
-        drafts[draft.key] = rebasedDraft;
-        pending.add(draft.key);
-        try {
-          storage?.setItem(journalKey(draft.key), encode(rebasedDraft));
-        } catch {
-          error = "Browser storage could not keep a recovery copy. Retry saving before closing.";
-        }
+      try {
+        reconcile(step.before, step.after, step.applied, true);
+      } catch {
+        // Every edit is still judged below against the game as it stands.
       }
     }
     pendingRebases.length = 0;
@@ -1397,7 +1374,7 @@ export function openProjectDrafts(input: {
           baseImage: move.before,
           content: move.worldBefore ?? draft.content,
         };
-      } else if (readPart === undefined || moving(draft)) inspectBase(draft);
+      } else if (moving(draft)) inspectBase(draft);
       else judge(draft);
     }
     const clearProvisionalSeed = () => {
@@ -1429,14 +1406,12 @@ export function openProjectDrafts(input: {
         let content = entry.content;
         for (const step of transferRebases) {
           if (baseImage !== step.before.documentId) continue;
-          if (readPart !== undefined && basePart === undefined && step.before.read)
-            basePart = partBaseOf(step.before.read(entry.key));
+          if (basePart === undefined) basePart = partBaseOf(step.before.read(entry.key));
           baseImage = step.after.documentId;
           if (entry.key !== "world") continue;
           const merged = rebaseWorldDraft(step.before.world, step.after.world, content);
           // A world edit merged with the game's change now stands on that game.
-          if (readPart !== undefined && !sameProjectContent(merged, content))
-            basePart = partBaseOf(step.after.world);
+          if (!sameProjectContent(merged, content)) basePart = partBaseOf(step.after.world);
           content = merged;
         }
         return { ...entry, baseImage, basePart, content };
@@ -1673,7 +1648,6 @@ export function openProjectDrafts(input: {
     baseImage: string | undefined,
     creatorEdit: boolean,
   ): PartBase | undefined {
-    if (readPart === undefined) return previous?.basePart;
     if (previous === undefined) return partBaseOf(readPart(key));
     // A row from before the field existed was typed over the part of the game it names.
     const typedOverThisGame =
@@ -1727,8 +1701,7 @@ export function openProjectDrafts(input: {
         typeof content === "string" &&
         !applied &&
         renumber !== undefined &&
-        baseImage === renumber.operation.before &&
-        input.read !== undefined
+        baseImage === renumber.operation.before
           ? (input.read("world") ?? null)
           : undefined;
       const draft: PartDraft = {
@@ -1801,7 +1774,7 @@ export function openProjectDrafts(input: {
       }
       const entry: { key: string; content: ProjectContent | null } = {
         key,
-        content: input.read?.(key) ?? null,
+        content: input.read(key) ?? null,
       };
       if (!settledReady && input.transferFrom !== undefined && !unseededLocalBefore.has(key))
         unseededLocalBefore.set(key, entry);
@@ -1847,7 +1820,7 @@ export function openProjectDrafts(input: {
           const { basePart: _moved, ...landed } = draft;
           if (draft.key === move?.from) drafts[draft.key] = { ...landed, baseImage: image };
           else {
-            const content = contentAfterMove(draft, input.read?.("world"));
+            const content = contentAfterMove(draft, input.read("world"));
             if (content === undefined)
               throw new Error(
                 "The game changed in another tab. Download your unsaved edits, then reopen.",
@@ -2127,7 +2100,7 @@ export function openProjectDrafts(input: {
             !recovering && history === past
               ? remaining.flatMap((edit) => edit.before).find((entry) => entry.key === move.from)
               : undefined;
-          const committed = beforeMove === undefined ? undefined : input.read?.(move.to);
+          const committed = beforeMove === undefined ? undefined : input.read(move.to);
           if (committed !== undefined) Object.assign(beforeMove!, { content: committed });
           for (const edit of remaining) {
             for (const entry of [...edit.before, ...edit.after])
@@ -2184,15 +2157,15 @@ export function openProjectDrafts(input: {
     );
     const typedOver = (draft: PartDraft) =>
       draft.baseImage === undefined || draft.baseImage === before.documentId;
-    const whole = readPart === undefined || renumber !== undefined;
+    // While a number change is under way its edits move together or stay together.
+    const whole = renumber !== undefined;
     if (whole && all.some((draft) => !held.has(draft.key) && !typedOver(draft))) return;
     if (
-      readPart !== undefined &&
       renumber?.operation.before === before.documentId &&
       renumber.operation.after === after.documentId
     ) {
       const key = renumber.operation.to;
-      landed = { key, base: partBaseOf((after.read ?? readPart)(key)) };
+      landed = { key, base: partBaseOf(after.read(key)) };
     }
     const changes: ProjectChange[] = [];
     const bases = new Map<string, PartBase | undefined>();
@@ -2204,7 +2177,7 @@ export function openProjectDrafts(input: {
             ? rebaseWorldDraft(before.world, after.world, draft.content)
             : draft.content,
       });
-      if (readPart !== undefined) bases.set(draft.key, base);
+      bases.set(draft.key, base);
     };
     const taken = new Set(applied);
     for (const draft of all) {
@@ -2218,16 +2191,12 @@ export function openProjectDrafts(input: {
         follow(draft, undefined);
         continue;
       }
-      const game = (after.read ?? readPart!)(key);
+      const game = after.read(key);
       const base =
         draft.basePart !== undefined
           ? draft.basePart
           : draft.baseImage === before.documentId
-            ? before.read
-              ? partBaseOf(before.read(key))
-              : key === "world"
-                ? partBaseOf(before.world)
-                : undefined
+            ? partBaseOf(before.read(key))
             : draft.baseImage === after.documentId
               ? partBaseOf(game)
               : undefined;
@@ -2243,7 +2212,7 @@ export function openProjectDrafts(input: {
       else if (verdict === "remove") held.set(key, "removed");
       else if (verdict === "merge") {
         // Entry by entry against the text the edit was typed over, when that text is at hand.
-        const typed = before.read ? before.read(key) : key === "world" ? before.world : undefined;
+        const typed = before.read(key);
         const merged = mergeDocumentDraft(
           key,
           base !== undefined && base === partBaseOf(typed) ? { content: typed } : undefined,

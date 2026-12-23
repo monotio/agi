@@ -12,6 +12,8 @@ import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts
 import { createContainer } from "../../src/container/container.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { requireProjectId } from "../../src/gameIdentity.ts";
+/** A game with none of the parts these edits touch. */
+const noParts = (): undefined => undefined;
 
 installWebLocksFixture();
 const records = installIndexedDbFixture();
@@ -93,6 +95,7 @@ test("Update saves the second tab's notes while the stale tab keeps its refused 
   // Sessions share one owner per JS realm. The first tab uses its own draft store.
   let stale = false;
   const first = openProjectDrafts({
+    read: noParts,
     projectId,
     lifetime,
     journal: storage,
@@ -168,6 +171,7 @@ for (const next of ["retry", "close", "typing"] as const)
     await drafts.flush();
     const version = drafts.editVersion();
     const second = openProjectDrafts({
+      read: noParts,
       projectId,
       lifetime,
       journal: storage,
