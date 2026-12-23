@@ -52,3 +52,21 @@ test("the page reads as three plain sentences before the app loads", () => {
   assert.equal(text.match(/[.!?](?= |$)/g)?.length, 3, text);
   assert.match(text, /Sierra-style adventure games/);
 });
+
+test("a wrong address keeps status 404 and shows the site's own page with one link home", () => {
+  const config = JSON.parse(read("staticwebapp.config.json")) as {
+    responseOverrides?: Record<string, Record<string, unknown>>;
+    navigationFallback?: unknown;
+  };
+  // A rewrite with no statusCode keeps the 404 the host was about to send.
+  assert.deepEqual(config.responseOverrides, { "404": { rewrite: "/404.html" } });
+  assert.equal(config.navigationFallback, undefined);
+  const page = read("public/404.html");
+  assert.match(page, /<title>Page not found \| AGI IS HERE<\/title>/);
+  assert.deepEqual(
+    [...page.matchAll(/<a\b[^>]*href="([^"]*)"/g)].map((match) => match[1]),
+    ["/"],
+  );
+  // The host's policy allows no scripts from the page itself.
+  assert.doesNotMatch(page, /<script\b/);
+});
