@@ -26,11 +26,29 @@
     <link rel="icon" href="%BASE_URL%favicon-32.png" type="image/png" sizes="32x32" />
     <link rel="icon" href="%BASE_URL%favicon.svg" type="image/svg+xml" sizes="any" />
     <link rel="apple-touch-icon" href="%BASE_URL%apple-touch-icon.png" />
-    <title>AGI IS HERE — Play. Create. Remix. | Monotio</title>
+    <title>AGI IS HERE — Sierra-style adventure games | Monotio</title>
     <meta
       name="description"
-      content="Adventure Game Interpreter. Create pixel adventures with AI, play AGI classics, and remix any world. Open source by Monotio."
+      content="Play and make Sierra-style adventure games in your browser. Open source by Monotio."
     />
+    <link rel="canonical" href="https://agi.monotio.com/" />
+    <!-- The card a shared link shows: a frame from the bundled tutorial. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="AGI IS HERE" />
+    <meta property="og:url" content="https://agi.monotio.com/" />
+    <meta property="og:title" content="AGI IS HERE — Sierra-style adventure games" />
+    <meta
+      property="og:description"
+      content="Play and make Sierra-style adventure games in your browser. Open source by Monotio."
+    />
+    <meta property="og:image" content="https://agi.monotio.com/social-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="The picture gallery in Adventure Department, the tutorial adventure."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
     <style>
       /* Tokens load with the app (styles/tokens.css); the fallbacks paint the
          page before it. A sans root keeps 1rem at the browser's 16px, which
@@ -48,10 +66,24 @@
         align-items: center;
         min-height: 100vh;
       }
+      /* Read while the app loads; mounting replaces it. */
+      .first-words {
+        max-width: 34rem;
+        margin: 0;
+        padding: 3rem 1.5rem;
+        line-height: 1.6;
+        text-align: center;
+      }
     </style>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <p class="first-words">
+        AGI IS HERE plays and makes Sierra-style adventure games in your browser. Walk with the
+        arrow keys and type what to do, the way adventures worked in the eighties. Draw rooms and
+        characters, write the story and share the game you made.
+      </p>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
