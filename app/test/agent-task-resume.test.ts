@@ -1,0 +1,369 @@
+/** A task outlives its page: a reload, a crash, another tab, another chat or another game. */
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import type { AgentTaskRecord } from "../src/project/agentTaskRecords.ts";
+import { borrowWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
+import { clearCachedGame } from "../src/project/gameStorage.ts";
+import type { ProjectSession } from "../src/project/projectSession.ts";
+import type { ProjectId } from "../../src/gameIdentity.ts";
+import { waitUntil } from "./async.ts";
+import {
+  finish,
+  installBrowser,
+  MODELS,
+  PROVIDERS,
+  scriptProvider,
+  write,
+  type NewGame,
+  type Provider,
+} from "./agentTaskFixture.ts";
+
+const browser = installBrowser();
+const LOOK = 'if (said("look")) { print("A bright room."); }\nreturn;';
+const CLOSED = "The page closed before this finished.";
+const ELSEWHERE = "The Agent is working on this game in another tab.";
+
+type Agent = ReturnType<typeof borrowWorkspaceAgent>;
+const agentOf = (session: ProjectSession, provider: Provider = "anthropic", budgetUsd = 5) =>
+  borrowWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider, model: MODELS[provider], apiKey: "placeholder", budgetUsd }),
+  });
+/** Open the game in this page, as a visit or a reload does. */
+async function visit(projectId: ProjectId, provider?: Provider, budgetUsd?: number) {
+  const session = await browser.open(projectId);
+  return { session, agent: agentOf(session, provider, budgetUsd) };
+}
+async function newGame(options: NewGame = {}, provider?: Provider, budgetUsd?: number) {
+  browser.records.clear();
+  const projectId = await browser.addGame(options);
+  return { projectId, ...(await visit(projectId, provider, budgetUsd)) };
+}
+const record = () => browser.records.get(browser.tasks()[0]!) as AgentTaskRecord | undefined;
+const waiting = (agent: Agent) =>
+  waitUntil(() => agent.task?.status === "paused", "the task does not wait");
+const changed = (agent: Agent) =>
+  agent
+    .pending()
+    ?.changes()
+    .map((change) => change.key);
+
+/** The page crashes while the reply after the first step is on its way. */
+async function crashAfterStep(
+  t: TestContext,
+  steps: Parameters<typeof scriptProvider>[2],
+  options: { provider?: Provider; budgetUsd?: number; game?: NewGame; cost?: number } = {},
+) {
+  const page = await newGame(options.game, options.provider, options.budgetUsd);
+  const script = scriptProvider(
+    t,
+    options.provider ?? "anthropic",
+    [write(1, LOOK), "WAIT", ...steps],
+    options.cost === undefined ? {} : { outputTokens: options.cost },
+  );
+  void page.agent.send("Describe the room").catch(() => {});
+  await waitUntil(() => script.requests.length === 2, "the second request never left");
+  await waitUntil(() => record()?.changes.length === 1, "the step was not stored");
+  await browser.crash();
+  return { ...page, script };
+}
+
+for (const provider of PROVIDERS)
+  test(`${provider}: after a crash the task waits in its chat, and Continue finishes the same conversation`, async (t) => {
+    const { projectId, script } = await crashAfterStep(t, [finish], { provider });
+    const { session, agent } = await visit(projectId, provider);
+    await waiting(agent);
+    assert.equal(agent.task!.reason, CLOSED);
+    assert.equal(agent.current().messages[0]?.text, "Describe the room");
+    assert.equal(agent.busy, false);
+    await agent.continue();
+    assert.equal(script.conversation(2), script.conversation(1));
+    assert.deepEqual(changed(agent), ["logic:1"]);
+    assert.deepEqual(browser.tasks(), []);
+    session.dispose();
+  });
+
+test("a task cut off before its first step sends its request again", async (t) => {
+  const { projectId, agent: first } = await newGame();
+  const script = scriptProvider(t, "anthropic", ["WAIT", write(1, LOOK), finish]);
+  void first.send("Describe the room").catch(() => {});
+  await waitUntil(() => browser.tasks().length === 1, "the message stored no task");
+  await browser.crash();
+  const { session, agent } = await visit(projectId);
+  await waiting(agent);
+  await agent.continue();
+  assert.equal(script.conversation(1).split("Describe the room").length - 1, 1);
+  assert.deepEqual(changed(agent), ["logic:1"]);
+  session.dispose();
+});
+
+test("a reply that was paid for before the crash still counts, and at the budget Continue asks first", async (t) => {
+  // Each reply costs $0.60 of the $0.50 budget.
+  const { projectId, agent: first } = await newGame({}, "anthropic", 0.5);
+  const steps = [write(1, LOOK), write(1, LOOK), finish];
+  const script = scriptProvider(t, "anthropic", steps, { outputTokens: 30_000 });
+  void first.send("Describe the room").catch(() => {});
+  await waitUntil(() => first.task?.pause === "budget", "the budget never paused the task");
+  await waitUntil(() => (record()?.spend.amount ?? 0) > 0, "what the task spent was not stored");
+  await browser.crash();
+  const { session, agent } = await visit(projectId, "anthropic", 0.5);
+  await waiting(agent);
+  assert.ok(Math.abs(agent.task!.spent - 0.6) < 1e-9);
+  const work = agent.continue()!;
+  await waitUntil(() => agent.task?.pause === "budget", "Continue spent past the budget");
+  assert.equal(script.requests.length, 1);
+  let done = false;
+  void work.finally(() => (done = true));
+  await waitUntil(() => {
+    if (agent.task?.status === "paused") void agent.continue();
+    return done;
+  }, "the task never finished");
+  assert.ok(Math.abs(agent.current().messages.at(-1)!.spend!.amount - 1.8) < 1e-9);
+  session.dispose();
+});
+
+test("Discard after a reload removes the task for good, and the chat stays", async (t) => {
+  const { projectId } = await crashAfterStep(t, []);
+  const { session, agent } = await visit(projectId);
+  await waiting(agent);
+  await agent.cancel();
+  assert.deepEqual([...agent.notice], ["Discarded. The game is unchanged."]);
+  assert.deepEqual(browser.tasks(), []);
+  session.dispose();
+  const again = await visit(projectId);
+  await new Promise<void>((resolve) => setTimeout(resolve, 20)); // wall-clock: nothing may appear
+  assert.notEqual(again.agent.task?.status, "paused");
+  assert.equal(again.agent.current().messages[0]?.text, "Describe the room");
+  again.session.dispose();
+});
+
+test("a second tab leaves a running task alone, and shows it once the first tab has closed", async (t) => {
+  const { projectId, session: first, agent } = await newGame();
+  scriptProvider(t, "anthropic", [write(1, LOOK), "WAIT", finish]);
+  void agent.send("Describe the room").catch(() => {});
+  await waitUntil(() => record()?.changes.length === 1, "the step was not stored");
+  const session = await browser.openTab(projectId);
+  const second = { session, agent: agentOf(session) };
+  await waitUntil(() => second.agent.notice.includes(ELSEWHERE), "the second tab says nothing");
+  assert.notEqual(second.agent.task?.status, "paused");
+  second.session.dispose();
+  assert.equal(browser.tasks().length, 1);
+  first.dispose();
+  const third = await visit(projectId);
+  await waiting(third.agent);
+  assert.equal(third.agent.notice.includes(ELSEWHERE), false);
+  await third.agent.continue();
+  assert.deepEqual(changed(third.agent), ["logic:1"]);
+  third.session.dispose();
+});
+
+test("without Web Locks a record is kept and not offered", async (t) => {
+  const { projectId } = await crashAfterStep(t, []);
+  const locked = Object.getOwnPropertyDescriptor(globalThis, "navigator")!;
+  t.after(() => Object.defineProperty(globalThis, "navigator", locked));
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: {} });
+  const { session, agent } = await visit(projectId);
+  await new Promise<void>((resolve) => setTimeout(resolve, 20)); // wall-clock: nothing may appear
+  assert.notEqual(agent.task?.status, "paused");
+  assert.deepEqual([...agent.notice], []);
+  assert.equal(browser.tasks().length, 1);
+  session.dispose();
+});
+
+test("a game removed while its task waited brings nothing back", async (t) => {
+  const { projectId } = await crashAfterStep(t, []);
+  await clearCachedGame(projectId);
+  assert.deepEqual(browser.tasks(), []);
+});
+
+test("a finished task whose record was not removed in time does not return", async (t) => {
+  const { projectId, session, agent } = await newGame();
+  scriptProvider(t, "anthropic", ["WAIT", write(1, LOOK), finish]);
+  let refuse = true;
+  const remove = browser.records.delete.bind(browser.records);
+  t.mock.method(browser.records, "delete", (key: string) => {
+    if (refuse && key.startsWith("agent-task/")) throw new DOMException("No.", "UnknownError");
+    return remove(key);
+  });
+  const work = agent.send("Describe the room");
+  await waitUntil(() => browser.tasks().length === 1, "the message stored no task");
+  agent.stop();
+  await waiting(agent);
+  agent.continue();
+  await work;
+  assert.equal(browser.tasks().length, 1);
+  refuse = false;
+  session.dispose();
+  const again = await visit(projectId);
+  await waitUntil(() => browser.tasks().length === 0, "the finished task's record stayed");
+  assert.notEqual(again.agent.task?.status, "paused");
+  assert.deepEqual(changed(again.agent), ["logic:1"]);
+  again.session.dispose();
+});
+
+test("a task set aside after a change was applied is not taken for a finished one", async (t) => {
+  const { projectId, session, agent } = await newGame();
+  agent.autoApprove = true;
+  scriptProvider(t, "anthropic", [
+    {
+      name: "propose_changes",
+      input: { label: "Notes", changes: [{ key: "notes", content: "Bright" }] },
+    },
+    write(1, LOOK),
+    "WAIT",
+    finish,
+  ]);
+  const work = agent.send("Describe the room").catch(() => {});
+  await waitUntil(() => record()?.changes[0]?.key === "logic:1", "the second step was not stored");
+  const chat = agent.current().id;
+  agent.stop();
+  await waiting(agent);
+  await agent.setAside();
+  await work;
+  agent.newChat();
+  assert.equal(agent.task, null);
+  await session.flush();
+  session.dispose();
+  const again = await visit(projectId);
+  await waitUntil(() => again.agent.chats().length > 1, "the chats were not saved");
+  again.agent.resume(chat);
+  await waiting(again.agent);
+  assert.ok(!again.agent.current().messages.some((message) => message.spend));
+  await again.agent.continue();
+  assert.match(String(again.session.model.capture().read("logic:1")?.content ?? ""), /return/);
+  assert.deepEqual(changed(again.agent), ["logic:1"]);
+  again.session.dispose();
+});
+
+test("setting a task aside writes nothing to its chat, and Continue goes on exactly there", async (t) => {
+  const { session, agent } = await newGame();
+  const script = scriptProvider(t, "anthropic", [write(1, LOOK), "WAIT", "Hello.", finish]);
+  const work = agent.send("Describe the room").catch(() => {});
+  await waitUntil(() => script.requests.length === 2, "the second request never left");
+  agent.stop();
+  await waiting(agent);
+  const before = agent.current();
+  await agent.setAside();
+  await work;
+  assert.deepEqual(agent.current(), before);
+  assert.equal(agent.task?.reason, "Stopped. Your work is kept.");
+  // Another chat works meanwhile.
+  agent.newChat();
+  await agent.ask("Hi");
+  agent.resume(before.id);
+  await agent.continue();
+  assert.equal(script.conversation(3), script.conversation(1));
+  assert.deepEqual(changed(agent), ["logic:1"]);
+  session.dispose();
+});
+
+test("while a task is paused a question gets its own chat, and an earlier review can be applied", async (t) => {
+  const { session, agent } = await newGame();
+  const script = scriptProvider(t, "anthropic", [
+    [write(1, LOOK), finish],
+    { name: "write_notes", input: { text: "Dark rooms" } },
+    "WAIT",
+    "It is bright.",
+    finish,
+  ]);
+  await agent.send("Describe the room");
+  const work = agent.send("Write that down").catch(() => {});
+  await waitUntil(() => script.requests.length === 3, "the second request never left");
+  agent.stop();
+  await waiting(agent);
+  const chat = agent.current().id;
+  assert.equal(await agent.ask("Is it bright?"), "It is bright.");
+  await work;
+  assert.notEqual(agent.current().id, chat);
+  agent.resume(chat);
+  await agent.approve();
+  assert.match(String(session.model.capture().read("logic:1")?.content), /A bright room/);
+  assert.equal(agent.task?.status, "paused");
+  await agent.continue();
+  assert.match(script.conversation(4), /user-action/);
+  assert.deepEqual(changed(agent), ["notes"]);
+  session.dispose();
+});
+
+test("the card names a part that changed after the task read it, and the result waits for review", async (t) => {
+  const { projectId } = await crashAfterStep(t, [finish]);
+  const { session, agent } = await visit(projectId);
+  await waiting(agent);
+  assert.deepEqual([...agent.changedParts], []);
+  await session.submit({
+    proposal: session.model.propose(session.model.capture(), "Typing", [
+      { key: "logic:1", content: 'print("Mine");\nreturn;' },
+    ]),
+    label: "Typing",
+    origin: "logic",
+    author: "creator",
+  });
+  assert.deepEqual([...agent.changedParts], ["logic:1"]);
+  agent.autoApprove = true;
+  await agent.continue();
+  assert.deepEqual(changed(agent), ["logic:1"]);
+  assert.match(String(session.model.capture().read("logic:1")?.content), /Mine/);
+  session.dispose();
+});
+
+test("a follow-up that waited for its turn when the page closed is sent once after Continue", async (t) => {
+  const { projectId, agent: first, script } = await crashAfterStepWith(t, "Darker");
+  assert.ok(first);
+  const { session, agent } = await visit(projectId);
+  await waiting(agent);
+  await agent.continue();
+  assert.equal(script.conversation(2).split("Darker").length - 1, 1);
+  session.dispose();
+});
+async function crashAfterStepWith(t: TestContext, followUp: string) {
+  const page = await newGame();
+  const script = scriptProvider(t, "anthropic", [write(1, LOOK), "WAIT", finish, "Done."]);
+  void page.agent.send("Describe the room").catch(() => {});
+  await waitUntil(() => script.requests.length === 2, "the second request never left");
+  page.agent.steer(followUp);
+  await page.session.flush();
+  await waitUntil(
+    () => JSON.stringify(browser.records.get(page.projectId)).includes(followUp),
+    "the follow-up was not saved",
+  );
+  await waitUntil(() => record()?.changes.length === 1, "the step was not stored");
+  await browser.crash();
+  return { ...page, script };
+}
+
+test("a record from a newer version, or a damaged one, stays untouched and the Agent says so", async (t) => {
+  const { projectId } = await crashAfterStep(t, []);
+  const key = browser.tasks()[0]!;
+  const good = record()!;
+  for (const [row, sentence] of [
+    [
+      { ...good, version: 2 },
+      "An unfinished task here was saved by a newer version of this app. Reload the page to update it.",
+    ],
+    [{ ...good, changes: 7 }, "An unfinished task here could not be read. Send the request again."],
+  ] as const) {
+    browser.records.set(key, row);
+    const { session, agent } = await visit(projectId);
+    await waitUntil(() => agent.notice.includes(sentence), sentence);
+    assert.notEqual(agent.task?.status, "paused");
+    session.dispose();
+    assert.deepEqual(browser.records.get(key), row);
+  }
+});
+
+test("a task left by going to another game waits when the game is opened again in the same page", async (t) => {
+  const { projectId, session, agent } = await newGame();
+  scriptProvider(t, "anthropic", [write(1, LOOK), "WAIT", finish]);
+  const work = agent.send("Describe the room").catch(() => {});
+  await waitUntil(() => record()?.changes.length === 1, "the step was not stored");
+  await session.flush();
+  session.dispose();
+  const again = await visit(projectId);
+  await waiting(again.agent);
+  await work;
+  assert.equal(again.agent.notice.includes(ELSEWHERE), false);
+  await again.agent.continue();
+  assert.deepEqual(changed(again.agent), ["logic:1"]);
+  again.session.dispose();
+});

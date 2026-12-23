@@ -72,7 +72,7 @@ test("task spend separates reported charges from a budget and missing usage", ()
 });
 
 test("a task that failed offers Try again, and a paused one Continue", () => {
-  for (const pause of ["stopped", "budget", "length", "repeating"] as const)
+  for (const pause of ["stopped", "closed", "budget", "length", "repeating"] as const)
     assert.equal(taskResumeLabel({ pause }), "Continue");
   for (const pause of ["cut-off", "offline", "key", "general"] as const)
     assert.equal(taskResumeLabel({ pause }), "Try again");

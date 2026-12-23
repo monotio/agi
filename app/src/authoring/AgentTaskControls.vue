@@ -9,7 +9,14 @@ const {
   task,
   showText = true,
   notes = [],
-} = defineProps<{ task: AgentRunState | null; showText?: boolean; notes?: readonly string[] }>();
+  detail = "",
+} = defineProps<{
+  task: AgentRunState | null;
+  showText?: boolean;
+  notes?: readonly string[];
+  /** One more sentence about a paused task. */
+  detail?: string;
+}>();
 defineEmits<{ stop: []; resume: [requestLimit?: number]; discard: [] }>();
 const now = ref(Date.now());
 let clock: ReturnType<typeof setInterval>;
@@ -155,6 +162,7 @@ watch(
     <p v-if="task.status === 'paused'" role="status" data-testid="agent-pause-reason">
       {{ task.reason }}
     </p>
+    <p v-if="task.status === 'paused' && detail" data-testid="agent-pause-detail">{{ detail }}</p>
   </div>
 </template>
 

@@ -3,15 +3,19 @@ import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { providerSse } from "../../test/provider-stream.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
+import type { openOwnedProjectSession } from "../src/project/projectSessionCore.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { requireProjectId, type ProjectId } from "../../src/gameIdentity.ts";
 import {
+  authoringFingerprint,
+  commitProject,
   loadAuthoredGameWithHistoryLifetime,
   saveAuthoredGameWithLifetime,
 } from "../src/project/gameStorage.ts";
+import { waitUntil } from "./async.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 
@@ -82,6 +86,15 @@ export function installBrowser() {
     },
   });
   let pages = 0;
+  const opened: ReturnType<typeof openProjectSession>[] = [];
+  const visit = async (projectId: ProjectId) => {
+    const stored = await loadAuthoredGameWithHistoryLifetime(projectId);
+    return {
+      data: stored!.data,
+      lifetime: stored!.lifetime!,
+      admission: { runToken: `page-${++pages}`, ...admission },
+    };
+  };
   return {
     records,
     tasks: () => [...records.keys()].map(String).filter((key) => key.startsWith("agent-task/")),
@@ -94,17 +107,38 @@ export function installBrowser() {
       assert.ok(await saveAuthoredGameWithLifetime(projectId, { ...game, library }));
       return projectId;
     },
-    /** Open a stored game in this page. */
+    /** Open a stored game in this page, which closes the session it had for that game. */
     async open(projectId: ProjectId) {
-      const stored = await loadAuthoredGameWithHistoryLifetime(projectId);
-      return openProjectSession({
-        data: stored!.data,
-        lifetime: stored!.lifetime!,
-        admission: { runToken: `page-${++pages}`, ...admission },
+      const session = openProjectSession(await visit(projectId));
+      opened.push(session);
+      return session;
+    },
+    /** Open the game in one more tab: a page of its own beside this one. */
+    async openTab(projectId: ProjectId) {
+      const page = (await import(`../src/project/projectSessionCore.ts?tab=${++pages}`)) as {
+        openOwnedProjectSession: typeof openOwnedProjectSession;
+      };
+      return page.openOwnedProjectSession(await visit(projectId), {
+        commit: commitProject,
+        fingerprint: authoringFingerprint,
       });
     },
     /** The page is gone at once: its locks fall free, and nothing it held in memory is saved. */
-    crash: installWebLocksFixture,
+    async crash() {
+      const kept = [new Map(records), new Map(values)] as const;
+      for (const session of opened.splice(0)) session.dispose();
+      await waitUntil(
+        async () => (await navigator.locks.query()).held!.length === 0,
+        "the closed page still holds a lock",
+      );
+      for (const [store, before] of [
+        [records, kept[0]],
+        [values, kept[1]],
+      ] as const) {
+        store.clear();
+        for (const [key, value] of before) (store as Map<unknown, unknown>).set(key, value);
+      }
+    },
   };
 }
 

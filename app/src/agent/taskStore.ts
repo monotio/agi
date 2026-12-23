@@ -1,13 +1,15 @@
 /** Keeps a tab's unfinished tasks in browser storage, so a reload or a crash loses no work. */
 import {
   agentTaskKey,
+  loadAgentTasks,
   removeAgentTask,
   writeAgentTask,
   type AgentTaskContent,
+  type AgentTaskRecord,
   type TaskGame,
 } from "../project/agentTaskRecords.ts";
 import { ProjectDeletedError } from "../project/gameBodyStorage.ts";
-import { claimProjectSaveJournal } from "../project/projectSaveJournal.ts";
+import { claimProjectSaveJournal, withUnownedJournal } from "../project/projectSaveJournal.ts";
 
 interface KeptTask {
   readonly lock: { release(): void };
@@ -22,6 +24,19 @@ interface KeptTask {
 
 /** Another tab leaves a task alone while the tab that works on it holds this lock. */
 const lockName = (taskId: string) => `monotio.agi.agent-task.${taskId}`;
+
+/** Games that are closing in this page and still finish their last write. */
+const closing = new Set<Promise<void>>();
+
+/** What earlier pages left behind for a game. */
+export interface FoundTasks {
+  /** Tasks whose page is gone; this tab holds them now. */
+  readonly tasks: readonly { readonly taskId: string; readonly record: AgentTaskRecord }[];
+  /** Another tab still works on a task of this game. */
+  readonly elsewhere: boolean;
+  /** A record this version cannot read; it stays as it is. */
+  readonly problem?: "newer" | "damaged";
+}
 
 export type TaskStore = ReturnType<typeof openTaskStore>;
 
@@ -88,6 +103,37 @@ export function openTaskStore(game: () => TaskGame, failed: (failed: boolean) =>
       kept.delete(taskId);
       task.lock.release();
     },
+    /**
+     * Take over the tasks of pages that are gone. Without Web Locks nothing says whether a page
+     * still works on a task, so its record stays and is not offered.
+     */
+    async load(): Promise<FoundTasks> {
+      await Promise.all(closing);
+      const tasks: { taskId: string; record: AgentTaskRecord }[] = [];
+      let elsewhere = false;
+      let problem: "newer" | "damaged" | undefined;
+      const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+      for (const { taskId, key } of await loadAgentTasks(game())) {
+        if (closed) break;
+        let free = false;
+        await withUnownedJournal(lockName(taskId), async () => {
+          free = true;
+          // Read under the lock: the page that held it may have finished the task meanwhile.
+          const found = (await loadAgentTasks(game())).find((task) => task.taskId === taskId);
+          if (!found) return;
+          if ("problem" in found) {
+            problem = found.problem === "newer" ? "newer" : (problem ?? "damaged");
+            return;
+          }
+          // The claim queues behind this check, so no other tab can take the task in between.
+          const lock = claimProjectSaveJournal(lockName(taskId));
+          kept.set(taskId, { lock, key, content: found.record, waiting: false, removed: false });
+          tasks.push({ taskId, record: found.record });
+        });
+        if (locks && !free) elsewhere = true;
+      }
+      return { tasks, elsewhere, ...(problem ? { problem } : {}) };
+    },
     /** Take every task along after its game became a remix. */
     follow(): void {
       if (closed) return;
@@ -96,13 +142,18 @@ export function openTaskStore(game: () => TaskGame, failed: (failed: boolean) =>
         if (task.key !== undefined && task.key !== agentTaskKey(projectId, taskId) && !task.removed)
           void begin(taskId, task);
     },
-    /** The game closed in this tab: its tasks stay stored for whoever opens it next. */
-    close(): void {
-      if (closed) return;
-      closed = true;
-      for (const task of kept.values())
-        void Promise.resolve(task.writing).finally(() => task.lock.release());
-      kept.clear();
+    /** The game closed in this tab: once `last` is done, its tasks wait for whoever opens it next. */
+    close(last: Promise<unknown> = Promise.resolve()): void {
+      const ending = last
+        .catch(() => {})
+        .then(async () => {
+          closed = true;
+          await Promise.all([...kept.values()].map((task) => task.writing));
+          for (const task of kept.values()) task.lock.release();
+          kept.clear();
+        })
+        .finally(() => closing.delete(ending));
+      closing.add(ending);
     },
   };
 }

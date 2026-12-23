@@ -1,0 +1,95 @@
+import { expect, test } from "./test.ts";
+import type { Page } from "@playwright/test";
+import {
+  configureAi,
+  isolateStorage,
+  openWorkspaceAgent,
+  waitForRoom,
+  workspaceSaved,
+} from "./engineProbe.ts";
+import { providerReply } from "../../test/provider-stream.ts";
+
+const CLOSED = "The page closed before this finished.";
+
+/** A starter game, and a provider that writes one step and then keeps the next reply back. */
+async function workingAgent(page: Page) {
+  await isolateStorage(page);
+  await page.goto("/");
+  await configureAi(page, { provider: "anthropic", key: "test-placeholder" });
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await waitForRoom(page, 1, { coldBoot: true });
+  await workspaceSaved(page);
+  await openWorkspaceAgent(page);
+  const requests: string[] = [];
+  const answers = { ready: false };
+  await page.context().route("**/api/anthropic/v1/messages*", async (route) => {
+    const request = requests.push(route.request().postData() ?? "");
+    const call =
+      request === 1
+        ? { name: "write_notes", input: { text: "The cellar floods at night." } }
+        : { name: "finish", input: { testReasons: null } };
+    if (request > 1 && !answers.ready) return; // The reply is still on its way.
+    await route.fulfill(
+      providerReply("anthropic", {
+        id: `reply-${request}`,
+        type: "message",
+        role: "assistant",
+        stop_reason: "tool_use",
+        content: [{ type: "tool_use", id: `call-${request}`, ...call }],
+        usage: { input_tokens: 0, output_tokens: 1000 },
+      }),
+    );
+  });
+  await page.getByTestId("agent-message").fill("Remember the flooded cellar");
+  await page.getByTestId("agent-send").click();
+  await expect.poll(() => requests.length).toBe(2);
+  return { requests, answers };
+}
+
+test("work the Agent had done is still there after a reload, and Continue finishes it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const { requests, answers } = await workingAgent(page);
+  await page.reload();
+  await waitForRoom(page, 1, { coldBoot: true });
+  await openWorkspaceAgent(page);
+  await expect(page.getByTestId("agent-pause-reason")).toHaveText(CLOSED);
+  await expect(page.getByTestId("agent-continue")).toHaveText("Continue");
+  await page.screenshot({ path: test.info().outputPath("agent-after-reload-1280.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByTestId("agent-continue")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("agent-after-reload-390.png") });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  answers.ready = true;
+  await page.getByTestId("agent-continue").click();
+  await expect(page.getByTestId("agent-pause-reason")).toBeHidden();
+  await expect(page.getByRole("button", { name: /^Apply/ }).first()).toBeVisible();
+  expect(requests[2]).toContain("The cellar floods at night.");
+  await page.reload();
+  await waitForRoom(page, 1, { coldBoot: true });
+  await openWorkspaceAgent(page);
+  await expect(page.getByRole("button", { name: /^Apply/ }).first()).toBeVisible();
+  await expect(page.getByTestId("agent-pause-reason")).toHaveCount(0);
+});
+
+test("a second tab says that the Agent works in the first one", async ({ page, context }) => {
+  await workingAgent(page);
+  const second = await context.newPage();
+  await second.setViewportSize({ width: 1280, height: 720 });
+  await second.goto(page.url());
+  await waitForRoom(second, 1, { coldBoot: true });
+  await openWorkspaceAgent(second);
+  await expect(second.getByTestId("agent-notice")).toHaveText(
+    "The Agent is working on this game in another tab.",
+  );
+  await expect(second.getByTestId("agent-continue")).toHaveCount(0);
+  await second.screenshot({ path: test.info().outputPath("agent-second-tab.png") });
+  await page.close();
+  await second.reload();
+  await waitForRoom(second, 1, { coldBoot: true });
+  await openWorkspaceAgent(second);
+  await expect(second.getByTestId("agent-pause-reason")).toHaveText(CLOSED);
+});

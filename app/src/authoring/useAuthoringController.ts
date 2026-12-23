@@ -1,3 +1,4 @@
+import { watch } from "vue";
 import { sameNonTestDocuments } from "../../../src/authoring/projectTestsMerge.ts";
 import { PROFILES, detectProfile, type ProfileId } from "../../../src/runtime/profile.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
@@ -316,6 +317,11 @@ export interface AuthoringController {
    * Ask the game's session about a Studio selection. Resolves with the
    * candidate (or none) and the model's sentence; rejects when stopped.
    */
+}
+
+function askBeforeLeaving(event: BeforeUnloadEvent): void {
+  event.preventDefault();
+  event.returnValue = "";
 }
 
 export function useAuthoringController(options: AuthoringControllerOptions): AuthoringController {
@@ -688,6 +694,20 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     return session;
   }
 
+  // Create with AI and rooms live in this page only, so the browser asks before it leaves them.
+  watch(
+    () => {
+      const status = state.agentTask?.status;
+      return activeAskAgent === null && (status === "running" || status === "paused");
+    },
+    (unfinished) => {
+      if (typeof window === "undefined") return;
+      if (unfinished) window.addEventListener("beforeunload", askBeforeLeaving);
+      else window.removeEventListener("beforeunload", askBeforeLeaving);
+    },
+    { flush: "sync" },
+  );
+
   function getSession(): AgentSession | null {
     return session;
   }
@@ -716,7 +736,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         (owner) => owner.dispose(),
         () => {},
       );
-    activeAskAgent?.cancel();
+    activeAskAgent?.leave();
     activeAskAgent = null;
     retryConversationSave = null;
     state.powerUp.chatSaveError = "";
@@ -792,6 +812,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
           resolve();
         }
       });
+    await agent.setAside();
     return {
       format: "monotio.agi.chats",
       version: 1,
@@ -2366,7 +2387,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       else session?.task.stop();
     },
     continueAgent(requestLimit) {
-      if (activeAskAgent) activeAskAgent.continue(requestLimit);
+      if (activeAskAgent) void activeAskAgent.continue();
       else session?.task.resume(requestLimit);
     },
     discardAgent() {

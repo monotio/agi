@@ -121,12 +121,12 @@ export async function writeAgentTask(
     content.transcript !== null &&
     JSON.stringify(content.transcript).length > MAX_TRANSCRIPT_CHARACTERS;
   const record = (transcript: unknown[] | null): AgentTaskRecord => ({
+    ...content,
     projectId: key,
     format: "monotio.agi.agent-task",
     version: 1,
     savedAt: Date.now(),
     lifetime: game.lifetime,
-    ...content,
     transcript,
   });
   const write = (row: AgentTaskRecord) =>

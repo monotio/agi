@@ -18,6 +18,7 @@ import {
   AgentRun,
   RequestReplacedError,
   type AgentRunState,
+  type TaskSpend,
 } from "./agentRun.ts";
 import {
   LENGTH_PAUSE,
@@ -29,13 +30,14 @@ import {
 import {
   endsWithReply,
   restageChanges,
+  storedTask,
   taskContent,
   type PausedTask,
   type TaskOutcome,
   type UnfinishedChange,
   type UnfinishedTask,
 } from "./unfinishedTask.ts";
-import { openTaskStore, type TaskStore } from "./taskStore.ts";
+import { openTaskStore, type FoundTasks, type TaskStore } from "./taskStore.ts";
 import {
   configuredImageModelLabel,
   createAgentImageGenerator,
@@ -229,7 +231,7 @@ export type ConversationSession = Pick<
   | "undo"
   | "workingSnapshot"
 > &
-  Partial<Pick<ProjectSession, "draftClashes" | "projectId" | "lifetime">>;
+  Partial<Pick<ProjectSession, "draftClashes" | "projectId" | "lifetime" | "ready">>;
 interface Options {
   readonly session: ConversationSession;
   /** Where unfinished tasks are stored; without it they last as long as the page. */
@@ -427,6 +429,9 @@ function stubConversation(initial: unknown[]): UnifiedConversation {
     },
   };
 }
+/** `turnContext` is missing for a task from an earlier page; the panel then gives its own. */
+type WaitingTask = PausedTask & { readonly turnContext?: AgentTurnContext };
+
 let sequence = 0;
 const owned = new WeakMap<
   ConversationSession,
@@ -528,12 +533,14 @@ export function createWorkspaceAgent(options: Options) {
   }
   review = store.active === null ? null : (reviews.get(store.active) ?? null);
   let activeRun: AgentRun | null = null;
+  /** The task in progress; settles once everything about it is saved. */
+  let driving: Promise<void> = Promise.resolve();
   let activeRequest: AgentRequest | null = null;
   let nextSteps: { id: string; text: string }[] = [];
   let acceptingSteps = false;
   const completedRuns = new Map<string, AgentRunState>();
   /** Edit tasks that stopped before they finished, by chat; each waits for Continue or Discard. */
-  const unfinished = new Map<string, PausedTask & { readonly turnContext: AgentTurnContext }>();
+  const unfinished = new Map<string, WaitingTask>();
   let autoApprove = false;
   /** Parts where the creator's unsaved edits clash with the review that Apply was asked for. */
   let clash: {
@@ -549,6 +556,7 @@ export function createWorkspaceAgent(options: Options) {
   let discardNotice = "";
   let chatSaveError = "";
   let taskStoreFailed = false;
+  let foundTasks: FoundTasks | undefined;
   let busy = false;
   let applying = false;
   let actionQueue: string[] | null = null;
@@ -648,10 +656,14 @@ export function createWorkspaceAgent(options: Options) {
       notify();
     }
   }
+  let closing = false;
   session.subscribe(() => {
     if (session.closed) {
-      activeRun?.cancel();
-      tasks?.close();
+      if (closing) return;
+      closing = true;
+      // Leaving the game ends the task here and keeps its record for the next visit.
+      activeRun?.setAside();
+      tasks?.close(driving);
     } else {
       syncTasks();
       tasks?.follow();
@@ -659,6 +671,28 @@ export function createWorkspaceAgent(options: Options) {
     notify();
   });
   if (store.active === null) newChat();
+  /** Show the tasks that an earlier page left, each in its own chat. */
+  async function restoreTasks(from: TaskStore): Promise<void> {
+    await session.ready;
+    const found = await from.load();
+    if (session.closed) return;
+    syncTasks();
+    for (const { taskId, record } of found.tasks) {
+      const chat = store.chats.find((entry) => entry.id === record.chatId);
+      const messages = chat?.messages.filter((entry) => entry.taskId === taskId) ?? [];
+      const request = chat?.messages.find((entry) => entry.id === taskId)?.request;
+      // A saved reply that says what the task cost ended it; only the removal was cut short.
+      const finished = messages.some((entry) => entry.role === "assistant" && entry.spend);
+      if (!chat || !request || finished) {
+        void from.remove(taskId).catch(() => {});
+        continue;
+      }
+      unfinished.set(chat.id, storedTask(request, record, messages));
+    }
+    foundTasks = found;
+    notify();
+  }
+  const restoring = tasks && restoreTasks(tasks).catch(() => {});
   function current(): AgentChat {
     return structuredClone(store.chats.find((chat) => chat.id === store.active)!);
   }
@@ -679,6 +713,7 @@ export function createWorkspaceAgent(options: Options) {
   }
   async function approve(keys?: readonly string[], approval: ApproveOptions = {}) {
     const { automatic = false, taskRuntime } = approval;
+    if (!automatic && isPaused()) await setAside();
     const approving = review;
     if (approving === null || applying || (!automatic && busy)) return;
     applying = true;
@@ -939,7 +974,7 @@ export function createWorkspaceAgent(options: Options) {
     record: ((text: string) => void) | undefined,
   ): void {
     const taskId = task.request.id;
-    if (cause instanceof AgentCancelledError && !session.closed)
+    if (cause instanceof AgentCancelledError && !activeRun?.aside && !session.closed)
       discardNotice = chat.messages.some((entry) => entry.taskId === taskId && entry.commit)
         ? "Discarded. Changes already applied stay in the game."
         : "Discarded. The game is unchanged.";
@@ -960,7 +995,10 @@ export function createWorkspaceAgent(options: Options) {
       ...outcome,
     });
   }
-  async function drive(chat: AgentChat, start: TaskStart) {
+  function drive(chat: AgentChat, start: TaskStart): Promise<void> {
+    return (driving = work(chat, start));
+  }
+  async function work(chat: AgentChat, start: TaskStart): Promise<void> {
     if (session.closed) throw new Error("The project session was closed.");
     if (busy || applying) throw new Error("Wait for the current task to finish.");
     const { instruction, context, automatic = false, formatReply, turnContext = {}, from } = start;
@@ -1115,7 +1153,14 @@ export function createWorkspaceAgent(options: Options) {
     const config = options.config();
     if (!automatic)
       beginProviderTask(config.budgetUsd ?? DEFAULT_TASK_BUDGET_USD, from?.spend, start.addBudget);
-    const run = new AgentRun(config.model, () => notify(), config.budgetUsd);
+    const run = new AgentRun(
+      config.model,
+      (state) => {
+        storeSpend(state);
+        notify();
+      },
+      config.budgetUsd,
+    );
     activeRun = run;
     run.hasNewMessage = () => nextSteps.length > 0;
     const request: AgentRequest = from?.request ?? {
@@ -1153,6 +1198,9 @@ export function createWorkspaceAgent(options: Options) {
     let sending: { ids: readonly string[]; before: unknown[] } | undefined;
     let receivedSteps = false;
     let storedEdits: readonly ProjectChange[] | undefined;
+    /** What the record holds, and whether it was written for a pause. */
+    let record = from && taskContent(chat.id, from);
+    let recordWaits = false;
     let decisions = chat.transcript.length;
     let restored = from === undefined;
     actionQueue = [];
@@ -1259,9 +1307,12 @@ export function createWorkspaceAgent(options: Options) {
         withChanges(editWorkspace().documents(), staged?.changes(coordinated) ?? coordinated),
       );
     }
-    function taskAt(transcript: unknown[] | null, changes: readonly ProjectChange[]) {
+    function taskAt(
+      transcript: unknown[] | null,
+      changes: readonly ProjectChange[],
+      requestFollows = false,
+    ) {
       const before = base.documents();
-      const spent = run.snapshot();
       return {
         request,
         provider: chat.provider,
@@ -1277,13 +1328,28 @@ export function createWorkspaceAgent(options: Options) {
           content,
         })),
         review: forceReview,
-        spend: {
-          amount: spent.spent,
-          budget: spent.budget,
-          priceKnown: spent.priceKnown,
-          incomplete: spent.usageIncomplete,
-        },
+        spend: spendOf(run.snapshot(), requestFollows),
       } satisfies UnfinishedTask;
+    }
+    const spendOf = (state: AgentRunState, requestFollows: boolean): TaskSpend => ({
+      amount: state.spent,
+      budget: state.budget,
+      priceKnown: state.priceKnown,
+      // A page that closes during the next request never hears what it cost.
+      incomplete: state.usageIncomplete || requestFollows,
+    });
+    function storeTask(task: UnfinishedTask, ready?: Promise<unknown>): Promise<void> {
+      record = taskContent(chat.id, task);
+      return stored?.save(request.id, record, ready) ?? Promise.resolve();
+    }
+    /** A pause can last for days, and the reply before it may be paid for and not used yet. */
+    function storeSpend(state: AgentRunState): void {
+      const waits = state.status === "paused";
+      if (!stored || !record || waits === recordWaits || !(waits || state.status === "running"))
+        return;
+      recordWaits = waits;
+      record = { ...record, spend: spendOf(state, !waits) };
+      void stored.save(request.id, record);
     }
     /** Store the task after a finished step, when the conversation and the edits agree. */
     function storeStep(calls: LlmTurnResult["toolCalls"]): void {
@@ -1298,10 +1364,7 @@ export function createWorkspaceAgent(options: Options) {
           storedEdits = undefined;
           return; // The last record's conversation and edits still belong together.
         }
-      const saved = stored.save(
-        request.id,
-        taskContent(chat.id, taskAt(provider!.getTranscript(), changes)),
-      );
+      const saved = storeTask(taskAt(provider!.getTranscript(), changes, true));
       if (!receivedSteps) return;
       receivedSteps = false;
       // Only now may the chat call a follow-up received: a crash in between sends it twice, and
@@ -1386,7 +1449,7 @@ export function createWorkspaceAgent(options: Options) {
     }
     let capturedRuntime: WorkspaceAgentRuntime = {};
     let failedSave: { cause: unknown } | undefined;
-    let kept: (PausedTask & { readonly turnContext: AgentTurnContext }) | undefined;
+    let kept: WaitingTask | undefined;
     async function offer(proposal: ProjectProposal, text: string) {
       assertLive();
       const changes = proposal.changes();
@@ -1478,7 +1541,7 @@ export function createWorkspaceAgent(options: Options) {
       }
       return true;
     }
-    if (!from) void stored?.save(request.id, taskContent(chat.id, taskAt(null, [])), sent);
+    if (!from) void storeTask(taskAt(null, [], true), sent);
     try {
       await run.run(async () => {
         let initial = chat.transcript;
@@ -2171,7 +2234,7 @@ export function createWorkspaceAgent(options: Options) {
         }
       }, from?.spend);
     } catch (failure) {
-      const { cancelled } = run;
+      const { cancelled, aside } = run;
       const cause: unknown =
         cancelled && !(failure instanceof AgentCancelledError)
           ? new AgentCancelledError()
@@ -2191,11 +2254,12 @@ export function createWorkspaceAgent(options: Options) {
       // Only Discard drops the work of an edit task. Anything else that stops it, whatever the
       // reason, keeps the task for Continue. A discarded task may leave no trace in the chat, so
       // its record goes first: a page that closes in between must not bring the work back.
-      const dropped = cancelled && (session.closed || !stored || (await forgetTask(request.id)));
+      const dropped =
+        cancelled && !aside && (session.closed || !stored || (await forgetTask(request.id)));
       if (!readOnly && !automatic && !dropped) {
-        const pause: TaskPause = cancelled
-          ? { kind: "stopped", reason: STOPPED }
-          : pauseAfter(cause, config.provider);
+        const pause: TaskPause =
+          aside ??
+          (cancelled ? { kind: "stopped", reason: STOPPED } : pauseAfter(cause, config.provider));
         kept = {
           task,
           pause,
@@ -2224,7 +2288,7 @@ export function createWorkspaceAgent(options: Options) {
       if (kept) {
         // The chat keeps its messages; the conversation so far travels with the task.
         unfinished.set(chat.id, kept);
-        void stored?.save(request.id, taskContent(chat.id, kept.task));
+        void storeTask(kept.task);
       } else {
         unfinished.delete(chat.id);
         flushActions();
@@ -2237,10 +2301,12 @@ export function createWorkspaceAgent(options: Options) {
       actionChat = null;
       appliedDuringRun = null;
       try {
-        await save();
-        await session.flush();
-        chatSaveError = "";
-        if (!kept && !session.closed) await stored?.remove(request.id).catch(() => {});
+        if (!session.closed) {
+          await save();
+          await session.flush();
+          chatSaveError = "";
+          if (!kept) await stored?.remove(request.id).catch(() => {});
+        }
       } catch (cause) {
         if (!readOnly) failedSave = { cause };
         chatSaveError = "Saving the conversation failed. Retry save.";
@@ -2257,12 +2323,29 @@ export function createWorkspaceAgent(options: Options) {
   function activeChat(): AgentChat {
     return store.chats.find((chat) => chat.id === store.active)!;
   }
+  const isPaused = () => activeRun?.snapshot().status === "paused";
+  /**
+   * End a paused run without ending its task: the task waits in its chat, and other chats,
+   * reviews and settings are free. A question has no work to keep, so it ends.
+   */
+  async function setAside(): Promise<void> {
+    if (!isPaused()) return;
+    activeRun!.setAside();
+    await driving.catch(() => {});
+  }
   /** Start a task, or let a message join the one that waits in this chat. */
   async function begin(start: TaskStart): Promise<string> {
+    if (restoring) await restoring;
+    const joins = !start.readOnly && !start.formatReply;
+    if (isPaused() && joins) {
+      steer(start.instruction);
+      return "";
+    }
+    if (isPaused()) await setAside();
     let chat = activeChat();
     const waiting = unfinished.get(chat.id);
     if (!waiting || busy) await drive(chat, start);
-    else if (start.readOnly || start.formatReply) {
+    else if (!joins) {
       // A question changes nothing, so it leaves the task alone and gets a chat of its own.
       chat = newChat();
       await drive(chat, start);
@@ -2270,19 +2353,20 @@ export function createWorkspaceAgent(options: Options) {
       queueStep(chat, waiting.task.request.id, start.instruction);
       // At the budget the message waits too: only Continue spends more.
       if (waiting.pause.kind === "budget") await save();
-      else await goOn(chat, waiting);
+      else await goOn(chat, waiting, start.turnContext);
     }
     return chat.messages.at(-1)?.text ?? "";
   }
   function goOn(
     chat: AgentChat,
-    waiting: PausedTask & { readonly turnContext: AgentTurnContext },
+    waiting: WaitingTask,
+    turnContext: AgentTurnContext = {},
   ): Promise<void> {
     const { request } = waiting.task;
     return drive(chat, {
       instruction: chat.messages.find((message) => message.id === request.id)?.text ?? "",
       context: request.context,
-      turnContext: waiting.turnContext,
+      turnContext: waiting.turnContext ?? turnContext,
       from: waiting.task,
       addBudget: waiting.pause.kind === "budget",
     });
@@ -2319,12 +2403,29 @@ export function createWorkspaceAgent(options: Options) {
       notify();
     }
   }
+  let changedParts:
+    | { readonly waiting: PausedTask; readonly revision: number; readonly keys: readonly string[] }
+    | undefined;
+  function steer(instruction: string): void {
+    if (!acceptingSteps || !activeRequest || !activeRun || !actionChat)
+      throw new Error("The task has finished. Send a new message.");
+    const text = instruction.trim();
+    if (!text) return;
+    const chat = store.chats.find((entry) => entry.id === actionChat)!;
+    nextSteps.push({ id: queueStep(chat, activeRequest.id, text), text });
+    void saveMessages();
+    notify();
+    // A message lets a paused task go on. At the budget only Continue spends more.
+    const { status, pause } = activeRun.snapshot();
+    if (status === "paused" && pause !== "budget") activeRun.resume();
+  }
   function queueStep(chat: AgentChat, taskId: string, text: string): string {
     const messageId = id();
     chat.messages.push({ id: messageId, role: "user", text, taskId, delivery: "queued" });
     return messageId;
   }
   async function checkpoint(messageId: string, mode: "undo" | "restore") {
+    await setAside();
     const message = store.chats
       .flatMap((chat) => chat.messages)
       .find((message) => message.id === messageId);
@@ -2378,18 +2479,28 @@ export function createWorkspaceAgent(options: Options) {
     get canSteer() {
       return acceptingSteps && activeRequest !== null && activeRun !== null;
     },
-    steer(instruction: string) {
-      if (!acceptingSteps || !activeRequest || !activeRun || !actionChat)
-        throw new Error("The task has finished. Send a new message.");
-      const text = instruction.trim();
-      if (!text) return;
-      const chat = store.chats.find((entry) => entry.id === actionChat)!;
-      nextSteps.push({ id: queueStep(chat, activeRequest.id, text), text });
-      notify();
-      // A message lets a paused task go on. At the budget only Continue spends more.
-      void saveMessages();
-      const { status, pause } = activeRun.snapshot();
-      if (status === "paused" && pause !== "budget") activeRun.resume();
+    steer,
+    setAside,
+    /** The game is going away: end the run now and keep its task. */
+    leave() {
+      activeRun?.setAside();
+    },
+    /** Chats with a task that waits. */
+    get waitingChats(): ReadonlySet<string> {
+      return new Set(unfinished.keys());
+    },
+    /** Parts of the waiting task that the game changed since the task read them. */
+    get changedParts(): readonly string[] {
+      const waiting = store.active === null ? undefined : unfinished.get(store.active);
+      if (!waiting) return [];
+      const now = session.model.capture();
+      if (changedParts?.waiting !== waiting || changedParts.revision !== now.revision)
+        changedParts = {
+          waiting,
+          revision: now.revision,
+          keys: restageChanges(waiting.task.changes, now.documents()).changedSince,
+        };
+      return changedParts.keys;
     },
     reviewFor(messageId: string): PendingAgentReview | undefined {
       const chat = store.chats.find((entry) =>
@@ -2471,8 +2582,9 @@ export function createWorkspaceAgent(options: Options) {
       autoApprove = value;
       notify();
     },
+    /** Whether the Agent works right now. A paused task leaves everything else free. */
     get busy() {
-      return busy || applying;
+      return (busy && !isPaused()) || applying;
     },
     get error() {
       return error;
@@ -2485,6 +2597,14 @@ export function createWorkspaceAgent(options: Options) {
               "This browser could not store the unfinished task. Keep this tab open until it finishes.",
             ]
           : []),
+        ...(foundTasks?.elsewhere ? ["The Agent is working on this game in another tab."] : []),
+        ...(foundTasks?.problem === "newer"
+          ? [
+              "An unfinished task here was saved by a newer version of this app. Reload the page to update it.",
+            ]
+          : foundTasks?.problem === "damaged"
+            ? ["An unfinished task here could not be read. Send the request again."]
+            : []),
         ...notice,
       ];
     },
@@ -2581,6 +2701,7 @@ export function createWorkspaceAgent(options: Options) {
     },
     approve,
     async reject() {
+      if (isPaused()) await setAside();
       if (applying) return;
       if (review) {
         const chat = store.chats.find((chat) => chat.id === review!.chatId)!;
@@ -2619,14 +2740,14 @@ export function createWorkspaceAgent(options: Options) {
       activeRun?.stop();
     },
     /** Take the task up again: the same requests go on, from what it already spent. */
-    continue(requests?: number): Promise<void> | undefined {
+    continue(turnContext?: AgentTurnContext): Promise<void> | undefined {
       if (activeRun) {
-        activeRun.resume(requests);
+        activeRun.resume();
         return undefined;
       }
       const chat = activeChat();
       const waiting = unfinished.get(chat.id);
-      return waiting && goOn(chat, waiting);
+      return waiting && goOn(chat, waiting, turnContext);
     },
     /** Discard: the only way a task loses its work. */
     cancel(): Promise<void> | undefined {

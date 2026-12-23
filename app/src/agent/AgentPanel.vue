@@ -24,6 +24,7 @@ import { blankAgentOpen } from "./openAgent.ts";
 import {
   AgentTestReviewChanged,
   borrowWorkspaceAgent,
+  type AgentTurnContext,
   type ReplyFormatter,
 } from "./workspaceAgent.ts";
 import { useReadingPosition } from "../shell/useReadingPosition.ts";
@@ -659,16 +660,21 @@ const chip = computed(() => {
 function contextName(key: string): string {
   return documentLabel(key, labels.value);
 }
-const profile = computed(
+const runningProfile = computed(
   () =>
-    PROFILES[
-      props.profileId ??
-        (engine.state.phase === "running"
-          ? engine.roomMap.resources.value.profile?.id
-          : undefined) ??
-        "2.936"
-    ]!,
+    props.profileId ??
+    (engine.state.phase === "running" ? engine.roomMap.resources.value.profile?.id : undefined) ??
+    "2.936",
 );
+const profile = computed(() => PROFILES[runningProfile.value]!);
+/** Parts of the waiting task that somebody changed since; its result then waits for a review. */
+const changedParts = computed(() => {
+  void tick.value;
+  const names = (agent.value?.changedParts ?? []).map((key) => documentLabel(key, labels.value));
+  return names.length
+    ? `${new Intl.ListFormat("en").format(names)} changed since this task started. The result will wait for your review.`
+    : "";
+});
 /**
  * The player sees the plain sentence; the provider's own text goes to Activity. A task that
  * waits says why on its own card, so nothing is repeated here.
@@ -689,12 +695,47 @@ async function action(work: () => unknown) {
     showFailure(cause);
   }
 }
+/** Save the edits in progress and hand the Agent the game as it runs now. */
+async function openTurn(
+  referenceIds: readonly string[] = [],
+  profileId = runningProfile.value,
+): Promise<AgentTurnContext> {
+  const owner = agent.value;
+  const session = props.session ?? engine.getProjectSession();
+  const game = engine.getBootedGame();
+  const assertSame = () => {
+    if (
+      retired ||
+      agent.value !== owner ||
+      (props.session ?? engine.getProjectSession()) !== session ||
+      engine.getBootedGame() !== game
+    )
+      throw new Error("The game changed. Send the request again.");
+  };
+  await editor.flush.value?.();
+  assertSame();
+  const runtime = await engine.getAgentRuntime();
+  assertSame();
+  return {
+    profileId,
+    runtime: () => ({
+      ...runtime,
+      referenceArt: async () => runtime.referenceArt?.(referenceIds),
+    }),
+  };
+}
+/** A paused task waits in its chat, so the panel can open another one or change this one. */
+async function withoutTask(work: (owner: NonNullable<typeof agent.value>) => unknown) {
+  const owner = agent.value;
+  if (!owner) return;
+  await owner.setAside();
+  if (agent.value === owner) await work(owner);
+}
 async function send() {
   if (!input.value.trim() || !canSend.value || !agent.value) return;
   const request = input.value;
   const owner = agent.value;
   const session = props.session ?? engine.getProjectSession();
-  const game = engine.getBootedGame();
   if (busy.value) {
     try {
       await owner.steer(request);
@@ -711,10 +752,7 @@ async function send() {
   const inspect = readOnly.value;
   const scoped = taskContext.value;
   const replyFormatter = formatReply.value;
-  const submittedProfile =
-    props.profileId ??
-    (engine.state.phase === "running" ? engine.roomMap.resources.value.profile?.id : undefined) ??
-    "2.936";
+  const submittedProfile = runningProfile.value;
   const context = [
     scoped,
     ...(engine.state.phase === "running"
@@ -729,29 +767,9 @@ async function send() {
       : []),
   ].join("\n");
   await action(async () => {
-    await editor.flush.value?.();
-    if (
-      retired ||
-      agent.value !== owner ||
-      (props.session ?? engine.getProjectSession()) !== session ||
-      engine.getBootedGame() !== game
-    )
-      throw new Error("The game changed. Send the request again.");
-    const runtime = await engine.getAgentRuntime();
-    if (
-      retired ||
-      agent.value !== owner ||
-      (props.session ?? engine.getProjectSession()) !== session ||
-      engine.getBootedGame() !== game
-    )
-      throw new Error("The game changed. Send the request again.");
-    const turnContext = {
-      profileId: submittedProfile,
-      runtime: () => ({
-        ...runtime,
-        referenceArt: async () => runtime.referenceArt?.(sentReferenceIds),
-      }),
-    };
+    const turnContext = await openTurn(sentReferenceIds, submittedProfile);
+    // A message that joins a waiting task leaves new art attached for the next request.
+    const joins = owner.task?.status === "paused" && !inspect && !replyFormatter;
     if (input.value === request) {
       input.value = "";
       if (formatReply.value === replyFormatter) formatReply.value = undefined;
@@ -769,11 +787,11 @@ async function send() {
       });
     } catch (cause) {
       // A waiting task keeps the art it was sent with.
-      if (owner.task?.status === "paused")
+      if (owner.task?.status === "paused" && !joins)
         for (const id of sentReferenceIds) removePendingReference(id);
       throw cause;
     }
-    for (const id of sentReferenceIds) removePendingReference(id);
+    if (!joins) for (const id of sentReferenceIds) removePendingReference(id);
   });
 }
 function currentReviewOwner(): ReviewOwner | undefined {
@@ -879,7 +897,7 @@ function useCommand(command: string): void {
   bridge.fillGameInput(command);
 }
 function newChat() {
-  void action(() => agent.value?.newChat());
+  void action(() => withoutTask((owner) => owner.newChat()));
   chatList.value = false;
 }
 function toggleChatList(): void {
@@ -1091,19 +1109,20 @@ onBeforeUnmount(() => {
           :disabled="busy"
           :aria-current="chat.id === current?.id ? 'true' : undefined"
           @click="
-            action(() => agent?.resume(chat.id));
+            action(() => withoutTask((owner) => owner.resume(chat.id)));
             chatList = false;
           "
         >
           {{ chat.title === "New chat" ? "Untitled chat" : chat.title
-          }}<span v-if="chat.background"> · Background</span
+          }}<span v-if="agent?.waitingChats.has(chat.id)"> · Paused</span
+          ><span v-if="chat.background"> · Background</span
           ><span v-if="chat.archived"> · Archived</span></button
         ><UiIconButton
           icon="x"
           size="sm"
           :disabled="busy"
           :label="`Delete ${chat.title}`"
-          @click="action(() => agent?.deleteChat(chat.id))"
+          @click="action(() => withoutTask((owner) => owner.deleteChat(chat.id)))"
         />
       </div>
     </nav>
@@ -1281,8 +1300,9 @@ onBeforeUnmount(() => {
       v-if="task && taskControlsVisible"
       :task="task"
       :notes="progress"
+      :detail="changedParts"
       @stop="agent?.stop()"
-      @resume="action(() => agent?.continue($event))"
+      @resume="action(async () => agent?.continue(await openTurn()))"
       @discard="action(() => agent?.cancel())"
     />
     <form class="agent-panel__composer" @submit.prevent="send">

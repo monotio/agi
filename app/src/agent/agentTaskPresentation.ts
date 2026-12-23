@@ -28,6 +28,7 @@ export function taskResumeLabel(task: Pick<AgentRunState, "pause">): "Continue" 
   switch (task.pause) {
     case undefined:
     case "stopped":
+    case "closed":
     case "budget":
     case "length":
     case "repeating":

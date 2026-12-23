@@ -4,7 +4,13 @@ import { AgentSession } from "../src/agent/agentSession.ts";
 import { buildProjectZip } from "../src/archive/projectArchive.ts";
 import { testProjectId } from "../test/identity.ts";
 import { providerReply } from "../../test/provider-stream.ts";
-import { configureAi, enterCreateMode, isolateStorage, textHook } from "./engineProbe.ts";
+import {
+  configureAi,
+  enterCreateMode,
+  isolateStorage,
+  textHook,
+  workspaceSaved,
+} from "./engineProbe.ts";
 
 async function openGame(page: Page, mode: "Play" | "Create") {
   const session = new AgentSession({ provider: "stub", apiKey: "", model: "stub" }, () => {});
@@ -209,6 +215,40 @@ for (const mode of ["Play", "Create"] as const) {
     }
   });
 }
+
+test("leaving the page while a room is built asks first", async ({ page }) => {
+  await openGame(page, "Create");
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/openai/v1/responses", (route) =>
+    release.promise.then(() => route.fulfill(roomReply("built"))),
+  );
+  let questions = 0;
+  page.on("dialog", (dialog) => {
+    if (dialog.type() === "beforeunload") questions++;
+    void dialog.dismiss();
+  });
+  try {
+    await walkEast(page);
+    await expect(page.getByTestId("room-generation-stop")).toBeVisible();
+    await page.close({ runBeforeUnload: true });
+    await expect.poll(() => questions).toBe(1);
+    await page.getByTestId("room-generation-stop").click();
+    await expect(page.getByTestId("room-generation-continue")).toBeVisible();
+    await page.close({ runBeforeUnload: true });
+    await expect.poll(() => questions).toBe(2);
+    release.resolve();
+    await page.getByTestId("room-generation-continue").click();
+    await expect.poll(async () => (await textHook(page)).room).toBe(2);
+    await expect(page.getByTestId("room-generation")).toBeHidden();
+    await workspaceSaved(page);
+    const closed = page.waitForEvent("close");
+    await page.close({ runBeforeUnload: true });
+    await closed;
+    expect(questions).toBe(2);
+  } finally {
+    release.resolve();
+  }
+});
 
 for (const size of [
   { width: 1440, height: 900 },

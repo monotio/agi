@@ -11,7 +11,7 @@ import {
 import { LlmRefusalError, LlmResponseError } from "./llmShared.ts";
 
 export type PauseKind =
-  ProviderFailureKind | "stopped" | "budget" | "length" | "repeating" | "refused";
+  ProviderFailureKind | "stopped" | "closed" | "budget" | "length" | "repeating" | "refused";
 
 export interface TaskPause {
   readonly kind: PauseKind;
@@ -24,6 +24,11 @@ export function reachedLengthLimit(error: unknown): boolean {
 }
 
 export const STOPPED = "Stopped. Your work is kept.";
+/** A page that closed or crashed while the task worked. */
+export const CLOSED_PAUSE: TaskPause = {
+  kind: "closed",
+  reason: "The page closed before this finished.",
+};
 export const LENGTH_PAUSE: TaskPause = {
   kind: "length",
   reason: "The reply reached the model's length limit. Continue to let it finish.",
