@@ -307,6 +307,44 @@ test("the card names a part that changed after the task read it, and the result 
   session.dispose();
 });
 
+test("a part that changed meanwhile waits for review even when the Agent withdraws its edit and makes it again", async (t) => {
+  const { projectId } = await crashAfterStep(t, [
+    write(1, LOOK),
+    { name: "withdraw_changes", input: { reason: null } },
+    write(1, LOOK),
+    finish,
+  ]);
+  const { session, agent } = await visit(projectId);
+  await waiting(agent);
+  await session.submit({
+    proposal: session.model.propose(session.model.capture(), "Typing", [
+      { key: "logic:1", content: 'print("Mine");\nreturn;' },
+    ]),
+    label: "Typing",
+    origin: "logic",
+    author: "creator",
+  });
+  agent.autoApprove = true;
+  await agent.continue();
+  assert.match(String(session.model.capture().read("logic:1")?.content), /Mine/);
+  assert.deepEqual(changed(agent), ["logic:1"]);
+  session.dispose();
+});
+
+test("the Agent can withdraw an edit it made before the page closed", async (t) => {
+  const { projectId, script } = await crashAfterStep(t, [
+    { name: "withdraw_changes", input: { reason: null } },
+    "Nothing to change.",
+  ]);
+  const { session, agent } = await visit(projectId);
+  await waiting(agent);
+  await agent.continue();
+  assert.match(script.conversation(-1), /Discarded the task's pending changes/);
+  assert.equal(agent.pending(), null);
+  assert.equal(agent.current().messages.at(-1)?.text, "Nothing to change.");
+  session.dispose();
+});
+
 test("a follow-up that waited for its turn when the page closed is sent once after Continue", async (t) => {
   const { projectId, agent: first, script } = await crashAfterStepWith(t, "Darker");
   assert.ok(first);

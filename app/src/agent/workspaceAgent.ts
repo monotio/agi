@@ -1106,6 +1106,8 @@ export function createWorkspaceAgent(options: Options) {
     let driver = projectDriver();
     let selectionReview = "";
     let forceReview = false;
+    /** Continue found that the game or the creator had moved on; that holds until the task ends. */
+    let reviewHeld = false;
     let stagedLabel: string | undefined;
     function withChanges(
       documents: Readonly<Record<string, ProjectContent>>,
@@ -1581,10 +1583,12 @@ export function createWorkspaceAgent(options: Options) {
         const goesOn = Boolean(from?.transcript) && !otherModel;
         if (from) {
           const restaged = restageChanges(from.changes, base.documents());
-          if (restaged.staged.length) openWorkspace(restaged.documents, from.label);
+          if (restaged.staged.length)
+            openWorkspace(restaged.documents, from.label ?? chatTitle(instruction));
           for (const key of restaged.staged) touched.add(key);
           const decided = chat.transcript.slice(from.decisions);
-          forceReview = from.review || restaged.changedSince.length > 0 || decided.length > 0;
+          reviewHeld = from.review || restaged.changedSince.length > 0 || decided.length > 0;
+          forceReview = reviewHeld;
           resent = goesOn && start.refused === true;
           if (goesOn) initial = [...from.transcript!, ...decided];
           else if (otherModel) {
@@ -1992,7 +1996,7 @@ export function createWorkspaceAgent(options: Options) {
                 withdrew = true;
                 selection = undefined;
                 selectionReview = "";
-                forceReview = false;
+                forceReview = reviewHeld;
                 touched.clear();
                 delete chat.pendingReview;
                 reviews.delete(chat.id);
