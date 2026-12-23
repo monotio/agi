@@ -21,6 +21,8 @@ interface HelpTopic {
   readonly title: string;
   /** Paragraphs of plain text. */
   readonly body: readonly string[];
+  /** Pages of the project's own guides, opened in a new tab. */
+  readonly links?: readonly { readonly label: string; readonly href: string }[];
   readonly action?: HelpRequest & { readonly label: string };
 }
 
@@ -29,6 +31,8 @@ export interface HelpSection {
   readonly title: string;
   readonly topics: readonly HelpTopic[];
 }
+
+const GUIDES = "https://github.com/monotio/agi/blob/main/docs/";
 
 export const HELP_SECTIONS: readonly HelpSection[] = [
   {
@@ -94,6 +98,16 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     id: "creating",
     title: "Creating",
     topics: [
+      {
+        id: "guides",
+        title: "Guides",
+        body: ["Longer walk-throughs for making games. They open in a new tab."],
+        links: [
+          { label: "Build your first game", href: `${GUIDES}first-game.md` },
+          { label: "Create guide", href: `${GUIDES}create.md` },
+          { label: "LOGIC reference", href: `${GUIDES}logic-language.md` },
+        ],
+      },
       {
         id: "modes",
         title: "Play and Create",
