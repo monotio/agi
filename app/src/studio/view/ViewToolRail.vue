@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import UiIconButton from "../../ui/UiIconButton.vue";
-import UiKbd from "../../ui/UiKbd.vue";
 import type { IconName } from "../../ui/icons.ts";
 import { EGA_COLOUR_NAMES } from "../../../../src/studio/itemGroups.ts";
 import type { ViewTool } from "./useViewTools.ts";
@@ -43,19 +42,18 @@ const PAUSED = "Drawing pauses while the actor is read-only or an AI change is o
 
 <template>
   <aside class="view-rail" role="toolbar" aria-orientation="vertical" aria-label="Tools">
-    <div v-for="entry in DRAW" :key="entry.id" class="view-rail__tool">
-      <UiIconButton
-        :icon="entry.icon"
-        :label="entry.label"
-        :shortcut="entry.key"
-        :pressed="tool === entry.id"
-        :disabled="entry.draws && frozen"
-        :title="entry.draws && frozen ? PAUSED : `${entry.label} · ${entry.key}`"
-        :data-tool="entry.id"
-        @click="tool = entry.id"
-      />
-      <UiKbd aria-hidden="true">{{ entry.key }}</UiKbd>
-    </div>
+    <UiIconButton
+      v-for="entry in DRAW"
+      :key="entry.id"
+      :icon="entry.icon"
+      :label="entry.label"
+      :shortcut="entry.key"
+      :pressed="tool === entry.id"
+      :disabled="entry.draws && frozen"
+      :title="entry.draws && frozen ? PAUSED : `${entry.label} · ${entry.key}`"
+      :data-tool="entry.id"
+      @click="tool = entry.id"
+    />
     <span
       class="view-rail__colour"
       :style="{ background: `var(--agi-${color})` }"
@@ -64,30 +62,26 @@ const PAUSED = "Drawing pauses while the actor is read-only or an AI change is o
       :title="`Colour ${color}, ${EGA_COLOUR_NAMES[color]}`"
     ></span>
     <span class="view-rail__sep" aria-hidden="true"></span>
-    <div v-for="entry in PICK" :key="entry.id" class="view-rail__tool">
-      <UiIconButton
-        :icon="entry.icon"
-        :label="entry.label"
-        :shortcut="entry.key"
-        :pressed="tool === entry.id"
-        :title="`${entry.label} · ${entry.key}`"
-        :data-tool="entry.id"
-        @click="tool = entry.id"
-      />
-      <UiKbd aria-hidden="true">{{ entry.key }}</UiKbd>
-    </div>
-    <div class="view-rail__tool">
-      <UiIconButton
-        icon="flip"
-        label="Flip"
-        shortcut="H"
-        :disabled="frozen"
-        :title="frozen ? PAUSED : 'Flip · H (selection, else the cel)'"
-        data-tool="flip"
-        @click="emit('flip')"
-      />
-      <UiKbd aria-hidden="true">H</UiKbd>
-    </div>
+    <UiIconButton
+      v-for="entry in PICK"
+      :key="entry.id"
+      :icon="entry.icon"
+      :label="entry.label"
+      :shortcut="entry.key"
+      :pressed="tool === entry.id"
+      :title="`${entry.label} · ${entry.key}`"
+      :data-tool="entry.id"
+      @click="tool = entry.id"
+    />
+    <UiIconButton
+      icon="flip"
+      label="Flip"
+      shortcut="H"
+      :disabled="frozen"
+      :title="frozen ? PAUSED : 'Flip · H (selection, else the cel)'"
+      data-tool="flip"
+      @click="emit('flip')"
+    />
   </aside>
 </template>
 
@@ -103,15 +97,6 @@ const PAUSED = "Drawing pauses while the actor is read-only or an AI change is o
   padding: var(--space-2) 0;
   border-right: 1px solid var(--hairline);
   background: var(--surface-1);
-}
-.view-rail__tool {
-  position: relative;
-}
-.view-rail__tool kbd {
-  position: absolute;
-  right: 1px;
-  bottom: 0;
-  pointer-events: none;
 }
 .view-rail__colour {
   width: var(--space-6);
