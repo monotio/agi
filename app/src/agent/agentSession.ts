@@ -476,7 +476,7 @@ Answer the player's question using evidence from inspection when needed. For hin
       return text;
     } catch (error) {
       this.conversation.recordInterruption?.(
-        `The agent turn was interrupted. No game changes were applied. ${String(error)}`,
+        `The agent turn was interrupted. No game changes were applied. ${error instanceof Error ? error.message : String(error)}`,
       );
       throw error;
     }
@@ -828,7 +828,7 @@ Answer the player's question using evidence from inspection when needed. For hin
       return { text, patched, files };
     } catch (error) {
       this.conversation.recordInterruption?.(
-        `The remix turn did not finish. Its staged changes were discarded; the game resources remain as before this turn. ${String(error)}`,
+        `The remix turn did not finish. Its staged changes were discarded; the game resources remain as before this turn. ${error instanceof Error ? error.message : String(error)}`,
       );
       throw error;
     }
@@ -1757,7 +1757,7 @@ Answer the player's question using evidence from inspection when needed. For hin
       return response;
     } catch (error) {
       this.conversation.recordInterruption?.(
-        `Room ${room} generation did not finish. All staged room changes were discarded. ${String(error)}`,
+        `Room ${room} generation did not finish. All staged room changes were discarded. ${error instanceof Error ? error.message : String(error)}`,
       );
       throw error;
     }

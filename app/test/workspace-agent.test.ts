@@ -4304,6 +4304,36 @@ for (const provider of ["anthropic", "openai"] as const)
     session.dispose();
   });
 
+for (const provider of ["anthropic", "openai", "gemini"] as const)
+  test(`${provider} error text stays out of the saved chat`, async (t) => {
+    const { session } = fixture();
+    const message = "Bad key made-up-key for org-AbCd1234EfGh";
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async () =>
+        new Response(
+          JSON.stringify(
+            provider === "anthropic"
+              ? { type: "error", error: { type: "authentication_error", message } }
+              : { error: { message, code: "invalid_api_key", status: "UNAUTHENTICATED" } },
+          ),
+          { status: 401, headers: { "content-type": "application/json" } },
+        ),
+    );
+    const agent = createWorkspaceAgent({
+      session,
+      profileId: "2.936",
+      config: () => ({ provider, model: "test", apiKey: "made-up-key" }),
+    });
+    await agent.send("Write notes").catch(() => undefined);
+    await session.flush();
+    const saved = JSON.stringify(session.chats());
+    assert.match(saved, /Write notes/);
+    assert.doesNotMatch(saved, /made-up-key|AbCd1234|Bad key/);
+    session.dispose();
+  });
+
 for (const restore of [false, true]) {
   for (const retry of [false, true])
     test(`Tests merge by name: ${retry ? "queued retry" : "direct commit"}, ${restore ? "restored" : "live"} review keeps creator edits to echoed names and later changed names win`, async () => {

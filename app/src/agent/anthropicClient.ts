@@ -22,6 +22,7 @@ import {
   type ModelEffort,
   DEFAULT_MODELS,
 } from "../../../src/agent/modelEffort.ts";
+import { cleanProviderText } from "./providerFailure.ts";
 import type {
   LlmConfig,
   LlmRequestTelemetry,
@@ -259,6 +260,7 @@ export function createAnthropicConversation(
     };
     const response = await withProviderErrors(
       "anthropic",
+      config.apiKey,
       () => import("@anthropic-ai/sdk"),
       () => (textOnly ? requestTextOnly(run, send) : run ? run.request(send) : send()),
     );
@@ -302,7 +304,10 @@ export function createAnthropicConversation(
           .map((block) => block.text)
           .join("\n");
         throw new LlmRefusalError(
-          `${reason} ${explanation || response.stop_details?.explanation || ""}`.trim(),
+          cleanProviderText(
+            `${reason} ${explanation || response.stop_details?.explanation || ""}`.trim(),
+            config.apiKey,
+          ),
           usage,
           telemetry,
         );

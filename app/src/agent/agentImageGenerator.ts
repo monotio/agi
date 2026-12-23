@@ -12,6 +12,7 @@ import {
 } from "../../../src/agent/modelEffort.ts";
 import { createLazySingleton } from "../engine/lazySingleton.ts";
 import { AgentCancelledError, type AgentRun } from "./agentRun.ts";
+import { cleanProviderText } from "./providerFailure.ts";
 import type {
   AgentImageGenerateOutcome,
   AgentImageGenerateRequest,
@@ -75,12 +76,6 @@ export function configuredImageModelLabel(settings: AiSettings): string | null {
 function supportsNativeTransparency(provider: ImageModelProvider, model: string): boolean {
   if (provider === "openai") return model !== "gpt-image-2";
   return model === "gemini-nano-banana-3";
-}
-
-function scrubSecret(message: string, secret: string): string {
-  const trimmed = secret.trim();
-  if (!trimmed) return message;
-  return message.split(trimmed).join("[key]");
 }
 
 /**
@@ -238,7 +233,7 @@ export function createAgentImageGenerator(
         }
         if (error instanceof AgentCancelledError) throw error;
         const rawMessage = error instanceof Error ? error.message : String(error);
-        return { ok: false, error: scrubSecret(rawMessage, apiKey) };
+        return { ok: false, error: cleanProviderText(rawMessage, apiKey) };
       }
     },
   };

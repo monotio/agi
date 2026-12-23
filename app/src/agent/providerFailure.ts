@@ -23,6 +23,28 @@ const PROVIDER_LABEL: Record<ProviderName, string> = {
   gemini: "Google Gemini",
 };
 
+/** Keys and account names as the providers print them, whole or partly masked. */
+const ACCOUNT_DETAILS: readonly (readonly [RegExp, string])[] = [
+  [/(API key provided: )[^\s.]+/gi, "$1[key]"],
+  [/\bsk-(?:[\w*-]|\.{2,}|…){6,}/g, "[key]"],
+  [/\bAIza[\w*-]{6,}/g, "[key]"],
+  [/\borg-[\w*]{6,}/g, "[organization]"],
+  [/\bproj_[\w*]{6,}/g, "[project]"],
+  [/\b(projects?[/ ]|project_number:)\d{6,}/g, "$1[project]"],
+  [/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, "[id]"],
+];
+
+/**
+ * A provider's own words without the player's key or account. Every provider text that is
+ * kept, logged or handed to a model passes through here.
+ */
+export function cleanProviderText(text: string, key = ""): string {
+  const secret = key.trim();
+  let clean = secret ? text.split(secret).join("[key]") : text;
+  for (const [pattern, name] of ACCOUNT_DETAILS) clean = clean.replace(pattern, name);
+  return clean;
+}
+
 /** What the SDK reports about a failed request: its status, error code and error type. */
 export interface ProviderFailureFields {
   status?: number | undefined;
@@ -100,7 +122,7 @@ export function providerFailureMessage(kind: ProviderFailureKind, provider: Prov
   }
 }
 
-/** A failed provider request. `message` is for the player; `raw` is the provider's own text. */
+/** A failed provider request. `message` is for the player; `raw` is the provider's cleaned text. */
 export class ProviderRequestError extends Error {
   readonly kind: ProviderFailureKind;
   readonly provider: ProviderName;
@@ -138,9 +160,10 @@ export function toProviderError(
   error: unknown,
   provider: ProviderName,
   sdk: SdkErrorClasses,
+  key = "",
 ): unknown {
   if (error instanceof ProviderRequestError || error instanceof sdk.APIUserAbortError) return error;
-  const raw = error instanceof Error ? error.message : String(error);
+  const raw = cleanProviderText(error instanceof Error ? error.message : String(error), key);
   if (error instanceof sdk.APIConnectionTimeoutError)
     return new ProviderRequestError("timeout", provider, raw, { cause: error });
   if (error instanceof sdk.APIConnectionError)

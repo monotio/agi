@@ -16,7 +16,7 @@ import {
   resolveModelEffort,
   DEFAULT_MODELS,
 } from "../../../src/agent/modelEffort.ts";
-import { ProviderRequestError } from "./providerFailure.ts";
+import { ProviderRequestError, cleanProviderText } from "./providerFailure.ts";
 import type {
   LlmConfig,
   LlmRequestTelemetry,
@@ -38,7 +38,6 @@ import {
   readServerSentEvents,
   recordUsage,
   retryDelayMs,
-  scrubSecret,
   sleepWithAbort,
   userActionText,
   type GeminiChunk,
@@ -200,7 +199,7 @@ export function createGeminiConversation(
           throw new ProviderRequestError(
             "offline",
             "gemini",
-            scrubSecret(error instanceof Error ? error.message : String(error), secret),
+            cleanProviderText(error instanceof Error ? error.message : String(error), secret),
             { cause: error },
           );
         }
@@ -350,7 +349,7 @@ export function createGeminiConversation(
         if (isAbortError(error, signal)) throw error;
         if (error instanceof ProviderRequestError) throw error;
         throw new Error(
-          `The provider stream ended before completing the response. No partial tools were executed. (${scrubSecret(error instanceof Error ? error.message : String(error), secret)})`,
+          `The provider stream ended before completing the response. No partial tools were executed. (${cleanProviderText(error instanceof Error ? error.message : String(error), secret)})`,
           { cause: error },
         );
       } finally {
@@ -385,7 +384,10 @@ export function createGeminiConversation(
     }
 
     if (result.blockReason) {
-      const reason = result.blockMessage || `Request blocked by Gemini (${result.blockReason}).`;
+      const reason = cleanProviderText(
+        result.blockMessage || `Request blocked by Gemini (${result.blockReason}).`,
+        config.apiKey,
+      );
       closePending(reason);
       throw new LlmRefusalError(reason, usage, telemetry);
     }

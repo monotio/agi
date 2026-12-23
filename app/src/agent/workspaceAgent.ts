@@ -33,7 +33,7 @@ import {
   type LlmTurnResult,
   type UnifiedConversation,
 } from "./llmClient.ts";
-import { providerFailureDetail } from "./providerFailure.ts";
+import { ProviderRequestError } from "./providerFailure.ts";
 import { createProjectAgentDriver, PROJECT_AGENT_TOOLS } from "./projectAgentTools.ts";
 import {
   ASK_TOOLS,
@@ -1891,7 +1891,8 @@ export function createWorkspaceAgent(options: Options) {
         });
       action(chat, "interruption", {
         outcome: cause instanceof LlmRefusalError ? "refused" : "interrupted",
-        error: providerFailureDetail(cause),
+        ...(cause instanceof ProviderRequestError ? { kind: cause.kind } : {}),
+        error: cause instanceof Error ? cause.message : String(cause),
         discarded,
         persisted,
       });
