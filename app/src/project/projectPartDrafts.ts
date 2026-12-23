@@ -1813,7 +1813,8 @@ export function openProjectDrafts(input: {
     const move = sourceReceipt?.commit === operation.commit ? operation : undefined;
     const image = input.currentImage?.();
     // Once the game has been saved again after the move, no page stands on the move's own game
-    // any more. The move is then finished with each edit judged against its own part.
+    // any more. The move is then finished with each edit judged against its own part: the
+    // moved edit lands at its new number with that part unknown, and the others keep theirs.
     const savedSince =
       input.savedHistory !== undefined && input.savedHistory.cursor !== operation.commit;
     // Until then, a stale tab must leave the saved move available to the matching game.
@@ -1849,12 +1850,6 @@ export function openProjectDrafts(input: {
             };
             pending.add(draft.key);
           }
-        } else if (savedSince && draft.baseImage !== image && draft.key === move?.from) {
-          // The part at the new number as the move left it is not at hand. The moved edit lands
-          // with that part unknown: it shows nothing where the game agrees and waits where the
-          // game differs. Every other edit keeps the record of its own part.
-          const { basePart: _moved, ...late } = draft;
-          drafts[draft.key] = late;
         }
       }
       if (!creatorVersions.has(draft.key)) {
