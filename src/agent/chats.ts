@@ -94,6 +94,21 @@ export interface AgentChats {
 export function chatTitle(text: string): string {
   return text.trim().split(/\n/)[0]?.slice(0, 72) || "New chat";
 }
+/** Create with AI sends the brief between two rules, after the app's own instructions. */
+const BUILD_REQUEST = /^### GENESIS: [\s\S]*?\n---\n([\s\S]*)\n---$/;
+/** What the app itself says to the model while it builds a new game. */
+export const BUILD_REMINDERS = {
+  unfinished:
+    "Genesis is not finished: record the world plan with update_plan, adapt the seeded opening room to the brief with your write_* tools, then call finish.",
+  cutShort:
+    "Continue the current task from the successful tool results. The previous response was truncated; its partial tool calls were not executed. Inspect staged resources if needed and finish the remaining work.",
+} as const;
+/** A user message as the person wrote it, without the instructions the app sent around it. */
+export function personWords(text: string): string {
+  if (Object.values<string>(BUILD_REMINDERS).includes(text)) return "";
+  const brief = BUILD_REQUEST.exec(text.trim())?.[1];
+  return brief === undefined ? text : brief.replace(/^---\r?\n[\s\S]*?\n---\r?\n/, "").trim();
+}
 function transcriptMessages(transcript: unknown[], prefix: string): AgentChatMessage[] {
   const messages: AgentChatMessage[] = [];
   for (const [index, item] of transcript.entries()) {
@@ -127,14 +142,14 @@ function transcriptMessages(transcript: unknown[], prefix: string): AgentChatMes
               .map((block) => block.text)
               .join("\n")
           : "";
-    if (text.trim()) messages.push({ id: `${prefix}-${index}`, role, text });
+    const shown = role === "user" ? personWords(text) : text;
+    if (shown.trim()) messages.push({ id: `${prefix}-${index}`, role, text: shown });
   }
   return messages;
 }
 function requestText(transcript: unknown[]): string {
-  return (
-    transcriptMessages(transcript, "title").find((message) => message.role === "user")?.text ?? ""
-  );
+  const first = transcriptMessages(transcript, "title").find((message) => message.role === "user");
+  return first?.text.replace(/^#+ /, "") ?? "";
 }
 function onlyKeys(value: object, keys: readonly string[]): boolean {
   return Object.keys(value).every((key) => keys.includes(key));

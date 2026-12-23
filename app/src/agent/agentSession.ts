@@ -3,7 +3,7 @@ import { mergeAgentTestChanges } from "../../../src/authoring/projectTestsMerge.
 import { beginProviderTask } from "./providerBudget.ts";
 import { providerFailureDetail } from "./providerFailure.ts";
 import { pauseAfter, reachedLengthLimit } from "./taskPause.ts";
-import type { AgentChat } from "../../../src/agent/chats.ts";
+import { BUILD_REMINDERS, type AgentChat } from "../../../src/agent/chats.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import { AgentCancelledError, AgentRun } from "./agentRun.ts";
 /**
@@ -948,9 +948,7 @@ Answer the player's question using evidence from inspection when needed. For hin
         await this.task.checkpoint();
         return this.observeTurn(
           error instanceof LlmResponseError
-            ? this.conversation.sendUserMessage(
-                "Continue the current task from the successful tool results. The previous response was truncated; its partial tool calls were not executed. Inspect staged resources if needed and finish the remaining work.",
-              )
+            ? this.conversation.sendUserMessage(BUILD_REMINDERS.cutShort)
             : this.conversation.complete(),
           phase,
         );
@@ -1460,9 +1458,7 @@ Answer the player's question using evidence from inspection when needed. For hin
           text: turn.text,
         });
         turn = await this.observeTurn(
-          this.conversation.sendUserMessage(
-            "Genesis is not finished: record the world plan with update_plan, adapt the seeded opening room to the brief with your write_* tools, then call finish.",
-          ),
+          this.conversation.sendUserMessage(BUILD_REMINDERS.unfinished),
           "genesis",
         );
       }

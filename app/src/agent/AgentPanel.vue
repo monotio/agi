@@ -18,6 +18,7 @@ import {
 import PendingReferences from "../references/PendingReferences.vue";
 import { pendingReferences, removePendingReference } from "../references/referenceUploadState.ts";
 import AgentReply from "./AgentReply.ts";
+import AdventureOutline from "../home/AdventureOutline.vue";
 import AgentResult from "./AgentResult.vue";
 import AgentReviewActions from "./AgentReviewActions.vue";
 import { blankAgentOpen } from "./openAgent.ts";
@@ -51,7 +52,7 @@ import {
   captureReviewOwner,
   type ReviewOwner,
 } from "./agentRequestOwner.ts";
-import type { AgentChat } from "../../../src/agent/chats.ts";
+import { personWords, type AgentChat } from "../../../src/agent/chats.ts";
 import UiChip from "../ui/UiChip.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
@@ -555,7 +556,13 @@ const current = computed(() => {
   void tick.value;
   return agent.value?.current();
 });
-const visibleMessages = computed(() => current.value?.messages);
+/** Older versions stored what the app said to the model while it built a game. */
+const visibleMessages = computed(() =>
+  current.value?.messages.flatMap((message) => {
+    const text = message.role === "user" ? personWords(message.text) : message.text;
+    return text === message.text ? [message] : text ? [{ ...message, text }] : [];
+  }),
+);
 const feed = useTemplateRef("feed");
 const { following, readPosition, jumpToLatest, followLatest } = useReadingPosition(feed);
 const feedContent = useTemplateRef("feedContent");
@@ -1172,8 +1179,10 @@ onBeforeUnmount(() => {
           :class="{ 'agent-panel__message--user': message.role === 'user' }"
         >
           <strong class="agent-panel__role">{{ message.role === "user" ? "You" : "Agent" }}</strong>
-          <p v-if="message.role === 'user'">{{ message.text }}</p>
-          <AgentReply v-else :text="message.text" />
+          <AgentReply v-if="message.role === 'assistant'" :text="message.text" />
+          <!-- The outline that Create with AI sends reads as it did in the form. -->
+          <AdventureOutline v-else-if="message.text.startsWith('# ')" :source="message.text" />
+          <p v-else>{{ message.text }}</p>
           <p v-if="message.delivery" class="agent-panel__receipt" data-testid="agent-delivery">
             {{
               message.delivery === "queued"
