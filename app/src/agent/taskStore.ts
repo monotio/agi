@@ -103,6 +103,11 @@ export function openTaskStore(game: () => TaskGame, failed: (failed: boolean) =>
       kept.delete(taskId);
       task.lock.release();
     },
+    /** Let go of a task this tab cannot show; its record stays for a page that can. */
+    leave(taskId: string): void {
+      kept.get(taskId)?.lock.release();
+      kept.delete(taskId);
+    },
     /**
      * Take over the tasks of pages that are gone. Without Web Locks nothing says whether a page
      * still works on a task, so its record stays and is not offered.

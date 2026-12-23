@@ -698,9 +698,13 @@ export function createWorkspaceAgent(options: Options) {
       );
       const messages = chat?.messages.filter((entry) => entry.taskId === taskId) ?? [];
       const request = chat?.messages.find((entry) => entry.id === taskId)?.request;
+      if (!chat || !request) {
+        // This tab may have read the chats before the task began, so it is for a newer page.
+        from.leave(taskId);
+        continue;
+      }
       // A saved reply that says what the task cost ended it; only the removal was cut short.
-      const finished = messages.some((entry) => entry.role === "assistant" && entry.spend);
-      if (!chat || !request || finished) {
+      if (messages.some((entry) => entry.role === "assistant" && entry.spend)) {
         void from.remove(taskId).catch(() => {});
         continue;
       }

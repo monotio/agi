@@ -158,6 +158,33 @@ test("a second tab leaves a running task alone, and shows it once the first tab 
   third.session.dispose();
 });
 
+test("a tab that was open before a task began leaves the task alone, and a newer page still offers it", async (t) => {
+  const { projectId, session: first, agent } = await newGame();
+  // This tab read the game before the message was sent, and opens the Agent only later.
+  const older = await browser.openTab(projectId);
+  scriptProvider(t, "anthropic", [write(1, LOOK), "CUT", finish]);
+  await assert.rejects(agent.send("Describe the room"));
+  await waitUntil(() => record()?.changes.length === 1, "the step was not stored");
+  await first.flush();
+  first.dispose();
+  const taskId = browser.tasks()[0]!.split("/").at(-1)!;
+  await waitUntil(
+    async () => !(await navigator.locks.query()).held!.some(({ name }) => name!.endsWith(taskId)),
+    "the first tab still holds the task",
+  );
+  const late = agentOf(older);
+  await new Promise<void>((resolve) => setTimeout(resolve, 20)); // wall-clock: nothing may change
+  assert.notEqual(late.task?.status, "paused");
+  assert.deepEqual([...late.notice], []);
+  assert.equal(browser.tasks().length, 1);
+  const again = await visit(projectId);
+  await waiting(again.agent);
+  await again.agent.continue();
+  assert.deepEqual(changed(again.agent), ["logic:1"]);
+  again.session.dispose();
+  older.dispose();
+});
+
 test("without Web Locks a record is kept and not offered", async (t) => {
   const { projectId } = await crashAfterStep(t, []);
   const locked = Object.getOwnPropertyDescriptor(globalThis, "navigator")!;
