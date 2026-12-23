@@ -6,6 +6,8 @@ import type { ProjectContent } from "../../src/authoring/projectContent.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
 import { partBaseOf } from "../src/project/projectPartDraftRule.ts";
+import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
+import { createContainer } from "../../src/container/container.ts";
 
 const records = installIndexedDbFixture();
 
@@ -216,7 +218,7 @@ test("an unsaved edit in LOGIC 1 survives a room the AI builds, and the project 
     await reopened.ready;
     assert.equal(reopened.isBlocked(), false);
     assert.deepEqual(reopened.status().waiting, []);
-    assert.deepEqual(reopened.status().unmatched, []);
+    assert.deepEqual(reopened.status().overlapping, []);
     assert.equal(reopened.status().error, "");
     assert.deepEqual(reopened.changes(), [{ key: "logic:1", content: "typed" }]);
     reopened.stage([{ key: "logic:1", content: "typed again" }]);
@@ -294,11 +296,12 @@ test("a project that 1.3.3 locked opens with every edit still there", async () =
     assert.equal(opened.status().error, "");
     // 1.3.3 kept no record of LOGIC 1 as it was, so the creator is asked which version to keep.
     assert.deepEqual(opened.waiting(), [{ key: "logic:1", content: "typed in 1.3.3" }]);
-    // The world has no editor of its own: the edit stays, and the creator is told.
-    assert.deepEqual(opened.status().unmatched, ["world"]);
+    // The world has no editor of its own: the title the creator gave room 1 and the room
+    // the game built are both in it.
+    assert.deepEqual(opened.status().overlapping, []);
     assert.deepEqual(contents(opened.changes()), {
       "logic:3": "same as the game",
-      world: '{"rooms":{"1":{"title":"Hall"}}}',
+      world: '{"rooms":{"1":{"title":"Hall"},"2":{}}}',
     });
     assert.equal(row(projectId, "logic:1")?.content, "typed in 1.3.3", "opening rewrites nothing");
     assert.equal(row(projectId, "logic:1")?.baseImage, "game-0");
@@ -789,6 +792,178 @@ test("the notice names each part whose edit is kept beside the game", () => {
   );
   assert.equal(
     keptEditsNotice(["logic:1", "notes"], ["world"]),
-    "LOGIC 1 and Notes changed in the game after your unsaved edits. Your edits are kept and typing in those parts is paused. Download unsaved edits to read them. World has an unsaved edit from an earlier version of the game. Update adds it to the game.",
+    "LOGIC 1 and Notes changed in the game after your unsaved edits. Your edits are kept and typing in those parts is paused. Download unsaved edits to read them. World changed in the game and in your unsaved edit. Your version is kept where the two differ.",
   );
+});
+
+// World, Game state and the other documents without an editor change along with other parts.
+// They merge with the game's version and never wait, so the creator can go on typing.
+const flag = (num: number) => ({ kind: "flag", num });
+/** Build the game with its unsaved edits applied, as Update does. */
+function compiles(
+  saved: ReturnType<typeof game>,
+  edits: readonly { key: string; content: ProjectContent | null }[],
+): void {
+  const documents: Record<string, ProjectContent> = {};
+  for (const key of ["logic:0", "logic:1", "logic:2", "bindings", "world"]) {
+    const content = saved.read(key);
+    if (content !== undefined) documents[key] = content;
+  }
+  for (const { key, content } of edits)
+    if (content === null) delete documents[key];
+    else documents[key] = content;
+  compileProjectDocuments({
+    files: Object.fromEntries(createContainer().files),
+    documents,
+    profileId: "2.936",
+  });
+}
+
+test("a room built while Game state has an unsaved edit leaves the creator typing, and every name resolves", async () => {
+  const projectId = "parts-documents-live";
+  const storage = journal();
+  const saved = game({
+    "logic:0": "return;",
+    "logic:1": "return;",
+    bindings: JSON.stringify({ door_open: flag(40) }),
+  });
+  const drafts = open(projectId, storage, saved);
+  try {
+    await drafts.ready;
+    // Naming a flag edits LOGIC 1 and Game state together.
+    drafts.stageTransaction([
+      { key: "logic:1", content: "set(mine); return;" },
+      { key: "bindings", content: JSON.stringify({ door_open: flag(40), mine: flag(41) }) },
+    ]);
+    // The game builds room 2, which brings a name of its own.
+    changeLive(drafts, saved, {
+      "logic:2": "set(room2); return;",
+      bindings: JSON.stringify({ door_open: flag(40), room2: flag(42) }),
+    });
+    assert.deepEqual(drafts.waiting(), []);
+    assert.deepEqual(drafts.status().overlapping, []);
+    assert.deepEqual(JSON.parse(String(contents(drafts.changes())["bindings"])), {
+      door_open: flag(40),
+      room2: flag(42),
+      mine: flag(41),
+    });
+    compiles(saved, drafts.changes());
+    assert.throws(
+      () =>
+        compiles(saved, [
+          { key: "bindings", content: JSON.stringify({ door_open: flag(40), mine: flag(41) }) },
+        ]),
+      /room2/,
+      "the room's name is missing without the merge",
+    );
+    // The creator names another flag in LOGIC 1.
+    drafts.stageTransaction([
+      { key: "logic:1", content: "set(mine); set(more); return;" },
+      {
+        key: "bindings",
+        content: JSON.stringify({
+          door_open: flag(40),
+          room2: flag(42),
+          mine: flag(41),
+          more: flag(43),
+        }),
+      },
+    ]);
+    compiles(saved, drafts.changes());
+    await drafts.flush();
+    assert.equal(row(projectId, "bindings")?.basePart, partBaseOf(saved.read("bindings")));
+  } finally {
+    drafts.dispose();
+  }
+  const reopened = open(projectId, storage, saved);
+  try {
+    await reopened.ready;
+    assert.deepEqual(reopened.waiting(), []);
+    compiles(saved, reopened.changes());
+    await reopened.clear();
+  } finally {
+    reopened.dispose();
+  }
+});
+
+test("World and Game state edits saved by 1.3.3 keep what a new room added", async () => {
+  const projectId = "parts-documents-released";
+  const saved = game({
+    "logic:0": "return;",
+    "logic:1": "return;",
+    bindings: JSON.stringify({ door_open: flag(40) }),
+    world: JSON.stringify({ rooms: { "1": { title: "Home" } }, facts: {}, quests: {} }),
+  });
+  const releasedBindings = JSON.stringify({ door_open: flag(40), mine: flag(41) });
+  storeReleasedRows(projectId, saved.image(), {
+    bindings: releasedBindings,
+    world: JSON.stringify({ rooms: { "1": { title: "My home" } }, facts: {}, quests: {} }),
+  });
+  saved.change("logic:2", "set(room2); return;");
+  saved.change("bindings", JSON.stringify({ door_open: flag(40), room2: flag(42) }));
+  saved.change(
+    "world",
+    JSON.stringify({
+      rooms: { "1": { title: "Home" }, "2": { title: "Hall" } },
+      facts: {},
+      quests: {},
+    }),
+  );
+  const drafts = open(projectId, journal(), saved);
+  try {
+    await drafts.ready;
+    assert.equal(drafts.isBlocked(), false);
+    assert.deepEqual(drafts.waiting(), []);
+    const pending = contents(drafts.changes());
+    assert.deepEqual(JSON.parse(String(pending["bindings"])), {
+      door_open: flag(40),
+      room2: flag(42),
+      mine: flag(41),
+    });
+    assert.deepEqual(JSON.parse(String(pending["world"])), {
+      rooms: { "1": { title: "My home" }, "2": { title: "Hall" } },
+      facts: {},
+      quests: {},
+    });
+    // Room 1's title differs on both sides. The creator's stays and the World is named.
+    assert.deepEqual(drafts.status().overlapping, ["world"]);
+    compiles(saved, drafts.changes());
+    assert.equal(row(projectId, "bindings")?.content, releasedBindings, "opening writes nothing");
+    // LOGIC 1 can be edited together with Game state straight away.
+    drafts.stageTransaction([
+      { key: "logic:1", content: "set(mine); return;" },
+      { key: "bindings", content: String(pending["bindings"]) },
+    ]);
+    compiles(saved, drafts.changes());
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("a document that cannot be merged keeps the edit and leaves every part editable", async () => {
+  const projectId = "parts-documents-damaged";
+  const saved = game({ "logic:1": "original", bindings: JSON.stringify({ door_open: flag(40) }) });
+  storeReleasedRows(projectId, saved.image(), { bindings: "{ not json", tests: "{ not json" });
+  saved.change("bindings", JSON.stringify({ door_open: flag(40), room2: flag(42) }));
+  const drafts = open(projectId, journal(), saved);
+  try {
+    await drafts.ready;
+    assert.equal(drafts.isBlocked(), false);
+    assert.deepEqual(drafts.waiting(), []);
+    assert.deepEqual(contents(drafts.changes()), {
+      bindings: "{ not json",
+      tests: "{ not json",
+    });
+    // The game has no Tests, so nothing of the game's is at stake there.
+    assert.deepEqual(drafts.status().overlapping, ["bindings"]);
+    drafts.stageTransaction([
+      { key: "logic:1", content: "typed" },
+      { key: "bindings", content: JSON.stringify({ door_open: flag(40), room2: flag(42) }) },
+    ]);
+    assert.equal(contents(drafts.changes())["logic:1"], "typed");
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
 });

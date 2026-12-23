@@ -74,14 +74,11 @@ test("the creator chooses when the game and the edit both changed a part", () =>
   );
 });
 
-test("an edit with no remembered part waits, or stays when the part has no editor of its own", () => {
+test("an edit with no remembered part waits, or merges when the part has no editor of its own", () => {
   for (const key of ["logic:1", "picture:1", "view:1", "sound:1", "words", "inventory", "notes"])
     assert.equal(judgePartDraft({ key, base: undefined, game: elsewhere, draft: typed }), "choose");
   for (const key of ["world", "bindings", "music", "images", "tests", "references"])
-    assert.equal(
-      judgePartDraft({ key, base: undefined, game: elsewhere, draft: typed }),
-      "keepUnmatched",
-    );
+    assert.equal(judgePartDraft({ key, base: undefined, game: elsewhere, draft: typed }), "merge");
 });
 
 test("a remembered part is the game's content hash, and text never matches the same bytes", () => {

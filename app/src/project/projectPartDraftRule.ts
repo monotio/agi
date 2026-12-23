@@ -34,10 +34,10 @@ function partHasEditor(key: string): boolean {
  * - `remove`: the edit equals the part it was typed over, so nothing of the creator's is in it.
  * - `choose`: the game and the edit both changed the part, or the part it was typed over is
  *   unknown. The edit waits for the creator.
- * - `keepUnmatched`: the part it was typed over is unknown and the part has no editor of its own
- *   to show a choice in, so the edit stays and the creator is told.
+ * - `merge`: the same, for a document with no editor of its own. A new room adds to these
+ *   documents, so the edit merges entry by entry and never waits.
  */
-type PartDraftVerdict = "hidden" | "keep" | "remove" | "choose" | "keepUnmatched";
+type PartDraftVerdict = "hidden" | "keep" | "remove" | "choose" | "merge";
 
 export function judgePartDraft(part: {
   readonly key: string;
@@ -47,8 +47,9 @@ export function judgePartDraft(part: {
   readonly draft: ProjectContent | null;
 }): PartDraftVerdict {
   if (samePartContent(part.key, part.draft, part.game)) return "hidden";
-  if (part.base === undefined) return partHasEditor(part.key) ? "choose" : "keepUnmatched";
+  const both = partHasEditor(part.key) ? "choose" : "merge";
+  if (part.base === undefined) return both;
   if (partBaseOf(part.game) === part.base) return "keep";
   if (partBaseOf(part.draft) === part.base) return "remove";
-  return "choose";
+  return both;
 }

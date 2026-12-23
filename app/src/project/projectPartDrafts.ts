@@ -25,6 +25,7 @@ import {
   type PartDraftRetirements,
   type RenumberReceipt,
 } from "./projectPartDraftRecords.ts";
+import { mergeDocumentDraft } from "./projectDocumentMerge.ts";
 import { judgePartDraft, partBaseOf, samePartContent } from "./projectPartDraftRule.ts";
 import { rebaseWorldDraft, sameWorldGameContent } from "./projectWorld.ts";
 import type { ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
@@ -729,8 +730,8 @@ export function openProjectDrafts(input: {
   const localKeys = new Set<string>();
   const seedReceipts = new Map<string, string>();
   const unseededLocalBefore = new Map<string, { key: string; content: ProjectContent | null }>();
-  /** Edits kept although the part they were typed over is unknown and has no editor of its own. */
-  const unmatched = new Set<string>();
+  /** Documents merged with the game's, where the creator's version stayed in an entry both changed. */
+  const overlapped = new Set<string>();
   const pendingRebases: {
     before: GameStep;
     after: GameStep;
@@ -930,15 +931,18 @@ export function openProjectDrafts(input: {
       !(savedCommits.has(move.commit) && move.commit !== recoveredRenumber?.commit)
     );
   }
-  /** Judge one edit against its own part of the game as it stands. Writes nothing. */
-  function judge(draft: PartDraft): void {
+  /**
+   * Judge one edit against its own part of the game as it stands. Writes nothing: a document
+   * merged here is held in memory and its stored record follows with the next save.
+   */
+  function judge(draft: PartDraft): PartDraft {
     const { key } = draft;
     held.delete(key);
-    unmatched.delete(key);
+    overlapped.delete(key);
     const image = input.currentImage?.();
     // A row that names no game at all stays as it is.
     if (draft.basePart === undefined && (draft.baseImage === undefined || image === undefined))
-      return;
+      return draft;
     const game = readPart!(key);
     const verdict = judgePartDraft({
       key,
@@ -953,7 +957,19 @@ export function openProjectDrafts(input: {
     });
     if (verdict === "choose") held.set(key, "waiting");
     else if (verdict === "remove") held.set(key, "removed");
-    else if (verdict === "keepUnmatched") unmatched.add(key);
+    else if (verdict === "merge") {
+      // Only a hash of the text the edit was typed over is left, so nothing is taken out.
+      const merged = mergeDocumentDraft(key, undefined, game, draft.content);
+      if (merged.overlap) overlapped.add(key);
+      const { baseImage: _older, ...kept } = draft;
+      return (drafts[key] = {
+        ...kept,
+        ...(image === undefined ? {} : { baseImage: image }),
+        basePart: partBaseOf(game),
+        content: merged.content,
+      });
+    }
+    return draft;
   }
   function fromOlderGame(entry: Pick<TransferredPartDraftEntry, "baseImage">): boolean {
     return (
@@ -985,8 +1001,7 @@ export function openProjectDrafts(input: {
       content: entry.content instanceof Uint8Array ? entry.content.slice() : entry.content,
     };
     drafts[entry.key] = draft;
-    if (readPart !== undefined && draft.renumber === undefined) judge(draft);
-    return draft;
+    return readPart !== undefined && draft.renumber === undefined ? judge(draft) : draft;
   }
   const initialTransfer = input.transferFrom?.synchronousTransferSnapshot();
   if (
@@ -2217,7 +2232,7 @@ export function openProjectDrafts(input: {
               ? partBaseOf(game)
               : undefined;
       held.delete(key);
-      unmatched.delete(key);
+      overlapped.delete(key);
       if (taken.has(key)) {
         // Update wrote this part from this edit. Typing that went on meanwhile stands on it.
         follow(draft, samePartContent(key, draft.content, game) ? base : partBaseOf(game));
@@ -2226,16 +2241,18 @@ export function openProjectDrafts(input: {
       const verdict = judgePartDraft({ key, base, game, draft: draft.content });
       if (verdict === "hidden" || verdict === "keep") follow(draft, base);
       else if (verdict === "remove") held.set(key, "removed");
-      else if (
-        key === "world" &&
-        base !== undefined &&
-        base === partBaseOf(before.read ? before.read(key) : before.world)
-      )
-        // The world merges field by field whenever the text it was typed over is at hand.
-        follow(draft, partBaseOf(game), true);
-      else if (verdict === "keepUnmatched") {
-        unmatched.add(key);
-        follow(draft, partBaseOf(game), false);
+      else if (verdict === "merge") {
+        // Entry by entry against the text the edit was typed over, when that text is at hand.
+        const typed = before.read ? before.read(key) : key === "world" ? before.world : undefined;
+        const merged = mergeDocumentDraft(
+          key,
+          base !== undefined && base === partBaseOf(typed) ? { content: typed } : undefined,
+          game,
+          draft.content,
+        );
+        if (merged.overlap) overlapped.add(key);
+        changes.push({ key, content: merged.content });
+        bases.set(key, partBaseOf(game));
       } else held.set(key, "waiting");
     }
     if (!changes.length) {
@@ -2491,7 +2508,7 @@ export function openProjectDrafts(input: {
         /** Parts whose edit waits for the creator to choose a version. */
         waiting: Object.keys(drafts).filter((key) => held.get(key) === "waiting"),
         /** Parts whose edit stays although the game it was typed over is unknown. */
-        unmatched: Object.keys(drafts).filter((key) => unmatched.has(key)),
+        overlapping: Object.keys(drafts).filter((key) => overlapped.has(key)),
         busy,
         pending:
           pending.size > 0 || pendingRetirement !== undefined || recoveredRenumber !== undefined,

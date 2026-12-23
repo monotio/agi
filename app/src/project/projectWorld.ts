@@ -1,4 +1,5 @@
 import { sameProjectContent, type ProjectContent } from "../../../src/authoring/projectContent.ts";
+import { mergeDocumentDraft } from "./projectDocumentMerge.ts";
 
 function world(content: ProjectContent | null | undefined): Record<string, unknown> {
   const value: unknown = JSON.parse(content == null ? "{}" : String(content));
@@ -56,32 +57,5 @@ export function rebaseWorldDraft(
   after: ProjectContent | undefined,
   draft: ProjectContent | null,
 ): ProjectContent | null {
-  if (typeof draft !== "string") return draft;
-  function merge(base: unknown, next: unknown, local: unknown): unknown {
-    if (JSON.stringify(ordered(base)) === JSON.stringify(ordered(local))) return next;
-    if (
-      [base, next, local].every(
-        (value) => typeof value === "object" && value !== null && !Array.isArray(value),
-      )
-    ) {
-      const b = base as Record<string, unknown>;
-      const n = next as Record<string, unknown>;
-      const l = local as Record<string, unknown>;
-      return Object.fromEntries(
-        [...new Set([...Object.keys(b), ...Object.keys(n), ...Object.keys(l)])]
-          .map((key) => [key, merge(b[key], n[key], l[key])])
-          .filter(([, value]) => value !== undefined),
-      );
-    }
-    return local;
-  }
-  try {
-    const next = world(after);
-    const merged = merge(world(before), next, world(draft)) as Record<string, unknown>;
-    if (next["launches"] === undefined) delete merged["launches"];
-    else merged["launches"] = next["launches"];
-    return JSON.stringify(merged);
-  } catch {
-    return draft;
-  }
+  return mergeDocumentDraft("world", { content: before }, after, draft).content;
 }

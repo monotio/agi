@@ -133,8 +133,8 @@ export function useWorkspaceSession(input: {
   const writeConflict = ref(false);
   /** Parts whose unsaved edit waits because the game changed the same part. */
   const waitingEdits = shallowRef<readonly string[]>([]);
-  /** Parts whose unsaved edit is kept though the game it was made on is unknown. */
-  const unmatchedEdits = shallowRef<readonly string[]>([]);
+  /** Documents merged with the game's where the creator's version of an entry stayed. */
+  const overlappingEdits = shallowRef<readonly string[]>([]);
   const editingPaused = computed(() => writeConflict.value || engine.state.otherTab);
   watch(
     editingPaused,
@@ -276,7 +276,7 @@ export function useWorkspaceSession(input: {
       groupMetadata.value = { world: undefined, bindings: undefined };
       draftKeys = "";
       draftMembership.value = [];
-      waitingEdits.value = unmatchedEdits.value = [];
+      waitingEdits.value = overlappingEdits.value = [];
       draftError = "";
       sessionRef.value = next;
       if (active) {
@@ -532,8 +532,8 @@ export function useWorkspaceSession(input: {
     draftError = state.error;
     if (state.waiting.join("\0") !== waitingEdits.value.join("\0"))
       waitingEdits.value = state.waiting;
-    if (state.unmatched.join("\0") !== unmatchedEdits.value.join("\0"))
-      unmatchedEdits.value = state.unmatched;
+    if (state.overlapping.join("\0") !== overlappingEdits.value.join("\0"))
+      overlappingEdits.value = state.overlapping;
     // A waiting edit is unsaved work too: it counts, so Discard stays within reach.
     const pendingCount = new Set([...parts, ...state.waiting]).size;
     editor.changeCount.value = pendingCount;
@@ -1317,7 +1317,7 @@ export function useWorkspaceSession(input: {
     sessionOpen,
     writeConflict,
     waitingEdits,
-    unmatchedEdits,
+    overlappingEdits,
     editingPaused,
     actionBusy,
     imageBusy,

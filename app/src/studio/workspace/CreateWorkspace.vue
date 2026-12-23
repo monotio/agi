@@ -192,7 +192,7 @@ const {
   sessionOpen,
   writeConflict,
   waitingEdits,
-  unmatchedEdits,
+  overlappingEdits,
   editingPaused,
   actionBusy,
   imageBusy,
@@ -308,7 +308,7 @@ function phoneLayout(event: MediaQueryListEvent): void {
 }
 phoneQuery.addEventListener("change", phoneLayout);
 // A temporary fold never writes the saved dock setting. Opening Parts beside the Agent lasts only while the Agent is open.
-const keptEdits = computed(() => keptEditsNotice(waitingEdits.value, unmatchedEdits.value));
+const keptEdits = computed(() => keptEditsNotice(waitingEdits.value, overlappingEdits.value));
 const autoFoldParts = computed(
   () => props.creating && workspace.compactAgent.value && !editor.partsOpen.value,
 );

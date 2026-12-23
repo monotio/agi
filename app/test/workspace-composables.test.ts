@@ -49,7 +49,7 @@ function fakeSession(name: string, documents: Record<string, ProjectContent>) {
       canUndo: false,
       canRedo: false,
       waiting: [],
-      unmatched: [],
+      overlapping: [],
     }),
     stage(changes: readonly ProjectChange[]) {
       staged.push(...changes);
