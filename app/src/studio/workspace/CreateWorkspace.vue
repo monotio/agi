@@ -199,6 +199,7 @@ const {
   writeConflict,
   waitingEdits,
   unknownEdits,
+  closedTabEdits,
   combinedEdits,
   overlappingEdits,
   chooseWaitingEdit,
@@ -1006,6 +1007,14 @@ onBeforeUnmount(() => {
         <UiButton v-else-if="missingRoomNotice" @click="editor.startFromBeginning"
           >From the beginning</UiButton
         >
+        <template v-else-if="closedTabEdits.length">
+          <UiButton data-testid="closed-tab-download" @click="editor.downloadUnsavedEdits"
+            >Download unsaved edits</UiButton
+          >
+          <UiButton data-testid="closed-tab-discard" @click="editor.discardAsked.value = true"
+            >Discard changes</UiButton
+          >
+        </template>
         <UiButton v-else-if="!writeConflict" @click="retrySave">Retry</UiButton>
       </p>
     </Teleport>

@@ -611,6 +611,64 @@ test("discard refuses a different tab's newer draft receipt", async () => {
   }
 });
 
+// Two tabs edited the same part and both closed. The project then opened locked every time,
+// because Discard refused the closed tab's edit. A tab that is still open keeps its protection.
+test("Discard works once the tab that left another version of an edit is closed", async (t) => {
+  const projectId = "discard-closed-tab";
+  const storage = journal();
+  const first = open(projectId, storage, "base");
+  t.after(() => first.dispose());
+  await first.ready;
+  first.stage([{ key: "notes", content: "first" }]);
+  await first.flush();
+  const second = open(projectId, storage, "base");
+  t.after(() => second.dispose());
+  await second.ready;
+  second.stage([{ key: "notes", content: "first, then the second tab" }]);
+  await second.flush();
+  first.stage([{ key: "notes", content: "first, then the first tab" }]);
+  await assert.rejects(first.flush(), /changed in another tab/);
+
+  // The first tab is still open: a third page neither shows nor discards its edit.
+  const beside = open(projectId, storage, "base");
+  t.after(() => beside.dispose());
+  await beside.ready;
+  assert.deepEqual(beside.leftovers(), []);
+  await assert.rejects(beside.clear(), /A draft changed in another tab/);
+  assert.equal(storage.length, 1);
+  beside.dispose();
+
+  first.dispose();
+  second.dispose();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const reopened = open(projectId, storage, "base");
+  t.after(() => reopened.dispose());
+  await reopened.ready;
+  assert.equal(reopened.status().conflict, true);
+  assert.equal(
+    reopened.status().error,
+    "A draft changed in another tab that is now closed. Download your unsaved edits to keep both versions, then choose Discard changes.",
+  );
+  assert.deepEqual(reopened.changes(), [{ key: "notes", content: "first, then the second tab" }]);
+  assert.deepEqual(reopened.leftovers(), [{ key: "notes", content: "first, then the first tab" }]);
+
+  await reopened.clear();
+  assert.deepEqual(reopened.changes(), []);
+  assert.deepEqual(reopened.leftovers(), []);
+  assert.equal(reopened.status().conflict, false);
+  assert.equal(reopened.status().error, "");
+  assert.equal(storage.length, 0, "the closed tab's journal is gone");
+  // The project is editable again, and stays so the next time it opens.
+  reopened.stage([{ key: "notes", content: "a fresh start" }]);
+  await reopened.flush();
+  reopened.dispose();
+  const again = open(projectId, storage, "base");
+  t.after(() => again.dispose());
+  await again.ready;
+  assert.equal(again.status().conflict, false);
+  assert.deepEqual(again.changes(), [{ key: "notes", content: "a fresh start" }]);
+});
+
 for (const relation of ["child", "sibling", "branch from an ancestor"] as const)
   test(`Discard preserves a ${relation} journal beside the saved draft`, async (t) => {
     const projectId = `discard-mixed-journals-${relation.split(" ")[0]}`;

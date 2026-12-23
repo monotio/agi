@@ -108,6 +108,11 @@ tab's unsaved edits, then opens the game as it was last saved, so that tab shows
 changed. If its edits cannot be saved, the tab stays as it is and offers **Download unsaved edits**
 and **Retry**.
 
+When two tabs changed the same part and the tab whose edit was refused has closed, the project opens
+read-only and says so. **Download unsaved edits** holds both versions, and **Discard changes**
+returns the parts to the game's last update so you can go on. While the other tab is open, switch
+to it instead.
+
 ## Editors
 
 ### PICTURE

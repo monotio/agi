@@ -58,6 +58,7 @@ function fakeSession(name: string, documents: Record<string, ProjectContent>) {
       overlapping: [],
     }),
     waiting: () => waitingEdits.map((change) => ({ ...change })),
+    leftovers: () => [],
     stage(changes: readonly ProjectChange[]) {
       staged.push(...changes);
       for (const listener of draftListeners) listener();

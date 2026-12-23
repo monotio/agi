@@ -271,6 +271,8 @@ interface DraftArrival extends DraftMove {
   readonly receipt: string | null;
 }
 const draftConflict = "A draft changed in another tab. Download your unsaved edits, then reopen.";
+const closedTabConflict =
+  "A draft changed in another tab that is now closed. Download your unsaved edits to keep both versions, then choose Discard changes.";
 /** Another page changed the same edits or the same game: this page must not write over it. */
 class PartDraftConflict extends Error {}
 const moveConflictError =
@@ -749,6 +751,9 @@ export function openProjectDrafts(input: {
   const drafts: Record<string, PartDraft> = {};
   const receipts: Record<string, string> = {};
   const recoveredJournals: Record<string, { key: string; raw: string }[]> = {};
+  /** Edits of closed tabs that took another course than the stored edit of the same part. */
+  const leftovers: { key: string; path: string; raw: string; content: ProjectContent | null }[] =
+    [];
   const pending = new Set<string>();
   /**
    * Edits kept out of `changes()`: `waiting` for the creator to choose between the edit and the
@@ -889,6 +894,9 @@ export function openProjectDrafts(input: {
           if (!observed.has(receipt)) retirements.receipts.delete(receipt);
     }
     return { retirements, journals };
+  }
+  function leftBy(entry: { path: string; raw: string }): boolean {
+    return leftovers.some((left) => left.path === entry.path && left.raw === entry.raw);
   }
   function ownsJournal(key: string, entry: NonNullable<ReturnType<typeof journalPart>>) {
     return (
@@ -1239,8 +1247,12 @@ export function openProjectDrafts(input: {
           error = "Browser storage could not keep a recovery copy. Retry saving before closing.";
         }
       } else {
+        // The tab that wrote this is closed, and the stored edit took another course. The
+        // page shows the stored edit. This one stays in its journal for Download unsaved
+        // edits until the creator discards.
+        leftovers.push({ key: recovered.key, path: key, raw, content: recovered.content });
+        if (!blocked) error = closedTabConflict;
         blocked = true;
-        error = draftConflict;
       }
     };
     // The destination can be typed into after the transaction chose the source
@@ -1998,6 +2010,7 @@ export function openProjectDrafts(input: {
                   const owned = ownsJournal(key, entry);
                   if (entry.key !== key && !owned) continue;
                   if (!matches && !owned) continue;
+                  if (explicitDiscard && leftBy(entry)) continue;
                   const known =
                     owned ||
                     (entry.seedReceipt &&
@@ -2022,6 +2035,13 @@ export function openProjectDrafts(input: {
                 if (matches && previous !== undefined && key !== move?.from && key !== move?.to)
                   nextDiscarded.set(key, previous.receipt);
               }
+              // Discard takes the edits of closed tabs too: no page can save them any more.
+              if (explicitDiscard)
+                for (const entry of journals.values()) {
+                  if (!leftBy(entry)) continue;
+                  retireJournalEntry(entry, retirements);
+                  discardedJournals.push({ key: entry.path, raw: entry.raw });
+                }
               if (nextDiscarded.size > 0) {
                 for (const entry of journals.values()) {
                   const previous = retirements.discarded.get(entry.key);
@@ -2176,6 +2196,7 @@ export function openProjectDrafts(input: {
       }
       if (move !== undefined && renumber?.operation.from === move.from) renumber = undefined;
       if (move !== undefined) landed = undefined;
+      if (explicitDiscard) leftovers.length = 0;
       if (expectedEditVersion === creatorEditVersion) {
         error = "";
         blocked = false;
@@ -2683,6 +2704,10 @@ export function openProjectDrafts(input: {
       );
     },
     /** Edits kept apart from `changes()` until the creator chooses a version of their part. */
+    /** Other versions of unsaved edits, left by tabs that are closed. The page shows none of them. */
+    leftovers(): readonly ProjectChange[] {
+      return cloneChanges(leftovers);
+    },
     waiting(): readonly ProjectChange[] {
       return Object.values(drafts)
         .filter(({ key }) => held.get(key) === "waiting")

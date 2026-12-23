@@ -147,6 +147,8 @@ export function useWorkspaceSession(input: {
   const combinedEdits = shallowRef<readonly string[]>([]);
   /** Waiting parts for which the app only knows that the two versions differ. */
   const unknownEdits = shallowRef<readonly string[]>([]);
+  /** Parts with another version of their edit that a closed tab left in this browser. */
+  const closedTabEdits = shallowRef<readonly string[]>([]);
   /** Documents merged with the game's where the creator's version of an entry stayed. */
   const overlappingEdits = shallowRef<readonly string[]>([]);
   const editingPaused = computed(() => writeConflict.value || engine.state.otherTab);
@@ -574,6 +576,8 @@ export function useWorkspaceSession(input: {
       combinedEdits.value = state.combined;
     if (state.unknown.join("\0") !== unknownEdits.value.join("\0"))
       unknownEdits.value = state.unknown;
+    const left = drafts.leftovers().map(({ key }) => key);
+    if (left.join("\0") !== closedTabEdits.value.join("\0")) closedTabEdits.value = left;
     if (state.overlapping.join("\0") !== overlappingEdits.value.join("\0"))
       overlappingEdits.value = state.overlapping;
     // A waiting edit is unsaved work too: it counts, so Discard stays within reach.
@@ -894,6 +898,8 @@ export function useWorkspaceSession(input: {
       editor.problemCount.value = 0;
       editor.error.value = "";
       draftChanged(true);
+      // Discarding a closed tab's edit ends the pause it caused.
+      refresh();
     } finally {
       finish();
     }
@@ -1356,6 +1362,13 @@ export function useWorkspaceSession(input: {
       if (key.startsWith("sound:"))
         for (const change of editorChanges(key, value, buffers["music"]))
           buffers[change.key] = change.content!;
+    // A closed tab's other version of an edit travels beside the one this page shows.
+    const versions: Record<string, number> = {};
+    for (const { key, content } of session?.drafts().leftovers() ?? []) {
+      if (content === null) continue;
+      const version = (versions[key] = (versions[key] ?? 0) + 1);
+      buffers[`${key}-from-closed-tab${version > 1 ? `-${version}` : ""}`] = content;
+    }
     return buffers;
   };
   editor.unsavedEdits.value = unsavedEditsCallback;
@@ -1409,6 +1422,7 @@ export function useWorkspaceSession(input: {
     writeConflict,
     waitingEdits,
     unknownEdits,
+    closedTabEdits,
     combinedEdits,
     overlappingEdits,
     chooseWaitingEdit,
