@@ -15,7 +15,8 @@ budget covers agent requests and generated images. The app shows actual spending
 reports it, for example **$0.14 / $5 spent**.
 
 The request in flight finishes before the agent pauses at the budget, so spending can pass it.
-**Continue** adds another task budget. **Stop** pauses the task and keeps its work, and so does a
+**Continue** adds another task budget. A task keeps the budget it began with, so a new one in AI
+settings counts from the next task. **Stop** pauses the task and keeps its work, and so does a
 request that fails: go on with **Continue** or **Try again**, send a message, or **Discard** the
 unfinished work. For models whose prices the app does not list, check your provider's usage page.
 
