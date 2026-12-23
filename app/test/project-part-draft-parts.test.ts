@@ -1216,3 +1216,146 @@ for (const version of ["edit", "game"] as const)
       reopened.dispose();
     }
   });
+
+// The rule: a Change number that the tab did not finish is finished at the next visit, whatever
+// happened to the game in between. If the game was saved again since, a new room for example,
+// no page can stand on the move's own game any more, so each edit lands on its own part. The
+// project is never locked and every edit is kept.
+function interruptedNumberChange(projectId: string) {
+  const storage = journal();
+  const saved = game({ "logic:1": "room one", notes: "plan" });
+  const operation = {
+    from: "logic:1",
+    to: "logic:2",
+    commit: "move",
+    before: saved.image(),
+    after: "game-1",
+  };
+  const commit = (id: string, parent: string | null, changed: string[]) => ({
+    id,
+    parent,
+    label: id,
+    origin: "logic" as const,
+    author: "creator" as const,
+    time: 0,
+    documents: {},
+    changed,
+  });
+  const moved = commit(operation.commit, null, [operation.from, operation.to]);
+  const input = {
+    projectId,
+    lifetime: "initial",
+    journal: storage,
+    currentImage: saved.image,
+    read: saved.read,
+  };
+  return {
+    saved,
+    operation,
+    input,
+    /** The tab applies the edits, saves the move, and closes before its cleanup. */
+    async interrupt(typedDuringSave?: string) {
+      const drafts = openProjectDrafts(input);
+      await drafts.ready;
+      drafts.stage([{ key: "logic:1", content: "room one, edited" }]);
+      drafts.stage([{ key: "notes", content: "new plan" }]);
+      const version = drafts.editVersion();
+      await drafts.prepareRenumber(operation, version);
+      changeLive(
+        drafts,
+        saved,
+        { "logic:1": undefined, "logic:2": "room one, edited", notes: "new plan" },
+        ["logic:1", "logic:2", "notes"],
+      );
+      assert.equal(saved.image(), operation.after);
+      if (typedDuringSave !== undefined) {
+        drafts.stage([{ key: operation.from, content: typedDuringSave }]);
+        drafts.stage([{ key: "notes", content: "newer plan" }]);
+      }
+      await drafts.flush();
+      drafts.dispose();
+    },
+    history: (roomBuilt: boolean) => ({
+      cursor: roomBuilt ? "room" : operation.commit,
+      commits: roomBuilt ? [moved, commit("room", operation.commit, ["logic:3"])] : [moved],
+    }),
+  };
+}
+
+for (const typed of [false, true])
+  test(`a number change interrupted before a new room was built is finished without a lock (${typed ? "typing during the save" : "no later typing"})`, async () => {
+    const setup = interruptedNumberChange(`parts-renumber-moved-on-${typed}`);
+    await setup.interrupt(typed ? "typed during the save" : undefined);
+    // The game is saved again before the creator returns to Create.
+    setup.saved.change("logic:3", "generated room");
+    const reopened = openProjectDrafts({ ...setup.input, savedHistory: setup.history(true) });
+    try {
+      await reopened.ready;
+      assert.equal(reopened.status().error, "");
+      assert.equal(reopened.status().conflict, false);
+      assert.equal(reopened.isBlocked(), false);
+      // Applied edits leave nothing behind. Later typing is kept: Notes as an ordinary edit, and
+      // the moved LOGIC at its new number, where the creator chooses between it and the game's.
+      assert.deepEqual(contents(reopened.changes()), typed ? { notes: "newer plan" } : {});
+      assert.deepEqual(
+        contents(reopened.waiting()),
+        typed ? { "logic:2": "typed during the save" } : {},
+      );
+      assert.deepEqual(reopened.status().unknown, typed ? ["logic:2"] : []);
+      await reopened.flush();
+      assert.equal(reopened.status().error, "");
+      assert.equal(
+        row(setup.input.projectId, "logic:1"),
+        undefined,
+        "nothing is left at the old number",
+      );
+      // The creator goes on editing and saving.
+      reopened.stage([{ key: "notes", content: "after the visit" }]);
+      await reopened.flush();
+      assert.equal(contents(reopened.changes())["notes"], "after the visit");
+    } finally {
+      reopened.dispose();
+    }
+    // The next visit finds the same edits and no move left to finish.
+    const again = openProjectDrafts({ ...setup.input, savedHistory: setup.history(true) });
+    try {
+      await again.ready;
+      assert.equal(again.status().error, "");
+      assert.equal(again.isBlocked(), false);
+      assert.deepEqual(contents(again.changes()), { notes: "after the visit" });
+      assert.deepEqual(
+        contents(again.waiting()),
+        typed ? { "logic:2": "typed during the save" } : {},
+      );
+      await again.clear();
+    } finally {
+      again.dispose();
+    }
+  });
+
+test("a page on another game leaves an interrupted number change for the matching game", async () => {
+  const setup = interruptedNumberChange("parts-renumber-stale-page");
+  await setup.interrupt("typed during the save");
+  // No save since the move: a page whose game is not the moved one is behind, and must wait.
+  const stale = openProjectDrafts({
+    ...setup.input,
+    currentImage: () => "another-game",
+    savedHistory: setup.history(false),
+  });
+  await stale.ready;
+  assert.equal(stale.status().conflict, true);
+  await assert.rejects(stale.flush(), /another tab/);
+  stale.dispose();
+  const matching = openProjectDrafts({ ...setup.input, savedHistory: setup.history(false) });
+  try {
+    await matching.ready;
+    assert.equal(matching.status().error, "");
+    assert.deepEqual(contents(matching.changes()), {
+      "logic:2": "typed during the save",
+      notes: "newer plan",
+    });
+    await matching.clear();
+  } finally {
+    matching.dispose();
+  }
+});
