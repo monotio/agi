@@ -753,11 +753,39 @@ function followUnsupportedProjectRoute(): boolean {
 }
 
 /**
+ * The catalog game a link names, by its id or by the address its library copy
+ * gets (`catalog-<id>-<version>`). An older version's link names it too.
+ */
+function catalogGameNamed(key: string): string | undefined {
+  return lib.catalogEntries.value
+    .filter(
+      ({ id, version }) =>
+        key === id ||
+        key === `catalog-${id}-${version}` ||
+        (key.startsWith(`catalog-${id}-`) && /^\d/.test(key.slice(`catalog-${id}-`.length))),
+    )
+    .sort((a, b) => b.id.length - a.id.length)[0]?.id;
+}
+
+/** The site's own game list loads beside startup; a link to one of its games waits for it. */
+async function hostedCatalogSettled(): Promise<void> {
+  if (!lib.hostedCatalogBusy.value) return;
+  await new Promise<void>((resolve) => {
+    const stop = watch(lib.hostedCatalogBusy, (busy) => {
+      if (busy) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
+/**
  * A cold `#play/<target>` or `#create/<target>` whose game has no pending
  * autosave: a link opened or pasted opens the stored library project or
  * installed edition it names (its own autosave, or a fresh boot). A reload
- * keeps landing on Home, which offers the game, as it always has. A game
- * this browser does not hold gets a note either way.
+ * keeps landing on Home, which offers the game, as it always has. A catalog
+ * game this browser does not hold yet is added and played; any other gets a
+ * note.
  */
 async function openRoutedGame(key: string): Promise<void> {
   const stored = lib.savedGames.value.find((game) => game.projectId === key);
@@ -768,7 +796,17 @@ async function openRoutedGame(key: string): Promise<void> {
     ),
   );
   if (!stored && !installed) {
-    routeNote.value = "That game isn't in this browser.";
+    const hash = location.hash;
+    let catalog = catalogGameNamed(key);
+    if (catalog === undefined) {
+      await hostedCatalogSettled();
+      // Another address or game took over while the list loaded.
+      if (appUnmounted || location.hash !== hash || state.phase !== "idle") return;
+      catalog = catalogGameNamed(key);
+    }
+    if (catalog !== undefined) return lib.playCatalogGame(catalog);
+    routeNote.value =
+      "That game isn't in this browser. Ask the person who shared it for the Playable game file, then use Add game.";
     return;
   }
   const navigation = performance.getEntriesByType("navigation")[0];

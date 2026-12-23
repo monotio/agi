@@ -340,7 +340,9 @@ test("a cold deep link boots the stored game it names, or says it is not in this
   await page.goto("about:blank");
   await page.goto("/#play/not-in-this-browser");
   const note = page.getByTestId("route-note");
-  await expect(note).toHaveText("That game isn't in this browser.");
+  await expect(note).toHaveText(
+    "That game isn't in this browser. Ask the person who shared it for the Playable game file, then use Add game.",
+  );
   await expect(page.getByTestId("intro-primary")).toBeVisible();
   await expect.poll(() => page.evaluate(() => location.hash)).toBe("");
 });
