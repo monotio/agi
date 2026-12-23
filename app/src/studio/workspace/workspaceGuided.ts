@@ -55,12 +55,9 @@ export function prepareWorkspaceAction(
     case "add-room":
       return prepareGuidedAddRoom(context, { title: action.title });
     case "make-room":
-      return prepareGuidedAddRoom(
-        context,
-        action.key.startsWith("picture:")
-          ? { existingPicture: Number(action.key.slice(8)) }
-          : { egoView: Number(action.key.slice(5)) },
-      );
+      return prepareGuidedAddRoom(context, {
+        existingPicture: Number(action.key.slice("picture:".length)),
+      });
     case "place-ego":
       return prepareGuidedPlaceEgo(context, action);
     case "response": {

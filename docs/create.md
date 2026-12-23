@@ -40,7 +40,7 @@ the stage.
   **Game**.
 - **Focus** gives an editor the whole workspace while the game keeps running. Toggle it again, or
   press Escape twice, to return. Focus is remembered for each editor type.
-- **Play** enters the room using its selected Launch. Unused art opens with **Make it a room**.
+- **Play** enters the room using its selected Launch. An unused PICTURE opens with **Make it a room**.
 - **Game state** in the parts list names the game's flags and variables, with Rename.
 - **Explainers** sit beside resource headings and editor terms. Hover, focus or click a **?** for
   its help line; editor explainers link to their Help topic.
