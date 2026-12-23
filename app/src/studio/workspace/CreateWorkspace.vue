@@ -198,6 +198,7 @@ const {
   sessionOpen,
   writeConflict,
   waitingEdits,
+  unknownEdits,
   overlappingEdits,
   chooseWaitingEdit,
   editingPaused,
@@ -315,13 +316,16 @@ function phoneLayout(event: MediaQueryListEvent): void {
 }
 phoneQuery.addEventListener("change", phoneLayout);
 // A temporary fold never writes the saved dock setting. Opening Parts beside the Agent lasts only while the Agent is open.
-/** Waiting parts other than the open one, which shows its own choice. The next one is first. */
-const waitingElsewhere = computed(() => {
-  const waiting = waitingEdits.value;
-  const open = waiting.indexOf(editor.selected.value ?? "");
-  return open < 0 ? waiting : [...waiting.slice(open + 1), ...waiting.slice(0, open)];
-});
-const keptEdits = computed(() => keptEditsNotice(waitingElsewhere.value, overlappingEdits.value));
+/**
+ * The waiting parts to name in the notice. An open choice speaks for itself, so they are named
+ * again once it is made.
+ */
+const waitingElsewhere = computed(() =>
+  waitingEdits.value.includes(editor.selected.value ?? "") ? [] : waitingEdits.value,
+);
+const keptEdits = computed(() =>
+  keptEditsNotice(waitingElsewhere.value, overlappingEdits.value, unknownEdits.value),
+);
 /** Show the choice. A part the game deleted has no editor to load, so only the tab opens. */
 function openChoice(key: string): void {
   editor.open(key);
@@ -348,6 +352,7 @@ const waitingChoices = computed(() => {
       key,
       {
         edit: content,
+        changed: !unknownEdits.value.includes(key),
         game: snapshot.value?.read(key)?.content,
         editedWith: drafts!.editedWith(key).map((other) => documentLabel(other)),
       },
@@ -999,6 +1004,7 @@ onBeforeUnmount(() => {
         :label="documentLabel(key)"
         :game="waitingChoices[key]!.game"
         :edit="waitingChoices[key]!.edit"
+        :changed="waitingChoices[key]!.changed"
         :edited-with="waitingChoices[key]!.editedWith"
         :documents="gameDocuments"
         :profile="profile"

@@ -792,8 +792,42 @@ test("the notice names each part with two versions and each merged document", ()
   );
   assert.equal(
     keptEditsNotice(["logic:1", "notes"], ["world"]),
-    "LOGIC 1 and Notes changed in the game after your unsaved edits. Choose the version to keep. World changed in the game and in your unsaved edit. Your version is kept where the two differ.",
+    "LOGIC 1 and Notes changed in the game after your unsaved edits. Choose a version for each. World changed in the game and in your unsaved edit. Your version is kept where the two differ.",
   );
+});
+
+// An edit stored by 1.3.3 names no part of its own. The app then knows that the two versions
+// differ, and does not claim that the game changed the part.
+test("the notice does not say a part changed when only a difference is known", () => {
+  assert.equal(
+    keptEditsNotice(["logic:1"], [], ["logic:1"]),
+    "LOGIC 1 has two versions: the game's and your unsaved edit. Choose the version to keep.",
+  );
+  assert.equal(
+    keptEditsNotice(["logic:1", "logic:2", "notes"], [], ["logic:1", "logic:2"]),
+    "Notes changed in the game after your unsaved edit. LOGIC 1 and LOGIC 2 each have two versions: the game's and your unsaved edit. Choose a version for each.",
+  );
+});
+
+test("the store tells a part the game changed from one that only differs", async () => {
+  const projectId = "parts-unknown-base";
+  const saved = game({ "logic:1": "original", "logic:2": "second" });
+  storeReleasedRows(projectId, "0".repeat(64), { "logic:1": "typed in 1.3.3" });
+  const drafts = open(projectId, journal(), saved);
+  try {
+    await drafts.ready;
+    assert.deepEqual(drafts.status().waiting, ["logic:1"]);
+    assert.deepEqual(drafts.status().unknown, ["logic:1"]);
+    drafts.stage([{ key: "logic:2", content: "my second" }]);
+    changeLive(drafts, saved, { "logic:2": "the game's second" });
+    assert.deepEqual(drafts.status().waiting.toSorted(), ["logic:1", "logic:2"]);
+    assert.deepEqual(drafts.status().unknown, ["logic:1"], "LOGIC 2 is known to have changed");
+    drafts.choose("logic:1", "edit");
+    assert.deepEqual(drafts.status().unknown, []);
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
 });
 
 // World, Game state and the other documents without an editor change along with other parts.

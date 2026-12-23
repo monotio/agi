@@ -24,6 +24,8 @@ const props = defineProps<{
   game: ProjectContent | undefined;
   /** The creator's unsaved edit; `null` when the edit deletes the part. */
   edit: ProjectContent | null;
+  /** The game changed the part after the edit. False when only a difference is known. */
+  changed: boolean;
   /** Names of other parts whose unsaved edits were made together with this one. */
   editedWith: readonly string[];
   documents: Readonly<Record<string, ProjectContent>>;
@@ -33,6 +35,7 @@ const props = defineProps<{
 }>();
 defineEmits<{ choose: [version: "edit" | "game"] }>();
 
+const SIDES = ["The game's version", "My edit"] as const;
 const CodeDiff = defineAsyncComponent(() => import("../logic/AgentCodeDiff.vue"));
 const ResourceReview = defineAsyncComponent(() => import("../../agent/AgentResourceReview.vue"));
 
@@ -67,10 +70,16 @@ const happened = computed(() => {
     ? ` You edited it together with ${new Intl.ListFormat("en", { type: "conjunction" }).format(props.editedWith)}.`
     : "";
   if (props.game === undefined)
-    return `The game deleted ${props.label} after your unsaved edit. Keep my edit brings it back with your edit.${together}`;
+    return props.changed
+      ? `The game deleted ${props.label} after your unsaved edit. Keep my edit brings it back with your edit.${together}`
+      : `Your unsaved edit has ${props.label}, and the game has none. Keep my edit adds it to the game.${together}`;
   if (props.edit === null)
-    return `You deleted ${props.label}, and the game changed it after that. Keep my edit deletes it.${together}`;
-  return `${props.label} changed in the game after your unsaved edit. Choose the version to keep.${together}`;
+    return props.changed
+      ? `You deleted ${props.label}, and the game changed it after that. Keep my edit deletes it.${together}`
+      : `Your unsaved edit deletes ${props.label}, and the game still has it. Keep my edit deletes it.${together}`;
+  return props.changed
+    ? `${props.label} changed in the game after your unsaved edit. Choose the version to keep.${together}`
+    : `${props.label} has two versions: the game's and your unsaved edit. Choose the version to keep.${together}`;
 });
 
 const versions = useTemplateRef("versions");
@@ -115,12 +124,6 @@ onBeforeUnmount(() => observer?.disconnect());
     </header>
     <div ref="versions" class="waiting-choice__versions">
       <template v-if="previewed">
-        <p v-if="game !== undefined && edit !== null" class="waiting-choice__legend">
-          Before is the game's version. After is your edit.
-        </p>
-        <p v-else class="waiting-choice__legend">
-          {{ game === undefined ? "After is your edit." : "Before is the game's version." }}
-        </p>
         <Suspense>
           <ResourceReview
             :document-key="documentKey"
@@ -131,12 +134,13 @@ onBeforeUnmount(() => observer?.disconnect());
             :before-image="gameImage"
             :after-image="editImage"
             :profile="profile"
+            :side-names="SIDES"
           />
         </Suspense>
       </template>
       <template v-else-if="gameText !== undefined && editText !== undefined">
         <div v-if="columns" class="waiting-choice__sides" aria-hidden="true">
-          <span>The game's version</span><span>My edit</span>
+          <span>{{ SIDES[0] }}</span><span>{{ SIDES[1] }}</span>
         </div>
         <p v-else class="waiting-choice__legend">
           Lines marked − are the game's version. Lines marked + are your edit.

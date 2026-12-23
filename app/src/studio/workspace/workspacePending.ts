@@ -9,24 +9,33 @@ import { documentLabel } from "../../../../src/logic/numberedLabels.ts";
 
 /**
  * What the creator reads about edits the game also touched: `waiting` parts have two versions
- * to choose between, `overlapping` documents were merged with the creator's entries kept.
+ * to choose between, `overlapping` documents were merged with the creator's entries kept. For
+ * the `unknown` ones among the waiting parts the app only knows that the versions differ.
  */
 export function keptEditsNotice(
   waiting: readonly string[],
   overlapping: readonly string[],
+  unknown: readonly string[] = [],
 ): string {
   const names = (keys: readonly string[]) =>
     new Intl.ListFormat("en", { type: "conjunction" }).format(
       keys.map((key) => documentLabel(key)),
     );
+  const edits = (keys: readonly string[]) => (keys.length === 1 ? "edit" : "edits");
+  const changed = waiting.filter((key) => !unknown.includes(key));
+  const differing = waiting.filter((key) => unknown.includes(key));
   const lines: string[] = [];
-  if (waiting.length)
+  if (changed.length)
+    lines.push(`${names(changed)} changed in the game after your unsaved ${edits(changed)}.`);
+  if (differing.length)
     lines.push(
-      `${names(waiting)} changed in the game after your unsaved ${waiting.length === 1 ? "edit" : "edits"}. Choose the version to keep.`,
+      `${names(differing)} ${differing.length === 1 ? "has" : "each have"} two versions: the game's and your unsaved edit.`,
     );
+  if (waiting.length)
+    lines.push(waiting.length === 1 ? "Choose the version to keep." : "Choose a version for each.");
   if (overlapping.length)
     lines.push(
-      `${names(overlapping)} changed in the game and in your unsaved ${overlapping.length === 1 ? "edit" : "edits"}. Your version is kept where the two differ.`,
+      `${names(overlapping)} changed in the game and in your unsaved ${edits(overlapping)}. Your version is kept where the two differ.`,
     );
   return lines.join(" ");
 }

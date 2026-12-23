@@ -218,13 +218,13 @@ for (const version of ["edit", "game"] as const)
     await page.getByLabel("Game notes", { exact: true }).fill("Typed while LOGIC 1 waits");
     await workspaceSaved(page);
     await expect(page.getByTestId("kept-edits")).toContainText(
-      "LOGIC 1 changed in the game after your unsaved edit. Choose the version to keep.",
+      "LOGIC 1 has two versions: the game's and your unsaved edit. Choose the version to keep.",
     );
 
     const choice = await openChoice(page, "LOGIC 1");
     await expect(page.getByTestId("kept-edits")).toHaveCount(0);
     await expect(choice.getByTestId("waiting-edit-happened")).toHaveText(
-      "LOGIC 1 changed in the game after your unsaved edit. Choose the version to keep.",
+      "LOGIC 1 has two versions: the game's and your unsaved edit. Choose the version to keep.",
     );
     await expect(choice.getByText("The game's version", { exact: true })).toBeVisible();
     await expect(choice.getByText("My edit", { exact: true })).toBeVisible();
@@ -343,12 +343,19 @@ for (const layout of [
         "picture:1",
       ]);
 
-      // With no part open, the first waiting part shows its choice. The notice leads to the rest.
+      // With no part open, the first waiting part shows its choice. While a choice is open it
+      // is the only message; once it is made, the notice names the parts still waiting.
       const choice = page.getByTestId("waiting-edit-choice").filter({ visible: true });
       const seen: string[] = [];
       for (let part = 0; part < 3; part++) {
-        if (part > 0) await page.getByTestId("kept-edits-open").click();
+        if (part > 0) {
+          await expect(page.getByTestId("kept-edits")).toContainText(
+            part === 1 ? "each have two versions" : "has two versions",
+          );
+          await page.getByTestId("kept-edits-open").click();
+        }
         await expect(choice).toBeVisible();
+        await expect(page.getByTestId("kept-edits")).toHaveCount(0);
         // The part's own editing actions wait with its editor.
         await expect(page.getByTestId("workspace-context")).toHaveCount(0);
         const label = (await choice.getAttribute("aria-label"))!;
@@ -362,7 +369,7 @@ for (const layout of [
         seen.push(name);
         if (name === "logic") {
           await expect(happened).toHaveText(
-            "LOGIC 1 changed in the game after your unsaved edit. Choose the version to keep. You edited it together with PICTURE 1.",
+            "LOGIC 1 has two versions: the game's and your unsaved edit. Choose the version to keep. You edited it together with PICTURE 1.",
           );
           await expect(choice.locator(".monaco-diff-editor")).toContainText("TYPED_IN_133");
           // Two columns have a heading each; one column says which lines are whose.
@@ -375,13 +382,14 @@ for (const layout of [
             ),
           ).toHaveCount(layout.phone ? 1 : 0);
         } else if (name === "picture") {
-          await expect(
-            choice.getByText("Before is the game's version. After is your edit."),
-          ).toBeVisible();
-          await expect(choice.getByTestId("agent-art-review").locator("img")).toHaveCount(2);
+          const sides = choice.getByTestId("agent-art-review").locator("figure");
+          await expect(sides).toHaveCount(2);
+          await expect(sides.nth(0).locator("figcaption")).toHaveText("The game's version");
+          await expect(sides.nth(1).locator("figcaption")).toHaveText("My edit");
+          await expect(choice.getByText(/Before|After/)).toHaveCount(0);
         } else {
           await expect(happened).toHaveText(
-            "You deleted LOGIC 255, and the game changed it after that. Keep my edit deletes it.",
+            "Your unsaved edit deletes LOGIC 255, and the game still has it. Keep my edit deletes it.",
           );
           await expect(choice.getByText("The game's version:", { exact: true })).toBeVisible();
           await expect(choice.getByTestId("waiting-edit-only")).not.toBeEmpty();
@@ -397,7 +405,10 @@ for (const layout of [
         await page.screenshot({
           path: test.info().outputPath(`choice-${name}-${layout.size.width}.png`),
         });
+        await choice.getByRole("button", { name: "Keep my edit", exact: true }).click();
+        await expect(choice).toHaveCount(0);
       }
+      await expect(page.getByTestId("kept-edits")).toHaveCount(0);
       expect(seen.sort()).toEqual(["deleted", "logic", "picture"]);
     });
   });

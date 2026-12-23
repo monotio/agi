@@ -734,6 +734,13 @@ export function openProjectDrafts(input: {
   const unseededLocalBefore = new Map<string, { key: string; content: ProjectContent | null }>();
   /** Documents merged with the game's, where the creator's version stayed in an entry both changed. */
   const overlapped = new Set<string>();
+  /** Waiting parts whose typed-over text is unknown: the game may or may not have changed them. */
+  const unknownBase = new Set<string>();
+  const wait = (key: string, base: PartBase | undefined): void => {
+    held.set(key, "waiting");
+    if (base === undefined) unknownBase.add(key);
+    else unknownBase.delete(key);
+  };
   const pendingRebases: {
     before: GameStep;
     after: GameStep;
@@ -950,18 +957,14 @@ export function openProjectDrafts(input: {
     if (draft.basePart === undefined && (draft.baseImage === undefined || image === undefined))
       return draft;
     const game = readPart(key);
-    const verdict = judgePartDraft({
-      key,
-      base:
-        draft.basePart !== undefined
-          ? draft.basePart
-          : draft.baseImage === image
-            ? partBaseOf(game)
-            : undefined,
-      game,
-      draft: draft.content,
-    });
-    if (verdict === "choose") held.set(key, "waiting");
+    const base =
+      draft.basePart !== undefined
+        ? draft.basePart
+        : draft.baseImage === image
+          ? partBaseOf(game)
+          : undefined;
+    const verdict = judgePartDraft({ key, base, game, draft: draft.content });
+    if (verdict === "choose") wait(key, base);
     else if (verdict === "remove") held.set(key, "removed");
     else if (verdict === "merge") {
       // Only a hash of the text the edit was typed over is left, so nothing is taken out.
@@ -2235,7 +2238,7 @@ export function openProjectDrafts(input: {
         if (merged.overlap) overlapped.add(key);
         changes.push({ key, content: merged.content });
         bases.set(key, partBaseOf(game));
-      } else held.set(key, "waiting");
+      } else wait(key, base);
     }
     if (!changes.length) {
       if (all.length) notify();
@@ -2529,6 +2532,10 @@ export function openProjectDrafts(input: {
       return {
         /** Parts whose edit waits for the creator to choose a version. */
         waiting: Object.keys(drafts).filter((key) => held.get(key) === "waiting"),
+        /** Waiting parts that may or may not have changed in the game: only the versions differ. */
+        unknown: Object.keys(drafts).filter(
+          (key) => held.get(key) === "waiting" && unknownBase.has(key),
+        ),
         /** Documents merged with the game's where the creator's version of an entry stayed. */
         overlapping: Object.keys(drafts).filter((key) => overlapped.has(key)),
         /** Another page wrote first, so this page reads only until it reopens. */
