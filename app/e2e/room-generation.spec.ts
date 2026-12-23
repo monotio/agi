@@ -32,6 +32,14 @@ async function openGame(page: Page, mode: "Play" | "Create") {
     mimeType: "application/zip",
     buffer: Buffer.from(zip),
   });
+  // An import arrives with AI rooms off; the notice's switch turns them on.
+  const rooms = page.getByRole("switch", {
+    name: "AI makes new rooms when the hero walks into one",
+    exact: true,
+  });
+  await rooms.click();
+  await expect(rooms).toHaveAttribute("aria-checked", "true");
+  await expect(rooms).toBeEnabled();
   await page.getByTestId("btn-resume-cached").click();
   await expect(page.locator(".game-surface:visible")).toBeVisible();
   await expect.poll(async () => (await textHook(page)).modal).toBe("print");

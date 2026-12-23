@@ -59,9 +59,6 @@ export async function resolveLibraryImport(
   const known = await detectKnownGame(game.files);
   const revision = await gameRevision(game.files);
   const compatibility = effectiveProjectCompatibility(game, source);
-  // Only private authoring context can enable room generation.
-  const roomGeneration =
-    source !== "catalog" && game.project !== undefined && game.roomGeneration === true;
   const parent = game.metadata?.parent;
   if (!game.project || source === "catalog") {
     const candidates = listCachedGames().filter((entry) => {
@@ -69,7 +66,10 @@ export async function resolveLibraryImport(
       return (
         library?.revision === revision &&
         (game.profile === undefined || library.profile === game.profile) &&
-        entry.roomGeneration === roomGeneration &&
+        // A file always arrives with AI rooms off, so it joins only a game that
+        // has them off. Opening a catalog release again is the same game, with
+        // the choice the person made for it.
+        (catalog !== undefined || entry.roomGeneration === false) &&
         library.parent?.project === parent?.project &&
         library.parent?.revision === parent?.revision &&
         (!catalog ||
@@ -96,10 +96,10 @@ export async function resolveLibraryImport(
           return a && b && a.length === b.length && a.every((byte, i) => byte === b[i]);
         })
       )
-        return { known, revision, compatibility, roomGeneration, parent, existing: stored };
+        return { known, revision, compatibility, parent, existing: stored };
     }
   }
-  return { known, revision, compatibility, roomGeneration, parent, existing: null };
+  return { known, revision, compatibility, parent, existing: null };
 }
 
 /** Import only after inspection. Re-importing bytes never replaces a remix or private project. */
@@ -120,8 +120,11 @@ export async function addLibraryGame(
     (!/^[A-Za-z0-9._-]{1,80}$/.test(catalog.id) || !/^[A-Za-z0-9._+-]{1,80}$/.test(catalog.version))
   )
     throw new Error("The catalog release identifier is invalid.");
-  const { known, revision, compatibility, roomGeneration, parent, existing } =
-    await resolveLibraryImport(game, source, catalog);
+  const { known, revision, compatibility, parent, existing } = await resolveLibraryImport(
+    game,
+    source,
+    catalog,
+  );
   const selectedCompatibility = existing ? effectiveProjectCompatibility(existing) : compatibility;
   if (
     opening.legacyRoomMemory !== undefined &&
@@ -155,8 +158,7 @@ export async function addLibraryGame(
     ...(catalog ? { catalog } : {}),
     ...(known?.author && !game.metadata?.author ? { author: known.author } : {}),
     ...(game.profile ? { profile: game.profile } : {}),
-    // An unfinished world stays marked through every import and export,
-    // whether or not this copy may go on generating rooms.
+    // An unfinished world stays marked through every import and export.
     ...(game.workInProgress === true || game.roomGeneration === true
       ? { workInProgress: true as const }
       : {}),
@@ -190,7 +192,8 @@ export async function addLibraryGame(
       project: targetProjectId,
       revision,
     }),
-    roomGeneration,
+    // AI rooms spend the player's own budget, so no file turns them on.
+    roomGeneration: false,
     files: game.files,
     words: game.words,
     imported: true,

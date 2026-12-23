@@ -171,6 +171,8 @@ export function createGameLibrary(
   const folderInput = ref<HTMLInputElement>();
   const importBusy = ref(false);
   const importNotice = ref("");
+  /** The unfinished game the import notice names; its AI rooms switch shows beside the notice. */
+  const importedUnfinished = ref<ProjectId>();
   const libraryActionBusy = ref(false);
   const importError = ref("");
   const libraryActionError = ref("");
@@ -1235,6 +1237,7 @@ export function createGameLibrary(
     title: string,
     source: "zip" | "folder",
   ): Promise<{
+    projectId: ProjectId;
     stored: LibraryImportReport | null;
     copy: boolean;
     title: string;
@@ -1273,7 +1276,13 @@ export function createGameLibrary(
       !before.has(importedProjectId) &&
       revision !== undefined &&
       [...before.values()].includes(revision);
-    return { stored, copy, title: entry?.title ?? game.title ?? title, indexed: entry !== null };
+    return {
+      projectId: importedProjectId,
+      stored,
+      copy,
+      title: entry?.title ?? game.title ?? title,
+      indexed: entry !== null,
+    };
   }
 
   /**
@@ -1299,17 +1308,22 @@ export function createGameLibrary(
       ...(!indexed
         ? ["Free some browser storage and reload to see the project in your library."]
         : []),
-      ...(workInProgressNote(game) ? [workInProgressNote(game)] : []),
     ].join(" ");
   }
 
-  /** An unfinished world this copy cannot grow stops at unbuilt rooms. */
-  function workInProgressNote(game: OpenedGame): string {
-    const unfinished = game.workInProgress === true || game.roomGeneration === true;
-    const grows = game.project !== undefined && game.roomGeneration === true;
-    return unfinished && !grows
-      ? "It is a work in progress: exits to rooms not built yet stop the game."
-      : "";
+  /** Say what was added; an unfinished game also says that its AI rooms are off. */
+  function announceImport(
+    game: OpenedGame,
+    staged: Awaited<ReturnType<typeof stageLibraryGame>>,
+  ): void {
+    importNotice.value = importedNotice(game, staged);
+    if (game.workInProgress === true || game.roomGeneration === true)
+      importedUnfinished.value = staged.projectId;
+  }
+
+  function clearImportNotice(): void {
+    importNotice.value = "";
+    importedUnfinished.value = undefined;
   }
 
   /** "a", "a and b", "a, b and c". */
@@ -1364,7 +1378,7 @@ export function createGameLibrary(
     if (!file || importBusy.value) return;
     importBusy.value = true;
     importError.value = droppedWhileBusy ? BUSY_DROP : "";
-    importNotice.value = "";
+    clearImportNotice();
     try {
       if (file.size > MAX_GAME_ZIP_BYTES) throw new Error("Choose a game ZIP smaller than 128 MB.");
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -1381,7 +1395,7 @@ export function createGameLibrary(
       const game = await readGameFiles(entries);
       const name = file.name.replace(/\.zip$/i, "");
       const staged = await stageLibraryGame(game, name, "zip");
-      importNotice.value = importedNotice(game, staged);
+      announceImport(game, staged);
     } catch (error) {
       importError.value = String(error).replace(/^Error: /, "");
     } finally {
@@ -1400,7 +1414,7 @@ export function createGameLibrary(
       return;
     importBusy.value = true;
     importError.value = droppedWhileBusy ? BUSY_DROP : "";
-    importNotice.value = "";
+    clearImportNotice();
     try {
       const selected = files instanceof Map ? [...files.values()] : [...files];
       if (selected.length > 1024)
@@ -1426,7 +1440,7 @@ export function createGameLibrary(
         firstPath?.split("/")[0]?.replace(/\.(?:img|ima|dsk|td0|adf|po|2mg)$/i, "") ||
         "Imported game";
       const staged = await stageLibraryGame(game, title, "folder");
-      importNotice.value = importedNotice(game, staged);
+      announceImport(game, staged);
     } catch (error) {
       importError.value = String(error).replace(/^Error: /, "");
     } finally {
@@ -1447,7 +1461,7 @@ export function createGameLibrary(
     }
     importBusy.value = true;
     importError.value = "";
-    importNotice.value = "";
+    clearImportNotice();
     try {
       // The drop event's file/entry handles die with its dispatch: read
       // them synchronously here, then let the lazy resolver traverse.
@@ -1965,6 +1979,7 @@ export function createGameLibrary(
     folderInput,
     importBusy,
     importNotice,
+    importedUnfinished,
     importError,
     libraryActionBusy,
     libraryActionError,

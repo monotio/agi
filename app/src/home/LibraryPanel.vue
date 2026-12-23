@@ -14,6 +14,7 @@ import CatalogPanel from "./CatalogPanel.vue";
 import ProfileChoiceDialog from "./ProfileChoiceDialog.vue";
 import UiButton from "../ui/UiButton.vue";
 import CardDetailsDialog from "./CardDetailsDialog.vue";
+import RoomGenerationSetting from "./RoomGenerationSetting.vue";
 import GameCard from "./GameCard.vue";
 import SavedGameCard from "./SavedGameCard.vue";
 import UnsupportedProject from "./UnsupportedProject.vue";
@@ -50,6 +51,7 @@ const {
   importBusy,
   importError,
   importNotice,
+  importedUnfinished,
   zipInput,
   folderInput,
   selectedTemplateId,
@@ -79,6 +81,16 @@ function openEarlierProgress(event: MouseEvent): void {
     }),
   );
 }
+
+/** The unfinished game just imported, read live so its AI rooms switch shows the stored choice. */
+const unfinishedImport = computed(() =>
+  savedGames.value.find((game) => game.projectId === importedUnfinished.value),
+);
+const importMessage = computed(() =>
+  importedUnfinished.value && !unfinishedImport.value?.roomGeneration
+    ? `${importNotice.value} AI rooms are off, so exits to rooms not built yet stop the game.`
+    : importNotice.value,
+);
 
 /** The tutorial's library copy shows on the tutorial's own card. */
 const shelfSavedGames = computed(() => {
@@ -235,14 +247,16 @@ function startCreating(templateId: string): void {
     >
       {{ importError }}
     </p>
-    <p
-      v-if="importNotice"
-      role="status"
-      class="shelf-message shelf-message--ok"
-      data-testid="game-import-ready"
-    >
-      {{ importNotice }}
-    </p>
+    <div v-if="importNotice" class="shelf-message shelf-message--ok">
+      <p role="status" data-testid="game-import-ready">{{ importMessage }}</p>
+      <RoomGenerationSetting
+        v-if="unfinishedImport"
+        :key="unfinishedImport.projectId"
+        :project-id="unfinishedImport.projectId"
+        :enabled="unfinishedImport.roomGeneration === true"
+        :generation="unfinishedImport.generation"
+      />
+    </div>
 
     <div class="shelf-grid" data-testid="saved-game-gallery">
       <TutorialCard />

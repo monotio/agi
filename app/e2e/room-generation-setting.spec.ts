@@ -1,4 +1,9 @@
 import { expect, test } from "./test.ts";
+import { createContainer } from "../../src/container/container.ts";
+import { assembleLogic } from "../../src/logic/assembler.ts";
+import { buildWordsTok } from "../../src/logic/words.ts";
+import { buildProjectZip } from "../src/archive/projectArchive.ts";
+import { testProjectId } from "../test/identity.ts";
 import {
   configureAi,
   isolateStorage,
@@ -99,6 +104,81 @@ for (const width of [1440, 390]) {
     await persisted.click();
     await expect(persisted).toBeEnabled();
     await expect(persisted).toHaveAttribute("aria-checked", "false");
+  });
+}
+
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+] as const) {
+  test(`an imported project asks AI for no room until the player turns AI rooms on ${width}`, async ({
+    page,
+  }) => {
+    const game = createContainer();
+    const dictionary = new Map([["east", 10]]);
+    for (const [num, source] of [
+      [0, "if (equaln(v0,0)) { new.room(1); } call.v(v0); return;"],
+      [
+        1,
+        'if (isset(f5)) { display(4,2,"Room one."); accept.input(); } if (said("east")) { new.room(2); } return;',
+      ],
+    ] as const)
+      game.putResource("logic", num, assembleLogic(source, { dictionary }).payload);
+    game.putFile("WORDS.TOK", buildWordsTok([{ word: "east", id: 10 }]));
+    const archive = await buildProjectZip({
+      projectId: testProjectId("shared-world"),
+      title: "Shared world",
+      authoredAt: new Date(0).toISOString(),
+      provider: "openai",
+      model: "gpt-6-astra",
+      roomGeneration: true,
+      files: Object.fromEntries(game.files),
+      words: [["east", 10]],
+    });
+    let requests = 0;
+    await page.route("**/api/openai/**", (route) => {
+      requests++;
+      return route.fulfill({ status: 400, json: { error: { message: "Intercepted" } } });
+    });
+    await page.setViewportSize({ width, height });
+    await isolateStorage(page);
+    await page.goto("/");
+    await configureAi(page, { provider: "openai", key: "test-placeholder" });
+    await page.getByTestId("game-zip-input").setInputFiles({
+      name: "shared-world.zip",
+      mimeType: "application/zip",
+      buffer: Buffer.from(archive),
+    });
+    const notice = page.getByTestId("game-import-ready");
+    await expect(notice).toHaveText(
+      "Shared world added to your library. AI rooms are off, so exits to rooms not built yet stop the game.",
+    );
+    const setting = page.getByRole("switch", { name: label, exact: true });
+    await expect(setting).toHaveAttribute("aria-checked", "false");
+    await setting.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      animations: "disabled",
+      scale: "css",
+      path: test.info().outputPath(`import-notice-${width}.png`),
+    });
+    const card = savedGameCard(page, "Shared world");
+    await card.getByTestId("btn-resume-cached").click();
+    await waitForRoom(page, 1);
+    await page.getByTestId("input-line").fill("east");
+    await page.getByTestId("input-line").press("Enter");
+    // The game stops at the unbuilt room and Home says why.
+    await expect(page.getByText("logic resource 2 not in container")).toBeVisible();
+    expect(requests, "playing the imported game asks AI for nothing").toBe(0);
+
+    await setting.click();
+    await expect(setting).toHaveAttribute("aria-checked", "true");
+    await expect(notice).toHaveText("Shared world added to your library.");
+    await page.reload();
+    await card.getByTestId("btn-resume-cached").click();
+    await waitForRoom(page, 1);
+    await page.getByTestId("input-line").fill("east");
+    await page.getByTestId("input-line").press("Enter");
+    await expect.poll(() => requests, "the player's own choice is kept").toBeGreaterThan(0);
   });
 }
 

@@ -26,6 +26,7 @@ import { bindSavedProgressTarget } from "../src/project/progressBinding.ts";
 import {
   clearCachedGame,
   loadAuthoredGame,
+  setStoredRoomGeneration,
   updateAuthoredGameFiles,
 } from "../src/project/gameStorage.ts";
 import { inspectGame } from "../src/library/gameInspection.ts";
@@ -247,7 +248,7 @@ test("ZIP and folder imports deduplicate the same resources and normalize room g
   assert.equal((await loadAuthoredGame(zipProjectId))?.title, "ZIP title");
 });
 
-test("room authoring is kept only for project imports, never from public metadata", async (t) => {
+test("AI rooms are off after every import, whatever the file says", async (t) => {
   installLocalStorage(t);
   const files = game();
   const publicProjectId = await addLibraryGame(
@@ -268,7 +269,9 @@ test("room authoring is kept only for project imports, never from public metadat
     "zip",
     opening,
   );
-  assert.equal((await loadAuthoredGame(projectProjectId))?.roomGeneration, true);
+  const project = await loadAuthoredGame(projectProjectId);
+  assert.equal(project?.roomGeneration, false);
+  assert.equal(project?.library?.workInProgress, true, "the copy is still marked unfinished");
   const catalogProjectId = await addLibraryGame(
     { files, words: [], roomGeneration: true },
     "Hosted",
@@ -277,6 +280,26 @@ test("room authoring is kept only for project imports, never from public metadat
     { id: "hosted", version: "1.0.0" },
   );
   assert.equal((await loadAuthoredGame(catalogProjectId))?.roomGeneration, false);
+});
+
+test("a person's AI rooms choice stays with that game, and a new import starts off", async (t) => {
+  installLocalStorage(t);
+  const files = game();
+  const release = { id: "chosen", version: "1.0.0" };
+  const reopen = () =>
+    addLibraryGame({ files, words: [] }, "Hosted", "catalog", opening, { ...release });
+  const hosted = await reopen();
+  await setStoredRoomGeneration(hosted, true);
+  assert.equal(await reopen(), hosted, "opening the same release again returns to the same game");
+  assert.equal((await loadAuthoredGame(hosted))?.roomGeneration, true);
+
+  const imported = await addLibraryGame({ files, words: [] }, "Imported", "zip", opening);
+  assert.notEqual(imported, hosted);
+  assert.equal((await loadAuthoredGame(imported))?.roomGeneration, false);
+  await setStoredRoomGeneration(imported, true);
+  const again = await addLibraryGame({ files, words: [] }, "Imported", "zip", opening);
+  assert.equal((await loadAuthoredGame(again))?.roomGeneration, false);
+  assert.equal((await loadAuthoredGame(imported))?.roomGeneration, true);
 });
 
 test("project imports with identical resources retain separate private histories", async (t) => {
@@ -1010,13 +1033,14 @@ test("an unfinished world stays marked through every import and export, and neve
     transcript: [],
     roomGeneration: true,
   };
-  // The creator's project keeps growing wherever it is imported, and says
-  // it is unfinished.
+  // The creator's own project says it is unfinished, and waits for the
+  // person who imports it to turn AI rooms on.
   const project = await readGameZip(await buildProjectZip(creator));
+  assert.equal(project.roomGeneration, true, "the file still records the creator's setting");
   const continued = (await loadAuthoredGame(
     await addLibraryGame(project, "Growing", "zip", opening),
   ))!;
-  assert.equal(continued.roomGeneration, true);
+  assert.equal(continued.roomGeneration, false);
   assert.equal(continued.library?.workInProgress, true);
 
   // Creator → Game export → recipient: unfinished, and never generating.
