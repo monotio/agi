@@ -895,10 +895,10 @@ const status = computed(() => {
 }
 .view-studio.is-workspace-focus {
   grid-template-columns: 44px minmax(0, 1fr) 0;
-  grid-template-rows: 0 40px minmax(0, 1fr) 52px 120px 28px;
+  grid-template-rows: 0 40px minmax(0, 1fr) minmax(52px, auto) 120px 28px;
 }
 .view-studio.is-workspace-focus.is-in-workspace {
-  grid-template-rows: 0 40px minmax(0, 1fr) 52px 120px;
+  grid-template-rows: 0 40px minmax(0, 1fr) minmax(52px, auto) 120px;
 }
 .view-studio.is-workspace-focus .view-studio__panel {
   display: none;
@@ -930,9 +930,25 @@ const status = computed(() => {
     padding: var(--space-1);
   }
 }
+/* The palette docks under the canvas, beside the rail. */
 .view-workspace-palette {
   grid-column: 2;
   grid-row: 4;
+  container: view-palette / inline-size;
+}
+/* Too narrow for one row of 16 (a phone): two rows of eight, as in the side panel. */
+@container view-palette (max-width: 540px) {
+  .view-studio .view-workspace-palette :deep(.workspace-palette__choices) {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    width: 100%;
+    max-width: none;
+  }
+  .view-studio .view-workspace-palette :deep(.workspace-palette__choices button) {
+    width: auto;
+    max-width: none;
+    height: var(--control-h-sm);
+  }
 }
 .view-studio.is-workspace-focus .view-studio__timeline {
   grid-row: 5;
