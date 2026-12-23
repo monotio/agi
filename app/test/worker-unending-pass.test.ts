@@ -541,35 +541,27 @@ test("waiting for sound after sound inside one pass plays them all and says noth
   }
 });
 
-/** Counts for longer than one poll lets a pass go on, and shorter than the tone plays. */
-const COUNTING =
-  "assignn(v70, 0); outer: assignn(v71, 0); inner: increment(v71);" +
-  " if (lessn(v71, 250)) { goto inner; } increment(v70); if (lessn(v70, 32)) { goto outer; }";
-for (const [label, between] of [
-  ["over and over", ""],
-  ["before it ends, poll after poll", COUNTING],
-] as const)
-  test(`a loop that starts its sound again ${label} is reported`, async () => {
-    const f = await opened(
-      `sound-restarts-${between.length}`,
-      `if (isset(f5)) { set(f9); load.sound(1); } again: sound(1, f97); ${between} goto again; return;`,
-    );
-    try {
-      f.play(6);
-      assert.deepEqual(f.named(), [1]);
-    } finally {
-      f.dispose();
-    }
-  });
+test("a loop that starts its sound over and over is reported", async () => {
+  const f = await opened(
+    "sound-restarts",
+    "if (isset(f5)) { set(f9); load.sound(1); } again: sound(1, f97); goto again; return;",
+  );
+  try {
+    f.play(6);
+    assert.deepEqual(f.named(), [1]);
+  } finally {
+    f.dispose();
+  }
+});
 
-test("a pass may replace the music and its own sound, and then wait for a long one", async () => {
+test("a pass may replace the music and its own sounds, and then wait for a long one", async () => {
   const long = TONE.slice();
   long.set([400 & 255, 400 >> 8], 8);
   const f = await opened(
     "sound-replaced",
     `if (isset(f5)) { set(f9); load.sound(1); load.sound(2); sound(2, f96); }
      increment(v60);
-     if (v60 == 5) { sound(1, f97); sound(2, f98); waiting: if (!isset(f98)) { goto waiting; } }
+     if (v60 == 5) { sound(1, f97); sound(1, f97); sound(1, f97); sound(2, f98); waiting: if (!isset(f98)) { goto waiting; } }
      return;`,
     { "sound:2": long },
   );

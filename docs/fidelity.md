@@ -908,8 +908,7 @@ playtest with an instruction budget still reports an error instead.
 An edit reaches a pass that never returns: if one of the LOGIC resources it runs
 has changed, the next tick starts a fresh pass in the same room with the same
 variables. After five seconds without a sound to wait for, the page names the
-outermost LOGIC that repeats. A pass that has stopped three sounds before their
-end, with none played out since, is not waiting for one. Create then opens from Play and keeps the game's
+outermost LOGIC that repeats. Create then opens from Play and keeps the game's
 moment without the pass, as an edit leaves it. Play goes on from there after an
 edit, and starts over without one. A text screen or a window left up keeps no
 moment, so Play then asks for a restart.

@@ -925,8 +925,8 @@ export class Engine {
    */
   private repeatDepth = -Infinity;
   private repeatLogic = 0;
-  /** Sounds this pass has stopped before their end since one last played out. */
-  private soundsCut = 0;
+  /** This tick began the sound now playing, so nothing has waited for it yet. */
+  private soundBegan = false;
   /**
    * The suspended host interaction that parked `pendingLogic`, or null. A
    * HostWait parks the bytecode pass here; `deliverHostAnswer` feeds the
@@ -2657,12 +2657,9 @@ export class Engine {
     return this.unendingPassWaiting() ? this.repeatLogic : null;
   }
 
-  /**
-   * A sound plays on, so the pass may be waiting for its flag. A pass can stop
-   * the music and a sound of its own first; one that stops a third repeats them.
-   */
+  /** A sound plays on, so the pass may be waiting for its flag. */
   get soundContinues(): boolean {
-    return this.playingSound !== null && this.soundsCut < 3;
+    return this.playingSound !== null && !this.soundBegan;
   }
 
   /** A suspended interaction awaiting its host answer, or null. */
@@ -5896,7 +5893,6 @@ export class Engine {
       for (const output of tick.outputs) this.host.soundOutput?.(output);
       if (tick.complete) this.stopSound();
     }
-    if (tick.complete) this.soundsCut = 0;
     this.observePhase("sound", null);
   }
 
@@ -5914,7 +5910,6 @@ export class Engine {
   stopSound(present = true): void {
     if (this.stopLatch !== null) return; // sound state is frozen while stopped
     if (this.playingSound === null) return;
-    this.soundsCut++;
     const silence = this.soundPlayback?.stop() ?? [];
     if (present) for (const output of silence) this.host.soundOutput?.(output);
     if (this.soundDoneFlag !== null) this.flags[this.soundDoneFlag] = 1;
@@ -6221,11 +6216,12 @@ export class Engine {
     // clock wait runs millions of instructions in one pass.
     if (!awaitingAnswer && ((this.pendingLogic === null && cursor === null) || parkedOnHost)) {
       this.passWork = unending ? RESUMED_PASS_WORK : PASS_WORK;
-      if (!unending) this.passYields = this.soundsCut = 0;
+      if (!unending) this.passYields = 0;
       if (this.pendingLogic !== null && this.pendingLogic.length > CALL_DEPTH_LIMIT)
         this.passWork = 0;
     }
     this.repeatDepth = unending ? Infinity : -Infinity;
+    this.soundBegan = false;
     if (this.terminated) return;
     // A suspended host interaction freezes the cycle until its answer lands;
     // the host's own event loop keeps serving application commands meanwhile.
@@ -9108,6 +9104,7 @@ export class Engine {
           (message) => this.host.logText?.(`Sound ${a(0)}: ${message}`),
         );
         this.playingSound = a(0);
+        this.soundBegan = true;
         this.soundDoneFlag = a(1);
         if (!this.profile.soundStopsBeforeFault) this.flags[a(1)] = 0;
         this.host.playSound?.(a(0), soundData);
