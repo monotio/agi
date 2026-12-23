@@ -1632,3 +1632,102 @@ test("the notice says which edits were combined with the game's change", () => {
     "LOGIC 2 changed in the game after your unsaved edit. Choose the version to keep. Your edits to LOGIC 1 and Notes were combined with the game's changes.",
   );
 });
+
+test("typing undone before the game changed the text comes back on top of that change", async () => {
+  const saved = game({ "logic:1": roomBase, words: "[]" });
+  const drafts = open("parts-carry-steps", journal(), saved);
+  try {
+    await drafts.ready;
+    const mine = lines("one", "two", "three", "four", "five", "MINE");
+    drafts.stage([{ key: "logic:1", content: mine }]);
+    drafts.endTyping();
+    drafts.undo();
+    assert.equal(contents(drafts.changes())["logic:1"], roomBase);
+    changeLive(drafts, saved, { "logic:1": roomAgent });
+    drafts.redo();
+    assert.deepEqual(contents(drafts.changes()), {
+      "logic:1": lines("AGENT", "two", "three", "four", "five", "MINE"),
+    });
+    // The game takes its change back, as Undo in History does: the steps follow it again.
+    drafts.undo();
+    changeLive(drafts, saved, { "logic:1": roomBase });
+    drafts.redo();
+    assert.deepEqual(contents(drafts.changes()), { "logic:1": mine });
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("a combination is no longer on offer to undo once the game changed the text again", async () => {
+  const { saved, drafts } = await combinedLogic("parts-combine-again", journal());
+  const mine = lines("one", "two", "three", "four", "five", "MINE", "more");
+  try {
+    // Undo takes the creator's typing out, the game then takes its change back, and Redo
+    // brings the typing in again: an ordinary edit over the game as it stands.
+    drafts.undo();
+    drafts.undo();
+    assert.equal(contents(drafts.changes())["logic:1"], roomAgent);
+    changeLive(drafts, saved, { "logic:1": roomBase });
+    drafts.redo();
+    drafts.redo();
+    assert.deepEqual(contents(drafts.changes()), { "logic:1": mine });
+    assert.deepEqual(drafts.status().combined, []);
+    // Combined again with a second change, the way back is still the creator's own first text.
+    changeLive(drafts, saved, { "logic:1": roomAgent });
+    changeLive(drafts, saved, { "logic:1": lines("AGENT", "two", "TWICE", "four", "five", "six") });
+    assert.deepEqual(drafts.status().combined, ["logic:1"]);
+    assert.equal(
+      contents(drafts.changes())["logic:1"],
+      lines("AGENT", "two", "TWICE", "four", "five", "MINE", "more"),
+    );
+    drafts.separate("logic:1");
+    assert.deepEqual(contents(drafts.waiting()), { "logic:1": mine });
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("when the game takes its change back, the edit is the creator's own text again", async () => {
+  const { saved, drafts } = await combinedLogic("parts-combine-back", journal());
+  const mine = lines("one", "two", "three", "four", "five", "MINE", "more");
+  try {
+    changeLive(drafts, saved, { "logic:1": roomBase });
+    assert.deepEqual(contents(drafts.changes()), { "logic:1": mine });
+    assert.deepEqual(drafts.status().combined, [], "nothing is combined any more");
+    assert.deepEqual(drafts.waiting(), []);
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("setting a combination apart over a game that holds the creator's base leaves an ordinary edit", async () => {
+  const { saved, drafts } = await combinedLogic("parts-combine-base", journal());
+  const mine = lines("one", "two", "three", "four", "five", "MINE", "more");
+  try {
+    // Another part changes: the game still holds the Agent's LOGIC, and the mark stays.
+    changeLive(drafts, saved, { notes: "other\n" });
+    assert.deepEqual(drafts.status().combined, ["logic:1"]);
+    // The game is read as the text the edit was typed over.
+    saved.change("logic:1", roomBase);
+    drafts.separate("logic:1");
+    assert.deepEqual(drafts.waiting(), []);
+    assert.deepEqual(contents(drafts.changes()), { "logic:1": mine });
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("Update of a combined text ends the notice", async () => {
+  const { saved, drafts } = await combinedLogic("parts-combine-update", journal());
+  try {
+    changeLive(drafts, saved, { "logic:1": both }, ["logic:1"]);
+    assert.deepEqual(drafts.status().combined, []);
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});

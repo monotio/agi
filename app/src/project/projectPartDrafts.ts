@@ -674,6 +674,8 @@ interface TransferredPartDraftSnapshot {
   readonly renumber?: ActiveDraftRenumber | undefined;
   readonly editVersion: number;
 }
+/** Parts held as text that a line merge can combine: LOGIC, picture source and the Notes. */
+const TEXT_PART = /^(?:(?:logic|picture):\d+|notes)$/;
 /** The game on one side of a change, with its parts. */
 interface GameStep {
   readonly documentId: string;
@@ -2212,7 +2214,57 @@ export function openProjectDrafts(input: {
     }
     const changes: ProjectChange[] = [];
     const bases = new Map<string, PartBase | undefined>();
-    const merges = new Map<string, { typed: string; game: string }>();
+    const merges = new Set<string>();
+    const taken = new Set(applied);
+    // A combination can be set apart only while the game holds the change it was made with.
+    const earlier = new Map<string, { mine: string; base: PartBase }>();
+    for (const key of [...combined.keys()]) {
+      const mark = combinedAt(key);
+      if (mark !== undefined) earlier.set(key, mark);
+      if (!samePartContent(key, before.read(key) ?? null, after.read(key))) combined.delete(key);
+    }
+    /**
+     * Undo and Redo steps hold whole texts. A step of a text the game just changed takes that
+     * change too, so no step brings back a text without it. A step that clashes with the change
+     * lets go of a combined part; elsewhere it stays as the creator left it.
+     */
+    const carrySteps = () => {
+      if (whole || queued) return;
+      const moved = new Map<string, { typed: string; game: string } | undefined>();
+      const onGame = (side: readonly ProjectChange[]) =>
+        side.flatMap((change) => {
+          const { key } = change;
+          if (taken.has(key) || !TEXT_PART.test(key)) return [change];
+          if (!moved.has(key)) {
+            const typed = before.read(key);
+            const game = after.read(key);
+            moved.set(
+              key,
+              typeof typed === "string" && typeof game === "string" && typed !== game
+                ? { typed, game }
+                : undefined,
+            );
+          }
+          const move = moved.get(key);
+          if (move === undefined) return [change];
+          const text =
+            typeof change.content === "string"
+              ? mergeText(move.typed, move.game, change.content)
+              : undefined;
+          return text !== undefined
+            ? [{ ...change, content: text }]
+            : merges.has(key)
+              ? []
+              : [change];
+        });
+      for (const steps of [past, future]) {
+        const carried = steps.flatMap((step) => {
+          const sides = { before: onGame(step.before), after: onGame(step.after) };
+          return sides.before.length || sides.after.length ? [{ ...step, ...sides }] : [];
+        });
+        steps.splice(0, steps.length, ...carried);
+      }
+    };
     const follow = (draft: PartDraft, base: PartBase | undefined, merge = typedOver(draft)) => {
       changes.push({
         key: draft.key,
@@ -2223,7 +2275,6 @@ export function openProjectDrafts(input: {
       });
       bases.set(draft.key, base);
     };
-    const taken = new Set(applied);
     for (const draft of all) {
       const { key } = draft;
       if (whole || moving(draft)) {
@@ -2276,18 +2327,21 @@ export function openProjectDrafts(input: {
         else {
           changes.push({ key, content: text });
           bases.set(key, partBaseOf(game));
-          merges.set(key, { typed: typed as string, game: game as string });
+          merges.add(key);
           // A text combined once more still goes back to the creator's own first text.
-          const earlier = combinedAt(key);
-          combined.set(key, {
-            mine: earlier?.mine ?? (draft.content as string),
-            base: earlier?.base ?? (base as PartBase),
+          const first = earlier.get(key);
+          const mark = {
+            mine: first?.mine ?? (draft.content as string),
+            base: first?.base ?? (base as PartBase),
             text,
-          });
+          };
+          // Back at the creator's own text over the game it was typed on, nothing is combined.
+          if (mark.mine !== text || mark.base !== partBaseOf(game)) combined.set(key, mark);
         }
       }
     }
     if (!changes.length) {
+      carrySteps();
       if (all.length) notify();
       return;
     }
@@ -2307,26 +2361,7 @@ export function openProjectDrafts(input: {
           Object.assign(change, {
             content: rebaseWorldDraft(before.world, after.world, change.content),
           });
-    // Earlier and later Undo steps of a combined text take the game's change too, so no step
-    // brings back a text without it. A step that clashes with the change lets go of the part.
-    if (merges.size)
-      for (const steps of [past, future]) {
-        const carried = steps.flatMap((step) => {
-          const onGame = (side: readonly ProjectChange[]) =>
-            side.flatMap((change) => {
-              const merge = merges.get(change.key);
-              if (merge === undefined) return [change];
-              const text =
-                typeof change.content === "string"
-                  ? mergeText(merge.typed, merge.game, change.content)
-                  : undefined;
-              return text === undefined ? [] : [{ ...change, content: text }];
-            });
-          const sides = { before: onGame(step.before), after: onGame(step.after) };
-          return sides.before.length || sides.after.length ? [{ ...step, ...sides }] : [];
-        });
-        steps.splice(0, steps.length, ...carried);
-      }
+    carrySteps();
     notify();
   }
   /**
@@ -2341,7 +2376,7 @@ export function openProjectDrafts(input: {
     before: GameStep,
     after: GameStep,
   ): string | undefined {
-    if (!/^(?:logic|picture):\d+$/.test(key) && key !== "notes") return undefined;
+    if (!TEXT_PART.test(key)) return undefined;
     if (typeof typed !== "string" || typeof game !== "string" || typeof draft !== "string")
       return undefined;
     const text = mergeText(typed, game, draft);
@@ -2593,7 +2628,8 @@ export function openProjectDrafts(input: {
       if (apart === undefined) return;
       stage([{ key, content: apart.mine }], false, undefined, new Map([[key, apart.base]]));
       combined.delete(key);
-      wait(key, apart.base);
+      // A game that went back to the text the edit was typed over leaves nothing to choose.
+      if (partBaseOf(readPart(key)) !== apart.base) wait(key, apart.base);
       typing = undefined;
       notify();
     },
