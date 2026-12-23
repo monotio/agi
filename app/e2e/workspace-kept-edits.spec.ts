@@ -9,6 +9,7 @@ import {
   textHook,
   waitForAutosaveAfter,
   workspaceSaved,
+  workspaceUpdated,
 } from "./engineProbe.ts";
 import { DEADLINES } from "./deadlines.ts";
 import {
@@ -185,6 +186,26 @@ test("an unsaved LOGIC 1 edit stays editable after Play builds a new room", asyn
   await typeInLogic(page, 1, "\n// TYPED_AFTER_REOPENING");
   expect(await workspaceDocument(page, "logic:1")).toContain("KEPT_EDIT");
   await page.screenshot({ path: test.info().outputPath("kept-edit-after-new-room.png") });
+
+  // Update saves both lines into the game beside the room Play built, and a reload shows them.
+  const projectId = await page.evaluate(() => location.hash.split("/")[1]!);
+  await workspaceUpdated(page);
+  await page.reload();
+  await workspaceSaved(page);
+  const saved = (await storedDocument(page, projectId, "logic:1"))!;
+  expect(saved).toContain("KEPT_EDIT");
+  expect(saved).toContain("TYPED_AFTER_REOPENING");
+  expect(
+    await page.evaluate(async (projectId) => {
+      const { loadAuthoredGame } = await import("/src/project/gameStorage.ts");
+      const game = await loadAuthoredGame(projectId as never);
+      return game?.workspace?.documents.map((part) => part.key);
+    }, projectId),
+  ).toContain("logic:2");
+  const after = await unsavedEdits(page);
+  expect(after.pending).toEqual({});
+  expect(after.waiting).toEqual({});
+  expect(after.readOnly).toBe(false);
 });
 
 // The rule: a project that version 1.3.3 opened read-only opens for editing. An edit whose

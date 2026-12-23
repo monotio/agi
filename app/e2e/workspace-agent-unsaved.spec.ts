@@ -180,6 +180,44 @@ for (const size of SIZES)
     expect(await unsavedEdits(page)).toEqual({ pending: {}, waiting: {} });
   });
 
+test("Apply over an edit left from an earlier visit keeps both, and I edit and save again", async ({
+  page,
+}) => {
+  await page.setViewportSize(SIZES[0]!);
+  const projectId = await starter(page, "Apply over a leftover");
+  await typeAtEnd(page);
+  // The edit waits for Update while the page closes and opens again.
+  await page.reload();
+  await workspaceSaved(page);
+  await openWorkspaceLogic(page);
+  expect((await unsavedEdits(page)).pending["logic:1"]).toContain(MINE);
+
+  await askForSign(page);
+  await expect(page.getByTestId("agent-review")).toBeVisible();
+  await page.getByTestId("agent-approve").click();
+  await expect(page.getByTestId("agent-review")).toHaveCount(0);
+  await expect(page.getByTestId("agent-clash")).toHaveCount(0);
+  await expect(page.getByTestId("agent-review-outcome")).toHaveText("Applied");
+  await expect(page.getByTestId("kept-edits")).toHaveText(
+    /^Your edit to LOGIC 1 was combined with the game's change\.\s*Undo$/,
+  );
+  expect(await runningWorkspaceDocument(page, "logic:1")).toContain(AGENT);
+
+  // I go on typing in the combined text, and Update saves all three.
+  await focusWorkspaceLogic(page);
+  await workspaceDocumentEnd(page);
+  await page.keyboard.type("\n// typed after Apply");
+  await expect.poll(() => workspaceDocument(page, "logic:1")).toContain("// typed after Apply");
+  await workspaceUpdated(page);
+  await page.reload();
+  await workspaceSaved(page);
+  const saved = (await storedDocument(page, projectId, "logic:1"))!;
+  expect(saved).toContain(AGENT);
+  expect(saved).toContain(MINE);
+  expect(saved).toContain("// typed after Apply");
+  expect(await unsavedEdits(page)).toEqual({ pending: {}, waiting: {} });
+});
+
 test("Undo in the LOGIC editor never shows a text without a change the game holds", async ({
   page,
 }) => {
