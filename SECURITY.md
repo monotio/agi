@@ -36,8 +36,9 @@ Projects are saved in IndexedDB with a localStorage index.
 Open **Download…** from **Settings → This game** or Home's **Game actions**.
 **Project file** is a private backup containing available chats, notes, images,
 source, history and saved progress alongside the game. **Playable game** contains
-playable resources and public metadata for sharing. API credentials are excluded
-from both. Downloads are local files; sharing them is a separate action.
+playable resources and public metadata for sharing. The API keys in
+**AI settings** are excluded from both; a key typed into a chat stays in that
+chat. Downloads are local files; sharing them is a separate action.
 A Project file from someone else brings their chats, notes and project settings into your browser.
 Its AI rooms stay off until you turn them on.
 

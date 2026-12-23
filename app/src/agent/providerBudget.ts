@@ -18,6 +18,8 @@ export function subscribeProviderBudget(account: ProviderBudget, listener: () =>
     subscriptions.delete(listener);
   };
 }
+/** Whether a task opened the current account and so decides its limit. */
+let ofTask = false;
 let current: ProviderBudget = {
   spent: 0,
   reportedSpent: 0,
@@ -35,6 +37,7 @@ export function beginProviderTask(
   earlier?: { readonly amount: number; readonly budget: number; readonly incomplete: boolean },
   addBudget = false,
 ): ProviderBudget {
+  ofTask = true;
   current = {
     spent: earlier?.amount ?? 0,
     reportedSpent: earlier?.amount ?? 0,
@@ -43,6 +46,10 @@ export function beginProviderTask(
     allowance,
   };
   return current;
+}
+/** An image made by hand joins the current account. It sets a limit only where no task has. */
+export function joinProviderBudget(allowance: number): ProviderBudget {
+  return ofTask ? current : beginProviderBudget(allowance);
 }
 /** Provider activity joins the current task, including completed image requests. */
 export function beginProviderBudget(allowance: number): ProviderBudget {

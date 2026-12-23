@@ -21,7 +21,9 @@ The request in flight finishes before the agent pauses at the budget, so spendin
 settings counts from the next task. **Stop** pauses the task and keeps its work, and so does a
 request that fails: go on with **Continue** or **Try again**, send a message, or **Discard** the
 unfinished work. A task that a closed or reloaded page left waits in its chat with **Continue** and
-**Discard**. For models whose prices the app does not list, check your provider's usage page.
+**Discard**. If the browser refuses to store a task, a notice says to keep the tab open until it
+finishes; leaving then goes back to the last stored step. For models whose prices the app does not
+list, check your provider's usage page.
 
 ## Create with AI
 

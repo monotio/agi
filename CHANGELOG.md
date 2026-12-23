@@ -8,7 +8,7 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 ### Added
 
 - A stopped, failed or reloaded Agent task keeps its work, and **Continue** goes
-  on where it was.
+  on where it was. A notice says so when the browser cannot store it.
 - An undone Agent change says **Undone** and offers **Redo**; these replace
   **Restore to before this**.
 - A new AI key is checked when you save it.
@@ -21,7 +21,8 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
   different lines are combined, and changes to the same lines show both versions
   to choose from. An Agent change that clashes asks before it applies.
 - A notice with **Reload** appears when a new release is out or part of the app
-  fails to load. Reload saves your work first.
+  fails to load. Reload saves your work first, and stays when it cannot save your
+  place in the game.
 - The site has its own page for a wrong address, and describes itself to search
   engines and link previews.
 
@@ -31,7 +32,8 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
   share.
 - An opened Project file starts a new Agent chat; its earlier chats stay in the
   list.
-- A task keeps the budget it began with.
+- A task keeps the budget it began with, also when you generate an image while it
+  waits.
 - **Take back** saves the tab’s unsaved edits and then opens the game as it was
   last saved.
 - **Make it a room** is offered for an unused PICTURE only.

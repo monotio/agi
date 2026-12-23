@@ -2,6 +2,7 @@ import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { beginProviderTask, trackImageSpend } from "../src/agent/providerBudget.ts";
 import { AgentRun } from "../src/agent/agentRun.ts";
+import { createImageGenerationMount } from "../src/studio/creative/imageGenerationMount.ts";
 beforeEach(() => beginProviderTask(5));
 test("images charge actual usage without reserving or predicting a request", () => {
   const account = beginProviderTask(5);
@@ -91,4 +92,27 @@ test("an image receipt updates the active task's visible spend immediately", asy
     trackImageSpend()(0.47);
     assert.equal(seen.at(-1), 0.47);
   });
+});
+
+// docs/ai.md: "A task keeps the budget it began with, so a new one in AI settings counts from the
+// next task."
+test("opening Generate leaves the budget of a task that has cost nothing yet", (t) => {
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  t.after(() => {
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  });
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: (key: string) => (key === "monotio_agi.taskBudget" ? "50" : null) },
+  });
+  const account = beginProviderTask(1);
+  createImageGenerationMount({
+    session: {} as Parameters<typeof createImageGenerationMount>[0]["session"],
+    current: () => true,
+    use: async () => {},
+    openSettings() {},
+  });
+  assert.equal(account.limit, 1);
+  assert.equal(account.allowance, 1);
 });
