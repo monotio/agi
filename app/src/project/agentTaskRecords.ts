@@ -47,6 +47,7 @@ export interface AgentTaskRecord {
   readonly spend: {
     readonly amount: number;
     readonly budget: number;
+    readonly allowance: number;
     readonly priceKnown: boolean;
     readonly incomplete: boolean;
   };
@@ -217,6 +218,8 @@ export function readAgentTask(raw: unknown): AgentTaskRecord | "newer" | "damage
     !isRecord(spend) ||
     !amount(spend["amount"]) ||
     !amount(spend["budget"]) ||
+    !amount(spend["allowance"]) ||
+    !spend["allowance"] ||
     typeof spend["priceKnown"] !== "boolean" ||
     typeof spend["incomplete"] !== "boolean" ||
     !Array.isArray(received) ||

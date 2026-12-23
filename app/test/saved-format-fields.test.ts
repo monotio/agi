@@ -336,7 +336,7 @@ const AGENT_TASK_FIELDS: FieldTable = {
     "answers label changes review spend",
   "answers[]": "text needsHandover",
   "changes[]": "key before content",
-  spend: "amount budget priceKnown incomplete",
+  spend: "amount budget allowance priceKnown incomplete",
 };
 
 // ---------- reading names ----------
@@ -1273,7 +1273,7 @@ test("an unfinished Agent task holds the listed fields", async () => {
     label: "Room text",
     changes: [{ key: "logic:1", before: "return;", content: null }],
     review: false,
-    spend: { amount: 1, budget: 5, priceKnown: true, incomplete: false },
+    spend: { amount: 1, budget: 5, allowance: 5, priceKnown: true, incomplete: false },
   };
   const key = await writeAgentTask({ projectId: "task", lifetime: "initial" }, "task-1", content);
   assertFields("The task record", collect(records.get(key), {}), AGENT_TASK_FIELDS);

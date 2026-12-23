@@ -32,7 +32,7 @@ const content = (part: Partial<AgentTaskContent> = {}): AgentTaskContent => ({
     { key: "view:2", before: null, content: new Uint8Array([1, 2]) },
   ],
   review: false,
-  spend: { amount: 0.6, budget: 5, priceKnown: true, incomplete: false },
+  spend: { amount: 0.6, budget: 5, allowance: 5, priceKnown: true, incomplete: false },
   ...part,
 });
 const stored = (key: string) => records.get(key) as AgentTaskRecord;

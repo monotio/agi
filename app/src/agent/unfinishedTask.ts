@@ -52,7 +52,8 @@ export function storedTask(request: AgentRequest, record: AgentTaskRecord): Paus
     pause: CLOSED_PAUSE,
     outcome: { discarded: rest.changes.map(({ key }) => key), persisted: [] },
     state: {
-      ...new AgentRun(record.model, () => {}, spend.budget || undefined).snapshot(),
+      ...new AgentRun(record.model, () => {}, spend.allowance).snapshot(),
+      budget: spend.budget,
       status: "paused",
       reason: CLOSED_PAUSE.reason,
       pause: CLOSED_PAUSE.kind,

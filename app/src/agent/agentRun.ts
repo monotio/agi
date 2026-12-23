@@ -59,6 +59,8 @@ export interface AgentProgress {
 export interface TaskSpend {
   readonly amount: number;
   readonly budget: number;
+  /** The task's own budget when it began, which Continue at the budget adds once more. */
+  readonly allowance: number;
   readonly priceKnown: boolean;
   readonly incomplete: boolean;
 }

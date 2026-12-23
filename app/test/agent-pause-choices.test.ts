@@ -160,6 +160,32 @@ test("a new key saved while a task is stopped applies to its next request", asyn
   session.dispose();
 });
 
+for (const reloaded of [false, true])
+  test(`a new key keeps the budget the task started with${reloaded ? ", also after a reload" : ""}; a new budget counts for the next task`, async (t) => {
+    const config = { ...settings, budgetUsd: 1 };
+    let { projectId, session, agent } = await newGame(config);
+    // Each reply costs $0.60.
+    scriptProvider(t, "anthropic", [{ status: 401 }, write(1, LOOK), write(1, LOOK), finish], {
+      outputTokens: 30_000,
+    });
+    await assert.rejects(agent.send("Describe the room"));
+    assert.equal(agent.task?.pause, "key");
+    Object.assign(config, { apiKey: "second-key", budgetUsd: 50 });
+    if (reloaded) {
+      await waitUntil(() => record() !== undefined, "the stop was not stored");
+      await browser.crash();
+      ({ session, agent } = await visit(projectId, config));
+      await waitUntil(() => agent.task?.status === "paused", "the task did not return");
+    }
+    const work = agent.continue();
+    await waitUntil(() => agent.task?.pause === "budget", "the budget never paused the task");
+    assert.equal(agent.task?.budget, 1);
+    void agent.continue();
+    assert.equal(agent.task?.budget, 2);
+    await work;
+    session.dispose();
+  });
+
 test("a question that failed offers Ask again, which asks it once more in its place", async (t) => {
   const { projectId, session, agent } = await newGame();
   const script = scriptProvider(t, "anthropic", ["OFFLINE", "OFFLINE", "OFFLINE", "A cellar."]);

@@ -1190,15 +1190,17 @@ export function createWorkspaceAgent(options: Options) {
     }
     const config = options.config();
     runConfig = config;
+    // A task keeps the budget it began with; a new one in AI settings counts for the next task.
+    const allowance = from?.spend.allowance ?? config.budgetUsd;
     if (!automatic)
-      beginProviderTask(config.budgetUsd ?? DEFAULT_TASK_BUDGET_USD, from?.spend, start.addBudget);
+      beginProviderTask(allowance ?? DEFAULT_TASK_BUDGET_USD, from?.spend, start.addBudget);
     const run = new AgentRun(
       config.model,
       (state) => {
         storeSpend(state);
         notify();
       },
-      config.budgetUsd,
+      allowance,
     );
     activeRun = run;
     run.hasNewMessage = () => nextSteps.length > 0;
@@ -1377,6 +1379,7 @@ export function createWorkspaceAgent(options: Options) {
     const spendOf = (state: AgentRunState, requestFollows: boolean): TaskSpend => ({
       amount: state.spent,
       budget: state.budget,
+      allowance: state.allowance,
       priceKnown: state.priceKnown,
       // A page that closes during the next request never hears what it cost.
       incomplete: state.usageIncomplete || requestFollows,
