@@ -332,8 +332,8 @@ const DRAFT_FIELDS: FieldTable = {
 /** The browser's record of an Agent task that has not finished. */
 const AGENT_TASK_FIELDS: FieldTable = {
   "":
-    "projectId format version savedAt lifetime chatId provider model decisions transcript answers " +
-    "label changes review spend",
+    "projectId format version savedAt lifetime chatId provider model decisions transcript received " +
+    "answers label changes review spend",
   "answers[]": "text needsHandover",
   "changes[]": "key before content",
   spend: "amount budget priceKnown incomplete",
@@ -1268,6 +1268,7 @@ test("an unfinished Agent task holds the listed fields", async () => {
     model: "claude-opus-5-5",
     decisions: 0,
     transcript: ["the provider's own messages"],
+    received: ["chat-2"],
     answers: [{ text: "Yes.", needsHandover: false }],
     label: "Room text",
     changes: [{ key: "logic:1", before: "return;", content: null }],

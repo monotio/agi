@@ -26,6 +26,8 @@ export interface UnfinishedTask {
   readonly transcript: unknown[] | null;
   /** Entries of the chat's own transcript the task has seen; later ones are decisions made since. */
   readonly decisions: number;
+  /** Ids of the follow-ups that conversation holds. */
+  readonly received: readonly string[];
   /** Follow-up questions this task already answered. */
   readonly answers: readonly { readonly text: string; readonly needsHandover: boolean }[];
   /** A follow-up reached the model and still waits for its answer. */
@@ -43,12 +45,8 @@ export function taskContent(chatId: string, task: UnfinishedTask): AgentTaskCont
   return { chatId, ...rest, label: label ?? null };
 }
 
-/** A task that an earlier page left, as its chat shows it. `messages` are the task's own. */
-export function storedTask(
-  request: AgentRequest,
-  record: AgentTaskRecord,
-  messages: readonly { readonly role: string; readonly delivery?: string }[],
-): PausedTask {
+/** A task that an earlier page left, as its chat shows it. */
+export function storedTask(request: AgentRequest, record: AgentTaskRecord): PausedTask {
   const { chatId: _chat, label, answers, spend, ...rest } = record;
   return {
     pause: CLOSED_PAUSE,
@@ -69,10 +67,9 @@ export function storedTask(
       model: rest.model,
       transcript: rest.transcript,
       decisions: rest.decisions,
+      received: rest.received,
       answers,
-      awaitingAnswer:
-        !answers.length &&
-        messages.some((message) => message.role === "user" && message.delivery === "received"),
+      awaitingAnswer: !answers.length && rest.received.length > 0,
       label: label ?? undefined,
       changes: rest.changes,
       review: rest.review,

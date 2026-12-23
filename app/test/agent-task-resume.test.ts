@@ -381,6 +381,56 @@ test("a follow-up that waited for its turn when the page closed is sent once aft
   assert.equal(script.conversation(2).split("Darker").length - 1, 1);
   session.dispose();
 });
+/** A follow-up reached the model, and the page crashed when only one of the two saves had landed. */
+for (const lost of ["task", "chat"] as const)
+  test(`a follow-up the model received is asked exactly once after a crash that lost the ${lost}'s last save`, async (t) => {
+    const { projectId, agent: first } = await newGame();
+    const script = scriptProvider(t, "anthropic", [
+      write(1, LOOK),
+      "WAIT",
+      write(1, LOOK.replace("bright", "dark")),
+      "WAIT",
+      finish,
+      "It is dark.",
+    ]);
+    void first.send("Describe the room").catch(() => {});
+    await waitUntil(() => record()?.changes.length === 1, "the step was not stored");
+    first.steer("Make it dark");
+    await waitUntil(
+      () => JSON.stringify(browser.records.get(projectId)).includes("Make it dark"),
+      "the follow-up was not saved",
+    );
+    first.stop();
+    await waiting(first);
+    await waitUntil(() => record()?.spend.incomplete === true, "the pause was not stored");
+    let refuse = true;
+    const set = browser.records.set.bind(browser.records);
+    t.mock.method(browser.records, "set", (key: string, value: unknown) => {
+      if (refuse && (lost === "task" ? key.startsWith("agent-task/") : key === projectId))
+        throw new DOMException("Full.", "QuotaExceededError");
+      return set(key, value);
+    });
+    const { setItem } = localStorage;
+    t.mock.method(localStorage, "setItem", (key: string, value: string) => {
+      if (refuse && lost === "chat") throw new DOMException("Full.", "QuotaExceededError");
+      setItem(key, value);
+    });
+    void first.continue();
+    await waitUntil(() => script.requests.length === 4, "the follow-up was never answered");
+    if (lost === "chat")
+      await waitUntil(
+        () => JSON.stringify(record()).includes("A dark room"),
+        "the second step was not stored",
+      );
+    await new Promise<void>((resolve) => setTimeout(resolve, 20)); // wall-clock: saves settle
+    refuse = false;
+    await browser.crash();
+    const { session, agent } = await visit(projectId);
+    await waiting(agent);
+    await agent.continue();
+    assert.equal(script.conversation(4).split("Make it dark").length - 1, 1);
+    session.dispose();
+  });
 async function crashAfterStepWith(t: TestContext, followUp: string) {
   const page = await newGame();
   const script = scriptProvider(t, "anthropic", [write(1, LOOK), "WAIT", finish, "Done."]);

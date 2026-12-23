@@ -31,6 +31,8 @@ export interface AgentTaskRecord {
   readonly decisions: number;
   /** The conversation after the last finished step; null sends the request again. */
   readonly transcript: unknown[] | null;
+  /** Ids of the follow-ups that conversation holds; the others are still to be sent. */
+  readonly received: readonly string[];
   /** Follow-ups this task already answered. */
   readonly answers: readonly { readonly text: string; readonly needsHandover: boolean }[];
   readonly label: string | null;
@@ -200,7 +202,7 @@ const isContent = (value: unknown): value is ProjectContent | null =>
 export function readAgentTask(raw: unknown): AgentTaskRecord | "newer" | "damaged" {
   if (!isRecord(raw) || raw["format"] !== "monotio.agi.agent-task") return "damaged";
   if (typeof raw["version"] === "number" && raw["version"] > 1) return "newer";
-  const { spend, changes, answers, transcript } = raw;
+  const { spend, changes, answers, received, transcript } = raw;
   const text = (key: string) => typeof raw[key] === "string";
   const amount = (value: unknown) =>
     typeof value === "number" && Number.isFinite(value) && value >= 0;
@@ -217,6 +219,8 @@ export function readAgentTask(raw: unknown): AgentTaskRecord | "newer" | "damage
     !amount(spend["budget"]) ||
     typeof spend["priceKnown"] !== "boolean" ||
     typeof spend["incomplete"] !== "boolean" ||
+    !Array.isArray(received) ||
+    !received.every((id) => typeof id === "string") ||
     !Array.isArray(answers) ||
     !answers.every(
       (answer: unknown) =>

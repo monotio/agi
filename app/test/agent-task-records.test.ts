@@ -24,6 +24,7 @@ const content = (part: Partial<AgentTaskContent> = {}): AgentTaskContent => ({
   model: "claude-opus-5-5",
   decisions: 0,
   transcript: [{ role: "user", content: "Describe the room" }],
+  received: [],
   answers: [],
   label: "Room text",
   changes: [

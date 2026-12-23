@@ -715,8 +715,14 @@ export function createWorkspaceAgent(options: Options) {
         storedTask(
           request,
           moved ? { ...record, transcript: null, decisions: chat.transcript.length } : record,
-          messages,
         ),
+      );
+      // The chat may have been saved before the record or after it. What the model has is in the
+      // record's conversation; everything else goes out with the next request.
+      chat.messages = chat.messages.map((message) =>
+        message.taskId === taskId && message.delivery && message.delivery !== "cancelled"
+          ? { ...message, delivery: record.received.includes(message.id) ? "received" : "queued" }
+          : message,
       );
     }
     foundTasks = found;
@@ -1230,7 +1236,6 @@ export function createWorkspaceAgent(options: Options) {
     let openCalls: LlmTurnResult["toolCalls"] = [];
     // Follow-ups on their way to the model, and the conversation without them.
     let sending: { ids: readonly string[]; before: unknown[] } | undefined;
-    let receivedSteps = false;
     let storedEdits: readonly ProjectChange[] | undefined;
     /** What the record holds, and whether it was written for a pause. */
     let record = from && taskContent(chat.id, from);
@@ -1329,7 +1334,6 @@ export function createWorkspaceAgent(options: Options) {
       const received = sending?.ids ?? [];
       sending = undefined;
       if (!received.length) return;
-      receivedSteps = true;
       chat.messages = chat.messages.map((message) =>
         received.includes(message.id) ? { ...message, delivery: "received" } : message,
       );
@@ -1355,6 +1359,9 @@ export function createWorkspaceAgent(options: Options) {
         model: chat.model,
         transcript,
         decisions,
+        received: chat.messages.flatMap((message) =>
+          message.taskId === request.id && message.delivery === "received" ? [message.id] : [],
+        ),
         answers: [...followupAnswers],
         awaitingAnswer: awaitingFollowupAnswer,
         label: driver.pending()?.label ?? stagedLabel,
@@ -1400,12 +1407,7 @@ export function createWorkspaceAgent(options: Options) {
           storedEdits = undefined;
           return; // The last record's conversation and edits still belong together.
         }
-      const saved = storeTask(taskAt(provider!.getTranscript(), changes, true));
-      if (!receivedSteps) return;
-      receivedSteps = false;
-      // Only now may the chat call a follow-up received: a crash in between sends it twice, and
-      // the other way around would lose it.
-      void saved.then(saveMessages);
+      void storeTask(taskAt(provider!.getTranscript(), changes, true));
     }
     /** Everything Continue needs, taken from a run that ends here. */
     function unfinishedTask(cause: unknown): UnfinishedTask {
