@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, useTemplateRef, watch } from "vue";
 import { monaco } from "./monacoLanguage.ts";
-const props = defineProps<{ before: string; after: string }>();
+const props = defineProps<{
+  before: string;
+  after: string;
+  /** Show the two texts in columns: `before` on the left, `after` on the right. */
+  sideBySide?: boolean;
+}>();
 const host = useTemplateRef("host");
 let editor: monaco.editor.IStandaloneDiffEditor | undefined;
 let viewModel: monaco.editor.IDiffEditorViewModel | undefined;
@@ -13,7 +18,9 @@ onMounted(() => {
   editor = monaco.editor.createDiffEditor(host.value!, {
     theme: "vs-dark",
     readOnly: true,
-    renderSideBySide: false,
+    renderSideBySide: props.sideBySide,
+    // The caller decides between columns and one column, so the headings always match.
+    useInlineViewWhenSpaceIsLimited: false,
     automaticLayout: true,
     editContext: false,
     minimap: { enabled: false },
@@ -37,6 +44,10 @@ onMounted(() => {
       editor?.getModifiedEditor().revealLineInCenter(Math.max(1, first.modifiedStartLineNumber));
   });
 });
+watch(
+  () => props.sideBySide,
+  (value) => editor?.updateOptions({ renderSideBySide: value }),
+);
 watch(
   () => props.before,
   (value) => original?.setValue(value),

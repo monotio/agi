@@ -52,6 +52,12 @@ Create works best on a larger screen. Games play on phones too.
 Edits save automatically as drafts. **Draft saved** confirms that pending edits are stored in this
 browser, and dots mark the parts waiting for an update.
 
+When the game changes a part that also has a pending edit, the part shows both versions in place of
+its editor. **Keep my edit** keeps your edit on the game's part. **Use the game's version** takes
+the game's part, and Undo brings your edit back. Every other part stays editable while you choose.
+Shared documents such as Game state and World combine both sides, and your entry stays where the two
+differ.
+
 To keep working in another browser, download a private **Project file** and open it with
 **Add game**. Play starts from the last update. Create opens matching drafts so you can
 edit them before you update the copy. If the backup reports missing edits, keep the original

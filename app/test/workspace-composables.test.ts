@@ -41,18 +41,21 @@ function fakeSession(name: string, documents: Record<string, ProjectContent>) {
   const listeners = new Set<() => void>();
   const draftListeners = new Set<() => void>();
   const staged: ProjectChange[] = [];
+  const draftState = { error: "", conflict: false };
+  const waitingEdits: ProjectChange[] = [];
   const drafts = {
     ready: Promise.resolve(),
     changes: () => staged.map((change) => ({ ...change })),
     status: () => ({
-      error: "",
+      ...draftState,
       pending: false,
       busy: false,
       canUndo: false,
       canRedo: false,
-      waiting: [],
+      waiting: waitingEdits.map(({ key }) => key),
       overlapping: [],
     }),
+    waiting: () => waitingEdits.map((change) => ({ ...change })),
     stage(changes: readonly ProjectChange[]) {
       staged.push(...changes);
       for (const listener of draftListeners) listener();
@@ -92,11 +95,19 @@ function fakeSession(name: string, documents: Record<string, ProjectContent>) {
     flush: async () => {},
     discard: () => {},
     staged,
+    draftState,
+    waitingEdits,
+    notifyDrafts() {
+      for (const listener of draftListeners) listener();
+    },
     listenerCount: () => listeners.size,
     draftListenerCount: () => draftListeners.size,
   };
   return owner as unknown as ProjectSession & {
     staged: typeof staged;
+    draftState: typeof draftState;
+    waitingEdits: typeof waitingEdits;
+    notifyDrafts(): void;
     listenerCount(): number;
     draftListenerCount(): number;
   };
@@ -150,6 +161,50 @@ function harness(
     },
   };
 }
+
+// Editing pauses when the draft store says another page wrote first. The wording of a save
+// error decides nothing.
+test("a refused save pauses editing by its typed status, whatever its words", async () => {
+  const session = fakeSession("typed-conflict", { notes: "saved" });
+  const h = harness(session);
+  try {
+    await nextTick();
+    session.draftState.error = "Browser storage is full. Nothing changed in another tab.";
+    session.notifyDrafts();
+    await nextTick();
+    assert.equal(h.workspace.writeConflict.value, false);
+    assert.equal(h.workspace.editingPaused.value, false);
+    assert.equal(h.editor.error.value, session.draftState.error);
+
+    session.draftState.error = "This page fell behind. Reopen the game.";
+    session.draftState.conflict = true;
+    session.notifyDrafts();
+    await nextTick();
+    assert.equal(h.workspace.writeConflict.value, true);
+    assert.equal(h.workspace.editingPaused.value, true);
+  } finally {
+    h.scope.stop();
+  }
+});
+
+// The download holds the creator's own text for a part that waits, never the game's version.
+test("Download unsaved edits holds an edit that waits beside the game", async () => {
+  const session = fakeSession("waiting-download", {
+    "logic:1": "the game's version",
+    notes: "saved",
+  });
+  const h = harness(session);
+  try {
+    await nextTick();
+    session.waitingEdits.push({ key: "logic:1", content: "my edit" });
+    session.notifyDrafts();
+    await nextTick();
+    assert.deepEqual(h.workspace.waitingEdits.value, ["logic:1"]);
+    assert.deepEqual(h.editor.unsavedEdits.value!(), { "logic:1": "my edit" });
+  } finally {
+    h.scope.stop();
+  }
+});
 
 test("session switches clear drafts, overlays and session subscriptions", async () => {
   const first = fakeSession("first", { notes: "saved" });

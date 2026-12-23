@@ -8,8 +8,8 @@ import { sameWorldGameContent } from "../../project/projectWorld.ts";
 import { documentLabel } from "../../../../src/logic/numberedLabels.ts";
 
 /**
- * What the creator reads about edits the game also touched: `waiting` parts changed in the
- * game after the edit, `overlapping` documents were merged with the creator's entries kept.
+ * What the creator reads about edits the game also touched: `waiting` parts have two versions
+ * to choose between, `overlapping` documents were merged with the creator's entries kept.
  */
 export function keptEditsNotice(
   waiting: readonly string[],
@@ -20,13 +20,9 @@ export function keptEditsNotice(
       keys.map((key) => documentLabel(key)),
     );
   const lines: string[] = [];
-  if (waiting.length === 1)
+  if (waiting.length)
     lines.push(
-      `${names(waiting)} changed in the game after your unsaved edit. Your edit is kept and typing in ${names(waiting)} is paused. Download unsaved edits to read your edit.`,
-    );
-  else if (waiting.length)
-    lines.push(
-      `${names(waiting)} changed in the game after your unsaved edits. Your edits are kept and typing in those parts is paused. Download unsaved edits to read them.`,
+      `${names(waiting)} changed in the game after your unsaved ${waiting.length === 1 ? "edit" : "edits"}. Choose the version to keep.`,
     );
   if (overlapping.length)
     lines.push(

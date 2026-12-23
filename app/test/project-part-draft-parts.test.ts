@@ -388,7 +388,7 @@ test("a part changed in the game and in an edit waits while the rest of the proj
     // Typing over the waiting part would replace the edit it holds.
     assert.throws(
       () => reopened.stage([{ key: "logic:1", content: "typed over it" }]),
-      /LOGIC 1 has an earlier unsaved edit/,
+      /Choose which LOGIC 1 to keep first/,
     );
     assert.throws(
       () =>
@@ -396,7 +396,7 @@ test("a part changed in the game and in an edit waits while the rest of the proj
           { key: "notes", content: "with it" },
           { key: "logic:1", content: "typed over it" },
         ]),
-      /LOGIC 1 has an earlier unsaved edit/,
+      /Choose which LOGIC 1 to keep first/,
     );
     assert.deepEqual(reopened.changes(), []);
 
@@ -437,7 +437,7 @@ test("an applied Agent edit leaves an open edit of the same part waiting, and Un
     changeLive(drafts, saved, { "logic:1": "the Agent's edit" });
     assert.deepEqual(drafts.waiting(), [{ key: "logic:1", content: "my edit" }]);
     assert.deepEqual(drafts.changes(), [{ key: "notes", content: "new plan" }]);
-    assert.throws(() => drafts.undo(), /LOGIC 1 has an earlier unsaved edit/);
+    assert.throws(() => drafts.undo(), /Choose which LOGIC 1 to keep first/);
     assert.equal(drafts.status().canUndo, true);
     assert.deepEqual(drafts.waiting(), [{ key: "logic:1", content: "my edit" }]);
     await drafts.flush();
@@ -784,15 +784,15 @@ for (const edited of ["old number", "new number"] as const)
     }
   });
 
-test("the notice names each part whose edit is kept beside the game", () => {
+test("the notice names each part with two versions and each merged document", () => {
   assert.equal(keptEditsNotice([], []), "");
   assert.equal(
     keptEditsNotice(["logic:1"], []),
-    "LOGIC 1 changed in the game after your unsaved edit. Your edit is kept and typing in LOGIC 1 is paused. Download unsaved edits to read your edit.",
+    "LOGIC 1 changed in the game after your unsaved edit. Choose the version to keep.",
   );
   assert.equal(
     keptEditsNotice(["logic:1", "notes"], ["world"]),
-    "LOGIC 1 and Notes changed in the game after your unsaved edits. Your edits are kept and typing in those parts is paused. Download unsaved edits to read them. World changed in the game and in your unsaved edit. Your version is kept where the two differ.",
+    "LOGIC 1 and Notes changed in the game after your unsaved edits. Choose the version to keep. World changed in the game and in your unsaved edit. Your version is kept where the two differ.",
   );
 });
 
@@ -967,3 +967,218 @@ test("a document that cannot be merged keeps the edit and leaves every part edit
     drafts.dispose();
   }
 });
+
+// The choice: while a part waits the creator picks one version. Either way the game's change
+// stays in the game, and Undo and Redo move between the two versions only.
+async function waitingLogic(projectId: string, storage: ReturnType<typeof journal>) {
+  const saved = game({ "logic:1": "original", notes: "plan", bindings: "{}" });
+  const drafts = open(projectId, storage, saved);
+  await drafts.ready;
+  drafts.stage([{ key: "notes", content: "new plan" }]);
+  drafts.stage([{ key: "logic:1", content: "my first edit" }]);
+  drafts.endTyping();
+  drafts.stageTransaction([
+    { key: "logic:1", content: "my edit" },
+    { key: "bindings", content: '{"mine":{"kind":"flag","num":41}}' },
+  ]);
+  changeLive(drafts, saved, { "logic:1": "the game's edit" });
+  assert.deepEqual(drafts.waiting(), [{ key: "logic:1", content: "my edit" }]);
+  return { saved, drafts };
+}
+
+test("Keep my edit makes the edit an ordinary one on the game's part, and Undo stops at the game's text", async () => {
+  const projectId = "parts-choose-edit";
+  const storage = journal();
+  const { saved, drafts } = await waitingLogic(projectId, storage);
+  try {
+    assert.deepEqual(drafts.editedWith("logic:1"), ["bindings"]);
+    drafts.choose("logic:1", "edit");
+    assert.deepEqual(drafts.waiting(), []);
+    assert.equal(contents(drafts.changes())["logic:1"], "my edit");
+    await drafts.flush();
+    assert.equal(row(projectId, "logic:1")?.basePart, partBaseOf("the game's edit"));
+
+    assert.equal(drafts.undo(), true);
+    assert.equal(contents(drafts.changes())["logic:1"], "the game's edit");
+    // Older steps no longer reach LOGIC 1: they undo the other parts and leave the game's text.
+    while (drafts.status().canUndo) drafts.undo();
+    assert.deepEqual(contents(drafts.changes()), {
+      "logic:1": "the game's edit",
+      bindings: "{}",
+      notes: "plan",
+    });
+    while (drafts.status().canRedo) drafts.redo();
+    assert.deepEqual(contents(drafts.changes()), {
+      "logic:1": "my edit",
+      bindings: '{"mine":{"kind":"flag","num":41}}',
+      notes: "new plan",
+    });
+    await drafts.flush();
+  } finally {
+    drafts.dispose();
+  }
+  const reopened = open(projectId, storage, saved);
+  try {
+    await reopened.ready;
+    assert.deepEqual(reopened.waiting(), []);
+    assert.equal(contents(reopened.changes())["logic:1"], "my edit");
+    await reopened.clear();
+  } finally {
+    reopened.dispose();
+  }
+});
+
+test("Use the game's version is an edit of its own, so Undo brings the creator's version back", async () => {
+  const projectId = "parts-choose-game";
+  const storage = journal();
+  const { saved, drafts } = await waitingLogic(projectId, storage);
+  try {
+    drafts.choose("logic:1", "game");
+    assert.deepEqual(drafts.waiting(), []);
+    assert.equal(contents(drafts.changes())["logic:1"], "the game's edit");
+    assert.equal(contents(drafts.changes())["notes"], "new plan", "other edits are untouched");
+
+    assert.equal(drafts.undo(), true);
+    assert.deepEqual(drafts.waiting(), []);
+    assert.equal(contents(drafts.changes())["logic:1"], "my edit");
+    await drafts.flush();
+    assert.equal(row(projectId, "logic:1")?.basePart, partBaseOf("the game's edit"));
+    assert.equal(drafts.redo(), true);
+    assert.equal(contents(drafts.changes())["logic:1"], "the game's edit");
+    while (drafts.status().canUndo) drafts.undo();
+    assert.equal(contents(drafts.changes())["logic:1"], "my edit", "Undo ends at the choice");
+    await drafts.flush();
+  } finally {
+    drafts.dispose();
+  }
+  const reopened = open(projectId, storage, saved);
+  try {
+    await reopened.ready;
+    assert.deepEqual(reopened.waiting(), []);
+    assert.equal(contents(reopened.changes())["logic:1"], "my edit");
+    await reopened.clear();
+  } finally {
+    reopened.dispose();
+  }
+});
+
+test("a choice works for a part one side deleted", async () => {
+  const projectId = "parts-choose-deleted";
+  const saved = game({ "logic:3": "room three", "logic:4": "room four" });
+  const drafts = open(projectId, journal(), saved);
+  try {
+    await drafts.ready;
+    drafts.stage([{ key: "logic:3", content: "my room three" }]);
+    drafts.stageTransaction([{ key: "logic:4", content: null }]);
+    // The game deletes LOGIC 3 and changes LOGIC 4.
+    changeLive(drafts, saved, { "logic:3": undefined, "logic:4": "room four, changed" });
+    assert.deepEqual(contents(drafts.waiting()), { "logic:3": "my room three", "logic:4": null });
+    drafts.choose("logic:3", "game");
+    assert.equal(contents(drafts.changes())["logic:3"], null, "the part stays deleted");
+    drafts.undo();
+    assert.equal(contents(drafts.changes())["logic:3"], "my room three");
+    drafts.choose("logic:4", "edit");
+    assert.equal(contents(drafts.changes())["logic:4"], null, "the creator's deletion stands");
+    drafts.undo();
+    assert.equal(contents(drafts.changes())["logic:4"], "room four, changed");
+    assert.deepEqual(drafts.waiting(), []);
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("a change that reaches a waiting part is refused whole and says which part to choose", async () => {
+  const { drafts } = await waitingLogic("parts-choose-refused", journal());
+  try {
+    assert.throws(
+      () =>
+        drafts.stageTransaction([
+          { key: "notes", content: "with the room" },
+          { key: "logic:1", content: "typed over it" },
+        ]),
+      /Choose which LOGIC 1 to keep first\. This change was not made\./,
+    );
+    assert.equal(contents(drafts.changes())["notes"], "new plan");
+    assert.deepEqual(drafts.waiting(), [{ key: "logic:1", content: "my edit" }]);
+    assert.equal(drafts.status().conflict, false);
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
+// The screen pauses editing on the store's typed answer, never on the wording of an error.
+test("a save another page refused is told apart from one that storage refused", async (t) => {
+  const projectId = "parts-typed-conflict";
+  const saved = game({ notes: "plan" });
+  const first = open(projectId, journal(), saved);
+  const second = open(projectId, journal(), saved);
+  try {
+    await first.ready;
+    await second.ready;
+    assert.equal(second.status().conflict, false);
+    first.stage([{ key: "notes", content: "first page" }]);
+    await first.flush();
+    second.stage([{ key: "notes", content: "second page" }]);
+    await assert.rejects(second.flush());
+    assert.equal(second.status().conflict, true);
+    assert.notEqual(second.status().error, "");
+
+    const set = records.set.bind(records);
+    const write = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+      if (String(key).endsWith("/notes")) throw new Error("Storage refused the write");
+      return set(key, value);
+    });
+    first.stage([{ key: "notes", content: "first page again" }]);
+    await assert.rejects(first.flush(), /Storage refused the write/);
+    assert.equal(first.status().conflict, false);
+    assert.match(first.status().error, /Storage refused the write/);
+    write.mock.restore();
+    await first.flush();
+    assert.equal(first.status().error, "");
+    await first.clear();
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
+for (const version of ["edit", "game"] as const)
+  test(`a choice of ${version === "edit" ? "my edit" : "the game's version"} survives closing before it is saved, and a refused save`, async (t) => {
+    const projectId = `parts-choose-close-${version}`;
+    const storage = journal();
+    const { saved, drafts } = await waitingLogic(projectId, storage);
+    const chosen = version === "edit" ? "my edit" : "the game's edit";
+    try {
+      const set = records.set.bind(records);
+      const write = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+        if (String(key).endsWith("/logic:1")) throw new Error("Storage refused the write");
+        return set(key, value);
+      });
+      drafts.choose("logic:1", version);
+      await assert.rejects(drafts.flush(), /Storage refused the write/);
+      write.mock.restore();
+      assert.equal(drafts.status().conflict, false);
+      assert.deepEqual(drafts.waiting(), []);
+      assert.equal(contents(drafts.changes())["logic:1"], chosen);
+    } finally {
+      // The page closes with the choice only in its recovery copy.
+      drafts.dispose();
+    }
+    const reopened = open(projectId, storage, saved);
+    try {
+      await reopened.ready;
+      assert.deepEqual(reopened.waiting(), [], "the choice is not asked again");
+      assert.equal(
+        contents(reopened.changes())["logic:1"] ?? saved.read("logic:1"),
+        chosen,
+        "the chosen version is the part's text",
+      );
+      assert.equal(contents(reopened.changes())["notes"], "new plan");
+      await reopened.flush();
+      await reopened.clear();
+    } finally {
+      reopened.dispose();
+    }
+  });

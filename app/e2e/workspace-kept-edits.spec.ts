@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
@@ -36,6 +35,80 @@ async function unsavedEdits(page: Page) {
       waiting: text(drafts.waiting()),
     };
   });
+}
+
+/** A new starter project, saved and open in Create. */
+async function starter(page: Page, name: string): Promise<string> {
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page
+    .getByTestId("create-adventure-disclosure")
+    .getByLabel("Name", { exact: true })
+    .fill(name);
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await expect(page.getByTestId("create-adventure-disclosure")).toBeHidden();
+  await workspaceSaved(page);
+  return page.evaluate(() => location.hash.split("/")[1]!);
+}
+
+/**
+ * Rewrite stored edits as 1.3.3 left them: no record of their own part. With `older`, they
+ * also name an older game, which is the state 1.3.3 opened read-only.
+ */
+async function storeAsReleased(
+  page: Page,
+  projectId: string,
+  keys: readonly string[],
+  older: boolean,
+): Promise<number> {
+  return page.evaluate(
+    async ({ projectId, keys, older }) => {
+      let rewritten = 0;
+      for (const { name } of await indexedDB.databases()) {
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+          const request = indexedDB.open(name!);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error!);
+        });
+        if (db.objectStoreNames.contains("projects")) {
+          const store = db.transaction("projects", "readwrite").objectStore("projects");
+          for (const key of keys) {
+            const row = await new Promise<Record<string, unknown> | undefined>(
+              (resolve, reject) => {
+                const request = store.get(`part-drafts/${projectId}/${key}`);
+                request.onsuccess = () => resolve(request.result as Record<string, unknown>);
+                request.onerror = () => reject(request.error!);
+              },
+            );
+            if (!row) continue;
+            delete row["basePart"];
+            if (older) row["baseImage"] = "0".repeat(64);
+            await new Promise<void>((resolve, reject) => {
+              const request = store.put(row);
+              request.onsuccess = () => resolve();
+              request.onerror = () => reject(request.error!);
+            });
+            rewritten++;
+          }
+        }
+        db.close();
+      }
+      return rewritten;
+    },
+    { projectId, keys, older },
+  );
+}
+
+/** Open the choice for a waiting part from the notice shown over another part. */
+async function openChoice(page: Page, label: string) {
+  const choice = page.getByTestId("waiting-edit-choice").filter({ visible: true });
+  const open = page.getByTestId("kept-edits-open");
+  await expect(open).toHaveText(`Open ${label}`);
+  await open.click();
+  await expect(choice).toBeVisible();
+  await expect(choice).toHaveAccessibleName(`Two versions of ${label}`);
+  return choice;
 }
 
 async function typeInLogic(page: Page, room: number, text: string): Promise<void> {
@@ -107,113 +180,224 @@ test("an unsaved LOGIC 1 edit stays editable after Play builds a new room", asyn
   await page.screenshot({ path: test.info().outputPath("kept-edit-after-new-room.png") });
 });
 
-// The rule: a project that version 1.3.3 opened read-only opens for editing. Its stored edits
-// carry no record of their own part, so an edit from an older game waits beside the game, is
-// named on screen, and is in Download unsaved edits. Update leaves it alone.
-test("a project locked by 1.3.3 opens with its edit kept and other parts editable", async ({
-  page,
-}) => {
-  await isolateStorage(page);
-  await page.goto("/#create-adventure");
-  await page
-    .getByTestId("create-adventure-disclosure")
-    .getByLabel("Name", { exact: true })
-    .fill("Released lock");
-  await page.getByTestId("local-create-kind-starter").click();
-  await page.getByRole("button", { name: "Start building", exact: true }).click();
-  await expect(page.getByTestId("parts-list")).toBeVisible();
-  await workspaceSaved(page);
-  const projectId = await page.evaluate(() => location.hash.split("/")[1]!);
-  await typeInLogic(page, 1, "\n// TYPED_IN_133");
+// The rule: a project that version 1.3.3 opened read-only opens for editing. An edit whose
+// part the game may have changed shows both versions in place of the part's editor, and the
+// creator keeps one. Every other part stays editable meanwhile, and Undo moves between the
+// two versions without ever taking the game's change out.
+for (const version of ["edit", "game"] as const)
+  test(`a part with two versions is settled by ${version === "edit" ? "Keep my edit" : "Use the game's version"}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const projectId = await starter(page, `Two versions ${version}`);
+    await typeInLogic(page, 1, "\n// TYPED_IN_133");
 
-  // Rewrite the stored edit as 1.3.3 left it: no record of its part, and the whole-game
-  // identity of an older game. 1.3.3 opens such a project read-only.
-  const rewrite = (older: boolean) =>
-    page.evaluate(
-      async ({ projectId, older }) => {
-        const names = (await indexedDB.databases()).map((entry) => entry.name!);
-        let rewritten = 0;
-        for (const name of names) {
-          const db = await new Promise<IDBDatabase>((resolve, reject) => {
-            const request = indexedDB.open(name);
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error!);
-          });
-          if (db.objectStoreNames.contains("projects")) {
-            const store = db.transaction("projects", "readwrite").objectStore("projects");
-            const key = `part-drafts/${projectId}/logic:1`;
-            const row = await new Promise<Record<string, unknown> | undefined>(
-              (resolve, reject) => {
-                const request = store.get(key);
-                request.onsuccess = () => resolve(request.result as Record<string, unknown>);
-                request.onerror = () => reject(request.error!);
-              },
-            );
-            if (row) {
-              delete row["basePart"];
-              if (older) row["baseImage"] = "0".repeat(64);
-              await new Promise<void>((resolve, reject) => {
-                const request = store.put(row);
-                request.onsuccess = () => resolve();
-                request.onerror = () => reject(request.error!);
-              });
-              rewritten++;
-            }
-          }
-          db.close();
-        }
-        return rewritten;
-      },
-      { projectId, older },
+    // Saved over the game as it still stands: an ordinary unsaved edit, with no choice.
+    expect(await storeAsReleased(page, projectId, ["logic:1"], false)).toBe(1);
+    await page.reload();
+    await workspaceSaved(page);
+    const current = await unsavedEdits(page);
+    expect(current.waiting).toEqual({});
+    expect(current.pending["logic:1"]).toContain("TYPED_IN_133");
+    await expect(page.getByTestId("kept-edits")).toHaveCount(0);
+    await expect(page.getByTestId("waiting-edit-choice")).toHaveCount(0);
+
+    // Saved over an older game: the project that 1.3.3 locked.
+    expect(await storeAsReleased(page, projectId, ["logic:1"], true)).toBe(1);
+    await page.reload();
+    await workspaceSaved(page);
+    const locked = await unsavedEdits(page);
+    expect(locked.error).toBe("");
+    expect(locked.readOnly).toBe(false);
+    expect(locked.waiting["logic:1"]).toContain("TYPED_IN_133");
+    await expect(page.getByTestId("stale-tab-note")).toHaveCount(0);
+    await expect(page.getByText(/another tab/)).toHaveCount(0);
+
+    // Another part is edited while LOGIC 1 waits.
+    await page.getByTestId("part-notes").click();
+    await page.getByLabel("Game notes", { exact: true }).fill("Typed while LOGIC 1 waits");
+    await workspaceSaved(page);
+    await expect(page.getByTestId("kept-edits")).toContainText(
+      "LOGIC 1 changed in the game after your unsaved edit. Choose the version to keep.",
     );
 
-  // Saved over the game as it still stands: an ordinary unsaved edit.
-  expect(await rewrite(false)).toBe(1);
-  await page.reload();
-  await workspaceSaved(page);
-  const current = await unsavedEdits(page);
-  expect(current.error).toBe("");
-  expect(current.waiting).toEqual({});
-  expect(current.pending["logic:1"]).toContain("TYPED_IN_133");
-  await expect(page.getByTestId("kept-edits")).toHaveCount(0);
+    const choice = await openChoice(page, "LOGIC 1");
+    await expect(page.getByTestId("kept-edits")).toHaveCount(0);
+    await expect(choice.getByTestId("waiting-edit-happened")).toHaveText(
+      "LOGIC 1 changed in the game after your unsaved edit. Choose the version to keep.",
+    );
+    await expect(choice.getByText("The game's version", { exact: true })).toBeVisible();
+    await expect(choice.getByText("My edit", { exact: true })).toBeVisible();
+    await expect(choice.locator(".monaco-diff-editor")).toContainText("TYPED_IN_133");
+    await page.screenshot({ path: test.info().outputPath("choice-logic-1280.png") });
 
-  // Saved over an older game: the project that 1.3.3 locked.
-  expect(await rewrite(true)).toBe(1);
-  await page.reload();
-  await workspaceSaved(page);
-  const locked = await unsavedEdits(page);
-  expect(locked.error).toBe("");
-  expect(locked.readOnly).toBe(false);
-  expect(locked.waiting["logic:1"]).toContain("TYPED_IN_133");
-  const notice = page.getByTestId("kept-edits");
-  await expect(notice).toBeVisible();
-  await expect(notice).toContainText("LOGIC 1 changed in the game after your unsaved edit.");
-  await expect(page.getByTestId("stale-tab-note")).toHaveCount(0);
-  await expect(page.getByText(/another tab/)).toHaveCount(0);
-  await page.screenshot({ path: test.info().outputPath("kept-edit-notice.png") });
+    // The other part is updated while LOGIC 1 waits. Update leaves LOGIC 1 alone, and so does
+    // reopening: with no part open, the choice shows again.
+    await page.getByTestId("workspace-update").click();
+    await expect
+      .poll(() => storedDocument(page, projectId, "notes"), { timeout: DEADLINES.save })
+      .toBe("Typed while LOGIC 1 waits");
+    await workspaceSaved(page);
+    expect(await storedDocument(page, projectId, "logic:1")).not.toContain("TYPED_IN_133");
+    expect((await unsavedEdits(page)).waiting["logic:1"]).toContain("TYPED_IN_133");
+    await page.reload();
+    await workspaceSaved(page);
+    expect((await unsavedEdits(page)).waiting["logic:1"]).toContain("TYPED_IN_133");
+    await expect(choice).toBeVisible();
 
-  const downloading = page.waitForEvent("download");
-  await notice.getByRole("button", { name: "Download unsaved edits", exact: true }).click();
-  const file = await downloading;
-  expect(file.suggestedFilename()).toBe("agi-unsaved-edits.zip");
-  const bytes = (await readFile((await file.path())!)).toString();
-  expect(bytes).toContain("unsaved-edits/logic-1.txt");
-  expect(bytes).toContain("TYPED_IN_133");
+    await choice
+      .getByRole("button", {
+        name: version === "edit" ? "Keep my edit" : "Use the game's version",
+        exact: true,
+      })
+      .click();
+    await expect(page.getByTestId("waiting-edit-choice")).toHaveCount(0);
+    const mine = version === "edit";
+    expect((await unsavedEdits(page)).waiting).toEqual({});
+    expect((await workspaceDocument(page, "logic:1")).includes("TYPED_IN_133")).toBe(mine);
+    // The part's own editor is back.
+    await expect(
+      page
+        .getByTestId("workspace-logic-editor")
+        .filter({ visible: true })
+        .locator('.monaco-editor[role="code"]'),
+    ).toBeVisible();
 
-  // Another part is edited and updated while LOGIC 1 waits.
-  await page.getByTestId("part-notes").click();
-  await page.getByLabel("Game notes", { exact: true }).fill("Typed after reopening");
-  await workspaceSaved(page);
-  await page.getByTestId("workspace-update").click();
-  await expect
-    .poll(() => storedDocument(page, projectId, "notes"), { timeout: DEADLINES.save })
-    .toBe("Typed after reopening");
-  await workspaceSaved(page);
-  expect(await storedDocument(page, projectId, "logic:1")).not.toContain("TYPED_IN_133");
-  expect((await unsavedEdits(page)).waiting["logic:1"]).toContain("TYPED_IN_133");
+    // Undo moves to the other version, Redo returns, and neither waits again.
+    await page.getByTestId("workspace-undo").click();
+    await expect
+      .poll(async () => (await workspaceDocument(page, "logic:1")).includes("TYPED_IN_133"))
+      .toBe(!mine);
+    expect((await unsavedEdits(page)).waiting).toEqual({});
+    await page.getByTestId("workspace-redo").click();
+    await expect
+      .poll(async () => (await workspaceDocument(page, "logic:1")).includes("TYPED_IN_133"))
+      .toBe(mine);
 
-  await page.reload();
-  await workspaceSaved(page);
-  expect((await unsavedEdits(page)).waiting["logic:1"]).toContain("TYPED_IN_133");
-  await expect(notice).toBeVisible();
-});
+    // Another part is edited after the choice, and one Update saves both.
+    await page.getByTestId("part-notes").click();
+    await page.getByLabel("Game notes", { exact: true }).fill("Typed after choosing");
+    await workspaceSaved(page);
+    await page.getByTestId("workspace-update").click();
+    await expect
+      .poll(() => storedDocument(page, projectId, "notes"), { timeout: DEADLINES.save })
+      .toBe("Typed after choosing");
+    await workspaceSaved(page);
+    expect(
+      ((await storedDocument(page, projectId, "logic:1")) ?? "").includes("TYPED_IN_133"),
+    ).toBe(mine);
+
+    await page.reload();
+    await workspaceSaved(page);
+    const reopened = await unsavedEdits(page);
+    expect(reopened.waiting).toEqual({});
+    expect(reopened.error).toBe("");
+    await expect(page.getByTestId("kept-edits")).toHaveCount(0);
+    await expect(page.getByTestId("waiting-edit-choice")).toHaveCount(0);
+    expect(
+      ((await storedDocument(page, projectId, "logic:1")) ?? "").includes("TYPED_IN_133"),
+    ).toBe(mine);
+  });
+
+// The choice shows what each kind of part can show: text in two columns, or one column on a
+// phone; a PICTURE through its preview; and a deleted part in words with the version left.
+for (const layout of [
+  { name: "a laptop", tag: "", phone: false, size: { width: 1280, height: 720 } },
+  { name: "a phone", tag: " @phone", phone: true, size: { width: 390, height: 844 } },
+])
+  test.describe(`the choice on ${layout.name}`, () => {
+    test.use({ viewport: layout.size, hasTouch: layout.phone });
+    test(`the choice fits ${layout.name} for LOGIC, a PICTURE and a deleted part${layout.tag}`, async ({
+      page,
+    }) => {
+      const projectId = await starter(page, "Choice layout");
+      await page.evaluate(async () => {
+        const probe = window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } };
+        const session = probe.__AGI_PROJECT__.getSession();
+        const drafts = session.drafts();
+        const game = session.model.capture();
+        const logic = game.read("logic:1")!.content;
+        const picture = game.read("picture:1")!.content;
+        drafts.stageTransaction([
+          { key: "logic:1", content: `${String(logic)}\n// TYPED_IN_133` },
+          {
+            key: "picture:1",
+            // The same picture with one more colour command, or its source with a trailing space.
+            content:
+              typeof picture === "string"
+                ? `${picture} `
+                : Uint8Array.from([...picture.slice(0, -1), 0xf0, 0x02, 0xff]),
+          },
+        ]);
+        drafts.stageTransaction([{ key: "logic:255", content: null }]);
+        await drafts.flush();
+      });
+      expect(
+        await storeAsReleased(page, projectId, ["logic:1", "picture:1", "logic:255"], true),
+      ).toBe(3);
+      await page.reload();
+      await workspaceSaved(page);
+      expect(Object.keys((await unsavedEdits(page)).waiting).sort()).toEqual([
+        "logic:1",
+        "logic:255",
+        "picture:1",
+      ]);
+
+      // With no part open, the first waiting part shows its choice. The notice leads to the rest.
+      const choice = page.getByTestId("waiting-edit-choice").filter({ visible: true });
+      const seen: string[] = [];
+      for (let part = 0; part < 3; part++) {
+        if (part > 0) await page.getByTestId("kept-edits-open").click();
+        await expect(choice).toBeVisible();
+        // The part's own editing actions wait with its editor.
+        await expect(page.getByTestId("workspace-context")).toHaveCount(0);
+        const label = (await choice.getAttribute("aria-label"))!;
+        const happened = choice.getByTestId("waiting-edit-happened");
+        const name =
+          label === "Two versions of PICTURE 1"
+            ? "picture"
+            : label === "Two versions of LOGIC 255"
+              ? "deleted"
+              : "logic";
+        seen.push(name);
+        if (name === "logic") {
+          await expect(happened).toHaveText(
+            "LOGIC 1 changed in the game after your unsaved edit. Choose the version to keep. You edited it together with PICTURE 1.",
+          );
+          await expect(choice.locator(".monaco-diff-editor")).toContainText("TYPED_IN_133");
+          // Two columns have a heading each; one column says which lines are whose.
+          await expect(choice.getByText("The game's version", { exact: true })).toHaveCount(
+            layout.phone ? 0 : 1,
+          );
+          await expect(
+            choice.getByText(
+              "Lines marked − are the game's version. Lines marked + are your edit.",
+            ),
+          ).toHaveCount(layout.phone ? 1 : 0);
+        } else if (name === "picture") {
+          await expect(
+            choice.getByText("Before is the game's version. After is your edit."),
+          ).toBeVisible();
+          await expect(choice.getByTestId("agent-art-review").locator("img")).toHaveCount(2);
+        } else {
+          await expect(happened).toHaveText(
+            "You deleted LOGIC 255, and the game changed it after that. Keep my edit deletes it.",
+          );
+          await expect(choice.getByText("The game's version:", { exact: true })).toBeVisible();
+          await expect(choice.getByTestId("waiting-edit-only")).not.toBeEmpty();
+        }
+        for (const button of ["Keep my edit", "Use the game's version"]) {
+          const box = (await choice
+            .getByRole("button", { name: button, exact: true })
+            .boundingBox())!;
+          expect(box.x).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width).toBeLessThanOrEqual(layout.size.width);
+          expect(box.y + box.height).toBeLessThanOrEqual(layout.size.height);
+        }
+        await page.screenshot({
+          path: test.info().outputPath(`choice-${name}-${layout.size.width}.png`),
+        });
+      }
+      expect(seen.sort()).toEqual(["deleted", "logic", "picture"]);
+    });
+  });

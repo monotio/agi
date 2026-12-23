@@ -20,6 +20,7 @@ import {
   onBeforeUnmount,
   ref,
   type ComponentPublicInstance,
+  watch,
 } from "vue";
 import { layoutDragging } from "../../play/layoutDrag.ts";
 import { usePresentation } from "../../play/usePresentation.ts";
@@ -46,6 +47,11 @@ import WorkspaceHistoryDrawer from "./WorkspaceHistoryDrawer.vue";
 
 const props = defineProps<{ creating: boolean }>();
 const ChangeNumberDialog = defineAsyncComponent(() => import("./ChangeNumberDialog.vue"));
+const WaitingEditChoice = defineAsyncComponent({
+  loader: () => import("./WaitingEditChoice.vue"),
+  loadingComponent: EditorLoading,
+  delay: 0,
+});
 const NotesEditor = defineAsyncComponent({
   loader: () => import("./NotesEditor.vue"),
   loadingComponent: EditorLoading,
@@ -193,6 +199,7 @@ const {
   writeConflict,
   waitingEdits,
   overlappingEdits,
+  chooseWaitingEdit,
   editingPaused,
   actionBusy,
   imageBusy,
@@ -308,7 +315,45 @@ function phoneLayout(event: MediaQueryListEvent): void {
 }
 phoneQuery.addEventListener("change", phoneLayout);
 // A temporary fold never writes the saved dock setting. Opening Parts beside the Agent lasts only while the Agent is open.
-const keptEdits = computed(() => keptEditsNotice(waitingEdits.value, overlappingEdits.value));
+/** Waiting parts other than the open one, which shows its own choice. The next one is first. */
+const waitingElsewhere = computed(() => {
+  const waiting = waitingEdits.value;
+  const open = waiting.indexOf(editor.selected.value ?? "");
+  return open < 0 ? waiting : [...waiting.slice(open + 1), ...waiting.slice(0, open)];
+});
+const keptEdits = computed(() => keptEditsNotice(waitingElsewhere.value, overlappingEdits.value));
+/** Show the choice. A part the game deleted has no editor to load, so only the tab opens. */
+function openChoice(key: string): void {
+  editor.open(key);
+  if (phoneWidth.value) editor.partsOpen.value = false;
+}
+// When a part starts to wait and no part is open, its choice opens. A tab the creator closes
+// stays closed: the part keeps its mark in the parts list.
+watch(
+  [waitingEdits, () => props.creating],
+  ([waiting, creating]) => {
+    if (creating && waiting[0] !== undefined && !editor.selected.value) openChoice(waiting[0]);
+  },
+  { immediate: true },
+);
+/** The game's parts, read once per game version while a choice can show them. */
+const gameDocuments = computed(() =>
+  waitingEdits.value.length ? (snapshot.value?.documents() ?? {}) : {},
+);
+/** Both versions of each waiting part, and the parts its edit was made together with. */
+const waitingChoices = computed(() => {
+  const drafts = waitingEdits.value.length ? session.value?.drafts() : undefined;
+  return Object.fromEntries(
+    (drafts?.waiting() ?? []).map(({ key, content }) => [
+      key,
+      {
+        edit: content,
+        game: snapshot.value?.read(key)?.content,
+        editedWith: drafts!.editedWith(key).map((other) => documentLabel(other)),
+      },
+    ]),
+  );
+});
 const autoFoldParts = computed(
   () => props.creating && workspace.compactAgent.value && !editor.partsOpen.value,
 );
@@ -787,7 +832,11 @@ onBeforeUnmount(() => {
       :restart-required="numberRestart"
       @change="applyNumber"
     />
-    <div v-if="contextRow" class="workspace-context" data-testid="workspace-context">
+    <div
+      v-if="contextRow && !waitingChoices[editor.selected.value ?? '']"
+      class="workspace-context"
+      data-testid="workspace-context"
+    >
       <DebugControls v-if="debug?.stopped.value" :debug="debug" />
       <UiChip v-if="editor.debugStatus.value" tone="warn" data-testid="workspace-debug-status">{{
         editor.debugStatus.value
@@ -849,7 +898,13 @@ onBeforeUnmount(() => {
       data-testid="kept-edits"
     >
       <span>{{ keptEdits }}</span>
-      <UiButton size="sm" @click="editor.downloadUnsavedEdits">Download unsaved edits</UiButton>
+      <UiButton
+        v-if="waitingElsewhere.length"
+        size="sm"
+        data-testid="kept-edits-open"
+        @click="openChoice(waitingElsewhere[0]!)"
+        >Open {{ documentLabel(waitingElsewhere[0]!) }}</UiButton
+      >
     </p>
     <!-- Back stays available while the editor fills the workspace. -->
     <p
@@ -917,7 +972,13 @@ onBeforeUnmount(() => {
       class="workspace-editor__surface"
     >
       <ImageReferencePanel
-        v-if="!editingPaused && imagePanel === key && session && key.startsWith('view:')"
+        v-if="
+          !editingPaused &&
+          imagePanel === key &&
+          session &&
+          key.startsWith('view:') &&
+          !waitingChoices[key]
+        "
         :session="session"
         :target="key"
         :profile="profile"
@@ -932,9 +993,27 @@ onBeforeUnmount(() => {
           refresh();
         "
       />
+      <WaitingEditChoice
+        v-if="waitingChoices[key] && profile"
+        :document-key="key"
+        :label="documentLabel(key)"
+        :game="waitingChoices[key]!.game"
+        :edit="waitingChoices[key]!.edit"
+        :edited-with="waitingChoices[key]!.editedWith"
+        :documents="gameDocuments"
+        :profile="profile"
+        :paused="
+          editingPaused
+            ? 'Editing is paused while another tab has this game.'
+            : actionBusy
+              ? 'Wait for the current action to finish.'
+              : ''
+        "
+        @choose="chooseWaitingEdit(key, $event)"
+      />
       <PictureStudio
         :read-only="editingPaused || actionBusy"
-        v-if="key.startsWith('picture:') && native(key) && profile"
+        v-else-if="key.startsWith('picture:') && native(key) && profile"
         :active="creating && key === editor.selected.value"
         :figures="key === editor.selected.value ? figures : []"
         @place-figure="placeFigure"

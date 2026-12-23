@@ -213,8 +213,7 @@ export function useWorkspaceSession(input: {
     } else if (Object.keys(traceUnderlays.value).length) traceUnderlays.value = {};
     const draftStatus = owner.drafts().status();
     const savingWorld = !!active?.pendingWorldEdits.size;
-    writeConflict.value =
-      capture.save.state === "conflict" || draftStatus.error.includes("another tab");
+    writeConflict.value = capture.save.state === "conflict" || draftStatus.conflict;
     editor.readOnly.value = editingPaused.value;
     editor.pendingChanges.value =
       savingWorld ||
@@ -515,8 +514,10 @@ export function useWorkspaceSession(input: {
       .join("\0");
     const membershipChanged = keys !== draftKeys;
     const parts = pendingParts.parts(snapshot.value, changes);
-    if (parts.slice().sort().join("\0") !== draftMembership.value.slice().sort().join("\0"))
-      draftMembership.value = parts;
+    // A part whose edit waits is listed and marked like any part with an unsaved edit.
+    const listed = [...new Set([...parts, ...drafts.status().waiting])];
+    if (listed.slice().sort().join("\0") !== draftMembership.value.slice().sort().join("\0"))
+      draftMembership.value = listed;
     const contentChanged = changes.some(
       ({ key, content }) => content !== null && optimistic.value[key] !== content,
     );
@@ -571,7 +572,7 @@ export function useWorkspaceSession(input: {
                 : "Saved";
     if (state.error) {
       editor.error.value = state.error;
-      if (state.error.includes("another tab")) {
+      if (state.conflict) {
         editor.readOnly.value = writeConflict.value = true;
       }
     }
@@ -957,7 +958,20 @@ export function useWorkspaceSession(input: {
       return JSON.stringify(renameRoomTitle({ ...world, rooms: world.rooms ?? {} }, room, title));
     });
   }
-  /** Stage typed changes. A part whose earlier edit waits keeps that edit and says so. */
+  /** Keep one version of a part whose unsaved edit waited beside the game's. */
+  function chooseWaitingEdit(key: string, version: "edit" | "game"): void {
+    const active = getConnection();
+    if (!active || editingPaused.value || actionBusy.value) return;
+    try {
+      active.owner.drafts().choose(key, version);
+      editor.error.value = "";
+      editor.updatedParts.value = 0;
+      draftChanged(true);
+    } catch (cause) {
+      editor.error.value = cause instanceof Error ? cause.message : String(cause);
+    }
+  }
+  /** Stage typed changes. A change that reaches a waiting part is refused, and says so. */
   function stageEdits(
     owner: ProjectSession,
     changes: readonly ProjectChange[],
@@ -1318,6 +1332,7 @@ export function useWorkspaceSession(input: {
     writeConflict,
     waitingEdits,
     overlappingEdits,
+    chooseWaitingEdit,
     editingPaused,
     actionBusy,
     imageBusy,

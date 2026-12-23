@@ -270,6 +270,8 @@ interface DraftArrival extends DraftMove {
   readonly receipt: string | null;
 }
 const draftConflict = "A draft changed in another tab. Download your unsaved edits, then reopen.";
+/** Another page changed the same edits or the same game: this page must not write over it. */
+class PartDraftConflict extends Error {}
 const moveConflictError =
   "Both resource numbers have new drafts. Resolve the edits before retrying.";
 
@@ -754,6 +756,8 @@ export function openProjectDrafts(input: {
   let error = "";
   let busy = false;
   let blocked = false;
+  /** The last save was refused because another page wrote first. */
+  let refused = false;
   const past: DraftEdit[] = [];
   const future: DraftEdit[] = [];
   let typing: string | undefined;
@@ -885,7 +889,9 @@ export function openProjectDrafts(input: {
   function checkWriter(): void {
     if (disposed) throw new Error("Open this project again to save changes.");
     if (input.canWrite?.() === false)
-      throw new Error("The game changed in another tab. Download your unsaved edits, then reopen.");
+      throw new PartDraftConflict(
+        "The game changed in another tab. Download your unsaved edits, then reopen.",
+      );
   }
   async function claimRecovery(owner: string, recover: () => Promise<void> | void): Promise<void> {
     if (liveJournals.has(owner)) return;
@@ -1329,7 +1335,7 @@ export function openProjectDrafts(input: {
             await finishRecoveredRenumber();
           } catch (cause) {
             error = cause instanceof Error ? cause.message : String(cause);
-            if (error.includes("another tab")) blocked = true;
+            refused = cause instanceof PartDraftConflict;
           }
         };
         // Hold the original lock and any copied journal's lock through cleanup.
@@ -1521,7 +1527,7 @@ export function openProjectDrafts(input: {
           const previous = readDraft(records.get(`${manifest}/${key}`));
           const { journals, retirements } = sampleRetirements(raw, key, recoveredPaths);
           if (provisional && retiredDraft(draft, retirements, provisional))
-            throw new Error(draftConflict);
+            throw new PartDraftConflict(draftConflict);
           if (
             provisional ||
             key === draft.renumber?.from ||
@@ -1536,13 +1542,13 @@ export function openProjectDrafts(input: {
                 !matchesReceipt(entry.receipt, draft.receipt, previous) &&
                 !retiredDraft(entry, retirements)
               )
-                throw new Error(draftConflict);
+                throw new PartDraftConflict(draftConflict);
           }
           if (
             (previous?.receipt ?? null) !== receipt &&
             !followsDiscard(key, receipt, previous, retirements)
           )
-            throw new Error(
+            throw new PartDraftConflict(
               "This part changed in another tab. Download your unsaved edits, then reopen.",
             );
           const keys = [...new Set([...readKeys(raw), key])].sort();
@@ -1602,15 +1608,17 @@ export function openProjectDrafts(input: {
         if (recoveredRenumber !== undefined) {
           await claimRecovery(`${prefix}${recoveredRenumber.owner}`, finishRecoveredRenumber);
           if (recoveredRenumber !== undefined)
-            throw new Error(
+            throw new PartDraftConflict(
               "A draft changed in another tab. Download your unsaved edits, then reopen.",
             );
         }
         while (pending.size && !disposed) await persist([...pending][0]!);
         await retirePending();
         error = "";
+        refused = false;
       } catch (cause) {
         error = cause instanceof Error ? cause.message : String(cause);
+        refused = cause instanceof PartDraftConflict;
         throw cause;
       } finally {
         busy = false;
@@ -1640,7 +1648,7 @@ export function openProjectDrafts(input: {
       return recovery;
   }
   function waitingEdit(key: string): string {
-    return `${documentLabel(key)} has an earlier unsaved edit, so changes to it are paused. Download unsaved edits to read that edit.`;
+    return `Choose which ${documentLabel(key)} to keep first. This change was not made.`;
   }
   function stagedBase(
     key: string,
@@ -1807,7 +1815,7 @@ export function openProjectDrafts(input: {
       if (renumber?.commit !== operation.commit || renumber.applied || baseImage === image)
         continue;
       if (baseImage !== operation.before || image !== operation.after)
-        throw new Error(
+        throw new PartDraftConflict(
           "The game changed in another tab. Download your unsaved edits, then reopen.",
         );
     }
@@ -1822,7 +1830,7 @@ export function openProjectDrafts(input: {
           else {
             const content = contentAfterMove(draft, input.read("world"));
             if (content === undefined)
-              throw new Error(
+              throw new PartDraftConflict(
                 "The game changed in another tab. Download your unsaved edits, then reopen.",
               );
             drafts[draft.key] = {
@@ -1926,7 +1934,9 @@ export function openProjectDrafts(input: {
                 const previous = readDraft(records.get(`${manifest}/${key}`));
                 const matches = previous?.receipt === receipts[key];
                 if (!matches && (explicitDiscard || protectedMove !== undefined))
-                  throw new Error("A draft changed in another tab. Reopen before discarding.");
+                  throw new PartDraftConflict(
+                    "A draft changed in another tab. Reopen before discarding.",
+                  );
                 const consumed = cleared.includes(key) && (!later(key) || key === move?.from);
                 if (!consumed && key !== move?.to) continue;
                 // A saved Update can consume its own draft even after another tab replaces the row.
@@ -1943,7 +1953,9 @@ export function openProjectDrafts(input: {
                     matchesReceipt(entry.receipt, drafts[key]?.receipt, previous);
                   if (!known && !retiredDraft(entry, retirements)) {
                     if (explicitDiscard || key === protectedMove?.from || key === protectedMove?.to)
-                      throw new Error("A draft changed in another tab. Reopen before discarding.");
+                      throw new PartDraftConflict(
+                        "A draft changed in another tab. Reopen before discarding.",
+                      );
                     // The saved update consumes this editor's draft. The other
                     // journal stays available to its editor and to recovery.
                     continue;
@@ -2114,6 +2126,7 @@ export function openProjectDrafts(input: {
       if (expectedEditVersion === creatorEditVersion) {
         error = "";
         blocked = false;
+        refused = false;
         if (recovering === undefined) recoveredRenumber = undefined;
       }
       if (pendingRetirement !== undefined) {
@@ -2440,6 +2453,46 @@ export function openProjectDrafts(input: {
       notify();
       return true;
     },
+    /**
+     * End the wait for one part. `edit` keeps the creator's edit over the game's part as it
+     * stands; `game` takes the game's version as an edit, so Undo brings the creator's back.
+     * Earlier Undo steps let go of the part: Undo ends at the game's text and never before it.
+     */
+    choose(key: string, version: "edit" | "game"): void {
+      if (heldAs(key) !== "waiting") return;
+      const mine = drafts[key]!.content;
+      const game = readPart(key) ?? null;
+      const kept = version === "edit" ? mine : game;
+      held.delete(key);
+      try {
+        stage([{ key, content: kept }], true, undefined, new Map([[key, partBaseOf(game)]]));
+      } catch (cause) {
+        held.set(key, "waiting");
+        throw cause;
+      }
+      for (const steps of [past, future]) {
+        const reaching = steps.flatMap((step) => {
+          const before = step.before.filter((change) => change.key !== key);
+          const after = step.after.filter((change) => change.key !== key);
+          return before.length || after.length ? [{ ...step, before, after }] : [];
+        });
+        steps.splice(0, steps.length, ...reaching);
+      }
+      future.length = 0;
+      past.push({
+        before: [{ key, content: version === "edit" ? game : mine }],
+        after: [{ key, content: kept }],
+        version: creatorEditVersion,
+      });
+      typing = undefined;
+      notify();
+    },
+    /** Other parts with unsaved edits that were made together with this part's edit. */
+    editedWith(key: string): readonly string[] {
+      return (drafts[key]?.operation ?? []).filter(
+        (other) => other !== key && Object.hasOwn(drafts, other) && held.get(other) !== "removed",
+      );
+    },
     /** Edits kept apart from `changes()` until the creator chooses a version of their part. */
     waiting(): readonly ProjectChange[] {
       return Object.values(drafts)
@@ -2476,8 +2529,10 @@ export function openProjectDrafts(input: {
       return {
         /** Parts whose edit waits for the creator to choose a version. */
         waiting: Object.keys(drafts).filter((key) => held.get(key) === "waiting"),
-        /** Parts whose edit stays although the game it was typed over is unknown. */
+        /** Documents merged with the game's where the creator's version of an entry stayed. */
         overlapping: Object.keys(drafts).filter((key) => overlapped.has(key)),
+        /** Another page wrote first, so this page reads only until it reopens. */
+        conflict: blocked || refused,
         busy,
         pending:
           pending.size > 0 || pendingRetirement !== undefined || recoveredRenumber !== undefined,
