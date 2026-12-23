@@ -28,7 +28,7 @@ repository. They are covered by the project's [MIT license](../../LICENSE).
 
 ## In the browser
 
-These 1.2 captures use the bundled Adventure Department tutorial and Starter.
+These captures use the bundled Adventure Department tutorial and Starter.
 AI states use the deterministic stub provider; the room-building capture
 replays a recorded provider reply that writes the tutorial's own Sprite Lab
 picture. Validation, compiling and resource previews run through the real app.

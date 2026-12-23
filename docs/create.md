@@ -67,11 +67,12 @@ Auto-approve waits for the same answer.
 
 To keep working in another browser, download a private **Project file** and open it with
 **Add game**. AI rooms start off in every imported game; turn on **AI makes new rooms when the hero
-walks into one** in **Details…** to have the agent build them. Play starts from the last update. Create opens matching drafts so you can
-edit them before you update the copy. An edit that still shows both versions stays in this browser:
-the download names its part, and **Download unsaved edits** in Create holds it. If the backup
-reports missing edits, keep the original project and follow the message before you switch browsers.
-Choose **Playable game** to share the updated game without your drafts.
+walks into one** in **Details…** to have the agent build them. Play starts from the last update.
+Create opens matching drafts so you can edit them before you update the copy. An edit that still
+shows both versions stays in this browser: the download names its part, and **Download unsaved
+edits** in Create holds it. If the backup reports missing edits, keep the original project and follow
+the message before you switch browsers. Choose **Playable game** to share the updated game without
+your drafts.
 
 If pending edits cannot be restored automatically, **Download pending edits** keeps a copy before
 **Discard edits** removes them from this browser. To put the download back, choose

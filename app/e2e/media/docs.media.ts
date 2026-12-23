@@ -122,12 +122,7 @@ test("workspace-picture-1.2", async ({ page }) => {
 test("logic-problems-1.2", async ({ page }) => {
   await starter(page);
   const source = await workspaceDocument(page, "logic:1");
-  await replaceWorkspaceDocument(
-    page,
-    "logic:1",
-    source.replace("return;", "unknown.command();\nreturn;"),
-    false,
-  );
+  await replaceWorkspaceDocument(page, "logic:1", `${source}\nunknown.command();`, false);
   await page.keyboard.press("ControlOrMeta+j");
   await expect(page.getByTestId("workspace-problems")).toContainText("unknown.command");
   // Problems is its own tab; the LOGIC tab shows the marked line.
