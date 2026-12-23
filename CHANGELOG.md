@@ -52,6 +52,7 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 - An edit left by a closed tab can be downloaded or discarded.
 - **Undo** and **Redo** pressed while an update saves now run after it.
 - Opening Create while progress is saving keeps the newest progress.
+- Create opens games that list a few missing resources, such as King’s Quest IV.
 - Letters typed after an unread key reach the game in the order typed.
 - **Add** and **Answer a sentence** read your latest text and tab to the reply
   first.
