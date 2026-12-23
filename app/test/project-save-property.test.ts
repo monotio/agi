@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { readProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { loadAuthoredGame, serializeWrite } from "../src/project/gameStorage.ts";
 import {
@@ -33,7 +33,7 @@ const sequences = fc.array(action, { minLength: 2, maxLength: 12 });
 test("edits, failed saves, retries and reopening keep each project's own saved LOGIC", async () => {
   let scenario = 0;
   await fc.assert(
-    fc.asyncProperty(sequences, async (actions) => {
+    fc.property(sequences, async (actions) => {
       const currentScenario = ++scenario;
       const slots = await Promise.all(
         ["garden", "library"].map(async (name) => ({

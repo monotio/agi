@@ -82,22 +82,22 @@
   },
   "overrides": {
     "typed-rest-client": {
-      "qs": "6.17.1"
+      "qs": "6.17.2"
     },
     "cross-spawn": "7.1.2",
-    "dompurify": "3.5.1",
-    "minimatch": "11.0.12"
+    "dompurify": "3.5.2",
+    "minimatch": "11.0.20"
   },
   "devDependencies": {
     "@ast-grep/cli": "0.51.4",
     "@eslint/js": "^10.0.1",
-    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/core": "^10.2.0",
     "@types/node": "^26.6.12",
     "dependency-cruiser": "^18.9.1",
     "eslint": "^10.17.0",
     "eslint-plugin-vue": "^10.13.0",
     "globals": "^17.15.0",
-    "knip": "^6.56.0",
+    "knip": "^6.57.0",
     "npm-run-all2": "^9.1.0",
     "prettier": "^3.10.3",
     "typescript": "~6.0.3",

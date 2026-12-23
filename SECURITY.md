@@ -76,6 +76,6 @@ coordinated with the reporter in the private report.
 Production releases require a PR merged by `@joakimriedel` into protected `main`
 and successful CI. External PRs do not receive deployment credentials. Actions use
 read-only tokens by default and immutable action references; secret scanning,
-push protection, Dependabot security updates and private vulnerability reporting
+push protection, Dependabot alerts and private vulnerability reporting
 are enabled in the repository settings. Account and organization administrators
 can change these controls; this is not a substitute for securing those accounts.
