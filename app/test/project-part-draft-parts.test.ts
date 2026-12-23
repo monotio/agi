@@ -1633,6 +1633,51 @@ test("the notice says which edits were combined with the game's change", () => {
   );
 });
 
+// Before the Agent's change is applied, the store says which unsaved edits it would clash with,
+// so Apply can ask first. Asking changes nothing.
+test("the store names the unsaved edits a change would clash with, and changes nothing", async () => {
+  const saved = game({ "logic:1": roomBase, "logic:2": roomBase, words: "[]", notes: "plan\n" });
+  const drafts = openProjectDrafts({
+    projectId: "parts-clashes",
+    lifetime: "initial",
+    journal: journal(),
+    currentImage: saved.image,
+    read: saved.read,
+    compiles: (_key, source) => !source.includes("BROKEN"),
+  });
+  try {
+    await drafts.ready;
+    const mine = lines("one", "two", "three", "four", "five", "MINE");
+    drafts.stage([{ key: "logic:1", content: mine }]);
+    drafts.stage([{ key: "words", content: '[["look",1]]' }]);
+    const before = structuredClone(drafts.changes());
+    const clash = (changes: Record<string, string | null>) =>
+      drafts.clashes(Object.entries(changes).map(([key, content]) => ({ key, content })));
+    assert.deepEqual(clash({ "logic:2": roomAgent, notes: "new plan\n" }), [], "other parts");
+    assert.deepEqual(clash({ "logic:1": roomAgent }), [], "other lines of the same LOGIC");
+    assert.deepEqual(clash({ "logic:1": mine }), [], "the same text");
+    assert.deepEqual(
+      clash({ "logic:1": lines("one", "two", "three", "four", "five", "AGENT") }),
+      ["logic:1"],
+      "the same line",
+    );
+    assert.deepEqual(clash({ "logic:1": null }), ["logic:1"], "a deletion");
+    assert.deepEqual(
+      clash({ "logic:1": lines("BROKEN", "two", "three", "four", "five", "six") }),
+      ["logic:1"],
+      "a combined text that stops compiling",
+    );
+    assert.deepEqual(clash({ words: '[["get",2]]' }), ["words"], "a part that is never combined");
+    assert.deepEqual(clash({ "logic:1": roomAgent, words: "[]" }), [], "the game's own text");
+    assert.deepEqual(drafts.changes(), before);
+    assert.deepEqual(drafts.waiting(), []);
+    assert.deepEqual(drafts.status().combined, []);
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
 test("typing undone before the game changed the text comes back on top of that change", async () => {
   const saved = game({ "logic:1": roomBase, words: "[]" });
   const drafts = open("parts-carry-steps", journal(), saved);

@@ -156,6 +156,11 @@ export interface ApproveOptions {
   readonly taskRuntime?: WorkspaceAgentRuntime;
   /** The touched definitions of the Tests comparison on screen at the Apply click; absent when none was. */
   readonly shownTests?: AgentTestReview["touched"];
+  /**
+   * The creator was told which unsaved edits clash with these changes and chose to apply:
+   * those edits then wait beside the game's parts for a choice.
+   */
+  readonly chooseAfterwards?: boolean;
 }
 export type ReplyFormatter = (reply: string) => {
   text: string;
@@ -192,7 +197,10 @@ export type ConversationSession = Pick<
   | "subscribe"
   | "undo"
   | "workingSnapshot"
->;
+> & {
+  /** The creator's unsaved edits, where the session keeps them. */
+  readonly drafts?: ProjectSession["drafts"];
+};
 interface Options {
   readonly session: ConversationSession;
   readonly readOnly?: boolean;
@@ -488,6 +496,12 @@ export function createWorkspaceAgent(options: Options) {
   let acceptingSteps = false;
   const completedRuns = new Map<string, AgentRunState>();
   let autoApprove = false;
+  /** Parts where the creator's unsaved edits clash with the review that Apply was asked for. */
+  let clash: {
+    readonly review: NonNullable<typeof review>;
+    readonly keys: readonly string[];
+    readonly automatic: boolean;
+  } | null = null;
   const reviewOutcomes = new Map<string, string>();
   let error = "";
   /** Plain sentences about parts of the game that cannot be read or are missing. */
@@ -611,6 +625,11 @@ export function createWorkspaceAgent(options: Options) {
         .changes()
         .filter((change) => keys === undefined || keys.includes(change.key));
       if (changes.length === 0) throw new Error("Select a change to approve.");
+      // An unsaved edit that cannot be combined with a change would have to wait for a choice.
+      // Apply asks first, and an automatic Apply leaves the review pending with the reason.
+      const clashing = approval.chooseAfterwards ? [] : (session.drafts?.().clashes(changes) ?? []);
+      clash = clashing.length ? { review: approving, keys: clashing, automatic } : null;
+      if (clash) return;
       const requireAutomaticTestReview = () => {
         if (!automatic) return;
         const current = session.model.capture();
@@ -1151,12 +1170,19 @@ export function createWorkspaceAgent(options: Options) {
         baseImage: writeProjectWorkspace(base.lastAdmissibleBuild!.documents()),
         candidate: writeProjectWorkspace(proposal.documents()),
       };
+      const offeredBefore = reviews.get(chat.id);
       review = reviewOf(
         proposal,
         chat.id,
         messageId,
         () => !sameNonTestDocuments(base.documents(), session.model.capture().documents()),
       );
+      // The same changes offered again keep the question about the creator's unsaved edits.
+      if (clash !== null && clash.review === offeredBefore)
+        clash =
+          JSON.stringify(offeredBefore.changes()) === JSON.stringify(review.changes())
+            ? { ...clash, review }
+            : null;
       reviews.set(chat.id, review);
       notify();
       assertLive();
@@ -2065,6 +2091,16 @@ export function createWorkspaceAgent(options: Options) {
     newChat,
     chats: () => readAgentChats(store).chats,
     pending: () => review,
+    /**
+     * Parts whose unsaved edits clash with the pending review. Apply waits for the creator's
+     * answer; `automatic` says an automatic Apply was held back for it.
+     */
+    clash: () => (clash !== null && clash.review === review ? clash : undefined),
+    /** The creator keeps the review and the unsaved edits as they are. */
+    dismissClash(): void {
+      clash = null;
+      notify();
+    },
     get autoApprove() {
       return autoApprove;
     },

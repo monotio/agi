@@ -2620,6 +2620,29 @@ export function openProjectDrafts(input: {
     },
     /** Other parts with unsaved edits that were made together with this part's edit. */
     /**
+     * Parts among `changes` whose unsaved edit would have to wait if the game took the change:
+     * the edit and the change clash and cannot be combined. Nothing is changed.
+     */
+    clashes(changes: readonly ProjectChange[]): readonly string[] {
+      const incoming = new Map(changes.map(({ key, content }) => [key, content ?? undefined]));
+      const before: GameStep = { documentId: "", world: readPart("world"), read: readPart };
+      const after: GameStep = {
+        documentId: "",
+        world: incoming.has("world") ? incoming.get("world") : readPart("world"),
+        read: (key) => (incoming.has(key) ? incoming.get(key) : readPart(key)),
+      };
+      return [...incoming].flatMap(([key, game]) => {
+        const draft = drafts[key];
+        if (draft === undefined || held.has(key) || renumber !== undefined || moving(draft))
+          return [];
+        const typed = readPart(key);
+        return judgePartDraft({ key, base: partBaseOf(typed), game, draft: draft.content }) ===
+          "choose" && combineText(key, typed, game, draft.content, before, after) === undefined
+          ? [key]
+          : [];
+      });
+    },
+    /**
      * Set a combined text apart again: the creator's own text waits beside the game's part, as
      * if the two had clashed. The game's change stays in the game.
      */

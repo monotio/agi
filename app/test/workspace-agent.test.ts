@@ -1974,7 +1974,9 @@ for (const mode of ["review", "auto"] as const) {
     test(
       mode +
         " approval saves creator drafts " +
-        (refused ? "and holds review on a refused write" : "and updates approved agent changes"),
+        (refused
+          ? "and holds review on a refused write"
+          : "and asks before applying over an edit that clashes"),
       async () => {
         const { session, agent, projectId } = fixture(undefined, true, undefined, undefined, () =>
           session.drafts().flush(),
@@ -2008,16 +2010,40 @@ for (const mode of ["review", "auto"] as const) {
             if (refused) await assert.rejects(agent.approve(), /storage refused/);
             else await agent.approve();
           }
-          assert.equal(Boolean(agent.pending()), refused);
+          // A refused save of the creator's edit holds the review. So does an unsaved edit that
+          // clashes with the Agent's change: Apply asks first, and automatic Apply waits.
+          const creator = 'print("Creator typing"); return;';
+          const agentCommits = () =>
+            session.history.capture().commits.filter((commit) => commit.author === "agent").length;
+          assert.equal(Boolean(agent.pending()), true);
+          assert.equal(agentCommits(), 0);
+          assert.deepEqual(session.drafts().changes(), [{ key: "logic:0", content: creator }]);
+          assert.equal(session.model.capture().read("logic:0")!.content, "return;");
+          assert.equal(agent.reviewOutcome(agent.pending()!.messageId), undefined);
+          if (refused) {
+            assert.equal(agent.clash(), undefined);
+            return;
+          }
+          assert.deepEqual(agent.clash()?.keys, ["logic:0"]);
+          assert.equal(agent.clash()?.automatic, mode === "auto");
+          // Cancel leaves the review and the edit as they were.
+          agent.dismissClash();
+          assert.equal(agent.clash(), undefined);
+          assert.equal(Boolean(agent.pending()), true);
+          assert.deepEqual(session.drafts().changes(), [{ key: "logic:0", content: creator }]);
+          // Apply asks again, and the other answer applies: both versions are kept for a choice.
+          await agent.approve();
+          assert.deepEqual(agent.clash()?.keys, ["logic:0"]);
+          assert.equal(agentCommits(), 0);
+          await agent.approve(undefined, { chooseAfterwards: true });
+          assert.equal(agent.pending(), null);
+          assert.equal(agentCommits(), 1);
           assert.equal(
-            session.history.capture().commits.some((commit) => commit.author === "agent"),
-            !refused,
-          );
-          assert.equal(session.drafts().changes()[0]?.content, 'print("Creator typing"); return;');
-          assert.notEqual(
             session.model.capture().read("logic:0")!.content,
-            'print("Creator typing"); return;',
+            'print("Welcome"); return;',
           );
+          assert.deepEqual(session.drafts().waiting(), [{ key: "logic:0", content: creator }]);
+          assert.deepEqual(session.drafts().changes(), []);
         } finally {
           draftRecords.set = set;
           session.dispose();
@@ -2026,6 +2052,68 @@ for (const mode of ["review", "auto"] as const) {
     );
   }
 }
+for (const mode of ["review", "auto"] as const)
+  test(`${mode} Apply combines the Agent's change with an unsaved edit elsewhere in the same part`, async () => {
+    const { session, agent, projectId } = fixture(undefined, true, undefined, undefined, () =>
+      session.drafts().flush(),
+    );
+    draftRecords.set(`lifetime/${projectId}`, {
+      projectId: `lifetime/${projectId}`,
+      epoch: "test",
+      deleted: false,
+    });
+    try {
+      await session.drafts().ready;
+      // The Agent changes the first line of PICTURE 1; the creator added a line further down.
+      session.drafts().stage([{ key: "picture:1", content: "vis 1\nfill 0,0\nfill 9,9\nend\n" }]);
+      session.drafts().stage([{ key: "notes", content: "Mine\n" }]);
+      agent.autoApprove = mode === "auto";
+      await agent.send("Add sign");
+      if (mode === "review") await agent.approve();
+      assert.equal(agent.clash(), undefined);
+      assert.equal(agent.pending(), null);
+      assert.equal(session.model.capture().read("picture:1")!.content, "vis 4\nfill 0,0\nend\n");
+      assert.deepEqual(session.drafts().waiting(), []);
+      assert.deepEqual(
+        Object.fromEntries(
+          session
+            .drafts()
+            .changes()
+            .map(({ key, content }) => [key, content]),
+        ),
+        { "picture:1": "vis 4\nfill 0,0\nfill 9,9\nend\n", notes: "Mine\n" },
+      );
+      assert.deepEqual(session.drafts().status().combined, ["picture:1"]);
+    } finally {
+      session.dispose();
+    }
+  });
+test("an edit typed while Apply runs that clashes with it waits beside the game's part", async () => {
+  const creator = 'print("Typed during Apply"); return;';
+  let typed = false;
+  const { session, agent, projectId } = fixture(undefined, true, async () => {
+    if (typed) return;
+    typed = true;
+    session.drafts().stage([{ key: "logic:0", content: creator }]);
+  });
+  draftRecords.set(`lifetime/${projectId}`, {
+    projectId: `lifetime/${projectId}`,
+    epoch: "test",
+    deleted: false,
+  });
+  try {
+    await session.drafts().ready;
+    await agent.send("Add sign");
+    await agent.approve();
+    assert.equal(typed, true);
+    assert.equal(agent.clash(), undefined);
+    assert.equal(agent.pending(), null);
+    assert.equal(session.model.capture().read("logic:0")!.content, 'print("Welcome"); return;');
+    assert.deepEqual(session.drafts().waiting(), [{ key: "logic:0", content: creator }]);
+  } finally {
+    session.dispose();
+  }
+});
 test("New chat isolates requests, resume retains transcript and background tasks keep the active chat", async () => {
   const { session, agent, resumed } = fixture();
   await agent.send("First secret task");

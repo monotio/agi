@@ -5,7 +5,7 @@ export interface ReviewOwner {
   owner: {
     approve(
       keys?: undefined,
-      approval?: { shownTests?: AgentTestReview["touched"] },
+      approval?: { shownTests?: AgentTestReview["touched"]; chooseAfterwards?: boolean },
     ): Promise<unknown>;
   };
   session: unknown;
@@ -27,6 +27,7 @@ export async function approveCapturedReview(
   current: () => ReviewOwner | undefined,
   flush: () => Promise<void>,
   shownTests?: AgentTestReview["touched"],
+  chooseAfterwards = false,
 ): Promise<void> {
   await flush();
   const active = current();
@@ -38,5 +39,8 @@ export async function approveCapturedReview(
     active.review !== captured.review
   )
     throw new Error("The game or review changed. Reopen the proposal to apply it.");
-  await captured.owner.approve(undefined, shownTests ? { shownTests } : {});
+  await captured.owner.approve(undefined, {
+    ...(shownTests ? { shownTests } : {}),
+    ...(chooseAfterwards ? { chooseAfterwards } : {}),
+  });
 }

@@ -786,7 +786,20 @@ const canManualApprove = computed(
     selected.value.length > 0 &&
     !(review.value?.stale() ?? true),
 );
-async function approve() {
+/** Parts whose unsaved edits clash with the pending review, once Apply was asked for. */
+const reviewClash = computed(() => {
+  void tick.value;
+  return agent.value?.clash();
+});
+const clashNames = computed(() =>
+  (reviewClash.value?.keys ?? []).map((key) => documentLabel(key, labels.value)),
+);
+function cancelClash(): void {
+  agent.value?.dismissClash();
+  tick.value++;
+}
+/** `chooseAfterwards` is the creator's answer to the clash question. */
+async function approve(chooseAfterwards = false) {
   if (!canManualApprove.value) return;
   const captured = currentReviewOwner();
   if (!captured?.writable || !captured.review) return;
@@ -806,6 +819,7 @@ async function approve() {
           await editor.flush.value?.();
         },
         shownTests,
+        chooseAfterwards,
       );
     } catch (cause) {
       // The refused comparison opens, so the next Apply carries what it shows.
@@ -815,7 +829,8 @@ async function approve() {
       }
       throw cause;
     }
-    if (agent.value === captured.owner) resultMessageId.value = undefined;
+    // A clash is asked about in the review that is on screen.
+    if (agent.value === captured.owner && !agent.value.clash()) resultMessageId.value = undefined;
   });
 }
 function reject(): void {
@@ -1084,7 +1099,11 @@ onBeforeUnmount(() => {
       :disabled="editor.readOnly.value || busy || !selected.length"
       :stale="review.stale()"
       :show-shortcut="canManualApprove && !input.trim()"
-      @apply="approve"
+      :clash="clashNames"
+      :held-back="reviewClash?.automatic ?? false"
+      @apply="approve()"
+      @apply-and-choose="approve(true)"
+      @cancel="cancelClash"
       @reject="reject"
       @create="shell.setMode('create')"
     />
@@ -1336,7 +1355,11 @@ onBeforeUnmount(() => {
         :disabled="editor.readOnly.value || busy || !selected.length"
         :stale="review.stale()"
         :show-shortcut="canManualApprove && !input.trim()"
-        @apply="approve"
+        :clash="clashNames"
+        :held-back="reviewClash?.automatic ?? false"
+        @apply="approve()"
+        @apply-and-choose="approve(true)"
+        @cancel="cancelClash"
         @reject="reject"
         @create="shell.setMode('create')"
       />

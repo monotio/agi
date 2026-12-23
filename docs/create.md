@@ -52,11 +52,18 @@ Create works best on a larger screen. Games play on phones too.
 Edits save automatically as drafts. **Draft saved** confirms that pending edits are stored in this
 browser, and dots mark the parts waiting for an update.
 
-When the game changes a part that also has a pending edit, the part shows both versions in place of
-its editor. **Keep my edit** keeps your edit on the game's part. **Use the game's version** takes
-the game's part, and Undo brings your edit back. Every other part stays editable while you choose.
-Shared documents such as Game state and World combine both sides, and your entry stays where the two
-differ.
+When the game changes a part that also has a pending edit, the two are combined where they can be.
+In a LOGIC, the Notes or a picture's source, changes to different lines are combined: a notice names
+the part, and its **Undo** sets your own text beside the game's version again. Shared documents such
+as Game state and World combine both sides, and your entry stays where the two differ.
+
+Changes to the same lines, or to any other kind of part, show both versions in place of the part's
+editor. **Keep my edit** keeps your edit on the game's part. **Use the game's version** takes the
+game's part, and Undo brings your edit back. Every other part stays editable while you choose.
+
+When an Agent change clashes with a pending edit, **Apply** asks first. **Apply and choose** applies
+the change and shows both versions; **Cancel** leaves the review and your edit as they were.
+Auto-approve waits for the same answer.
 
 To keep working in another browser, download a private **Project file** and open it with
 **Add game**. Play starts from the last update. Create opens matching drafts so you can
