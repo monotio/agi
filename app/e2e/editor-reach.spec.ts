@@ -86,10 +86,12 @@ for (const [width, height] of [
     test("every editor's controls are uncovered, whole and reachable", async ({ page }) => {
       await openStarter(page);
       const parts = page.getByTestId("parts-list");
+      const toggle = page.getByTestId("workspace-parts");
       const surface = page.getByTestId("workspace-editor");
       for (const editor of EDITORS) {
         const name = `${editor.name} at ${width}×${height}`;
-        if (!(await parts.isVisible())) await page.getByTestId("workspace-parts").click();
+        // The button knows before the list is drawn, while Create still opens.
+        if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
         await parts.getByTestId(`part-${editor.part}`).click();
         if (editor.lens) await surface.getByRole("radio", { name: editor.lens }).click();
         await expect(surface.locator(editor.shows).filter({ visible: true }).first()).toBeVisible({
