@@ -138,9 +138,14 @@ test("Update saves the second tab's notes while the stale tab keeps its refused 
   const reopened = openSession("reopened");
   t.after(() => reopened.dispose());
   await reopened.drafts().ready;
+  // The game and the older edit both changed Notes. The game shows its version, the edit
+  // waits for the creator, and the project keeps saving.
   assert.equal(reopened.model.capture().read("notes")?.content, "From the other tab");
-  assert.equal(reopened.workingSnapshot().read("notes")?.content, "Local unsaved notes");
-  await assert.rejects(reopened.drafts().flush(), /another tab/);
+  assert.equal(reopened.workingSnapshot().read("notes")?.content, "From the other tab");
+  assert.deepEqual(reopened.drafts().waiting(), [{ key: "notes", content: "Local unsaved notes" }]);
+  await reopened.drafts().flush();
+  assert.equal(reopened.drafts().status().error, "");
+  assert.equal(reopened.drafts().isBlocked(), false);
 });
 
 for (const next of ["retry", "close", "typing"] as const)
@@ -220,7 +225,9 @@ for (const next of ["retry", "close", "typing"] as const)
     t.after(() => reopened.dispose());
     await reopened.drafts().ready;
     assert.equal(reopened.model.capture().read("notes")?.content, applied.content);
-    assert.deepEqual(reopened.drafts().changes(), [newer]);
+    // The Update and the other tab both changed Notes, so the newer edit waits beside the game.
+    assert.deepEqual(reopened.drafts().waiting(), [newer]);
+    assert.deepEqual(reopened.drafts().changes(), []);
     assert.equal(storage.getItem(path), remainingJournal);
     assert.deepEqual(records.get(`${manifest}/notes`), newerRow);
   });
