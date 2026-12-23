@@ -425,6 +425,83 @@ test("an open Add form reads the text as it is now, and a closed one costs nothi
   }
 });
 
+// Undo pressed while an Update is still saving used to do nothing. It waits for that Update and
+// then runs, so the press undoes the Update the creator was watching.
+for (const presses of [1, 2])
+  test(`Undo pressed ${presses === 1 ? "once" : "twice"} while an Update saves waits for it, then runs ${presses === 1 ? "once" : "twice"}`, async () => {
+    const owner = openSession(`workspace-undo-during-update-${presses}`);
+    const h = harness(owner);
+    const first = "// first\nreturn;";
+    const second = "// second\nreturn;";
+    try {
+      await saveDraft(owner, first);
+      await h.editor.update.value!(false);
+      assert.equal(owner.model.capture().read(logicKey)?.content, first);
+      await saveDraft(owner, second);
+      const gate = blockDraftAction(owner, "flush");
+      const update = h.editor.update.value!(false);
+      const steps: Promise<void>[] = [];
+      try {
+        await gate.waitFor(update);
+        for (let press = 0; press < presses; press++) steps.push(h.editor.step("undo"));
+        await nextTick();
+        // Nothing is undone before the Update has finished.
+        assert.equal(owner.model.capture().read(logicKey)?.content, first);
+        assert.equal(owner.workingSnapshot().read(logicKey)?.content, second);
+      } finally {
+        gate.release();
+        await update;
+        await Promise.all(steps);
+      }
+      assert.equal(h.editor.error.value, "");
+      assert.equal(h.editor.busy.value, false);
+      assert.equal(
+        owner.model.capture().read(logicKey)?.content,
+        presses === 1 ? first : originalLogic,
+      );
+      // The Update itself happened: Redo leads back to it.
+      for (let press = 0; press < presses; press++) await h.editor.step("redo");
+      assert.equal(owner.model.capture().read(logicKey)?.content, second);
+    } finally {
+      h.scope.stop();
+      owner.dispose();
+    }
+  });
+
+test("Undo pressed while an Update fails undoes nothing else, and the failure shows", async () => {
+  const owner = openSession("workspace-undo-during-failed-update");
+  const h = harness(owner);
+  const first = "// first\nreturn;";
+  const second = "// second\nreturn;";
+  try {
+    await saveDraft(owner, first);
+    await h.editor.update.value!(false);
+    await saveDraft(owner, second);
+    const gate = blockDraftAction(owner, "flush");
+    const update = h.editor.update.value!(false);
+    let step: Promise<void> | undefined;
+    try {
+      await gate.waitFor(update);
+      step = h.editor.step("undo");
+    } finally {
+      gate.release(new Error("Storage refused the write"));
+      await update;
+      await step;
+    }
+    assert.equal(h.editor.busy.value, false);
+    assert.match(h.editor.error.value, /Storage refused the write/);
+    // The earlier Update stays in the game, and the edit that did not reach it stays unsaved.
+    assert.equal(owner.model.capture().read(logicKey)?.content, first);
+    assert.equal(owner.workingSnapshot().read(logicKey)?.content, second);
+    // A later Undo is an ordinary one again.
+    await h.editor.step("undo");
+    assert.equal(owner.workingSnapshot().read(logicKey)?.content, first);
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
 test("a second delete cannot enter the same flush and apply the part twice", async (t) => {
   const owner = openSession("workspace-delete-part");
   const h = harness(owner);

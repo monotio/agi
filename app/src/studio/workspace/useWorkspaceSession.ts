@@ -60,7 +60,17 @@ export interface WorkspaceSessionHooks {
 interface WorkspaceConnection {
   readonly owner: ProjectSession;
   readonly pendingWorldEdits: Set<WorldEdit>;
+  /** Undo and Redo pressed while an Update or another step ran, in the order pressed. */
+  readonly waitingSteps: WaitingStep[];
+  /** The running Update or step that the waiting steps follow. */
+  stepHost: symbol | undefined;
   finishRenumber?: () => Promise<void>;
+}
+
+interface WaitingStep {
+  readonly direction: "undo" | "redo";
+  readonly review: ComputedRoomRemovalReview | undefined;
+  readonly done: () => void;
 }
 
 interface WorldEdit {
@@ -268,7 +278,12 @@ export function useWorkspaceSession(input: {
       }
       session = next;
       const active: WorkspaceConnection | undefined = next
-        ? { owner: next, pendingWorldEdits: shallowReactive(new Set<WorldEdit>()) }
+        ? {
+            owner: next,
+            pendingWorldEdits: shallowReactive(new Set<WorldEdit>()),
+            waitingSteps: [],
+            stepHost: undefined,
+          }
         : undefined;
       connection.value = active;
       busyActions.clear();
@@ -429,11 +444,28 @@ export function useWorkspaceSession(input: {
   const imageBusy = ref(false);
   const busyActions = shallowReactive(new Set<symbol>());
   const actionBusy = computed(() => busyActions.size > 0);
-  function beginAction(active: WorkspaceConnection): () => void {
+  /**
+   * Marks an action as running until the returned function is called. An Update or a history
+   * step hosts the Undo and Redo pressed while it runs: when it ends well the first of them
+   * runs and hosts the rest, and when it fails they end with it, so a press never undoes
+   * something other than what the creator was watching.
+   */
+  function beginAction(
+    active: WorkspaceConnection,
+    hostsSteps = false,
+  ): (failed?: boolean) => void {
     const token = Symbol();
     busyActions.add(token);
-    return () => {
-      if (ownsConnection(active)) busyActions.delete(token);
+    if (hostsSteps) active.stepHost = token;
+    return (failed = false) => {
+      const current = ownsConnection(active);
+      if (current) busyActions.delete(token);
+      if (active.stepHost !== token) return;
+      active.stepHost = undefined;
+      const next =
+        current && !failed && !busyActions.size ? active.waitingSteps.shift() : undefined;
+      if (next) void runStep(active, next.direction, next.review).then(next.done);
+      else for (const step of active.waitingSteps.splice(0)) step.done();
     };
   }
   function changedPartKeys(changes: readonly ProjectChange[], fallback = true): string[] {
@@ -611,14 +643,27 @@ export function useWorkspaceSession(input: {
     review?: ComputedRoomRemovalReview,
   ): Promise<void> {
     const active = getConnection();
-    if (!active || editor.busy.value || editingPaused.value) return;
+    if (!active || imageBusy.value || editingPaused.value) return;
+    if (actionBusy.value) {
+      if (active.stepHost === undefined) return;
+      return new Promise((done) => active.waitingSteps.push({ direction, review, done }));
+    }
+    return runStep(active, direction, review);
+  }
+  async function runStep(
+    active: WorkspaceConnection,
+    direction: "undo" | "redo",
+    review?: ComputedRoomRemovalReview,
+  ): Promise<void> {
     const { owner } = active;
-    const finish = beginAction(active);
-    editor.updatedParts.value = 0;
-    editor.updateResult.value = "";
-    editor.save.value = "Saving…";
-    editor.error.value = "";
+    const finish = beginAction(active, true);
+    let failed = true;
     try {
+      if (editingPaused.value) return;
+      editor.updatedParts.value = 0;
+      editor.updateResult.value = "";
+      editor.save.value = "Saving…";
+      editor.error.value = "";
       if (active.pendingWorldEdits.size) {
         await flushWriteBuffers(active);
         requireConnection(active);
@@ -631,6 +676,9 @@ export function useWorkspaceSession(input: {
         return;
       }
       editor.removalReview.value = undefined;
+      failed = !["committed", "draft", "unchanged", "restartRequired"].includes(
+        outcome?.status ?? "unchanged",
+      );
       if (outcome?.status === "diagnostics") {
         const problem =
           outcome.diagnostics.find(
@@ -649,10 +697,11 @@ export function useWorkspaceSession(input: {
             outcome.diagnostics.find((d) => d.severity === "error")?.message) ||
           "This change needs a fresh room. Return to the room and retry.";
     } catch (cause) {
+      failed = true;
       if (ownsConnection(active) && !writeConflict.value)
         editor.error.value = cause instanceof Error ? cause.message : String(cause);
     } finally {
-      finish();
+      finish(failed);
     }
   }
   editor.historyStep.value = stepHistory;
@@ -728,7 +777,8 @@ export function useWorkspaceSession(input: {
     const beginning =
       editor.actionBeginning.value || launchOverride === "beginning" || launchId === "beginning";
     const fromMyGame = !beginning && launchId === "my-game";
-    const finish = beginAction(active);
+    const finish = beginAction(active, true);
+    let failed = true;
     let pause: RuntimePauseLease | undefined;
     try {
       if (restartRoom) {
@@ -764,8 +814,11 @@ export function useWorkspaceSession(input: {
           requireConnection(active);
         }
         editor.phonePlaytest.value = !(updateHooks.debugStopped?.() ?? false);
+        failed = false;
         return;
       }
+      // The note about the Update before this one would otherwise show while this one saves.
+      editor.updateResult.value = "";
       const updatedParts = pendingParts.parts(snapshot.value, changes).length;
       const waiting = engine.state.modal !== null || engine.state.waitingForKey;
       const saveUpdate = prepareUpdateSave(active);
@@ -812,17 +865,20 @@ export function useWorkspaceSession(input: {
 
       refresh();
       draftChanged(true);
+      failed = false;
     } catch (cause) {
+      failed = true;
       if (ownsConnection(active) && !writeConflict.value)
         editor.error.value = cause instanceof Error ? cause.message : String(cause);
     } finally {
       try {
         pause?.release();
       } catch (cause) {
+        failed = true;
         if (ownsConnection(active) && !editor.error.value)
           editor.error.value = cause instanceof Error ? cause.message : String(cause);
       } finally {
-        finish();
+        finish(failed);
       }
     }
   }
