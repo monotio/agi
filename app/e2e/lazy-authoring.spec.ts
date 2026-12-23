@@ -114,6 +114,8 @@ test("the agent drawer focuses its input on each opening and Escape returns to P
 }) => {
   await isolateStorage(page);
   await page.goto("/");
+  // The built site has no test server in front of the provider, so the key check is answered here.
+  await page.route("https://api.openai.com/v1/models?*", (route) => route.fulfill({ json: {} }));
   await configureAi(page, { provider: "openai", key: "test-placeholder" });
   await page.getByTestId("catalog-play-adventure-department").click();
   await waitForRoom(page, 1, { coldBoot: true });
