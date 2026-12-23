@@ -2255,6 +2255,13 @@ async function removeProjectRecords(
         // lifetime: a reimport under the same id must not inherit them.
         store.delete(`creative/${project}`);
         queuePrefixScan(store, `project-history/${project}/`, (_key, cursor) => cursor.delete());
+        // A save's receipt answers a retry of that save. With the lifetime removed, its
+        // deletion record refuses each retry by itself, except one of the commit that created
+        // the project: that receipt stays, so the retry cannot create the project again.
+        queuePrefixScan(store, `commit/${project}/`, (_key, cursor) => {
+          const commit = cursor.value as Partial<StoredProjectCommit> | undefined;
+          if ((commit?.receipt?.saved.generation ?? 0) > 1) cursor.delete();
+        });
         // The namespaced tape the resolved epoch owned leaves with it.
         store.delete(`history/${locator}`);
         queuePrefixScan(store, `history/${locator}/`, (_key, cursor) => {
