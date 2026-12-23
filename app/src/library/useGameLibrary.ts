@@ -62,6 +62,7 @@ import { MAX_GAME_ZIP_BYTES } from "../archive/gameZipLimits.ts";
 import type { OpenedGame } from "../archive/gameZip.ts";
 import { readGameProgress, autosaveKey, type GameProgress } from "../saves/gameProgress.ts";
 import { autosaveRecordRestores, checkpointBasisMatches } from "./exportCheckpoint.ts";
+import { askToKeepFirstGame } from "./keepGames.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import { PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
 import { captureDropHandles } from "./gameDropCapture.ts";
@@ -494,6 +495,15 @@ export function createGameLibrary(
     },
   );
 
+  // Changing a built-in game saves the person's own copy: that is a made game too.
+  watch(
+    () => state.copyCreated?.projectId,
+    (copy) => {
+      const id = copy === undefined ? null : projectId(copy);
+      if (id !== null) void askToKeepFirstGame(id, listCachedGames());
+    },
+  );
+
   /** Download failures are visible in both the picker and the game. */
   const exportRefusal = ref<string>("");
   const exportBusy = ref(false);
@@ -847,6 +857,7 @@ export function createGameLibrary(
     await resumeAudio();
     if (isCurrent !== undefined && !isCurrent()) return false;
     const allocatedId = getOrCreateCreationProjectId(activeTemplate.value.id);
+    const saved = getCachedGameMeta(allocatedId) !== null;
     let acceptedProjectId: ProjectId | undefined;
     await bootAuthoredGame(activeTemplate.value.rawMarkdown, llmConfig(), {
       projectId: allocatedId,
@@ -859,6 +870,7 @@ export function createGameLibrary(
         acceptedProjectId = currentGame()?.projectId;
       },
     });
+    if (!saved) void askToKeepFirstGame(allocatedId, listCachedGames());
     if (isCurrent !== undefined && !isCurrent()) return false;
     currentCreationProjectId.value = undefined;
     const game = currentGame();
@@ -1268,6 +1280,8 @@ export function createGameLibrary(
       }
     }
     refreshLibrary(importedProjectId);
+    if (!before.has(importedProjectId))
+      void askToKeepFirstGame(importedProjectId, savedGames.value);
     const entry = getCachedGameMeta(importedProjectId);
     if (entry)
       offerImportProfileChoice(entry, game.project !== undefined || game.roomGeneration === true);

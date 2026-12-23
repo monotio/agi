@@ -13,7 +13,8 @@ import CreatePanel from "./CreatePanel.vue";
 import LibraryPanel from "./LibraryPanel.vue";
 import HomeIntro from "./HomeIntro.vue";
 import UnsupportedProject from "./UnsupportedProject.vue";
-import type { UnsupportedStoredProject } from "../project/gameStorage.ts";
+import { listCachedGames, type UnsupportedStoredProject } from "../project/gameStorage.ts";
+import { askToKeepFirstGame } from "../library/keepGames.ts";
 import { emptyProject } from "./emptyProjectRoute.ts";
 import BootCard from "../ui/BootCard.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
@@ -48,7 +49,9 @@ const shell = useShell();
 async function openStarter(): Promise<void> {
   await openStarterRecovery();
   const projectId = currentGame()?.projectId;
-  if (projectId) shell.expectCreate(projectId);
+  if (!projectId) return;
+  shell.expectCreate(projectId);
+  if (state.phase !== "error") void askToKeepFirstGame(projectId, listCachedGames());
 }
 const { activeTemplate, onGameDrop } = useGameLibrary();
 const createOpen = ref(typeof location !== "undefined" && location.hash === "#create-adventure");
