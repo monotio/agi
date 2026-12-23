@@ -142,6 +142,8 @@ Before opening the final `release/X.Y` → `main` pull request:
       bounded multi-angle outside-expert consultations with
       [candidate-expert-review](../.claude/skills/candidate-expert-review/SKILL.md)
       when requested by the maintainer.
+- [ ] Update dependencies and clear the open alerts
+      ([dependency updates](#dependency-updates)).
 - [ ] Sync public docs and in-app help with shipped behavior:
       [README.md](../README.md), [docs/features.md](features.md),
       `app/src/shell/helpContent.ts` and `docs/media/`.
@@ -190,6 +192,24 @@ check; the local production run and `npm run check:bundle` cover that build.
 
 Credentials, deployment identity and gateway configuration live outside this
 repository.
+
+#### Dependency updates
+
+Dependencies are updated by hand as part of a release, patch releases included:
+the root and `app/` packages, `evals/`, and the GitHub Actions pinned by commit
+in `.github/workflows/` and `scripts/ci/setup/`. No bot opens update pull
+requests.
+
+GitHub's vulnerability alerts stay on. Read the
+[open alerts](https://github.com/monotio/agi/security/dependabot) when a release
+starts. An alert that affects the deployed site gets its own hotfix.
+
+Take a new TypeScript version only when `typescript-eslint` supports it. A
+Playwright update also moves its [container image](../CONTRIBUTING.md#ci-verification).
+
+npm 10, which comes with Node 22, drops the `libc` fields each time it writes a
+lockfile. Linux then installs two builds of every native package. Put the fields
+back before committing; `test/repository-policy.test.ts` checks both lockfiles.
 
 #### Release notes
 

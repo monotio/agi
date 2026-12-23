@@ -19,10 +19,10 @@
   },
   "overrides": {
     "glob": "14.0.9",
-    "minimatch": "11.0.12",
+    "minimatch": "11.0.20",
     "basic-ftp": "6.2.6",
     "cross-spawn": "7.1.2",
     "engine.io": "6.6.13",
-    "ws": "8.23.2"
+    "ws": "8.23.4"
   }
 }
