@@ -3,6 +3,7 @@
 // the game's version, so what either side added is kept and no part waits for it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as fc from "fast-check";
 import { mergeDocumentDraft } from "../src/project/projectDocumentMerge.ts";
 
 const json = JSON.stringify;
@@ -11,6 +12,7 @@ const merged = (...input: Parameters<typeof mergeDocumentDraft>) => {
   return { value: JSON.parse(String(result.content)) as unknown, overlap: result.overlap };
 };
 const flag = (num: number) => ({ kind: "flag", num });
+const variable = (num: number) => ({ kind: "variable", num });
 
 test("without the text an edit was typed over, every entry only one side has is kept", () => {
   assert.deepEqual(
@@ -171,3 +173,145 @@ test("a document that cannot be merged keeps the edit whole and says so", () => 
     overlap: true,
   });
 });
+
+// Rule: an entry whose fields only make sense together travels whole. A name's kind and number
+// are one binding, so a merge never binds a name to a slot that neither side chose.
+test("a binding both sides changed stays the creator's whole, and says so", () => {
+  const base = json({ door: flag(40) });
+  assert.deepEqual(
+    merged("bindings", { content: base }, json({ door: flag(41) }), json({ door: variable(40) })),
+    { value: { door: variable(40) }, overlap: true },
+  );
+});
+
+/** What each document is made of: every part of it that stands or falls as one, by its place. */
+function wholes(key: string, text: string | undefined): Record<string, string> {
+  const found: Record<string, string> = {};
+  if (text === undefined) return found;
+  const add = (place: string, value: unknown) => (found[place] = json(value));
+  const each = (value: unknown, visit: (name: string, entry: never) => void) =>
+    Object.entries((value ?? {}) as Record<string, never>).forEach(([name, entry]) =>
+      visit(name, entry),
+    );
+  const document = JSON.parse(text) as Record<string, unknown>;
+  if (key === "bindings" || key === "music")
+    each(document, (name, entry) => add(name, Object.entries(entry).sort()));
+  else if (key === "tests")
+    for (const entry of document["tests"] as { name: string }[])
+      add(entry.name, Object.entries(entry).sort());
+  else if (key === "references")
+    for (const entry of document as unknown as { id: string }[])
+      add(entry.id, Object.entries(entry).sort());
+  else if (key === "images")
+    for (const list of ["images", "traces"])
+      each(document[list], (name, entry) => add(`${list}/${name}`, Object.entries(entry).sort()));
+  else {
+    each(
+      document["rooms"],
+      (
+        room,
+        entry: { title: string; titleIsDefault?: true; description: string; exits: object },
+      ) => {
+        add(`rooms/${room}/title`, [entry.title, entry.titleIsDefault === true]);
+        add(`rooms/${room}/description`, entry.description);
+        each(entry.exits, (way, to) => add(`rooms/${room}/exits/${way}`, to));
+      },
+    );
+    each(document["facts"], (name, entry) => add(`facts/${name}`, entry));
+    each(document["quests"], (name, entry) => add(`quests/${name}`, Object.entries(entry).sort()));
+  }
+  return found;
+}
+
+const pick = <T>(...values: T[]) => fc.constantFrom(...values);
+const some = <T>(entry: fc.Arbitrary<T>) =>
+  fc.dictionary(pick("a", "b", "c"), entry, { maxKeys: 3 });
+const listed = <T>(name: string, entry: fc.Arbitrary<T>) =>
+  some(entry).map((entries) =>
+    Object.entries(entries).map(([id, fields]) => ({ [name]: id, ...fields })),
+  );
+const DOCUMENTS: Record<string, fc.Arbitrary<unknown>> = {
+  bindings: some(
+    fc.record(
+      { kind: pick("flag", "variable", "object"), num: pick(40, 41, 42), logic: pick(1, 2) },
+      { requiredKeys: ["kind", "num"] },
+    ),
+  ),
+  music: some(fc.record({ revision: pick("r1", "r2", "r3"), tempo: pick(60, 90, 120) })),
+  tests: listed(
+    "name",
+    fc.record({
+      room: pick(1, 2, 3),
+      spawnX: pick(null, 10, 20),
+      spawnY: pick(null, 100, 120),
+      steps: pick([], [{ say: "open door" }], [{ say: "look" }, { walk: "east" }]),
+      expect: pick(null, { room: 2 }, { object: { view: 1 } }),
+    }),
+  ).map((tests) => ({ format: "monotio.agi.tests.v2", tests })),
+  references: listed(
+    "id",
+    fc.record({
+      label: pick("Room plate", "Cel sheet"),
+      target: fc.record({ kind: pick("picture", "view"), num: pick(1, 2) }),
+      note: pick("", "mine"),
+    }),
+  ),
+  images: fc
+    .record({
+      images: some(
+        fc.record({ title: pick("Hall", "Cave"), mime: pick("image/png", "image/gif") }),
+      ),
+      traces: some(fc.record({ image: pick("a", "b"), x: pick(0, 8), y: pick(0, 8) })),
+    })
+    .map((lists) => ({ format: "agi.image-references", version: 1, ...lists })),
+  world: fc.record({
+    rooms: some(
+      fc.record(
+        {
+          title: pick("Room 1", "Hall", "Cave"),
+          titleIsDefault: fc.constant(true),
+          description: pick("", "Dark.", "Bright."),
+          exits: fc.dictionary(pick("north", "east"), pick(1, 2, 3)),
+        },
+        { requiredKeys: ["title", "description", "exits"] },
+      ),
+    ),
+    facts: some(pick("yes", "no", "maybe")),
+    quests: some(
+      fc.record(
+        {
+          description: pick("Find it", "Open it"),
+          requires: pick([], ["key"], ["key", "lamp"]),
+          completedFlag: pick("done", "won"),
+        },
+        { requiredKeys: ["description", "requires"] },
+      ),
+    ),
+  }),
+};
+
+// Rule: a merge only ever chooses. Each part of a document that stands or falls as one comes
+// whole from the game, from the creator's edit or from the text the edit was typed over.
+for (const [key, document] of Object.entries(DOCUMENTS))
+  test(`every merged entry of ${key} is the game's, the creator's or the earlier one, whole`, async () => {
+    // fast-check reports a failed property through the promise it returns.
+    await fc.assert(
+      fc.property(fc.option(document, { nil: undefined }), document, document, (b, n, l) => {
+        const base = b === undefined ? undefined : json(b);
+        const result = mergeDocumentDraft(
+          key,
+          base === undefined ? undefined : { content: base },
+          json(n),
+          json(l),
+        );
+        const sides = [base, json(n), json(l)].map((text) => wholes(key, text));
+        const made = wholes(key, String(result.content));
+        for (const place of new Set([made, ...sides].flatMap(Object.keys)))
+          assert.ok(
+            sides.some((side) => side[place] === made[place]),
+            `${place}: ${made[place]} is none of ${sides.map((side) => side[place]).join(" | ")}`,
+          );
+      }),
+      { numRuns: 400 },
+    );
+  });

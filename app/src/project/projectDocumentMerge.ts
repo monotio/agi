@@ -19,6 +19,18 @@ type Json = Record<string, unknown>;
 /** Lists whose items carry a name of their own merge item by item under that name. */
 const ITEM_NAME: Record<string, string> = { tests: "name", references: "id" };
 
+/**
+ * Whether the entry at `path` travels whole. Its fields only make sense together: a binding's
+ * kind and number, a tune's revision and tempo, a test's room and steps. When both sides
+ * changed such an entry they overlap. A room is the exception: its description and each of
+ * its exits change by themselves, and its title travels with the mark of a default title.
+ */
+function travelsWhole(key: string, path: readonly string[]): boolean {
+  if (key !== "world") return path.length === (key === "tests" || key === "images" ? 2 : 1);
+  if (path[0] !== "rooms") return path.length === 2;
+  return path.length === (path[2] === "exits" ? 4 : 3);
+}
+
 const isRecord = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -70,7 +82,7 @@ export function mergeDocumentDraft(
   const itemName = ITEM_NAME[key];
   let overlap = false;
   const absent = Symbol("absent");
-  function merge(b: unknown, n: unknown, l: unknown): unknown {
+  function merge(b: unknown, n: unknown, l: unknown, path: readonly string[]): unknown {
     if (l === absent) {
       // The creator has no such entry. One the game added, or changed since, stays in the game.
       if (b === absent || base === undefined) return n;
@@ -89,6 +101,10 @@ export function mergeDocumentDraft(
       if (same(b, l)) return n;
       if (same(b, n)) return l;
     }
+    if (travelsWhole(key, path)) {
+      overlap = true;
+      return l;
+    }
     // Lists of named items merge as records by name and come back as lists.
     const listed = [named(n, itemName), named(l, itemName)];
     const [nf, lf] = listed[0] && listed[1] ? listed : [n, l];
@@ -96,13 +112,22 @@ export function mergeDocumentDraft(
       const bf = listed[0] && listed[1] ? named(b, itemName) : b;
       const before = isRecord(bf) ? bf : {};
       const merged: Json = {};
+      const room = key === "world" && path.length === 2 && path[0] === "rooms";
+      const of = (side: Json, entry: string): unknown =>
+        !Object.hasOwn(side, entry)
+          ? absent
+          : room && entry === "title"
+            ? [side[entry], side["titleIsDefault"] === true]
+            : side[entry];
       for (const entry of new Set([...Object.keys(nf), ...Object.keys(lf)])) {
-        const value = merge(
-          Object.hasOwn(before, entry) ? before[entry] : absent,
-          Object.hasOwn(nf, entry) ? nf[entry] : absent,
-          Object.hasOwn(lf, entry) ? lf[entry] : absent,
-        );
-        if (value !== absent) merged[entry] = value;
+        if (room && entry === "titleIsDefault") continue;
+        const value = merge(of(before, entry), of(nf, entry), of(lf, entry), [...path, entry]);
+        if (value === absent) continue;
+        if (room && entry === "title") {
+          const [title, isDefault] = value as [unknown, boolean];
+          merged[entry] = title;
+          if (isDefault) merged["titleIsDefault"] = true;
+        } else merged[entry] = value;
       }
       return listed[0] && listed[1] ? Object.values(merged) : merged;
     }
@@ -126,7 +151,7 @@ export function mergeDocumentDraft(
     }
     const launches = isRecord(next) && key === "world" ? next["launches"] : undefined;
     if (launches !== undefined) delete (next as Json)["launches"];
-    const merged = merge(before, next, local);
+    const merged = merge(before, next, local, []);
     if (key === "world" && isRecord(merged) && launches !== undefined)
       merged["launches"] = launches;
     if (launches !== undefined) (next as Json)["launches"] = launches;
