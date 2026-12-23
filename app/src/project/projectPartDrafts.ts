@@ -2703,11 +2703,11 @@ export function openProjectDrafts(input: {
         (other) => other !== key && Object.hasOwn(drafts, other) && held.get(other) !== "removed",
       );
     },
-    /** Edits kept apart from `changes()` until the creator chooses a version of their part. */
     /** Other versions of unsaved edits, left by tabs that are closed. The page shows none of them. */
     leftovers(): readonly ProjectChange[] {
       return cloneChanges(leftovers);
     },
+    /** Edits kept apart from `changes()` until the creator chooses a version of their part. */
     waiting(): readonly ProjectChange[] {
       return Object.values(drafts)
         .filter(({ key }) => held.get(key) === "waiting")
