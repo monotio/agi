@@ -51,6 +51,7 @@ export interface ProviderFailureFields {
   status?: number | undefined;
   code?: string | null | undefined;
   type?: string | null | undefined;
+  message?: string | undefined;
 }
 
 const KIND_BY_CODE: Record<string, ProviderFailureKind> = {
@@ -80,7 +81,7 @@ const KIND_BY_CODE: Record<string, ProviderFailureKind> = {
 };
 
 /** The provider read the request and refused it as it is; sending it again cannot help. */
-export function refusedAsSent(error: unknown): boolean {
+export function refusedAsSent(error: unknown): error is ProviderRequestError {
   if (!(error instanceof ProviderRequestError)) return false;
   const { kind, status = 0 } = error;
   return (
@@ -95,8 +96,10 @@ export function classifyProviderFailure(fields: ProviderFailureFields): Provider
     const kind = name && Object.hasOwn(KIND_BY_CODE, name) ? KIND_BY_CODE[name] : undefined;
     if (kind) return kind;
   }
-  const { status } = fields;
+  const { status, message = "" } = fields;
   if (status === undefined) return "general";
+  // Anthropic has no code of its own for a conversation over the model's limit.
+  if (status === 400 && /prompt is too long/i.test(message)) return "too-large";
   if (status === 402) return "billing";
   if (status === 413) return "too-large";
   if (status === 404) return "model";

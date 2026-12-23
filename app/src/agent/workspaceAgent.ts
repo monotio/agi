@@ -23,7 +23,7 @@ import {
 import {
   LENGTH_PAUSE,
   pauseAfter,
-  NEW_CHAT_PAUSE,
+  newChatPause,
   reachedLengthLimit,
   STOPPED,
   type TaskPause,
@@ -2294,8 +2294,8 @@ export function createWorkspaceAgent(options: Options) {
           aside ??
           (cancelled
             ? { kind: "stopped", reason: STOPPED }
-            : refused && (resent || (cause as ProviderRequestError).kind === "too-large")
-              ? NEW_CHAT_PAUSE
+            : refused && (resent || cause.kind === "too-large")
+              ? newChatPause(cause)
               : pauseAfter(cause, config.provider));
         kept = {
           task,

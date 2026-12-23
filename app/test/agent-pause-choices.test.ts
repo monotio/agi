@@ -11,8 +11,10 @@ import { finish, installBrowser, MODELS, scriptProvider, write } from "./agentTa
 
 const browser = installBrowser();
 const LOOK = 'if (said("look")) { print("A bright room."); }\nreturn;';
-const NEW_CHAT =
+const TOO_LONG =
   "This conversation is too long for the model. Continue in a new chat to keep the work.";
+const REFUSED_TWICE =
+  "Anthropic refused this request twice. Continue in a new chat to keep the work.";
 const count = (text: string, part: string) => text.split(part).length - 1;
 
 const settings = {
@@ -54,7 +56,7 @@ test("a request refused twice goes on in a new chat with its edits and without t
   await assert.rejects(agent.send("Describe the room"));
   assert.equal(agent.task?.pause, "general");
   await assert.rejects(agent.continue());
-  assert.equal(agent.task?.reason, NEW_CHAT);
+  assert.equal(agent.task?.reason, REFUSED_TWICE);
   const refused = agent.current().id;
   await agent.continue();
   assert.notEqual(agent.current().id, refused);
@@ -77,7 +79,7 @@ test("a conversation that is too long leaves its earlier messages behind and sum
   ]);
   await agent.ask("Where is the lamp?");
   await assert.rejects(agent.send("Say so in the room"));
-  assert.equal(agent.task?.reason, NEW_CHAT);
+  assert.equal(agent.task?.reason, TOO_LONG);
   const old = agent.current().id;
   await agent.continue();
   assert.match(script.conversation(3), /Task summary:.*The lamp is in the cellar\./);
@@ -95,6 +97,15 @@ test("a conversation that is too long leaves its earlier messages behind and sum
     ["Where is the lamp?", "The lamp is in the cellar."],
   );
   assert.notEqual(agent.task?.status, "paused");
+  session.dispose();
+});
+
+test("a second refusal that names the length says so", async (t) => {
+  const { session, agent } = await newGame();
+  scriptProvider(t, "anthropic", [write(1, LOOK), { status: 400 }, { status: 413 }]);
+  await assert.rejects(agent.send("Describe the room"));
+  await assert.rejects(agent.continue());
+  assert.equal(agent.task?.reason, TOO_LONG);
   session.dispose();
 });
 

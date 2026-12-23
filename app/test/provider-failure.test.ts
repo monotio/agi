@@ -47,6 +47,17 @@ const CASES: [string, ProviderName, () => Error, ProviderFailureKind][] = [
   ["anthropic 529", "anthropic", () => anthropicApiError(529, "overloaded_error"), "unavailable"],
   ["anthropic 400", "anthropic", () => anthropicApiError(400, "invalid_request_error"), "general"],
   [
+    "anthropic context length",
+    "anthropic",
+    () =>
+      anthropicApiError(
+        400,
+        "invalid_request_error",
+        "prompt is too long: 1000001 tokens > 1000000 maximum",
+      ),
+    "too-large",
+  ],
+  [
     "anthropic offline",
     "anthropic",
     () => new Anthropic.APIConnectionError({ cause: new TypeError("Failed to fetch") }),

@@ -3,6 +3,7 @@
  * sentence it shows, the same in the Agent chat, during Create with AI and for a room.
  */
 import {
+  PROVIDER_LABEL,
   ProviderRequestError,
   providerFailureMessage,
   type ProviderFailureKind,
@@ -41,11 +42,14 @@ export const LENGTH_PAUSE: TaskPause = {
   reason: "The reply reached the model's length limit. Continue to let it finish.",
 };
 
-/** The model takes this conversation no longer; the edits go on without it. */
-export const NEW_CHAT_PAUSE: TaskPause = {
-  kind: "new-chat",
-  reason: "This conversation is too long for the model. Continue in a new chat to keep the work.",
-};
+/** The provider takes this conversation no longer; the edits go on without it. */
+export function newChatPause({ kind, provider }: ProviderRequestError): TaskPause {
+  const why =
+    kind === "too-large"
+      ? "This conversation is too long for the model."
+      : `${PROVIDER_LABEL[provider]} refused this request twice.`;
+  return { kind: "new-chat", reason: `${why} Continue in a new chat to keep the work.` };
+}
 
 /** The card for a request that failed. The provider's own words go to Developer activity. */
 export function pauseAfter(error: unknown, provider: string): TaskPause {
