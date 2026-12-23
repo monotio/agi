@@ -102,7 +102,7 @@ async function expectStuck(page: Page, words: string): Promise<void> {
   });
   await expect(notice(page)).toBeInViewport({ ratio: 1 });
 }
-const IN_CREATE = "LOGIC 1 repeats forever. Change it, then update the game.";
+const IN_CREATE = "LOGIC 1 seems to repeat forever. Change it, then update the game.";
 const IN_PLAY = "The game seems stuck in LOGIC 1. Restart it if it does not go on.";
 
 async function expectPlaysOn(page: Page): Promise<void> {

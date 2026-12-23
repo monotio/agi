@@ -1109,7 +1109,10 @@ watch(
             </UiToast>
             <UiToast v-if="repeating" tone="warn" data-testid="repeating-notice">
               <template v-if="creating">
-                <span>{{ repeating.name }} repeats forever. Change it, then update the game.</span>
+                <span
+                  >{{ repeating.name }} seems to repeat forever. Change it, then update the
+                  game.</span
+                >
                 <UiButton
                   v-if="!repeatingOpen"
                   size="sm"
