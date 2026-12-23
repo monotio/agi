@@ -2,6 +2,9 @@ import type { ProjectContent } from "../../../src/authoring/projectContent.ts";
 import type { DraftRecovery } from "../../../src/authoring/projectDraft.ts";
 import { checkProjectDocumentKey } from "../../../src/authoring/projectDocumentKey.ts";
 
+/** A part's content hash, or `null` when the game had no such part. */
+export type PartBase = string | null;
+
 export interface PartDraft {
   readonly projectId: string;
   readonly format: "monotio.agi.part-draft";
@@ -14,7 +17,17 @@ export interface PartDraft {
   readonly editVersion?: number | undefined;
   readonly operation?: readonly string[] | undefined;
   readonly baseImage?: string | undefined;
+  /**
+   * The game's part this edit was last reconciled with, so the edit is judged against its own
+   * part when the rest of the game changes. Absent on rows saved before the field existed.
+   */
+  readonly basePart?: PartBase | undefined;
   readonly renumber?: RenumberReceipt | undefined;
+}
+
+/** A missing or damaged value reads as unknown, so the edit and its project still open. */
+function readPartBase(raw: unknown): PartBase | undefined {
+  return raw === null || (typeof raw === "string" && /^[a-f0-9]{64}$/.test(raw)) ? raw : undefined;
 }
 export interface DraftMove {
   readonly from: string;
@@ -179,5 +192,7 @@ export function readPartDraft(raw: unknown): PartDraft | undefined {
     checkProjectDocumentKey(move.to);
   }
   for (const key of draft.operation ?? []) checkProjectDocumentKey(key);
-  return draft;
+  if (readPartBase(draft.basePart) === draft.basePart) return draft;
+  const { basePart: _damaged, ...known } = draft;
+  return known;
 }

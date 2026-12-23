@@ -334,7 +334,10 @@ function createSession(
     const previous = partDrafts.store;
     if (
       previous.isReady() &&
-      (previous.isBlocked() || (previous.changes().length === 0 && !previous.hasPendingRenumber()))
+      (previous.isBlocked() ||
+        (previous.changes().length === 0 &&
+          previous.waiting().length === 0 &&
+          !previous.hasPendingRenumber()))
     ) {
       previous.dispose();
       partDrafts = undefined;

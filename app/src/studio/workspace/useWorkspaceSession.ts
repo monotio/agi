@@ -658,14 +658,18 @@ export function useWorkspaceSession(input: {
     const { owner } = active;
     const source = owner.drafts();
     const version = source.editVersion();
+    // An edit that waits for the creator's choice is no part of this Update and keeps its record.
+    const applied = source.changes().map(({ key }) => key);
     return async () => {
       requireConnection(active);
       await owner.flush();
       requireConnection(active);
       const current = owner.drafts();
-      if (current === source || move !== undefined) await current.clear(version, move);
+      // A number change takes every edit it carried; the store keeps a waiting edit out of it.
+      if (move !== undefined) await current.clear(version, move);
+      else if (current === source) await current.clear(version, undefined, applied);
       // An ordinary Update starts a fresh draft history in the remix.
-      else if (source.editVersion() === version) await current.clear(0, move);
+      else if (source.editVersion() === version) await current.clear(0, undefined, applied);
     };
   }
   /** A failed write leaves the accepted move's cleanup available to the next flush. */

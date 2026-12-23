@@ -20,10 +20,12 @@ import {
   readPartDraftRetirements,
   type DraftMove,
   type DraftRenumber,
+  type PartBase,
   type PartDraft,
   type PartDraftRetirements,
   type RenumberReceipt,
 } from "./projectPartDraftRecords.ts";
+import { partBaseOf, samePartContent } from "./projectPartDraftRule.ts";
 import { rebaseWorldDraft, sameWorldGameContent } from "./projectWorld.ts";
 import type { ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
 import type { ProjectHistoryState } from "../../../src/authoring/projectHistoryData.ts";
@@ -649,6 +651,7 @@ interface TransferredPartDraftEntry {
   readonly storedReceipt: string | null;
   readonly content: ProjectContent | null;
   readonly baseImage: string | undefined;
+  readonly basePart?: PartDraft["basePart"];
   readonly renumber: PartDraft["renumber"];
   readonly editVersion: number;
   readonly recoveryVersion?: PartDraft["editVersion"];
@@ -704,6 +707,14 @@ export function openProjectDrafts(input: {
   const receipts: Record<string, string> = {};
   const recoveredJournals: Record<string, { key: string; raw: string }[]> = {};
   const pending = new Set<string>();
+  /**
+   * Edits kept out of `changes()`: `waiting` for the creator to choose between the edit and the
+   * game's version of the part, or `removed` because nothing of the creator's is in them.
+   */
+  const held = new Map<string, "waiting" | "removed">();
+  const heldAs = (key: string) => (Object.hasOwn(drafts, key) ? held.get(key) : undefined);
+  /** Without a reader for the game's parts, an edit can only be compared with the whole game. */
+  const readPart = input.read;
   const creatorVersions = new Map<string, number>();
   const deleting = new Map<string, DraftDeletion>();
   const writing = new Map<string, string>();
@@ -1576,17 +1587,44 @@ export function openProjectDrafts(input: {
     )
       return recovery;
   }
+  function waitingEdit(key: string): string {
+    return `${documentLabel(key)} has an earlier unsaved edit. Download your unsaved edits before changing it.`;
+  }
+  function stagedBase(
+    key: string,
+    previous: PartDraft | undefined,
+    baseImage: string | undefined,
+    creatorEdit: boolean,
+  ): PartBase | undefined {
+    if (readPart === undefined) return previous?.basePart;
+    if (previous === undefined) return partBaseOf(readPart(key));
+    // A row from before the field existed was typed over the part of the game it names.
+    const typedOverThisGame =
+      previous.basePart === undefined &&
+      previous.baseImage !== undefined &&
+      previous.baseImage === baseImage;
+    // New typing over an edit the game already holds starts from the game as it stands.
+    if (typedOverThisGame || (creatorEdit && samePartContent(key, previous.content, readPart(key))))
+      return partBaseOf(readPart(key));
+    return previous.basePart;
+  }
   function stage(
     changes: readonly ProjectChange[],
     creatorEdit = false,
     worldBefore?: string | null,
+    bases?: ReadonlyMap<string, PartBase | undefined>,
   ): void {
     checkWriter();
-    for (const { key } of changes) checkProjectDocumentKey(key);
+    for (const { key } of changes) {
+      checkProjectDocumentKey(key);
+      if (creatorEdit && heldAs(key) === "waiting") throw new Error(waitingEdit(key));
+    }
     if (creatorEdit) creatorEditVersion++;
     const operation = creatorEdit && changes.length > 1 ? changes.map(({ key }) => key) : undefined;
     for (const { key, content } of changes) {
       if (creatorEdit) creatorVersions.set(key, creatorEditVersion);
+      // A removed edit holds nothing of the creator's, so new typing starts from the game.
+      const previous = creatorEdit && heldAs(key) === "removed" ? undefined : drafts[key];
       const marker = drafts[key]?.renumber;
       const recoveryMarker =
         marker !== undefined &&
@@ -1603,6 +1641,9 @@ export function openProjectDrafts(input: {
             ? conflict.parent
             : (receipts[key] ?? null);
       const baseImage = input.currentImage?.();
+      const basePart = bases?.has(key)
+        ? bases.get(key)
+        : stagedBase(key, previous, baseImage, creatorEdit);
       const applied = renumber !== undefined && (creatorVersions.get(key) ?? 0) <= renumber.version;
       const worldBase =
         key === "world" &&
@@ -1622,13 +1663,14 @@ export function openProjectDrafts(input: {
         receipt: crypto.randomUUID(),
         parent,
         baseImage,
+        ...(basePart === undefined ? {} : { basePart }),
         editVersion: creatorEdit
-          ? Math.min(Number.MAX_SAFE_INTEGER, (drafts[key]?.editVersion ?? 0) + 1)
-          : drafts[key]?.editVersion,
+          ? Math.min(Number.MAX_SAFE_INTEGER, (previous?.editVersion ?? 0) + 1)
+          : previous?.editVersion,
         operation:
           operation === undefined
-            ? drafts[key]?.operation
-            : [...new Set([...(drafts[key]?.operation ?? []), ...operation])],
+            ? previous?.operation
+            : [...new Set([...(previous?.operation ?? []), ...operation])],
         ...(renumber === undefined
           ? { renumber: recoveryMarker }
           : {
@@ -1643,6 +1685,7 @@ export function openProjectDrafts(input: {
         content: content instanceof Uint8Array ? content.slice() : content,
       };
       drafts[key] = draft;
+      if (creatorEdit) held.delete(key);
       if (creatorEdit || !provisionalTransfer(key)) localKeys.add(key);
       pending.add(key);
       try {
@@ -1673,7 +1716,8 @@ export function openProjectDrafts(input: {
         ? new Map(input.transferFrom.changes().map((change) => [change.key, change.content]))
         : undefined;
     const before = edits.map(({ key }) => {
-      if (Object.hasOwn(drafts, key)) return { key, content: drafts[key]!.content };
+      if (Object.hasOwn(drafts, key) && held.get(key) !== "removed")
+        return { key, content: drafts[key]!.content };
       if (inherited?.has(key)) {
         const content = inherited.get(key)!;
         return { key, content: content instanceof Uint8Array ? content.slice() : content };
@@ -1768,10 +1812,19 @@ export function openProjectDrafts(input: {
     appliedThrough?: number,
     requestedMove?: DraftMove,
     recovering?: RenumberReceipt,
+    appliedKeys?: readonly string[],
   ): Promise<void> {
     const explicitDiscard = appliedThrough === undefined;
     const expectedEditVersion = appliedThrough ?? creatorEditVersion;
     const later = (key: string) => (creatorVersions.get(key) ?? 0) > expectedEditVersion;
+    const applied = appliedKeys === undefined ? undefined : new Set(appliedKeys);
+    // Discard takes every edit. An Update takes the parts it applied and the edits with nothing
+    // of the creator's in them; a waiting edit leaves only as one of the applied parts.
+    const consumes = (key: string) =>
+      explicitDiscard ||
+      (applied === undefined
+        ? heldAs(key) !== "waiting"
+        : applied.has(key) || heldAs(key) === "removed");
     typing = undefined;
     clearTimeout(timer);
     let unjournaledSource: string | undefined;
@@ -1782,6 +1835,9 @@ export function openProjectDrafts(input: {
         checkProjectDocumentKey(requestedMove.to);
       }
       const move = requestedMove?.from === requestedMove?.to ? undefined : requestedMove;
+      if (move !== undefined)
+        for (const key of [move.from, move.to])
+          if (heldAs(key) === "waiting") throw new Error(waitingEdit(key));
       const protectedMove = move ?? recovering;
       const previousArrival = arriving;
       const discardedJournals: { key: string; raw: string }[] = [];
@@ -1802,7 +1858,9 @@ export function openProjectDrafts(input: {
             complete(records) {
               checkWriter();
               const cleared = [...keys].filter(
-                (key) => key === move?.from || (Object.hasOwn(drafts, key) && !later(key)),
+                (key) =>
+                  key === move?.from ||
+                  (Object.hasOwn(drafts, key) && !later(key) && consumes(key)),
               );
               const checked = new Set(cleared);
               if (move !== undefined) checked.add(move.to);
@@ -1952,6 +2010,7 @@ export function openProjectDrafts(input: {
           if (!writeRecoveryCopy(draft)) continue;
         } else {
           delete drafts[key];
+          held.delete(key);
           creatorVersions.delete(key);
           pending.delete(key);
         }
@@ -2029,6 +2088,7 @@ export function openProjectDrafts(input: {
     tail = result.catch(() => {});
     return result;
   }
+  const shown = () => Object.values(drafts).filter(({ key }) => !held.has(key));
   function backupJournals(): PartDraftJournalSample {
     const entries = new Map<string, string>();
     for (const key of pending) {
@@ -2069,6 +2129,7 @@ export function openProjectDrafts(input: {
           storedReceipt: receipts[draft.key] ?? null,
           content: draft.content instanceof Uint8Array ? draft.content.slice() : draft.content,
           baseImage: draft.baseImage,
+          basePart: draft.basePart,
           renumber: draft.renumber,
           editVersion: creatorVersions.get(draft.key) ?? 0,
           recoveryVersion: draft.editVersion,
@@ -2101,6 +2162,7 @@ export function openProjectDrafts(input: {
           storedReceipt: receipts[draft.key] ?? null,
           content: draft.content instanceof Uint8Array ? draft.content.slice() : draft.content,
           baseImage: draft.baseImage,
+          basePart: draft.basePart,
           renumber: draft.renumber,
           editVersion: creatorVersions.get(draft.key) ?? 0,
           recoveryVersion: draft.editVersion,
@@ -2174,6 +2236,7 @@ export function openProjectDrafts(input: {
         const entry = copiedByKey.get(key)!;
         if (drafts[key]?.receipt === entry.draftReceipt) {
           delete drafts[key];
+          held.delete(key);
           pending.delete(key);
           retireOwnJournal(key, entry.draftReceipt);
           retiredJournals.push(...detachRecoveredJournals(key));
@@ -2220,17 +2283,22 @@ export function openProjectDrafts(input: {
       notify();
       return true;
     },
+    /** Edits kept apart from `changes()` until the creator chooses a version of their part. */
+    waiting(): readonly ProjectChange[] {
+      return Object.values(drafts)
+        .filter(({ key }) => held.get(key) === "waiting")
+        .map(({ key, content }) => ({ key, content }));
+    },
     changes(): readonly ProjectChange[] {
       if (!settledReady && input.transferFrom !== undefined && !input.transferFrom.isBlocked()) {
         const merged = new Map<string, ProjectChange>();
         for (const change of input.transferFrom.changes()) merged.set(change.key, change);
-        for (const { key, content } of Object.values(drafts)) merged.set(key, { key, content });
+        for (const { key, content } of shown()) merged.set(key, { key, content });
         return [...merged.values()];
       }
       const recovery = recoveredRenumber;
-      if (recovery === undefined)
-        return Object.values(drafts).map(({ key, content }) => ({ key, content }));
-      const kept = Object.values(drafts).filter(
+      if (recovery === undefined) return shown().map(({ key, content }) => ({ key, content }));
+      const kept = shown().filter(
         (draft) => draft.renumber?.commit !== recovery.commit || !draft.renumber.applied,
       );
       const projection = projectedRecovery();
@@ -2289,8 +2357,10 @@ export function openProjectDrafts(input: {
     },
     flush,
     async prepareRenumber(operation: DraftRenumber, version: number): Promise<void> {
+      for (const key of [operation.from, operation.to])
+        if (heldAs(key) === "waiting") throw new Error(waitingEdit(key));
       renumber = { operation, version };
-      stage(Object.values(drafts));
+      stage(shown());
       try {
         await flush();
       } catch (cause) {
@@ -2306,9 +2376,12 @@ export function openProjectDrafts(input: {
       typing = undefined;
       return creatorEditVersion;
     },
-    /** Clear through a saved Update's edit version, or Discard when omitted. */
-    clear(appliedThrough?: number, move?: DraftMove) {
-      return clear(appliedThrough, move);
+    /**
+     * Clear through a saved Update's edit version, or Discard when omitted. An Update names the
+     * parts it applied, so an edit it left out keeps its record.
+     */
+    clear(appliedThrough?: number, move?: DraftMove, applied?: readonly string[]) {
+      return clear(appliedThrough, move, undefined, applied);
     },
     dispose() {
       disposed = true;
