@@ -392,6 +392,13 @@ function createSession(
       partDrafts ??= openOwnedPartDrafts(data.projectId, journal.expected.lifetime);
       return partDrafts.store;
     },
+    /**
+     * Parts among `changes` whose unsaved edit in this page would have to wait if the game took
+     * them. A page that never opened its unsaved edits holds none, and they stay unopened.
+     */
+    draftClashes(changes: readonly ProjectChange[]): readonly string[] {
+      return partDrafts?.store.clashes(changes) ?? [];
+    },
     partDraftBackup(projectId: ProjectId, lifetime: string) {
       if (projectId !== data.projectId || lifetime !== journal.expected.lifetime) return undefined;
       return partDrafts?.store.backupJournals();

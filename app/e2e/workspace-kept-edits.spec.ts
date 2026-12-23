@@ -23,8 +23,16 @@ import {
 /** What the open project reports about its unsaved edits. */
 async function unsavedEdits(page: Page) {
   return page.evaluate(async () => {
-    const probe = window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } };
-    const drafts = probe.__AGI_PROJECT__.getSession().drafts();
+    const probe = window as unknown as {
+      __AGI_PROJECT__: { getSession(): ProjectSession | null };
+    };
+    // A page that just reloaded opens its project a moment after the game shows.
+    let session = probe.__AGI_PROJECT__.getSession();
+    while (session === null) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      session = probe.__AGI_PROJECT__.getSession();
+    }
+    const drafts = session.drafts();
     await drafts.ready;
     const text = (edits: readonly { key: string; content: unknown }[]) =>
       Object.fromEntries(edits.map(({ key, content }) => [key, String(content)]));

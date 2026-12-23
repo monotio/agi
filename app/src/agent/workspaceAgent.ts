@@ -197,10 +197,8 @@ export type ConversationSession = Pick<
   | "subscribe"
   | "undo"
   | "workingSnapshot"
-> & {
-  /** The creator's unsaved edits, where the session keeps them. */
-  readonly drafts?: ProjectSession["drafts"];
-};
+> &
+  Partial<Pick<ProjectSession, "draftClashes">>;
 interface Options {
   readonly session: ConversationSession;
   readonly readOnly?: boolean;
@@ -627,7 +625,7 @@ export function createWorkspaceAgent(options: Options) {
       if (changes.length === 0) throw new Error("Select a change to approve.");
       // An unsaved edit that cannot be combined with a change would have to wait for a choice.
       // Apply asks first, and an automatic Apply leaves the review pending with the reason.
-      const clashing = approval.chooseAfterwards ? [] : (session.drafts?.().clashes(changes) ?? []);
+      const clashing = approval.chooseAfterwards ? [] : (session.draftClashes?.(changes) ?? []);
       clash = clashing.length ? { review: approving, keys: clashing, automatic } : null;
       if (clash) return;
       const requireAutomaticTestReview = () => {
