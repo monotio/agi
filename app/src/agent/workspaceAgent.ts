@@ -16,6 +16,7 @@ import {
   DEFAULT_TASK_BUDGET_USD,
   AgentCancelledError,
   AgentRun,
+  RequestReplacedError,
   type AgentRunState,
 } from "./agentRun.ts";
 import { LENGTH_PAUSE, pauseAfter, reachedLengthLimit } from "./taskPause.ts";
@@ -1064,6 +1065,7 @@ export function createWorkspaceAgent(options: Options) {
       beginProviderTask(config.budgetUsd ?? DEFAULT_TASK_BUDGET_USD, from?.spend, start.addBudget);
     const run = new AgentRun(config.model, () => notify(), config.budgetUsd);
     activeRun = run;
+    run.hasNewMessage = () => nextSteps.length > 0;
     const request: AgentRequest = from?.request ?? {
       id: id(),
       mode: turnContext.mode ?? "create",
@@ -1145,7 +1147,10 @@ export function createWorkspaceAgent(options: Options) {
       const receiving = nextSteps;
       nextSteps = [];
       if (receiving.length)
-        sending = { ids: receiving.map((step) => step.id), before: provider!.getTranscript() };
+        sending = {
+          ids: [...(sending?.ids ?? []), ...receiving.map((step) => step.id)],
+          before: sending?.before ?? provider!.getTranscript(),
+        };
       if (
         !textOnly &&
         !readOnly &&
@@ -1502,6 +1507,7 @@ export function createWorkspaceAgent(options: Options) {
             try {
               return await next();
             } catch (cause) {
+              if (cause instanceof RequestReplacedError) return reply(() => receiveNextSteps());
               if (!reachedLengthLimit(cause) || validatedHandover) throw cause;
               markReceived();
               run.pause(LENGTH_PAUSE.reason, LENGTH_PAUSE.kind);
@@ -2279,6 +2285,9 @@ export function createWorkspaceAgent(options: Options) {
       const chat = store.chats.find((entry) => entry.id === actionChat)!;
       nextSteps.push({ id: queueStep(chat, activeRequest.id, text), text });
       notify();
+      // A message lets a paused task go on. At the budget only Continue spends more.
+      const { status, pause } = activeRun.snapshot();
+      if (status === "paused" && pause !== "budget") activeRun.resume();
     },
     reviewFor(messageId: string): PendingAgentReview | undefined {
       const chat = store.chats.find((entry) =>

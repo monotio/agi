@@ -161,7 +161,7 @@ for (const size of [
 }
 
 for (const mode of ["Play", "Create"] as const) {
-  test(`${mode} Stop cancels a room request and keeps the departure room${mode === "Play" ? " @webkit-desktop" : ""}`, async ({
+  test(`${mode} Stop pauses a room request, and Discard keeps the departure room${mode === "Play" ? " @webkit-desktop" : ""}`, async ({
     page,
   }) => {
     await openGame(page, mode);
@@ -181,10 +181,17 @@ for (const mode of ["Play", "Create"] as const) {
       const { request, reply } = intercepted!;
       expect(request.failure()).toBeNull();
       await stop.click();
-      await expect(page.getByTestId("room-generation")).toBeHidden();
       await expect
         .poll(() => request.failure(), { message: "Stop aborts the held room request" })
         .toBeTruthy();
+      await expect(page.getByTestId("room-generation-step")).toHaveText(
+        "Stopped. Your work is kept.",
+      );
+      await expect(page.getByTestId("room-generation-continue")).toHaveText("Continue");
+      await expect(stop).toBeHidden();
+      await page.screenshot({ path: test.info().outputPath("room-stopped.png") });
+      await page.getByTestId("room-generation-discard").click();
+      await expect(page.getByTestId("room-generation")).toBeHidden();
       release.resolve();
       await reply;
       // The worker opens a print window when it resumes a declined room change.
@@ -243,7 +250,7 @@ for (const size of [
       await expect(page.getByTestId("room-generation-continue")).toBeVisible();
       await expect(spend).toHaveText("$5.12 of $5 spent");
       expect(requests).toBe(2);
-      await expect(page.getByTestId("room-generation-stop")).toBeVisible();
+      await expect(page.getByTestId("room-generation-discard")).toBeVisible();
       await page.screenshot({
         path: test.info().outputPath(`room-budget-crossed-${size.width}.png`),
       });
@@ -257,7 +264,7 @@ for (const size of [
   });
 }
 
-test("room errors offer Retry and Stop with the drawer closed", async ({ page }) => {
+test("room errors offer Retry and Discard with the drawer closed", async ({ page }) => {
   await openGame(page, "Create");
   let requests = 0;
   await page.route("**/api/openai/v1/responses", async (route) => {
@@ -274,7 +281,7 @@ test("room errors offer Retry and Stop with the drawer closed", async ({ page })
   await expect(page.getByTestId("room-generation-error")).toHaveText(
     "OpenAI could not complete the request. Try again, and open Settings → Advanced → Developer activity for details if it keeps failing.",
   );
-  await expect(page.getByTestId("room-generation-stop")).toBeVisible();
+  await expect(page.getByTestId("room-generation-discard")).toBeVisible();
   await page.getByTestId("room-generation-retry").click();
   await expect.poll(async () => (await textHook(page)).room).toBe(2);
   await expect(page.getByTestId("room-generation")).toBeHidden();

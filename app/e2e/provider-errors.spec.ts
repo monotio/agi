@@ -24,7 +24,11 @@ test("a rejected API key shows a plain sentence in the agent panel", async ({ pa
   );
   await page.getByTestId("agent-message").fill("Add a lamp");
   await page.getByTestId("agent-send").click();
-  const error = page.getByTestId("agent-error");
-  await expect(error).toHaveText("Anthropic did not accept your API key. Check it in AI settings.");
-  await expect(error).not.toContainText("authentication_error");
+  const reason = page.getByTestId("agent-pause-reason");
+  await expect(reason).toHaveText(
+    "Anthropic did not accept your API key. Check it in AI settings.",
+  );
+  await expect(page.getByTestId("agent-error")).toHaveCount(0);
+  await expect(page.getByTestId("agent-continue")).toHaveText("Try again");
+  await page.screenshot({ path: test.info().outputPath("agent-rejected-key.png") });
 });

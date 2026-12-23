@@ -508,3 +508,53 @@ test("Discard says that applied changes stay", async (t) => {
   assert.deepEqual([...agent.notice], ["Discarded. Changes already applied stay in the game."]);
   session.dispose();
 });
+
+test("a message sent after Stop joins the task and lets it go on; at the budget it waits for Continue", async (t) => {
+  // Each reply costs $0.24 of the $0.40 budget.
+  const { session, agent } = open("anthropic", 0.4);
+  const script = scriptProvider(
+    t,
+    "anthropic",
+    [write(1, LOOK), "WAIT", write(1, "return;"), finish],
+    { outputTokens: 12_000 },
+  );
+  const work = agent.send("Describe the room");
+  await waitUntil(() => script.requests.length === 2, "the second request never left");
+  agent.stop();
+  await waitUntil(() => agent.task?.status === "paused", "Stop never paused");
+  assert.equal(agent.task?.reason, "Stopped. Your work is kept.");
+  agent.steer("Make it dark");
+  await waitUntil(() => agent.task?.pause === "budget", "the budget never paused the task");
+  assert.equal(script.requests.length, 3);
+  // The message replaces the stopped request, so the next reply already knows about it.
+  assert.equal(script.conversation(2).split("Make it dark").length - 1, 1);
+  agent.steer("Darker");
+  assert.equal(agent.task?.status, "paused");
+  assert.equal(script.requests.length, 3);
+  agent.continue();
+  await work;
+  assert.match(script.conversation(3), /Darker/);
+  session.dispose();
+});
+
+for (const provider of PROVIDERS)
+  test(`${provider}: messages sent after Stop reach the very next request, once`, async (t) => {
+    const { session, agent } = open(provider);
+    const script = scriptProvider(t, provider, ["WAIT", "WAIT", "The room is dark."]);
+    const work = agent.send("Describe the room");
+    for (const [index, text] of ["Make it dark", "Add a lamp"].entries()) {
+      await waitUntil(() => script.requests.length === index + 1, "no request left");
+      agent.stop();
+      await waitUntil(() => agent.task?.status === "paused", "Stop never paused");
+      agent.steer(text);
+    }
+    await work;
+    assert.equal(script.requests.length, 3);
+    for (const text of ["Describe the room", "Make it dark", "Add a lamp"])
+      assert.equal(script.conversation(2).split(text).length - 1, 1, text);
+    assert.deepEqual(
+      agent.current().messages.flatMap((message) => message.delivery ?? []),
+      ["received", "received"],
+    );
+    session.dispose();
+  });

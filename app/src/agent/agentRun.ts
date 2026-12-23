@@ -17,6 +17,8 @@ export class AgentCancelledError extends Error {
     this.name = "AgentCancelledError";
   }
 }
+/** A stopped request that a new message replaces instead of being sent again. */
+export class RequestReplacedError extends Error {}
 import type { AgentToolResult } from "../../../src/agent/agentState.ts";
 import { sha256Hex } from "../../../src/crypto.ts";
 import {
@@ -119,6 +121,8 @@ export class AgentRun {
   private taskCachedInput = 0;
   private progressTimer: ReturnType<typeof setTimeout> | undefined;
 
+  /** Whether a message arrived that a stopped request should make way for. */
+  hasNewMessage = (): boolean => false;
   constructor(
     model: string,
     changed: (state: AgentRunState) => void,
@@ -248,7 +252,7 @@ export class AgentRun {
     }
   }
   stop(): void {
-    const reason = "Stopped. Your work is kept in this tab.";
+    const reason = "Stopped. Your work is kept.";
     if (this.lifecycle.kind === "running") {
       this.clearProgressTimer();
       this.lifecycle = {
@@ -480,8 +484,10 @@ export class AgentRun {
   }
   async request<T>(send: (signal: AbortSignal, maxTokens: number) => Promise<T>): Promise<T> {
     const admittedRunId = this.lifecycle.kind === "idle" ? null : this.lifecycle.runId;
+    let stopped = false;
     for (;;) {
       await this.checkpointForRun(admittedRunId, true);
+      if (stopped && this.hasNewMessage()) throw new RequestReplacedError();
       // Synchronous admission gate after checkpoint(): cancellation, run exit,
       // or a newer stop that arrived in the microtask window must never admit send().
       const beforeSend = this.lifecycle as RunLifecycle;
@@ -550,6 +556,7 @@ export class AgentRun {
         )
           throw error;
         // An aborted provider request may still be billed; do not call this total exact.
+        stopped = true;
         continue;
       } finally {
         this.activeControllers.delete(controller);

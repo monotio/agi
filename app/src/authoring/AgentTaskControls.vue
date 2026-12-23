@@ -143,24 +143,18 @@ watch(
       <UiButton v-if="task.status === 'running'" data-testid="agent-stop" @click="$emit('stop')">
         Stop
       </UiButton>
-      <UiButton
-        v-else-if="task.status === 'paused'"
-        variant="primary"
-        data-testid="agent-continue"
-        @click="$emit('resume')"
-      >
-        {{ taskResumeLabel(task) }}
-      </UiButton>
-    </div>
-    <template v-if="task.status === 'paused'">
-      <p role="status" data-testid="agent-pause-reason">{{ task.reason }}</p>
-      <div class="task-paused-actions">
-        <UiButton size="sm" data-testid="agent-paused-stop" @click="$emit('stop')">Stop</UiButton>
-        <UiButton size="sm" variant="danger" data-testid="agent-discard" @click="$emit('discard')">
-          Discard this attempt
+      <div v-else-if="task.status === 'paused'" class="task-paused-actions">
+        <UiButton variant="danger" data-testid="agent-discard" @click="$emit('discard')">
+          Discard
+        </UiButton>
+        <UiButton variant="primary" data-testid="agent-continue" @click="$emit('resume')">
+          {{ taskResumeLabel(task) }}
         </UiButton>
       </div>
-    </template>
+    </div>
+    <p v-if="task.status === 'paused'" role="status" data-testid="agent-pause-reason">
+      {{ task.reason }}
+    </p>
   </div>
 </template>
 

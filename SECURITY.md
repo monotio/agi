@@ -27,9 +27,9 @@ quality and size; **Generate** submits the request. Agent requests and images
 share a task budget, initially $5. The app displays actual provider-reported
 usage as spending, for example **$0.14 of $5 spent**, alongside **Stop**.
 An in-flight request finishes before the task pauses after crossing the budget;
-spending can exceed it. **Continue** adds another task budget, and **Stop** ends
-the task while keeping completed work. For unverified model prices, consult
-your provider's usage page.
+spending can exceed it. **Continue** adds another task budget, and **Stop** pauses
+the task and keeps its work. For unverified model prices, consult your
+provider's usage page.
 
 Projects are saved in IndexedDB with a localStorage index.
 Open **Download…** from **Settings → This game** or Home's **Game actions**.

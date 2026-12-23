@@ -1143,7 +1143,7 @@ onBeforeUnmount(() => {
           <p v-if="message.delivery" class="agent-panel__receipt" data-testid="agent-delivery">
             {{
               message.delivery === "queued"
-                ? busy && message.taskId === taskRequestId
+                ? (busy || task?.status === "paused") && message.taskId === taskRequestId
                   ? "Waiting for a response"
                   : "Delivery unconfirmed"
                 : message.delivery === "received"

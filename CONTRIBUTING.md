@@ -467,7 +467,7 @@ version 1 include image documents, game notes and chat checkpoints.
 The image panel and generation controller load at their first use. Generate
 submits the chosen prompt, model, quality and size directly. Agent and image
 requests share a budget with actual reported spend and Stop; a completed request
-that crosses the budget pauses the task with Continue and Stop. Hero preview changes presentation
+that crosses the budget pauses the task with Continue and Discard. Hero preview changes presentation
 pixels; interpreter state and recorded play retain the admitted game.
 `src/creative/imageOperations.ts` detects alpha or corner-colour backgrounds,
 boxes connected figures across sheet gaps and derives cel width from one height.

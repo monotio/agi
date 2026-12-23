@@ -8,7 +8,7 @@ import { agentActivity } from "./agentActivity.ts";
 import UiButton from "../ui/UiButton.vue";
 
 const engine = useEngineApi();
-const { state, stopRoomGeneration, retryRoomGeneration, continueAgent } = engine;
+const { state, stopAgent, stopRoomGeneration, retryRoomGeneration, continueAgent } = engine;
 const { taskBudget } = useAiSettings();
 const generation = computed(() => state.roomGeneration);
 const visible = computed(
@@ -33,6 +33,11 @@ const spend = computed(() => {
     incomplete: task?.usageIncomplete ?? false,
   });
 });
+/** Stop keeps what the task made so far; before the task starts there is nothing to keep. */
+function stop() {
+  if (state.agentTask?.status === "running") stopAgent();
+  else stopRoomGeneration();
+}
 </script>
 
 <template>
@@ -73,7 +78,14 @@ const spend = computed(() => {
           @click="continueAgent()"
           >{{ taskResumeLabel(state.agentTask) }}</UiButton
         >
-        <UiButton data-testid="room-generation-stop" @click="stopRoomGeneration">Stop</UiButton>
+        <UiButton
+          v-if="generation?.error || state.agentTask?.status === 'paused'"
+          variant="danger"
+          data-testid="room-generation-discard"
+          @click="stopRoomGeneration"
+          >Discard</UiButton
+        >
+        <UiButton v-else data-testid="room-generation-stop" @click="stop">Stop</UiButton>
       </div>
     </div>
   </section>

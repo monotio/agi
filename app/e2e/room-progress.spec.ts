@@ -150,7 +150,7 @@ for (const fail of [false, true])
         await expect(error).toContainText("OpenAI could not complete the request.");
         await expect.poll(async () => (await textHook(page)).room).toBe(1);
         await expect(page.getByTestId("input-line")).toBeDisabled();
-        await page.getByTestId("room-generation-stop").click();
+        await page.getByTestId("room-generation-discard").click();
         await expect(page.getByTestId("room-generation")).toBeHidden();
         await expect.poll(async () => (await textHook(page)).room).toBe(1);
       } else {
