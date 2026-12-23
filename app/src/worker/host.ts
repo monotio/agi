@@ -23,6 +23,8 @@ export function createEngineHost(ctx: WorkerContext): EngineHost {
     input.keyQueue.length = 0;
     input.deferredMovement.length = 0;
     input.inputBuffer.length = 0;
+    // The line the player is editing survives; keys and submitted lines do not.
+    input.waitingTyping = input.waitingTyping.filter((msg) => msg.type === "edit");
     input.clickQueue.length = 0;
     if (input.sentence !== null) {
       input.sentence = null;

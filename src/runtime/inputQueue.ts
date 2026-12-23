@@ -79,6 +79,11 @@ export class InputQueue {
     return event;
   }
 
+  /** Whether a raw key is still unread; the line editor may read it. */
+  get holdsRawKey(): boolean {
+    return this.snapshot().some((event) => event.type === 1);
+  }
+
   snapshot(): InputEvent[] {
     const events: InputEvent[] = [];
     for (let at = this.read; at !== this.write; at = (at + 1) % 20)

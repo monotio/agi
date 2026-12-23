@@ -282,6 +282,9 @@ export function createCycle(ctx: WorkerContext) {
     // since the previous poll plus whether its cycle poll fired — the tape
     // records the scheduler's output, never the wall clock itself.
     ctx.fns.historyClockObs(cycleFired);
+    // After the poll's observation, so typing records like a message that
+    // arrived between two polls.
+    ctx.fns.releaseTyping();
     if (now - ctx.run.cycle.lastCycleReportAt >= CYCLE_REPORT_MS) {
       ctx.run.cycle.lastCycleReportAt = now;
       const scalars = ctx.run.engine.readState();

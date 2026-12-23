@@ -138,6 +138,7 @@ for (const profile of ["2.936", "amiga-2.202", "iigs-1.014"] as const) {
     engine.flags[100] = 0;
     engine.setItemLocation(0, 2);
     ctx.run.input.keyQueue.push(65);
+    send({ type: "edit", text: "loo", revision: 1 }); // waits behind the key
     ctx.run.input.deferredMovement.push(1);
     ctx.run.input.inputBuffer.push("look");
     ctx.run.input.clickQueue.push([50, 100]);
@@ -179,6 +180,14 @@ for (const profile of ["2.936", "amiga-2.202", "iigs-1.014"] as const) {
     const newPresentation = presentation.slice(presentationBefore);
     assert.ok(newPresentation.some((m) => m.type === "frame"));
     assert.ok(newPresentation.some((m) => m.type === "autosave"));
+
+    // Letters typed for the replaced game leave the browser's line, and stay gone.
+    tick();
+    assert.equal(engine.inputEdit, "");
+    assert.deepEqual(
+      newPresentation.filter((m) => m.type === "inputEdit"),
+      [{ type: "inputEdit", text: "", revision: 1 }],
+    );
   });
 }
 

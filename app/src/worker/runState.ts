@@ -20,6 +20,7 @@ export function newRunSession(now: number): RunSession {
       keyQueue: [],
       deferredMovement: [],
       inputBuffer: [],
+      waitingTyping: [],
       clickQueue: [],
       joystick: null,
       joystickObserved: false,

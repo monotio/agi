@@ -2978,6 +2978,11 @@ export class Engine {
     return this.editLine;
   }
 
+  /** Whether a key taken from the host still waits for an input phase. */
+  get rawKeyPending(): boolean {
+    return this.inputQueue.holdsRawKey;
+  }
+
   /** Whether the host should offer parser editing rather than raw key input. */
   get inputEnabled(): boolean {
     return this.inputAccepted;

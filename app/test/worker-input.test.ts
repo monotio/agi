@@ -4,6 +4,8 @@ import { OperationRecorder } from "../../src/agent/recordedReplay.ts";
 import { gameContainer, workerHarness } from "./worker-ctx.ts";
 import { buildView } from "../../src/view/view.ts";
 import { gamepadSample } from "../src/play/useGameKeys.ts";
+import { onWorkerMessage } from "../src/worker/dispatch.ts";
+import type { WorkerInbound } from "../src/worker/workerProtocol.ts";
 
 test("a parked have.key plus a key message delivers exactly one key", () => {
   const { ctx, presentation } = workerHarness(
@@ -138,4 +140,116 @@ test("Gamepad snapshots keep neutral distinct from absence and combine stick, D-
     button2: false,
   });
   assert.equal(gamepadSample({ connected: false, axes: [1, 1] }), null);
+});
+
+/**
+ * A room that greets the player in a window, answers every submitted line with
+ * "Try LOOK" and leaves on Escape. With f201 set it also repeats the line on
+ * the input row. One `cycle` is a host poll that runs a logic cycle.
+ */
+function parserGame() {
+  let now = 0;
+  const harness = workerHarness(
+    gameContainer([
+      `if (!isset(f200)) { set(f200); accept.input(); print("Welcome"); }
+       if (isset(f2) && !isset(f4)) { set(f4); if (isset(f201)) { echo.line(); } print("Try LOOK"); }
+       if (v0 == 0 && v19 == 27) { new.room(1); }
+       return;`,
+      `return;`,
+    ]),
+    () => now,
+  );
+  const { ctx, presentation } = harness;
+  const send = (msg: WorkerInbound) => onWorkerMessage(ctx, msg);
+  const cycle = () => {
+    now += 1000;
+    ctx.fns.hostTick();
+  };
+  const type = (text: string) => {
+    for (let end = 1; end <= text.length; end++) send({ type: "edit", text: text.slice(0, end) });
+  };
+  const submit = (text: string) => {
+    send({ type: "edit", text: "" });
+    send({ type: "input", text });
+  };
+  const windows = () => presentation.filter((m) => m.type === "print").map((m) => m.text);
+  const line = () => ctx.run.engine!.inputEdit;
+  return { ...harness, send, cycle, type, submit, windows, line };
+}
+
+test("letters typed after a spare Enter stay on the line until the player submits them", () => {
+  const game = parserGame();
+  game.cycle();
+  game.send({ type: "key", code: 13 });
+  game.cycle(); // Enter closes the welcome window.
+  assert.equal(game.ctx.run.engine!.modalKind, null);
+
+  game.send({ type: "key", code: 13 });
+  game.type("lo");
+  game.cycle();
+  assert.deepEqual(game.windows(), ["Welcome"], "the spare Enter must not submit newer letters");
+  assert.equal(game.line(), "lo", "the letters follow the Enter they were typed after");
+
+  game.type("look");
+  assert.equal(game.line(), "look", "with no key waiting, letters show at once");
+  game.submit("look");
+  game.cycle();
+  assert.deepEqual(game.windows(), ["Welcome", "Try LOOK"], "the whole command is sent once");
+});
+
+test("letters wait while the second of two Enters is still unread", () => {
+  const game = parserGame();
+  game.cycle();
+  // The first Enter closes the window; the second waits for the next cycle.
+  game.send({ type: "key", code: 13 });
+  game.send({ type: "key", code: 13 });
+  game.type("lo");
+  for (let i = 0; i < 3; i++) game.cycle();
+  assert.deepEqual(game.windows(), ["Welcome"]);
+  assert.equal(game.line(), "lo");
+});
+
+test("a command submitted behind a waiting key runs after its own letters", () => {
+  const game = parserGame();
+  game.cycle();
+  game.ctx.run.engine!.flags[201] = 1;
+  game.send({ type: "key", code: 13 });
+  game.send({ type: "key", code: 13 });
+  game.type("sing");
+  game.submit("sing");
+  for (let i = 0; i < 3; i++) game.cycle();
+  assert.deepEqual(game.windows(), ["Welcome", "Try LOOK"], "the command is sent once");
+  assert.equal(game.line(), "sing", "the game's own echo stays on the line");
+});
+
+test("letters typed behind the key that leaves a room stay on the line in the next one", () => {
+  const game = parserGame();
+  game.cycle();
+  game.send({ type: "key", code: 13 });
+  game.cycle();
+  game.send({ type: "key", code: 27 });
+  game.type("lo");
+  game.cycle();
+  assert.equal(game.ctx.run.engine!.vars[0], 1);
+  assert.equal(game.line(), "lo");
+});
+
+test("an engine line update leaves newer letters that wait behind a key alone", () => {
+  const game = parserGame();
+  game.cycle();
+  game.send({ type: "key", code: 13 });
+  game.cycle();
+  game.send({ type: "edit", text: "sing", revision: 1 });
+  // The page sends a raw Enter for the window it still shows, then the next word.
+  game.send({ type: "key", code: 13 });
+  game.send({ type: "edit", text: "d", revision: 2 });
+  const before = game.presentation.length;
+  game.cycle();
+  assert.deepEqual(game.windows(), ["Welcome", "Try LOOK"], "the Enter sent the older line");
+  assert.deepEqual(
+    game.presentation.slice(before).filter((m) => m.type === "inputEdit"),
+    [],
+    "the page keeps the letter it already shows",
+  );
+  assert.equal(game.line(), "d");
 });

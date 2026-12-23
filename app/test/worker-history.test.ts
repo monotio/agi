@@ -313,6 +313,65 @@ test("a recorded live session replays from its boot to the same observed state",
   );
 });
 
+/** Answers every submitted line with a "Try LOOK" window. */
+const parserRoom = () =>
+  gameContainer([
+    `if (!isset(f200)) { set(f200); accept.input(); }
+     if (isset(f2) && !isset(f4)) { set(f4); print("Try LOOK"); }
+     return;`,
+  ]);
+
+test("letters that waited behind an Enter replay to the screen the player saw", () => {
+  const h = historyHarness(parserRoom());
+  const { ctx, send, tick } = h;
+  tick(8);
+  send({ type: "key", code: 13 });
+  send({ type: "edit", text: "l" });
+  send({ type: "edit", text: "lo" });
+  tick(8);
+  assert.equal(ctx.run.engine!.modalKind, null);
+  assert.equal(ctx.run.engine!.inputEdit, "lo");
+  send({ type: "pause", paused: true });
+
+  const segment = collectSegments(h.control)[0]!;
+  assert.deepEqual(
+    segment.events
+      .filter((event) => event.cause.kind !== "pause")
+      .map(({ cause }) => (cause.kind === "edit" ? cause.text : cause.kind)),
+    ["key", "l", "lo"],
+  );
+  const replayed = replayHistorySegment(segment);
+  assert.equal(replayed.error, null);
+  assert.equal(replayed.diverged, null);
+  assert.equal(replayed.ctx.run.engine!.inputEdit, "lo");
+  assert.equal(historySyncDigest(replayed.ctx.run.engine!), historySyncDigest(ctx.run.engine!));
+});
+
+test("an older recording whose Enter sent the letters typed after it replays as recorded", () => {
+  const h = historyHarness(parserRoom());
+  h.tick(16);
+  h.send({ type: "pause", paused: true });
+  const played = collectSegments(h.control)[0]!;
+  // Earlier releases entered a letter at once, so both causes share a tick and
+  // the cycle after them read the Enter with the letter already on the line.
+  const at = { tick: 8, cycle: played.events[0]!.cycle };
+  const replayed = replayHistorySegment(
+    {
+      ...played,
+      sync: [],
+      events: [
+        { seq: 0, ...at, cause: { kind: "key", code: 13 } },
+        { seq: 1, ...at, cause: { kind: "edit", text: "l" } },
+      ],
+    },
+    { tailTicks: 8 },
+  );
+  assert.equal(replayed.error, null);
+  assert.equal(replayed.applied, 2);
+  assert.equal(replayed.ctx.run.engine!.modalKind, "print", "the recorded answer window opens");
+  assert.equal(replayed.ctx.run.engine!.inputEdit, "");
+});
+
 test("released combined-digest sync marks replay unverified, however their fields drift", () => {
   const h = historyHarness(historyGame(), { rngSeed: 0x5eed });
   const { send, tick } = h;

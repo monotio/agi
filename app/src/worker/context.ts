@@ -117,6 +117,11 @@ interface InputState {
   /** Admitted walking releases and later walking keys wait for ordinary input. */
   deferredMovement: number[];
   inputBuffer: string[];
+  /**
+   * Typing behind an unread key, in arrival order; the first is always an edit.
+   * It enters the game and the recording once that key is read.
+   */
+  waitingTyping: Inbound<"key" | "edit" | "input">[];
   /** Pointer clicks awaiting the next input phase's takePointerClicks drain. */
   clickQueue: [number, number][];
   joystick: JoystickSample | null;
@@ -453,6 +458,7 @@ export interface WorkerFns {
   pollJoystickInput(): void;
   onInput(msg: Inbound<"input">): void;
   onEdit(msg: Inbound<"edit">): void;
+  releaseTyping(): void;
   onDismissPrint(msg?: Inbound<"dismissPrint">): void;
   onPcModalClick(msg: Inbound<"pcModalClick">): void;
   // hostRequests.ts
