@@ -140,6 +140,8 @@ for (const [width, height] of [
       requests++;
       return route.fulfill({ status: 400, json: { error: { message: "Intercepted" } } });
     });
+    // Saving a key asks the provider for its model list once.
+    await page.route("**/api/openai/v1/models?*", (route) => route.fulfill({ json: {} }));
     await page.setViewportSize({ width, height });
     await isolateStorage(page);
     await page.goto("/");
