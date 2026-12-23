@@ -358,7 +358,8 @@ export function useWorkspaceLaunches(input: {
         },
       );
     }
-    if (unusedArt.value)
+    // A room is drawn by its PICTURE. A VIEW is a thing in a room, so it goes into one instead.
+    if (unusedArt.value && kind === "picture")
       actions.push({
         id: "make-room",
         label: "Make it a room",

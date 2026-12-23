@@ -60,6 +60,7 @@ function mountWorkspace(t: TestContext, first: ProjectSession) {
     state,
     currentGame: () => undefined,
     getProjectSession: () => owner,
+    currentCycle: computed(() => undefined),
     roomMap: {
       currentRoom: computed(() => 1),
       resources: computed(() => ({ scans: new Map(), shared: new Set(), picture: new Set() })),
@@ -149,6 +150,18 @@ function editFirst(launches: ReturnType<typeof useWorkspaceLaunches>, fields: Pa
     entries: [{ ...first!, ...fields }, ...others],
   });
 }
+
+test("an unused PICTURE can become a room, and an unused VIEW is drawn as a thing", async (t) => {
+  const owner = await openOwner(t, "unused-art-actions");
+  const { editor, launches } = mountWorkspace(t, owner);
+  const offered = (key: string) => {
+    editor.open(key);
+    assert.equal(launches.unusedArt.value, true, key);
+    return launches.contextActions.value.map((action) => action.label);
+  };
+  assert.deepEqual(offered("picture:9"), ["Trace an image", "Generate", "Make it a room"]);
+  assert.deepEqual(offered("view:9"), ["Make cels from an image", "Generate"]);
+});
 
 test("Flag and name edits stay visible during staging and the clicked Launch uses both", async (t) => {
   const owner = await openOwner(t, "held-launch-edits");
