@@ -131,7 +131,7 @@ for (const mode of ["refusal", "storage", "stale", "removed"] as const) {
     const downloadDialog = page.getByTestId("settings-download-dialog");
     await expect(downloadDialog).toBeVisible();
     const projectFile = downloadDialog.getByTestId("download-library-game");
-    await expect(projectFile).toContainText("Your last update, draft edits");
+    await expect(projectFile).toContainText("Private backup with your drafts");
     await projectFile.click();
     await expect
       .poll(async () => ({
