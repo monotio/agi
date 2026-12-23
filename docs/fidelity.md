@@ -893,8 +893,10 @@ inside it. Waiting for one there should never end in the original either.
 
 **The limit is a host contract.** An instruction or a scanned condition counts 1;
 a room entry, `draw.pic` and `overlay.pic` count 2,000 each. A pass gets 1,000,000
-in its first tick and 20,000 in each later one. The count starts again at every
-window, prompt, key wait and clock wait. The most in one tick across the
+in its first tick and 20,000 in each later one. The engine looks at the count
+before each instruction, so a condition list always runs to its end and can pass
+the limit. The count starts again at every window, prompt, key wait and clock
+wait. The most in one tick across the
 walkthroughs, the released recordings and 29 local games is 10,763
 (Police Quest 1, inside its clock wait); room entries never passed 3, pictures 12
 and stacked calls 6. With rooms and pictures counted as above, the walkthroughs
