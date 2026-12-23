@@ -27,6 +27,6 @@ body:
     id: environment
     attributes:
       label: App version and browser
-      placeholder: "1.2.0, Firefox, desktop"
+      placeholder: "1.3.4, Firefox, desktop"
     validations:
       required: true
