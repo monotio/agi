@@ -5,7 +5,11 @@ import { MODEL_CAPABILITIES } from "../../src/agent/modelEffort.ts";
 import { providerSse } from "../../test/provider-stream.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { borrowWorkspaceAgent, createWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
+import {
+  borrowWorkspaceAgent,
+  createWorkspaceAgent,
+  type WorkspaceAgentRuntime,
+} from "../src/agent/workspaceAgent.ts";
 import { useAuthoringController } from "../src/authoring/useAuthoringController.ts";
 import { ProviderRequestError } from "../src/agent/providerFailure.ts";
 import { AgentSession } from "../src/agent/agentSession.ts";
@@ -4303,6 +4307,47 @@ for (const provider of ["anthropic", "openai"] as const)
     assert.equal(agent.error, `${name} did not accept your API key. Check it in AI settings.`);
     session.dispose();
   });
+
+test("every request of a chat lists the same tools: Play or Create, with or without an image key", async (t) => {
+  const { session } = fixture();
+  const listed: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    listed.push(JSON.stringify((JSON.parse(String(init.body)) as { tools: unknown }).tools));
+    return new Response(
+      providerSse("anthropic", {
+        id: "r",
+        type: "message",
+        role: "assistant",
+        content: [{ type: "text", text: "Hello" }],
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  });
+  let imageGenerator: WorkspaceAgentRuntime["imageGenerator"];
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "anthropic", model: "claude-opus-5-5", apiKey: "placeholder" }),
+    runtime: () => ({ ...(imageGenerator ? { imageGenerator } : {}) }),
+  });
+  for (const configured of [false, true]) {
+    imageGenerator = configured
+      ? {
+          provider: "openai",
+          model: "gpt-image-2",
+          supportsTransparency: false,
+          generate: () => Promise.reject(new Error("not used")),
+        }
+      : undefined;
+    await agent.ask("What is here?");
+    await agent.send("What could change?");
+  }
+  assert.equal(listed.length, 4);
+  assert.equal(new Set(listed).size, 1);
+  assert.match(listed[0]!, /generate_picture_art/);
+  session.dispose();
+});
 
 for (const provider of ["anthropic", "openai", "gemini"] as const)
   test(`${provider} error text stays out of the saved chat`, async (t) => {

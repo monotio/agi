@@ -8,7 +8,6 @@ import {
   executeAgentTool,
   executeAgentToolAsync,
   IMAGE_GEN_TOOL_NAMES,
-  toolCatalogWithImageGen,
   withImageGen,
   type AgentImageGenerateRequest,
   type AgentImageGenerator,
@@ -733,19 +732,12 @@ test("image generation tools refuse in Ask mode and when no imageGenerator is co
   assert.match(missingRes.error ?? "", /not configured/i);
 });
 
-test("toolCatalogWithImageGen and Genesis prompt expose image generation only when configured", () => {
-  const withoutImg = toolCatalogWithImageGen(AGENT_TOOLS, false);
-  const withImg = toolCatalogWithImageGen(AGENT_TOOLS, true);
-  for (const name of IMAGE_GEN_TOOL_NAMES) {
-    assert.equal(
-      withoutImg.some((t) => t.name === name),
-      false,
+test("the Genesis prompt offers image generation only when it is configured, and the tools say so", () => {
+  for (const name of IMAGE_GEN_TOOL_NAMES)
+    assert.match(
+      AGENT_TOOLS.find((tool) => tool.name === name)!.description,
+      /only when the request says image generation is configured/i,
     );
-    assert.equal(
-      withImg.some((t) => t.name === name),
-      true,
-    );
-  }
   const seed = installBoilerplateSeed(createAgentSessionState());
   const promptOff = createGenesisPrompt("A forest adventure", seed, null);
   const promptOn = createGenesisPrompt("A forest adventure", seed, "Nano Banana 3");

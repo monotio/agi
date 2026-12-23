@@ -40,7 +40,6 @@ import {
   finishAfterFailures,
   validateAgentHandover,
   validateAgentGameHandover,
-  toolCatalogWithImageGen,
   withImageGen,
   withReferences,
   executeAgentToolAsync,
@@ -1229,11 +1228,10 @@ export function createWorkspaceAgent(options: Options) {
         const runtime = (turnContext.runtime ?? options.runtime)?.() ?? {};
         capturedRuntime = runtime;
         const imageGenerator = readOnly ? undefined : resolveImageGenerator(runtime);
-        const sessionCatalog = toolCatalogWithImageGen(
-          WORKSPACE_AGENT_TOOLS,
-          Boolean(imageGenerator),
-        );
-        provider = make(config, initial, run, sessionCatalog, chat.sessionId);
+        // Every turn lists the same tools, in Play and in Create and with or without an image
+        // key: Claude's reasoning and every provider's cache hold only for an unchanged list.
+        // What this turn may use is allowedTools below.
+        provider = make(config, initial, run, WORKSPACE_AGENT_TOOLS, chat.sessionId);
         if (readOnly) {
           const nativeFiles = await runtime.nativeFiles?.();
           assertLive();
@@ -1261,7 +1259,7 @@ export function createWorkspaceAgent(options: Options) {
             !JSON.stringify(initial).includes(JSON.stringify(reference.text).slice(1, -1)));
         const allowedTools = withImageGen(
           withReferences(
-            readOnly ? ASK_TOOLS : sessionCatalog.map((tool) => tool.name),
+            readOnly ? ASK_TOOLS : WORKSPACE_AGENT_TOOLS.map((tool) => tool.name),
             references,
           ),
           Boolean(imageGenerator),

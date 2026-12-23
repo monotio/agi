@@ -5,6 +5,8 @@ import { AgentRun } from "../src/agent/agentRun.ts";
 import { beginProviderTask } from "../src/agent/providerBudget.ts";
 import { createAnthropicConversation, createOpenAiConversation } from "../src/agent/llmClient.ts";
 import { sseEvent, providerSse } from "../../test/provider-stream.ts";
+import { MODEL_CAPABILITIES } from "../../src/agent/modelEffort.ts";
+import { validateTranscript } from "../../src/agent/transcript.ts";
 
 beforeEach(() => beginProviderTask(5));
 
@@ -349,9 +351,9 @@ test("Opus 5.5 and Sonnet 5.5 show their thinking between tool calls instead of 
     void work.catch(() => {});
     await Promise.race([ready, work]);
     try {
-      assert.deepEqual(
-        request["thinking"],
-        displayed ? { type: "adaptive", display: "updates" } : undefined,
+      assert.equal(
+        (request["thinking"] as { display?: string } | undefined)?.display,
+        displayed ? "updates" : undefined,
       );
       controller.enqueue(
         new TextEncoder().encode(
@@ -612,3 +614,107 @@ for (const provider of ["openai", "anthropic"] as const) {
     }
   });
 }
+
+test("a Claude chat goes on after a release or a tool change: reasoning that no longer matches is dropped", async (t) => {
+  const seen: { thinking: unknown; betas: string }[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    seen.push({
+      thinking: (JSON.parse(String(init.body)) as Record<string, unknown>)["thinking"],
+      betas: new Headers(init.headers).get("anthropic-beta") ?? "",
+    });
+    return new Response(
+      providerSse("anthropic", {
+        id: "r",
+        type: "message",
+        role: "assistant",
+        content: [{ type: "text", text: "Hello" }],
+        stop_reason: "end_turn",
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  });
+  const models = Object.keys(MODEL_CAPABILITIES).filter(
+    (model) => MODEL_CAPABILITIES[model]!.provider === "anthropic",
+  );
+  assert.ok(models.includes("claude-haiku-5-5"));
+  for (const model of models) {
+    await createAnthropicConversation({
+      provider: "anthropic",
+      apiKey: "placeholder",
+      model,
+    }).sendUserMessage("Hello");
+    const { thinking, betas } = seen.pop()!;
+    assert.deepEqual(
+      (thinking as { type?: string; block_binding?: unknown }).block_binding,
+      { prefix_mismatch_behavior: "drop_block" },
+      model,
+    );
+    assert.equal((thinking as { type?: string }).type, "adaptive");
+    assert.match(betas, /thinking-binding-controls-2026-08-01/);
+  }
+});
+
+test("a Claude reply that another model finished keeps the chat usable", async (t) => {
+  // The documented reply after a refusal partway through a stream: the first model's blocks,
+  // a fallback block, then the answer of the model that took over.
+  // https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/server-side-fallback/responses
+  const replies = [
+    [
+      { type: "thinking", thinking: "First model", signature: "signed-by-the-first" },
+      { type: "text", text: "I will start with the gate. " },
+      { type: "tool_use", id: "declined", name: "read_room", input: { room: 1 } },
+      {
+        type: "fallback",
+        from: { model: "claude-fable-5-2" },
+        to: { model: "claude-opus-5-5" },
+        trigger: { type: "refusal", category: "cyber" },
+      },
+      { type: "thinking", thinking: "Second model", signature: "signed-by-the-second" },
+      { type: "text", text: "Here is the plan." },
+      { type: "tool_use", id: "kept", name: "read_room", input: { room: 2 } },
+    ],
+    [{ type: "text", text: "Done." }],
+  ];
+  const sent: { role: string; content: unknown }[][] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    sent.push((JSON.parse(String(init.body)) as { messages: (typeof sent)[number] }).messages);
+    const content = replies.shift()!;
+    return new Response(
+      providerSse("anthropic", {
+        id: "r",
+        type: "message",
+        role: "assistant",
+        content,
+        stop_reason: content.length > 1 ? "tool_use" : "end_turn",
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  });
+  const config = {
+    provider: "anthropic",
+    apiKey: "placeholder",
+    model: "claude-fable-5-2",
+  } as const;
+  const conversation = createAnthropicConversation(config);
+  const turn = await conversation.sendUserMessage("Build the gate.");
+  assert.deepEqual(
+    turn.toolCalls.map((call) => call.id),
+    ["kept"],
+    "a call of the model that declined is never run",
+  );
+  assert.equal(turn.text, "I will start with the gate. Here is the plan.");
+  conversation.appendToolResults([{ toolCallId: "kept", result: { success: true } }]);
+  assert.equal((await conversation.complete()).text, "Done.");
+  assert.deepEqual(sent[1]![1]!.content, [
+    { type: "text", text: "I will start with the gate. " },
+    { type: "text", text: "Here is the plan." },
+    { type: "tool_use", id: "kept", name: "read_room", input: { room: 2 } },
+  ]);
+  // The chat can be saved, read again and continued.
+  const saved = validateTranscript(conversation.getTranscript(), "anthropic");
+  replies.push([{ type: "text", text: "Welcome back." }]);
+  const reopened = createAnthropicConversation(config, saved);
+  assert.equal((await reopened.sendUserMessage("Go on")).text, "Welcome back.");
+});

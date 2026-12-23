@@ -111,7 +111,7 @@ export const IMAGE_GEN_TOOLS: readonly ToolDefinition[] = [
     name: "generate_picture_art",
     description: toolDescription(
       "generate_picture_art",
-      "Generate a flat-colour 16-EGA-colour room illustration with the configured image model, optionally run a pixel-aligned Priority pass (`includePriority: true`) to derive Sierra AGI Priority bands (5..14) and ground-contact walls (pri 0), vectorize into authentic AGI PICTURE `room` bytecode and editable source, and return the 960x168 comparison image, metrics and revision. Use `includePriority: true` for rooms with standing foreground items (trees, pillars, furniture, buildings) and `false` for flat title cards or plain backgrounds. Follow up with `edit_source` to add triggers (pri 2), water (pri 3) or exit openings.",
+      "Generate a flat-colour 16-EGA-colour room illustration with the configured image model, optionally run a pixel-aligned Priority pass (`includePriority: true`) to derive Sierra AGI Priority bands (5..14) and ground-contact walls (pri 0), vectorize into authentic AGI PICTURE `room` bytecode and editable source, and return the 960x168 comparison image, metrics and revision. Use `includePriority: true` for rooms with standing foreground items (trees, pillars, furniture, buildings) and `false` for flat title cards or plain backgrounds. Follow up with `edit_source` to add triggers (pri 2), water (pri 3) or exit openings. Use it only when the request says image generation is configured.",
     ),
     parameters: parameterDescriptions("generate_picture_art", {
       type: "object",
@@ -154,7 +154,7 @@ export const IMAGE_GEN_TOOLS: readonly ToolDefinition[] = [
     name: "generate_view_art",
     description: toolDescription(
       "generate_view_art",
-      'Generate 16-colour EGA artwork for VIEW `num` and return a compiled contact sheet, cel dimensions and revision. Prefer `layout: "four_direction"` with `cels: 4` for a walking actor: one sheet writes right, mirrored left, front and back loops together with cel 0 standing. The default `strip` writes one loop or a static prop and can mirror a side loop with `mirrorOppositeLoop: true`. Reserve generate_view_art for actors and organic creatures; use `write_view` for tiny geometric props. All poses share a scale at AGI\'s 2:1 pixel aspect. Use `replace: false` to preserve other loops. Follow up with `edit_cels` for concrete pixel defects.',
+      'Generate 16-colour EGA artwork for VIEW `num` and return a compiled contact sheet, cel dimensions and revision. Prefer `layout: "four_direction"` with `cels: 4` for a walking actor: one sheet writes right, mirrored left, front and back loops together with cel 0 standing. The default `strip` writes one loop or a static prop and can mirror a side loop with `mirrorOppositeLoop: true`. Reserve generate_view_art for actors and organic creatures; use `write_view` for tiny geometric props. All poses share a scale at AGI\'s 2:1 pixel aspect. Use `replace: false` to preserve other loops. Follow up with `edit_cels` for concrete pixel defects. Use it only when the request says image generation is configured.',
     ),
     parameters: parameterDescriptions("generate_view_art", {
       type: "object",

@@ -1594,21 +1594,11 @@ export function withReferences(
 
 /**
  * A task's list for one turn: image generation tools only when an Images
- * provider and API key are configured. Every other name is unchanged.
+ * provider and API key are configured. Every other name is unchanged. The
+ * tools a provider is told about stay the same either way.
  */
 export function withImageGen(list: readonly string[], enabled: boolean): readonly string[] {
   return enabled ? list : list.filter((name) => !IMAGE_GEN_TOOL_NAMES.includes(name));
-}
-
-/**
- * Filter an advertised tool catalog to expose image generation schemas only
- * when an Images provider and API key are configured.
- */
-export function toolCatalogWithImageGen(
-  catalog: readonly ToolDefinition[],
-  enabled: boolean,
-): readonly ToolDefinition[] {
-  return enabled ? catalog : catalog.filter((tool) => !IMAGE_GEN_TOOL_NAMES.includes(tool.name));
 }
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {

@@ -18,7 +18,6 @@ import {
   type AgentToolResult,
 } from "../../../src/agent/agentState.ts";
 import {
-  AGENT_TOOLS,
   ASK_TOOLS,
   finishAfterFailures,
   validateAgentHandover,
@@ -29,7 +28,6 @@ import {
   GENESIS_TOOLS,
   REMIX_TOOLS,
   ROOM_AUTHORING_TOOLS,
-  toolCatalogWithImageGen,
   withImageGen,
   withReferences,
   type AgentImageGenerator,
@@ -288,8 +286,6 @@ export class AgentSession implements AgentHandler {
   private readonly config: LlmConfig;
   private readonly onEvent: AgentEventSink;
   private conversation: UnifiedConversation | null;
-  /** Whether the active conversation's advertised catalog includes image-generation schemas. */
-  private conversationImageGen = false;
   private backgroundChats: AgentChat[] = [];
   private readonly stubFallback: StubAgent | null;
   /** Conversation data retained while a non-stub provider has no connected key. */
@@ -326,13 +322,7 @@ export class AgentSession implements AgentHandler {
     this.retainedTranscript = initialTranscript ? structuredClone(initialTranscript) : [];
     this.retainedSessionId = sessionId;
 
-    const hasImageGen = hasConfiguredImageGenerator(readStoredAiSettings());
-    this.conversationImageGen = hasImageGen;
-    this.conversation = this.createProviderConversation(
-      this.retainedTranscript,
-      sessionId,
-      hasImageGen,
-    );
+    this.conversation = this.createProviderConversation(this.retainedTranscript, sessionId);
     if (this.conversation) {
       this.stubFallback = null;
     } else if (config.provider === "stub" && config.stubScript) {
@@ -348,36 +338,14 @@ export class AgentSession implements AgentHandler {
   private createProviderConversation(
     transcript: unknown[],
     sessionId: string | undefined,
-    hasImageGen: boolean,
   ): UnifiedConversation | null {
-    const sessionCatalog = toolCatalogWithImageGen(AGENT_TOOLS, hasImageGen);
     if (this.config.provider === "stub" || !this.config.apiKey.trim()) return null;
     return createLlmConversation({
       config: this.config,
       transcript,
       run: this.task,
-      catalog: sessionCatalog,
       sessionId,
     });
-  }
-
-  /**
-   * Ensure the live conversation's advertised tool catalog matches current
-   * image-generation availability (e.g. after AI Settings saves a new Images
-   * key or a host injects `runtime.imageGenerator` via `setRuntime`).
-   */
-  private syncConversationImageCatalog(hasImageGen: boolean): void {
-    if (!this.conversation || this.config.provider === "stub") return;
-    if (this.conversationImageGen === hasImageGen) return;
-    const rebuilt = this.createProviderConversation(
-      this.conversation.getTranscript(),
-      this.conversation.getSessionId?.() ?? this.retainedSessionId,
-      hasImageGen,
-    );
-    if (rebuilt) {
-      this.conversation = rebuilt;
-      this.conversationImageGen = hasImageGen;
-    }
   }
 
   /**
@@ -658,7 +626,6 @@ Answer the player's question using evidence from inspection when needed. For hin
 
     const art = await this.referenceTurn(attachments);
     const imageGenerator = this.resolveImageGenerator();
-    this.syncConversationImageCatalog(Boolean(imageGenerator));
     const tools = withImageGen(
       withReferences(REMIX_TOOLS, art.references),
       Boolean(imageGenerator),
@@ -1299,7 +1266,6 @@ Answer the player's question using evidence from inspection when needed. For hin
     const seed = installBoilerplateSeed(this.state);
     // Genesis carries no reference art yet, so read_reference_image stays off its list.
     const imageGenerator = this.resolveImageGenerator();
-    this.syncConversationImageCatalog(Boolean(imageGenerator));
     const genesisTools = withImageGen(
       withReferences(GENESIS_TOOLS, undefined),
       Boolean(imageGenerator),
@@ -1468,16 +1434,11 @@ Answer the player's question using evidence from inspection when needed. For hin
       const previous = this.conversation;
       const previousMessages = this.messages;
       this.messages = [];
-      const roomCatalog = toolCatalogWithImageGen(
-        AGENT_TOOLS,
-        Boolean(this.resolveImageGenerator()),
-      );
       if (this.config.provider !== "stub" && this.config.apiKey.trim())
         this.conversation = createLlmConversation({
           config: this.config,
           transcript: [],
           run: this.task,
-          catalog: roomCatalog,
         });
       try {
         return await this.prepareRoom(req, beforeAdopt, attachments);
