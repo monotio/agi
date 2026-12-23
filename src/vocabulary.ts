@@ -614,8 +614,8 @@ export const VOCABULARY = {
   },
   approve: {
     id: "approve",
-    label: "Approve",
-    help: "Approve applies the selected changes. Reject leaves your game as it was.",
+    label: "Apply",
+    help: "Apply puts the selected changes in the game. Reject leaves your game as it was.",
     technical: "",
   },
   playCreate: {
@@ -652,7 +652,7 @@ export const VOCABULARY = {
   reject: {
     id: "reject",
     label: "Reject",
-    help: "Approve applies the selected changes. Reject leaves your game as it was.",
+    help: "Apply puts the selected changes in the game. Reject leaves your game as it was.",
     technical: "",
   },
   breakpoint: {
@@ -1554,7 +1554,7 @@ export const GLOSSARY: Readonly<Record<string, GlossaryEntry>> = {
   },
   changes: {
     concept: "agent changes",
-    plain: "changes, Review, Approve, Reject",
+    plain: "changes, Review, Apply, Reject",
     technical: "proposal, candidate",
     code: "proposal, candidate",
     avoid: ["proposal", "candidate", "patch", "diff", "suggestion"],

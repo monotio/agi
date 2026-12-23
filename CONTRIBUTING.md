@@ -630,7 +630,7 @@ Code names use the technical term in camelCase; `Studio` names the canvas editor
 | Reference image      | Reference image                              | reference image              | reference                                 |
 | Focus                | Focus                                        | Focus                        | focus                                     |
 | agent                | Agent                                        | agent                        | agent                                     |
-| agent changes        | changes, Review, Approve, Reject             | proposal, candidate          | proposal, candidate                       |
+| agent changes        | changes, Review, Apply, Reject               | proposal, candidate          | proposal, candidate                       |
 | project history      | History, version, Name this version, Restore | commit                       | history, commit                           |
 | engine checkpoint    | Earlier                                      | checkpoint                   | checkpoint                                |
 | resource commit      | Saved                                        | commit                       | commit, resourceCommit                    |

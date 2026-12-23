@@ -980,7 +980,7 @@ bridge.agentInputEl = () => composer.value;
 const commands = useOptionalCommands();
 const offApprove = commands?.register({
   id: "agent.approve",
-  title: "Approve changes",
+  title: "Apply changes",
   keys: [{ key: "Mod+Enter", textInput: true }],
   when: (context) =>
     context.agentFocus === true &&
