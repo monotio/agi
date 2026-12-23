@@ -13,6 +13,7 @@ import { requireProjectId } from "../../src/gameIdentity.ts";
 import { createWorkerContext } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
+import { createPlayHere } from "../src/worker/playHere.ts";
 import { createMainProjectAdmission } from "../src/engine/mainProjectAdmission.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
 import { testRevision } from "./identity.ts";
@@ -214,6 +215,130 @@ test("a game stuck in Play opens in Create, and Play goes on where the fix let i
   }
 });
 
+const mended = [{ key: "logic:1", content: MENDED }];
+type Opened = Awaited<ReturnType<typeof opened>>;
+
+/** Gets stuck on the thirtieth cycle in Play, waits for the notice and opens Create on it. */
+async function stuckInCreate(name: string, room = LATE): Promise<Opened> {
+  const f = await opened(name, room, { "logic:2": "return;" });
+  Object.assign(f.ctx.fns, createPlayHere(f.ctx));
+  f.play(6);
+  assert.deepEqual(f.named(), [1]);
+  const created = f.ask("projectCreate");
+  assert.ok(created.type === "projectCreated" && created.grant);
+  return f;
+}
+
+/** Room 1 goes on where the player was, not from the game's start. */
+function expectPlace(f: Opened): void {
+  const played = f.ask("projectPlay");
+  assert.ok(played.type === "projectPlayed" && played.ok, "Play opens");
+  assert.equal(f.ctx.run.engine!.vars[0], 1);
+  assert.ok(f.ctx.run.engine!.vars[60]! >= 30, `v60 is ${f.ctx.run.engine!.vars[60]}`);
+  f.play(0.5);
+  assert.ok(f.ctx.run.engine!.vars[60]! > 40, "and the game plays on");
+}
+
+for (const [label, repair] of [
+  ["at once", (f: Opened) => f.update("logic:1", MENDED)],
+  ["at once after Update and keep playing", (f: Opened) => f.session.update(mended)],
+  ["at once after Update and restart", (f: Opened) => f.session.update(mended, true)],
+  [
+    "after an Update that restarts the room",
+    (f: Opened) => f.session.update(mended, true, { room: 1 }),
+  ],
+  [
+    "after a visit to another room",
+    async (f: Opened) => {
+      const updated = await f.update("logic:1", MENDED);
+      const visited = f.ask("playHere", { room: 2, x: 0, y: 0, visit: "start" });
+      assert.ok(visited.type === "playedHere" && visited.ok, "the visit starts");
+      assert.equal(visited.returnRoom, 1, "and offers the way back");
+      return updated;
+    },
+  ],
+  [
+    "after a room launch",
+    async (f: Opened) => {
+      const updated = await f.update("logic:1", MENDED);
+      const launched = f.ask("playHere", { room: 2, x: 0, y: 0, launch: {} });
+      assert.ok(launched.type === "playedHere" && launched.ok, "the room starts");
+      return updated;
+    },
+  ],
+] as const)
+  test(`a repaired game keeps the player's place when Play opens ${label}`, async () => {
+    const f = await stuckInCreate(`endless-place-${label.length}`);
+    try {
+      assert.equal((await repair(f)).status, "committed");
+      expectPlace(f);
+    } finally {
+      f.dispose();
+    }
+  });
+
+test("a visit out of a stuck game leads back to the player's place", async () => {
+  const f = await stuckInCreate("endless-visit");
+  try {
+    const visited = f.ask("playHere", { room: 2, x: 0, y: 0, visit: "start" });
+    assert.ok(visited.type === "playedHere" && visited.ok);
+    expectPlace(f);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("a game repaired in Play keeps the player's place through Create", async () => {
+  const f = await opened("endless-place-play", LATE);
+  try {
+    f.play(6);
+    assert.deepEqual(f.named(), [1]);
+    assert.equal((await f.session.update(mended)).status, "committed");
+    const created = f.ask("projectCreate");
+    assert.ok(created.type === "projectCreated" && created.grant);
+    expectPlace(f);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("a repaired game whose text screen cannot be kept says it needs a fresh start", async () => {
+  const f = await stuckInCreate(
+    "endless-text",
+    LATE.replace("waiting:", "text.screen(); waiting:"),
+  );
+  try {
+    assert.equal((await f.session.update(mended)).status, "committed");
+    const played = f.ask("projectPlay");
+    assert.ok(
+      played.type === "projectPlayed" && !played.ok,
+      "the game does not start over unasked",
+    );
+    assert.equal(played.reason, "Your game needs a fresh start. Choose Restart.");
+    assert.equal(f.ctx.run.progress.mode, "create");
+    const restarted = f.ask("projectPlay", { restart: true });
+    assert.ok(restarted.type === "projectPlayed" && restarted.ok);
+    f.play(0.25);
+    assert.ok(f.ctx.run.engine!.vars[60]! < 30);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("a repaired game is no longer given up for an earlier moment", async () => {
+  const f = await opened("endless-retain", LATE);
+  try {
+    f.play(6);
+    assert.deepEqual(f.named(), [1]);
+    assert.equal((await f.update("logic:1", MENDED)).status, "committed");
+    const kept = f.ask("historyRetain");
+    assert.ok(kept.type === "historyRetained");
+    assert.ok(kept.boot !== null || kept.reason !== "stuck", `the reason is ${kept.reason}`);
+  } finally {
+    f.dispose();
+  }
+});
+
 test("back in Play without a fix the stuck game starts over", async () => {
   const f = await opened("endless-unfixed", LATE);
   try {
@@ -234,7 +359,7 @@ test("back in Play without a fix the stuck game starts over", async () => {
 });
 
 /** The stored timeline of this session, opened at one tick of its first part. */
-function view(f: Awaited<ReturnType<typeof opened>>, viewed: number, damage = false) {
+function view(f: Opened, viewed: number, damage = false) {
   const segments = structuredClone(collectSegments(f.control));
   if (damage) segments[0]!.sync[1]!.state = "damaged";
   const boot = segments[0]!.boot;
@@ -429,8 +554,6 @@ test("a loop that starts its sound over and over is reported", async () => {
   }
 });
 
-type Opened = Awaited<ReturnType<typeof opened>>;
-const mended = [{ key: "logic:1", content: MENDED }];
 for (const [label, mend] of [
   ["an Agent edit", (f: Opened) => f.update("logic:1", MENDED)],
   ["Update and keep playing", (f: Opened) => f.session.update(mended)],

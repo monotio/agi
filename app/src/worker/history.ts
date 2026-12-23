@@ -644,7 +644,7 @@ export function createHistory(ctx: WorkerContext) {
    * set, the resumable image plus host replay state, queues, RNG, the cycle
    * clock accumulators and the resource-set identity.
    */
-  function snapshotBoot(cold = false, allowUndrawn = false): HistoryBoot | null {
+  function snapshotBoot(cold = false, allowUndrawn = false, leavePass = false): HistoryBoot | null {
     const engine = ctx.run.engine;
     if (!engine) return null;
     // A debugger-parked or armed mid-pass engine has no resumable boundary —
@@ -654,7 +654,7 @@ export function createHistory(ctx: WorkerContext) {
     if (ctx.fns.debugCaptureBlocked()) return null;
     let image: Uint8Array | null;
     try {
-      image = engine.recordingImage(allowUndrawn);
+      image = engine.recordingImage(allowUndrawn, leavePass);
     } catch {
       return null;
     }
@@ -675,7 +675,10 @@ export function createHistory(ctx: WorkerContext) {
         : {}),
       ...(engine.legacyRoomMemory ? { legacyRoomMemory: true as const } : {}),
       ...(image
-        ? { image: bytesToBase64(image), replay: engine.captureReplayState(allowUndrawn) }
+        ? {
+            image: bytesToBase64(image),
+            replay: engine.captureReplayState(allowUndrawn, leavePass),
+          }
         : {}),
       menus: engine.readMenuState(),
       inputQueue: [...ctx.run.input.keyQueue],

@@ -4665,9 +4665,12 @@ export class Engine {
     return record;
   }
 
-  /** A recorder covers every runtime object, including ones outside save.game's allocation. */
-  recordingImage(allowUndrawn = false): Uint8Array | null {
-    const snapshot = this.captureHostImage(allowUndrawn);
+  /**
+   * A recorder covers every runtime object, including ones outside save.game's allocation.
+   * `leavePass` keeps the moment of a pass that never returns as an edit would leave it.
+   */
+  recordingImage(allowUndrawn = false, leavePass = false): Uint8Array | null {
+    const snapshot = this.captureHostImage(allowUndrawn, leavePass);
     if (!snapshot) return null;
     const { image, screen, presentation, continuation } = decodeHostImage(snapshot);
     const state = decodeSave(image, this.profile);
@@ -4682,8 +4685,8 @@ export class Engine {
   }
 
   /** Capture transient host-recording state at an autosave-safe boundary. */
-  captureReplayState(allowUndrawn = false): EngineReplayState {
-    if (!this.captureHostImage(allowUndrawn))
+  captureReplayState(allowUndrawn = false, leavePass = false): EngineReplayState {
+    if (!this.captureHostImage(allowUndrawn, leavePass))
       throw new Error("Recording requires a resumable cycle boundary.");
     return this.replayState();
   }
@@ -5169,9 +5172,10 @@ export class Engine {
   }
 
   /** Create can capture an undrawn return point without publishing Play progress. */
-  private captureHostImage(allowUndrawn: boolean): Uint8Array | null {
+  private captureHostImage(allowUndrawn: boolean, leavePass = false): Uint8Array | null {
+    const leaving = leavePass && this.unendingPassWaiting();
     if (this.hostRoomEntryPending) return null;
-    if (this.messageUpdatePending) return null;
+    if (this.messageUpdatePending && !leaving) return null;
     // Window and parked-pass state travels in the continuation record. A
     // boundary it cannot describe — a live host request, or surface-owning
     // state without a parked pass to resume — still refuses the snapshot.
@@ -5179,7 +5183,7 @@ export class Engine {
     // re-entrantly from a synchronous host callback stays allowed.
     const continuation = this.captureContinuation();
     if (continuation === null) {
-      if (this.pendingLogic !== null) return null;
+      if (this.pendingLogic !== null && !leaving) return null;
       if (this.pendingInteraction !== null) return null;
       if (this.modal !== null || this.persistentWindow !== null) return null;
     }

@@ -6,7 +6,6 @@ import { observeSentence } from "./missedSentences.ts";
  */
 import type { Engine } from "../../../src/runtime/engine.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
-import { resumeStuckGame } from "./resumePoint.ts";
 
 /** Poll input/modal services at display cadence; v10 separately gates logic cycles. */
 export const HOST_POLL_MS = 1000 / 60;
@@ -309,7 +308,6 @@ export function createCycle(ctx: WorkerContext) {
     // arrived between two polls.
     ctx.fns.releaseTyping();
     reportRepeatingLogic(now, ctx.run.engine);
-    resumeStuckGame(ctx);
     if (now - ctx.run.cycle.lastCycleReportAt >= CYCLE_REPORT_MS) {
       ctx.run.cycle.lastCycleReportAt = now;
       const scalars = ctx.run.engine.readState();

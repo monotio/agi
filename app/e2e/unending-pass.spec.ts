@@ -189,8 +189,8 @@ test("the Project file and the library answer while the loop runs", async ({ pag
   await expectPlaysOn(page);
 });
 
-/** A starter that gets stuck when the player types "open tree". */
-const TYPED_LOOP = `\nif (said("open", "tree")) {${LOOP}}\n`;
+/** A starter that scores 7 points and gets stuck when the player types "open tree". */
+const TYPED_LOOP = `\nif (said("open", "tree")) {\n  assignn(v3, 7);${LOOP}}\n`;
 
 async function getStuckInPlay(page: Page): Promise<void> {
   await waitForCycles(page, 60);
@@ -239,6 +239,22 @@ test("a stuck game resumes from an earlier moment and keeps its timeline and dra
   await expectPlaysOn(page);
   await openWorkspaceLogic(page);
   expect(await workspaceDocument(page, "logic:1")).toBe(draft);
+});
+
+test("once the loop is fixed in Create, Play goes on with the player's score", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const healthy = await storeStarter(page, TYPED_LOOP);
+  await openStoredWorkspace(page, TITLE);
+  await playFromCreate(page);
+  await getStuckInPlay(page);
+  await enterCreateMode(page);
+  await replaceWorkspaceDocument(page, "logic:1", healthy);
+  await playFromCreate(page);
+  await expectPlaysOn(page);
+  expect((await textHook(page)).rows[0]).toContain("Score:7");
+  await page.reload();
+  await expectPlaysOn(page);
+  expect((await textHook(page)).rows[0]).toContain("Score:7");
 });
 
 test("a stuck game that cannot resume keeps its notice, and Restart plays on", async ({ page }) => {

@@ -54,6 +54,14 @@ export function runUnstarted(ctx: WorkerContext): boolean {
   return engine !== null && engine.coldStart && !engine.roomEntryPending;
 }
 
+/**
+ * The page has named a LOGIC that never returns, and its pass still runs: an
+ * edit ends the pass before the next poll takes the name back.
+ */
+export function gameStuck(ctx: WorkerContext): boolean {
+  return ctx.run.cycle.repeating.logic !== null && ctx.run.engine?.repeatingLogic != null;
+}
+
 export function enterCreateRun(ctx: WorkerContext): void {
   if (ctx.run.progress.mode === "create") return;
   const engine = ctx.run.engine;
@@ -63,62 +71,42 @@ export function enterCreateRun(ctx: WorkerContext): void {
     (engine.hostInteractionPending && !engine.awaitingKey)
   )
     throw new Error("Finish the game's question, then open Create.");
-  if (ctx.run.cycle.repeating.logic === null) {
-    // Before the first LOGIC pass of a cold boot the game is at its start, in no room yet. That
-    // moment keeps no image, as a Create boot does, so a visit offers Restart rather than Back to
-    // Room 0.
-    const unstarted = runUnstarted(ctx);
-    const returnPoint = ctx.fns.historySnapshot(unstarted, !unstarted);
-    if (!returnPoint) throw new Error("Continue the game, then open Create.");
+  // Before the first LOGIC pass of a cold boot the game is at its start, in no room yet. That
+  // moment keeps no image, as a Create boot does, so a visit offers Restart rather than Back to
+  // Room 0.
+  const unstarted = runUnstarted(ctx);
+  // A pass that never returns stays out of its moment, as an edit would leave it.
+  const stuck = gameStuck(ctx);
+  const returnPoint = ctx.fns.historySnapshot(unstarted, !unstarted, stuck);
+  if (returnPoint) {
     ctx.fns.autosave(true);
-    ctx.run.progress = resumeAt(ctx, returnPoint);
-  } else {
-    // A pass that never returns has no moment to keep. Its start stands in until an edit ends it.
-    const start = prepareRoomLaunch(ctx, { room: 0, beginning: true });
     ctx.run.progress = {
-      ...prepareCreateProgress(ctx, {
-        ...start,
-        admission: null,
-        project: ctx.boot.project,
-        dictionary: ctx.boot.liveDictionary,
-        paused: ctx.run.cycle.paused,
+      mode: "create",
+      returnPoint: stampBoot({
+        ...returnPoint,
+        clock: {
+          ...(returnPoint.clock ?? ctx.run.clocks.cycle.snapshot()),
+          paused: ctx.run.cycle.paused,
+        },
       }),
-      stuck: engine,
+      cycle: ctx.run.cycle.cycleCount,
+      tick: ctx.run.cycle.tickCount,
+      room: engine.vars[0]!,
     };
+  } else {
+    if (!stuck) throw new Error("Continue the game, then open Create.");
+    // A text screen or a window left up keeps no moment, and this game cannot go on to one.
+    ctx.run.progress = prepareCreateProgress(ctx, {
+      ...prepareRoomLaunch(ctx, { room: 0, beginning: true }),
+      admission: null,
+      project: ctx.boot.project,
+      dictionary: ctx.boot.liveDictionary,
+      paused: ctx.run.cycle.paused,
+    });
   }
+  if (stuck) ctx.run.progress.stuck = engine;
   ctx.run.scratchSlots = {};
   ctx.previewVisitSerial++;
-}
-
-/** Play continues from this moment of the live game when Create ends. */
-function resumeAt(ctx: WorkerContext, returnPoint: HistoryBoot): CreateProgress {
-  return {
-    mode: "create",
-    returnPoint: stampBoot({
-      ...returnPoint,
-      clock: {
-        ...(returnPoint.clock ?? ctx.run.clocks.cycle.snapshot()),
-        paused: ctx.run.cycle.paused,
-      },
-    }),
-    cycle: ctx.run.cycle.cycleCount,
-    tick: ctx.run.cycle.tickCount,
-    room: ctx.run.engine!.vars[0]!,
-  };
-}
-
-/**
- * An edit in Create ended the pass that held Play's game: the first moment it
- * can keep is where Play goes on. A run that replaced that game keeps the start.
- */
-export function resumeStuckGame(ctx: WorkerContext): void {
-  const progress = ctx.run.progress;
-  if (progress.mode !== "create" || !progress.stuck) return;
-  const same = progress.stuck === ctx.run.engine;
-  if (same && ctx.run.engine!.repeatingLogic !== null) return;
-  const returnPoint = same ? ctx.fns.historySnapshot() : null;
-  if (returnPoint) ctx.run.progress = resumeAt(ctx, returnPoint);
-  else if (!same) delete progress.stuck;
 }
 
 /** Adopt the captured continuation on committed files, or an exact historical image. */
@@ -387,7 +375,13 @@ export function returnToPlay(ctx: WorkerContext, restart = false): { restartedRo
   if (progress.mode === "play") return {};
   if (ctx.replay.replay || ctx.view.drive)
     throw new Error("Play needs the live game. Leave the replay or history view first.");
-  if (restart) {
+  // Nothing has changed in a stuck game that Create only looked at.
+  if (
+    restart ||
+    (progress.stuck !== undefined &&
+      progress.stuck.repeatingLogic !== null &&
+      progress.stuck === ctx.run.engine)
+  ) {
     const prepared = prepareRoomLaunch(ctx, { room: 0, beginning: true });
     replaceRun(ctx, "beginning", {
       engine: prepared.engine,
@@ -405,6 +399,8 @@ export function returnToPlay(ctx: WorkerContext, restart = false): { restartedRo
     ctx.fns.autosave(true);
     return {};
   }
+  if (progress.stuck !== undefined && progress.returnPoint.image === undefined)
+    throw new Error("Your game needs a fresh start. Choose Restart.");
   // The pause holds belong to the page, not to the captured moment, and the
   // page never hears of a restored pause.
   const options = {

@@ -560,7 +560,7 @@ export interface WorkerFns {
   historyResume(): void;
   historyFlush(reason?: HistoryAnchor["reason"]): void;
   /** The parked live session's resume point — the retained original. */
-  historySnapshot(cold?: boolean, allowUndrawn?: boolean): HistoryBoot | null;
+  historySnapshot(cold?: boolean, allowUndrawn?: boolean, leavePass?: boolean): HistoryBoot | null;
   onHistoryAck(msg: Inbound<"historyAck">): void;
   /** The eject handshake: end the segment, reply once the tail is durable. */
   onHistoryEnd(msg: Inbound<"historyEnd">): void;
@@ -637,7 +637,7 @@ export interface CreateProgress {
   cycle: number;
   tick: number;
   room: number;
-  /** Play's game when a pass that never returns held it: `returnPoint` is its start until it moves. */
+  /** Play's game when a pass that never returns held it. Without an edit, Play starts it over. */
   stuck?: Engine;
 }
 
