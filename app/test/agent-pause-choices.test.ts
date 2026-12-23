@@ -6,6 +6,7 @@ import { borrowWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
 import type { AgentTaskRecord } from "../src/project/agentTaskRecords.ts";
 import type { ProjectId } from "../../src/gameIdentity.ts";
 import { createAgentSessionState } from "../../src/agent/agentState.ts";
+import { providerFailureDetail } from "../src/agent/providerFailure.ts";
 import { waitUntil } from "./async.ts";
 import type { LlmConfig } from "../src/agent/llmTypes.ts";
 import { pauseActions } from "../src/agent/agentTaskPresentation.ts";
@@ -311,6 +312,24 @@ test("a declined room or new game offers Continue once another model is saved, a
   room.session.task.resume();
   await room.work;
   assert.equal(room.script.requests[2]!["model"], "gpt-6-astra");
+});
+
+test("OpenAI's reason for declining reaches Developer activity without the key", async (t) => {
+  const { session, agent } = await newGame({
+    provider: "openai",
+    model: MODELS.openai,
+    apiKey: "first-key",
+  });
+  scriptProvider(t, "openai", [
+    declined("I cannot help with that. Bearer first-key first-key sk-proj-abcdefghijklmnop"),
+  ]);
+  await assert.rejects(agent.send("Describe the room"), (error: Error) => {
+    const detail = providerFailureDetail(error);
+    assert.match(detail, /I cannot help with that\./);
+    assert.doesNotMatch(detail, /first-key|sk-proj-abc/);
+    return true;
+  });
+  session.dispose();
 });
 
 test("a declined task in the Agent chat offers Continue while another model is chosen", async (t) => {

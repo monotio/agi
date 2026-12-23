@@ -312,7 +312,7 @@ export function createOpenAiConversation(
     }
 
     if (refusals.length) {
-      const reason = refusals.join("\n");
+      const reason = cleanProviderText(refusals.join("\n"), config.apiKey);
       closePending(reason);
       throw new LlmRefusalError(reason, usage, telemetry);
     }
