@@ -637,8 +637,11 @@ export interface CreateProgress {
   cycle: number;
   tick: number;
   room: number;
-  /** Play's game when a pass that never returns held it. Without an edit, Play starts it over. */
-  stuck?: Engine;
+  /**
+   * Play's own game, which Create runs on when a pass that never returned held it, and how many
+   * such passes had been cut short by then.
+   */
+  stuck?: { engine: Engine; cut: number };
 }
 
 /** All authority whose lifetime follows the running interpreter. */

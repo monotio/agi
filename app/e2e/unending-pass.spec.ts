@@ -242,12 +242,19 @@ test("a stuck game resumes from an earlier moment and keeps its timeline and dra
   expect(await workspaceDocument(page, "logic:1")).toBe(draft);
 });
 
-test("once the loop is fixed in Create, Play goes on with the player's score", async ({ page }) => {
+test("Play is as the player left it after a look in Create, and goes on once the loop is fixed", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   const healthy = await storeStarter(page, TYPED_LOOP);
   await openStoredWorkspace(page, TITLE);
   await playFromCreate(page);
   await getStuckInPlay(page);
+  await enterCreateMode(page);
+  await expectStuck(page, IN_CREATE);
+  await playFromCreate(page);
+  await expectStuck(page, IN_PLAY);
+  await reviewShot(page, "endless-loop-back-in-play-1280");
   await enterCreateMode(page);
   await replaceWorkspaceDocument(page, "logic:1", healthy);
   await playFromCreate(page);

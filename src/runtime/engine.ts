@@ -916,6 +916,7 @@ export class Engine {
    * It waits like a clock busy-wait and goes on at the next tick.
    */
   private unendingPass = false;
+  private cutPasses = 0;
   private passWork = PASS_WORK;
   private passYields = 0;
   /**
@@ -1839,6 +1840,7 @@ export class Engine {
   }
 
   private leaveUnendingPass(): void {
+    this.cutPasses++;
     this.pendingLogic = null;
     this.parkedClockWait = false;
     this.unendingPass = false;
@@ -2655,6 +2657,11 @@ export class Engine {
    */
   get repeatingLogic(): number | null {
     return this.unendingPassWaiting() ? this.repeatLogic : null;
+  }
+
+  /** Passes without a return that an edit or a room entry from the host has ended. */
+  get unendingPassesCut(): number {
+    return this.cutPasses;
   }
 
   /** A sound plays on, so the pass may be waiting for its flag. */

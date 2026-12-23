@@ -62,6 +62,45 @@ export function gameStuck(ctx: WorkerContext): boolean {
   return ctx.run.cycle.repeating.logic !== null && ctx.run.engine?.repeatingLogic != null;
 }
 
+/**
+ * Create still runs Play's own game: it was stuck, and nothing has ended its pass from outside.
+ * A save dialog it opens in Create lists Create's saves, so Play cannot go on from there.
+ */
+function runsPlayGame(ctx: WorkerContext, progress: CreateProgress): boolean {
+  const engine = ctx.run.engine;
+  return (
+    engine !== null &&
+    progress.stuck?.engine === engine &&
+    progress.stuck.cut === engine.unendingPassesCut &&
+    engine.hostInteraction?.kind !== "saveDialog"
+  );
+}
+
+/** The live game's moment as the one Play returns to. */
+function createProgress(ctx: WorkerContext, moment: HistoryBoot): CreateProgress {
+  return {
+    mode: "create",
+    returnPoint: stampBoot({
+      ...moment,
+      clock: {
+        ...(moment.clock ?? ctx.run.clocks.cycle.snapshot()),
+        paused: ctx.run.cycle.paused,
+      },
+    }),
+    cycle: ctx.run.cycle.cycleCount,
+    tick: ctx.run.cycle.tickCount,
+    room: ctx.run.engine!.vars[0]!,
+  };
+}
+
+/** A pass that returns after all, while Create is open, ends at a moment Play can go on from. */
+export function followStuckGame(ctx: WorkerContext): void {
+  const progress = ctx.run.progress;
+  if (progress.mode === "play" || !runsPlayGame(ctx, progress)) return;
+  const moment = ctx.fns.historySnapshot();
+  if (moment) ctx.run.progress = createProgress(ctx, moment);
+}
+
 export function enterCreateRun(ctx: WorkerContext): void {
   if (ctx.run.progress.mode === "create") return;
   const engine = ctx.run.engine;
@@ -78,25 +117,14 @@ export function enterCreateRun(ctx: WorkerContext): void {
   // A pass that never returns stays out of its moment, as an edit would leave it.
   const stuck = gameStuck(ctx);
   const returnPoint = ctx.fns.historySnapshot(unstarted, !unstarted, stuck);
+  let progress: CreateProgress;
   if (returnPoint) {
     ctx.fns.autosave(true);
-    ctx.run.progress = {
-      mode: "create",
-      returnPoint: stampBoot({
-        ...returnPoint,
-        clock: {
-          ...(returnPoint.clock ?? ctx.run.clocks.cycle.snapshot()),
-          paused: ctx.run.cycle.paused,
-        },
-      }),
-      cycle: ctx.run.cycle.cycleCount,
-      tick: ctx.run.cycle.tickCount,
-      room: engine.vars[0]!,
-    };
+    progress = createProgress(ctx, returnPoint);
   } else {
     if (!stuck) throw new Error("Continue the game, then open Create.");
     // A text screen or a window left up keeps no moment, and this game cannot go on to one.
-    ctx.run.progress = prepareCreateProgress(ctx, {
+    progress = prepareCreateProgress(ctx, {
       ...prepareRoomLaunch(ctx, { room: 0, beginning: true }),
       admission: null,
       project: ctx.boot.project,
@@ -104,7 +132,8 @@ export function enterCreateRun(ctx: WorkerContext): void {
       paused: ctx.run.cycle.paused,
     });
   }
-  if (stuck) ctx.run.progress.stuck = engine;
+  if (stuck) progress.stuck = { engine, cut: engine.unendingPassesCut };
+  ctx.run.progress = progress;
   ctx.run.scratchSlots = {};
   ctx.previewVisitSerial++;
 }
@@ -375,13 +404,7 @@ export function returnToPlay(ctx: WorkerContext, restart = false): { restartedRo
   if (progress.mode === "play") return {};
   if (ctx.replay.replay || ctx.view.drive)
     throw new Error("Play needs the live game. Leave the replay or history view first.");
-  // Nothing has changed in a stuck game that Create only looked at.
-  if (
-    restart ||
-    (progress.stuck !== undefined &&
-      progress.stuck.repeatingLogic !== null &&
-      progress.stuck === ctx.run.engine)
-  ) {
+  if (restart) {
     const prepared = prepareRoomLaunch(ctx, { room: 0, beginning: true });
     replaceRun(ctx, "beginning", {
       engine: prepared.engine,
@@ -396,6 +419,12 @@ export function returnToPlay(ctx: WorkerContext, restart = false): { restartedRo
       scratchSlots: {},
     });
     runRoomLaunch(ctx, prepared);
+    ctx.fns.autosave(true);
+    return {};
+  }
+  if (runsPlayGame(ctx, progress)) {
+    ctx.run.progress = { mode: "play" };
+    ctx.run.scratchSlots = {};
     ctx.fns.autosave(true);
     return {};
   }

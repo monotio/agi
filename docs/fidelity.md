@@ -908,10 +908,12 @@ playtest with an instruction budget still reports an error instead.
 An edit reaches a pass that never returns: if one of the LOGIC resources it runs
 has changed, the next tick starts a fresh pass in the same room with the same
 variables. After five seconds without a sound to wait for, the page names the
-outermost LOGIC that repeats. Create then opens from Play and keeps the game's
-moment without the pass, as an edit leaves it. Play goes on from there after an
-edit, and starts over without one. A text screen or a window left up keeps no
-moment, so Play then asks for a restart.
+outermost LOGIC that repeats. A healthy pass can be named too: polled slowly, one
+that plays many short sounds starts the next before each poll ends. So the name
+changes nothing in the game. Create opens from Play and runs that same game on, and
+Play takes it back, inside the pass or where the pass returned. If an edit has ended
+the pass, Play goes on from the moment Create opened, without the pass. A text screen
+or a window left up keeps no such moment, so after that edit Play asks for a restart.
 
 **Tests:** [unending-pass.test.ts](../test/unending-pass.test.ts) (the pause, the
 sound wait and edits),

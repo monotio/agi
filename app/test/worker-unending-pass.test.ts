@@ -83,11 +83,10 @@ async function opened(name: string, room: string, extra: Record<string, string |
   ctx.fns.stopTimers();
   const booted = control.find((message) => message.type === "booted");
   assert.ok(booted?.type === "booted" && booted.projectAdmission);
-  /** Host polls at 60 a second. */
-  const play = (seconds: number) => {
+  const play = (seconds: number, pollsPerSecond = 60) => {
     ctx.fns.stopTimers();
-    for (let poll = 0; poll < seconds * 60; poll++) {
-      now += 1000 / 60;
+    for (let poll = 0; poll < seconds * pollsPerSecond; poll++) {
+      now += 1000 / pollsPerSecond;
       ctx.fns.hostTick();
     }
   };
@@ -141,7 +140,7 @@ async function opened(name: string, room: string, extra: Record<string, string |
     session.dispose();
     ctx.fns.stopTimers();
   };
-  return { ctx, control, send, ask, play, session, update, named, dispose };
+  return { ctx, control, presentation, send, ask, play, session, update, named, dispose };
 }
 
 test("a project saved with an endless loop opens, says so, takes the fix and plays on", async () => {
@@ -339,24 +338,211 @@ test("a repaired game is no longer given up for an earlier moment", async () => 
   }
 });
 
-test("back in Play without a fix the stuck game starts over", async () => {
-  const f = await opened("endless-unfixed", LATE);
+/**
+ * A healthy room that plays 200 short tones in one pass, each waited for by its flag. v61 counts
+ * them and v60 counts the passes. Polled 20 times a second, every poll starts a fresh tone, so
+ * the page names the LOGIC long before the last one.
+ */
+const TUNE = `if (isset(f5)) {
+  load.pic(v0); draw.pic(v0); show.pic();
+  set(f9); load.sound(2); assignn(v61, 0);
+  next: sound(2, f97); tone: if (!isset(f97)) { goto tone; }
+  increment(v61); if (lessn(v61, 200)) { goto next; }
+} increment(v60); return;`;
+const SHORT_TONE = TONE.slice();
+SHORT_TONE[8] = 1;
+const tuneParts = {
+  "sound:2": SHORT_TONE,
+  "logic:2": "return;",
+  "picture:2": "vis 2\nfill 1,1\nend\n",
+};
+const heard = (f: Opened) => f.ctx.run.engine!.vars[61]!;
+const passes = (f: Opened) => f.ctx.run.engine!.vars[60]!;
+
+/** Opens Create on the tune after the page has named its LOGIC. */
+async function tuneInCreate(name: string, room = TUNE): Promise<Opened> {
+  const f = await opened(name, room, tuneParts);
+  Object.assign(f.ctx.fns, createPlayHere(f.ctx));
+  for (let poll = 0; poll < 200 && f.named().length === 0; poll++) f.play(0.05, 20);
+  assert.deepEqual(f.named(), [1], "a healthy LOGIC is named");
+  assert.ok(heard(f) > 50 && heard(f) < 200, `after ${heard(f)} tones`);
+  openCreate(f);
+  return f;
+}
+function openCreate(f: Opened): void {
+  const created = f.ask("projectCreate");
+  assert.ok(created.type === "projectCreated" && created.grant, "Create opens");
+}
+function backToPlay(f: Opened): void {
+  const played = f.ask("projectPlay");
+  assert.ok(played.type === "projectPlayed" && played.ok, "Play opens");
+  assert.equal(played.restartedRoom, undefined, "no room starts fresh");
+  assert.equal(f.ctx.run.progress.mode, "play");
+}
+/** Every tone is heard once, and the room goes on. */
+function expectTuneEnds(f: Opened, before: number): void {
+  assert.ok(heard(f) >= before, `the count goes on from ${before}, not ${heard(f)}`);
+  assert.equal(passes(f), 0, "in the same pass");
+  f.play(12, 20);
+  assert.equal(heard(f), 200);
+  assert.ok(passes(f) > 5, "the game returns normally");
+}
+
+test("Play goes on with a long tune that Create only looked at", async () => {
+  const f = await tuneInCreate("tune");
   try {
-    f.play(12);
-    const created = f.ask("projectCreate");
-    assert.ok(created.type === "projectCreated" && created.grant);
-    f.play(1);
-    const played = f.ask("projectPlay");
-    assert.ok(played.type === "projectPlayed" && played.ok);
-    f.play(0.25);
-    assert.equal(f.ctx.run.engine!.vars[0], 1);
-    assert.ok(f.ctx.run.engine!.vars[60]! > 2 && f.ctx.run.engine!.vars[60]! < 30);
-    f.play(6);
-    assert.deepEqual(f.named(), [1, null, 1], "and says so again when it gets stuck again");
+    const before = heard(f);
+    backToPlay(f);
+    expectTuneEnds(f, before);
+    assert.deepEqual(f.named(), [1, null]);
   } finally {
     f.dispose();
   }
 });
+
+test("Create and Play again and again leave a named game where it is", async () => {
+  const f = await tuneInCreate("tune-twice");
+  try {
+    f.play(0.5, 20);
+    const before = heard(f);
+    backToPlay(f);
+    openCreate(f);
+    backToPlay(f);
+    expectTuneEnds(f, before);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("a tune that ends in Create keeps its end for Play, and what the creator then plays stays in Create", async () => {
+  const f = await tuneInCreate("tune-ends");
+  try {
+    assert.equal((await f.update("logic:2", "set(f150); return;")).status, "committed");
+    f.play(12, 20);
+    assert.equal(heard(f), 200);
+    assert.ok(passes(f) > 5, "the creator plays on");
+    const jumped = f.ask("playHere", { room: 2, x: 0, y: 0 });
+    assert.ok(jumped.type === "playedHere" && jumped.room === 2);
+    f.play(1, 20);
+    const played = f.ask("projectPlay");
+    assert.ok(played.type === "projectPlayed" && played.ok);
+    assert.equal(f.ctx.run.engine!.vars[0], 1, "the player is still in the room with the tune");
+    assert.equal(heard(f), 200, "which was heard to its end");
+    assert.equal(passes(f), 1, "and nothing after it");
+  } finally {
+    f.dispose();
+  }
+});
+
+test("an edit elsewhere leaves the player inside the tune", async () => {
+  const f = await tuneInCreate("tune-edit");
+  try {
+    assert.equal((await f.update("logic:2", "set(f150); return;")).status, "committed");
+    assert.equal((await f.update("picture:2", "vis 3\nfill 1,1\nend\n")).status, "committed");
+    f.play(0.5, 20);
+    const before = heard(f);
+    backToPlay(f);
+    expectTuneEnds(f, before);
+    const jumped = f.ask("playHere", { room: 2, x: 0, y: 0 });
+    assert.ok(jumped.type === "playedHere");
+    assert.equal(f.ctx.run.engine!.flags[150], 1, "and the edit is in the game");
+  } finally {
+    f.dispose();
+  }
+});
+
+test("an edit to the tune's own room starts the room again with the player's variables", async () => {
+  const f = await tuneInCreate("tune-own-edit", TUNE.replace("set(f9);", "set(f9); addn(v62, 7);"));
+  try {
+    assert.equal((await f.update("logic:1", TUNE.replace("200", "20"))).status, "committed");
+    f.play(3, 20);
+    assert.ok(passes(f) > 5, "the creator plays on");
+    const played = f.ask("projectPlay");
+    assert.ok(played.type === "projectPlayed" && played.ok);
+    assert.equal(played.restartedRoom, 1);
+    assert.equal(f.ctx.run.engine!.vars[62], 7, "from the moment Create opened");
+    assert.equal(passes(f), 0, "without what the creator played");
+    f.play(3, 20);
+    assert.equal(heard(f), 20);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("a visit to another room leads back to the moment Create opened", async () => {
+  const f = await tuneInCreate("tune-visit");
+  try {
+    const before = heard(f);
+    const visited = f.ask("playHere", { room: 2, x: 0, y: 0, visit: "start" });
+    assert.ok(visited.type === "playedHere" && visited.ok);
+    f.play(1, 20);
+    backToPlay(f);
+    assert.equal(f.ctx.run.engine!.vars[0], 1);
+    assert.equal(heard(f), before);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("a save dialog the game opens in Create stays with Create's own saves", async () => {
+  const f = await tuneInCreate(
+    "tune-save",
+    TUNE.replace("} increment", "save.game(); } increment"),
+  );
+  try {
+    const before = heard(f);
+    for (let poll = 0; poll < 200 && !f.ctx.run.engine!.hostInteraction; poll++) f.play(0.05, 20);
+    assert.equal(f.ctx.run.engine!.hostInteraction?.kind, "saveDialog");
+    backToPlay(f);
+    assert.equal(f.ctx.run.engine!.hostInteraction, null);
+    assert.equal(heard(f), before);
+    const lists = () =>
+      f.control.filter((message) => message.type === "hostRequest" && message.op === "saveList");
+    assert.equal(lists().length, 0);
+    f.play(12, 20);
+    assert.equal(lists().length, 1, "the player's own saves are asked for in Play");
+  } finally {
+    f.dispose();
+  }
+});
+
+test("back in Play without a fix the game stands where it was, and its LOGIC is still named", async () => {
+  const f = await stuckInCreate("endless-unfixed");
+  try {
+    f.play(1);
+    backToPlay(f);
+    f.play(6);
+    assert.equal(f.ctx.run.engine!.vars[0], 1);
+    assert.equal(passes(f), 30);
+    assert.deepEqual(f.named(), [1], "the notice never left");
+    const restarted = f.ask("projectCreate");
+    assert.ok(restarted.type === "projectCreated" && restarted.grant);
+    assert.equal((await f.update("logic:1", MENDED)).status, "committed");
+    expectPlace(f);
+  } finally {
+    f.dispose();
+  }
+});
+
+for (const [label, open] of [
+  ["a text screen", 'text.screen(); display(1, 1, "Wait");'],
+  ["a window left up", 'set(f15); print("Wait");'],
+] as const)
+  test(`back in Play without a fix ${label} is still there`, async () => {
+    const f = await stuckInCreate(
+      `endless-surface-${label.length}`,
+      LATE.replace("waiting:", `${open} waiting:`),
+    );
+    try {
+      f.play(1);
+      backToPlay(f);
+      assert.equal(passes(f), 30);
+      const rows = Array.from({ length: 25 }, (_, row) => f.ctx.run.engine!.textRow(row));
+      assert.match(rows.join("\n"), /Wait/);
+    } finally {
+      f.dispose();
+    }
+  });
 
 /** The stored timeline of this session, opened at one tick of its first part. */
 function view(f: Opened, viewed: number, damage = false) {
@@ -576,6 +762,29 @@ test("a pass may replace the music and its own sounds, and then wait for a long 
   }
 });
 
+/** Every stored part of the session replays to the state the player left. */
+function expectReplays(f: Opened): void {
+  f.ask("historyEnd");
+  const live = historySyncDigest(f.ctx.run.engine!);
+  const segments = collectSegments(f.control);
+  let anchors = 0;
+  for (const segment of segments) {
+    const replayed = replayHistorySegment(segment);
+    assert.equal(replayed.error, null);
+    assert.equal(replayed.diverged, null);
+    assert.equal(replayed.applied, segment.events.length);
+    if (segment === segments.at(-1))
+      assert.equal(historySyncDigest(replayed.ctx.run.engine!), live);
+    for (const [index] of segment.anchors.entries()) {
+      anchors++;
+      const seeked = replayHistorySegment(segment, { anchor: index });
+      assert.equal(seeked.error, null);
+      assert.equal(seeked.diverged, null, "from every point a rewind can start at");
+    }
+  }
+  assert.ok(anchors > 0);
+}
+
 for (const [label, mend] of [
   ["an Agent edit", (f: Opened) => f.update("logic:1", MENDED)],
   ["Update and keep playing", (f: Opened) => f.session.update(mended)],
@@ -593,26 +802,26 @@ for (const [label, mend] of [
       f.send({ type: "input", text: "look" });
       f.play(1);
       assert.equal(f.ctx.run.engine!.repeatingLogic, null, "the game plays on");
-      f.ask("historyEnd");
-      const live = historySyncDigest(f.ctx.run.engine!);
-      const segments = collectSegments(f.control);
-      let anchors = 0;
-      for (const segment of segments) {
-        const replayed = replayHistorySegment(segment);
-        assert.equal(replayed.error, null);
-        assert.equal(replayed.diverged, null);
-        assert.equal(replayed.applied, segment.events.length);
-        if (segment === segments.at(-1))
-          assert.equal(historySyncDigest(replayed.ctx.run.engine!), live);
-        for (const [index] of segment.anchors.entries()) {
-          anchors++;
-          const seeked = replayHistorySegment(segment, { anchor: index });
-          assert.equal(seeked.error, null);
-          assert.equal(seeked.diverged, null, "from every point a rewind can start at");
-        }
-      }
-      assert.ok(anchors > 0);
+      expectReplays(f);
     } finally {
       f.dispose();
     }
   });
+
+test("the timeline and the saved progress go on through a look in Create", async () => {
+  const f = await tuneInCreate("tune-recorded");
+  try {
+    f.play(0.5, 20);
+    const saves = () => f.presentation.filter((message) => message.type === "autosave");
+    const before = saves().length;
+    backToPlay(f);
+    f.play(12, 20);
+    assert.ok(passes(f) > 5);
+    const saved = saves().slice(before);
+    assert.ok(saved.length > 0, "progress is saved again once the tune ends");
+    expectReplays(f);
+    assert.equal(collectSegments(f.control).length, 1, "as one session");
+  } finally {
+    f.dispose();
+  }
+});
