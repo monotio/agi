@@ -313,7 +313,8 @@ export function adoptResumePoint(
     dictionary,
     ...(options.returnToPlay ? { progress: { mode: "play" }, scratchSlots: {} } : {}),
     settings: {
-      authorRooms: options.currentFiles ? ctx.boot.authorRooms : boot.authorRooms,
+      // The person's own choice, never a recording's: AI rooms can spend their budget.
+      authorRooms: ctx.boot.authorRooms,
       createAllowed: ctx.boot.createAllowed,
       selectedSoundDevice: boot.soundDevice === 0 ? 0 : 1,
     },
