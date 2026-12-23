@@ -743,6 +743,52 @@ for (const next of ["retry", "close", "unrelated discard"] as const)
     assert.equal(storage.length, 0);
   });
 
+// A Project file takes each unsaved edit the way the workspace takes it when the project opens.
+test("a Project file keeps, merges, drops or leaves waiting each edit typed over an earlier game", async (t) => {
+  const projectId = "capture-earlier-game";
+  const storage = journal();
+  const world = (rooms: Record<string, string>) => JSON.stringify({ rooms });
+  const earlier: Record<string, string> = {
+    "logic:1": "one",
+    "logic:2": "two",
+    "logic:3": "three",
+    world: world({ 1: "Meadow" }),
+  };
+  const writer = open(projectId, storage, "earlier", (key) => earlier[key]);
+  await writer.ready;
+  writer.stage([{ key: "logic:1", content: "one, mine" }]);
+  writer.stage([{ key: "logic:2", content: "two, mine" }]);
+  writer.stage([{ key: "logic:3", content: "three, mine" }]);
+  writer.stage([{ key: "world", content: world({ 1: "Meadow", 5: "Mine" }) }]);
+  await writer.flush();
+  writer.dispose();
+  // An edit the game took in an Update keeps its record. Its text is the game's part again.
+  const row = `part-drafts/${projectId}/logic:3`;
+  records.set(row, { ...(records.get(row) as object), content: "three" });
+
+  const capture = captureDrafts(t, projectId, storage, {
+    documents: {
+      "logic:1": "one",
+      "logic:2": "two, the game's",
+      "logic:3": "three, the game's",
+      world: world({ 1: "Meadow", 7: "The game's" }),
+    },
+    image: "later",
+    history: { cursor: null, commits: [] },
+  });
+  const captured = await capture();
+  assert.ok(captured && captured !== "unconfirmed");
+  assert.deepEqual(
+    Object.fromEntries(captured.recovery.changes.map(({ key, content }) => [key, content])),
+    { "logic:1": "one, mine", world: world({ 1: "Meadow", 5: "Mine", 7: "The game's" }) },
+  );
+  assert.deepEqual(captured.waiting, ["logic:2"]);
+  // A second look at unchanged storage agrees, so the download is not reported as changed.
+  const again = await capture();
+  assert.ok(again && again !== "unconfirmed");
+  assert.equal(again.receipts, captured.receipts);
+});
+
 test("Retry retires the exact journal recovered from a previous editor if the page closes during commit", async (t) => {
   const projectId = "retry-recovered-journal-close";
   const storage = journal();

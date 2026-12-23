@@ -28,7 +28,7 @@ import {
 import { mergeDocumentDraft } from "./projectDocumentMerge.ts";
 import { mergeText } from "./projectTextMerge.ts";
 import { judgePartDraft, partBaseOf, samePartContent } from "./projectPartDraftRule.ts";
-import { rebaseWorldDraft, sameWorldGameContent } from "./projectWorld.ts";
+import { rebaseWorldDraft } from "./projectWorld.ts";
 import type { ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
 import type { ProjectHistoryState } from "../../../src/authoring/projectHistoryData.ts";
 import {
@@ -363,6 +363,8 @@ interface DraftBackupBase {
 interface PartDraftRecoveryCapture {
   readonly recovery: DraftRecovery;
   readonly receipts: string;
+  /** Parts whose edit waits for the creator's choice. The recovery leaves them out. */
+  readonly waiting: readonly string[];
 }
 
 function readBackupJournals(prefix: string, reader?: PartDraftJournalReader) {
@@ -535,7 +537,7 @@ export async function capturePartDraftRecovery<
       return "unconfirmed";
   }
   if (stored.size === 0 && entries.length === 0)
-    return { recovery: { changes: [], groups: [] }, receipts: "" };
+    return { recovery: { changes: [], groups: [] }, receipts: "", waiting: [] };
   const base = readBase(captured);
   if (base === undefined) return undefined;
   const committed = savedHistoryAncestors(base.history);
@@ -587,6 +589,7 @@ export async function capturePartDraftRecovery<
   if (unsettledOwners.size > 1) return undefined;
 
   const projected = new Map<string, PartDraft>();
+  const waiting = new Map<string, string>();
   for (const draft of selected.values()) {
     const move = draft.renumber;
     let { key, content, baseImage, operation } = draft;
@@ -608,14 +611,29 @@ export async function capturePartDraftRecovery<
       }
       baseImage = move.before;
     }
-    const same = key === "world" ? sameWorldGameContent : sameProjectContent;
-    if (same(content, base.documents[key])) continue;
-    if (baseImage !== base.image || projected.has(key)) return undefined;
+    const game = base.documents[key];
+    if (samePartContent(key, content, game)) continue;
+    if (projected.has(key) || waiting.has(key)) return undefined;
+    if (baseImage !== base.image) {
+      // Typed over an earlier game: the edit is judged as the workspace judges it on opening.
+      if (move !== undefined) return undefined;
+      const verdict = judgePartDraft({ key, base: draft.basePart, game, draft: content });
+      if (verdict === "remove") continue;
+      if (verdict === "choose") {
+        waiting.set(key, draft.receipt);
+        continue;
+      }
+      if (verdict === "merge") {
+        content = mergeDocumentDraft(key, undefined, game, content).content;
+        if (samePartContent(key, content, game)) continue;
+      }
+    }
     projected.set(key, { ...draft, content, operation });
   }
+  // An edit made together with one that waits still travels. Its group names only what travels.
   const groups = mergeDraftOperations(
     [...projected.values()].flatMap(({ operation }) =>
-      operation === undefined ? [] : [operation],
+      operation === undefined ? [] : [operation.filter((key) => projected.has(key))],
     ),
   );
   return {
@@ -629,8 +647,10 @@ export async function capturePartDraftRecovery<
     },
     receipts: [...projected]
       .map(([key, { receipt }]) => `${key}/${receipt}`)
+      .concat([...waiting].map(([key, receipt]) => `waiting/${key}/${receipt}`))
       .sort()
       .join("\n"),
+    waiting: [...waiting.keys()],
   };
 }
 

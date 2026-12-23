@@ -67,9 +67,10 @@ Auto-approve waits for the same answer.
 
 To keep working in another browser, download a private **Project file** and open it with
 **Add game**. Play starts from the last update. Create opens matching drafts so you can
-edit them before you update the copy. If the backup reports missing edits, keep the original
-project and follow the message before you switch browsers. Choose **Playable game** to
-share the updated game without your drafts.
+edit them before you update the copy. An edit that still shows both versions stays in this browser:
+the download names its part, and **Download unsaved edits** in Create holds it. If the backup
+reports missing edits, keep the original project and follow the message before you switch browsers.
+Choose **Playable game** to share the updated game without your drafts.
 
 If pending edits cannot be restored automatically, **Download pending edits** keeps a copy before
 **Discard edits** removes them from this browser. To put the download back, choose
