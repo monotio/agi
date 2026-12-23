@@ -5,6 +5,51 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 ## [Unreleased]
 
+### Added
+
+- A link to a game in the site’s list adds it and starts playing.
+- Help links to the project’s guides and says where games are kept.
+- The app asks the browser to keep your games after you save your first one.
+- A LOGIC that repeats forever pauses the game and names the LOGIC, so you can
+  fix it or restart.
+- When a game change and your unsaved edit meet in one part, changes to
+  different lines are combined, and changes to the same lines show both versions
+  to choose from. An Agent change that clashes asks before it applies.
+- A notice with **Reload** appears when a new release is out or part of the app
+  fails to load. Reload saves your work first.
+- The site has its own page for a wrong address, and describes itself to search
+  engines and link previews.
+
+### Changed
+
+- Downloads are named after the game, and the Download dialog says which file to
+  share.
+- **Take back** saves the tab’s unsaved edits and then opens the game as it was
+  last saved.
+- **Make it a room** is offered for an unused PICTURE only.
+- The VIEW palette fits under the canvas on a phone, drawing tools show their
+  whole icons, and **Insert here** moved to an item’s ⋯ menu in the PICTURE
+  editor.
+
+### Fixed
+
+- Projects with unsaved edits no longer open read-only after the game changed
+  other parts, or after an interrupted **Change number** and a later save.
+- A Project file carries your unsaved edits that still fit, and names any that
+  wait for your choice.
+- An edit left by a closed tab can be downloaded or discarded.
+- **Undo** and **Redo** pressed while an update saves now run after it.
+- Opening Create while progress is saving keeps the newest progress.
+- Letters typed after an unread key reach the game in the order typed.
+- **Add** and **Answer a sentence** read your latest text and tab to the reply
+  first.
+
+### Security
+
+- Every imported game starts with AI rooms off, so a file cannot spend your
+  budget on its own.
+- Small damaged VIEW and LOGIC files can no longer fill memory.
+
 ## [1.3.3] - 2026-12-17
 
 Project export reliability, AI authoring ergonomics, and a 13-inch laptop UX refresh across Home, Play, and Create.
