@@ -96,7 +96,7 @@ test("an image receipt updates the active task's visible spend immediately", asy
 
 // docs/ai.md: "A task keeps the budget it began with, so a new one in AI settings counts from the
 // next task."
-test("opening Generate leaves the budget of a task that has cost nothing yet", (t) => {
+test("opening Generate leaves the budget of a running task, and uses AI settings once it ends", async (t) => {
   const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (storage) Object.defineProperty(globalThis, "localStorage", storage);
@@ -106,13 +106,19 @@ test("opening Generate leaves the budget of a task that has cost nothing yet", (
     configurable: true,
     value: { getItem: (key: string) => (key === "monotio_agi.taskBudget" ? "50" : null) },
   });
+  const openGenerate = () =>
+    createImageGenerationMount({
+      session: {} as Parameters<typeof createImageGenerationMount>[0]["session"],
+      current: () => true,
+      use: async () => {},
+      openSettings() {},
+    });
   const account = beginProviderTask(1);
-  createImageGenerationMount({
-    session: {} as Parameters<typeof createImageGenerationMount>[0]["session"],
-    current: () => true,
-    use: async () => {},
-    openSettings() {},
+  await new AgentRun("gpt-6-sol", () => {}, 1).run(async () => {
+    openGenerate();
+    assert.equal(account.limit, 1, "the task has cost nothing yet");
   });
-  assert.equal(account.limit, 1);
-  assert.equal(account.allowance, 1);
+  openGenerate();
+  assert.equal(account.limit, 50);
+  assert.equal(account.allowance, 50);
 });
