@@ -253,7 +253,6 @@ test("in-game ZIP exports the live game after a patch and reload", async ({ page
   // room 2's message depending on when the worker publishes the transition.
   await typeCommand(page, "east");
   await expectPrintWindow(page, "generated room 2");
-  await page.keyboard.press("Enter");
   await typeCommand(page, "look at sign");
   await expectPrintWindow(page, "Welcome sign");
   await page.screenshot({ path: test.info().outputPath("live-zip-export.png") });
