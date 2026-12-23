@@ -157,3 +157,19 @@ test("a clean merge holds every line either side added and none that either side
     { numRuns: 1000 },
   );
 });
+
+// Rule: Notes of any length that the app accepts can be combined. The longest text is made of
+// short lines, far more of them than one call takes as arguments.
+test("a text of 300,000 lines combines an edit at its start with one at its end", () => {
+  const middle = Array.from({ length: 300_000 }, (_, index) => `${index % 10}\n`);
+  const original = ["first\n", ...middle, "last\n"].join("");
+  const game = ["first\n", ...middle, "the game's last\n"].join("");
+  const mine = ["my first\n", ...middle, "last\n"].join("");
+  const started = performance.now();
+  assert.equal(
+    mergeText(original, game, mine),
+    ["my first\n", ...middle, "the game's last\n"].join(""),
+  );
+  // A merge runs while the creator waits for a change to show.
+  assert.ok(performance.now() - started < 5_000);
+});

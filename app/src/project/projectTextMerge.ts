@@ -102,9 +102,11 @@ export function mergeText(base: string, game: string, draft: string): string | u
       if (next === mine) o++;
       else t++;
     }
-    merged.push(...original.slice(at, next.start), ...next.lines);
+    // Line by line: a long text has more lines than one call takes as arguments.
+    for (let line = at; line < next.start; line++) merged.push(original[line]!);
+    for (const line of next.lines) merged.push(line);
     at = next.end;
   }
-  merged.push(...original.slice(at));
+  for (let line = at; line < original.length; line++) merged.push(original[line]!);
   return merged.join("");
 }
