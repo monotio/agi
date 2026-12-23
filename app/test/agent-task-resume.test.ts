@@ -158,6 +158,26 @@ test("a second tab leaves a running task alone, and shows it once the first tab 
   third.session.dispose();
 });
 
+for (const refused of [false, true])
+  test(`the first request leaves once the browser has ${refused ? "refused" : "stored"} the task`, async (t) => {
+    const { session, agent } = await newGame();
+    const script = scriptProvider(t, "anthropic", [write(1, LOOK), finish]);
+    const sentBefore: number[] = [];
+    const set = browser.records.set.bind(browser.records);
+    t.mock.method(browser.records, "set", (key: string, value: unknown) => {
+      if (key.startsWith("agent-task/")) {
+        sentBefore.push(script.requests.length);
+        if (refused) throw new DOMException("Full.", "QuotaExceededError");
+      }
+      return set(key, value);
+    });
+    await agent.send("Describe the room");
+    assert.equal(sentBefore[0], 0);
+    assert.equal(script.requests.length, 2);
+    assert.deepEqual(changed(agent), ["logic:1"]);
+    session.dispose();
+  });
+
 test("a tab that was open before a task began leaves the task alone, and a newer page still offers it", async (t) => {
   const { projectId, session: first, agent } = await newGame();
   // This tab read the game before the message was sent, and opens the Agent only later.
