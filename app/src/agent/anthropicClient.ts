@@ -322,7 +322,8 @@ export function createAnthropicConversation(
     const content = keptReply(response.content);
     if (content.some((block) => block.type === "compaction" && block.content !== null))
       contextStart = messages.length;
-    messages.push({ role: "assistant", content });
+    // A refusal can arrive without a word, and an empty message would spoil every later request.
+    if (content.length) messages.push({ role: "assistant", content });
 
     if (!["end_turn", "tool_use", "stop_sequence"].includes(response.stop_reason ?? "")) {
       const reason =

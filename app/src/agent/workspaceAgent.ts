@@ -528,6 +528,8 @@ export function createWorkspaceAgent(options: Options) {
   let error = "";
   /** Plain sentences about parts of the game that cannot be read or are missing. */
   let notice: readonly string[] = [];
+  /** What Discard left behind, until the next task or chat. */
+  let discardNotice = "";
   let chatSaveError = "";
   let busy = false;
   let applying = false;
@@ -596,6 +598,7 @@ export function createWorkspaceAgent(options: Options) {
       store.active = chat.id;
       review = null;
       error = "";
+      discardNotice = "";
       notify();
     }
     void save()
@@ -862,6 +865,15 @@ export function createWorkspaceAgent(options: Options) {
       };
     });
   }
+  /** A task that ends without a result takes its own unfinished review with it, never an earlier one. */
+  function dropReviewOf(chat: AgentChat, taskId: string): void {
+    const messageId = chat.pendingReview?.messageId;
+    if (!chat.messages.some((entry) => entry.id === messageId && entry.taskId === taskId)) return;
+    chat.messages = chat.messages.filter((entry) => entry.id !== messageId);
+    delete chat.pendingReview;
+    reviews.delete(chat.id);
+    if (review?.chatId === chat.id) review = null;
+  }
   /**
    * End a task without its staged changes. The chat keeps what was said, the answers it already
    * got and the changes that were applied; `record` adds a line to the conversation.
@@ -874,18 +886,12 @@ export function createWorkspaceAgent(options: Options) {
     record: ((text: string) => void) | undefined,
   ): void {
     const taskId = task.request.id;
+    if (cause instanceof AgentCancelledError && !session.closed)
+      discardNotice = chat.messages.some((entry) => entry.taskId === taskId && entry.commit)
+        ? "Discarded. Changes already applied stay in the game."
+        : "Discarded. The game is unchanged.";
     record?.("The task was interrupted; outstanding tools were not executed.");
-    if (task.request.capability === "edit") {
-      if (chat.pendingReview) {
-        const { messageId } = chat.pendingReview;
-        chat.messages = chat.messages.filter(
-          (message) => message.id !== messageId || message.taskId !== taskId,
-        );
-        delete chat.pendingReview;
-      }
-      reviews.delete(chat.id);
-      if (review?.chatId === chat.id) review = null;
-    }
+    dropReviewOf(chat, taskId);
     const inspectionAnswers = task.answers.filter((answer) => !answer.needsHandover);
     if (inspectionAnswers.length)
       chat.messages.push({
@@ -910,6 +916,7 @@ export function createWorkspaceAgent(options: Options) {
     if (!PROFILES[profileId]) throw new Error(`Unknown AGI profile: ${profileId}`);
     busy = true;
     error = "";
+    discardNotice = "";
     progress.length = 0;
     let base = readOnly ? session.workingSnapshot() : session.model.capture();
     // Edits taken up again were never checked as a whole, so their own open references count
@@ -1487,13 +1494,29 @@ export function createWorkspaceAgent(options: Options) {
             message.taskId === request.id && message.delivery === "received" ? [message.text] : [],
           ),
         ].join("\n\n")}`;
-        let turn = !goesOn
-          ? await provider.sendUserMessage(prompt, sendReference ? [reference.image] : undefined)
-          : nextSteps.length
-            ? await receiveNextSteps()
-            : endsWithReply(initial)
-              ? await provider.sendUserMessage(CONTINUE_TASK)
-              : await provider.complete();
+        const llm = provider;
+        // A reply cut short at the model's length limit waits for Continue, then goes on. A
+        // finished review never waits behind it.
+        async function reply(request: () => Promise<LlmTurnResult>): Promise<LlmTurnResult> {
+          for (let next = request; ; next = () => llm.sendUserMessage(CONTINUE_TASK))
+            try {
+              return await next();
+            } catch (cause) {
+              if (!reachedLengthLimit(cause) || validatedHandover) throw cause;
+              markReceived();
+              run.pause(LENGTH_PAUSE.reason, LENGTH_PAUSE.kind);
+              await run.checkpoint();
+            }
+        }
+        let turn = await reply(() =>
+          !goesOn
+            ? llm.sendUserMessage(prompt, sendReference ? [reference.image] : undefined)
+            : nextSteps.length
+              ? receiveNextSteps()
+              : endsWithReply(initial)
+                ? llm.sendUserMessage(CONTINUE_TASK)
+                : llm.complete(),
+        );
         while (true) {
           await run.checkpoint(false);
           if (session.closed) throw new Error("The project session was closed.");
@@ -1920,17 +1943,13 @@ export function createWorkspaceAgent(options: Options) {
                 }
               }
               handedOver = false;
-              turn = await receiveNextSteps();
+              turn = await reply(() => receiveNextSteps());
               continue;
             }
-            turn = await provider.complete();
+            turn = await reply(() => llm.complete());
           } catch (cause) {
             if (retainPreviousHandover()) break;
-            if (reachedLengthLimit(cause)) {
-              run.pause(LENGTH_PAUSE.reason, LENGTH_PAUSE.kind);
-              await run.checkpoint();
-              turn = await provider.sendUserMessage(CONTINUE_TASK);
-            } else throw cause;
+            throw cause;
           }
         }
         let handoverRejected = false;
@@ -1969,9 +1988,7 @@ export function createWorkspaceAgent(options: Options) {
               abandonFollowup();
               error = verdict.error ?? "Handover rejected.";
               progress.push(error);
-              delete chat.pendingReview;
-              reviews.delete(chat.id);
-              if (review?.chatId === chat.id) review = null;
+              dropReviewOf(chat, request.id);
               turn = {
                 ...turn,
                 text: [verdict.details?.["testsVerdict"], error].filter(Boolean).join("\n"),
@@ -2094,7 +2111,7 @@ export function createWorkspaceAgent(options: Options) {
           provider?.recordInterruption?.(text),
         );
         flushActions();
-        error = cause instanceof Error ? cause.message : String(cause);
+        error = cancelled ? "" : cause instanceof Error ? cause.message : String(cause);
       }
       throw cause;
     } finally {
@@ -2350,7 +2367,7 @@ export function createWorkspaceAgent(options: Options) {
       return error;
     },
     get notice() {
-      return notice;
+      return discardNotice ? [discardNotice, ...notice] : notice;
     },
     get chatSaveError() {
       return chatSaveError;
@@ -2393,6 +2410,7 @@ export function createWorkspaceAgent(options: Options) {
       store.active = chatId;
       review = reviews.get(chatId) ?? null;
       error = "";
+      discardNotice = "";
       notify();
       void save().catch((cause) => {
         error = String(cause);
@@ -2406,6 +2424,7 @@ export function createWorkspaceAgent(options: Options) {
       if (store.active === chatId) {
         store.active = store.chats.find((chat) => !chat.background)?.id ?? null;
         error = "";
+        discardNotice = "";
       }
       if (store.active === null) newChat();
       reviews.delete(chatId);

@@ -373,3 +373,138 @@ test("a room that made nothing yet reports the failure as before", async (t) => 
     /OpenAI did not accept your API key/,
   );
 });
+
+const REFUSED: Step = {
+  reply: { id: "no", type: "message", role: "assistant", stop_reason: "refusal", content: [] },
+};
+const FIRST_REVIEW: Step = [write(1, LOOK), finish];
+const ENDINGS: readonly (readonly [string, Step[]])[] = [
+  ["fails", ["CUT"]],
+  ["is refused", [REFUSED]],
+  [
+    "is discarded after its own edits",
+    [{ name: "write_notes", input: { text: "Dark rooms" } }, "CUT"],
+  ],
+  [
+    "ends with edits the game cannot hold",
+    [write(1, "load.pic(v30);\nset.view(o0, 9);\nreturn;"), "Done."],
+  ],
+];
+for (const [name, steps] of ENDINGS)
+  test(`a finished review stays and can be applied when the follow-up ${name}`, async (t) => {
+    const { session, agent } = open();
+    scriptProvider(t, "anthropic", [FIRST_REVIEW, ...steps]);
+    await agent.send("Describe the room");
+    const first = agent.pending()!.messageId;
+    await agent.send("Darker").catch(() => {});
+    if (name.startsWith("is discarded")) await agent.cancel();
+    assert.equal(agent.pending()?.messageId, first);
+    assert.deepEqual(changed(agent), ["logic:1"]);
+    assert.equal(agent.current().pendingReview?.messageId, first);
+    assert.equal(agent.busy, false);
+    await agent.approve();
+    assert.match(String(session.model.capture().read("logic:1")?.content), /A bright room/);
+    session.dispose();
+  });
+
+test("a declined request waits, and a different message goes on from it", async (t) => {
+  const { session, agent } = open();
+  const script = scriptProvider(t, "anthropic", [write(1, LOOK), REFUSED, finish, "Done."]);
+  await assert.rejects(agent.send("Describe the room"), /declined/);
+  assert.equal(agent.task?.pause, "refused");
+  assert.equal(
+    agent.task?.reason,
+    "The model declined this request. Send a different message, or choose another model in AI settings.",
+  );
+  await agent.send("Only the lamp");
+  const sent = script.requests[2]!["messages"] as { content: unknown }[];
+  assert.ok(sent.every((message) => (message.content as { length: number }).length > 0));
+  assert.deepEqual(changed(agent), ["logic:1"]);
+  session.dispose();
+});
+
+for (const provider of PROVIDERS)
+  test(`${provider}: a first reply that reaches the length limit waits, and Continue lets it finish`, async (t) => {
+    const { session, agent } = open(provider);
+    const long: Step = {
+      reply:
+        provider === "openai"
+          ? {
+              id: "long",
+              status: "incomplete",
+              incomplete_details: { reason: "max_output_tokens" },
+              output: [
+                {
+                  type: "message",
+                  role: "assistant",
+                  content: [{ type: "output_text", text: "The room" }],
+                },
+              ],
+            }
+          : provider === "gemini"
+            ? {
+                candidates: [
+                  {
+                    content: { role: "model", parts: [{ text: "The room" }] },
+                    finishReason: "MAX_TOKENS",
+                  },
+                ],
+              }
+            : {
+                id: "long",
+                type: "message",
+                role: "assistant",
+                stop_reason: "max_tokens",
+                content: [{ type: "text", text: "The room" }],
+              },
+    };
+    scriptProvider(t, provider, [long, long, "The room is bright."]);
+    const work = agent.send("What is here?");
+    await waitUntil(() => agent.task?.pause === "length", "the first reply never paused");
+    assert.equal(
+      agent.task?.reason,
+      "The reply reached the model's length limit. Continue to let it finish.",
+    );
+    agent.continue();
+    await waitUntil(() => agent.task?.pause === "length", "the second reply never paused");
+    agent.continue();
+    await work;
+    assert.equal(agent.current().messages.at(-1)?.text, "The room is bright.");
+    session.dispose();
+  });
+
+test("Discard says what stays in the game, without an error", async (t) => {
+  const { session, agent } = open();
+  scriptProvider(t, "anthropic", [write(1, LOOK), "CUT", "WAIT"]);
+  await assert.rejects(agent.send("Describe the room"), /cut off/);
+  await agent.cancel();
+  assert.deepEqual([...agent.notice], ["Discarded. The game is unchanged."]);
+  assert.equal(agent.error, "");
+  const work = agent.send("Hi").catch(() => {});
+  assert.deepEqual([...agent.notice], []);
+  await waitUntil(() => agent.task?.progress != null, "the request never started");
+  agent.stop();
+  await waitUntil(() => agent.task?.status === "paused", "Stop never paused");
+  agent.cancel();
+  await work;
+  assert.deepEqual([...agent.notice], ["Discarded. The game is unchanged."]);
+  assert.equal(agent.error, "");
+  session.dispose();
+});
+
+test("Discard says that applied changes stay", async (t) => {
+  const { session, agent } = open();
+  agent.autoApprove = true;
+  scriptProvider(t, "anthropic", [
+    {
+      name: "propose_changes",
+      input: { label: "Notes", changes: [{ key: "notes", content: "Bright" }] },
+    },
+    "CUT",
+  ]);
+  await assert.rejects(agent.send("Write notes"), /cut off/);
+  assert.equal(session.model.capture().read("notes")?.content, "Bright");
+  await agent.cancel();
+  assert.deepEqual([...agent.notice], ["Discarded. Changes already applied stay in the game."]);
+  session.dispose();
+});

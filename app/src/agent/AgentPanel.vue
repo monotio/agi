@@ -60,6 +60,7 @@ import UiSelect from "../ui/UiSelect.vue";
 import AgentTaskControls from "../authoring/AgentTaskControls.vue";
 import "./agentPanel.css";
 import { ProviderRequestError, providerFailureDetail } from "./providerFailure.ts";
+import { AgentCancelledError } from "./agentRun.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
 /**
@@ -673,6 +674,7 @@ const profile = computed(
  * waits says why on its own card, so nothing is repeated here.
  */
 function showFailure(cause: unknown) {
+  if (cause instanceof AgentCancelledError) return; // Discard has its own notice.
   const waiting = agent.value?.task?.status === "paused";
   error.value = waiting ? "" : cause instanceof Error ? cause.message : String(cause);
   if (waiting || cause instanceof ProviderRequestError)
