@@ -100,6 +100,39 @@ test("responses check the whole sentence and show a live game message", async ({
   expect(await workspaceDocument(page, "logic:1")).toContain('print("The sun shines.")');
 });
 
+test("Tab goes from the sentence to its reply, and only a looking sentence offers another", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await start(page);
+  await clickContextAction(page, "room-action-response");
+  const form = page.getByTestId("workspace-guided-form");
+  const command = form.getByLabel("When the player types…", { exact: true });
+  const reply = form.getByLabel("The game says…", { exact: true });
+  const also = form.getByRole("button", { name: /^Also answer / });
+  await expect(command).toBeFocused();
+  await page.keyboard.type("look at key");
+  await expect(also).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(reply).toBeFocused();
+  await page.keyboard.type("A small key.");
+  await expect(reply).toHaveValue("A small key.");
+  await page.keyboard.press("Tab");
+  await expect(also).toBeFocused();
+  await page.screenshot({ path: test.info().outputPath("also-answer.png"), scale: "css" });
+
+  await command.fill("take key");
+  await expect(form.getByTestId("guided-parser-check")).toContainText("Answers: take key");
+  await expect(also).toBeHidden();
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(form).toBeHidden();
+  await workspaceUpdated(page);
+  const logic = await workspaceDocument(page, "logic:1");
+  expect(logic).toContain('said("take", "key")');
+  expect(logic).toContain('print("A small key.")');
+  expect(logic).not.toContain("examine");
+});
+
 test("Add reads the LOGIC as typed, not its first keystroke", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await start(page);
