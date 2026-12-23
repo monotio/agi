@@ -3,7 +3,7 @@
 Changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Released notes are also available on [GitHub Releases](https://github.com/monotio/agi/releases).
 
-## [Unreleased]
+## [1.3.4] - 2026-12-23
 
 ### Added
 
@@ -703,6 +703,7 @@ See the [1.1.0 release notes](https://github.com/monotio/agi/releases/tag/v1.1.0
 
 See the [1.0.0 release notes](https://github.com/monotio/agi/releases/tag/v1.0.0).
 
+[1.3.4]: https://github.com/monotio/agi/releases/tag/v1.3.4
 [1.3.3]: https://github.com/monotio/agi/releases/tag/v1.3.3
 [1.3.2]: https://github.com/monotio/agi/releases/tag/v1.3.2
 [1.3.1]: https://github.com/monotio/agi/releases/tag/v1.3.1
