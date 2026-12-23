@@ -28,6 +28,8 @@ export interface ViewCel {
    * width*height bytes, 0..15. Transparent cells hold `transparentColor`;
    * mirroring is already applied. A parsed VIEW decodes it on first read, and
    * loops that show the same stored cel alike share it, so never write to it.
+   * After a selection, read it from the cel again: an array read before shows
+   * the earlier facing until then.
    */
   readonly pixels: Uint8Array;
 }
