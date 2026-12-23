@@ -1859,3 +1859,34 @@ test("room generation switches validation immediately and persists through a rej
     session.dispose();
   }
 });
+
+test("a page says whether its unsaved edits are stored, and says no while storage refuses them", async (t) => {
+  const projectId = requireProjectId("store-unsaved-edits");
+  const { openSession } = notesSessions(t, projectId);
+  const session = openSession("page");
+  t.after(() => session.dispose());
+  await session.ready;
+  // A page that opened no unsaved edits holds none.
+  assert.equal(await session.storeDrafts(), true);
+
+  const drafts = session.drafts();
+  await drafts.ready;
+  const set = records.set.bind(records);
+  const refuse = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+    if (key === `part-drafts/${projectId}/notes`) throw new Error("Storage is full");
+    return set(key, value);
+  });
+  drafts.stage([{ key: "notes", content: "Typed before the other page took over" }]);
+  assert.equal(await session.storeDrafts(), false);
+  assert.equal(records.has(`part-drafts/${projectId}/notes`), false);
+  assert.deepEqual(drafts.changes(), [
+    { key: "notes", content: "Typed before the other page took over" },
+  ]);
+
+  refuse.mock.restore();
+  assert.equal(await session.storeDrafts(), true);
+  assert.equal(
+    (records.get(`part-drafts/${projectId}/notes`) as { content: string }).content,
+    "Typed before the other page took over",
+  );
+});

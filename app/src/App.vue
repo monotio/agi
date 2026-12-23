@@ -1030,8 +1030,23 @@ watch(
               {{ state.entryProblem }}
             </UiToast>
             <UiToast v-if="state.otherTab" tone="warn" data-testid="other-tab-notice">
-              <span>This game is open in another tab.</span>
-              <UiButton size="sm" @click="engine.takePlayBack()">Take back</UiButton>
+              <template v-if="state.takeBack === 'unsaved'">
+                <span
+                  >This tab could not save its unsaved edits, so it still shows its own version.
+                  Download them, or retry.</span
+                >
+                <UiButton size="sm" @click="workspaceEditor.downloadUnsavedEdits()"
+                  >Download unsaved edits</UiButton
+                >
+                <UiButton size="sm" @click="engine.takePlayBack()">Retry</UiButton>
+              </template>
+              <span v-else-if="state.takeBack === 'busy'"
+                >Opening this game as it was last saved.</span
+              >
+              <template v-else>
+                <span>This game is open in another tab.</span>
+                <UiButton size="sm" @click="engine.takePlayBack()">Take back</UiButton>
+              </template>
             </UiToast>
             <UiToast
               v-if="state.returnNote !== null && !creating"

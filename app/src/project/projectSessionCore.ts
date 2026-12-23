@@ -399,6 +399,20 @@ function createSession(
     draftClashes(changes: readonly ProjectChange[]): readonly string[] {
       return partDrafts?.store.clashes(changes) ?? [];
     },
+    /**
+     * Stores the unsaved edits this page holds and answers whether all of them are stored.
+     * A page that opened none holds none.
+     */
+    async storeDrafts(): Promise<boolean> {
+      if (!partDrafts) return true;
+      try {
+        await partDrafts.store.flush();
+      } catch {
+        return false;
+      }
+      const status = partDrafts.store.status();
+      return !(status.conflict || status.error || status.pending);
+    },
     partDraftBackup(projectId: ProjectId, lifetime: string) {
       if (projectId !== data.projectId || lifetime !== journal.expected.lifetime) return undefined;
       return partDrafts?.store.backupJournals();

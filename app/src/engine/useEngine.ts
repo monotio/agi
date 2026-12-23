@@ -209,6 +209,7 @@ export function useEngine(
     startOverNote: false,
     gameEnded: null,
     otherTab: false,
+    takeBack: "",
     returnProblem: "",
     returnNote: null,
     entryProblem: "",
@@ -2167,9 +2168,30 @@ export function useEngine(
         );
       }
     },
-    takePlayBack: () => {
+    /**
+     * The other tab may have typed since it took the game. This tab saves its own unsaved edits
+     * first, then opens the project as storage holds it, which also returns control. If its
+     * edits cannot be saved, nothing is reopened: it keeps showing them and says so.
+     */
+    takePlayBack: async () => {
+      if (state.takeBack === "busy") return;
       state.checkpointProblem = "";
-      return progressOwnership.takeBack();
+      state.takeBack = "busy";
+      let held: EngineState["takeBack"] = "";
+      try {
+        try {
+          // A tab behind storage can save no more of its game. Its unsaved edits are stored apart.
+          if (!state.staleTab) await engineOptions?.flushWorkspace?.();
+        } catch {
+          held = "unsaved";
+        }
+        if ((await activeProjectSession(sessionMode)?.storeDrafts()) === false) held = "unsaved";
+        if (held) return;
+        if (!(await autosaveController.reloadFromStorage(activeLlmConfig)))
+          await progressOwnership.takeBack();
+      } finally {
+        state.takeBack = held;
+      }
     },
     async getConversationAgent() {
       const controller = await loadAuthoringController();

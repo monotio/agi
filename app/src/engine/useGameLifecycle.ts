@@ -223,6 +223,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
   function resetScreenState(): void {
     autosave.resetScreen();
     state.otherTab = false;
+    state.takeBack = "";
     state.returnProblem = "";
     state.returnNote = null;
     state.entryProblem = "";
