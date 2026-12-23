@@ -1118,7 +1118,10 @@ watch(
                 >
               </template>
               <template v-else>
-                <span>The game is stuck in {{ repeating.name }}. Restart it to play again.</span>
+                <span
+                  >The game seems stuck in {{ repeating.name }}. Restart it if it does not go
+                  on.</span
+                >
                 <UiButton size="sm" @click="restartRepeatingGame">Restart</UiButton>
               </template>
             </UiToast>
