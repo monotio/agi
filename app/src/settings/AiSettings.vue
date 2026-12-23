@@ -20,12 +20,14 @@ import {
   type AiSettingsProvider,
 } from "./aiSettings.ts";
 
-const { settings, budgetUsd } = defineProps<{
+const { settings, budgetUsd, note } = defineProps<{
   settings: AiSettings;
   models: Record<AiSettingsProvider, readonly { id: string; label: string }[]>;
   allowStub: boolean;
   saving: boolean;
   error: string;
+  /** What to say about settings that were just saved. */
+  note: string;
   budgetUsd: number;
 }>();
 const emit = defineEmits<{
@@ -54,6 +56,9 @@ const previousAgentProvider = ref<AiSettingsProvider>(settings.provider);
 const imageCustomized = ref(false);
 const showAgentKey = ref(false);
 const showImageKey = ref(false);
+const edited = ref(false);
+/** Saved with a note: the dialog waits for Done, or for the next change. */
+const savedNote = computed(() => (edited.value ? "" : note));
 
 const imageSharesAgentKey = computed(() => draft.value.provider === draftImage.value.provider);
 const imageProviderLabel = computed(() => PROVIDER_LABELS[draftImage.value.provider]);
@@ -119,6 +124,7 @@ function save(): void {
   if (!Number.isFinite(draftBudget.value) || draftBudget.value <= 0) return;
   const next = copyAiSettings(draft.value);
   next.image = { ...draftImage.value };
+  edited.value = false;
   emit("save", next, draftBudget.value);
 }
 
@@ -133,7 +139,13 @@ defineExpose({ show, close });
     :close-disabled="saving"
     @closed="emit('closed')"
   >
-    <form :id="formId" class="ai-settings-form" method="dialog" @submit.prevent="save">
+    <form
+      :id="formId"
+      class="ai-settings-form"
+      method="dialog"
+      @submit.prevent="save"
+      @input="edited = true"
+    >
       <section class="ai-section" aria-labelledby="ai-agent-heading">
         <div class="section-head">
           <h3 id="ai-agent-heading">Agent</h3>
@@ -217,9 +229,23 @@ defineExpose({ show, close });
           </div>
           <p class="privacy-note" data-testid="api-key-note">
             Saved in this browser and sent only to {{ PROVIDER_LABELS[draft.provider] }} with each
-            request.
+            request. {{ PROVIDER_LABELS[draft.provider] }} bills your account for each request.
           </p>
         </template>
+        <label for="task-budget">Budget per task · USD</label>
+        <UiInput
+          id="task-budget"
+          v-model.number="draftBudget"
+          type="number"
+          min="0.01"
+          step="0.01"
+          required
+          data-testid="task-budget"
+        />
+        <p class="budget-note">
+          Pauses before the next request when spent reaches this limit. A running request can finish
+          above it.
+        </p>
       </section>
 
       <section class="ai-section" aria-labelledby="ai-images-heading">
@@ -295,42 +321,35 @@ defineExpose({ show, close });
           </div>
           <p class="privacy-note" data-testid="image-api-key-note">
             Saved in this browser and sent only to {{ imageProviderLabel }} with each request.
+            {{ imageProviderLabel }} bills your account for each request.
           </p>
         </template>
-      </section>
-
-      <section class="ai-section" aria-labelledby="task-budget-label">
-        <label id="task-budget-label" for="task-budget">Budget per task · USD</label>
-        <UiInput
-          id="task-budget"
-          v-model.number="draftBudget"
-          type="number"
-          min="0.01"
-          step="0.01"
-          required
-          data-testid="task-budget"
-        />
-        <p class="budget-note">
-          Pauses before the next request when spent reaches this limit. A running request can finish
-          above it.
-        </p>
-        <UiBanner v-if="error" tone="danger">{{ error }}</UiBanner>
       </section>
     </form>
 
     <template #footer>
-      <UiButton data-testid="ai-settings-cancel" :disabled="saving" @click="close">
-        Cancel
+      <!-- Beside the buttons, where it shows however far the form is scrolled. -->
+      <UiBanner v-if="error" class="ai-settings-answer" tone="danger">{{ error }}</UiBanner>
+      <UiBanner v-else-if="savedNote" class="ai-settings-answer" data-testid="ai-settings-note">
+        {{ savedNote }}
+      </UiBanner>
+      <UiButton v-if="savedNote" variant="primary" data-testid="ai-settings-done" @click="close">
+        Done
       </UiButton>
-      <UiButton
-        type="submit"
-        :form="formId"
-        variant="primary"
-        data-testid="ai-settings-save"
-        :disabled="saving"
-      >
-        {{ saving ? "Saving…" : "Save settings" }}
-      </UiButton>
+      <template v-else>
+        <UiButton data-testid="ai-settings-cancel" :disabled="saving" @click="close">
+          Cancel
+        </UiButton>
+        <UiButton
+          type="submit"
+          :form="formId"
+          variant="primary"
+          data-testid="ai-settings-save"
+          :disabled="saving"
+        >
+          {{ saving ? "Saving…" : "Save settings" }}
+        </UiButton>
+      </template>
     </template>
   </UiDialog>
 </template>
@@ -339,6 +358,9 @@ defineExpose({ show, close });
 .ai-settings-form {
   display: grid;
   gap: var(--space-5);
+}
+.ai-settings-answer {
+  width: 100%;
 }
 .ai-section {
   display: grid;

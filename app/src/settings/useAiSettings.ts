@@ -72,6 +72,7 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
   const dialogRequested = ref(false);
   const aiSettingsSaving = ref(false);
   const aiSettingsError = ref("");
+  const aiSettingsNote = ref("");
   const aiSettingsContext = ref<AiSettingsContext>("header");
   const aiSettingsUnavailable = computed(
     () =>
@@ -101,6 +102,7 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
     if (aiSettingsUnavailable.value) return;
     aiSettingsContext.value = context;
     aiSettingsError.value = "";
+    aiSettingsNote.value = "";
     aiSettingsReturnFocus =
       event?.currentTarget instanceof HTMLElement
         ? event.currentTarget
@@ -135,27 +137,18 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
   async function applyAiSettings(settings: AiSettings, budgetUsd: number): Promise<void> {
     aiSettingsSaving.value = true;
     aiSettingsError.value = "";
+    aiSettingsNote.value = "";
     try {
       validateAiSettings(localStorage, settings);
-      const profile = settings.profiles[settings.provider];
-      const config: LlmConfig = {
-        provider: settings.provider,
-        apiKey: profile.apiKey.trim(),
-        model: profile.model.trim(),
-        effort: profile.effort,
-        budgetUsd,
-      };
-      await updateAiConfig(config, () => {
-        saveAiSettings(localStorage, settings);
-        aiSettings.value = copyAiSettings(settings);
-        taskBudget.value = budgetUsd;
-        provider.value = settings.provider;
-        model.value = settings.profiles[settings.provider].model;
-        apiKey.value = settings.profiles[settings.provider].apiKey;
-        effort.value = settings.profiles[settings.provider].effort;
-      });
-      if (state.powerUp.open) await openPowerUp(llmConfig());
-      aiSettingsDialog.value?.close();
+      const { checkChangedKeys } = await import("./keyCheck.ts");
+      const { refusal, note } = await checkChangedKeys(aiSettings.value, settings);
+      if (refusal) aiSettingsError.value = refusal;
+      else {
+        await storeAiSettings(settings, budgetUsd);
+        // The dialog stays open to say what the check could not settle.
+        if (note) aiSettingsNote.value = note;
+        else aiSettingsDialog.value?.close();
+      }
     } catch (error) {
       aiSettingsError.value = `Could not apply AI settings: ${String(error).replace(/^Error: /, "")}`;
     } finally {
@@ -163,12 +156,34 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
     }
   }
 
+  async function storeAiSettings(settings: AiSettings, budgetUsd: number): Promise<void> {
+    const profile = settings.profiles[settings.provider];
+    const config: LlmConfig = {
+      provider: settings.provider,
+      apiKey: profile.apiKey.trim(),
+      model: profile.model.trim(),
+      effort: profile.effort,
+      budgetUsd,
+    };
+    await updateAiConfig(config, () => {
+      saveAiSettings(localStorage, settings);
+      aiSettings.value = copyAiSettings(settings);
+      taskBudget.value = budgetUsd;
+      provider.value = settings.provider;
+      model.value = settings.profiles[settings.provider].model;
+      apiKey.value = settings.profiles[settings.provider].apiKey;
+      effort.value = settings.profiles[settings.provider].effort;
+    });
+    if (state.powerUp.open) await openPowerUp(llmConfig());
+  }
+
   // Development only: fill missing keys from the dev server's environment
   // (devProviderKeys.ts). Builds and test mode drop this branch entirely.
   if (import.meta.env.MODE === "development")
     void import("./devProviderKeys.ts")
       .then(({ settingsWithDevKeys }) => settingsWithDevKeys(aiSettings.value))
-      .then((next) => next && applyAiSettings(next, taskBudget.value));
+      .then((next) => next && storeAiSettings(next, taskBudget.value))
+      .catch((error: unknown) => console.warn("The dev server's keys were not saved.", error));
 
   function onAiSettingsClosed(): void {
     if (aiSettingsOwnedPause) {
@@ -199,6 +214,7 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
     aiConfigured,
     aiSettingsSaving,
     aiSettingsError,
+    aiSettingsNote,
     aiSettingsContext,
     aiSettingsUnavailable,
     openAiSettings,

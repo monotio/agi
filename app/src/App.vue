@@ -194,6 +194,7 @@ const {
   aiSettings,
   aiSettingsSaving,
   aiSettingsError,
+  aiSettingsNote,
   applyAiSettings,
   onAiSettingsClosed,
   llmConfig,
@@ -1158,6 +1159,7 @@ watch(
       :allow-stub="testMode"
       :saving="aiSettingsSaving"
       :error="aiSettingsError"
+      :note="aiSettingsNote"
       @save="applyAiSettings"
       @closed="onAiSettingsClosed"
     />

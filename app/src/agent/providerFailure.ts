@@ -18,7 +18,7 @@ export type ProviderFailureKind =
   | "cut-off"
   | "general";
 
-const PROVIDER_LABEL: Record<ProviderName, string> = {
+export const PROVIDER_LABEL: Record<ProviderName, string> = {
   anthropic: "Anthropic",
   openai: "OpenAI",
   gemini: "Google Gemini",

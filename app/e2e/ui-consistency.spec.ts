@@ -235,7 +235,7 @@ test("keyboard focus draws one ring on page buttons and dialog buttons alike", a
   await expect(create).toBeFocused();
   expect(await create.evaluate(ring), "a hero button").toEqual(expected);
   await openAiSettings(page);
-  await page.getByTestId("task-budget").focus();
+  await page.getByTestId("image-model-select").focus();
   await page.keyboard.press("Tab");
   const cancel = page.getByTestId("ai-settings-cancel");
   await expect(cancel).toBeFocused();

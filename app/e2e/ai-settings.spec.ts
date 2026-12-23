@@ -9,6 +9,9 @@ import {
   waitForRoom,
 } from "./engineProbe.ts";
 
+/** Everything a provider bills for; saving a new key asks for the model list, which is not. */
+const MODEL_REQUESTS = /\/api\/(openai|anthropic)\/(?!v1\/models\?)/;
+
 test("one shared AI setup preserves the brief and keeps provider keys separate @phone", async ({
   page,
 }) => {
@@ -16,7 +19,7 @@ test("one shared AI setup preserves the brief and keeps provider keys separate @
   // Keep the Create card in place while clicking it on a first visit.
   await page.route("**/fixtures/", (route) => route.fulfill({ json: [] }));
   let providerCalls = 0;
-  await page.route(/\/api\/(openai|anthropic)\//, async (route) => {
+  await page.route(MODEL_REQUESTS, async (route) => {
     providerCalls++;
     await route.abort();
   });
@@ -87,7 +90,7 @@ test("AI settings pause only their own game interaction and preserve the agent d
 }) => {
   await isolateStorage(page);
   let providerCalls = 0;
-  await page.route(/\/api\/(openai|anthropic)\//, async (route) => {
+  await page.route(MODEL_REQUESTS, async (route) => {
     providerCalls++;
     await route.abort();
   });
@@ -168,7 +171,7 @@ test("AI settings settle a pending Agent attachment before saving @webkit-deskto
 }) => {
   await isolateStorage(page);
   let providerCalls = 0;
-  await page.route(/\/api\/(openai|anthropic)\//, async (route) => {
+  await page.route(MODEL_REQUESTS, async (route) => {
     providerCalls++;
     await route.abort();
   });
@@ -621,4 +624,83 @@ test("AI settings lets you choose an image provider and model separately from th
   await dialog.getByTestId("ai-settings-save").click();
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId("generate-model")).toHaveValue("gemini-3-pro-image");
+});
+
+test("a key is checked when it is saved, and a wrong one is not kept @webkit-desktop @phone", async ({
+  page,
+}, testInfo) => {
+  if (!testInfo.project.name.includes("iphone"))
+    await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  const checks: string[] = [];
+  let status = 401;
+  await page.route("**/api/openai/v1/models?*", (route) => {
+    checks.push(route.request().headers()["authorization"]!);
+    return route.fulfill({
+      status,
+      json: status === 200 ? {} : { error: { code: "invalid_api_key", message: "No." } },
+    });
+  });
+  const stored = () => page.evaluate(() => localStorage.getItem("monotio_agi.aiSettings"));
+  await page.goto("/");
+  await openAiSettings(page);
+  const dialog = page.getByTestId("ai-settings-dialog");
+  await dialog.getByTestId("provider-select").selectOption("openai");
+  await dialog.getByTestId("api-key-input").fill("banana");
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "OpenAI did not accept this key. Copy it again and save.",
+  );
+  await expect(dialog.getByRole("alert")).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: testInfo.outputPath("key-refused.png") });
+  expect(await stored()).toBeNull();
+
+  status = 200;
+  await dialog.getByTestId("api-key-input").fill("a-good-key");
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  expect(await stored()).toContain("a-good-key");
+
+  // The same key again asks nobody.
+  await openAiSettings(page);
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  expect(checks).toEqual(["Bearer banana", "Bearer a-good-key"]);
+});
+
+test("a key that cannot be checked is saved, and the dialog says so until Done @webkit-desktop @phone", async ({
+  page,
+}, testInfo) => {
+  if (!testInfo.project.name.includes("iphone"))
+    await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.route("**/api/anthropic/v1/models?*", (route) => route.abort());
+  await page.goto("/");
+  await openAiSettings(page);
+  const dialog = page.getByTestId("ai-settings-dialog");
+  await dialog.getByTestId("provider-select").selectOption("anthropic");
+  await dialog.getByTestId("api-key-input").fill("an-offline-key");
+  await dialog.getByTestId("ai-settings-save").click();
+  const note = dialog.getByTestId("ai-settings-note");
+  await expect(note).toHaveText(
+    "Saved. Anthropic could not be reached, so the key was not checked.",
+  );
+  await expect(note).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByTestId("ai-settings-cancel")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("key-unchecked.png") });
+  if (!testInfo.project.name.includes("iphone")) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(note).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: testInfo.outputPath("key-unchecked-390.png") });
+  }
+  expect(await page.evaluate(() => localStorage.getItem("monotio_agi.aiSettings"))).toContain(
+    "an-offline-key",
+  );
+  // A change after that can be saved like any other.
+  await dialog.getByTestId("effort-select").selectOption("low");
+  await expect(note).toHaveCount(0);
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  await openAiSettings(page);
+  await expect(dialog.getByTestId("effort-select")).toHaveValue("low");
 });

@@ -7,7 +7,7 @@ writes is a standard AGI resource.
 ## Connect a provider
 
 Add an OpenAI, Anthropic or Google Gemini API key in AI settings. The app talks to your provider directly from the
-browser. The key is saved in browser storage and sent only to the provider you choose, along with
+browser, and asks it once whether it accepts a new key when you save. The key is saved in browser storage and sent only to the provider you choose, along with
 the game content each request needs. [Security](../SECURITY.md) covers storage and data flow.
 
 Requests are billed to your account. Each task starts with a $5 budget that you can change, and one

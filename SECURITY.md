@@ -15,6 +15,7 @@ receive fixes before release; update to the latest patch within your minor.
 
 AGI IS HERE runs in the browser. Your provider key is stored in localStorage
 for the app's origin and sent to your chosen provider, OpenAI, Anthropic or Google Gemini.
+Saving a new key first asks that provider for its model list, to check the key.
 Production calls the provider directly; the development server proxies requests
 locally. Creating and remixing send relevant game source, messages, rendered
 previews and authoring conversation to that provider. Provider calls use your
