@@ -142,7 +142,8 @@ export function createInput(ctx: WorkerContext) {
       ctx.fns.postFrame();
       return;
     }
-    if (NAV_KEYS[key] === undefined && waitsForKey(msg)) return;
+    // The game reads no other key until an open key wait has its answer, so typing cannot come first.
+    if (!ctx.run.engine?.awaitingKey && NAV_KEYS[key] === undefined && waitsForKey(msg)) return;
     enterKey(key);
   }
 

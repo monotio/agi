@@ -253,3 +253,72 @@ test("an engine line update leaves newer letters that wait behind a key alone", 
   );
   assert.equal(game.line(), "d");
 });
+
+/** Everything LOGIC can wait for the player with, and the keys (numbers) and page answers (text) that end it. */
+const WAITS: Record<string, { script: string; answers: (number | string)[] }> = {
+  "a message": { script: `print("Again");`, answers: [13] },
+  "a menu": { script: `menu.input();`, answers: [27] },
+  "the inventory": { script: `set(f13); status();`, answers: [27] },
+  "a key wait": {
+    // The first loop reads the key that is unread, so the second one waits.
+    script: `first: if (!have.key()) { goto first; } assignn(v19, 0);
+             wait: if (!have.key()) { goto wait; }`,
+    answers: [13],
+  },
+  "get.string": { script: `get.string(1, "Name?", 10, 10, 10);`, answers: ["Rosella"] },
+  "get.num": { script: `get.num("How many?", v100);`, answers: ["7"] },
+  "save.game": { script: `save.game();`, answers: ["[]", 13, '{"value":"A"}', 13, "true"] },
+  "restore.game": { script: `restore.game();`, answers: ["[]", 27] },
+  "a restart confirmation": { script: `restart.game();`, answers: [27] },
+  "a quit confirmation": { script: `quit(0);`, answers: [27] },
+};
+for (const [label, { script, answers }] of Object.entries(WAITS))
+  test(`${label} can be answered while letters wait behind an unread key`, () => {
+    let now = 0;
+    const { ctx, control } = workerHarness(
+      gameContainer([
+        `if (!isset(f200)) {
+           set(f200); set.menu("File"); set.menu.item("Go", c1); submit.menu(); set(f14);
+           accept.input(); print("Welcome"); ${script} set(f201);
+         } return;`,
+      ]),
+      () => now,
+    );
+    const engine = ctx.run.engine!;
+    const send = (msg: WorkerInbound) => onWorkerMessage(ctx, msg);
+    const cycle = () => {
+      now += 1000;
+      ctx.fns.hostTick();
+    };
+    const letters = () => {
+      send({ type: "key", code: 65 });
+      send({ type: "edit", text: "a" });
+    };
+    const waiting = () =>
+      engine.modalKind !== null || engine.awaitingKey || engine.awaitingHostAnswer;
+    cycle();
+    assert.equal(engine.modalKind, "print");
+    send({ type: "key", code: 13 });
+    letters();
+    for (let i = 0; i < 3; i++) cycle();
+    assert.ok(waiting(), "the game waits");
+    for (const answer of answers) {
+      if (typeof answer === "number") {
+        letters();
+        send({ type: "key", code: answer });
+      } else {
+        const request = control.findLast((message) => message.type === "hostRequest")!;
+        assert.equal(request.id, ctx.run.hostRequests.hostRequestOutstanding?.id);
+        send({
+          type: "hostAnswer",
+          generation: ctx.run.generation,
+          id: request.id,
+          response: answer,
+        });
+      }
+      for (let i = 0; i < 3; i++) cycle();
+    }
+    assert.equal(waiting(), false, "the answer ended the wait");
+    assert.equal(engine.flags[201], 1, "and the game goes on");
+    assert.deepEqual(ctx.run.input.waitingTyping, [], "with nothing left waiting");
+  });
