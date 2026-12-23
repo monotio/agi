@@ -100,7 +100,7 @@ test("blocked stores still download current game and progress entry with explici
   const fresh = await browser.newContext();
   try {
     const imported = await fresh.newPage();
-    await imported.goto(page.url());
+    await imported.goto("/");
     await imported.getByTestId("game-zip-input").setInputFiles(result.path);
     await expect(imported.getByText(/added to your library.*Keep the original ZIP/)).toBeVisible();
     await imported.getByTestId("btn-resume-cached").click();
