@@ -1762,29 +1762,64 @@ test("closing before Discard acknowledges a never-flushed draft does not restore
   }
 });
 
-test("a recovered draft from an older update remains available without replacing the newer game", async () => {
-  const storage = journal();
-  const first = openProjectDrafts({
-    projectId: "draft-old-update",
-    lifetime: "initial",
-    journal: storage,
-    currentImage: () => "first-update",
+// A later update no longer makes the project read-only. An edit whose part the update left
+// alone stays an ordinary edit. An edit whose part the update changed waits beside the game,
+// and every other part stays editable.
+for (const updated of ["another part", "the same part"] as const)
+  test(`a recovered draft from an older update stays the creator's when the update changed ${updated}`, async () => {
+    const projectId = `draft-old-update-${updated.replaceAll(" ", "-")}`;
+    const storage = journal();
+    const game: Record<string, string> = { "logic:1": "first update", "logic:2": "room two" };
+    let image = "first-update";
+    const input = {
+      projectId,
+      lifetime: "initial",
+      journal: storage,
+      currentImage: () => image,
+      read: (key: string) => game[key],
+    };
+    const first = openProjectDrafts(input);
+    await first.ready;
+    first.stage([{ key: "logic:1", content: "older pending edit" }]);
+    first.dispose();
+    game[updated === "the same part" ? "logic:1" : "logic:2"] = "newer update";
+    image = "newer-update";
+
+    const reopened = openProjectDrafts(input);
+    try {
+      await reopened.ready;
+      const edit = { key: "logic:1", content: "older pending edit" };
+      assert.equal(reopened.status().error, "");
+      assert.equal(reopened.isBlocked(), false);
+      if (updated === "the same part") {
+        assert.deepEqual(reopened.waiting(), [edit]);
+        assert.deepEqual(reopened.changes(), [], "the newer game is not replaced");
+      } else {
+        assert.deepEqual(reopened.waiting(), []);
+        assert.deepEqual(reopened.changes(), [edit]);
+      }
+      reopened.stage([{ key: "notes", content: "typed after reopening" }]);
+      await reopened.flush();
+      assert.equal(
+        (records.get(`part-drafts/${projectId}/notes`) as { content?: unknown }).content,
+        "typed after reopening",
+      );
+    } finally {
+      reopened.dispose();
+    }
+    const again = openProjectDrafts(input);
+    try {
+      await again.ready;
+      assert.ok(
+        [...again.changes(), ...again.waiting()].some(
+          ({ content }) => content === "older pending edit",
+        ),
+        "the older edit outlives saving another part",
+      );
+    } finally {
+      again.dispose();
+    }
   });
-  await first.ready;
-  first.stage([{ key: "logic:1", content: "older pending edit" }]);
-  first.dispose();
-  const reopened = openProjectDrafts({
-    projectId: "draft-old-update",
-    lifetime: "initial",
-    journal: storage,
-    currentImage: () => "newer-update",
-  });
-  await reopened.ready;
-  assert.equal(reopened.changes()[0]?.content, "older pending edit");
-  assert.match(reopened.status().error, /another tab/);
-  await assert.rejects(reopened.flush(), /another tab/);
-  assert.equal(records.get("part-drafts/draft-old-update/logic:1"), undefined);
-});
 
 test("typing while drafts open preserves the newer buffer and rebases its receipt", async () => {
   const storage = journal();

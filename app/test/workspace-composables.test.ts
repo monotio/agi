@@ -42,7 +42,15 @@ function fakeSession(name: string, documents: Record<string, ProjectContent>) {
   const drafts = {
     ready: Promise.resolve(),
     changes: () => staged.map((change) => ({ ...change })),
-    status: () => ({ error: "", pending: false, busy: false, canUndo: false, canRedo: false }),
+    status: () => ({
+      error: "",
+      pending: false,
+      busy: false,
+      canUndo: false,
+      canRedo: false,
+      waiting: [],
+      unmatched: [],
+    }),
     stage(changes: readonly ProjectChange[]) {
       staged.push(...changes);
       for (const listener of draftListeners) listener();

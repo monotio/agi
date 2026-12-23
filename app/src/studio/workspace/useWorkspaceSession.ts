@@ -131,6 +131,10 @@ export function useWorkspaceSession(input: {
   let unsubscribe: (() => void) | undefined;
   let retired = false;
   const writeConflict = ref(false);
+  /** Parts whose unsaved edit waits because the game changed the same part. */
+  const waitingEdits = shallowRef<readonly string[]>([]);
+  /** Parts whose unsaved edit is kept though the game it was made on is unknown. */
+  const unmatchedEdits = shallowRef<readonly string[]>([]);
   const editingPaused = computed(() => writeConflict.value || engine.state.otherTab);
   watch(
     editingPaused,
@@ -272,6 +276,7 @@ export function useWorkspaceSession(input: {
       groupMetadata.value = { world: undefined, bindings: undefined };
       draftKeys = "";
       draftMembership.value = [];
+      waitingEdits.value = unmatchedEdits.value = [];
       draftError = "";
       sessionRef.value = next;
       if (active) {
@@ -525,7 +530,13 @@ export function useWorkspaceSession(input: {
     editor.canRedo.value = navigation.canRedo;
     if (!state.error && editor.error.value === draftError) editor.error.value = "";
     draftError = state.error;
-    editor.changeCount.value = parts.length;
+    if (state.waiting.join("\0") !== waitingEdits.value.join("\0"))
+      waitingEdits.value = state.waiting;
+    if (state.unmatched.join("\0") !== unmatchedEdits.value.join("\0"))
+      unmatchedEdits.value = state.unmatched;
+    // A waiting edit is unsaved work too: it counts, so Discard stays within reach.
+    const pendingCount = new Set([...parts, ...state.waiting]).size;
+    editor.changeCount.value = pendingCount;
     const context = ["words", "inventory", "bindings"].map(
       (key, index) => next[key] ?? languageBase.value[index],
     );
@@ -555,7 +566,7 @@ export function useWorkspaceSession(input: {
             ? "Saving…"
             : state.pending || state.busy
               ? "Draft saving…"
-              : parts.length
+              : pendingCount
                 ? "Draft saved"
                 : "Saved";
     if (state.error) {
@@ -946,6 +957,24 @@ export function useWorkspaceSession(input: {
       return JSON.stringify(renameRoomTitle({ ...world, rooms: world.rooms ?? {} }, room, title));
     });
   }
+  /** Stage typed changes. A part whose earlier edit waits keeps that edit and says so. */
+  function stageEdits(
+    owner: ProjectSession,
+    changes: readonly ProjectChange[],
+    transaction = false,
+  ): boolean {
+    const drafts = owner.drafts();
+    try {
+      if (transaction) drafts.stageTransaction(changes);
+      else drafts.stage(changes);
+      return true;
+    } catch (cause) {
+      const waiting = drafts.status().waiting;
+      if (!changes.some(({ key }) => waiting.includes(key))) throw cause;
+      editor.error.value = cause instanceof Error ? cause.message : String(cause);
+      return false;
+    }
+  }
   function edit(key: string, value: ProjectContent, transaction = false): void {
     const active = getConnection();
     if (!active || editingPaused.value) return;
@@ -978,8 +1007,7 @@ export function useWorkspaceSession(input: {
     editor.error.value = "";
     buildErrorLocation.value = undefined;
     const changes = editorChanges(key, value);
-    if (transaction) owner.drafts().stageTransaction(changes);
-    else owner.drafts().stage(changes);
+    if (!stageEdits(owner, changes, transaction)) return;
     const next = { ...optimistic.value };
     for (const change of changes) if (change.content !== null) next[change.key] = change.content;
     optimistic.value = next;
@@ -996,8 +1024,7 @@ export function useWorkspaceSession(input: {
     if (soundTempo(key) === tempo) edit(key, bytes);
     else {
       editor.error.value = "";
-      active.owner.drafts().stage(editorChanges(key, bytes));
-      draftChanged(true);
+      if (stageEdits(active.owner, editorChanges(key, bytes))) draftChanged(true);
     }
   }
   function soundTempo(key: string): number {
@@ -1227,10 +1254,13 @@ export function useWorkspaceSession(input: {
     document.addEventListener("visibilitychange", visibilityChanged);
 
   const unsavedEditsCallback = () => {
-    const buffers = {
+    const buffers: Record<string, ProjectContent> = {
       ...(session?.saveStatus().state === "saved" ? {} : snapshot.value?.documents()),
       ...optimistic.value,
     };
+    // An edit that waits is the creator's own text, kept apart from the game's part.
+    for (const { key, content } of session?.drafts().waiting() ?? [])
+      if (content !== null) buffers[key] = content;
     for (const [key, value] of Object.entries(buffers))
       if (key.startsWith("sound:"))
         for (const change of editorChanges(key, value, buffers["music"]))
@@ -1286,6 +1316,8 @@ export function useWorkspaceSession(input: {
     editorEpoch,
     sessionOpen,
     writeConflict,
+    waitingEdits,
+    unmatchedEdits,
     editingPaused,
     actionBusy,
     imageBusy,

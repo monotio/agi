@@ -1,4 +1,5 @@
 /** Unsaved edits are kept, shown and cleared part by part. */
+import { keptEditsNotice } from "../src/studio/workspace/workspacePending.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ProjectContent } from "../../src/authoring/projectContent.ts";
@@ -42,8 +43,72 @@ function game(parts: Record<string, ProjectContent>) {
       else documents.set(key, content);
       revision++;
     },
+    /** The game as it stands, for the store to compare before and after a change. */
+    capture() {
+      const frozen = new Map(documents);
+      return {
+        documentId: `game-${revision}`,
+        world: frozen.get("world"),
+        read: (key: string) => frozen.get(key),
+      };
+    },
+    /** The saved project as another page finds it. */
+    copy() {
+      const other = game(Object.fromEntries(documents));
+      other.restore(revision);
+      return other;
+    },
+    restore(to: number) {
+      revision = to;
+    },
   };
 }
+
+/** Change the game while the edits are open, as an applied Agent edit or an Update does. */
+function changeLive(
+  drafts: ReturnType<typeof openProjectDrafts>,
+  saved: ReturnType<typeof game>,
+  changes: Record<string, ProjectContent | undefined>,
+  applied?: readonly string[],
+) {
+  const before = saved.capture();
+  const revision = Number(before.documentId.slice(5));
+  for (const [key, content] of Object.entries(changes)) saved.change(key, content);
+  // One change to the game, however many parts it touched.
+  saved.restore(revision + 1);
+  drafts.rebase(before, saved.capture(), applied);
+}
+
+/** Rows as version 1.3.3 saved them: the whole game's identity and nothing about the part. */
+function storeReleasedRows(
+  projectId: string,
+  baseImage: string,
+  parts: Record<string, ProjectContent | string>,
+) {
+  const manifest = `part-drafts/${projectId}`;
+  records.set(manifest, {
+    projectId: manifest,
+    format: "monotio.agi.part-drafts",
+    version: 1,
+    keys: Object.keys(parts).sort(),
+  });
+  for (const [key, content] of Object.entries(parts))
+    records.set(`${manifest}/${key}`, {
+      projectId: `${manifest}/${key}`,
+      format: "monotio.agi.part-draft",
+      version: 1,
+      key,
+      lifetime: "initial",
+      receipt: `released-${key}`,
+      parent: null,
+      baseImage,
+      editVersion: 1,
+      content,
+    });
+}
+
+const contents = (changes: readonly { key: string; content: ProjectContent | null }[]) =>
+  Object.fromEntries(changes.map(({ key, content }) => [key, content]));
 
 function open(
   projectId: string,
@@ -128,4 +193,602 @@ test("Update clears the parts it applied and leaves every other edit's record", 
   } finally {
     reopened.dispose();
   }
+});
+
+// The journeys below are the ones that locked a project in 1.3.3. Each ends with the creator
+// still editing and saving.
+test("an unsaved edit in LOGIC 1 survives a room the AI builds, and the project stays editable", async () => {
+  const projectId = "parts-generated-room";
+  const storage = journal();
+  const saved = game({ "logic:1": "original", world: '{"rooms":{"1":{}}}' });
+  const editing = open(projectId, storage, saved);
+  await editing.ready;
+  editing.stage([{ key: "logic:1", content: "typed" }]);
+  await editing.flush();
+  editing.dispose();
+  // Play wrote a new room into the saved game without going through the edits.
+  saved.change("logic:2", "generated room");
+  saved.change("picture:2", "generated picture");
+  saved.change("world", '{"rooms":{"1":{},"2":{}}}');
+
+  const reopened = open(projectId, storage, saved);
+  try {
+    await reopened.ready;
+    assert.equal(reopened.isBlocked(), false);
+    assert.deepEqual(reopened.status().waiting, []);
+    assert.deepEqual(reopened.status().unmatched, []);
+    assert.equal(reopened.status().error, "");
+    assert.deepEqual(reopened.changes(), [{ key: "logic:1", content: "typed" }]);
+    reopened.stage([{ key: "logic:1", content: "typed again" }]);
+    await reopened.flush();
+    assert.equal(row(projectId, "logic:1")?.content, "typed again");
+    assert.equal(row(projectId, "logic:1")?.baseImage, saved.image());
+    const version = reopened.editVersion();
+    changeLive(reopened, saved, { "logic:1": "typed again" }, ["logic:1"]);
+    await reopened.clear(version, undefined, ["logic:1"]);
+    assert.deepEqual(reopened.changes(), []);
+    assert.equal(row(projectId, "logic:1"), undefined);
+  } finally {
+    reopened.dispose();
+  }
+});
+
+test("a character typed and taken back leaves nothing pending when the game changes", async () => {
+  const projectId = "parts-typed-back";
+  const storage = journal();
+  const saved = game({ "logic:1": "original" });
+  const editing = open(projectId, storage, saved);
+  await editing.ready;
+  editing.stage([{ key: "logic:1", content: "originalx" }]);
+  editing.stage([{ key: "logic:1", content: "original" }]);
+  await editing.flush();
+  editing.dispose();
+  saved.change("logic:2", "generated room");
+
+  const elsewhere = open(projectId, storage, saved);
+  await elsewhere.ready;
+  assert.equal(elsewhere.status().error, "");
+  assert.deepEqual(elsewhere.status().waiting, []);
+  // The record equals the game, so the workspace counts no change for it.
+  assert.deepEqual(elsewhere.changes(), [{ key: "logic:1", content: saved.read("logic:1") }]);
+  elsewhere.dispose();
+
+  // The game then changes that very part: the record holds nothing of the creator's.
+  saved.change("logic:1", "an Agent edit");
+  const reopened = open(projectId, storage, saved);
+  try {
+    await reopened.ready;
+    assert.equal(reopened.status().error, "");
+    assert.deepEqual(reopened.status().waiting, []);
+    assert.deepEqual(reopened.changes(), []);
+    reopened.stage([{ key: "logic:1", content: "an Agent edit, then mine" }]);
+    assert.equal(reopened.undo(), true);
+    assert.deepEqual(reopened.changes(), [{ key: "logic:1", content: "an Agent edit" }]);
+    await reopened.clear();
+  } finally {
+    reopened.dispose();
+  }
+});
+
+test("a project that 1.3.3 locked opens with every edit still there", async () => {
+  const projectId = "parts-released-lock";
+  const saved = game({
+    "logic:1": "original",
+    "logic:3": "same as the game",
+    notes: "plan",
+    world: '{"rooms":{"1":{}}}',
+  });
+  storeReleasedRows(projectId, saved.image(), {
+    "logic:1": "typed in 1.3.3",
+    "logic:3": "same as the game",
+    world: '{"rooms":{"1":{"title":"Hall"}}}',
+  });
+  saved.change("logic:2", "generated room");
+  saved.change("world", '{"rooms":{"1":{},"2":{}}}');
+
+  const storage = journal();
+  const opened = open(projectId, storage, saved);
+  try {
+    await opened.ready;
+    assert.equal(opened.isBlocked(), false, "no part of the project is read-only");
+    assert.equal(opened.status().error, "");
+    // 1.3.3 kept no record of LOGIC 1 as it was, so the creator is asked which version to keep.
+    assert.deepEqual(opened.waiting(), [{ key: "logic:1", content: "typed in 1.3.3" }]);
+    // The world has no editor of its own: the edit stays, and the creator is told.
+    assert.deepEqual(opened.status().unmatched, ["world"]);
+    assert.deepEqual(contents(opened.changes()), {
+      "logic:3": "same as the game",
+      world: '{"rooms":{"1":{"title":"Hall"}}}',
+    });
+    assert.equal(row(projectId, "logic:1")?.content, "typed in 1.3.3", "opening rewrites nothing");
+    assert.equal(row(projectId, "logic:1")?.baseImage, "game-0");
+    opened.stage([{ key: "notes", content: "still editable" }]);
+    await opened.flush();
+    assert.equal(row(projectId, "notes")?.content, "still editable");
+    assert.equal(row(projectId, "logic:1")?.content, "typed in 1.3.3");
+  } finally {
+    opened.dispose();
+  }
+  const again = open(projectId, storage, saved);
+  try {
+    await again.ready;
+    assert.deepEqual(again.waiting(), [{ key: "logic:1", content: "typed in 1.3.3" }]);
+    assert.equal(contents(again.changes())["notes"], "still editable");
+    await again.clear();
+    assert.equal(row(projectId, "logic:1"), undefined, "Discard also takes the waiting edit");
+  } finally {
+    again.dispose();
+  }
+});
+
+test("a row saved by 1.3.3 over the game as it still stands is an ordinary edit", async () => {
+  const projectId = "parts-released-current";
+  const saved = game({ "logic:1": "original" });
+  storeReleasedRows(projectId, saved.image(), { "logic:1": "typed in 1.3.3" });
+  const opened = open(projectId, journal(), saved);
+  try {
+    await opened.ready;
+    assert.deepEqual(opened.status().waiting, []);
+    assert.deepEqual(opened.changes(), [{ key: "logic:1", content: "typed in 1.3.3" }]);
+    // The next keystroke records the part, so a room built later leaves the edit alone.
+    opened.stage([{ key: "logic:1", content: "typed in 1.3.4" }]);
+    await opened.flush();
+    assert.equal(row(projectId, "logic:1")?.basePart, partBaseOf("original"));
+    await opened.clear();
+  } finally {
+    opened.dispose();
+  }
+});
+
+test("a damaged remembered part reads as unknown and never makes the project read-only", async () => {
+  const projectId = "parts-damaged-base";
+  const saved = game({ "logic:1": "original", notes: "plan" });
+  storeReleasedRows(projectId, saved.image(), { "logic:1": "typed", notes: "plan" });
+  for (const key of ["logic:1", "notes"])
+    Object.assign(records.get(`part-drafts/${projectId}/${key}`) as object, {
+      basePart: "not a hash",
+    });
+  saved.change("logic:2", "generated room");
+  const opened = open(projectId, journal(), saved);
+  try {
+    await opened.ready;
+    assert.equal(opened.isBlocked(), false);
+    assert.equal(opened.status().error, "");
+    assert.deepEqual(opened.waiting(), [{ key: "logic:1", content: "typed" }]);
+    assert.deepEqual(opened.changes(), [{ key: "notes", content: "plan" }]);
+    await opened.clear();
+  } finally {
+    opened.dispose();
+  }
+});
+
+test("a part changed in the game and in an edit waits while the rest of the project works", async () => {
+  const projectId = "parts-both-changed";
+  const storage = journal();
+  const saved = game({ "logic:1": "original", notes: "plan" });
+  const editing = open(projectId, storage, saved);
+  await editing.ready;
+  editing.stage([{ key: "logic:1", content: "my edit" }]);
+  await editing.flush();
+  editing.dispose();
+  saved.change("logic:1", "the game's edit");
+
+  const reopened = open(projectId, storage, saved);
+  try {
+    await reopened.ready;
+    assert.equal(reopened.isBlocked(), false);
+    assert.equal(reopened.status().error, "");
+    assert.deepEqual(reopened.status().waiting, ["logic:1"]);
+    assert.deepEqual(reopened.waiting(), [{ key: "logic:1", content: "my edit" }]);
+    assert.deepEqual(reopened.changes(), [], "Update has nothing of the waiting part to apply");
+
+    // Typing over the waiting part would replace the edit it holds.
+    assert.throws(
+      () => reopened.stage([{ key: "logic:1", content: "typed over it" }]),
+      /LOGIC 1 has an earlier unsaved edit/,
+    );
+    assert.throws(
+      () =>
+        reopened.stageTransaction([
+          { key: "notes", content: "with it" },
+          { key: "logic:1", content: "typed over it" },
+        ]),
+      /LOGIC 1 has an earlier unsaved edit/,
+    );
+    assert.deepEqual(reopened.changes(), []);
+
+    reopened.stage([{ key: "notes", content: "new plan" }]);
+    await reopened.flush();
+    const version = reopened.editVersion();
+    changeLive(reopened, saved, { notes: "new plan" }, ["notes"]);
+    await reopened.clear(version, undefined, ["notes"]);
+    assert.equal(row(projectId, "notes"), undefined);
+    assert.equal(row(projectId, "logic:1")?.content, "my edit", "Update left the waiting edit");
+    assert.deepEqual(reopened.waiting(), [{ key: "logic:1", content: "my edit" }]);
+  } finally {
+    reopened.dispose();
+  }
+  const again = open(projectId, storage, saved);
+  try {
+    await again.ready;
+    assert.deepEqual(again.waiting(), [{ key: "logic:1", content: "my edit" }]);
+    // The game returning to the text the edit was typed over ends the wait.
+    changeLive(again, saved, { "logic:1": "original" });
+    assert.deepEqual(again.waiting(), []);
+    assert.deepEqual(again.changes(), [{ key: "logic:1", content: "my edit" }]);
+    await again.clear();
+  } finally {
+    again.dispose();
+  }
+});
+
+test("an applied Agent edit leaves an open edit of the same part waiting, and Undo cannot replace it", async () => {
+  const projectId = "parts-live-both";
+  const storage = journal();
+  const saved = game({ "logic:1": "original", notes: "plan" });
+  const drafts = open(projectId, storage, saved);
+  try {
+    await drafts.ready;
+    drafts.stage([{ key: "notes", content: "new plan" }]);
+    drafts.stage([{ key: "logic:1", content: "my edit" }]);
+    changeLive(drafts, saved, { "logic:1": "the Agent's edit" });
+    assert.deepEqual(drafts.waiting(), [{ key: "logic:1", content: "my edit" }]);
+    assert.deepEqual(drafts.changes(), [{ key: "notes", content: "new plan" }]);
+    assert.throws(() => drafts.undo(), /LOGIC 1 has an earlier unsaved edit/);
+    assert.equal(drafts.status().canUndo, true);
+    assert.deepEqual(drafts.waiting(), [{ key: "logic:1", content: "my edit" }]);
+    await drafts.flush();
+    assert.equal(row(projectId, "logic:1")?.content, "my edit");
+    assert.equal(row(projectId, "logic:1")?.basePart, partBaseOf("original"));
+    assert.equal(row(projectId, "notes")?.baseImage, saved.image());
+  } finally {
+    drafts.dispose();
+  }
+  const reopened = open(projectId, storage, saved);
+  try {
+    await reopened.ready;
+    assert.deepEqual(reopened.waiting(), [{ key: "logic:1", content: "my edit" }]);
+    await reopened.clear();
+  } finally {
+    reopened.dispose();
+  }
+});
+
+test("an applied Agent edit replaces text the creator typed and took back", async () => {
+  const projectId = "parts-live-taken-back";
+  const saved = game({ "logic:1": "original" });
+  const drafts = open(projectId, journal(), saved);
+  try {
+    await drafts.ready;
+    drafts.stage([{ key: "logic:1", content: "originalx" }]);
+    drafts.stage([{ key: "logic:1", content: "original" }]);
+    drafts.endTyping();
+    changeLive(drafts, saved, { "logic:1": "the Agent's edit" });
+    assert.deepEqual(drafts.waiting(), []);
+    assert.deepEqual(drafts.changes(), [], "nothing hides the Agent's edit");
+    drafts.stage([{ key: "logic:1", content: "the Agent's edit and mine" }]);
+    assert.deepEqual(drafts.changes(), [{ key: "logic:1", content: "the Agent's edit and mine" }]);
+    await drafts.flush();
+    assert.equal(row(projectId, "logic:1")?.basePart, partBaseOf("the Agent's edit"));
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
+for (const saveLanded of [false, true])
+  test(`an edit Update put in the game stays recorded until the game save is durable (${saveLanded ? "save landed" : "save refused"})`, async () => {
+    const projectId = `parts-update-durable-${saveLanded}`;
+    const storage = journal();
+    const saved = game({ "logic:1": "original" });
+    const stored = saved.copy();
+    const drafts = open(projectId, storage, saved);
+    await drafts.ready;
+    drafts.stage([{ key: "logic:1", content: "my edit" }]);
+    await drafts.flush();
+    // Update applies the edit to the running game. Its save has not been confirmed.
+    changeLive(drafts, saved, { "logic:1": "my edit" }, ["logic:1"]);
+    await drafts.flush();
+    assert.equal(row(projectId, "logic:1")?.content, "my edit", "the record outlives the apply");
+    drafts.dispose();
+
+    if (saveLanded) stored.change("logic:1", "my edit");
+    const reopened = open(projectId, storage, stored);
+    try {
+      await reopened.ready;
+      assert.equal(reopened.status().error, "");
+      assert.deepEqual(reopened.status().waiting, []);
+      assert.deepEqual(reopened.changes(), [{ key: "logic:1", content: "my edit" }]);
+      assert.equal(row(projectId, "logic:1")?.content, "my edit");
+      await reopened.clear();
+    } finally {
+      reopened.dispose();
+    }
+  });
+
+test("typing that continued while Update ran stays an ordinary edit of the updated game", async () => {
+  const projectId = "parts-update-typing";
+  const storage = journal();
+  const saved = game({ "logic:1": "original" });
+  const drafts = open(projectId, storage, saved);
+  await drafts.ready;
+  drafts.stage([{ key: "logic:1", content: "applied" }]);
+  const version = drafts.editVersion();
+  drafts.stage([{ key: "logic:1", content: "applied and more" }]);
+  changeLive(drafts, saved, { "logic:1": "applied" }, ["logic:1"]);
+  assert.deepEqual(drafts.waiting(), []);
+  assert.deepEqual(drafts.changes(), [{ key: "logic:1", content: "applied and more" }]);
+  await drafts.clear(version, undefined, ["logic:1"]);
+  assert.deepEqual(drafts.changes(), [{ key: "logic:1", content: "applied and more" }]);
+  await drafts.flush();
+  drafts.dispose();
+  const reopened = open(projectId, storage, saved);
+  try {
+    await reopened.ready;
+    assert.deepEqual(reopened.waiting(), []);
+    assert.deepEqual(reopened.changes(), [{ key: "logic:1", content: "applied and more" }]);
+    await reopened.clear();
+  } finally {
+    reopened.dispose();
+  }
+});
+
+test("Undo pressed after Update, before its save is confirmed, stays a pending change", async () => {
+  const projectId = "parts-update-undo";
+  const storage = journal();
+  const saved = game({ "logic:1": "original" });
+  const drafts = open(projectId, storage, saved);
+  await drafts.ready;
+  drafts.stage([{ key: "logic:1", content: "applied" }]);
+  const version = drafts.editVersion();
+  changeLive(drafts, saved, { "logic:1": "applied" }, ["logic:1"]);
+  assert.equal(drafts.undo(), true);
+  await drafts.clear(version, undefined, ["logic:1"]);
+  assert.deepEqual(drafts.changes(), [{ key: "logic:1", content: "original" }]);
+  await drafts.flush();
+  drafts.dispose();
+  const reopened = open(projectId, storage, saved);
+  try {
+    await reopened.ready;
+    assert.deepEqual(reopened.changes(), [{ key: "logic:1", content: "original" }]);
+    await reopened.clear();
+  } finally {
+    reopened.dispose();
+  }
+});
+
+// Each row is one write the page can close after. Whatever the saved game then holds, the
+// creator's text is in the game, an ordinary edit, or a waiting edit.
+const journey = [
+  "typing",
+  "the edit's record",
+  "a room the AI built",
+  "the record on the new game",
+  "Update applying the edit",
+  "the record of the applied edit",
+  "a refused cleanup",
+  "the cleanup",
+] as const;
+for (const [last, name] of journey.entries())
+  for (const stored of ["first game", "game with the room", "updated game"] as const) {
+    if (last >= 6 && stored !== "updated game") continue;
+    test(`closing after ${name} loses nothing when storage holds the ${stored}`, async (t) => {
+      const projectId = `parts-close-${last}-${stored.replaceAll(" ", "-")}`;
+      const storage = journal();
+      const saved = game({ "logic:1": "original" });
+      const drafts = open(projectId, storage, saved);
+      await drafts.ready;
+      let version = 0;
+      const steps = [
+        () => drafts.stage([{ key: "logic:1", content: "my edit" }]),
+        () => drafts.flush(),
+        () => changeLive(drafts, saved, { "logic:2": "generated room" }),
+        () => drafts.flush(),
+        () => {
+          version = drafts.editVersion();
+          changeLive(drafts, saved, { "logic:1": "my edit" }, ["logic:1"]);
+        },
+        () => drafts.flush(),
+        async () => {
+          const set = records.set.bind(records);
+          const refuse = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+            if (key === `part-drafts/${projectId}`) throw new Error("cleanup refused");
+            return set(key, value);
+          });
+          await assert.rejects(drafts.clear(version, undefined, ["logic:1"]), /cleanup refused/);
+          refuse.mock.restore();
+        },
+        () => drafts.clear(version, undefined, ["logic:1"]),
+      ];
+      for (const step of steps.slice(0, last + 1)) await step();
+      drafts.dispose();
+
+      const found = game({ "logic:1": "original" });
+      if (stored !== "first game") found.change("logic:2", "generated room");
+      if (stored === "updated game") found.change("logic:1", "my edit");
+      const reopened = open(projectId, storage, found);
+      try {
+        await reopened.ready;
+        assert.equal(reopened.isBlocked(), false);
+        assert.equal(reopened.status().error, "");
+        const kept = [...reopened.changes(), ...reopened.waiting()].some(
+          ({ key, content }) => key === "logic:1" && content === "my edit",
+        );
+        assert.ok(kept || found.read("logic:1") === "my edit", "the creator's text is gone");
+        if (stored !== "updated game") assert.ok(kept, "the game never got the edit");
+        await reopened.flush();
+        await reopened.clear();
+      } finally {
+        reopened.dispose();
+      }
+    });
+  }
+
+test("a remix carries each edit's remembered part and any edit that waits", async () => {
+  const storage = journal();
+  const sourceId = "parts-remix-source";
+  const remixId = "parts-remix-copy";
+  const saved = game({ "logic:1": "original", notes: "plan" });
+  const source = open(sourceId, storage, saved);
+  await source.ready;
+  source.stage([{ key: "logic:1", content: "my edit" }]);
+  source.stage([{ key: "notes", content: "new plan" }]);
+  changeLive(source, saved, { "logic:1": "the game's edit" });
+  await source.flush();
+  assert.deepEqual(source.waiting(), [{ key: "logic:1", content: "my edit" }]);
+
+  const remix = openProjectDrafts({
+    projectId: remixId,
+    lifetime: "initial",
+    journal: storage,
+    currentImage: saved.image,
+    read: saved.read,
+    transferFrom: source,
+  });
+  try {
+    // The copy has both before it reads its own storage.
+    assert.deepEqual(remix.waiting(), [{ key: "logic:1", content: "my edit" }]);
+    assert.deepEqual(remix.changes(), [{ key: "notes", content: "new plan" }]);
+    await remix.ready;
+    await remix.flush();
+    assert.deepEqual(remix.waiting(), [{ key: "logic:1", content: "my edit" }]);
+    assert.deepEqual(remix.changes(), [{ key: "notes", content: "new plan" }]);
+    assert.equal(row(remixId, "logic:1")?.content, "my edit");
+    assert.equal(row(remixId, "logic:1")?.basePart, partBaseOf("original"));
+    assert.equal(row(remixId, "notes")?.basePart, partBaseOf("plan"));
+    assert.equal(row(sourceId, "logic:1"), undefined, "the original keeps no second copy");
+    // The first Update in the copy clears what it applied and leaves the waiting edit.
+    changeLive(remix, saved, { notes: "new plan" }, ["notes"]);
+    await remix.clear(0, undefined, ["notes"]);
+    assert.deepEqual(remix.changes(), []);
+    assert.deepEqual(remix.waiting(), [{ key: "logic:1", content: "my edit" }]);
+  } finally {
+    remix.dispose();
+    source.dispose();
+  }
+  const reopened = open(remixId, storage, saved);
+  try {
+    await reopened.ready;
+    assert.deepEqual(reopened.waiting(), [{ key: "logic:1", content: "my edit" }]);
+    assert.deepEqual(reopened.changes(), []);
+    await reopened.clear();
+  } finally {
+    reopened.dispose();
+  }
+});
+
+test("a remix carries an edit saved by 1.3.3 over an older game", async () => {
+  const storage = journal();
+  const sourceId = "parts-remix-released";
+  const remixId = "parts-remix-released-copy";
+  const saved = game({ "logic:1": "original" });
+  storeReleasedRows(sourceId, saved.image(), { "logic:1": "typed in 1.3.3" });
+  saved.change("logic:2", "generated room");
+  const source = open(sourceId, storage, saved);
+  await source.ready;
+  const remix = openProjectDrafts({
+    projectId: remixId,
+    lifetime: "initial",
+    journal: storage,
+    currentImage: saved.image,
+    read: saved.read,
+    transferFrom: source,
+  });
+  try {
+    await remix.ready;
+    await remix.flush();
+    assert.equal(remix.isBlocked(), false);
+    assert.deepEqual(remix.waiting(), [{ key: "logic:1", content: "typed in 1.3.3" }]);
+    assert.equal(row(remixId, "logic:1")?.content, "typed in 1.3.3");
+    await remix.clear();
+  } finally {
+    remix.dispose();
+    source.dispose();
+  }
+});
+
+for (const edited of ["old number", "new number"] as const)
+  test(`Change number carries an edit at the ${edited} and it reopens as an ordinary edit`, async () => {
+    const projectId = `parts-renumber-${edited.replace(" ", "-")}`;
+    const storage = journal();
+    const saved = game({ "logic:1": "room one", notes: "plan" });
+    const operation = {
+      from: "logic:1",
+      to: "logic:2",
+      commit: "move",
+      before: saved.image(),
+      after: "game-1",
+    };
+    const savedHistory = {
+      cursor: operation.commit,
+      commits: [
+        {
+          id: operation.commit,
+          parent: null,
+          label: "Change number",
+          origin: "logic" as const,
+          author: "creator" as const,
+          time: 0,
+          documents: {},
+          changed: [operation.from, operation.to],
+        },
+      ],
+    };
+    const input = {
+      projectId,
+      lifetime: "initial",
+      journal: storage,
+      currentImage: saved.image,
+      read: saved.read,
+    };
+    const drafts = openProjectDrafts(input);
+    await drafts.ready;
+    drafts.stage([{ key: "logic:1", content: "room one, edited" }]);
+    drafts.stage([{ key: "notes", content: "new plan" }]);
+    const version = drafts.editVersion();
+    await drafts.prepareRenumber(operation, version);
+    // The number change applies every edit and moves LOGIC 1 to LOGIC 2.
+    changeLive(
+      drafts,
+      saved,
+      { "logic:1": undefined, "logic:2": "room one, edited", notes: "new plan" },
+      ["logic:1", "logic:2", "notes"],
+    );
+    assert.equal(saved.image(), operation.after);
+    // The creator keeps typing while the number change saves.
+    const later = edited === "old number" ? operation.from : operation.to;
+    drafts.stage([{ key: later, content: "typed during the save" }]);
+    drafts.stage([{ key: "notes", content: "newer plan" }]);
+    await drafts.clear(version, operation);
+    const expected = { "logic:2": "typed during the save", notes: "newer plan" };
+    assert.deepEqual(contents(drafts.changes()), expected);
+    assert.deepEqual(drafts.waiting(), []);
+    await drafts.flush();
+    drafts.dispose();
+
+    // A room built afterwards changes the game around the moved edit.
+    saved.change("logic:3", "generated room");
+    const reopened = openProjectDrafts({ ...input, savedHistory });
+    try {
+      await reopened.ready;
+      assert.equal(reopened.isBlocked(), false);
+      assert.equal(reopened.status().error, "");
+      assert.deepEqual(reopened.waiting(), []);
+      assert.deepEqual(contents(reopened.changes()), expected);
+      await reopened.clear();
+    } finally {
+      reopened.dispose();
+    }
+  });
+
+test("the notice names each part whose edit is kept beside the game", () => {
+  assert.equal(keptEditsNotice([], []), "");
+  assert.equal(
+    keptEditsNotice(["logic:1"], []),
+    "LOGIC 1 changed in the game after your unsaved edit. Your edit is kept and typing in LOGIC 1 is paused. Download unsaved edits to read your edit.",
+  );
+  assert.equal(
+    keptEditsNotice(["logic:1", "notes"], ["world"]),
+    "LOGIC 1 and Notes changed in the game after your unsaved edits. Your edits are kept and typing in those parts is paused. Download unsaved edits to read them. World has an unsaved edit from an earlier version of the game. Update adds it to the game.",
+  );
 });

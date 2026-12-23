@@ -38,6 +38,7 @@ import EditorLoading from "./EditorLoading.vue";
 import ProjectTabs from "../host/ProjectTabs.vue";
 import { useWorkspaceDebug, type LogicEditorHandle } from "./useWorkspaceDebug.ts";
 import { useWorkspaceSession, type WorkspaceSessionHooks } from "./useWorkspaceSession.ts";
+import { keptEditsNotice } from "./workspacePending.ts";
 import { useWorkspaceParts } from "./useWorkspaceParts.ts";
 import { useWorkspaceLaunches } from "./useWorkspaceLaunches.ts";
 import { useWorkspaceRenumber } from "./useWorkspaceRenumber.ts";
@@ -190,6 +191,8 @@ const {
   editorEpoch,
   sessionOpen,
   writeConflict,
+  waitingEdits,
+  unmatchedEdits,
   editingPaused,
   actionBusy,
   imageBusy,
@@ -305,6 +308,7 @@ function phoneLayout(event: MediaQueryListEvent): void {
 }
 phoneQuery.addEventListener("change", phoneLayout);
 // A temporary fold never writes the saved dock setting. Opening Parts beside the Agent lasts only while the Agent is open.
+const keptEdits = computed(() => keptEditsNotice(waitingEdits.value, unmatchedEdits.value));
 const autoFoldParts = computed(
   () => props.creating && workspace.compactAgent.value && !editor.partsOpen.value,
 );
@@ -838,6 +842,15 @@ onBeforeUnmount(() => {
         "
       />
     </div>
+    <p
+      v-if="creating && keptEdits"
+      class="workspace-stage-note"
+      role="status"
+      data-testid="kept-edits"
+    >
+      <span>{{ keptEdits }}</span>
+      <UiButton size="sm" @click="editor.downloadUnsavedEdits">Download unsaved edits</UiButton>
+    </p>
     <!-- Back stays available while the editor fills the workspace. -->
     <p
       v-if="launchRecovery.error"

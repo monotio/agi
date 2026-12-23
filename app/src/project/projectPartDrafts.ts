@@ -25,7 +25,7 @@ import {
   type PartDraftRetirements,
   type RenumberReceipt,
 } from "./projectPartDraftRecords.ts";
-import { partBaseOf, samePartContent } from "./projectPartDraftRule.ts";
+import { judgePartDraft, partBaseOf, samePartContent } from "./projectPartDraftRule.ts";
 import { rebaseWorldDraft, sameWorldGameContent } from "./projectWorld.ts";
 import type { ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
 import type { ProjectHistoryState } from "../../../src/authoring/projectHistoryData.ts";
@@ -432,7 +432,8 @@ function recoveredJournalPart(
 }
 
 function relocateDraft(draft: PartDraft, key: string, parent: string | null): PartDraft {
-  const { renumber: _renumber, ...moved } = draft;
+  // The part it was typed over now lives at the new number, in the game its `baseImage` names.
+  const { renumber: _renumber, basePart: _basePart, ...moved } = draft;
   return {
     ...moved,
     key,
@@ -669,6 +670,12 @@ interface TransferredPartDraftSnapshot {
   readonly renumber?: ActiveDraftRenumber | undefined;
   readonly editVersion: number;
 }
+/** The game on one side of a change, with its parts when the caller can read them. */
+interface GameStep {
+  readonly documentId: string;
+  readonly world: ProjectContent | undefined;
+  read?(key: string): ProjectContent | undefined;
+}
 interface PartDraftTransferSource {
   isReady(): boolean;
   isBlocked(): boolean;
@@ -722,9 +729,12 @@ export function openProjectDrafts(input: {
   const localKeys = new Set<string>();
   const seedReceipts = new Map<string, string>();
   const unseededLocalBefore = new Map<string, { key: string; content: ProjectContent | null }>();
+  /** Edits kept although the part they were typed over is unknown and has no editor of its own. */
+  const unmatched = new Set<string>();
   const pendingRebases: {
-    before: { documentId: string; world: ProjectContent | undefined };
-    after: { documentId: string; world: ProjectContent | undefined };
+    before: GameStep;
+    after: GameStep;
+    applied?: readonly string[] | undefined;
   }[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let tail = Promise.resolve();
@@ -748,6 +758,13 @@ export function openProjectDrafts(input: {
   let typing: string | undefined;
   let creatorEditVersion = 0;
   let renumber: ActiveDraftRenumber | undefined;
+  /** The part a number change put at the new number, which a later edit there stands on. */
+  let landed: { readonly key: string; readonly base: PartBase } | undefined;
+  /** An edit that follows its part to a new number stands on the part the move put there. */
+  const relocate = (draft: PartDraft, key: string, parent: string | null): PartDraft => ({
+    ...relocateDraft(draft, key, parent),
+    ...(landed?.key === key ? { basePart: landed.base } : {}),
+  });
   let recoveredRenumber: RenumberReceipt | undefined;
   const savedCommits = savedHistoryAncestors(input.savedHistory);
   const observers = new Set<() => void>();
@@ -905,37 +922,84 @@ export function openProjectDrafts(input: {
     const key = journalKey(part);
     if (journalPart(key, storage.getItem(key))?.receipt === receipt) storage.removeItem(key);
   }
+  /** An edit inside a number change keeps the whole-game check until the move settles. */
+  function moving(draft: PartDraft): boolean {
+    const move = draft.renumber;
+    return (
+      move !== undefined &&
+      !(savedCommits.has(move.commit) && move.commit !== recoveredRenumber?.commit)
+    );
+  }
+  /** Judge one edit against its own part of the game as it stands. Writes nothing. */
+  function judge(draft: PartDraft): void {
+    const { key } = draft;
+    held.delete(key);
+    unmatched.delete(key);
+    const image = input.currentImage?.();
+    // A row that names no game at all stays as it is.
+    if (draft.basePart === undefined && (draft.baseImage === undefined || image === undefined))
+      return;
+    const game = readPart!(key);
+    const verdict = judgePartDraft({
+      key,
+      base:
+        draft.basePart !== undefined
+          ? draft.basePart
+          : draft.baseImage === image
+            ? partBaseOf(game)
+            : undefined,
+      game,
+      draft: draft.content,
+    });
+    if (verdict === "choose") held.set(key, "waiting");
+    else if (verdict === "remove") held.set(key, "removed");
+    else if (verdict === "keepUnmatched") unmatched.add(key);
+  }
+  function fromOlderGame(entry: Pick<TransferredPartDraftEntry, "baseImage">): boolean {
+    return (
+      entry.baseImage !== undefined &&
+      input.currentImage !== undefined &&
+      entry.baseImage !== input.currentImage()
+    );
+  }
+  /** An edit from an older game is carried when its own part can be judged. */
+  function carries(entry: Pick<TransferredPartDraftEntry, "baseImage" | "renumber">): boolean {
+    return !fromOlderGame(entry) || (readPart !== undefined && entry.renumber === undefined);
+  }
+  function carried(entry: TransferredPartDraftEntry): PartDraft {
+    const draft: PartDraft = {
+      projectId: `${manifest}/${entry.key}`,
+      format: "monotio.agi.part-draft",
+      version: 1,
+      key: entry.key,
+      lifetime: input.lifetime,
+      receipt: crypto.randomUUID(),
+      parent: null,
+      baseImage: fromOlderGame(entry)
+        ? entry.baseImage
+        : (input.currentImage?.() ?? entry.baseImage),
+      ...(entry.basePart === undefined ? {} : { basePart: entry.basePart }),
+      renumber: entry.renumber && { ...entry.renumber, owner: client },
+      editVersion: entry.recoveryVersion,
+      operation: entry.operation,
+      content: entry.content instanceof Uint8Array ? entry.content.slice() : entry.content,
+    };
+    drafts[entry.key] = draft;
+    if (readPart !== undefined && draft.renumber === undefined) judge(draft);
+    return draft;
+  }
   const initialTransfer = input.transferFrom?.synchronousTransferSnapshot();
   if (
     initialTransfer !== undefined &&
     !initialTransfer.blocked &&
     (initialTransfer.entries.length > 0 || initialTransfer.renumber !== undefined) &&
-    !initialTransfer.entries.some(
-      (entry) =>
-        entry.baseImage !== undefined &&
-        input.currentImage !== undefined &&
-        entry.baseImage !== input.currentImage(),
-    )
+    initialTransfer.entries.every(carries)
   ) {
     renumber = initialTransfer.renumber;
     if (renumber !== undefined) creatorEditVersion = initialTransfer.editVersion;
     // A carried part is a fallback until the remix checks its rows and journal receipts.
     for (const entry of initialTransfer.entries) {
-      const draft: PartDraft = {
-        projectId: `${manifest}/${entry.key}`,
-        format: "monotio.agi.part-draft",
-        version: 1,
-        key: entry.key,
-        lifetime: input.lifetime,
-        receipt: crypto.randomUUID(),
-        parent: null,
-        baseImage: input.currentImage?.() ?? entry.baseImage,
-        renumber: entry.renumber && { ...entry.renumber, owner: client },
-        editVersion: entry.recoveryVersion,
-        operation: entry.operation,
-        content: entry.content instanceof Uint8Array ? entry.content.slice() : entry.content,
-      };
-      drafts[entry.key] = draft;
+      const draft = carried(entry);
       if (renumber !== undefined) creatorVersions.set(entry.key, entry.editVersion);
       seedReceipts.set(entry.key, `seed/${draft.receipt}`);
       pending.add(entry.key);
@@ -1068,6 +1132,7 @@ export function openProjectDrafts(input: {
       ) {
         seedReceipts.delete(recovered.key);
         delete drafts[recovered.key];
+        held.delete(recovered.key);
         pending.delete(recovered.key);
         storage!.removeItem(journalKey(recovered.key));
       }
@@ -1268,6 +1333,14 @@ export function openProjectDrafts(input: {
     }
     const transferRebases = [...pendingRebases];
     for (const step of pendingRebases) {
+      if (readPart !== undefined) {
+        try {
+          reconcile(step.before, step.after, step.applied, true);
+        } catch {
+          // Every edit is still judged below against the game as it stands.
+        }
+        continue;
+      }
       for (const draft of Object.values(drafts)) {
         if (draft.baseImage !== step.before.documentId) continue;
         const rebasedDraft: PartDraft = {
@@ -1301,18 +1374,22 @@ export function openProjectDrafts(input: {
         move.before === input.currentImage?.() &&
         move.after === draft.baseImage &&
         (draft.key !== "world" || move.worldBefore !== undefined)
-      )
+      ) {
+        // The refused move never reached the game, so its part is the one `baseImage` names.
+        const { basePart: _moved, ...returned } = draft;
         drafts[draft.key] = {
-          ...draft,
+          ...returned,
           baseImage: move.before,
           content: move.worldBefore ?? draft.content,
         };
-      else inspectBase(draft);
+      } else if (readPart === undefined || moving(draft)) inspectBase(draft);
+      else judge(draft);
     }
     const clearProvisionalSeed = () => {
       for (const key of seedReceipts.keys()) {
         if (localKeys.has(key) || destinationKeys.has(key)) continue;
         delete drafts[key];
+        held.delete(key);
         pending.delete(key);
         storage?.removeItem(journalKey(key));
       }
@@ -1333,23 +1410,23 @@ export function openProjectDrafts(input: {
       }
       const rebasedEntries = transferred.entries.map((entry) => {
         let baseImage = entry.baseImage;
+        let basePart = entry.basePart;
         let content = entry.content;
         for (const step of transferRebases) {
           if (baseImage !== step.before.documentId) continue;
+          if (readPart !== undefined && basePart === undefined && step.before.read)
+            basePart = partBaseOf(step.before.read(entry.key));
           baseImage = step.after.documentId;
-          if (entry.key === "world")
-            content = rebaseWorldDraft(step.before.world, step.after.world, content);
+          if (entry.key !== "world") continue;
+          const merged = rebaseWorldDraft(step.before.world, step.after.world, content);
+          // A world edit merged with the game's change now stands on that game.
+          if (readPart !== undefined && !sameProjectContent(merged, content))
+            basePart = partBaseOf(step.after.world);
+          content = merged;
         }
-        return { ...entry, baseImage, content };
+        return { ...entry, baseImage, basePart, content };
       });
-      const staleTransfer =
-        transferred.blocked ||
-        rebasedEntries.some(
-          (entry) =>
-            entry.baseImage !== undefined &&
-            input.currentImage !== undefined &&
-            entry.baseImage !== input.currentImage(),
-        );
+      const staleTransfer = transferred.blocked || !rebasedEntries.every(carries);
       if (staleTransfer || rebasedEntries.length === 0) {
         clearProvisionalSeed();
         input.transferFrom.dispose();
@@ -1383,22 +1460,7 @@ export function openProjectDrafts(input: {
           >[] = [];
           for (const entry of rebasedEntries) {
             if (!localKeys.has(entry.key) && !seedReceipts.has(entry.key)) {
-              const draft: PartDraft = {
-                projectId: `${manifest}/${entry.key}`,
-                format: "monotio.agi.part-draft",
-                version: 1,
-                key: entry.key,
-                lifetime: input.lifetime,
-                receipt: crypto.randomUUID(),
-                parent: null,
-                baseImage: input.currentImage?.() ?? entry.baseImage,
-                renumber: entry.renumber && { ...entry.renumber, owner: client },
-                editVersion: entry.recoveryVersion,
-                operation: entry.operation,
-                content:
-                  entry.content instanceof Uint8Array ? entry.content.slice() : entry.content,
-              };
-              drafts[entry.key] = draft;
+              const draft = carried(entry);
               seedReceipts.set(entry.key, `seed/${draft.receipt}`);
               if (renumber !== undefined) creatorVersions.set(entry.key, entry.editVersion);
               pending.add(entry.key);
@@ -1588,7 +1650,7 @@ export function openProjectDrafts(input: {
       return recovery;
   }
   function waitingEdit(key: string): string {
-    return `${documentLabel(key)} has an earlier unsaved edit. Download your unsaved edits before changing it.`;
+    return `${documentLabel(key)} has an earlier unsaved edit, so changes to it are paused. Download unsaved edits to read that edit.`;
   }
   function stagedBase(
     key: string,
@@ -1766,7 +1828,9 @@ export function openProjectDrafts(input: {
       if (draft.renumber?.commit === operation.commit) {
         if (draft.renumber.applied) continue;
         if (draft.baseImage === operation.before && image === operation.after) {
-          if (draft.key === move?.from) drafts[draft.key] = { ...draft, baseImage: image };
+          // The edit lands on the moved game, whose part it now stands on.
+          const { basePart: _moved, ...landed } = draft;
+          if (draft.key === move?.from) drafts[draft.key] = { ...landed, baseImage: image };
           else {
             const content = contentAfterMove(draft, input.read?.("world"));
             if (content === undefined)
@@ -1774,7 +1838,7 @@ export function openProjectDrafts(input: {
                 "The game changed in another tab. Download your unsaved edits, then reopen.",
               );
             drafts[draft.key] = {
-              ...draft,
+              ...landed,
               content,
               receipt: crypto.randomUUID(),
               parent: receipts[draft.key] ?? null,
@@ -1924,7 +1988,7 @@ export function openProjectDrafts(input: {
                 throw new Error(moveConflictError);
               const moved =
                 source !== undefined && move !== undefined
-                  ? relocateDraft(source, move.to, null)
+                  ? relocate(source, move.to, null)
                   : undefined;
               if (move !== undefined && !later(move.to))
                 arriving = {
@@ -2024,7 +2088,7 @@ export function openProjectDrafts(input: {
       }
       if (move !== undefined) {
         if (movedSource !== undefined && sourceVersion > expectedEditVersion) {
-          const latest = relocateDraft(movedSource, move.to, moved?.receipt ?? null);
+          const latest = relocate(movedSource, move.to, moved?.receipt ?? null);
           drafts[move.to] = latest;
           creatorVersions.set(move.to, sourceVersion);
           if (latest.receipt !== moved?.receipt) {
@@ -2058,6 +2122,7 @@ export function openProjectDrafts(input: {
         history.splice(0, history.length, ...remaining);
       }
       if (move !== undefined && renumber?.operation.from === move.from) renumber = undefined;
+      if (move !== undefined) landed = undefined;
       if (expectedEditVersion === creatorEditVersion) {
         error = "";
         blocked = false;
@@ -2089,6 +2154,112 @@ export function openProjectDrafts(input: {
     return result;
   }
   const shown = () => Object.values(drafts).filter(({ key }) => !held.has(key));
+  /**
+   * Bring the edits onto a changed game. Each edit is judged against its own part. Without a
+   * reader for the game's parts, and inside a number change, the edits follow as a whole.
+   */
+  function reconcile(
+    before: GameStep,
+    after: GameStep,
+    applied?: readonly string[],
+    queued = false,
+  ): void {
+    const all = Object.values(drafts).filter(
+      (draft) => !queued || draft.baseImage === before.documentId,
+    );
+    const typedOver = (draft: PartDraft) =>
+      draft.baseImage === undefined || draft.baseImage === before.documentId;
+    const whole = readPart === undefined || renumber !== undefined;
+    if (whole && all.some((draft) => !held.has(draft.key) && !typedOver(draft))) return;
+    if (
+      readPart !== undefined &&
+      renumber?.operation.before === before.documentId &&
+      renumber.operation.after === after.documentId
+    ) {
+      const key = renumber.operation.to;
+      landed = { key, base: partBaseOf((after.read ?? readPart)(key)) };
+    }
+    const changes: ProjectChange[] = [];
+    const bases = new Map<string, PartBase | undefined>();
+    const follow = (draft: PartDraft, base: PartBase | undefined, merge = typedOver(draft)) => {
+      changes.push({
+        key: draft.key,
+        content:
+          draft.key === "world" && merge
+            ? rebaseWorldDraft(before.world, after.world, draft.content)
+            : draft.content,
+      });
+      if (readPart !== undefined) bases.set(draft.key, base);
+    };
+    const taken = new Set(applied);
+    for (const draft of all) {
+      const { key } = draft;
+      if (whole || moving(draft)) {
+        // The part a moving edit stands on is read again from the game it lands in.
+        if (typedOver(draft) && !held.has(key)) follow(draft, undefined);
+        continue;
+      }
+      if (draft.basePart === undefined && draft.baseImage === undefined) {
+        follow(draft, undefined);
+        continue;
+      }
+      const game = (after.read ?? readPart!)(key);
+      const base =
+        draft.basePart !== undefined
+          ? draft.basePart
+          : draft.baseImage === before.documentId
+            ? before.read
+              ? partBaseOf(before.read(key))
+              : key === "world"
+                ? partBaseOf(before.world)
+                : undefined
+            : draft.baseImage === after.documentId
+              ? partBaseOf(game)
+              : undefined;
+      held.delete(key);
+      unmatched.delete(key);
+      if (taken.has(key)) {
+        // Update wrote this part from this edit. Typing that went on meanwhile stands on it.
+        follow(draft, samePartContent(key, draft.content, game) ? base : partBaseOf(game));
+        continue;
+      }
+      const verdict = judgePartDraft({ key, base, game, draft: draft.content });
+      if (verdict === "hidden" || verdict === "keep") follow(draft, base);
+      else if (verdict === "remove") held.set(key, "removed");
+      else if (
+        key === "world" &&
+        base !== undefined &&
+        base === partBaseOf(before.read ? before.read(key) : before.world)
+      )
+        // The world merges field by field whenever the text it was typed over is at hand.
+        follow(draft, partBaseOf(game), true);
+      else if (verdict === "keepUnmatched") {
+        unmatched.add(key);
+        follow(draft, partBaseOf(game), false);
+      } else held.set(key, "waiting");
+    }
+    if (!changes.length) {
+      if (all.length) notify();
+      return;
+    }
+    const worldDraft = drafts["world"]?.content;
+    const originalWorld =
+      typeof worldDraft === "string" &&
+      renumber?.operation.before === before.documentId &&
+      renumber.operation.after === after.documentId
+        ? changes.find(({ key }) => key === "world")?.content === worldDraft
+          ? null
+          : worldDraft
+        : undefined;
+    stage(changes, false, originalWorld, bases);
+    for (const transaction of [...past, ...future])
+      for (const change of [...transaction.before, ...transaction.after])
+        if (change.key === "world")
+          Object.assign(change, {
+            content: rebaseWorldDraft(before.world, after.world, change.content),
+          });
+    notify();
+  }
   function backupJournals(): PartDraftJournalSample {
     const entries = new Map<string, string>();
     for (const key of pending) {
@@ -2307,46 +2478,20 @@ export function openProjectDrafts(input: {
         content,
       }));
     },
-    rebase(
-      before: { documentId: string; world: ProjectContent | undefined },
-      after: { documentId: string; world: ProjectContent | undefined },
-    ) {
+    /**
+     * The game changed under the edits. `applied` names the parts an Update wrote from them.
+     */
+    rebase(before: GameStep, after: GameStep, applied?: readonly string[]) {
       if (before.documentId === after.documentId || blocked) return;
-      if (!settledReady) pendingRebases.push({ before, after });
-      if (
-        Object.values(drafts).some(
-          (draft) => draft.baseImage !== undefined && draft.baseImage !== before.documentId,
-        )
-      )
-        return;
-      const changes = Object.values(drafts).map((draft) => ({
-        key: draft.key,
-        content:
-          draft.key === "world"
-            ? rebaseWorldDraft(before.world, after.world, draft.content)
-            : draft.content,
-      }));
-      if (!changes.length) return;
-      const worldDraft = drafts["world"]?.content;
-      const originalWorld =
-        typeof worldDraft === "string" &&
-        renumber?.operation.before === before.documentId &&
-        renumber.operation.after === after.documentId
-          ? changes.find(({ key }) => key === "world")?.content === worldDraft
-            ? null
-            : worldDraft
-          : undefined;
-      stage(changes, false, originalWorld);
-      for (const transaction of [...past, ...future])
-        for (const change of [...transaction.before, ...transaction.after])
-          if (change.key === "world")
-            Object.assign(change, {
-              content: rebaseWorldDraft(before.world, after.world, change.content),
-            });
-      notify();
+      if (!settledReady) pendingRebases.push({ before, after, applied });
+      reconcile(before, after, applied);
     },
     status() {
       return {
+        /** Parts whose edit waits for the creator to choose a version. */
+        waiting: Object.keys(drafts).filter((key) => held.get(key) === "waiting"),
+        /** Parts whose edit stays although the game it was typed over is unknown. */
+        unmatched: Object.keys(drafts).filter((key) => unmatched.has(key)),
         busy,
         pending:
           pending.size > 0 || pendingRetirement !== undefined || recoveredRenumber !== undefined,
