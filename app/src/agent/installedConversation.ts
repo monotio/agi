@@ -132,8 +132,9 @@ export async function createInstalledConversation(options: {
     },
     flush: () => tail,
     submit: unavailable,
+    drafts: unavailable,
     undo: unavailable,
-    restore: unavailable,
+    redo: unavailable,
   };
   const agent = createWorkspaceAgent({
     session,

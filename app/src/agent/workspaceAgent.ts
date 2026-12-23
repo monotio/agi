@@ -92,6 +92,8 @@ import { validateToolArguments } from "../../../src/agent/schemaValidate.ts";
 import type { ProjectChange } from "../../../src/authoring/projectContent.ts";
 import type { ImageCel } from "../../../src/creative/imageOperations.ts";
 import { PROFILES } from "../../../src/runtime/profile.ts";
+import { documentLabel } from "../../../src/logic/numberedLabels.ts";
+import { projectLabelContext } from "../shell/projectLabelContext.ts";
 import { colourIdForProfile, colourTableForProfile } from "../../../src/runtime/colourTables.ts";
 import { parseWordsTok } from "../../../src/logic/words.ts";
 import { disassembleLogic } from "../../../src/logic/disassembler.ts";
@@ -224,10 +226,11 @@ export type ConversationSession = Pick<
   | "allowMissingRooms"
   | "chats"
   | "closed"
+  | "drafts"
   | "flush"
   | "history"
   | "model"
-  | "restore"
+  | "redo"
   | "saveChats"
   | "submit"
   | "subscribe"
@@ -669,6 +672,7 @@ export function createWorkspaceAgent(options: Options) {
   }
   let closing = false;
   session.subscribe(() => {
+    undone = undefined;
     if (session.closed) {
       if (closing) return;
       closing = true;
@@ -2520,49 +2524,101 @@ export function createWorkspaceAgent(options: Options) {
     chat.messages.push({ id: messageId, role: "user", text, taskId, delivery: "queued" });
     return messageId;
   }
-  async function checkpoint(messageId: string, mode: "undo" | "restore") {
-    await setAside();
-    const message = store.chats
-      .flatMap((chat) => chat.messages)
-      .find((message) => message.id === messageId);
-    if (!message?.commit || !message.beforeCommit || message.beforeCommit === message.commit)
-      throw new Error("This message has no applied changes.");
-    const chat = store.chats.find((entry) => entry.messages.includes(message))!;
-    async function recordDecision(result: unknown) {
-      const status =
-        result && typeof result === "object" && "status" in result ? result.status : "unchanged";
-      action(chat, mode, { messageId, checkpoint: message!.beforeCommit, outcome: status });
-      await save();
-      return result;
+  /**
+   * Messages whose change is no longer in the game, read from History so that every way to undo
+   * counts, and whether Redo can bring it back: only while its parts still hold what they held
+   * before it. A change whose way back was pruned counts as applied.
+   */
+  let undone: ReadonlyMap<string, boolean> | undefined;
+  function undoneMessages(): ReadonlyMap<string, boolean> {
+    if (undone) return undone;
+    const { commits, cursor, future } = session.history.capture();
+    const versions = new Map(commits.map((commit) => [commit.id, commit]));
+    const version = (id: string | null | undefined) => (id ? versions.get(id) : undefined);
+    const found = new Map<string, boolean>();
+    for (const message of store.chats.flatMap((chat) => chat.messages)) {
+      const own = version(message.commit);
+      const before = version(message.beforeCommit);
+      if (!own || !before || own === before) continue;
+      const holds = (at: typeof own, side: typeof own) =>
+        own.changed.every((key) => at.documents[key] === side.documents[key]);
+      // The latest version that holds either side of the change decides.
+      let at = version(cursor);
+      while (at?.parent && !holds(at, own) && !holds(at, before)) at = version(at.parent);
+      if (at ? !holds(at, own) : future.includes(own.id))
+        found.set(message.id, holds(version(cursor)!, before));
     }
-    if (mode === "restore") return recordDecision(await session.restore(message.beforeCommit));
-    const history = session.history.capture();
-    if (history.cursor === message.commit) return recordDecision(await session.undo());
-    const commit = history.commits.find((commit) => commit.id === message.commit)!;
-    const parent = history.commits.find((entry) => entry.id === message.beforeCommit);
-    if (!commit || !parent) throw new Error("This checkpoint has been pruned from History.");
-    const snapshot = session.model.capture();
-    const changes = commit.changed.map((key) => {
-      const now = snapshot.read(key)?.content;
-      const hash = commit.documents[key];
-      const after = hash ? history.blobs[hash] : undefined;
-      if (
-        typeof now === "string" || typeof after === "string"
-          ? now !== after
-          : now?.toString() !== after?.toString()
-      )
-        throw new Error(`Later edits changed ${key}. Use Restore to before this.`);
-      const before = parent.documents[key];
-      return { key, content: before ? history.blobs[before]! : null };
-    });
-    return recordDecision(
-      await session.submit({
-        proposal: session.model.propose(snapshot, "Undo message", changes),
-        label: "Undo message",
+    return (undone = found);
+  }
+  /** Take a message's change back, or bring it again, and leave later edits to other parts alone. */
+  async function moveChange(messageId: string, direction: "undo" | "redo") {
+    await setAside();
+    const chat = store.chats.find((entry) => entry.messages.some(({ id }) => id === messageId));
+    const message = chat?.messages.find(({ id }) => id === messageId);
+    if (
+      !chat ||
+      !message?.commit ||
+      !message.beforeCommit ||
+      message.beforeCommit === message.commit
+    )
+      throw new Error("This message has no applied changes.");
+    const { commits, cursor, future, blobs } = session.history.capture();
+    const own = commits.find((commit) => commit.id === message.commit);
+    const before = commits.find((commit) => commit.id === message.beforeCommit);
+    if (!own || !before) throw new Error("This checkpoint has been pruned from History.");
+    const [from, to] = direction === "undo" ? [own, before] : [before, own];
+    const content = (side: typeof own, key: string) => {
+      const hash = side.documents[key];
+      return hash ? blobs[hash] : undefined;
+    };
+    const next = direction === "undo" ? cursor === own.id : future[0] === own.id;
+    const typed = session.drafts().status();
+    let result;
+    // Undo and Redo of the whole game take unsaved typing first, which this message is not about.
+    if (next && !typed.canUndo && !typed.canRedo) result = await session[direction]();
+    else {
+      const snapshot = session.model.capture();
+      const changes = own.changed.map((key) => {
+        const now = snapshot.read(key)?.content;
+        const expected = content(from, key);
+        if (
+          typeof now === "string" || typeof expected === "string"
+            ? now !== expected
+            : now?.toString() !== expected?.toString()
+        ) {
+          const names = projectLabelContext(snapshot.documents(), PROFILES[options.profileId]);
+          throw new Error(
+            `Later edits changed ${documentLabel(key, names)}. Open Project history to go back.`,
+          );
+        }
+        return { key, content: content(to, key) ?? null };
+      });
+      const label = direction === "undo" ? "Undo message" : "Redo message";
+      result = await session.submit({
+        proposal: session.model.propose(snapshot, label, changes),
+        label,
         author: "creator",
         origin: "history",
-      }),
-    );
+      });
+    }
+    // A change that leaves errors behind is made all the same, and Create lists them.
+    if (result && undoneMessages().has(messageId) !== (direction === "undo")) {
+      const problem =
+        "review" in result
+          ? result.review.messages[0]
+          : result.diagnostics.find((entry) => entry.severity === "error")?.message;
+      throw new Error(
+        problem
+          ? `${problem} Open Project history to go back.`
+          : "This change needs a fresh room. Return to the room and retry.",
+      );
+    }
+    action(chat, direction === "undo" ? "undo" : "restore", {
+      messageId,
+      checkpoint: to.id,
+      outcome: result?.status ?? "unchanged",
+    });
+    await save();
   }
   return {
     current,
@@ -2639,6 +2695,7 @@ export function createWorkspaceAgent(options: Options) {
       });
     },
     reviewOutcome(messageId: string): string | undefined {
+      if (undoneMessages().has(messageId)) return "Undone";
       return (
         reviewOutcomes.get(messageId) ??
         (store.chats.some((chat) =>
@@ -2827,10 +2884,13 @@ export function createWorkspaceAgent(options: Options) {
       await save();
     },
     undoMessage(messageId: string) {
-      return checkpoint(messageId, "undo");
+      return moveChange(messageId, "undo");
     },
-    restoreBefore(messageId: string) {
-      return checkpoint(messageId, "restore");
+    redoMessage(messageId: string) {
+      return moveChange(messageId, "redo");
+    },
+    canRedo(messageId: string): boolean {
+      return undoneMessages().get(messageId) === true;
     },
     stop() {
       activeRun?.stop();

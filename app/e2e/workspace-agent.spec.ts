@@ -258,6 +258,21 @@ for (const size of [{ width: 1440, height: 900 }]) {
     await page.getByRole("button", { name: "Undo this", exact: true }).click();
     await expect.poll(async () => (await documents(page))["logic:1"]).toBe(before["logic:1"]);
     expect((await documents(page))["picture:1"]).toBe(before["picture:1"]);
+    const outcome = page.getByTestId("agent-review-outcome");
+    await expect(outcome).toHaveText("Undone");
+    await expect(page.getByRole("button", { name: "Undo this", exact: true })).toHaveCount(0);
+    await page.getByTestId("agent-redo").scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: test.info().outputPath(`undone-${size.width}x${size.height}.png`),
+      animations: "disabled",
+    });
+    await page.getByTestId("agent-redo").click();
+    await expect.poll(async () => (await documents(page))["logic:1"]).not.toBe(before["logic:1"]);
+    await expect(outcome).toHaveText("Applied");
+    // The game's own Undo says so on the message too.
+    await page.getByTestId("workspace-undo").click();
+    await expect(outcome).toHaveText("Undone");
+    await expect.poll(async () => (await documents(page))["logic:1"]).toBe(before["logic:1"]);
     await page.getByTestId("agent-message").fill("Add a welcome sign");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByTestId("agent-review")).toBeVisible();

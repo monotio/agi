@@ -1209,7 +1209,9 @@ onBeforeUnmount(() => {
           >
             <UiChip
               v-if="agent?.reviewOutcome(message.id)"
-              :tone="message.commit ? 'ok' : 'neutral'"
+              :tone="
+                message.commit && agent.reviewOutcome(message.id) !== 'Undone' ? 'ok' : 'neutral'
+              "
               data-testid="agent-review-outcome"
               >{{ agent.reviewOutcome(message.id) }}</UiChip
             >
@@ -1237,19 +1239,23 @@ onBeforeUnmount(() => {
             class="agent-panel__checkpoints"
           >
             <UiButton
+              v-if="agent?.reviewOutcome(message.id) !== 'Undone'"
               size="sm"
               variant="ghost"
               class="agent-panel__checkpoint-btn"
-              :disabled="!creating || busy || editor.readOnly.value"
+              :disabled="busy || editor.readOnly.value"
               @click="action(() => agent?.undoMessage(message.id))"
               >Undo this</UiButton
-            ><UiButton
+            >
+            <UiButton
+              v-else-if="agent.canRedo(message.id)"
               size="sm"
               variant="ghost"
               class="agent-panel__checkpoint-btn"
-              :disabled="!creating || busy || editor.readOnly.value"
-              @click="action(() => agent?.restoreBefore(message.id))"
-              >Restore to before this</UiButton
+              data-testid="agent-redo"
+              :disabled="busy || editor.readOnly.value"
+              @click="action(() => agent?.redoMessage(message.id))"
+              >Redo</UiButton
             >
           </div>
         </article>

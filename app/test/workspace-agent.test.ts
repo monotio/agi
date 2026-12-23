@@ -2135,7 +2135,7 @@ test("New chat isolates requests, resume retains transcript and background tasks
   assert.ok(agent.chats().some((chat) => chat.title === "Built room 3" && chat.background));
   session.dispose();
 });
-test("notes are read by every chat, agent updates are versioned, and Restore returns to before a message", async () => {
+test("notes are read by every chat, agent updates are versioned, and Undo on a message takes them back", async () => {
   const { session, agent, sent } = fixture();
   await agent.send("notes lesson");
   await agent.approve();
@@ -2143,7 +2143,7 @@ test("notes are read by every chat, agent updates are versioned, and Restore ret
   agent.newChat();
   await agent.send("Read notes");
   assert.ok(sent.at(-1)!.includes("Keep the tone friendly."));
-  await agent.restoreBefore(message);
+  await agent.undoMessage(message);
   assert.equal(session.model.capture().read("notes"), undefined);
   session.dispose();
 });
@@ -3171,7 +3171,7 @@ for (const provider of ["openai", "anthropic"] as const) {
     assert.match(JSON.stringify(reopened.current().transcript), /approve/);
     const message = reopened.current().messages.find((entry) => entry.commit)!;
     await reopened.undoMessage(message.id);
-    await reopened.restoreBefore(message.id);
+    await reopened.redoMessage(message.id);
     await reopened.send("What changed?");
     assert.match(JSON.stringify(bodies.at(-1)), /monotio.agi.user-action/);
     assert.match(JSON.stringify(bodies.at(-1)), /undo/);
@@ -4704,7 +4704,7 @@ for (const alreadyEqual of [false, true])
           .commits.find((commit) => commit.messageId === message.id)!;
         assert.equal(message.commit, own.id);
         assert.equal(message.beforeCommit, own.parent);
-        await assert.rejects(agent.undoMessage(message.id), /Later edits changed tests/);
+        await assert.rejects(agent.undoMessage(message.id), /Later edits changed Tests\./);
         assert.equal(session.model.capture().read("tests")!.content, doc(2));
       }
     } finally {

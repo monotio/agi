@@ -65,7 +65,7 @@ The same conversation follows you between Play and Create.
   left edge and baseline, so a jump between poses stays visible.
 - Previews of pictures, animation frames, sounds and source appear beside the conversation. A
   coordinated change applies as one History commit, or turn on **Auto-approve** for the current game
-  session.
+  session. **Undo this** takes an applied change back, and **Redo** brings it again.
 - Start task chats, or resume earlier ones. The game's **Notes** give every chat its style and
   rules. Private project backups keep the chats.
 - Attach reference images for rooms and actors. The agent gets a thumbnail of each and looks closer
