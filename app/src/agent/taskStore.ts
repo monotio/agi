@@ -19,6 +19,8 @@ interface KeptTask {
   content?: AgentTaskContent;
   waiting: boolean;
   removed: boolean;
+  /** The last write was refused, so the record is older than the task. */
+  refused?: boolean;
   writing?: Promise<void>;
 }
 
@@ -42,12 +44,15 @@ export type TaskStore = ReturnType<typeof openTaskStore>;
 
 /**
  * `game` names the game as it is now: a built-in game becomes a remix with its first change, and
- * its tasks move along. `failed` hears whether this tab's last write of a task was refused.
+ * its tasks move along. `failed` hears whether any task of this tab is newer than its record.
  */
 export function openTaskStore(game: () => TaskGame, failed: (failed: boolean) => void) {
   const kept = new Map<string, KeptTask>();
   let closed = false;
 
+  function report(): void {
+    failed([...kept.values()].some((task) => task.refused));
+  }
   async function write(taskId: string, task: KeptTask, ready?: Promise<unknown>): Promise<void> {
     // The chat that holds the request is saved before the task that refers to it.
     await ready?.catch(() => {});
@@ -58,11 +63,12 @@ export function openTaskStore(game: () => TaskGame, failed: (failed: boolean) =>
           previous: task.key,
           newest: task.key === undefined,
         });
-        failed(false);
+        task.refused = false;
       } catch (error) {
         // A removed game keeps no tasks; anything else leaves the last good record in place.
-        if (!(error instanceof ProjectDeletedError)) failed(true);
+        if (!(error instanceof ProjectDeletedError)) task.refused = true;
       }
+      report();
     }
   }
   function begin(taskId: string, task: KeptTask, ready?: Promise<unknown>): Promise<void> {
@@ -102,6 +108,7 @@ export function openTaskStore(game: () => TaskGame, failed: (failed: boolean) =>
       }
       kept.delete(taskId);
       task.lock.release();
+      report();
     },
     /** Let go of a task this tab cannot show; its record stays for a page that can. */
     leave(taskId: string): void {

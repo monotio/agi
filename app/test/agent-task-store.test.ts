@@ -211,6 +211,24 @@ test("a refused write leaves the task running and says to keep the tab open, unt
   session.dispose();
 });
 
+test("the notice about one unstored task stays while another task is stored, and ends with its own task", async (t) => {
+  const { session, agent } = await openAgent();
+  scriptProvider(t, "anthropic", [write(1, LOOK), "CUT", "CUT", "CUT"]);
+  refuseRecords(t, (value) => value.changes.length > 0);
+  await assert.rejects(agent.send("Describe the room"));
+  await waitUntil(() => agent.notice.includes(NOTICE), "no notice for the refused write");
+  const first = agent.current().id;
+  agent.newChat();
+  await assert.rejects(agent.send("Make a cellar"));
+  await waitUntil(() => browser.tasks().length === 2, "the second task was not stored");
+  await session.flush();
+  assert.ok(agent.notice.includes(NOTICE));
+  agent.resume(first);
+  await agent.cancel();
+  assert.ok(!agent.notice.includes(NOTICE));
+  session.dispose();
+});
+
 test("a store too full for the conversation still takes the work, and a refused step leaves the last good record", async (t) => {
   const { session, agent } = await openAgent();
   scriptProvider(t, "anthropic", [
