@@ -295,6 +295,8 @@ export function createWorkspaceEditor(engine: EngineApi) {
   const canUndo = ref(false);
   const canRedo = ref(false);
   const busy = ref(false);
+  /** While busy: a press of Undo or Redo now waits for the running Update, then runs. */
+  const stepsWait = ref(false);
   const historyStep =
     shallowRef<(direction: "undo" | "redo", review?: ComputedRoomRemovalReview) => Promise<void>>();
   const error = ref("");
@@ -569,6 +571,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     canUndo,
     canRedo,
     busy,
+    stepsWait,
     historyStep,
     error,
     exitRefusal,

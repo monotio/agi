@@ -510,6 +510,39 @@ for (const presses of [1, 2])
     }
   });
 
+// The toolbar's Undo and Redo can be pressed exactly while a press would wait for the running
+// Update. During any other action a press would do nothing, so they stay disabled.
+test("a press of Undo waits only while an Update runs, and the toolbar is told so", async () => {
+  const owner = openSession("workspace-undo-waits-flag");
+  const h = harness(owner);
+  try {
+    await saveDraft(owner, "// first\nreturn;");
+    assert.equal(h.editor.stepsWait.value, false);
+    const saving = blockDraftAction(owner, "flush");
+    const update = h.editor.update.value!(false);
+    await saving.waitFor(update);
+    assert.equal(h.editor.busy.value, true);
+    assert.equal(h.editor.stepsWait.value, true);
+    saving.release();
+    await update;
+    assert.equal(h.editor.busy.value, false);
+    assert.equal(h.editor.stepsWait.value, false);
+
+    await saveDraft(owner, "// second\nreturn;");
+    const clearing = blockDraftAction(owner, "clear");
+    const discard = h.editor.discardDrafts.value!();
+    await clearing.waitFor(discard);
+    assert.equal(h.editor.busy.value, true);
+    assert.equal(h.editor.stepsWait.value, false);
+    clearing.release();
+    await discard;
+    assert.equal(h.editor.stepsWait.value, false);
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
 test("Undo pressed while an Update fails undoes nothing else, and the failure shows", async () => {
   const owner = openSession("workspace-undo-during-failed-update");
   const h = harness(owner);

@@ -206,6 +206,7 @@ export function useWorkspaceSession(input: {
     const active = connection.value;
     if (owner.closed) {
       busyActions.clear();
+      hostingSteps.value = false;
       active?.pendingWorldEdits.clear();
     }
     const capture = owner.capture();
@@ -290,6 +291,7 @@ export function useWorkspaceSession(input: {
         : undefined;
       connection.value = active;
       busyActions.clear();
+      hostingSteps.value = false;
       sessionOpen.value = session !== null;
       historySummary.update(undefined);
       optimistic.value = {};
@@ -447,6 +449,8 @@ export function useWorkspaceSession(input: {
   const imageBusy = ref(false);
   const busyActions = shallowReactive(new Set<symbol>());
   const actionBusy = computed(() => busyActions.size > 0);
+  /** An Update or a history step of this connection is running and takes presses of Undo. */
+  const hostingSteps = ref(false);
   /**
    * Marks an action as running until the returned function is called. An Update or a history
    * step hosts the Undo and Redo pressed while it runs: when it ends well the first of them
@@ -459,12 +463,16 @@ export function useWorkspaceSession(input: {
   ): (failed?: boolean) => void {
     const token = Symbol();
     busyActions.add(token);
-    if (hostsSteps) active.stepHost = token;
+    if (hostsSteps) {
+      active.stepHost = token;
+      hostingSteps.value = true;
+    }
     return (failed = false) => {
       const current = ownsConnection(active);
       if (current) busyActions.delete(token);
       if (active.stepHost !== token) return;
       active.stepHost = undefined;
+      if (current) hostingSteps.value = false;
       const next =
         current && !failed && !busyActions.size ? active.waitingSteps.shift() : undefined;
       if (next) void runStep(active, next.direction, next.review).then(next.done);
@@ -523,9 +531,11 @@ export function useWorkspaceSession(input: {
   }
   const pendingParts = createWorkspacePending((change) => changedPartKeys([change], false));
   watch(
-    [actionBusy, imageBusy],
-    ([action, image]) => {
+    [actionBusy, imageBusy, hostingSteps, editingPaused],
+    ([action, image, hosting, paused]) => {
       editor.busy.value = action || image;
+      // The same conditions under which `stepHistory` lets a press wait.
+      editor.stepsWait.value = action && hosting && !image && !paused;
     },
     { flush: "sync" },
   );
