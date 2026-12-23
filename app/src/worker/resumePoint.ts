@@ -18,13 +18,10 @@ import { configureSessionTiming } from "./session.ts";
 import { createHistory } from "./history.ts";
 import { commitRoomReentry } from "./hostRequests.ts";
 import { roomResourcesChanged } from "./roomChange.ts";
-import type { WorkerContext } from "./context.ts";
+import type { CreateProgress, WorkerContext } from "./context.ts";
 
 /** A Create boot owns its return point before any callback can execute the candidate. */
-export function prepareCreateProgress(
-  ctx: WorkerContext,
-  prepared: PreparedRun,
-): WorkerContext["run"]["progress"] {
+export function prepareCreateProgress(ctx: WorkerContext, prepared: PreparedRun): CreateProgress {
   const stage: WorkerContext = {
     ...ctx,
     boot: {
@@ -57,7 +54,7 @@ export function runUnstarted(ctx: WorkerContext): boolean {
   return engine !== null && engine.coldStart && !engine.roomEntryPending;
 }
 
-export function enterCreateRun(ctx: WorkerContext, cold = false): void {
+export function enterCreateRun(ctx: WorkerContext): void {
   if (ctx.run.progress.mode === "create") return;
   const engine = ctx.run.engine;
   if (
@@ -66,14 +63,36 @@ export function enterCreateRun(ctx: WorkerContext, cold = false): void {
     (engine.hostInteractionPending && !engine.awaitingKey)
   )
     throw new Error("Finish the game's question, then open Create.");
-  // Before the first LOGIC pass of a cold boot the game is at its start, in no room yet. That
-  // moment keeps no image, as a Create boot does, so a visit offers Restart rather than Back to
-  // Room 0.
-  const unstarted = cold || runUnstarted(ctx);
-  const returnPoint = ctx.fns.historySnapshot(unstarted, !unstarted);
-  if (!returnPoint) throw new Error("Continue the game, then open Create.");
-  if (!cold) ctx.fns.autosave(true);
-  ctx.run.progress = {
+  if (ctx.run.cycle.repeating.logic === null) {
+    // Before the first LOGIC pass of a cold boot the game is at its start, in no room yet. That
+    // moment keeps no image, as a Create boot does, so a visit offers Restart rather than Back to
+    // Room 0.
+    const unstarted = runUnstarted(ctx);
+    const returnPoint = ctx.fns.historySnapshot(unstarted, !unstarted);
+    if (!returnPoint) throw new Error("Continue the game, then open Create.");
+    ctx.fns.autosave(true);
+    ctx.run.progress = resumeAt(ctx, returnPoint);
+  } else {
+    // A pass that never returns has no moment to keep. Its start stands in until an edit ends it.
+    const start = prepareRoomLaunch(ctx, { room: 0, beginning: true });
+    ctx.run.progress = {
+      ...prepareCreateProgress(ctx, {
+        ...start,
+        admission: null,
+        project: ctx.boot.project,
+        dictionary: ctx.boot.liveDictionary,
+        paused: ctx.run.cycle.paused,
+      }),
+      stuck: engine,
+    };
+  }
+  ctx.run.scratchSlots = {};
+  ctx.previewVisitSerial++;
+}
+
+/** Play continues from this moment of the live game when Create ends. */
+function resumeAt(ctx: WorkerContext, returnPoint: HistoryBoot): CreateProgress {
+  return {
     mode: "create",
     returnPoint: stampBoot({
       ...returnPoint,
@@ -84,10 +103,22 @@ export function enterCreateRun(ctx: WorkerContext, cold = false): void {
     }),
     cycle: ctx.run.cycle.cycleCount,
     tick: ctx.run.cycle.tickCount,
-    room: engine.vars[0]!,
+    room: ctx.run.engine!.vars[0]!,
   };
-  ctx.run.scratchSlots = {};
-  ctx.previewVisitSerial++;
+}
+
+/**
+ * An edit in Create ended the pass that held Play's game: the first moment it
+ * can keep is where Play goes on. A run that replaced that game keeps the start.
+ */
+export function resumeStuckGame(ctx: WorkerContext): void {
+  const progress = ctx.run.progress;
+  if (progress.mode !== "create" || !progress.stuck) return;
+  const same = progress.stuck === ctx.run.engine;
+  if (same && ctx.run.engine!.repeatingLogic !== null) return;
+  const returnPoint = same ? ctx.fns.historySnapshot() : null;
+  if (returnPoint) ctx.run.progress = resumeAt(ctx, returnPoint);
+  else if (!same) delete progress.stuck;
 }
 
 /** Adopt the captured continuation on committed files, or an exact historical image. */

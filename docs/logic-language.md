@@ -28,6 +28,9 @@ Commands take comma-separated operands in parentheses and end with `;`.
 The assembler adds a final `return;` automatically; an explicit `return;` ends the current LOGIC call early. `if (condition) { ... }` can have an
 `else { ... }` block. Labels end with `:` and `goto label;` jumps to them;
 labels share one namespace across the document, including nested blocks.
+A loop that waits inside one pass can see a sound's flag, the clock variables
+v11 to v14 and `have.key()` change. The flags of `end.of.loop`, `reverse.loop` and
+`move.obj` change after the pass, so test those once per cycle.
 Format document (Shift+Alt+F) applies two-space indentation and spacing; Settings offers opt-in Format on leaving the editor.
 
 `//` comments run to the end of a line. Identifiers and command names are

@@ -32,6 +32,7 @@ interface WorkerLinkDeps {
   projectBooted?(msg: Extract<WorkerOutbound, { type: "booted" }>): void;
   projectClosed?(preservePlayOwnership?: boolean): void;
   playOwnershipRetained?(): void;
+  repeatingLogic?(logic: number | null): void;
   recordingReset?(): void;
   resetScreenState(): void;
   cancelPrompt(): void;
@@ -350,6 +351,7 @@ export function useWorkerLink(options: WorkerLinkOptions) {
       waitingForKey: (msg) => {
         state.waitingForKey = msg.waiting;
       },
+      repeatingLogic: (msg) => deps.repeatingLogic?.(msg.logic),
       // The live identity combines run generation and replayable request serial.
       // Abandoned completions cannot publish answers or follow-up checkpoints.
       hostRequest: (msg) => {

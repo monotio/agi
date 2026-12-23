@@ -222,6 +222,8 @@ interface CycleState {
    * state applies only when the host actually releases the pause.
    */
   pendingClock: { remainder: number; increments: number; paused: boolean } | null;
+  /** A pass that never returns: since when, for which image, and what the page was told. */
+  repeating: { since: number | null; patchGeneration: number; logic: number | null };
 }
 
 /** worker/autosave.ts */
@@ -628,6 +630,17 @@ export interface WorkerFns {
   previewSessionInstall(prepared: PreviewPreparedSession): void;
 }
 
+/** Create runs its own game and holds the moment Play returns to. */
+export interface CreateProgress {
+  mode: "create";
+  returnPoint: HistoryBoot;
+  cycle: number;
+  tick: number;
+  room: number;
+  /** Play's game when a pass that never returns held it: `returnPoint` is its start until it moves. */
+  stuck?: Engine;
+}
+
 /** All authority whose lifetime follows the running interpreter. */
 export interface RunSession {
   generation: number;
@@ -637,9 +650,7 @@ export interface RunSession {
     epoch: number;
     answers: { generation: number; id: number; response: string }[];
   };
-  progress:
-    | { mode: "play" }
-    | { mode: "create"; returnPoint: HistoryBoot; cycle: number; tick: number; room: number };
+  progress: { mode: "play" } | CreateProgress;
   rng: HostRngState;
   scratchSlots: Record<string, { image: string; amigaRegion: "ntsc" | "pal" }>;
   engine: Engine | null;
@@ -679,6 +690,8 @@ export interface WorkerContext {
    * replacements; a replay keeps its recorded pause in its own run.
    */
   livePause: boolean;
+  /** The `repeatingLogic` the page last received; a replaced run clears it. */
+  reportedRepeatingLogic: number | null;
   projectLoader: {
     loading: Promise<void> | null;
     installed: boolean;
@@ -780,6 +793,7 @@ export function createWorkerContext(ports: WorkerPorts): WorkerContext {
     },
     previewVisitSerial: 0,
     livePause: false,
+    reportedRepeatingLogic: null,
     projectLoader: { loading: null, installed: false, queue: [] },
     debuggerLoader: newDebuggerLoaderState(),
     fns: {} as WorkerFns,

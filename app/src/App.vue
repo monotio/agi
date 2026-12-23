@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { numberedLabel } from "../../src/logic/numberedLabels.ts";
+import { numberedLabel, numberedSlot } from "../../src/logic/numberedLabels.ts";
 import { useProjectLabels } from "./shell/useProjectLabels.ts";
 import { VOCABULARY } from "../../src/vocabulary.ts";
 import GameHeader from "./shell/GameHeader.vue";
@@ -22,6 +22,7 @@ import {
   watch,
 } from "vue";
 import { useEngine, type AutosaveRecord } from "./engine/useEngine.ts";
+import { HistoryUnsavedError } from "./engine/useGameLifecycle.ts";
 import { MODEL_OPTIONS } from "../../src/agent/modelEffort.ts";
 import { loadAuthoredGame, reconcileGameIndex } from "./project/gameStorage.ts";
 import type { ProjectId } from "./project/gameTypes.ts";
@@ -380,6 +381,24 @@ registerSaveBeforeReload(async () => {
 });
 async function restartPlay(): Promise<void> {
   if (await engine.setProjectMode("play", true)) shell.setMode("play");
+}
+/** The LOGIC to name over the game while a pass that never returns holds it. */
+const repeating = computed(() => {
+  const logic = engine.repeatingLogic.value;
+  return logic === null || state.historyView.active
+    ? null
+    : { key: `logic:${logic}`, name: numberedSlot("logic", logic) };
+});
+const repeatingOpen = computed(
+  () => !workspacePhone.value && workspaceEditor.selected.value === repeating.value?.key,
+);
+async function restartRepeatingGame(): Promise<void> {
+  try {
+    await lib.onStartOver();
+  } catch (error) {
+    if (!(error instanceof HistoryUnsavedError)) throw error;
+    state.entryProblem = error.message;
+  }
 }
 let modeChange = 0;
 let claimKeyboard = false;
@@ -1071,6 +1090,21 @@ watch(
             <UiToast v-if="state.returnProblem" tone="warn" data-testid="return-notice">
               <span>{{ state.returnProblem }}</span>
               <UiButton size="sm" @click="restartPlay">Restart</UiButton>
+            </UiToast>
+            <UiToast v-if="repeating" tone="warn" data-testid="repeating-notice">
+              <template v-if="creating">
+                <span>{{ repeating.name }} repeats forever. Change it, then update the game.</span>
+                <UiButton
+                  v-if="!repeatingOpen"
+                  size="sm"
+                  @click="workspaceEditor.open(repeating.key)"
+                  >Open {{ repeating.name }}</UiButton
+                >
+              </template>
+              <template v-else>
+                <span>The game is stuck in {{ repeating.name }}. Restart it to play again.</span>
+                <UiButton size="sm" @click="restartRepeatingGame">Restart</UiButton>
+              </template>
             </UiToast>
           </template>
           <template #strip-actions>

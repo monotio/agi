@@ -92,6 +92,7 @@ const OUTBOUND_TYPES = [
   "inputEdit",
   "cycle",
   "waitingForKey",
+  "repeatingLogic",
   "soundEnabled",
   "sound",
   "soundOutput",
@@ -943,6 +944,14 @@ test("every WorkerOutbound member reaches its handler once", async () => {
         deliver(w, { type, waiting: true });
         assert.equal(state.waitingForKey, true);
         break;
+      case "repeatingLogic": {
+        const named: (number | null)[] = [];
+        link.deps.repeatingLogic = (logic) => named.push(logic);
+        deliver(w, { type, logic: 1 });
+        deliver(w, { type, logic: null });
+        assert.deepEqual(named, [1, null]);
+        break;
+      }
       case "soundEnabled":
         deliver(w, { type, enabled: false });
         assert.equal(state.soundMuted, true);

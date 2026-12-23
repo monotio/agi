@@ -379,11 +379,13 @@ export function createHistoryView(
               ? ("prompt" as const)
               : ctx.fns.debugCaptureBlocked()
                 ? ("busy" as const)
-                : engine?.textModeActive
-                  ? ("text-mode" as const)
-                  : starting
-                    ? ("starting" as const)
-                    : ("busy" as const),
+                : ctx.run.cycle.repeating.logic !== null
+                  ? ("stuck" as const)
+                  : engine?.textModeActive
+                    ? ("text-mode" as const)
+                    : starting
+                      ? ("starting" as const)
+                      : ("busy" as const),
           }
         : {}),
     });

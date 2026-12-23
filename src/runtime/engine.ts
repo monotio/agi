@@ -475,6 +475,26 @@ const CLOCK_WAIT_JUMPS = 1000;
  * otherwise park forever and never reach the instruction budget.
  */
 const CLOCK_WAIT_LIMIT_MS = 10 * 60 * 1000;
+/**
+ * Work one host tick may do before a pass hands the host its turn back and
+ * goes on at the next tick (docs/fidelity.md, "A pass that never returns").
+ * An instruction or a scanned condition is one unit; a room entry, draw.pic
+ * and overlay.pic are PICTURE_WORK each, because their time goes into the
+ * screen. Counted, never timed, so a replay pauses at the same instruction.
+ *
+ * Measured over the walkthroughs, the released recordings and 29 local games:
+ * at most 10,763 instructions in one tick, 3 room entries, 12 pictures and 6
+ * stacked calls, about 27,000 units together. Two nested counts to 256, about
+ * 460,000 units, still finish in one tick.
+ */
+const PASS_WORK = 1_000_000;
+/** Each later tick of a pass that already spent PASS_WORK: about a millisecond. */
+const RESUMED_PASS_WORK = 20_000;
+const PICTURE_WORK = 2_000;
+/** Stacked calls above this only wait, so a LOGIC that calls itself stops growing. */
+const CALL_DEPTH_LIMIT = 1_000;
+/** Debugger yields of one pass (1,024 steps each) before its clock and sound run on. */
+const UNENDING_YIELDS = 60;
 /** Pairs the host-only shadow record keeps for autosaves of a blocked script buffer. */
 const HOST_REPLAY_LIMIT = 4096;
 /** Hash basis for a frame whose logic resource is absent from the container. */
@@ -740,6 +760,9 @@ interface ConditionCursor {
 /** Cooperative yields carry no AGI event, time advance or host answer. */
 class ExecutionYield {}
 
+/** The pass spent this tick's work allowance; it goes on at the next tick. */
+class PassPause {}
+
 /**
  * Session-local resumable pass position recorded when a debugger stop lands
  * between phases — the phase still owed work when the stop releases. `logic`
@@ -888,6 +911,22 @@ export class Engine {
    * bookkeeping that does not serialize, so it stays a non-snapshot point.
    */
   private parkedClockWait = false;
+  /**
+   * The parked pass spent its work allowance (PASS_WORK) without returning.
+   * It waits like a clock busy-wait and goes on at the next tick.
+   */
+  private unendingPass = false;
+  private passWork = PASS_WORK;
+  private passYields = 0;
+  /**
+   * The outermost LOGIC that jumped back or changed rooms since a resumed pass
+   * began this tick: Infinity until one does, -Infinity while nothing repeats
+   * yet, because an ordinary first tick also counts, enters rooms and returns.
+   */
+  private repeatDepth = -Infinity;
+  private repeatLogic = 0;
+  /** This tick began the sound now playing, so nothing has waited for it yet. */
+  private soundBegan = false;
   /**
    * The suspended host interaction that parked `pendingLogic`, or null. A
    * HostWait parks the bytecode pass here; `deliverHostAnswer` feeds the
@@ -1302,6 +1341,7 @@ export class Engine {
     this.assertResourcePatchBoundary();
     this.container.putResources(resources);
     for (const { kind, num } of resources) this.evictPatched(kind, num);
+    this.leaveChangedPass(resources);
   }
 
   private evictPatched(kind: "logic" | "picture" | "view" | "sound", num: number): void {
@@ -1510,9 +1550,7 @@ export class Engine {
       if (
         issued.terminal.status === "unchanged" &&
         (admission?.sourceAuthorityChanged === true || roomReentry) &&
-        !(roomReentry || admission?.messageWaiting
-          ? this.roomReentryBoundary()
-          : this.previewBoundaryIdle())
+        !this.updateBoundary(roomReentry || admission?.messageWaiting === true)
       ) {
         return result("deferred");
       }
@@ -1525,11 +1563,7 @@ export class Engine {
       }
       return settle({ ...issued.terminal, patchGeneration: this.patchGen });
     }
-    if (
-      !(roomReentry || admission?.messageWaiting
-        ? this.roomReentryBoundary()
-        : this.previewBoundaryIdle())
-    )
+    if (!this.updateBoundary(roomReentry || admission?.messageWaiting === true))
       return result("deferred");
     if (issued.staged === null) {
       return settle(result("refused", "preview plan carries no staged candidate"));
@@ -1551,8 +1585,10 @@ export class Engine {
         return settle(result("refused", "The current room needs a LOGIC to re-enter."));
       beforeEntry?.();
     }
-    if (!roomReentry && this.roomReentryWaiting()) this.messageUpdatePending = true;
+    if (!roomReentry && (this.roomReentryWaiting() || this.unendingPassWaiting()))
+      this.messageUpdatePending = true;
     this.commitStagedPreview(issued.staged);
+    this.leaveChangedPass(issued.staged.changed);
     if (roomReentry) this.reenterRoom();
     return settle(result("committed"));
   }
@@ -1763,8 +1799,51 @@ export class Engine {
     );
   }
 
-  private roomReentryBoundary(): boolean {
-    return this.previewBoundaryIdle() || this.roomReentryWaiting();
+  /** A pass that never returns reaches no other boundary, so it accepts every Update. */
+  private updateBoundary(messageWaiting: boolean): boolean {
+    return (
+      this.previewBoundaryIdle() ||
+      (!this.executionArmed && this.unendingPassWaiting()) ||
+      (messageWaiting && this.roomReentryWaiting())
+    );
+  }
+
+  private unendingPassWaiting(): boolean {
+    return (
+      this.unendingPass &&
+      !this.terminated &&
+      this.executionFault === null &&
+      this.stopLatch === null &&
+      this.pendingLogic !== null &&
+      this.pendingInteraction === null &&
+      this.modal === null &&
+      this.saveDialogMode === null &&
+      this.resumedSequence === null
+    );
+  }
+
+  /**
+   * A pass that never returns would keep running the instructions it holds.
+   * Once one of its own LOGIC resources changes, the next tick starts a fresh
+   * pass instead, in the same room and with the same variables.
+   */
+  private leaveChangedPass(
+    changed: readonly { readonly kind: string; readonly num: number }[],
+  ): void {
+    const held = new Set(this.pendingLogic?.map((frame) => frame.logic));
+    if (
+      this.unendingPassWaiting() &&
+      changed.some((change) => change.kind === "logic" && held.has(change.num))
+    )
+      this.leaveUnendingPass();
+  }
+
+  private leaveUnendingPass(): void {
+    this.pendingLogic = null;
+    this.parkedClockWait = false;
+    this.unendingPass = false;
+    this.conditionReplayUntil = -1;
+    this.messageUpdatePending = false;
   }
 
   /** Whether entering the room again on the staged files draws its whole picture. */
@@ -2173,16 +2252,21 @@ export class Engine {
     this.assertExecutionBoundary();
   }
 
-  /** Install control only between cycles; callbacks return true to stop before mutation. */
-  setExecutionGate(gate: ((boundary: ExecutionBoundary) => boolean) | null): void {
+  /** A pass that never returns has no completed cycle: control may still come off it. */
+  private assertControlBoundary(removing: boolean): void {
     if (
-      this.pendingLogic !== null ||
+      (this.pendingLogic !== null && !(removing && this.unendingPassWaiting())) ||
       this.pendingInteraction !== null ||
       this.stopLatch !== null ||
       this.cycleCursor !== null ||
       this.executionFault !== null
     )
       throw new Error("Execution control can change only at a completed cycle boundary.");
+  }
+
+  /** Install control only between cycles; callbacks return true to stop before mutation. */
+  setExecutionGate(gate: ((boundary: ExecutionBoundary) => boolean) | null): void {
+    this.assertControlBoundary(gate === null);
     this.executionGate = gate;
   }
 
@@ -2195,14 +2279,7 @@ export class Engine {
    * requested stop.
    */
   setExecutionObserver(observer: ExecutionObserver | null): void {
-    if (
-      this.pendingLogic !== null ||
-      this.pendingInteraction !== null ||
-      this.stopLatch !== null ||
-      this.cycleCursor !== null ||
-      this.executionFault !== null
-    )
-      throw new Error("Execution control can change only at a completed cycle boundary.");
+    this.assertControlBoundary(observer === null);
     this.executionObserver = observer;
   }
 
@@ -2570,6 +2647,19 @@ export class Engine {
   /** A message has suspended a cycle, including after its timeout expires. */
   get continuationPending(): boolean {
     return this.pendingLogic !== null;
+  }
+
+  /**
+   * The LOGIC that keeps a pass from returning, or null while passes end. A
+   * wait for a sound counts too: the host decides when to tell the player.
+   */
+  get repeatingLogic(): number | null {
+    return this.unendingPassWaiting() ? this.repeatLogic : null;
+  }
+
+  /** A sound plays on, so the pass may be waiting for its flag. */
+  get soundContinues(): boolean {
+    return this.playingSound !== null && !this.soundBegan;
   }
 
   /** A suspended interaction awaiting its host answer, or null. */
@@ -4816,6 +4906,7 @@ export class Engine {
     if (continuation === null) {
       this.pendingLogic = null;
       this.parkedClockWait = false;
+      this.unendingPass = false;
       this.modals.length = 0;
       this.persistentWindow = null;
       this.pendingInteraction = null;
@@ -4926,6 +5017,8 @@ export class Engine {
     // restoreReplayState on a recorded setup — rebuilds, not duplicates.
     this.pendingLogic = null;
     this.parkedClockWait = false;
+    this.unendingPass = false;
+    this.passWork = PASS_WORK;
     this.modals.length = 0;
     this.persistentWindow = null;
     this.pendingInteraction = null;
@@ -5609,7 +5702,12 @@ export class Engine {
       // docs/fidelity.md: original-scheduler-and-modal-timing
     }
     // A suspended host interaction is a genuine wait, not a clock busy-loop.
-    if (modal === null && this.pendingLogic !== null && this.pendingInteraction === null)
+    if (
+      modal === null &&
+      this.pendingLogic !== null &&
+      this.pendingInteraction === null &&
+      !this.unendingPass
+    )
       this.clockWaitMs += milliseconds;
     if (this.profile.frameTiming === "booter-int1c") {
       this.advanceBooterClock(milliseconds);
@@ -6086,6 +6184,8 @@ export class Engine {
         this.modal !== null ||
         this.parkedClockWait ||
         this.parkedModalWait);
+    const unending = this.unendingPass && this.pendingLogic !== null;
+    this.unendingPass = false;
     this.executionSlice = 1024;
     this.yieldedExecution = false;
     this.parkedModalWait = false;
@@ -6108,6 +6208,16 @@ export class Engine {
       this.clockReadLogic = -1;
       this.clockReadPc = -1;
     }
+    // The work allowance belongs to the tick, not to the pass: Police Quest's
+    // clock wait runs millions of instructions in one pass.
+    if (!awaitingAnswer && ((this.pendingLogic === null && cursor === null) || parkedOnHost)) {
+      this.passWork = unending ? RESUMED_PASS_WORK : PASS_WORK;
+      if (!unending) this.passYields = 0;
+      if (this.pendingLogic !== null && this.pendingLogic.length > CALL_DEPTH_LIMIT)
+        this.passWork = 0;
+    }
+    this.repeatDepth = unending ? Infinity : -Infinity;
+    this.soundBegan = false;
     if (this.terminated) return;
     // A suspended host interaction freezes the cycle until its answer lands;
     // the host's own event loop keeps serving application commands meanwhile.
@@ -6429,6 +6539,7 @@ export class Engine {
    * phase observation stopped the pass (logic re-entry is owed next).
    */
   private runRoomPhase(room: number, entry?: RoomEntryState): boolean {
+    this.passWork -= PICTURE_WORK;
     this.finishRoomChange(room);
     this.vars[V_OBJ_HIT] = 0;
     this.vars[V_OBJ_EDGE] = 0;
@@ -7399,6 +7510,7 @@ export class Engine {
         const op = code[pc]!;
         let boundary: ExecutionBoundary | null = null;
         if (frame.condition === undefined) {
+          this.checkPassWork();
           this.checkExecutionSlice();
           const kind: ExecutionBoundary["kind"] =
             op === IF ? "if" : op === GOTO ? "goto" : op === 0 ? "return" : "action";
@@ -7440,6 +7552,7 @@ export class Engine {
           // A skipped condition on the next iteration must not inherit an
           // earlier clock guard. Keep enclosing guards for nested loops.
           if (target <= pc) {
+            this.noteRepeat(frames.length, frame.logic);
             frame.clockBackEdges ??= new Map();
             frame.clockBackEdges.set(pc, frame.clockWriteGeneration ?? 0);
             for (const condition of frame.clockBranches?.keys() ?? [])
@@ -7523,6 +7636,7 @@ export class Engine {
             pc: this.scanStart.get(logic) ?? 0,
             ...(this.executionArmed ? { callsite: pc } : {}),
           });
+          if (frames.length > CALL_DEPTH_LIMIT) this.passWork = 0;
           if (this.observeOperation(frames, boundary, "completed")) {
             this.pendingLogic = frames;
             return;
@@ -7564,6 +7678,18 @@ export class Engine {
       // A host interaction that cannot answer synchronously suspends the pass:
       // the stack parks beside the pending interaction the throw armed. The
       // suspended operation reports its boundary, never a false completion.
+      if (
+        wait instanceof PassPause ||
+        (wait instanceof ExecutionYield &&
+          this.instructionBudget === Infinity &&
+          ++this.passYields >= UNENDING_YIELDS)
+      ) {
+        if (!Number.isFinite(this.repeatDepth)) this.repeatLogic = frames.at(-1)!.logic;
+        this.parkedClockWait = true;
+        this.unendingPass = true;
+        this.pendingLogic = frames;
+        return;
+      }
       if (wait instanceof HostWait || wait instanceof ExecutionYield) {
         this.parkedClockWait = false;
         this.pendingLogic = frames;
@@ -7803,6 +7929,19 @@ export class Engine {
     return seen;
   }
 
+  /** Only before an instruction. An instruction budget is its own, stricter end. */
+  private checkPassWork(): void {
+    if (this.passWork-- <= 0 && this.instructionBudget === Infinity) throw new PassPause();
+  }
+
+  /** The outermost LOGIC wins; at one depth the lowest number, so the answer stays put. */
+  private noteRepeat(depth: number, logic: number): void {
+    if (depth > this.repeatDepth) return;
+    if (depth === this.repeatDepth && logic >= this.repeatLogic) return;
+    this.repeatDepth = depth;
+    this.repeatLogic = logic;
+  }
+
   private checkExecutionSlice(): void {
     if (this.executionArmed && this.executionSlice-- === 0) throw new ExecutionYield();
   }
@@ -7834,6 +7973,7 @@ export class Engine {
   ): { result: boolean; next: number } | null {
     const cursor = frames[frames.length - 1]!.condition!;
     for (;;) {
+      this.passWork--;
       this.checkExecutionSlice();
       const pc = cursor.pc;
       const b = code[pc]!;
@@ -8378,6 +8518,7 @@ export class Engine {
         // The screen keeps the old picture until show.pic; a dissolve starts from it.
         if (this.profile.showPictureReveal !== "instant" && this.dissolveFrom === null)
           this.dissolveFrom = this.composedVisual();
+        this.passWork -= PICTURE_WORK;
         this.drawPicture(num);
         this.record(REPLAY_DRAW_PICTURE, num);
         return next;
@@ -8423,6 +8564,7 @@ export class Engine {
       }
       case 0x1c: {
         const num = this.vars[a(0)]!;
+        this.passWork -= PICTURE_WORK;
         this.overlayPicture(num);
         this.record(REPLAY_OVERLAY_PICTURE, num);
         return next;
@@ -8950,6 +9092,7 @@ export class Engine {
           (message) => this.host.logText?.(`Sound ${a(0)}: ${message}`),
         );
         this.playingSound = a(0);
+        this.soundBegan = true;
         this.soundDoneFlag = a(1);
         if (!this.profile.soundStopsBeforeFault) this.flags[a(1)] = 0;
         this.host.playSound?.(a(0), soundData);
@@ -9484,6 +9627,7 @@ export class Engine {
       this.emitPrint("That room is not available. Try again.");
       throw new ContinuationAbort();
     }
+    if (this.activation !== null) this.noteRepeat(0, this.activation.logic);
     this.stopSound();
     // Room transition step 2: reset the resource replay sequence, so a room's
     // recorded resource/draw pairs describe that room alone (spec "Room
@@ -10176,6 +10320,7 @@ export class Engine {
       throw new Error(`Room ${room} needs a LOGIC to enter.`);
     // A deliberate host visit abandons the old pass before the new room runs.
     if (this.roomReentryWaiting()) this.abortInteraction();
+    if (this.unendingPassWaiting()) this.leaveUnendingPass();
     this.assertExecutionBoundary();
     this.pristine = false;
     if (entry !== undefined) this.vars[V_EDGE] = entry.cameFrom?.edge ?? 0;

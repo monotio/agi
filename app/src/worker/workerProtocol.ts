@@ -54,7 +54,8 @@ import type { ResourceRevision } from "../../../src/gameIdentity.ts";
  *   previewUpdateStatus, gameInspection, gameInspectionError, error.
  *   WorkerPresentation — frame, trace, print, status, shake, showObj,
  *   autosave, controls, inputEdit, cycle, soundEnabled, sound,
- *   soundOutput, soundPaused, stopSound, waitingForKey, log, quit.
+ *   soundOutput, soundPaused, stopSound, waitingForKey, repeatingLogic,
+ *   log, quit.
  */
 import type {
   EngineMenuState,
@@ -782,6 +783,8 @@ export type WorkerControl =
    * own open segment — the restore's provenance. `reason: "starting"` marks a
    * null boot whose only obstacle is the first room not having drawn yet.
    * `reason: "text-mode"` marks a text screen that cannot be captured.
+   * `reason: "stuck"` marks a pass that never returns, reported by
+   * `repeatingLogic`: the game will reach no moment to keep.
    * An open host prompt takes precedence; other unsafe boundaries report busy.
    */
   | {
@@ -789,7 +792,7 @@ export type WorkerControl =
       id: number;
       boot: HistoryBoot | null;
       from: { segment: string; seq: number; tick: number } | null;
-      reason?: "starting" | "text-mode" | "prompt" | "busy";
+      reason?: "starting" | "text-mode" | "prompt" | "stuck" | "busy";
     }
   | {
       type: "historyTaken";
@@ -1055,6 +1058,8 @@ export type WorkerPresentation =
    */
   | { type: "cycle"; cycle: number; room: number; egoX: number; egoY: number; delay: number }
   | { type: "waitingForKey"; waiting: boolean }
+  /** The LOGIC whose pass has repeated for seconds without returning; null once it ends. */
+  | { type: "repeatingLogic"; logic: number | null }
   | { type: "soundPaused"; paused: boolean }
   | { type: "sound"; soundNum: number }
   | { type: "soundOutput"; output: SoundOutput }

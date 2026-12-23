@@ -244,6 +244,8 @@ What happens to time while the game waits depends on the wait:
   and pacing, while the global timer keeps running.
 - Sound runs from the timer interrupt, not the main loop, so music keeps playing
   while the player types an answer to `get.string` or `get.num`.
+- A loop inside one logic pass can wait for v11 to v14, a key or a sound's flag.
+  Nothing else changes until the pass returns.
 
 `have.key` polled once per cycle never blocks; only a busy loop inside one logic
 pass waits for a key. Each elapsed second normalizes the clock variables,
@@ -272,7 +274,8 @@ count every 18 ticks, so a script cannot set them. Only its pause stops time.
 [Timer-interrupt sound during blocking input](#timer-interrupt-sound-during-blocking-input),
 [Have key polling](#have-key-polling) and
 [Script key mappings and have.key](#script-key-mappings-and-havekey). The host
-side is described under [Parked host waits](#parked-host-waits).
+side is described under [Parked host waits](#parked-host-waits) and
+[A pass that never returns](#a-pass-that-never-returns).
 
 ### Objects in motion
 
@@ -862,6 +865,55 @@ instruction pointers into edited logic.
 [parked-checkpoint.test.ts](../test/parked-checkpoint.test.ts) (checkpoint round-trips
 and revision mismatch),
 [autosave.test.ts](../test/autosave.test.ts) (host image versioning).
+
+### A pass that never returns
+
+LOGIC can wait or repeat inside one logic pass, and a mistake can make it repeat
+for ever. The original then stays inside that pass while its timer interrupt goes
+on. The engine runs LOGIC in the host's event loop, so it counts the work of one
+host tick and pauses a pass that has done far more than any known game asks for.
+The pass goes on at the next tick, before the instruction where it stopped.
+
+**Direct evidence.** The timer interrupt of KQ3 2.936 and MH1 3.002.107 runs the
+sound player, which sets the sound's flag there, and advances v11 to v14
+([Original scheduler and modal timing](#original-scheduler-and-modal-timing),
+[Timer-interrupt sound during blocking input](#timer-interrupt-sound-during-blocking-input)).
+
+**Supported equivalence.** Manhunter 1 (LOGIC 162) and Police Quest 1 (LOGIC 81)
+ship loops that wait for v11 inside one pass, so their LOGIC sees what the
+interrupt changed. The same interrupt sets a sound's flag, so
+`sound(1, f97); wait: if (!isset(f97)) { goto wait; }` should end when the sound
+does. During the engine's pause the clock and the sound run on, objects stand
+still and keys wait in their queue, as in a clock wait.
+
+**Not probed.** No original interpreter has run a loop on a sound's flag in our
+probes; that it ends there is an inference. Flags that the interpreter sets after
+the logic pass, those of `end.of.loop`, `reverse.loop` and `move.obj`, cannot change
+inside it. Waiting for one there should never end in the original either.
+
+**The limit is a host contract.** An instruction or a scanned condition counts 1;
+a room entry, `draw.pic` and `overlay.pic` count 2,000 each. A pass gets 1,000,000
+in its first tick and 20,000 in each later one. The count starts again at every
+window, prompt, key wait and clock wait. The most in one tick across the
+walkthroughs, the released recordings and 29 local games is 10,763
+(Police Quest 1, inside its clock wait); room entries never passed 3, pictures 12
+and stacked calls 6. With rooms and pictures counted as above, the walkthroughs
+and recordings reach 19,475 (Gold Rush!). Past 1,000 stacked calls a pass only
+waits. Because the limit
+is a count and never a time, a recording replays to the same instruction. A
+playtest with an instruction budget still reports an error instead.
+
+An edit reaches a pass that never returns: if one of the LOGIC resources it runs
+has changed, the next tick starts a fresh pass in the same room with the same
+variables. After five seconds without a sound to wait for, the page names the
+outermost LOGIC that repeats. Create then opens from Play: the game keeps no
+moment inside such a pass, so Play goes on from where an edit let the pass end,
+or starts over.
+
+**Tests:** [unending-pass.test.ts](../test/unending-pass.test.ts) (the pause, the
+sound wait and edits),
+[worker-unending-pass.test.ts](../app/test/worker-unending-pass.test.ts) (the worker's
+answers, the notice and replay).
 
 ### Restore error window
 

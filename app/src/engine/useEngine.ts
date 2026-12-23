@@ -150,6 +150,8 @@ export function useEngine(
 ) {
   let sessionMode: SessionModeState<ProjectSession, BootedGame, Worker> = createSessionModeState();
   const pendingProjectRestart = shallowRef<PendingProjectRestart | null>(null);
+  /** The LOGIC whose pass never returns, so the game stands still; null while it plays. */
+  const repeatingLogic = shallowRef<number | null>(null);
   let audio: AgiAudio | null = null;
   let detachAudioGesture: (() => void) | null = null;
   let engineDisposed = false;
@@ -627,6 +629,10 @@ export function useEngine(
     if (!preservePlayOwnership) progressOwnership.close();
     executionDebugLoader.peek()?.reset();
     pendingProjectRestart.value = null;
+    repeatingLogic.value = null;
+  };
+  link.deps.repeatingLogic = (logic) => {
+    repeatingLogic.value = logic;
   };
   link.deps.playOwnershipRetained = () => {
     const active = progressOwnership.generation() !== undefined;
@@ -2231,6 +2237,7 @@ export function useEngine(
         } satisfies WorkerInbound);
     },
     pendingProjectRestart,
+    repeatingLogic,
     restartWithChanges() {
       return mountedProjectSession(sessionMode)?.restartWithChanges();
     },
