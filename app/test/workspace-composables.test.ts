@@ -43,6 +43,7 @@ function fakeSession(name: string, documents: Record<string, ProjectContent>) {
   const staged: ProjectChange[] = [];
   const draftState = { error: "", conflict: false };
   const waitingEdits: ProjectChange[] = [];
+  const closedTabEdits: ProjectChange[] = [];
   const drafts = {
     ready: Promise.resolve(),
     changes: () => staged.map((change) => ({ ...change })),
@@ -58,7 +59,7 @@ function fakeSession(name: string, documents: Record<string, ProjectContent>) {
       overlapping: [],
     }),
     waiting: () => waitingEdits.map((change) => ({ ...change })),
-    leftovers: () => [],
+    leftovers: () => closedTabEdits.map((change) => ({ ...change })),
     stage(changes: readonly ProjectChange[]) {
       staged.push(...changes);
       for (const listener of draftListeners) listener();
@@ -100,6 +101,7 @@ function fakeSession(name: string, documents: Record<string, ProjectContent>) {
     staged,
     draftState,
     waitingEdits,
+    closedTabEdits,
     notifyDrafts() {
       for (const listener of draftListeners) listener();
     },
@@ -110,6 +112,7 @@ function fakeSession(name: string, documents: Record<string, ProjectContent>) {
     staged: typeof staged;
     draftState: typeof draftState;
     waitingEdits: typeof waitingEdits;
+    closedTabEdits: typeof closedTabEdits;
     notifyDrafts(): void;
     listenerCount(): number;
     draftListenerCount(): number;
@@ -185,6 +188,44 @@ test("a refused save pauses editing by its typed status, whatever its words", as
     await nextTick();
     assert.equal(h.workspace.writeConflict.value, true);
     assert.equal(h.workspace.editingPaused.value, true);
+  } finally {
+    h.scope.stop();
+  }
+});
+
+// A deleted part has no text to download. The download says in plain words which parts an
+// unsaved edit deleted, so Discard after it never forgets that the creator deleted them.
+test("Download unsaved edits names each part an unsaved edit deleted", async () => {
+  const session = fakeSession("deleted-download", {
+    "logic:1": "one",
+    "logic:2": "two",
+    "picture:2": "vis 3\nend\n",
+    notes: "saved",
+  });
+  const h = harness(session);
+  try {
+    await nextTick();
+    session.drafts().stage([{ key: "logic:2", content: null }]);
+    session.waitingEdits.push({ key: "logic:1", content: null });
+    session.closedTabEdits.push(
+      { key: "picture:2", content: null },
+      { key: "notes", content: "the closed tab's notes" },
+    );
+    session.notifyDrafts();
+    await nextTick();
+    const download = h.editor.unsavedEdits.value!();
+    assert.equal(
+      download["deleted-parts"],
+      [
+        "These parts were deleted in unsaved edits. The game still has them until you update it.",
+        "",
+        "LOGIC 2, deleted in this tab",
+        "LOGIC 1, deleted in this tab and waiting for your choice",
+        "PICTURE 2, deleted in a tab that is now closed",
+        "",
+      ].join("\n"),
+    );
+    assert.equal(download["notes-from-closed-tab"], "the closed tab's notes");
   } finally {
     h.scope.stop();
   }

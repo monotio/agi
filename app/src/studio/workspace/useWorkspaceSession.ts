@@ -20,6 +20,7 @@ import type { ComputedRoomRemovalReview } from "../../project/projectSessionCore
 import type { ProjectSession } from "../../project/projectSession.ts";
 import { soundProjectChanges } from "../sound/soundEdits.ts";
 import { parseWordsTok } from "../../../../src/logic/words.ts";
+import { documentLabel } from "../../../../src/logic/numberedLabels.ts";
 import { readInventoryObjects } from "../../../../src/authoring/inventory.ts";
 import { derivedLogicSource } from "../logic/logicWorkspace.ts";
 import { createWorkspacePending } from "./workspacePending.ts";
@@ -1355,9 +1356,12 @@ export function useWorkspaceSession(input: {
       ...(session?.saveStatus().state === "saved" ? {} : snapshot.value?.documents()),
       ...optimistic.value,
     };
+    // A deleted part has no text to hold, so the download names it.
+    const deleted = deletedParts.value.map((key) => `${documentLabel(key)}, deleted in this tab`);
     // An edit that waits is the creator's own text, kept apart from the game's part.
     for (const { key, content } of session?.drafts().waiting() ?? [])
       if (content !== null) buffers[key] = content;
+      else deleted.push(`${documentLabel(key)}, deleted in this tab and waiting for your choice`);
     for (const [key, value] of Object.entries(buffers))
       if (key.startsWith("sound:"))
         for (const change of editorChanges(key, value, buffers["music"]))
@@ -1365,10 +1369,20 @@ export function useWorkspaceSession(input: {
     // A closed tab's other version of an edit travels beside the one this page shows.
     const versions: Record<string, number> = {};
     for (const { key, content } of session?.drafts().leftovers() ?? []) {
-      if (content === null) continue;
+      if (content === null) {
+        deleted.push(`${documentLabel(key)}, deleted in a tab that is now closed`);
+        continue;
+      }
       const version = (versions[key] = (versions[key] ?? 0) + 1);
       buffers[`${key}-from-closed-tab${version > 1 ? `-${version}` : ""}`] = content;
     }
+    if (deleted.length > 0)
+      buffers["deleted-parts"] = [
+        "These parts were deleted in unsaved edits. The game still has them until you update it.",
+        "",
+        ...deleted,
+        "",
+      ].join("\n");
     return buffers;
   };
   editor.unsavedEdits.value = unsavedEditsCallback;

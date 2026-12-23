@@ -114,7 +114,8 @@ and **Retry**.
 When two tabs changed the same part and the tab whose edit was refused has closed, the project opens
 read-only and says so. **Download unsaved edits** holds both versions, and **Discard changes**
 returns the parts to the game's last update so you can go on. While the other tab is open, switch
-to it instead.
+to it instead. A part that an unsaved edit deleted has no text to download, so the ZIP names it in
+`deleted-parts.txt`.
 
 ## Editors
 
