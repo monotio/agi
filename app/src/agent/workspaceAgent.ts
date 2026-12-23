@@ -1585,8 +1585,8 @@ export function createWorkspaceAgent(options: Options) {
     try {
       await run.run(async () => {
         // A crash during the first request must find the task, so the request waits for it. A
-        // refused write shows its notice and holds nothing up.
-        if (!from) await storeTask(taskAt(null, [], true), sent);
+        // refused write shows its notice and holds nothing up. A question has nothing to store.
+        if (stored && !from) await storeTask(taskAt(null, [], true), sent);
         let initial = chat.transcript;
         const otherModel = chat.provider !== config.provider || chat.model !== config.model;
         // The same conversation goes on where it stopped; another model, or a conversation that
