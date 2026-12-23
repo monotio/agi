@@ -199,7 +199,7 @@ test("in-game ZIP exports the live game after a patch and reload", async ({ page
   );
   await downloadDialog.getByTestId("export-library-game").click();
   const download = await downloadPromise;
-  expect(download.suggestedFilename()).toBe("agi-custom-game.zip");
+  expect(download.suggestedFilename()).toBe("custom-game.zip");
   const bytes = await readFile((await download.path())!);
   const files: Record<string, Buffer> = {};
   let offset = 0;

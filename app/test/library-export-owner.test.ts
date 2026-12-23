@@ -585,7 +585,7 @@ test("a stored project archive carries only the card's own physical sidecars", a
   await lib.onExportLibraryGame(meta, true);
   assert.equal(lib.exportRefusal.value, "", "the private download completed without notes");
   assert.equal(downloads.length, 1);
-  assert.equal(downloads[0]!.name, `agi-${id}-project.zip`);
+  assert.equal(downloads[0]!.name, "Owner game-project.zip");
   const opened = await readGameZip(await downloads[0]!.bytes());
   assert.deepEqual(opened.progress?.saves["2"] === undefined, false);
   assert.equal(
@@ -1104,7 +1104,7 @@ test("a stored public export stays a playable game archive — no private entrie
   await lib.onExportLibraryGame(meta, false);
   assert.equal(lib.exportRefusal.value, "");
   assert.equal(downloads.length, 1);
-  assert.equal(downloads[0]!.name, `agi-${id}-game.zip`);
+  assert.equal(downloads[0]!.name, "Public game-game.zip");
   const opened = await readGameZip(await downloads[0]!.bytes());
   assert.equal(opened.title, "Public game");
   assert.equal(opened.project, undefined);
@@ -1159,7 +1159,7 @@ test("selection moving during a held download never redirects it to another body
   assert.equal(downloads.length, 1);
   assert.equal(
     downloads[0]!.name,
-    `agi-${idA}-project.zip`,
+    "Game A-project.zip",
     "the archive is still card A's — selection is not the download's owner",
   );
   const opened = await readGameZip(await downloads[0]!.bytes());

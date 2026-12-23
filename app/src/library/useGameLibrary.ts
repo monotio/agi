@@ -62,6 +62,7 @@ import { MAX_GAME_ZIP_BYTES } from "../archive/gameZipLimits.ts";
 import type { OpenedGame } from "../archive/gameZip.ts";
 import { readGameProgress, autosaveKey, type GameProgress } from "../saves/gameProgress.ts";
 import { autosaveRecordRestores, checkpointBasisMatches } from "./exportCheckpoint.ts";
+import { downloadName } from "./downloadName.ts";
 import { askToKeepFirstGame } from "./keepGames.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import { PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
@@ -1951,7 +1952,7 @@ export function createGameLibrary(
       const url = URL.createObjectURL(new Blob([zipBytes], { type: "application/zip" }));
       const a = document.createElement("a");
       a.href = url;
-      a.download = `agi-${data.projectId}-${project ? "project" : "game"}.zip`;
+      a.download = downloadName(data.title, project ? "project" : "game");
       a.click();
       URL.revokeObjectURL(url);
       if (downloadNotes.length > 0) message = `Downloaded the game. ${downloadNotes.join(" ")}`;
