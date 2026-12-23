@@ -93,3 +93,26 @@ test("a second tab says that the Agent works in the first one", async ({ page, c
   await openWorkspaceAgent(second);
   await expect(second.getByTestId("agent-pause-reason")).toHaveText(CLOSED);
 });
+
+test("Take back opens the game again with the task that waited in this tab", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const { requests, answers } = await workingAgent(page);
+  await page.getByTestId("agent-stop").click();
+  await expect(page.getByTestId("agent-pause-reason")).toHaveText("Stopped. Your work is kept.");
+  const second = await context.newPage();
+  await second.goto(page.url());
+  await waitForRoom(second, 1, { coldBoot: true });
+  const notice = page.getByTestId("other-tab-notice");
+  await notice.getByRole("button", { name: "Take back", exact: true }).click();
+  await expect(notice).toBeHidden();
+  if (!(await page.getByTestId("agent-message").isVisible())) await openWorkspaceAgent(page);
+  await expect(page.getByTestId("agent-pause-reason")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("agent-after-take-back.png") });
+  answers.ready = true;
+  await page.getByTestId("agent-continue").click();
+  await expect(page.getByRole("button", { name: /^Apply/ }).first()).toBeVisible();
+  expect(requests.at(-1)).toContain("The cellar floods at night.");
+});
