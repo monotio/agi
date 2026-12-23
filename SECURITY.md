@@ -54,6 +54,8 @@ select **Save settings**. If someone else may have used the key, revoke it with 
 - Game files and model responses are untrusted inputs. Resource readers, tool
   schemas and the assembler validate them before use. The worker interprets
   AGI bytecode through defined opcodes rather than executing it as JavaScript.
+- A Project file can hold someone else's words. Its chats stay closed until you
+  open one, and its notes reach the model in a marked block, apart from your request.
 - Diagnostic exports can include game content and authoring conversations.
   Review them before attaching them to an issue.
 

@@ -146,10 +146,17 @@ test("Download project resumes private history in a fresh browser; Download game
         }),
       );
     });
+    await other.route("**/api/openai/v1/models?*", (route) => route.fulfill({ json: {} }));
     await enterCreateMode(other);
     await openWorkspaceAgent(other);
     await configureAi(other, { provider: "openai", key: "test-placeholder" });
     await expect(other.getByTestId("agent-message")).toBeEnabled();
+    // The file's conversation is in the list, and the Agent starts a chat of its own.
+    await expect(other.getByTestId("agent-conversation")).not.toContainText("Private genesis idea");
+    await other.getByRole("button", { name: "Chats", exact: true }).click();
+    await other.screenshot({ path: test.info().outputPath("imported-chats.png") });
+    await other.getByRole("button", { name: /^Private genesis idea/ }).click();
+    await expect(other.getByTestId("agent-conversation")).toContainText("Private genesis idea");
     expect(requests).toHaveLength(0);
     await other.getByTestId("agent-message").fill("Continue our garden.");
     await other.getByRole("button", { name: "Send", exact: true }).click();

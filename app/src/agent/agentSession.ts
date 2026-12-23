@@ -75,6 +75,7 @@ import {
   createGenesisPrompt,
   createOrientationPrompt,
   createRuntimeRoomPrompt,
+  gameNotesBlock,
   createRoomBrief,
   imageGenerationPromptNote,
   type OrientationInput,
@@ -1611,6 +1612,9 @@ Answer the player's question using evidence from inspection when needed. For hin
       let turn = await this.observeTurn(
         this.conversation.sendUserMessage(
           art.text +
+            (typeof req.context["gameNotes"] === "string"
+              ? `${gameNotesBlock(req.context["gameNotes"])}\n`
+              : "") +
             createRuntimeRoomPrompt(
               room,
               from,
@@ -1618,9 +1622,6 @@ Answer the player's question using evidence from inspection when needed. For hin
               plannedExit,
               this.activeImageModelLabel(imageGenerator),
             ) +
-            (typeof req.context["gameNotes"] === "string"
-              ? `\nGame notes:\n${req.context["gameNotes"]}`
-              : "") +
             `\nResources: ${resources.message ?? ""}\nInventory (preserve this order): ${JSON.stringify(staged.sources.objects)}\nPrevious room logic:\n${previous.message ?? ""}`,
           art.images,
         ),

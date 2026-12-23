@@ -45,7 +45,7 @@ import {
   hasConfiguredImageGenerator,
   readStoredAiSettings,
 } from "./agentImageGenerator.ts";
-import { imageGenerationPromptNote } from "../../../src/agent/prompt.ts";
+import { gameNotesBlock, imageGenerationPromptNote } from "../../../src/agent/prompt.ts";
 import {
   createLlmConversation,
   LlmResponseError,
@@ -1675,7 +1675,7 @@ export function createWorkspaceAgent(options: Options) {
           ? (configuredImageModelLabel(readStoredAiSettings()) ?? "configured image model")
           : null;
         const imageNote = imageGenerationPromptNote(imageModelLabel);
-        const prompt = `${readOnly ? "Answer questions about this game using read-only tools and concise hints." : "You are the game's agent. Answer questions directly; edit when the user requests a change. Attached context identifies the current focus and does not restrict the resources you may inspect or change. Edit any resource through one coordinated change set. Read exact documents, retain existing ids and references, and use propose_changes for the final complete set. Whole-game tools stage edits. Call finish when the task is complete; repair a rejected handover before finishing. A successful finish ends the tool batch and hands the validated changes to the creator. Include concise progress notes with your next tool call while work remains. Finish testReasons give each red test, and each existing test you changed or deleted, a reason. Never weaken or delete a test on your own to make it pass: fix the game, or leave it red and say why. When the creator asks to change or delete a test, make that change; review shows it on its own line and the creator's Apply approves it."}${imageNote ? ` ${imageNote}` : ""} Write concise progress notes between tools. Game notes:\n${typeof currentNotes === "string" ? currentNotes : ""}\nAttached context:\n${context}\n${sendReference ? reference.text : ""}${revised}${resumed}\nRequest:\n${[
+        const prompt = `${readOnly ? "Answer questions about this game using read-only tools and concise hints." : "You are the game's agent. Answer questions directly; edit when the user requests a change. Attached context identifies the current focus and does not restrict the resources you may inspect or change. Edit any resource through one coordinated change set. Read exact documents, retain existing ids and references, and use propose_changes for the final complete set. Whole-game tools stage edits. Call finish when the task is complete; repair a rejected handover before finishing. A successful finish ends the tool batch and hands the validated changes to the creator. Include concise progress notes with your next tool call while work remains. Finish testReasons give each red test, and each existing test you changed or deleted, a reason. Never weaken or delete a test on your own to make it pass: fix the game, or leave it red and say why. When the creator asks to change or delete a test, make that change; review shows it on its own line and the creator's Apply approves it."}${imageNote ? ` ${imageNote}` : ""} Write concise progress notes between tools. ${gameNotesBlock(typeof currentNotes === "string" ? currentNotes : "")}\nAttached context:\n${context}\n${sendReference ? reference.text : ""}${revised}${resumed}\nRequest:\n${[
           instruction,
           ...chat.messages.flatMap((message) =>
             message.taskId === request.id && message.delivery === "received" ? [message.text] : [],

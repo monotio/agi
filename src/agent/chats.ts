@@ -434,6 +434,19 @@ export function migrateAgentChats(data: {
   });
 }
 
+/**
+ * The conversations of a Project file, with none open: the app cannot tell the creator's own file
+ * from someone else's, so the Agent starts a new chat and theirs stay in the list.
+ */
+export function importedChats(
+  project: Omit<Parameters<typeof migrateAgentChats>[0], "title"> | undefined,
+  title: string,
+): AgentChats | undefined {
+  if (!project?.chats && !project?.transcript?.length && !project?.conversationHistory?.length)
+    return undefined;
+  return { ...migrateAgentChats({ ...project, title }), active: null };
+}
+
 /** Merge automatic task entries without changing the user's active conversation. */
 export function appendAgentTasks(
   data: Parameters<typeof migrateAgentChats>[0],

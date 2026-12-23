@@ -24,6 +24,7 @@ import {
   type ProjectId,
 } from "../project/gameStorage.ts";
 import { requireProjectId } from "../../../src/gameIdentity.ts";
+import { importedChats } from "../../../src/agent/chats.ts";
 import { rebindStagedReferences } from "../references/referenceArt.ts";
 import type { OpenedGame } from "../archive/gameZip.ts";
 import type { ProfileDetectionKind } from "../../../src/runtime/profile.ts";
@@ -182,7 +183,7 @@ export async function addLibraryGame(
     sessionId: game.project?.sessionId,
     authoringState: game.project?.authoringState,
     conversationHistory: game.project?.conversationHistory,
-    chats: game.project?.chats,
+    chats: importedChats(game.project, effectiveTitle),
     recoveryDraft: game.project?.recoveryDraft,
     workspace: game.project?.workspace,
     projectHistory: game.project?.projectHistory,

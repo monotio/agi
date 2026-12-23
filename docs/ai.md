@@ -67,7 +67,8 @@ The same conversation follows you between Play and Create.
   coordinated change applies as one History commit, or turn on **Auto-approve** for the current game
   session. **Undo this** takes an applied change back, and **Redo** brings it again.
 - Start task chats, or resume earlier ones. The game's **Notes** give every chat its style and
-  rules. Private project backups keep the chats.
+  rules. Private project backups keep the chats. When you open a Project file, its chats are in the
+  list and the agent starts a new one.
 - Attach reference images for rooms and actors. The agent gets a thumbnail of each and looks closer
   at the parts it needs.
 - Preview the game's sounds as WAV clips.

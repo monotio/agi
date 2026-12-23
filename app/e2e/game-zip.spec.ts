@@ -180,6 +180,7 @@ test("a friend opens an exported world in a fresh browser without a key @webkit-
       "Connect your AI provider in Settings to start a task.",
     );
     await friend.screenshot({ path: test.info().outputPath("power-up-connect.png") });
+    await friend.route("**/api/openai/v1/models?*", (route) => route.fulfill({ json: {} }));
     await configureAi(friend, { provider: "openai", key: "test-placeholder" });
     await expect(friend.getByTestId("agent-message")).toBeEnabled();
     await friend.getByTestId("agent-message").fill("remix the room description");
