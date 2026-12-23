@@ -107,8 +107,8 @@ test("a text too long to compare line by line is a clash, never a guess", () => 
 const line = fc.constantFrom("a\n", "b\n", "c\n", "d\n", "\n", "a", "a\r\n");
 const lines = fc.array(line, { maxLength: 12 }).map((parts) => parts.join(""));
 
-test("when only one side changed, the result is that side", () => {
-  fc.assert(
+test("when only one side changed, the result is that side", async () => {
+  await fc.assert(
     fc.property(lines, lines, (original, changed) => {
       assert.equal(mergeText(original, changed, original), changed);
       assert.equal(mergeText(original, original, changed), changed);
@@ -118,8 +118,8 @@ test("when only one side changed, the result is that side", () => {
   );
 });
 
-test("swapping the two sides of a clean merge gives the same text", () => {
-  fc.assert(
+test("swapping the two sides of a clean merge gives the same text", async () => {
+  await fc.assert(
     fc.property(lines, lines, lines, (original, game, mine) => {
       assert.equal(mergeText(original, game, mine), mergeText(original, mine, game));
     }),
@@ -127,7 +127,7 @@ test("swapping the two sides of a clean merge gives the same text", () => {
   );
 });
 
-test("a clean merge holds every line either side added and none that either side removed", () => {
+test("a clean merge holds every line either side added and none that either side removed", async () => {
   const tagged = (tag: string) =>
     fc.array(fc.constantFrom("keep", "drop", "add"), { minLength: 8, maxLength: 8 }).map((ops) => ({
       tag,
@@ -144,7 +144,7 @@ test("a clean merge holds every line either side added and none that either side
             : [originals[index]!],
       )
       .join("");
-  fc.assert(
+  await fc.assert(
     fc.property(tagged("game"), tagged("mine"), (game, mine) => {
       const merged = mergeText(originals.join(""), apply(game), apply(mine));
       if (merged === undefined) return;
