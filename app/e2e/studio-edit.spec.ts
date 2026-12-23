@@ -160,12 +160,24 @@ async function storedPicture(page: Page, num: number): Promise<Uint8Array> {
   return openContainer(await storedFiles(page)).getResource("picture", num)!;
 }
 
+/**
+ * The picture's box once it fits its stage. A tool or selection change can show or hide the
+ * palette, and the picture refits in the next frame. Measured before that frame, a point is
+ * where nobody ever sees it.
+ */
+async function fittedBox(pane: Locator) {
+  // Playwright waits until the box is the same in two frames.
+  await pane.click({ trial: true });
+  return (await pane.boundingBox())!;
+}
+
 /** Drag the handle of point `index` on source `line` by dx,dy logical pixels. */
 async function dragHandle(page: Page, line: number, index: number, dx: number, dy: number) {
   const pane = page.locator(".studio-pane").last();
-  const paneBox = (await pane.boundingBox())!;
-  const zoom = paneBox.height / 168;
-  const box = (await pane.locator(`[data-point="${line}:${index}"]`).boundingBox())!;
+  const handle = pane.locator(`[data-point="${line}:${index}"]`);
+  await expect(handle).toBeVisible();
+  const zoom = (await fittedBox(pane)).height / 168;
+  const box = (await handle.boundingBox())!;
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
   await page.mouse.move(x, y);
@@ -261,7 +273,7 @@ test("Alt shows where a point goes on the selected line; Alt+click adds it and I
   // Select shows no handles, yet an Alt+click still adds a point.
   await expect(studio.locator("[data-handle]")).toHaveCount(0);
   const pane = page.locator(".studio-pane").last();
-  const box = (await pane.boundingBox())!;
+  const box = await fittedBox(pane);
   const zoom = box.height / 168;
   const cell = (x: number, y: number) =>
     [box.x + (x + 0.5) * 2 * zoom, box.y + (y + 0.5) * zoom] as const;
