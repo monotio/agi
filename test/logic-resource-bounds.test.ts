@@ -141,3 +141,23 @@ test("bounds are rejected before messages are encoded", () => {
 test("minimal resource: empty code, no messages", () => {
   assert.deepEqual([...buildLogicResource(new Uint8Array(0), [])], [0, 0, 0, 2, 0]);
 });
+
+test("a message without an end stops at the end of the file", () => {
+  // 520 bytes: no code, 255 messages that all start at the text @ 515, five
+  // unterminated bytes "Hello", and a region end far past the file.
+  const payload = new Uint8Array(520);
+  const table = new DataView(payload.buffer);
+  payload[2] = 255;
+  table.setUint16(3, 0xffff, true);
+  for (let i = 1; i <= 255; i++) table.setUint16(3 + i * 2, 512, true);
+  const key = "Avis Durgan";
+  for (let i = 0; i < 5; i++) payload[515 + i] = "Hello".charCodeAt(i) ^ key.charCodeAt(i);
+  assert.deepEqual(parseLogicResource(payload).messages, new Array(255).fill("Hello"));
+});
+
+test("a message that starts past the end of the file is empty", () => {
+  const payload = buildLogicResource(new Uint8Array(0), ["Hi"]);
+  new DataView(payload.buffer).setUint16(3, 0xffff, true);
+  new DataView(payload.buffer).setUint16(5, 0x4000, true);
+  assert.deepEqual(parseLogicResource(payload).messages, [""]);
+});

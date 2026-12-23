@@ -52,6 +52,8 @@ function cloneCel(cel: ViewCel): BuildCelInput {
 export function aliasGroups(payload: Uint8Array, view: AgiView, packed: boolean): AliasGroup[] {
   const byOffset = new Map<number, AliasGroup>();
   const groups: AliasGroup[] = [];
+  // One copy per stored cel, however many loop slots name it.
+  const copies = new Map<ViewCel, BuildCelInput>();
   for (let loop = 0; loop < view.loops.length; loop++) {
     const loopStart = u16le(payload, 5 + loop * 2);
     const existing = byOffset.get(loopStart);
@@ -66,7 +68,9 @@ export function aliasGroups(payload: Uint8Array, view: AgiView, packed: boolean)
     for (let cel = 0; cel < celCount; cel++) {
       const loaded = readViewCel(view, loop, cel);
       if (!loaded) throw new RangeError(`view loop ${loop}, cel ${cel} could not be decoded`);
-      cels.push(cloneCel(loaded));
+      const copy = copies.get(loaded) ?? cloneCel(loaded);
+      copies.set(loaded, copy);
+      cels.push(copy);
       const celStart = loopStart + u16le(payload, loopStart + 1 + cel * 2);
       controlHighs.push(payload[celStart + 2]! & 0xf0);
     }

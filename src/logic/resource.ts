@@ -45,6 +45,14 @@ function encodeLatin1(text: string, index: number): Uint8Array {
   return out;
 }
 
+/** One char per byte, joined in blocks so long text stays one flat string. */
+function decodeLatin1(bytes: Uint8Array): string {
+  let text = "";
+  for (let at = 0; at < bytes.length; at += 4096)
+    text += String.fromCharCode(...bytes.subarray(at, at + 4096));
+  return text;
+}
+
 export function buildLogicResource(
   code: Uint8Array,
   messages: readonly (string | null)[],
@@ -143,6 +151,11 @@ export function parseLogicResource(payload: Uint8Array): LogicResource {
   const endOffset = view.getUint16(tableStart, true);
   const textStart = tableStart + (messageCount + 1) * 2;
 
+  // A damaged end offset can point past the file; the text stops where the file does.
+  const regionEnd = Math.min(tableStart + endOffset, payload.length);
+  const byteAt = (at: number) =>
+    payload[at]! ^ MESSAGE_KEY.charCodeAt((at - textStart) % MESSAGE_KEY.length);
+
   const messages: (string | null)[] = [];
   for (let i = 1; i <= messageCount; i++) {
     const rel = view.getUint16(tableStart + i * 2, true);
@@ -152,19 +165,10 @@ export function parseLogicResource(payload: Uint8Array): LogicResource {
     }
     const start = tableStart + rel;
     let end = start;
-    const regionEnd = tableStart + endOffset;
-    while (end < regionEnd) {
-      const b = payload[end]! ^ MESSAGE_KEY.charCodeAt((end - textStart) % MESSAGE_KEY.length);
-      if (b === 0) break;
-      end++;
-    }
-    let text = "";
-    for (let j = start; j < end; j++) {
-      text += String.fromCharCode(
-        payload[j]! ^ MESSAGE_KEY.charCodeAt((j - textStart) % MESSAGE_KEY.length),
-      );
-    }
-    messages.push(text);
+    while (end < regionEnd && byteAt(end) !== 0) end++;
+    messages.push(
+      decodeLatin1(Uint8Array.from({ length: end - start }, (_, j) => byteAt(start + j))),
+    );
   }
   return { code, messages };
 }
