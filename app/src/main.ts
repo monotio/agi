@@ -1,7 +1,7 @@
 import { createApp } from "vue";
 import App from "./App.vue";
 import StaleVersionNotice from "./shell/StaleVersionNotice.vue";
-import { createStaleVersion } from "./shell/staleVersion.ts";
+import { createStaleVersion, saveBeforeReload } from "./shell/staleVersion.ts";
 import "./styles/tokens.css";
 import "./ui/motion.css";
 import "./styles/ui.css";
@@ -20,6 +20,7 @@ const staleVersion = createStaleVersion({
     }
   },
   reload: () => location.reload(),
+  save: saveBeforeReload,
 });
 // Vite reports every part the built app fails to load on demand.
 window.addEventListener("vite:preloadError", () => void staleVersion.partFailed());

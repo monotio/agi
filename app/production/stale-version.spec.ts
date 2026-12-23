@@ -75,3 +75,33 @@ test("Reload stays on the page while the site cannot be reached", async ({ page 
     "The site can't be reached. Check your connection, then try Reload again.",
   );
 });
+
+test("progress that cannot be stored keeps the page open and says why", async ({ page }) => {
+  await releaseNewerBuild(page);
+  // Play saves progress (a Create run is temporary), so break a part Play opens.
+  await page.addInitScript(() => {
+    (globalThis as { __AGI_SKIP_GPU_STAGE__?: boolean }).__AGI_SKIP_GPU_STAGE__ = true;
+  });
+  await page.goto("/");
+  await page.getByTestId("catalog-play-adventure-department").click();
+  await expect(page.getByTestId("input-line")).toBeVisible({ timeout: DEADLINES.project });
+  await page.route("**/assets/WorldMap-*.js", (route) => route.fulfill({ status: 404 }));
+  await page.getByRole("button", { name: "World map", exact: true }).click();
+  await expect(page.getByTestId("stale-version-notice")).toBeVisible();
+  await page.evaluate(() => {
+    (window as { beforeReload?: true }).beforeReload = true;
+    Storage.prototype.setItem = () => {
+      throw new DOMException("full", "QuotaExceededError");
+    };
+  });
+  await page.getByTestId("input-line").press("ArrowRight");
+  await page.getByTestId("stale-version-reload").click();
+  await expect(page.getByTestId("stale-version-problem")).toHaveText(
+    "Your latest work isn't saved yet. Browser storage could not save your progress.",
+  );
+  await page.screenshot({
+    path: test.info().outputPath("not-saved.png"),
+    animations: "disabled",
+  });
+  expect(await page.evaluate(() => (window as { beforeReload?: true }).beforeReload)).toBe(true);
+});

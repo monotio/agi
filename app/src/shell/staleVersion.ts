@@ -29,6 +29,18 @@ export interface StaleVersion {
   dismiss(): void;
 }
 
+let appSave: (() => Promise<void>) | undefined;
+
+/** The running app names how its unsaved work is stored. */
+export function registerSaveBeforeReload(save: () => Promise<void>): void {
+  appSave = save;
+}
+
+/** Store whatever the running app holds; a page still starting holds nothing. */
+export async function saveBeforeReload(): Promise<void> {
+  await appSave?.();
+}
+
 /** Each build names its entry script by its content. */
 function entryScript(html: string): string | null {
   const tag = html.match(/<script\b[^>]*\btype="module"[^>]*>/)?.[0];

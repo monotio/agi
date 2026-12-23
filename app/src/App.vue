@@ -51,6 +51,7 @@ import { createCreateWorkspace, provideCreateWorkspace } from "./shell/useCreate
 import { useCreateMode } from "./shell/useCreateMode.ts";
 import { createInspector, provideInspector } from "./inspector/useInspector.ts";
 import { referenceUpload } from "./references/referenceUploadState.ts";
+import { registerSaveBeforeReload } from "./shell/staleVersion.ts";
 
 const AgentLogPanel = defineAsyncComponent(() => import("./authoring/AgentLogPanel.vue"));
 const RoomGenerationOverlay = defineAsyncComponent(
@@ -366,6 +367,17 @@ function openDeveloperActivity(): void {
   activitySheetOpen.value = true;
 }
 shellBridge.openDeveloperActivity = openDeveloperActivity;
+// Reload after a release (shell/staleVersion.ts) stores the work first.
+registerSaveBeforeReload(async () => {
+  if (state.powerUp.busy || state.roomGeneration)
+    throw new Error("The agent is still working. Try Reload when it finishes.");
+  await workspaceEditor.flush.value?.();
+  if (state.phase !== "running") return;
+  const { status } = await engine.flushAutosaveDetailed(2000);
+  if (status === "storage_failure")
+    throw new Error("Browser storage could not save your progress.");
+  if (status === "timeout") throw new Error("Saving took too long. Try Reload again.");
+});
 async function restartPlay(): Promise<void> {
   if (await engine.setProjectMode("play", true)) shell.setMode("play");
 }
