@@ -764,6 +764,11 @@ function onDrop(entry: Entry, event: DragEvent): void {
   width: 24px;
   height: 24px;
 }
+/* A row the pointer has left shows its menu only while the menu is open. */
+.item-list__row:not(:hover, .is-hover, .is-cursor, [aria-selected="true"])
+  .item-list__more:not(:has([aria-expanded="true"])) {
+  visibility: hidden;
+}
 .item-list__empty {
   padding: var(--space-4) var(--space-5);
   color: var(--ink-3);

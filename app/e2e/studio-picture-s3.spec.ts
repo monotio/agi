@@ -234,6 +234,15 @@ test("insert here on an Items row draws new shapes before it @webkit-desktop", a
   await expect(target).toBeVisible();
   const id = (await target.getAttribute("data-row"))!;
   const label = (await target.locator(".item-list__label").innerText()).trim();
+  // A row's menu shows while the pointer is on the row or the menu is open, and leaves with them.
+  const passing = rows.nth(5);
+  await passing.hover();
+  const passingMore = passing.getByRole("button", { name: "More actions", exact: true });
+  await passingMore.click();
+  await expect(page.getByRole("menuitem", { name: "Insert here", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await studio.locator(".studio__stage").hover();
+  await expect(passingMore).toBeHidden();
   // Select the row first: once shapes draw before it, the canvas stops at the
   // marker and the row, no longer drawn, wears no marks.
   await target.click();
