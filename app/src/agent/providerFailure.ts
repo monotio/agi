@@ -15,6 +15,7 @@ export type ProviderFailureKind =
   | "model"
   | "offline"
   | "timeout"
+  | "cut-off"
   | "general";
 
 const PROVIDER_LABEL: Record<ProviderName, string> = {
@@ -97,7 +98,7 @@ export function classifyProviderFailure(fields: ProviderFailureFields): Provider
 }
 
 export function providerFailureMessage(kind: ProviderFailureKind, provider: ProviderName): string {
-  const name = PROVIDER_LABEL[provider];
+  const name = PROVIDER_LABEL[provider] ?? "The model";
   switch (kind) {
     case "key":
       return `${name} did not accept your API key. Check it in AI settings.`;
@@ -117,6 +118,8 @@ export function providerFailureMessage(kind: ProviderFailureKind, provider: Prov
       return `Could not reach ${name}. Check your internet connection, then try again.`;
     case "timeout":
       return `${name} took too long to answer. Try again.`;
+    case "cut-off":
+      return `The reply from ${name} was cut off. Try again.`;
     case "general":
       return `${name} could not complete the request. Try again, and open Settings → Advanced → Developer activity for details if it keeps failing.`;
   }
@@ -174,6 +177,18 @@ export function toProviderError(
     status: fields.status,
     cause: error,
   });
+}
+
+/**
+ * An error raised while a reply was arriving. What the provider or its SDK named keeps its
+ * own kind, and Stop stays Stop; a lost connection or an early end is a reply that was cut off.
+ */
+export function brokenStreamError(error: unknown, provider: ProviderName, key = ""): unknown {
+  if (error instanceof ProviderRequestError) return error;
+  // The SDKs' own errors, Stop included, all carry a status field.
+  if (error instanceof Error && ("status" in error || error.name === "AbortError")) return error;
+  const raw = cleanProviderText(error instanceof Error ? error.message : String(error), key);
+  return new ProviderRequestError("cut-off", provider, raw, { cause: error });
 }
 
 /** The text to keep for debugging: the provider's own words when it gave any. */

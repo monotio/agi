@@ -1,0 +1,45 @@
+/**
+ * Why a task waits for the person. The kind picks the buttons on its card and the reason is the
+ * sentence it shows, the same in the Agent chat, during Create with AI and for a room.
+ */
+import {
+  ProviderRequestError,
+  providerFailureMessage,
+  type ProviderFailureKind,
+  type ProviderName,
+} from "./providerFailure.ts";
+import { LlmRefusalError, LlmResponseError } from "./llmShared.ts";
+
+export type PauseKind =
+  ProviderFailureKind | "stopped" | "budget" | "length" | "repeating" | "refused";
+
+export interface TaskPause {
+  readonly kind: PauseKind;
+  readonly reason: string;
+}
+
+/** A reply the model cut short at its own length limit; the work before it stands. */
+export function reachedLengthLimit(error: unknown): boolean {
+  return error instanceof LlmResponseError && /output limit/i.test(error.message);
+}
+
+export const LENGTH_PAUSE: TaskPause = {
+  kind: "length",
+  reason: "The reply reached the model's length limit. Continue to let it finish.",
+};
+
+/** The card for a request that failed. The provider's own words go to Developer activity. */
+export function pauseAfter(error: unknown, provider: string): TaskPause {
+  if (reachedLengthLimit(error)) return LENGTH_PAUSE;
+  if (error instanceof LlmRefusalError)
+    return {
+      kind: "refused",
+      reason:
+        "The model declined this request. Send a different message, or choose another model in AI settings.",
+    };
+  if (error instanceof ProviderRequestError) return { kind: error.kind, reason: error.message };
+  return {
+    kind: "general",
+    reason: providerFailureMessage("general", provider as ProviderName),
+  };
+}

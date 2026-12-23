@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from "vue";
 import UiButton from "../ui/UiButton.vue";
-import { taskSpendLabel } from "../agent/agentTaskPresentation.ts";
+import { taskResumeLabel, taskSpendLabel } from "../agent/agentTaskPresentation.ts";
 import type { AgentRunState } from "../agent/agentRun.ts";
 import { groupActivityFeed } from "./agentActivityFeed.ts";
 
@@ -149,7 +149,7 @@ watch(
         data-testid="agent-continue"
         @click="$emit('resume')"
       >
-        Continue
+        {{ taskResumeLabel(task) }}
       </UiButton>
     </div>
     <template v-if="task.status === 'paused'">

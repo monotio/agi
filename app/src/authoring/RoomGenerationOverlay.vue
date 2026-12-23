@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { useAiSettings } from "../settings/useAiSettings.ts";
 import { formatSpent } from "../agent/reportedSpend.ts";
+import { taskResumeLabel } from "../agent/agentTaskPresentation.ts";
 import { agentActivity } from "./agentActivity.ts";
 import UiButton from "../ui/UiButton.vue";
 
@@ -70,7 +71,7 @@ const spend = computed(() => {
           variant="primary"
           data-testid="room-generation-continue"
           @click="continueAgent()"
-          >Continue</UiButton
+          >{{ taskResumeLabel(state.agentTask) }}</UiButton
         >
         <UiButton data-testid="room-generation-stop" @click="stopRoomGeneration">Stop</UiButton>
       </div>

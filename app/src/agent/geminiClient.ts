@@ -16,7 +16,7 @@ import {
   resolveModelEffort,
   DEFAULT_MODELS,
 } from "../../../src/agent/modelEffort.ts";
-import { ProviderRequestError, cleanProviderText } from "./providerFailure.ts";
+import { ProviderRequestError, brokenStreamError, cleanProviderText } from "./providerFailure.ts";
 import type {
   LlmConfig,
   LlmRequestTelemetry,
@@ -347,11 +347,7 @@ export function createGeminiConversation(
           });
         }
         if (isAbortError(error, signal)) throw error;
-        if (error instanceof ProviderRequestError) throw error;
-        throw new Error(
-          `The provider stream ended before completing the response. No partial tools were executed. (${cleanProviderText(error instanceof Error ? error.message : String(error), secret)})`,
-          { cause: error },
-        );
+        throw brokenStreamError(error, "gemini", secret);
       } finally {
         if (!streamDone) activeTimeout?.abort();
         clearActiveAbort();

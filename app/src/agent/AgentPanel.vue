@@ -668,10 +668,15 @@ const profile = computed(
         "2.936"
     ]!,
 );
-/** The player sees the plain sentence; the provider's own text goes to Activity. */
+/**
+ * The player sees the plain sentence; the provider's own text goes to Activity. A task that
+ * waits says why on its own card, so nothing is repeated here.
+ */
 function showFailure(cause: unknown) {
-  error.value = cause instanceof Error ? cause.message : String(cause);
-  if (cause instanceof ProviderRequestError) engine.logAgent("error", providerFailureDetail(cause));
+  const waiting = agent.value?.task?.status === "paused";
+  error.value = waiting ? "" : cause instanceof Error ? cause.message : String(cause);
+  if (waiting || cause instanceof ProviderRequestError)
+    engine.logAgent("error", providerFailureDetail(cause));
 }
 async function action(work: () => unknown) {
   error.value = "";
@@ -751,14 +756,21 @@ async function send() {
       if (taskContext.value === scoped) taskContext.value = "";
       if (readOnly.value === inspect) readOnly.value = false;
     }
-    await owner.submit({
-      instruction: request,
-      context,
-      mode,
-      readOnly: inspect,
-      ...(replyFormatter ? { formatReply: replyFormatter } : {}),
-      ...turnContext,
-    });
+    try {
+      await owner.submit({
+        instruction: request,
+        context,
+        mode,
+        readOnly: inspect,
+        ...(replyFormatter ? { formatReply: replyFormatter } : {}),
+        ...turnContext,
+      });
+    } catch (cause) {
+      // A waiting task keeps the art it was sent with.
+      if (owner.task?.status === "paused")
+        for (const id of sentReferenceIds) removePendingReference(id);
+      throw cause;
+    }
     for (const id of sentReferenceIds) removePendingReference(id);
   });
 }
@@ -1268,8 +1280,8 @@ onBeforeUnmount(() => {
       :task="task"
       :notes="progress"
       @stop="agent?.stop()"
-      @resume="agent?.continue($event)"
-      @discard="agent?.cancel()"
+      @resume="action(() => agent?.continue($event))"
+      @discard="action(() => agent?.cancel())"
     />
     <form class="agent-panel__composer" @submit.prevent="send">
       <PendingReferences

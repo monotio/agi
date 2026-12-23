@@ -1,0 +1,195 @@
+/** A small game with a scripted provider: the real clients run, and every request is captured. */
+import type { TestContext } from "node:test";
+import { providerSse } from "../../test/provider-stream.ts";
+import { openProjectSession } from "../src/project/projectSession.ts";
+import type { CachedGameData } from "../src/project/gameTypes.ts";
+import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
+import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
+import { createContainer } from "../../src/container/container.ts";
+import { requireProjectId } from "../../src/gameIdentity.ts";
+
+export type Provider = "anthropic" | "openai" | "gemini";
+export const PROVIDERS: readonly Provider[] = ["anthropic", "openai", "gemini"];
+export const MODELS: Record<Provider, string> = {
+  anthropic: "claude-opus-5-5",
+  openai: "gpt-6-sol",
+  gemini: "gemini-4-neon",
+};
+
+let games = 0;
+
+/** Room 1 with a picture; saves succeed at once and `saved()` returns the last one. */
+export function openGame(initial?: CachedGameData) {
+  let saved: CachedGameData | undefined = initial;
+  const documents = {
+    "logic:0": "return;",
+    "logic:1": "return;",
+    "picture:1": "vis 1\nfill 0,0\nend\n",
+    words: '[["look",1]]',
+  };
+  const compiled = compileProjectDocuments({
+    files: Object.fromEntries(createContainer().files),
+    documents,
+    profileId: "2.936",
+  });
+  const session = openProjectSession({
+    data: initial ?? {
+      projectId: requireProjectId(`agent-task-game-${++games}`),
+      title: "Test",
+      authoredAt: "",
+      files: Object.fromEntries(compiled.files()),
+      words: [["look", 1]],
+      workspace: writeProjectWorkspace(documents),
+    },
+    lifetime: "test",
+    admission: {
+      runToken: "test",
+      admit: async () => ({
+        status: "committed",
+        expected: null,
+        current: null,
+        patchGeneration: 1,
+      }),
+    },
+    async write(request) {
+      saved = { ...structuredClone(request.data), projectId: request.projectId, authoredAt: "" };
+      return {
+        commitId: request.commitId,
+        workspaceId: request.workspaceId,
+        candidateHash: "a",
+        documents: request.documents,
+        saved: {
+          ...request.expected!,
+          generation: request.expected!.generation + 1,
+          buildId: request.buildId,
+        },
+      };
+    },
+  });
+  /** The creator changes a part by hand. */
+  const edit = (key: string, content: string) =>
+    session.submit({
+      proposal: session.model.propose(session.model.capture(), "Typing", [{ key, content }]),
+      label: "Typing",
+      origin: "logic",
+      author: "creator",
+    });
+  return { session, edit, saved: () => saved };
+}
+
+interface Call {
+  readonly name: string;
+  readonly input: Record<string, unknown>;
+}
+/** One scripted answer: words, tool calls, or a way to fail. */
+export type Step =
+  | string
+  | Call
+  | readonly Call[]
+  | { readonly status: number; readonly body?: unknown }
+  | { readonly reply: Record<string, unknown> }
+  | "CUT"
+  | "OFFLINE"
+  | "WAIT";
+
+export const write = (room: number, source: string): Call => ({
+  name: "write_logic",
+  input: { room, source },
+});
+export const finish: Call = { name: "finish", input: { testReasons: null } };
+
+function replyOf(provider: Provider, id: string, content: string | readonly Call[], cost: number) {
+  const calls = typeof content === "string" ? [] : content;
+  const text = typeof content === "string" ? content : undefined;
+  if (provider === "openai")
+    return {
+      id,
+      output: text
+        ? [{ type: "message", role: "assistant", content: [{ type: "output_text", text }] }]
+        : calls.map((call, index) => ({
+            type: "function_call",
+            call_id: `${id}-${index}`,
+            name: call.name,
+            arguments: JSON.stringify(call.input),
+          })),
+      usage: { input_tokens: 0, output_tokens: cost },
+    };
+  if (provider === "gemini")
+    return {
+      candidates: [
+        {
+          content: {
+            role: "model",
+            parts: text
+              ? [{ text }]
+              : calls.map((call) => ({ functionCall: { name: call.name, args: call.input } })),
+          },
+          finishReason: "STOP",
+        },
+      ],
+      usageMetadata: { promptTokenCount: 0, candidatesTokenCount: cost },
+    };
+  return {
+    id,
+    type: "message",
+    role: "assistant",
+    stop_reason: text ? "end_turn" : "tool_use",
+    content: text
+      ? [{ type: "text", text }]
+      : calls.map((call, index) => ({
+          type: "tool_use",
+          id: `${id}-${index}`,
+          name: call.name,
+          input: call.input,
+        })),
+    usage: { input_tokens: 0, output_tokens: cost },
+  };
+}
+
+/** Answer each request with the next step; `outputTokens` prices a reply. */
+export function scriptProvider(
+  t: TestContext,
+  provider: Provider,
+  steps: Step[],
+  { outputTokens = 1 }: { outputTokens?: number } = {},
+) {
+  const requests: Record<string, unknown>[] = [];
+  const headers: Headers[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    requests.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+    headers.push(new Headers(init.headers));
+    const step = steps.shift();
+    if (step === undefined) throw new Error("The script has no more replies.");
+    if (step === "OFFLINE") throw new TypeError("Failed to fetch");
+    if (step === "WAIT")
+      return await new Promise<Response>((_resolve, reject) =>
+        init.signal!.addEventListener("abort", () => reject(init.signal!.reason as Error)),
+      );
+    if (typeof step === "object" && "status" in step)
+      return new Response(JSON.stringify(step.body ?? { error: { message: "No." } }), {
+        status: step.status,
+        headers: { "content-type": "application/json", "retry-after-ms": "1" },
+      });
+    const sent =
+      typeof step === "object" && "reply" in step
+        ? step.reply
+        : replyOf(
+            provider,
+            `r${requests.length}`,
+            typeof step === "string" ? step : "name" in step ? [step] : step,
+            outputTokens,
+          );
+    const body = step === "CUT" ? "" : providerSse(provider, sent);
+    return new Response(body, { headers: { "content-type": "text/event-stream" } });
+  });
+  return {
+    requests,
+    headers,
+    steps,
+    /** The conversation part of a request, as text. */
+    conversation: (index: number) => {
+      const body = requests.at(index)!;
+      return JSON.stringify(body["messages"] ?? body["input"] ?? body["contents"]);
+    },
+  };
+}

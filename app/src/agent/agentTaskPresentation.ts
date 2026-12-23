@@ -8,7 +8,7 @@ export function taskSpendLabel(
   >,
 ): string {
   const budget = formatDollars(task.budget);
-  if (task.requests === 0) return `${budget} budget`;
+  if (task.requests === 0 && task.spent === 0) return `${budget} budget`;
   if (!task.priceKnown) return `${budget} budget · usage unavailable`;
   if ((task.usageIncomplete || task.status === "running") && task.spent === 0)
     return `${budget} budget · usage pending`;
@@ -21,4 +21,18 @@ export function taskSpendLabel(
     },
     "compact",
   );
+}
+
+/** After a failure the same request is sent again; any other pause simply goes on. */
+export function taskResumeLabel(task: Pick<AgentRunState, "pause">): "Continue" | "Try again" {
+  switch (task.pause) {
+    case undefined:
+    case "stopped":
+    case "budget":
+    case "length":
+    case "repeating":
+      return "Continue";
+    default:
+      return "Try again";
+  }
 }

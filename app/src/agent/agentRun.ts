@@ -7,6 +7,7 @@ import {
   type ProviderBudget,
 } from "./providerBudget.ts";
 import type { ReportedSpend } from "./reportedSpend.ts";
+import type { PauseKind } from "./taskPause.ts";
 import type { LlmUsage } from "./llmClient.ts";
 
 /** Thrown when a running agent task is cancelled so tool catch blocks rethrow it. */
@@ -29,6 +30,8 @@ export interface AgentRunState {
   progress: AgentProgress | null;
   status: "idle" | "running" | "paused";
   reason: string;
+  /** What the task waits for while paused; picks the card's buttons. */
+  pause?: PauseKind | undefined;
   spent: number;
   /** Provider-reported charges for this agent task, including autonomous image calls. */
   reportedSpent: number;
@@ -50,6 +53,14 @@ export interface AgentProgress {
   lastEventAt: number;
 }
 
+/** What a task has spent, in the shape it keeps while it waits. */
+export interface TaskSpend {
+  readonly amount: number;
+  readonly budget: number;
+  readonly priceKnown: boolean;
+  readonly incomplete: boolean;
+}
+
 /** A pause suspends the existing async task, including its staged resource container. */
 /** A task's budget until the player chooses another; evals start from it too. */
 export { DEFAULT_TASK_BUDGET_USD } from "../settings/aiSettings.ts";
@@ -62,11 +73,13 @@ type RunLifecycle =
       readonly kind: "stopping";
       readonly runId: number;
       reason: string;
+      pause: PauseKind;
     }
   | {
       readonly kind: "paused";
       readonly runId: number;
       reason: string;
+      pause: PauseKind;
       readonly promise: Promise<void>;
       readonly resolve: () => void;
     }
@@ -133,6 +146,7 @@ export class AgentRun {
       ...this.state,
       status: lifecycleStatus(this.lifecycle),
       reason: lifecycleReason(this.lifecycle),
+      pause: "pause" in this.lifecycle ? this.lifecycle.pause : undefined,
       ...(this.account
         ? {
             spent: this.account.spent,
@@ -181,18 +195,19 @@ export class AgentRun {
     this.state.usageIncomplete = true;
     this.publish();
   }
-  async run<T>(work: () => Promise<T>): Promise<T> {
+  /** `earlier` is what the same task spent before it was taken up again; it still counts. */
+  async run<T>(work: () => Promise<T>, earlier?: TaskSpend): Promise<T> {
     if (this.lifecycle.kind !== "idle") throw new Error("An agent task is already active.");
     const runId = ++this.nextRunId;
     this.state = {
       ...this.state,
       progress: null,
-      spent: 0,
-      reportedSpent: 0,
-      budget: this.allowance,
+      spent: earlier?.amount ?? 0,
+      reportedSpent: earlier?.amount ?? 0,
+      budget: earlier?.budget ?? this.allowance,
       requests: 0,
-      usageIncomplete: false,
-      priceKnown: !!MODEL_CAPABILITIES[this.model]?.price,
+      usageIncomplete: earlier?.incomplete ?? false,
+      priceKnown: !!MODEL_CAPABILITIES[this.model]?.price && earlier?.priceKnown !== false,
       cacheHitShare: null,
     };
     this.account = beginProviderBudget(this.allowance);
@@ -219,22 +234,29 @@ export class AgentRun {
       this.publish();
     }
   }
-  pause(reason: string): void {
+  pause(reason: string, pause: PauseKind = "stopped"): void {
     if (this.lifecycle.kind === "running") {
       this.lifecycle = {
         kind: "stopping",
         runId: this.lifecycle.runId,
         reason,
+        pause,
       };
     } else if (this.lifecycle.kind === "stopping" || this.lifecycle.kind === "paused") {
       this.lifecycle.reason = reason;
+      this.lifecycle.pause = pause;
     }
   }
   stop(): void {
     const reason = "Stopped. Your work is kept in this tab.";
     if (this.lifecycle.kind === "running") {
       this.clearProgressTimer();
-      this.lifecycle = { kind: "stopping", runId: this.lifecycle.runId, reason };
+      this.lifecycle = {
+        kind: "stopping",
+        runId: this.lifecycle.runId,
+        reason,
+        pause: "stopped",
+      };
       this.abortActiveControllers();
       this.publish();
       return;
@@ -242,6 +264,7 @@ export class AgentRun {
     if (this.lifecycle.kind === "stopping") {
       this.clearProgressTimer();
       this.lifecycle.reason = reason;
+      this.lifecycle.pause = "stopped";
       this.abortActiveControllers();
       this.publish();
       return;
@@ -249,6 +272,7 @@ export class AgentRun {
     if (this.lifecycle.kind === "paused") {
       this.clearProgressTimer();
       this.lifecycle.reason = reason;
+      this.lifecycle.pause = "stopped";
       this.abortActiveControllers();
       this.publish();
     }
@@ -403,7 +427,7 @@ export class AgentRun {
     this.signatures.push(signature);
     if (this.signatures.length > 16) this.signatures.shift();
     if (this.signatures.filter((value) => value === signature).length >= 8) {
-      this.pause("The agent is repeating the same operation without new results.");
+      this.pause("The agent is repeating the same operation without new results.", "repeating");
     }
   }
   async checkpoint(billable = true): Promise<void> {
@@ -420,13 +444,15 @@ export class AgentRun {
         const budgetReason =
           "Budget reached. Continue adds another task budget. Your work is kept.";
         if (current.kind === "running") {
-          this.pause(budgetReason);
+          this.pause(budgetReason, "budget");
           continue;
         }
         if (current.kind === "stopping" && current.reason !== budgetReason) {
           current.reason = budgetReason;
+          current.pause = "budget";
         } else if (current.kind === "paused" && current.reason !== budgetReason) {
           current.reason = budgetReason;
+          current.pause = "budget";
           this.publish();
           continue;
         }
@@ -441,6 +467,7 @@ export class AgentRun {
           kind: "paused",
           runId: current.runId,
           reason: current.reason,
+          pause: current.pause,
           promise,
           resolve,
         };

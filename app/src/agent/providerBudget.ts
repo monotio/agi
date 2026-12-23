@@ -25,13 +25,21 @@ let current: ProviderBudget = {
   limit: 5,
   allowance: 5,
 };
-/** A person's new task starts a fresh account; pending requests settle their original account. */
-export function beginProviderTask(allowance: number): ProviderBudget {
+/**
+ * A person's new task starts a fresh account; pending requests settle their original account.
+ * A task taken up again keeps what it spent and the limit it had: only `addBudget`, the
+ * person's Continue at the budget, raises it.
+ */
+export function beginProviderTask(
+  allowance: number,
+  earlier?: { readonly amount: number; readonly budget: number; readonly incomplete: boolean },
+  addBudget = false,
+): ProviderBudget {
   current = {
-    spent: 0,
-    reportedSpent: 0,
-    usageIncomplete: false,
-    limit: allowance,
+    spent: earlier?.amount ?? 0,
+    reportedSpent: earlier?.amount ?? 0,
+    usageIncomplete: earlier?.incomplete ?? false,
+    limit: (earlier?.budget ?? allowance) + (addBudget ? allowance : 0),
     allowance,
   };
   return current;

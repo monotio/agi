@@ -1,4 +1,4 @@
-import { waitUntil } from "./async.ts";
+import { endAtPause, waitUntil } from "./async.ts";
 import { scheduler as testScheduler } from "node:timers/promises";
 import { providerSse } from "../../test/provider-stream.ts";
 import assert from "node:assert/strict";
@@ -768,7 +768,7 @@ test("Genesis executes advertised room inspection through the shared asynchronou
       if (message.startsWith("[Genesis] read_room") && event?.result) result = event.result;
     },
   );
-  await assert.rejects(session.startGenesis("A quiet courtyard."));
+  await assert.rejects(endAtPause(session, session.startGenesis("A quiet courtyard.")));
   assert.equal(requests, 2);
   assert.equal(result?.success, true, result?.error ?? "room context was not returned");
 });
@@ -815,7 +815,7 @@ test("genesis is one turn: the world plan and resource writes share the tool sur
     { provider: "openai", apiKey: "test-placeholder", model: "gpt-6-sol" },
     () => {},
   );
-  await assert.rejects(session.startGenesis("A dockside mystery."));
+  await assert.rejects(endAtPause(session, session.startGenesis("A dockside mystery.")));
   const tools = requests[0]!.tool_choice!.tools.map((tool) => tool.name);
   assert.ok(tools.includes("update_plan"));
   assert.ok(tools.includes("write_logic"), "resource tools share the genesis surface");
@@ -857,7 +857,7 @@ test("a genesis finish waits until the model has read a failure from its own bat
     { provider: "openai", apiKey: "test-placeholder", model: "gpt-6-sol" },
     () => {},
   );
-  await assert.rejects(session.startGenesis("A dockside mystery."));
+  await assert.rejects(endAtPause(session, session.startGenesis("A dockside mystery.")));
   assert.equal(bodies.length, 2, "the failure reached the model before genesis ended");
   assert.match(bodies[1]!, /Not finished: write_logic failed earlier in this batch/);
   assert.equal(session.state.genesisComplete, false);

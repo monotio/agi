@@ -193,6 +193,8 @@ export interface AgentWorkspace {
   readonly diagnostics: readonly AgentCandidateDiagnostic[];
   /** Defects the captured game already had; they carry forward unchanged. */
   readonly defects: readonly AgentWorkspaceDefect[];
+  /** Reference errors that are already there, counted by finding; they never refuse an edit. */
+  readonly referenceFindings: ReadonlyMap<string, number>;
   /** Owned copies of the complete captured document set. */
   documents(): Readonly<Record<string, DocumentContent>>;
   /**
@@ -212,6 +214,11 @@ export interface AgentWorkspace {
 /** An isolated whole-game tool session plus its read-back into a proposal. */
 interface AgentToolCandidate {
   readonly state: AgentSessionState;
+  /**
+   * The staged edits as document changes, before the whole-game check `finish` adds: an
+   * unfinished edit can still name a picture that is not made yet.
+   */
+  changes(coordinated?: readonly AgentDocumentChange[]): readonly AgentDocumentChange[];
   finish(label: string, coordinated?: readonly AgentDocumentChange[]): AgentWorkspaceProposal;
 }
 
@@ -400,6 +407,11 @@ export function captureAgentWorkspace(input: {
   readonly baseProfileId?: ProfileId;
   /** Forwarded to reference inspection; only missing new.room targets soften. */
   readonly allowMissingRooms?: boolean;
+  /**
+   * The game's own findings, when `draft` carries edits nobody checked as a whole yet: a
+   * reference those edits left open is still refused at the end.
+   */
+  readonly referenceFindings?: ReadonlyMap<string, number>;
 }): AgentWorkspace {
   const profile = PROFILES[input.profileId];
   if (!profile) throw new Error(`Unknown AGI profile: ${input.profileId}`);
@@ -443,7 +455,8 @@ export function captureAgentWorkspace(input: {
   // Reference errors the base already has, counted by document, code,
   // command and message as the edit admission does: byte offsets move with
   // harmless edits, while an additional broken use is new damage.
-  const baseFindings = new Map<string, number>();
+  const ownFindings = new Map<string, number>();
+  const baseFindings = input.referenceFindings ?? ownFindings;
   const findingMarker = (finding: ReferenceFinding): string =>
     JSON.stringify([finding.document, finding.code, finding.command, finding.message]);
 
@@ -464,7 +477,7 @@ export function captureAgentWorkspace(input: {
       diagnostics.push(diagnostic(finding.document, finding.message, finding.severity));
       if (finding.severity !== "error") continue;
       const marker = findingMarker(finding);
-      baseFindings.set(marker, (baseFindings.get(marker) ?? 0) + 1);
+      ownFindings.set(marker, (ownFindings.get(marker) ?? 0) + 1);
       if (finding.code === "unreadable-document" && baseUnreadable.has(finding.document)) continue;
       defects.push({
         key: finding.document,
@@ -689,10 +702,9 @@ export function captureAgentWorkspace(input: {
       ]);
     }
 
-    const finish = (
-      label: string,
+    const changes = (
       coordinated: readonly AgentDocumentChange[] = [],
-    ): AgentWorkspaceProposal => {
+    ): readonly AgentDocumentChange[] => {
       const problems: AgentCandidateDiagnostic[] = [];
       if (state.profile.id !== profileId)
         problems.push(
@@ -942,27 +954,34 @@ export function captureAgentWorkspace(input: {
         coordinatedKeys.add(key);
         changeMap.set(key, content);
       }
-      const changes = [...changeMap.keys()].sort().map((key) => ({
+      return [...changeMap.keys()].sort().map((key) => ({
         key,
         content: changeMap.get(key)!,
       }));
+    };
+
+    const finish = (
+      label: string,
+      coordinated: readonly AgentDocumentChange[] = [],
+    ): AgentWorkspaceProposal => {
+      const staged = changes(coordinated);
       const effective = copyDocumentMap(documents);
-      for (const { key, content } of changes) {
+      for (const { key, content } of staged) {
         if (content === null) delete effective[key];
         else effective[key] = content;
       }
-      if (changes.some((change) => change.key === "tests")) {
+      if (staged.some((change) => change.key === "tests")) {
         const content = effective["tests"];
         parseGameTests(
           typeof content === "string" ? UTF8_ENCODE.encode(content) : content,
           profile,
         );
       }
-      if (changes.some((change) => change.key !== "tests")) validateDocuments(effective);
-      return draft.propose(snapshot, label, changes);
+      if (staged.some((change) => change.key !== "tests")) validateDocuments(effective);
+      return draft.propose(snapshot, label, staged);
     };
 
-    return { state, finish };
+    return { state, changes, finish };
   };
 
   return Object.freeze({
@@ -971,6 +990,7 @@ export function captureAgentWorkspace(input: {
     compilable: compiled !== undefined,
     diagnostics: Object.freeze(diagnostics),
     defects: Object.freeze(defects),
+    referenceFindings: baseFindings,
     documents: () => Object.freeze(copyDocumentMap(documents)),
     propose,
     openToolState,

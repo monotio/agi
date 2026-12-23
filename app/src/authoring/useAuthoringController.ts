@@ -1289,7 +1289,9 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         });
         for (const id of selectedIds) removePendingReference(id);
       } catch (cause) {
-        state.powerUp.error = cause instanceof Error ? cause.message : String(cause);
+        // A task that waits says why on its own card.
+        if (agent.task?.status !== "paused")
+          state.powerUp.error = cause instanceof Error ? cause.message : String(cause);
       } finally {
         update();
         off();

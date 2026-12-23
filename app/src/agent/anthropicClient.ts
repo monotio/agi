@@ -24,7 +24,7 @@ import {
   type ModelEffort,
   DEFAULT_MODELS,
 } from "../../../src/agent/modelEffort.ts";
-import { cleanProviderText } from "./providerFailure.ts";
+import { brokenStreamError, cleanProviderText } from "./providerFailure.ts";
 import type {
   LlmConfig,
   LlmRequestTelemetry,
@@ -286,7 +286,7 @@ export function createAnthropicConversation(
           recordUsage(anthropicUsage(usage), totalUsage);
         }
         run?.markUsageIncomplete();
-        throw error;
+        throw brokenStreamError(error, "anthropic", config.apiKey);
       } finally {
         requestSignal = undefined;
       }

@@ -207,7 +207,7 @@ test("F06: Gemini SSE mid-stream parser error cancels the unfinished reader befo
     );
     await assert.rejects(
       () => session.sendUserMessage("hello"),
-      /The provider stream ended before completing/,
+      /The reply from Google Gemini was cut off/,
     );
     assert.equal(cancelCalls, 1, "unfinished SSE stream must be cancelled once on parse failure");
   } finally {

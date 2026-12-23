@@ -3107,7 +3107,7 @@ for (const provider of ["openai", "anthropic"] as const) {
       apiKey: "offline",
     };
   }
-  test(`${provider} dropped response records a truthful interruption after staged notes`, async (t) => {
+  test(`${provider} dropped response keeps the staged notes, and Discard records what it dropped`, async (t) => {
     const { session } = fixture();
     let requests = 0;
     t.mock.method(
@@ -3120,7 +3120,10 @@ for (const provider of ["openai", "anthropic"] as const) {
         ),
     );
     const agent = createWorkspaceAgent({ session, profileId: "2.936", config: settings });
-    await assert.rejects(agent.send("Write notes"), /stream|message|chunks/i);
+    await assert.rejects(agent.send("Write notes"), /was cut off/);
+    assert.equal(agent.task?.status, "paused");
+    assert.deepEqual(actions(agent.current().transcript), []);
+    await agent.cancel();
     const text = JSON.stringify(agent.current().transcript);
     assert.match(text, /monotio.agi.user-action/);
     assert.match(text, /interruption/);
@@ -3384,7 +3387,8 @@ for (const provider of ["openai", "anthropic"] as const) {
       }),
     });
     agent.autoApprove = true;
-    await assert.rejects(agent.send("Write notes"), /stream|message|chunks/i);
+    await assert.rejects(agent.send("Write notes"), /was cut off/);
+    await agent.cancel();
     assert.equal(session.model.capture().read("notes")?.content, "Kept");
     const events = actions(agent.current().transcript);
     assert.equal(events[0]?.["decision"], "approve");
@@ -3514,8 +3518,9 @@ for (const provider of ["openai", "anthropic"] as const) {
       }),
     });
     agent.autoApprove = true;
-    await assert.rejects(agent.send("Write notes"), /stream|message|chunks/i);
+    await assert.rejects(agent.send("Write notes"), /was cut off/);
     await human;
+    await agent.cancel();
     assert.notEqual(session.model.capture().documentId, appliedDocument);
     assert.deepEqual(actions(agent.current().transcript).at(-1)?.["persisted"], [
       { resources: ["notes"], documentId: appliedDocument, commit: appliedCommit },
@@ -4304,7 +4309,11 @@ for (const provider of ["anthropic", "openai"] as const)
       return true;
     });
     const name = provider === "openai" ? "OpenAI" : "Anthropic";
-    assert.equal(agent.error, `${name} did not accept your API key. Check it in AI settings.`);
+    assert.equal(agent.task?.status, "paused");
+    assert.equal(
+      agent.task?.reason,
+      `${name} did not accept your API key. Check it in AI settings.`,
+    );
     session.dispose();
   });
 
@@ -5772,19 +5781,19 @@ test("newChat, resume, and deleteChat clear a previous turn's error", async () =
   });
   try {
     const firstId = agent.current().id;
-    await assert.rejects(agent.send("Trigger failure"), /Simulated provider failure/);
+    await assert.rejects(agent.ask("Trigger failure"), /Simulated provider failure/);
     assert.equal(agent.error, "Simulated provider failure.");
 
     agent.newChat();
     assert.equal(agent.error, "", "newChat clears the error from the prior chat");
 
-    await assert.rejects(agent.send("Trigger second failure"), /Simulated provider failure/);
+    await assert.rejects(agent.ask("Trigger second failure"), /Simulated provider failure/);
     assert.equal(agent.error, "Simulated provider failure.");
 
     agent.resume(firstId);
     assert.equal(agent.error, "", "resume clears the error from the prior chat");
 
-    await assert.rejects(agent.send("Trigger third failure"), /Simulated provider failure/);
+    await assert.rejects(agent.ask("Trigger third failure"), /Simulated provider failure/);
     assert.equal(agent.error, "Simulated provider failure.");
 
     agent.deleteChat(firstId);

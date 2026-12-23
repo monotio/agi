@@ -16,6 +16,7 @@ import {
 } from "../../../src/agent/modelEffort.ts";
 import {
   ProviderRequestError,
+  brokenStreamError,
   classifyProviderFailure,
   cleanProviderText,
 } from "./providerFailure.ts";
@@ -227,7 +228,7 @@ export function createOpenAiConversation(
         usageIncomplete = true;
         responseMs = performance.now() - startedAt;
         run?.markUsageIncomplete();
-        throw error;
+        throw brokenStreamError(error, "openai", config.apiKey);
       }
     };
     const response = await withProviderErrors(

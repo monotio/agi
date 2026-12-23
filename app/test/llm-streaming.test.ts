@@ -308,7 +308,7 @@ for (const provider of ["openai", "anthropic"] as const) {
         : createAnthropicConversation(config, undefined, run);
     await assert.rejects(
       run.run(() => conversation.sendUserMessage("Write")),
-      /stream|message/i,
+      /was cut off/,
     );
     assert.equal(conversation.getTranscript().length, 1);
     assert.equal(run.snapshot().usageIncomplete, true);

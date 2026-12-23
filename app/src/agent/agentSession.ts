@@ -1,6 +1,8 @@
 import { gameTestChanges } from "../../../src/agent/gameTestReview.ts";
 import { mergeAgentTestChanges } from "../../../src/authoring/projectTestsMerge.ts";
 import { beginProviderTask } from "./providerBudget.ts";
+import { providerFailureDetail } from "./providerFailure.ts";
+import { pauseAfter, reachedLengthLimit } from "./taskPause.ts";
 import type { AgentChat } from "../../../src/agent/chats.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import { AgentCancelledError, AgentRun } from "./agentRun.ts";
@@ -298,6 +300,8 @@ export class AgentSession implements AgentHandler {
   /** Local tool-execution ms since the last provider request, for telemetry. */
   private pendingToolMs = 0;
   private diagnosticSeq = 0;
+  /** Tool batches this room or new game has finished; the work a failure must not lose. */
+  private finishedBatches = 0;
   /** Context is attached to the first submitted request, never sent on panel open. */
   private oriented = false;
   private orientation: Pick<OrientationInput, "game" | "profile"> | undefined;
@@ -884,17 +888,21 @@ Answer the player's question using evidence from inspection when needed. For hin
         telemetry: error instanceof LlmResponseError ? error.telemetry : undefined,
         totalUsage: this.conversation?.getUsage?.(),
       });
-      if (
-        error instanceof LlmResponseError &&
-        /output limit/.test(error.message) &&
-        this.conversation
-      ) {
-        this.task.pause("The response reached its output limit. Work is kept; continue to finish.");
+      // A room or a new game exists only in this turn, so once some of it is made any failure
+      // waits here for Continue. Before that there is nothing to keep.
+      const madeSomething = (phase === "room" || phase === "genesis") && this.finishedBatches > 0;
+      if (this.conversation && (madeSomething || reachedLengthLimit(error))) {
+        const pause = pauseAfter(error, this.config.provider);
+        if (!reachedLengthLimit(error))
+          this.onEvent("error", `[Request] ${providerFailureDetail(error)}`);
+        this.task.pause(pause.reason, pause.kind);
         await this.task.checkpoint();
         return this.observeTurn(
-          this.conversation.sendUserMessage(
-            "Continue the current task from the successful tool results. The previous response was truncated; its partial tool calls were not executed. Inspect staged resources if needed and finish the remaining work.",
-          ),
+          error instanceof LlmResponseError
+            ? this.conversation.sendUserMessage(
+                "Continue the current task from the successful tool results. The previous response was truncated; its partial tool calls were not executed. Inspect staged resources if needed and finish the remaining work.",
+              )
+            : this.conversation.complete(),
           phase,
         );
       }
@@ -1145,7 +1153,10 @@ Answer the player's question using evidence from inspection when needed. For hin
     onGenesisEvent?: (event: GenesisShowreelEvent) => void,
   ): Promise<BootResources> {
     if (this.task.snapshot().status === "idle") beginProviderTask(this.task.snapshot().allowance);
-    return this.task.run(() => this.buildTurn(templateMarkdown, onGenesisEvent));
+    return this.task.run(() => {
+      this.finishedBatches = 0;
+      return this.buildTurn(templateMarkdown, onGenesisEvent);
+    });
   }
 
   /**
@@ -1385,6 +1396,7 @@ Answer the player's question using evidence from inspection when needed. For hin
           results.push({ toolCallId: tc.id, result: this.projectForModel(res) });
         }
         this.conversation.appendToolResults(results);
+        this.finishedBatches++;
         if (this.state.genesisComplete) break;
         turn = await this.observeTurn(this.conversation.complete(), "genesis");
       } else {
@@ -1431,6 +1443,7 @@ Answer the player's question using evidence from inspection when needed. For hin
     attachments?: TurnReferences,
   ): Promise<string> {
     return this.task.run(async () => {
+      this.finishedBatches = 0;
       const previous = this.conversation;
       const previousMessages = this.messages;
       this.messages = [];
@@ -1671,6 +1684,7 @@ Answer the player's question using evidence from inspection when needed. For hin
           results.push({ toolCallId: tc.id, result: this.projectForModel(result) });
         }
         this.conversation.appendToolResults(results);
+        this.finishedBatches++;
         if (completed) break;
         turn = await this.observeTurn(this.conversation.complete(), "room");
       }
