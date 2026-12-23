@@ -7,6 +7,11 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 ### Added
 
+- A stopped, failed or reloaded Agent task keeps its work, and **Continue** goes
+  on where it was.
+- An undone Agent change says **Undone** and offers **Redo**; these replace
+  **Restore to before this**.
+- A new AI key is checked when you save it.
 - A link to a game in the site’s list adds it and starts playing.
 - Help links to the project’s guides and says where games are kept.
 - The app asks the browser to keep your games after you save your first one.
@@ -24,6 +29,9 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 - Downloads are named after the game, and the Download dialog says which file to
   share.
+- An opened Project file starts a new Agent chat; its earlier chats stay in the
+  list.
+- A task keeps the budget it began with.
 - **Take back** saves the tab’s unsaved edits and then opens the game as it was
   last saved.
 - **Make it a room** is offered for an unused PICTURE only.
@@ -33,6 +41,10 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 ### Fixed
 
+- Older Claude chats keep working after an app update.
+- A game that was stuck in a LOGIC goes on where it was once you repair it.
+- **Download unsaved edits** names the parts you had deleted.
+- **Reload** for a new release stores your play history first.
 - Projects with unsaved edits no longer open read-only after the game changed
   other parts, or after an interrupted **Change number** and a later save.
 - A Project file carries your unsaved edits that still fit, and names any that
@@ -46,6 +58,7 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 ### Security
 
+- Provider error messages no longer carry an API key or account name.
 - Every imported game starts with AI rooms off, so a file cannot spend your
   budget on its own.
 - Small damaged VIEW and LOGIC files can no longer fill memory.
