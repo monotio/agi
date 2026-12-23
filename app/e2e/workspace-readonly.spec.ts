@@ -89,10 +89,17 @@ for (const size of [
         await expect(
           editor.getByRole("button", { name: kind === "picture" ? "Line" : "Pencil", exact: true }),
         ).toBeDisabled();
-        // Zoom rides the shared status bar now.
+        // Zoom rides the shared status bar now. A fitted zoom follows the stage, which settles
+        // a moment after the keys above. The first press leaves the fit, so the level then
+        // changes only with the next press.
         const zoom = page.getByRole("group", { name: "Zoom", exact: true });
+        const zoomIn = zoom.getByRole("button", { name: "Zoom in", exact: true });
+        await zoomIn.click();
+        await expect(
+          zoom.getByRole("button", { name: "Zoom to fit", exact: true }),
+        ).toHaveAttribute("aria-pressed", "false");
         const prior = await zoom.innerText();
-        await zoom.getByRole("button", { name: "Zoom in", exact: true }).click();
+        await zoomIn.click();
         await expect(zoom).not.toHaveText(prior);
         if (kind === "view" && size.width === 1063) {
           const focus = page.getByTestId("workspace-focus");
