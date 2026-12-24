@@ -67,6 +67,8 @@ on a phone.
 - Breakpoints stop in games with many words and in a LOGIC nobody has edited, and
   a new breakpoint works without a restart. They stay when the game is updated or
   restarted, and an update can add a new word while one is set.
+- A **Door** drawn at the edge of the picture, or up at the horizon, opens for every
+  hero. A box behind a wall is refused with a sentence that says so.
 - A game can be removed when the browser is full, also in Safari.
 - A large project comes back whole from its download.
 - The first letters you type after a command are kept.
