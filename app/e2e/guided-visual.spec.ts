@@ -2,7 +2,7 @@ import type { Page, Locator } from "@playwright/test";
 import { test, expect } from "./test.ts";
 import {
   isolateStorage,
-  openLibraryActions,
+  editFromCard,
   savedGameCard,
   workspaceUpdated,
   textHook,
@@ -19,8 +19,7 @@ async function start(page: Page, onHome?: () => Promise<void>): Promise<void> {
   });
   await page.reload();
   await onHome?.();
-  await openLibraryActions(page, savedGameCard(page, "Sunny clearing"));
-  await page.getByTestId("edit-library-game").click();
+  await editFromCard(page, savedGameCard(page, "Sunny clearing"));
   await expect(page.getByTestId("workspace-context")).toBeVisible();
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
 }

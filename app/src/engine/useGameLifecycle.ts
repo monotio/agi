@@ -225,6 +225,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     state.otherTab = false;
     state.takeBack = "";
     state.returnProblem = "";
+    state.returnRoom = null;
     state.returnNote = null;
     state.entryProblem = "";
     state.staleTab = false;

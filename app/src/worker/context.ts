@@ -224,6 +224,8 @@ interface CycleState {
   pendingClock: { remainder: number; increments: number; paused: boolean } | null;
   /** A pass that never returns: since when, for which image, and what the page was told. */
   repeating: { since: number | null; patchGeneration: number; logic: number | null };
+  /** The room without LOGIC this run walked into: it neither runs nor saves from there. */
+  unbuiltRoom: number | null;
 }
 
 /** worker/autosave.ts */

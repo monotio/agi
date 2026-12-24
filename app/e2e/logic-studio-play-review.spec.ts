@@ -1,6 +1,6 @@
 import {
   isolateStorage,
-  openLibraryActions,
+  editFromCard,
   playFromCreate,
   savedGameCard,
   textHook,
@@ -49,9 +49,7 @@ test("a no-key source and vocabulary edit changes the game a player actually run
   ).toBeVisible();
   await page.reload();
   const card = savedGameCard(page, "My secret garden");
-  await openLibraryActions(page, card);
-  await expect(page.getByTestId("edit-library-game")).toBeVisible();
-  await page.getByTestId("edit-library-game").click();
+  await editFromCard(page, card);
   await openWorkspaceLogic(page);
   const message = "I made a secret garden without an AI key.";
   const source = prepared.source

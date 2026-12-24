@@ -168,9 +168,10 @@ for (const [width, height] of [
     await waitForRoom(page, 1);
     await page.getByTestId("input-line").fill("east");
     await page.getByTestId("input-line").press("Enter");
-    // The game stops at the unbuilt room and Home says why.
-    await expect(page.getByText("logic resource 2 not in container")).toBeVisible();
+    // The game stops at the unbuilt room and says why.
+    await expect(page.getByTestId("unbuilt-room-note")).toContainText("This room isn't built yet.");
     expect(requests, "playing the imported game asks AI for nothing").toBe(0);
+    await page.getByTestId("btn-exit").click();
 
     await setting.click();
     await expect(setting).toHaveAttribute("aria-checked", "true");

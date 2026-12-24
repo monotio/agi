@@ -1,11 +1,12 @@
 /**
  * The browser is asked to keep this site's storage once: after the first game
- * a person made or added is saved. The browser itself is the seam here; the
- * library is the real stored index.
+ * a person made or added is saved, or when a person whose games are older than
+ * the question opens one. The browser itself is the seam here; the library is
+ * the real stored index.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askToKeepFirstGame } from "../src/library/keepGames.ts";
+import { askToKeepFirstGame, askToKeepOwnGames } from "../src/library/keepGames.ts";
 import type { CachedGameMeta } from "../src/project/gameTypes.ts";
 import { testProjectId, testRevision } from "./identity.ts";
 
@@ -79,4 +80,88 @@ test("saving a game goes on where the browser cannot keep storage or throws", as
     persist: () => Promise.reject(new TypeError("not a secure context")),
   });
   await askToKeepFirstGame(first.projectId, [first]);
+});
+
+/** One browser's local storage, shared by its tabs. */
+function storage(t: { after(callback: () => void): void }, full = false): Map<string, string> {
+  const items = new Map<string, string>();
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  });
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (full) throw new DOMException("full", "QuotaExceededError");
+        items.set(key, value);
+      },
+    },
+  });
+  return items;
+}
+
+/** A browser that refuses, and counts how often it was asked. */
+function refusing(t: { after(callback: () => void): void }): () => number {
+  let asked = 0;
+  browser(t, {
+    persisted: () => Promise.resolve(false),
+    persist: () => {
+      asked++;
+      return Promise.resolve(false);
+    },
+  });
+  return () => asked;
+}
+
+test("a person who already has games is asked at the first one they open, and a refusal is an answer", async (t) => {
+  storage(t);
+  const asked = refusing(t);
+  const tutorial = game("tutorial", "catalog");
+  const games = [tutorial, game("one", "authored"), game("two", "zip")];
+  await askToKeepOwnGames(tutorial.projectId, games);
+  assert.equal(asked(), 0, "a built-in game can be opened again from the site");
+  await askToKeepOwnGames(games[1]!.projectId, games);
+  assert.equal(asked(), 1);
+  await askToKeepOwnGames(games[1]!.projectId, games);
+  await askToKeepOwnGames(games[2]!.projectId, games);
+  assert.equal(asked(), 1);
+});
+
+test("two tabs that open a game together ask once", async (t) => {
+  storage(t);
+  const asked = refusing(t);
+  const games = [game("one", "authored")];
+  await Promise.all([
+    askToKeepOwnGames(games[0]!.projectId, games),
+    askToKeepOwnGames(games[0]!.projectId, games),
+  ]);
+  assert.equal(asked(), 1);
+});
+
+test("the first game's question is not repeated when that game opens or replaces a deleted library", async (t) => {
+  const items = storage(t);
+  const asked = refusing(t);
+  const first = game("first", "authored");
+  await askToKeepFirstGame(first.projectId, [first]);
+  await askToKeepOwnGames(first.projectId, [first]);
+  assert.equal(asked(), 1);
+  // Every game was removed in the app, then a new one was made.
+  const again = game("again", "authored");
+  await askToKeepFirstGame(again.projectId, [again]);
+  assert.equal(asked(), 1);
+  // The browser deleted the site's storage, and the answer with it.
+  items.clear();
+  await askToKeepFirstGame(again.projectId, [again]);
+  assert.equal(asked(), 2);
+});
+
+test("storage too full to remember the question never puts it at every visit", async (t) => {
+  storage(t, true);
+  const asked = refusing(t);
+  const games = [game("one", "authored"), game("two", "authored")];
+  await askToKeepOwnGames(games[0]!.projectId, games);
+  assert.equal(asked(), 0);
 });

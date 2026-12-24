@@ -1101,7 +1101,11 @@ watch(
             >
               {{ lib.freshStartNotice.value.message }}
             </UiToast>
-            <UiToast v-if="state.returnProblem" tone="warn" data-testid="return-notice">
+            <UiToast
+              v-if="state.returnProblem && state.returnRoom === null"
+              tone="warn"
+              data-testid="return-notice"
+            >
               <span>{{ state.returnProblem }}</span>
               <UiButton size="sm" @click="restartPlay">Restart</UiButton>
             </UiToast>

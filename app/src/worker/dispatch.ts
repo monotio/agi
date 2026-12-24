@@ -18,6 +18,7 @@ import { readHostRngState } from "../../../src/runtime/rng.ts";
 import { controllerDemand, ensureDebugController } from "./debugLoader.ts";
 import type { BootMessage, WorkerControl, WorkerInbound } from "./workerProtocol.ts";
 import { prepareCreateProgress, returnToPlay } from "./resumePoint.ts";
+import { interpreterFailed, UnbuiltRoomError } from "./unbuiltRoom.ts";
 
 /**
  * Replay the messages the gate held while the controller module loaded —
@@ -746,7 +747,14 @@ export function onWorkerMessage(ctx: WorkerContext, msg: WorkerInbound): void {
       } catch (cause) {
         const reason = cause instanceof Error ? cause.message : String(cause);
         if (msg.id === undefined) throw cause;
-        control({ type: "projectPlayed", id: msg.id, ok: false, reason });
+        const origin = cause instanceof Error ? cause.cause : undefined;
+        control({
+          type: "projectPlayed",
+          id: msg.id,
+          ok: false,
+          reason,
+          ...(origin instanceof UnbuiltRoomError ? { unbuiltRoom: origin.room } : {}),
+        });
       }
       return;
     }
@@ -798,6 +806,6 @@ export function onWorkerMessage(ctx: WorkerContext, msg: WorkerInbound): void {
     const unhandled: never = msg;
     void unhandled;
   } catch (e) {
-    control({ type: "error", message: String(e) });
+    control(interpreterFailed(ctx, e));
   }
 }

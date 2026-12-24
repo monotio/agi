@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import { openContainer } from "../../src/container/container.ts";
 import { parseWordsTok } from "../../src/logic/words.ts";
 import {
-  openLibraryActions,
+  editFromCard,
   storedAutosave,
   savedGameCard,
   screenText,
@@ -106,8 +106,7 @@ if (said("pockets")) { status(); }
     expect(room).not.toMatch(/return;\s*$/);
     const source = `${room!.trimEnd()}\n${puzzle}`;
     const card = savedGameCard(page, title);
-    await openLibraryActions(page, card);
-    await page.getByTestId("edit-library-game").click();
+    await editFromCard(page, card);
     await expect(page.getByTestId("parts-list")).toBeVisible();
     if (kind === "boilerplate") await dismissWelcome(page);
     await replaceDocument(page, "words", JSON.stringify(words, null, 2), false);

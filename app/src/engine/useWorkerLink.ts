@@ -33,6 +33,8 @@ interface WorkerLinkDeps {
   projectClosed?(preservePlayOwnership?: boolean): void;
   playOwnershipRetained?(): void;
   repeatingLogic?(logic: number | null): void;
+  /** The game stopped at a room with no LOGIC, or null once it runs again. */
+  unbuiltRoom?(room: number | null): void;
   recordingReset?(): void;
   resetScreenState(): void;
   cancelPrompt(): void;
@@ -586,6 +588,7 @@ export function useWorkerLink(options: WorkerLinkOptions) {
         hook.egoX = msg.egoX;
         hook.egoY = msg.egoY;
         if (typeof window !== "undefined") window.__AGI_TEXT__ = hook;
+        deps.unbuiltRoom?.(null);
         deps.observeCycle?.(msg);
       },
       roomTransition: (msg) => {
@@ -634,6 +637,11 @@ export function useWorkerLink(options: WorkerLinkOptions) {
       },
       error: (msg) => {
         if (deps.handleRecoveryError?.(msg.message)) return;
+        // The screen stays, with a notice that offers the way back.
+        if (msg.unbuiltRoom !== undefined && state.phase === "running" && deps.unbuiltRoom) {
+          deps.unbuiltRoom(msg.unbuiltRoom);
+          return;
+        }
         state.phase = "error";
         state.genesisShowreel = null;
         state.error = msg.message;
