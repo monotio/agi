@@ -67,6 +67,16 @@ async function inReach(controls: Locator, least = { width: FINGER, height: FINGE
   }
 }
 
+/** Add › Door on the open LOGIC, up to the box to draw over the running game. */
+async function drawDoor(page: Page): Promise<Locator> {
+  await openPart(page, "room:1:logic", ".monaco-editor");
+  await page.getByTestId("room-actions-menu").tap();
+  await page.getByRole("menuitem", { name: "Door", exact: true }).tap();
+  const overlay = page.getByTestId("guided-placement");
+  await expect(overlay).toBeVisible();
+  return overlay;
+}
+
 const bar = (page: Page) => page.getByRole("navigation", { name: "App options" });
 
 for (const size of UPRIGHT)
@@ -148,6 +158,42 @@ test.describe("844×390 @phone", () => {
     await expect(page.getByTestId("workspace-editor")).toBeHidden();
   });
 });
+
+for (const size of [UPRIGHT[0], SIDEWAYS])
+  test.describe(`${size.width}×${size.height} @phone`, () => {
+    test.use({ viewport: size });
+
+    test("a door is drawn from the picture's bottom edge, with Done and Cancel under it", async ({
+      page,
+    }) => {
+      await openStarter(page);
+      const overlay = await drawDoor(page);
+      const done = overlay.getByRole("button", { name: "Done", exact: true });
+      await inReach(done);
+      await inReach(overlay.getByRole("button", { name: "Cancel", exact: true }));
+      // The picture is 160 by 168 cells, one text row down on a screen of 200 lines.
+      const game = (await overlay.boundingBox())!;
+      const at = (x: number, y: number) =>
+        [
+          game.x + ((x + 0.5) * game.width) / 160,
+          game.y + ((y + 8.5) * game.height) / 200,
+        ] as const;
+      await page.mouse.move(...at(60, 167));
+      await page.mouse.down();
+      await page.mouse.move(...at(100, 160), { steps: 4 });
+      await page.mouse.up();
+      await done.tap();
+      const form = page.getByTestId("workspace-guided-form");
+      await form.getByText("Exact numbers", { exact: true }).tap();
+      for (const [label, cell] of [
+        ["X", "60"],
+        ["Y", "160"],
+        ["Right", "100"],
+        ["Bottom", "167"],
+      ] as const)
+        await expect.soft(form.getByLabel(label, { exact: true }), label).toHaveValue(cell);
+    });
+  });
 
 test.describe("every action", () => {
   test.use({ viewport: UPRIGHT[0] });
