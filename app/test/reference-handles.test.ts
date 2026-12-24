@@ -6,6 +6,7 @@
  * scripted stub scenarios, and the character-sheet reference's handles.
  * Provider requests are read from the real OpenAI transport with fetch mocked.
  */
+import { endAtPause } from "./async.ts";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { inflateSync } from "node:zlib";
@@ -304,6 +305,20 @@ test("the never-fetch stub's claim is flagged as unviewed attached art", async (
   assert.deepEqual((flagged?.data as { unviewedReferences: string[] }).unviewedReferences, [
     referenceArtId(base64ToBytes(stored[1]!.images[0]!.png)),
   ]);
+});
+
+test("every room the AI writes is told which reference art the game has", async (t) => {
+  const bodies = scriptProvider(t, []);
+  const session = sessionWith(MODEL);
+  for (const room of [11, 12]) {
+    bodies.length = 0;
+    await assert.rejects(
+      endAtPause(session, session.handle({ op: "room", context: { room, from: 1 } })),
+    );
+    const request = JSON.stringify(bodies[0]!.input);
+    assert.match(request, /art-[0-9a-f]{10} · Room plate · room 3/, `room ${room} lists the art`);
+    assert.deepEqual(imageSizes(bodies[0]!.input), [{ width: 208, height: 72 }]);
+  }
 });
 
 test("stored references keep their handles through storage, and the pose row is one of them", async () => {

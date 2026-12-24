@@ -1493,6 +1493,8 @@ Answer the player's question using evidence from inspection when needed. For hin
       this.outerConversation = this.conversation;
       const previousMessages = this.messages;
       this.messages = [];
+      // Each room has a conversation of its own, which has not seen the reference art yet.
+      this.manifestKey = "";
       if (this.config.provider !== "stub" && this.config.apiKey.trim())
         this.conversation = createLlmConversation({
           config: this.config,
