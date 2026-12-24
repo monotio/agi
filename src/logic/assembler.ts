@@ -120,7 +120,7 @@ export interface LogicSourceMap {
 }
 
 export interface AssembleDiagnostic {
-  readonly code: "builtin-shadow" | "include";
+  readonly code: "builtin-shadow" | "divide-by-zero" | "include";
   readonly message: string;
   readonly start: number;
   readonly end: number;
@@ -282,6 +282,7 @@ function toClauses(test: TestExpr, tok: Token, budget: LoweringBudget): Clause[]
 class Emitter {
   private buf: number[] = [];
   readonly entries: LogicSourceEntry[] = [];
+  readonly warnings: AssembleDiagnostic[] = [];
   readonly lowering: LoweringBudget;
   repeatTests = false;
   private readonly mapping: boolean;
@@ -485,6 +486,9 @@ function emitCondition(
   lit.cond.args.forEach((arg, i) => e.byte(refByte(arg, spec.operands[i]!, lit.cond.tok)));
 }
 
+const ZERO_DIVISOR =
+  "Dividing by zero gives 0 here. The original interpreters have no defined answer.";
+
 /** said() answers a line once, and have.key() takes the key. The other tests only look. */
 const CONSUMING: Record<string, true> = { said: true, "have.key": true };
 
@@ -633,7 +637,14 @@ function emitStmt(
       e.byte(spec.code);
       spec.operands.forEach((kind, i) => {
         const arg = stmt.args[i]!;
-        e.byte(kind === "message" ? messages.resolve(arg, stmt.tok) : refByte(arg, kind, stmt.tok));
+        const value =
+          kind === "message" ? messages.resolve(arg, stmt.tok) : refByte(arg, kind, stmt.tok);
+        e.byte(value);
+        if (spec.name === "divn" && i === 1 && value === 0 && e.warnings.length < MAX_DIAGNOSTICS)
+          e.warnings.push({
+            ...mistake(new AssemblerError(ZERO_DIVISOR, arg.tok ?? stmt.tok)),
+            code: "divide-by-zero",
+          });
       });
       e.record("action", stmt, pc, e.position);
       return;
@@ -715,7 +726,7 @@ function compile(
     payload,
     code,
     messages: messageList,
-    diagnostics: [],
+    diagnostics: e.warnings,
   };
   if (!opts.sourceMap) return result;
   return {

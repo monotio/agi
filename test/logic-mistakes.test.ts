@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createContainer } from "../src/container/container.ts";
 import { assembleLogic, AssemblerError } from "../src/logic/assembler.ts";
 import { createLogicLspServer } from "../src/logic/lspServer.ts";
 import type { LspOperations } from "../src/logic/lspTypes.ts";
@@ -7,6 +8,7 @@ import { compileProjectLogic } from "../src/authoring/projectLogic.ts";
 import { createProjectLogicLanguageSnapshot } from "../src/authoring/projectLanguage.ts";
 import { executeAgentTool } from "../src/agent/tools.ts";
 import { createAgentSessionState } from "../src/agent/agentState.ts";
+import { Engine } from "../src/runtime/engine.ts";
 import { PROFILES } from "../src/runtime/profile.ts";
 
 /**
@@ -372,6 +374,62 @@ test("a line that asks for another file is named first when a name is missing, a
     [
       ["error", 1],
       ["warning", 2],
+    ],
+  );
+});
+
+test("dividing by zero warns where the zero is written, and the game goes on with 0", () => {
+  const message = (line: number) =>
+    `Line ${line}: Dividing by zero gives 0 here. The original interpreters have no defined answer.`;
+  for (const [source, marked, line] of [
+    ["v30 = 7;\ndivn(v30, 0);", "0", 2],
+    ["v30 = 7;\nv30 /= 0;", "0", 2],
+    ["#define parts 0\nv30 = 7;\ndivn(v30, parts);", "parts", 3],
+  ] as const) {
+    assert.deepEqual(
+      editor(source).diagnostics.map((entry) => [
+        entry.severity,
+        entry.message,
+        source.slice(entry.start, entry.end),
+      ]),
+      [["warning", message(line), marked]],
+      source,
+    );
+    const container = createContainer();
+    container.putResource("logic", 0, assembleLogic(source, { dictionary }).payload);
+    const host = {
+      print() {},
+      displayAt() {},
+      statusLine() {},
+      takeKeys: () => [],
+      takeInputLine: () => null,
+    };
+    const engine = new Engine(container, host, dictionary);
+    engine.tick();
+    assert.equal(engine.vars[30], 0, source);
+  }
+  for (const source of ["divn(v30, 2);", "divv(v30, v31);", "muln(v30, 0);", "v30 = 0;"])
+    assert.deepEqual(editor(source).diagnostics, [], source);
+});
+
+test("a language client shows dividing by zero as a warning", () => {
+  const source = "divn(v30, 0);";
+  const server = createLogicLspServer({
+    project: { profileId: "2.936", words, bindings: {}, documents: { "logic:1": { source } } },
+  });
+  const { items } = server.handle({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "textDocument/diagnostic",
+    params: { textDocument: { uri } },
+  })!.result as LspOperations["textDocument/diagnostic"];
+  assert.deepEqual(
+    items!.map(({ severity, message }) => [severity, message]),
+    [
+      [
+        2,
+        "Line 1: Dividing by zero gives 0 here. The original interpreters have no defined answer.",
+      ],
     ],
   );
 });
