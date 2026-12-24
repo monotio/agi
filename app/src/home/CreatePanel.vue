@@ -304,7 +304,7 @@ async function onAiCreated(title: string): Promise<void> {
       </template>
       <template v-if="!imagesReady" #ai-note>
         <span class="note" data-testid="create-ai-images"
-          >{{ aiModelLabel }} draws the art itself. Generated images need an image key.</span
+          >{{ aiModelLabel }} draws the pictures. For AI-painted pictures, add an image key.</span
         >
         <UiButton
           size="sm"

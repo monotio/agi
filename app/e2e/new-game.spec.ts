@@ -238,7 +238,7 @@ test("Create with AI says who draws the art when no image key is set", async ({ 
   await page.getByTestId("local-create-kind-ai").click();
   const note = page.getByTestId("create-ai-images");
   await expect(note).toHaveText(
-    /^Claude .+ draws the art itself\. Generated images need an image key\.$/,
+    /^Claude .+ draws the pictures\. For AI-painted pictures, add an image key\.$/,
   );
   await expect(note).toBeInViewport({ ratio: 1 });
   await expect(page.getByTestId("boot-game")).toBeEnabled();
