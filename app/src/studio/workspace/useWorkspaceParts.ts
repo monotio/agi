@@ -122,6 +122,10 @@ export function useWorkspaceParts(input: {
   }
   /** The Parts room row names the room in place; the world keeps everything else. */
   function renameRoom(room: number, title: string): void {
+    // Once a new room has its name, a phone shows its picture, as after opening a part. The tap
+    // that ends the naming may be on another part, so it lands before the list goes.
+    if (renamingRoom.value !== undefined && editor.phoneFrame.value)
+      setTimeout(() => (editor.partsOpen.value = false));
     renamingRoom.value = undefined;
     project.renameRoom(room, title);
   }
