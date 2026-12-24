@@ -196,6 +196,8 @@ if (isset(new_room) && equaln(prev_room, 2)) {
 
 ### Stand still when the hero stops
 
+**In the editor:** **Add → Place hero** writes these lines for you.
+
 ```agi
 if (equaln(ego_direction, 0)) {
   stop.cycling(o0);
@@ -205,7 +207,7 @@ if (equaln(ego_direction, 0)) {
 }
 ```
 
-A VIEW keeps moving its legs until LOGIC stops it. Starter's first room already does this; rooms you add need it too.
+A VIEW keeps moving its legs until LOGIC stops it. Starter's first room already does this; a room whose LOGIC you write needs it too.
 
 ### End the game at a dangerous place
 

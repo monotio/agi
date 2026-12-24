@@ -169,13 +169,14 @@ if (isset(new_room) && equaln(prev_room, 2)) {
   {
     title: "Stand still when the hero stops",
     topic: "walking-barriers-and-water",
+    inEditor: "**Add → Place hero** writes these lines for you.",
     code: `if (equaln(ego_direction, 0)) {
   stop.cycling(o0);
   set.cel(o0, 0);
 } else {
   start.cycling(o0);
 }`,
-    how: "A VIEW keeps moving its legs until LOGIC stops it. Starter's first room already does this; rooms you add need it too.",
+    how: "A VIEW keeps moving its legs until LOGIC stops it. Starter's first room already does this; a room whose LOGIC you write needs it too.",
   },
   {
     title: "End the game at a dangerous place",

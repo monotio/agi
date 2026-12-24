@@ -17,7 +17,7 @@ on a phone.
   actors, objects, messages and strings.
 - LOGIC says what to do about a mistake, on the line where it is, and warns when a
   number is divided by zero.
-- **Download source files** gives your game with its LOGIC, names, words and
+- **Source files** is a third download: your game with its LOGIC, words and
   objects as text, for other AGI tools.
 - Claude Opus 5.6 and Claude Sonnet 5.6 are in AI settings.
 - **Remove** takes a saved AI key out of the browser.

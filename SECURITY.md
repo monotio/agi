@@ -26,7 +26,7 @@ OpenAI images API or the Google Gemini API using the matching provider key. Gene
 and can become native PICTURE or VIEW resources. **Details** selects the model,
 quality and size; **Generate** submits the request. Agent requests and images
 share a task budget, initially $5. The app displays actual provider-reported
-usage as spending, for example **$0.14 of $5 spent**, alongside **Stop**.
+usage as spending, for example **$0.14 / $5 spent**, alongside **Stop**.
 An in-flight request finishes before the task pauses after crossing the budget;
 spending can exceed it. **Continue** adds another task budget, and **Stop** pauses
 the task and keeps its work. For unverified model prices, consult your
@@ -36,9 +36,10 @@ Projects are saved in IndexedDB with a localStorage index.
 Open **Download…** from **Settings → This game** or Home's **Game actions**.
 **Project file** is a private backup containing available chats, notes, images,
 source, history and saved progress alongside the game. **Playable game** contains
-playable resources and public metadata for sharing. The API keys in
-**AI settings** are excluded from both; a key typed into a chat stays in that
-chat. Downloads are local files; sharing them is a separate action.
+playable resources and public metadata for sharing, and **Source files** adds the
+game's text to it. The API keys in **AI settings** are in none of them; a key typed
+into a chat stays in that chat. Downloads are local files; sharing them is a
+separate action.
 A Project file from someone else brings their chats, notes and project settings into your browser.
 Its AI rooms stay off until you turn them on.
 
