@@ -1249,6 +1249,10 @@ export function useEngine(
     triedProject = "";
     loadTried();
     syncSentenceObservation();
+    // A link can start an installed game in Create, where the switch to Create opens its parts.
+    const game = lifecycle.getBootedGame();
+    if (sessionMode.mode === "create" && game?.installed && !game.authoredGame)
+      void setProjectMode("create");
   };
 
   // Another tab committing a newer revision of the running project marks it
@@ -1816,6 +1820,43 @@ export function useEngine(
     return runPreparationLoader.load();
   }
 
+  async function setProjectMode(mode: ProjectMode, restart = false): Promise<boolean> {
+    const game = lifecycle.getBootedGame();
+    const worker = link.getWorker();
+    const existing = matchConversationTransition(sessionMode, mode, game, worker);
+    if (existing) return existing;
+    applySessionMode(stepSessionMode(sessionMode, { type: "beginModeChange" }));
+    const change = sessionMode.modeEpoch;
+    if (
+      mode !== "create" ||
+      !(game?.installed || game?.authoredGame) ||
+      activeProjectSession(sessionMode)
+    )
+      return transitionProjectMode(mode, restart, change);
+    const retired = Promise.withResolvers<boolean>();
+    const task = Promise.race([transitionProjectMode(mode, restart, change), retired.promise]);
+    applySessionMode(
+      stepSessionMode(sessionMode, {
+        type: "startConversationTransition",
+        game,
+        worker,
+        modeEpoch: change,
+        task,
+        retire: () => retired.resolve(false),
+      }),
+    );
+    try {
+      return await task;
+    } finally {
+      applySessionMode(
+        stepSessionMode(sessionMode, {
+          type: "finishConversationTransition",
+          modeEpoch: change,
+        }),
+      );
+    }
+  }
+
   async function transitionProjectMode(
     mode: ProjectMode,
     restart: boolean,
@@ -2144,42 +2185,7 @@ export function useEngine(
       playerSentences.value = tools.resolvePlayerSentence(playerSentences.value, entry);
       if (triedProject) tools.savePlayerSentences(triedProject, playerSentences.value);
     },
-    async setProjectMode(mode: ProjectMode, restart = false): Promise<boolean> {
-      const game = lifecycle.getBootedGame();
-      const worker = link.getWorker();
-      const existing = matchConversationTransition(sessionMode, mode, game, worker);
-      if (existing) return existing;
-      applySessionMode(stepSessionMode(sessionMode, { type: "beginModeChange" }));
-      const change = sessionMode.modeEpoch;
-      if (
-        mode !== "create" ||
-        !(game?.installed || game?.authoredGame) ||
-        activeProjectSession(sessionMode)
-      )
-        return transitionProjectMode(mode, restart, change);
-      const retired = Promise.withResolvers<boolean>();
-      const task = Promise.race([transitionProjectMode(mode, restart, change), retired.promise]);
-      applySessionMode(
-        stepSessionMode(sessionMode, {
-          type: "startConversationTransition",
-          game,
-          worker,
-          modeEpoch: change,
-          task,
-          retire: () => retired.resolve(false),
-        }),
-      );
-      try {
-        return await task;
-      } finally {
-        applySessionMode(
-          stepSessionMode(sessionMode, {
-            type: "finishConversationTransition",
-            modeEpoch: change,
-          }),
-        );
-      }
-    },
+    setProjectMode,
     /**
      * The other tab may have typed since it took the game. This tab saves its own unsaved edits
      * first, then opens the project as storage holds it, which also returns control. If its
