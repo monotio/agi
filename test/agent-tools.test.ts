@@ -108,13 +108,13 @@ describe("agent tools", () => {
       ].join("\n"),
     );
     assert.deepEqual(lines, [
-      "6:5: Nothing is named door_open.",
-      "1:10: word 'pick' is not in the dictionary",
-      "1:18: word 'lock' is not in the dictionary",
-      "2:3: unknown action 'ignore.objects' or action not available in profile 2.936",
-      "5:34: word 'swim' is not in the dictionary",
-      "5:45: action 'set' takes 1 operand(s), got 2",
-      "7:14: byte value out of range 0..255 in action 'position'",
+      "Line 1: The word 'pick' is not in the dictionary. Add it to WORDS.",
+      "Line 1: The word 'lock' is not in the dictionary. Add it to WORDS, or use look.",
+      "Line 2: There is no action 'ignore.objects'. Did you mean ignore.objs?",
+      "Line 5: The word 'swim' is not in the dictionary. Add it to WORDS.",
+      "Line 5: The action 'set' needs 1 value, and this has 2: set(flag).",
+      "Line 6: No flag is named door_open. Check the spelling, or give a flag this name.",
+      "Line 7: This number is too high. Use 0 to 255.",
     ]);
     // Both kinds of repair are named, once each.
     assert.equal(res.error?.match(/Use read_words/g)?.length, 1);
@@ -125,11 +125,26 @@ describe("agent tools", () => {
   it("stops at a mistake in the block structure instead of guessing what follows", () => {
     assert.deepEqual(
       logicProblems('if (isset(f5)) {\n  print("a");\n\nbad.command(o1);\nreturn;').lines,
-      ["5:8: unterminated block"],
+      [
+        "Line 1: This { has no matching }. Add } after its last command.",
+        "Line 4: There is no action 'bad.command'. Check the spelling.",
+      ],
     );
     assert.deepEqual(
       logicProblems('if (isset(f5)) print("a");\nelse { print("b"); }\nreturn;').lines,
-      ["1:16: expected {, got 'print'"],
+      ["Line 1: Put the commands for this if between { and }."],
+    );
+  });
+
+  it("ends when a missing comma stands between two words", () => {
+    assert.deepEqual(
+      logicProblems(
+        'if (said("pick" "look")) { print("a"); }\nif (said("swim")) { set(f1); }\nreturn;',
+      ).lines,
+      [
+        'Line 1: Add , before "look".',
+        "Line 2: The word 'swim' is not in the dictionary. Add it to WORDS.",
+      ],
     );
   });
 
