@@ -1,7 +1,9 @@
 import { test, expect } from "./test.ts";
 import { start, open, viewsSlider } from "./pictureWorkspaceShared.ts";
 import {
+  enterCreateMode,
   textHook,
+  waitForRoom,
   workspaceUpdated,
   workspaceSaved,
   openLibraryActions,
@@ -298,6 +300,51 @@ test("in Focus, the way back to the game sits in the bar with the tabs", async (
   await page.screenshot({ path: test.info().outputPath("focus-1280.png"), animations: "disabled" });
   await show.click();
   await expect(page.locator(".play-area")).toBeVisible();
+});
+
+test("a PICTURE opens as the creator last chose for one, beside the game or in Focus, until the game closes", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await start(page);
+  const focus = page.getByTestId("workspace-focus");
+  const game = page.locator(".play-area");
+  const tab = (name: RegExp) =>
+    page.getByRole("tablist", { name: "Open documents" }).getByRole("tab", { name });
+  await open(page, "part-room:1:logic");
+  await open(page, "part-room:1:picture:1");
+  await expect(focus).toHaveAttribute("aria-pressed", "false");
+  await expect(game).toBeVisible();
+  await focus.click();
+  await expect(game).toBeHidden();
+  // LOGIC and a VIEW keep the game beside them.
+  await tab(/LOGIC 1/).click();
+  await expect(game).toBeVisible();
+  await open(page, "part-view:0");
+  await expect(focus).toHaveAttribute("aria-pressed", "false");
+  await open(page, "part-picture:9");
+  await expect(focus).toHaveAttribute("aria-pressed", "true");
+  await expect(game).toBeHidden();
+  // Leaving Focus is a choice too.
+  await focus.click();
+  await expect(game).toBeVisible();
+  await tab(/LOGIC 1/).click();
+  await tab(/PICTURE 1/).click();
+  await expect(focus).toHaveAttribute("aria-pressed", "false");
+  await focus.click();
+  await expect(game).toBeHidden();
+  await page.getByTestId("btn-exit").click();
+  await expect.poll(() => page.evaluate(() => window.__AGI_STATE__?.phase)).toBe("idle");
+  await page
+    .getByRole("button", { name: /^Continue / })
+    .first()
+    .click();
+  await waitForRoom(page, 1);
+  await enterCreateMode(page);
+  await open(page, "part-room:1:picture:1");
+  await expect(page.getByTestId("picture-studio").filter({ visible: true })).toBeVisible();
+  await expect(focus).toHaveAttribute("aria-pressed", "false");
+  await expect(game).toBeVisible();
 });
 
 for (const size of [
