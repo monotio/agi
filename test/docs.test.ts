@@ -24,6 +24,15 @@ test("LOGIC command reference matches the shared command vocabulary", () => {
   assert.equal(result.status, 0, result.stderr || result.stdout);
 });
 
+test("the LOGIC cookbook holds the recipes and notes the agent reads", () => {
+  const result = spawnSync(
+    process.execPath,
+    ["--experimental-strip-types", "scripts/generate-logic-cookbook.ts", "--check"],
+    { cwd: ROOT, encoding: "utf8" },
+  );
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+});
+
 test("public documentation local links resolve", () => {
   const files = [
     ...markdownFiles(join(ROOT, "docs")),
