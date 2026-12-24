@@ -9,7 +9,7 @@
  *                         [--effort low] [--scenario ask,remix-references] [--diagnostics]
  *
  * The dry run plays the scenarios in evals/lib/cache-scenarios.ts through the
- * production AgentSession and the real Anthropic and OpenAI clients with a
+ * app's Agent and room builder and the real provider clients with a
  * scripted model behind a mocked fetch: no key, no network, no spend. For
  * every consecutive request pair it reports the byte-identical prefix, where
  * the two diverge and why, and the share of the later request a warm cache
@@ -32,10 +32,11 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { LlmConfig, LlmRequestTelemetry, LlmUsage } from "../app/src/agent/llmClient.ts";
+import type { LlmConfig, LlmUsage } from "../app/src/agent/llmClient.ts";
 import { DEFAULT_MODELS, MODEL_CAPABILITIES } from "../src/agent/modelEffort.ts";
 import { analyseRequests, renderReports, type ScenarioReport } from "./lib/cache-prefix.ts";
-import { probeScenario, scenarioSession, SCENARIOS } from "./lib/cache-scenarios.ts";
+import { lightTranscript } from "./lib/app-agent.ts";
+import { openScenario, probeScenario, SCENARIOS } from "./lib/cache-scenarios.ts";
 import { captureLive } from "./lib/live-capture.ts";
 import { assertLiveRun } from "./lib/live-guard.ts";
 import type { ScriptProvider } from "./lib/scripted-provider.ts";
@@ -43,8 +44,6 @@ import { requestCost } from "./lib/usage.ts";
 
 /** Below this remaining allowance no further scenario starts. */
 const MIN_RUN_USD = 0.01;
-/** A scenario still going after this long is cancelled and recorded. */
-const RUN_TIMEOUT_MS = 20 * 60_000;
 /** The live default: the short tasks; the room build is opt-in. */
 const LIVE_SCENARIOS = ["ask", "remix-references"];
 
@@ -153,7 +152,7 @@ function liveConfig(args: Args, budgetUsd: number): LlmConfig {
 
 interface RequestRow {
   request: number;
-  phase: string;
+  turn: string;
   usage: LlmUsage;
   hitShare: number | null;
   /** The share of this request the previous one's prompt covered, client-side. */
@@ -188,50 +187,35 @@ async function runLive(
   const scenario = SCENARIOS.find((candidate) => candidate.id === id)!;
   const config = liveConfig(args, allowance);
   const provider = config.provider as ScriptProvider;
-  const telemetry: { phase: string; telemetry: LlmRequestTelemetry }[] = [];
-  let usageIncomplete = false;
-  // The clients bind fetch when the session builds them: wrap it first.
+  // The clients bind fetch when the scenario opens: wrap it first.
   const captured = captureLive(provider, args.diagnostics);
-  const session = scenarioSession(config, (kind, _message, data) => {
-    const details = data as Record<string, unknown> | undefined;
-    if (kind === "telemetry" && details?.["telemetry"]) {
-      const entry = details["telemetry"] as LlmRequestTelemetry;
-      telemetry.push({ phase: String(details["phase"]), telemetry: entry });
-      if (entry.usageIncomplete) usageIncomplete = true;
-    }
-  });
-  let paused = "";
-  const monitor = setInterval(() => {
-    const task = session.task.snapshot();
-    if (task.status !== "paused") return;
-    paused = task.reason;
-    session.task.cancel();
-  }, 20);
-  const timeout = setTimeout(() => {
-    paused = "timed out";
-    session.task.cancel();
-  }, RUN_TIMEOUT_MS);
+  const player = openScenario(config);
+  /** The turn each measured request belongs to. */
+  const turns: string[] = [];
   const t0 = performance.now();
   let error: string | undefined;
   try {
     for (const turn of scenario.turns) {
       console.log(`  ${id}: ${turn.label}`);
-      await turn.run(session);
+      try {
+        await turn.run(player);
+      } finally {
+        while (turns.length < player.telemetry().length) turns.push(turn.label);
+      }
     }
   } catch (caught) {
-    error = paused ? `paused: ${paused}` : String(caught);
+    error = caught instanceof Error ? caught.message : String(caught);
   } finally {
-    clearInterval(monitor);
-    clearTimeout(timeout);
     captured.restore();
   }
+  const telemetry = player.telemetry();
   const prefix = analyseRequests(id, provider, captured.bodies);
-  const rows: RequestRow[] = telemetry.map(({ phase, telemetry: entry }, index) => {
+  const rows: RequestRow[] = telemetry.map((entry, index) => {
     const usage = entry.usage ?? { input: 0, output: 0, cachedInput: 0, cacheWriteInput: 0 };
     const pair = prefix.pairs.find((candidate) => candidate.request === index + 1);
     return {
       request: index + 1,
-      phase,
+      turn: turns[index]!,
       usage,
       hitShare: entry.cacheHitShare ?? null,
       expectedCacheable: pair ? pair.cacheableShare : index === 0 ? 0 : null,
@@ -247,19 +231,14 @@ async function runLive(
     totals.ordinary += row.usage.ordinaryInput ?? 0;
   }
   totals.hitShare = totals.input ? totals.cached / totals.input : null;
-  writeFileSync(
-    join(dir, `${id}.transcript.json`),
-    JSON.stringify(session.getTranscript(), (_key, value: unknown) =>
-      typeof value === "string" && value.length > 2000 ? `[${value.length} chars]` : value,
-    ),
-  );
+  writeFileSync(join(dir, `${id}.transcript.json`), lightTranscript(player.transcript()));
   return {
     scenario: id,
     rows,
     totals,
     costUsd: rows.reduce((sum, row) => sum + (row.costUsd ?? 0), 0),
     prefix,
-    usageIncomplete,
+    usageIncomplete: error !== undefined || telemetry.some((entry) => entry.usageIncomplete),
     ...(error !== undefined ? { error } : {}),
     wallMs: performance.now() - t0,
   };
@@ -273,12 +252,12 @@ function renderLive(reports: readonly LiveReport[]): string {
     lines.push(
       `\n### ${report.scenario}${report.error ? ` — ${report.error}` : ""}`,
       "",
-      "| # | Phase | Input | Cache read | Cache write | Ordinary | Hit rate | Client-side cacheable | Cost |",
+      "| # | Turn | Input | Cache read | Cache write | Ordinary | Hit rate | Client-side cacheable | Cost |",
       "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     );
     for (const row of report.rows)
       lines.push(
-        `| ${row.request} | ${row.phase} | ${row.usage.input} | ${row.usage.cachedInput} | ${row.usage.cacheWriteInput} | ${row.usage.ordinaryInput ?? "n/a"} | ${percent(row.hitShare)} | ${percent(row.expectedCacheable)} | ${row.costUsd === null ? "n/a" : `$${row.costUsd.toFixed(4)}`} |`,
+        `| ${row.request} | ${row.turn} | ${row.usage.input} | ${row.usage.cachedInput} | ${row.usage.cacheWriteInput} | ${row.usage.ordinaryInput ?? "n/a"} | ${percent(row.hitShare)} | ${percent(row.expectedCacheable)} | ${row.costUsd === null ? "n/a" : `$${row.costUsd.toFixed(4)}`} |`,
       );
     lines.push(
       `| total | | ${report.totals.input} | ${report.totals.cached} | ${report.totals.write} | ${report.totals.ordinary} | ${percent(report.totals.hitShare)} | ${percent(report.prefix.meanCacheableShare)} | $${report.costUsd.toFixed(4)} |`,

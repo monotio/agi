@@ -25,7 +25,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_MODELS } from "../../src/agent/modelEffort.ts";
 import { analyseRequests } from "../lib/cache-prefix.ts";
-import { probeScenario, scenarioSession, SCENARIOS } from "../lib/cache-scenarios.ts";
+import { probeScenario, openScenario, SCENARIOS } from "../lib/cache-scenarios.ts";
 import { captureLive } from "../lib/live-capture.ts";
 import { installScriptedProvider, queueScript } from "../lib/scripted-provider.ts";
 
@@ -73,7 +73,7 @@ test("the live capture records every body the session sends and forwards diagnos
   const scripted = installScriptedProvider("anthropic");
   const captured = captureLive("anthropic", true);
   try {
-    const session = scenarioSession({
+    const session = openScenario({
       provider: "anthropic",
       apiKey: "cache-probe-offline",
       model: DEFAULT_MODELS.anthropic,

@@ -8,8 +8,8 @@ the tools give it enough feedback to correct mistakes.
 | Stored bad cases  | `npm run eval:replay`                | Exact outcomes for known tool and transport failures                                        |
 | Genesis           | `npm run eval:genesis`               | An adventure brief becoming playable resources, with tool failures and usage                |
 | Picture fidelity  | `npm run eval:picture`               | Render structure, pixel metrics and visual quality across authoring rounds                  |
-| Remix benchmark   | `npm run eval:remix`                 | Play hints and resource changes on a real engine: requests, cost, latency and cache per run |
-| Reference art     | `npm run eval:references`            | Full images against handles: tokens, cost, read_reference_image calls and match             |
+| Agent benchmark   | `npm run eval:remix`                 | Play hints and resource changes on a real engine: requests, cost, latency and cache per run |
+| Reference art     | `npm run eval:references`            | Work from attached art: tokens, cost, read_reference_image calls and match                  |
 | Prompt cache      | `npm run eval:cache`                 | Prefix stability of consecutive requests offline; cache reads and writes live               |
 | Production effort | `npm --prefix evals run eval:effort` | Complete app Genesis runs, startup payloads, cost, repairs and playable output              |
 | Genesis matrix    | `npm run eval:matrix`                | Cost, content, picture priority and control lines, and brief coverage per run               |
@@ -51,25 +51,26 @@ is charged from provider usage at the model's list price and stops the run once
 spent. The runner headers document their options: [genesis](genesis-cli.ts) and
 [picture fidelity](picture-fidelity.ts).
 
-The reference art benchmark (`evals/reference-benchmark.ts`) runs each case twice: with
-the full images in the request, the way references travelled before handles, and
-with handles (a manifest line and a thumbnail per image, plus read_reference_image). Its
-reference images are drawn by the script. It scores the output against them
-(palette overlap, layout agreement, silhouette IoU) and records tokens, cost and
-read_reference_image calls per run. Budget and dry run work as in the editor assistance benchmark.
+The Agent, reference art and prompt-cache benchmarks open the app's own Agent on a
+game held in memory (`lib/app-agent.ts`), and the app's room builder for missing rooms.
+`app/e2e/eval-requests.spec.ts` sends one message through the Agent panel in a browser and
+through the benchmark, and compares every request the two make. With an OpenAI or Gemini
+key the app also offers tools that make pictures; the benchmarks leave those out.
+
+The reference art benchmark (`evals/reference-benchmark.ts`) attaches art that the script
+draws, scores the output against it (palette overlap, layout agreement, silhouette IoU) and
+records tokens, cost and read_reference_image calls per run. `--dry-run` plays it offline.
 
 The prompt-cache benchmark (`evals/cache-probe.ts`) measures what the providers'
-prefix caches can reuse. `--dry-run` plays four multi-turn tasks (a Remix with
-reference art, a room build, an editor task with a refused proposal, a Play hint
-conversation) through the production `AgentSession` and the real Anthropic and
-OpenAI clients with a scripted model behind a mocked `fetch`, then compares each
+prefix caches can reuse. `--dry-run` plays three multi-turn tasks (changes in Create with
+reference art, two room builds, a conversation in Play) through the app's Agent and the
+real provider clients with a scripted model behind a mocked `fetch`, then compares each
 request with the one before it: the byte-identical prefix, where they diverge and
 why (tools, system text, a rewritten message), and the share
 of the request a warm cache could serve. `tests/cache-prefix.test.ts` runs the
 same probe under `npm run eval:replay` and fails when a task's prefix stability
 drops below 100% or its cacheable share below the recorded floor. A live run
-(`--provider anthropic|openai --budget-usd N`, budget and pauses as in the editor
-assistance benchmark) plays the short tasks with a real model and reports the provider's
+(`--provider anthropic|openai --live --budget-usd N`) plays the short tasks with a real model and reports the provider's
 cache reads, writes and hit rate per request beside the client-side analysis of
 the bodies it sent; `--diagnostics` asks the provider to name the divergence.
 

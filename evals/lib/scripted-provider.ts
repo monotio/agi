@@ -52,7 +52,7 @@ export function queueScript(steps: readonly ScriptStep[]): Script {
   let pending: { name: string; result: AgentToolResult }[] = [];
   const answer = (context: StepContext): LlmTurnResult => {
     const step = queue.shift();
-    if (step === undefined) throw new Error("The cache probe script ran out of steps.");
+    if (step === undefined) throw new Error("The script ran out of steps.");
     const turn = typeof step === "function" ? step(context) : step;
     const toolCalls = (turn.calls ?? []).map((call) => {
       const id = `call_${++calls}`;
@@ -111,22 +111,21 @@ function parseToolResult(
   return images.length ? { ...parsed, images } : parsed;
 }
 
-interface Consumed {
-  turn: Promise<LlmTurnResult>;
-}
-
-/** Feed the Anthropic messages added since `seen` to the script. */
+/**
+ * Feed the Anthropic messages added since `seen` to the script. Only the last message gets an
+ * answer: the app notes what the creator did with a review as a message of its own.
+ */
 function consumeAnthropic(
   messages: readonly Record<string, unknown>[],
   seen: number,
   script: Script,
-): Consumed {
-  let turn: Promise<LlmTurnResult> | null = null;
+): Promise<LlmTurnResult> {
+  let turn: (() => Promise<LlmTurnResult>) | null = null;
   for (const message of messages.slice(seen)) {
     if (message["role"] !== "user") continue;
     const content = message["content"];
     if (typeof content === "string") {
-      turn = script.sendUserMessage(content);
+      turn = () => script.sendUserMessage(content);
       continue;
     }
     const blocks = content as Record<string, unknown>[];
@@ -148,10 +147,10 @@ function consumeAnthropic(
         .map((block) => String(block["text"]))
         .join("\n");
       const images = blocks.filter((block) => block["type"] === "image").length;
-      turn = script.sendUserMessage(text, images ? placeholders(images) : undefined);
+      turn = () => script.sendUserMessage(text, images ? placeholders(images) : undefined);
     }
   }
-  return { turn: turn ?? script.complete() };
+  return (turn ?? script.complete)();
 }
 
 /** Feed the OpenAI input items added since `seen` to the script. */
@@ -159,8 +158,8 @@ function consumeOpenAi(
   input: readonly Record<string, unknown>[],
   seen: number,
   script: Script,
-): Consumed {
-  let turn: Promise<LlmTurnResult> | null = null;
+): Promise<LlmTurnResult> {
+  let turn: (() => Promise<LlmTurnResult>) | null = null;
   let outputs: { toolCallId: string; result: AgentToolResult }[] = [];
   const flush = () => {
     if (!outputs.length) return;
@@ -184,7 +183,7 @@ function consumeOpenAi(
     if (item["role"] !== "user") continue;
     const content = item["content"];
     if (typeof content === "string") {
-      turn = script.sendUserMessage(content);
+      turn = () => script.sendUserMessage(content);
       continue;
     }
     const blocks = content as Record<string, unknown>[];
@@ -193,10 +192,10 @@ function consumeOpenAi(
       .map((block) => String(block["text"]))
       .join("\n");
     const images = blocks.filter((block) => block["type"] === "input_image").length;
-    turn = script.sendUserMessage(text, images ? placeholders(images) : undefined);
+    turn = () => script.sendUserMessage(text, images ? placeholders(images) : undefined);
   }
   flush();
-  return { turn: turn ?? script.complete() };
+  return (turn ?? script.complete)();
 }
 
 /** Feed the Gemini contents added since `seen` to the script. */
@@ -204,8 +203,8 @@ function consumeGemini(
   contents: readonly Record<string, unknown>[],
   seen: number,
   script: Script,
-): Consumed {
-  let turn: Promise<LlmTurnResult> | null = null;
+): Promise<LlmTurnResult> {
+  let turn: (() => Promise<LlmTurnResult>) | null = null;
   for (const item of contents.slice(seen)) {
     if (item["role"] !== "user") continue;
     const parts = (item["parts"] ?? []) as Record<string, unknown>[];
@@ -242,10 +241,10 @@ function consumeGemini(
         .map((part) => String(part["text"]))
         .join("\n");
       const images = parts.filter((part) => "inlineData" in part).length;
-      turn = script.sendUserMessage(text, images ? placeholders(images) : undefined);
+      turn = () => script.sendUserMessage(text, images ? placeholders(images) : undefined);
     }
   }
-  return { turn: turn ?? script.complete() };
+  return (turn ?? script.complete)();
 }
 
 /** The provider's streamed response for one scripted turn. */
@@ -349,7 +348,7 @@ export function installScriptedProvider(provider: ScriptProvider): ScriptedProvi
   let script: Script | null = null;
   let seen = 0;
   globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
-    if (!script) throw new Error("The cache probe received a request before a script was set.");
+    if (!script) throw new Error("A request arrived before a script was set.");
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
     requests.push({ provider, body });
     const index = requests.length;
@@ -360,13 +359,11 @@ export function installScriptedProvider(provider: ScriptProvider): ScriptedProvi
           ? body["contents"]
           : body["input"]
     ) as Record<string, unknown>[];
-    const { turn } =
-      provider === "anthropic"
-        ? consumeAnthropic(items, seen, script)
-        : provider === "gemini"
-          ? consumeGemini(items, seen, script)
-          : consumeOpenAi(items, seen, script);
-    const result = await turn;
+    const result = await (provider === "anthropic"
+      ? consumeAnthropic(items, seen, script)
+      : provider === "gemini"
+        ? consumeGemini(items, seen, script)
+        : consumeOpenAi(items, seen, script));
     // The client appends its own response before the next request: one
     // agent message, or one reasoning item plus one per text and call.
     seen =
