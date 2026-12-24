@@ -9,8 +9,8 @@ export function requestCost(model: string, usage: LlmUsage): number | null {
   const { input, cacheRead, output } = requestRates(rate, usage.input);
   const reads = Math.min(usage.input, usage.cachedInput);
   const writes = Math.min(usage.input - reads, usage.cacheWriteInput);
-  return (
-    ((usage.input - reads - writes) * input + reads * cacheRead + writes * input * 1.25) / 1e6 +
-    (usage.output * output) / 1e6
-  );
+  // A write kept for an hour costs twice the input rate, one kept for five minutes 1.25 times.
+  const hour = Math.min(writes, usage.cacheWrite1h ?? 0);
+  const fresh = usage.input - reads - writes + (writes - hour) * 1.25 + hour * 2;
+  return (fresh * input + reads * cacheRead + usage.output * output) / 1e6;
 }
