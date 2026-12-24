@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { createWorkspaceDebug, runningPosition } from "../src/studio/workspace/workspaceDebug.ts";
 import { createExecutionDebugLink } from "../src/engine/executionDebugLink.ts";
 import {
@@ -20,10 +21,12 @@ import type {
 
 function setup({
   leaveDuringAttach = false,
+  waits = () => false,
   files = Object.fromEntries(createContainer().files),
   documents = { "logic:0": "// inspect\nassignn(v40, 1);\nreturn;" },
 }: {
   leaveDuringAttach?: boolean;
+  waits?: () => boolean;
   files?: Readonly<Record<string, Uint8Array>>;
   documents?: Readonly<Record<string, string>>;
 } = {}) {
@@ -55,6 +58,7 @@ function setup({
     reveal: () => {},
     stopped: () => {},
     current: () => creating,
+    waits,
   });
   return { debug, requests, compiled, link };
 }
@@ -177,5 +181,40 @@ test("a breakpoint works in a game with many words and a LOGIC it lists but lack
   } as Extract<WorkerControl, { type: "debugStopped" }>);
   assert.deepEqual(h.debug.usedValues.value, [{ kind: "flag", slot: 40, names: "" }]);
   assert.match(h.debug.status.value, /^Paused at LOGIC 1, line 1$/);
+  h.debug.dispose();
+});
+
+test("a new breakpoint works in the running game, and removing the last one lets go of it", async () => {
+  const h = setup();
+  const sent = () => h.requests.map((request) => request.type);
+  await h.debug.run(() => h.debug.toggle(0, 2));
+  await h.debug.run(() => h.debug.toggle(0, 3));
+  await h.debug.start();
+  assert.equal(sent().filter((type) => type === "debugAttach").length, 1, "one run is read once");
+  assert.deepEqual(
+    (h.requests.at(-1)!.extra["breakpoints"] as { line: number }[]).map((point) => point.line),
+    [2, 3],
+    "a breakpoint set while the game is read is not lost",
+  );
+  await h.debug.run(() => h.debug.toggle(0, 2));
+  assert.equal(h.debug.state.epoch, 1);
+  await h.debug.run(() => h.debug.toggle(0, 3));
+  assert.equal(sent().at(-1), "debugDetach");
+  h.debug.dispose();
+});
+
+test("a breakpoint in a LOGIC with a waiting edit waits for the Update that brings its lines", async () => {
+  let waiting = true;
+  const h = setup({ waits: () => waiting });
+  await h.debug.run(() => h.debug.toggle(0, 2));
+  assert.equal(h.requests.length, 0);
+  h.debug.refresh();
+  await setImmediate();
+  assert.equal(h.requests.length, 0);
+  // Update and keep playing starts no new run, and still brings the breakpoint.
+  waiting = false;
+  h.debug.refresh();
+  await setImmediate();
+  assert.equal(h.requests.at(-1)?.type, "debugConfigure");
   h.debug.dispose();
 });

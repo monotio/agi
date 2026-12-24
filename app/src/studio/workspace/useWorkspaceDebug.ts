@@ -82,6 +82,17 @@ export function useWorkspaceDebug(input: {
       remember,
       snapshot: () => snapshot.value,
       profile: input.profile,
+      waits: (logic) =>
+        // An attached debugger ends the recording of a game test.
+        engine.state.recording.active ||
+        !!engine
+          .getProjectSession()
+          ?.drafts()
+          .changes()
+          .some(
+            ({ key, content }) =>
+              key === `logic:${logic}` && content !== snapshot.value?.read(key)?.content,
+          ),
       current: () => !retired && input.creating(),
       reveal: (at) => {
         void reveal(at.logic, at.line);
@@ -94,15 +105,18 @@ export function useWorkspaceDebug(input: {
   async function toggleBreakpoint(key: string, line: number, column?: number): Promise<void> {
     const controller = await load();
     if (!controller) return;
-    const running = controller.state.epoch
-      ? controller.runningSource(Number(key.slice(6)))
-      : undefined;
+    const logic = Number(key.slice(6));
+    const running = controller.state.epoch ? controller.runningSource(logic) : undefined;
     if (running !== undefined && logicEditors.get(key)?.displayedSource() !== running) {
-      controller.state.error = "Show running source to set a breakpoint in this build.";
-      editor.open("debug:breakpoints");
-      return;
+      if (controller.stopped.value) {
+        controller.state.error = "Show running source to set a breakpoint in this build.";
+        editor.open("debug:breakpoints");
+        return;
+      }
+      // The lines on screen reach the game with the next Update, and the breakpoints with them.
+      await controller.run(controller.stop);
     }
-    await controller.run(() => controller.toggle(Number(key.slice(6)), line, column));
+    await controller.run(() => controller.toggle(logic, line, column));
   }
   editor.debugCommand.value = async (action) => {
     if (!input.creating()) return;
@@ -148,9 +162,10 @@ export function useWorkspaceDebug(input: {
   );
   // On reload the workspace can mount before its project session is attached.
   // Start loading saved breakpoints with that session as their owner.
+  // An edit that goes away counts too: a breakpoint may wait for it.
   watch(
-    snapshot,
-    (current) => {
+    [snapshot, editor.changeCount],
+    ([current]) => {
       if (debug.value) debug.value.refresh();
       else if (current && points.length && engine.currentGame()?.projectId === project) void load();
     },

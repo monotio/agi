@@ -46,6 +46,8 @@ export function createWorkspaceDebug(input: {
   reveal(position: { logic: number; line: number }): void;
   stopped(): void;
   current?(): boolean;
+  /** This LOGIC has a breakpoint that must wait for the next run. */
+  waits?(logic: number): boolean;
   breakpoints?: readonly DebugBreakpointSpec[];
   disabled?: boolean;
   remember?(breakpoints: readonly DebugBreakpointSpec[], disabled: boolean): void;
@@ -137,7 +139,13 @@ export function createWorkspaceDebug(input: {
     });
     state.statuses = [...reply.breakpoints];
   }
-  async function start(): Promise<void> {
+  let starting: Promise<void> | undefined;
+  function start(): Promise<void> {
+    return (starting ??= attach().finally(() => {
+      starting = undefined;
+    }));
+  }
+  async function attach(): Promise<void> {
     if (input.current?.() === false) return;
     if (state.epoch) return;
     capture();
@@ -174,6 +182,21 @@ export function createWorkspaceDebug(input: {
   async function stop(): Promise<void> {
     if (state.epoch) await input.link.query("debugDetach", { epoch: state.epoch });
   }
+  let waiting = false;
+  /** Breakpoints act on the game that runs now. Without any, play is recorded in History again. */
+  async function arm(): Promise<void> {
+    const wanted = () => !state.breakpointsDisabled && state.breakpoints.some((p) => p.enabled);
+    waiting = state.breakpoints.some((point) => point.enabled && input.waits?.(point.logic));
+    if (waiting) return;
+    if (wanted()) await start();
+    if (!wanted() && !input.link.stopped.value && !state.stepping) await stop();
+  }
+  /** The breakpoint is set; reading a large game for it must not hold up the next one. */
+  function armSoon(): void {
+    void arm().catch((error: unknown) => {
+      state.error = error instanceof Error ? error.message : String(error);
+    });
+  }
   async function toggle(logic: number, line: number, column?: number): Promise<void> {
     const id = `${logic}:${line}`;
     const previous = state.breakpoints;
@@ -193,6 +216,7 @@ export function createWorkspaceDebug(input: {
     try {
       await configure();
       input.remember?.(state.breakpoints, state.breakpointsDisabled);
+      armSoon();
     } catch (error) {
       state.breakpoints = previous;
       throw error;
@@ -263,6 +287,7 @@ export function createWorkspaceDebug(input: {
     usedValues,
     stopped: input.link.stopped,
     refresh(): void {
+      if (waiting) armSoon();
       if (
         !pendingBuildId ||
         input.snapshot()?.lastAdmissibleBuild?.identity.buildId !== pendingBuildId
@@ -284,6 +309,7 @@ export function createWorkspaceDebug(input: {
       try {
         await configure();
         input.remember?.(state.breakpoints, disabled);
+        armSoon();
       } catch (error) {
         state.breakpointsDisabled = previous;
         throw error;
