@@ -1948,7 +1948,7 @@ test("Update refuses a new door to a missing room, unless the game writes its ro
   assert.equal(refused.status, "diagnostics");
   assert.deepEqual(
     refused.diagnostics.map(({ message }) => message),
-    ["LOGIC 77 is absent."],
+    ["There is no LOGIC 77. Add it, or change this number."],
   );
   assert.equal(session.model.capture().read("logic:0")!.content, "return;");
   await session.setRoomGeneration(true);
