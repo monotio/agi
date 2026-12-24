@@ -6,7 +6,11 @@ import type { ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
 import { appendAgentTasks, type AgentChats } from "../../../src/agent/chats.ts";
 import { readProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts";
 import type { AgentSession } from "../agent/agentSession.ts";
-import { loadAuthoringStack, type AuthoringLoader } from "../agent/authoringLoader.ts";
+import {
+  AuthoringLoadError,
+  loadAuthoringStack,
+  type AuthoringLoader,
+} from "../agent/authoringLoader.ts";
 import type { AgentHandler, LlmRequest } from "../agent/hostRequests.ts";
 export type RoomAuthoringRequest = LlmRequest & { readonly signal?: AbortSignal };
 import type { AgentRunState } from "../agent/agentRun.ts";
@@ -329,6 +333,12 @@ function askBeforeLeaving(event: BeforeUnloadEvent): void {
   event.preventDefault();
   event.returnValue = "";
 }
+
+/** A part of the Agent that did not download reads as one plain sentence. */
+const downloaded = <T>(part: Promise<T>): Promise<T> =>
+  part.catch((cause: unknown) => {
+    throw new AuthoringLoadError({ cause });
+  });
 
 export function useAuthoringController(options: AuthoringControllerOptions): AuthoringController {
   const {
@@ -768,7 +778,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     if (!booted.installed && !project)
       throw new Error("The project conversation could not open. Reopen the game and try again.");
     if (project) {
-      const { borrowWorkspaceAgent } = await import("../agent/workspaceAgent.ts");
+      const { borrowWorkspaceAgent } = await downloaded(import("../agent/workspaceAgent.ts"));
       if (getBootedGame() !== booted || options.getProjectSession?.() !== project) return null;
       const agent = borrowWorkspaceAgent({
         session: project,
@@ -780,7 +790,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       return agent;
     }
     if (installedConversation?.game === booted) return (await installedConversation.opening).agent;
-    const opening = import("../agent/installedConversation.ts").then(
+    const opening = downloaded(import("../agent/installedConversation.ts")).then(
       ({ createInstalledConversation }) =>
         createInstalledConversation({
           game: booted,
@@ -793,7 +803,10 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         }),
     );
     installedConversation = { game: booted, opening };
-    const owner = await opening;
+    const owner = await opening.catch((error: unknown) => {
+      if (installedConversation?.opening === opening) installedConversation = null;
+      throw error;
+    });
     if (getBootedGame() !== booted) {
       owner.dispose();
       return null;

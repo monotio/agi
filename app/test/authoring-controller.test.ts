@@ -1,4 +1,5 @@
 import { waitUntil } from "./async.ts";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { reactive } from "vue";
@@ -2494,6 +2495,71 @@ test("a failed authoring load reads plainly in Ask and leaves Play running", asy
   assert.equal(resumed, true);
   await controller.openPowerUp(mockConfig);
   assert.equal(loads, 2);
+});
+
+test("an Agent that did not download says so plainly, and opens on the next try", async (t) => {
+  installLocalStorageMock(t);
+  let offline = true;
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      if (offline && specifier.endsWith("/installedConversation.ts"))
+        throw new TypeError("Failed to fetch dynamically imported module");
+      return next(specifier, context);
+    },
+  });
+  t.after(() => hooks.deregister());
+  const powerUp = createMockPowerUp();
+  let paused = false;
+  const files = createTestFiles();
+  const game: BootedGame = {
+    installed: true,
+    alias: "demo",
+    title: "Demo",
+    revision: await gameRevision(files),
+    files,
+    words: [],
+  };
+  const controller = useAuthoringController({
+    state: {
+      phase: "running",
+      powerUp,
+      agentTask: null,
+      agentLog: [],
+      profile: "2.936",
+      worldTick: 0,
+      planDurableRev: "",
+    },
+    getConversationMode: () => "play",
+    getLlmConfig: () => mockConfig,
+    getWorker: () => null,
+    query: async <T>(type: string) => (type === "state" ? ({ room: 3 } as T) : (null as T)),
+    logAgent: () => {},
+    readFrames: async () => [],
+    pauseEngine: () => {
+      paused = true;
+    },
+    resumeEngine: () => {
+      paused = false;
+    },
+    getBootedGame: () => game,
+    setBootedGame: () => {},
+    flushAutosave: async () => {},
+    getAutosaveWrite: async () => true,
+    clearAutosave: () => {},
+    awaitPatched: ackPatch,
+  });
+
+  await controller.openPowerUp(mockConfig);
+  assert.equal(powerUp.error, AUTHORING_LOAD_FAILED);
+  assert.equal(powerUp.busy, false);
+  controller.closePowerUp();
+  assert.equal(paused, false, "the game goes on");
+
+  offline = false;
+  await controller.openPowerUp(mockConfig);
+  assert.equal(powerUp.error, "");
+  assert.ok(await controller.getConversationAgent());
+  controller.resetSession();
 });
 
 test("Agent opens on Connect AI at once when no model is connected, before the engine answers", async () => {
