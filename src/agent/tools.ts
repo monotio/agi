@@ -661,11 +661,20 @@ function executeLegacyTool(
             nextWords.set(word, 0);
           }
         }
-        for (const item of rawWords) {
-          if (typeof item !== "string") throw new Error("Each words entry must be a string.");
-          const group = item
+        const parts = (item: unknown) =>
+          String(item)
             .split("/")
             .map((word) => word.trim().toLowerCase().replace(/\s+/g, " "));
+        const ignoredWords = new Set(
+          rawWords.flatMap(parts).filter((word) => nextWords.get(word) === 0),
+        );
+        if (ignoredWords.size)
+          throw new Error(
+            `${[...ignoredWords].map((word) => `'${word}' is an ignored word`).join(", ")}. The parser drops ignored words before matching, so list them only in ignored, not in words or groups.`,
+          );
+        for (const item of rawWords) {
+          if (typeof item !== "string") throw new Error("Each words entry must be a string.");
+          const group = parts(item);
           if (group.some((word) => !/^[a-z][a-z0-9' ]{0,63}$/.test(word)))
             throw new Error(
               `Invalid WORDS '${item}': use ASCII words or phrases starting with a letter; punctuation is not silently removed.`,
@@ -676,11 +685,6 @@ function executeLegacyTool(
               return id === undefined ? [] : [id];
             }),
           );
-          const ignoredWord = group.find((word) => nextWords.get(word) === 0);
-          if (ignoredWord !== undefined)
-            throw new Error(
-              `'${ignoredWord}' is an ignored word (group 0) and cannot join a synonym group.`,
-            );
           if (existingIds.size > 1) {
             const known = group.filter((word) => nextWords.has(word));
             throw new Error(

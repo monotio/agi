@@ -1,0 +1,49 @@
+{
+  "name": "write-words-direction-letter",
+  "description": "Two benchmark games answered typed directions as whole words only, so a player who typed a letter got no answer: each letter was a word of its own. A direction and its letter are one word, so a handler for the word also hears the letter.",
+  "setup": [
+    {
+      "tool": "write_words",
+      "args": {
+        "words": ["pray"],
+        "groups": null,
+        "ignored": null
+      }
+    },
+    {
+      "tool": "write_view",
+      "args": {
+        "num": 0,
+        "source": "view\ncel ego 1 1 0\n1\nendcel\nloop 0 ego\nendview"
+      }
+    },
+    {
+      "tool": "write_picture",
+      "args": {
+        "room": 1,
+        "source": "vis 2\nfill 0,0\nend"
+      }
+    },
+    {
+      "tool": "write_logic",
+      "args": {
+        "room": 0,
+        "source": "if (!isset(f200)) { set(f200); assignn(v0,1); load.pic(v0); draw.pic(v0); show.pic(); load.view(0); animate.obj(o0); set.view(o0,0); position(o0,80,120); draw(o0); accept.input(); }\nif (said(\"north\")) { print(\"The gate is shut.\"); }\nreturn;"
+      }
+    }
+  ],
+  "tool": "playtest_room",
+  "args": {
+    "room": 1,
+    "steps": [
+      {
+        "action": "command",
+        "command": "n"
+      }
+    ],
+    "expect": {
+      "printed": "The gate is shut."
+    }
+  },
+  "expectedSuccess": true
+}
