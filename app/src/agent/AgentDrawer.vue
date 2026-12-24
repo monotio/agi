@@ -109,7 +109,7 @@ watch(
 );
 onBeforeUnmount(() => {
   offSession?.();
-  if (onBlankStage.value) closeEmptyStageSession();
+  if (blankOwner) closeEmptyStageSession();
 });
 </script>
 
