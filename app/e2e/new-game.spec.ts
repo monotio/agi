@@ -86,7 +86,7 @@ test("AI choice reveals full editable sources and creates with the stub provider
   await page.getByRole("button", { name: "Edit as text", exact: true }).click();
   await expect(outline).toHaveValue(edited);
   await page.getByTestId("template-custom").click();
-  await expect(outline).toHaveValue("");
+  await expect(page.getByRole("textbox", { name: "Your idea" })).toHaveValue("");
   await page.getByTestId("template-polyester-nights").click();
   await page.getByRole("button", { name: "Edit as text", exact: true }).click();
   await expect(outline).toHaveValue(edited);
@@ -100,6 +100,156 @@ test("AI choice reveals full editable sources and creates with the stub provider
   await expect(page.getByTestId("parts-list")).toBeVisible();
   await expect(page).toHaveURL(/#create\//);
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
+});
+
+for (const size of [
+  { width: 1280, height: 720 },
+  { width: 390, height: 844 },
+]) {
+  const tag = size.width === 390 ? " @phone" : "";
+  test(`Create with AI shows a room that AI drew, and needs a key before anybody chooses it, at ${size.width}${tag}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await isolateStorage(page);
+    await page.goto("/#create-adventure");
+    const card = page.getByTestId("local-create-kind-ai");
+    await expect(card).toContainText("Needs an AI key");
+    await expect
+      .poll(() => card.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
+      .toBe(320);
+    await configureAi(page, { provider: "openai", key: "test-placeholder" });
+    await expect(card).not.toContainText("Needs an AI key");
+  });
+
+  test(`Create with AI puts one's own idea first and keeps its button in view at ${size.width}${tag}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await isolateStorage(page);
+    await page.goto("/#create-adventure");
+    await page.getByTestId("local-create-kind-ai").click();
+    await expect(page.getByTestId("boot-game")).toBeInViewport({ ratio: 1 });
+    await expect(page.getByTestId("connect-create-ai")).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: test.info().outputPath(`ai-brief-${size.width}.png`) });
+    const ideas = page.getByRole("listbox", { name: "Adventure" }).getByRole("option");
+    await expect(ideas.first()).toContainText("Your own idea");
+    await ideas.first().click();
+    // The example shows how little is enough.
+    const idea = page.getByRole("textbox", { name: "Your idea" });
+    await expect(idea).toHaveAttribute("placeholder", /^For example: /);
+    await idea.scrollIntoViewIfNeeded();
+    await expect(page.getByTestId("boot-game")).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: test.info().outputPath(`ai-idea-${size.width}.png`) });
+  });
+}
+
+for (const note of [false, true])
+  test(`one's own idea stays in sight on a phone while somebody writes it, ${note ? "with" : "without"} the image key note @phone`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await isolateStorage(page);
+    await page.goto("/");
+    await configureAi(page, { provider: note ? "anthropic" : "openai", key: "test-placeholder" });
+    await page.goto("/#create-adventure");
+    await page.getByTestId("local-create-kind-ai").click();
+    await expect(page.getByTestId("create-ai-images")).toHaveCount(note ? 1 : 0);
+    const own = page.getByTestId("template-custom");
+    const idea = page.getByRole("textbox", { name: "Your idea" });
+    /** The middle of each of the first lines in the box, with nothing over them. */
+    const inSight = (lines: number) =>
+      idea.evaluate((box, count) => {
+        const { left, top } = box.getBoundingClientRect();
+        const { lineHeight, paddingTop } = getComputedStyle(box);
+        return Array.from({ length: count }, (_, line) => line + 0.5).every(
+          (line) =>
+            document.elementFromPoint(
+              left + 40,
+              top + parseFloat(paddingTop) + line * parseFloat(lineHeight),
+            ) === box,
+        );
+      }, lines);
+    const picture = (name: string) =>
+      page.screenshot({
+        path: test.info().outputPath(`idea-${name}${note ? "-note" : ""}.png`),
+        animations: "disabled",
+      });
+    await own.click();
+    await expect(idea).toBeFocused();
+    // The example takes three lines.
+    await expect.poll(() => inSight(3)).toBe(true);
+    await expect(page.getByTestId("boot-game")).toBeInViewport({ ratio: 1 });
+    await picture("844");
+    await page.keyboard.type("I am a lighthouse keeper and the lamp is gone.");
+    // An open keyboard leaves about half the height.
+    await page.setViewportSize({ width: 390, height: 460 });
+    await page.keyboard.type(" A gull knows where it went.");
+    await picture("typing-460");
+    await expect.poll(() => inSight(2)).toBe(true);
+    await page.getByTestId("boot-game").scrollIntoViewIfNeeded();
+    await expect(page.getByTestId("boot-game")).toBeInViewport({ ratio: 1 });
+    // The same holds where the screen is that low from the start.
+    await page.getByTestId("template-knights-trial").click();
+    await own.click();
+    await expect(idea).toBeFocused();
+    await expect.poll(() => inSight(3)).toBe(true);
+    await picture("460");
+  });
+
+test("a game that AI could not finish comes back to its filled-in form", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.route("**/api/openai/v1/responses", (route) =>
+    route.fulfill({
+      status: 400,
+      json: { error: { message: "mocked refusal", type: "invalid_request_error" } },
+    }),
+  );
+  await page.goto("/");
+  await configureAi(page, { provider: "openai", key: "test-placeholder" });
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-ai").click();
+  await page.getByTestId("template-custom").click();
+  await page.getByTestId("local-create-title").fill("Lantern Bay");
+  const idea = page.getByTestId("custom-adventure-input");
+  await idea.fill("A lighthouse keeper loses the light.");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const request = page.waitForRequest("**/api/openai/v1/responses");
+    await page.getByTestId("boot-game").click();
+    const sent = JSON.stringify((await request).postDataJSON());
+    expect(sent).toContain("# Lantern Bay");
+    expect(sent).toContain("A lighthouse keeper loses the light.");
+    await expect(page.getByTestId("error-panel")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("local-create-title")).toHaveValue("Lantern Bay");
+    await expect(idea).toHaveValue("A lighthouse keeper loses the light.");
+    await expect(page.getByTestId("boot-game")).toBeEnabled();
+  }
+  await expect(page.getByTestId("error-panel")).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: test.info().outputPath("ai-failed-1280.png") });
+});
+
+test("Create with AI says who draws the art when no image key is set", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/");
+  await configureAi(page, { provider: "anthropic", key: "test-placeholder" });
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-ai").click();
+  const note = page.getByTestId("create-ai-images");
+  await expect(note).toHaveText(
+    /^Claude .+ draws the pictures\. For AI-painted pictures, add an image key\.$/,
+  );
+  await expect(note).toBeInViewport({ ratio: 1 });
+  await expect(page.getByTestId("boot-game")).toBeEnabled();
+  await page.screenshot({ path: test.info().outputPath("ai-images-1280.png") });
+  // The button beside it leads to the key, and the note goes once the key is there.
+  await page.getByTestId("local-create-form").getByRole("button", { name: "AI settings" }).click();
+  const dialog = page.getByTestId("ai-settings-dialog");
+  await dialog.getByTestId("image-api-key-input").fill("image-placeholder");
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  await expect(note).toHaveCount(0);
 });
 
 for (const size of [{ width: 1440, height: 900 }]) {

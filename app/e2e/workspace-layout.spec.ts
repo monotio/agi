@@ -169,7 +169,7 @@ for (const size of sizes) {
       expect
         .soft(await page.getByTestId("agent-review-outcome").allTextContents())
         .toContain("Applied automatically");
-      await page.getByTestId("agent-review-mode").click();
+      await page.getByTestId("agent-auto-approve").click();
       await page.getByTestId("agent-message").fill("Add a welcome sign that answers look at sign");
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await expect(page.getByTestId("agent-review")).toBeVisible();

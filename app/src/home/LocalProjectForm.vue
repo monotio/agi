@@ -13,7 +13,10 @@ import UiBanner from "../ui/UiBanner.vue";
 import { defineAsyncComponent, onMounted, ref, useTemplateRef, watch } from "vue";
 import { createNewGameChoice, NEW_GAME_CHOICES, type NewGameChoice } from "./newGameChoice.ts";
 import UiButton from "../ui/UiButton.vue";
+import UiChip from "../ui/UiChip.vue";
 import UiField from "../ui/UiField.vue";
+import UiIcon from "../ui/UiIcon.vue";
+import aiThumbnail from "./ai-thumbnail.png";
 import type { StarterKind } from "../../../src/authoring/starterProject.ts";
 import type { ProjectId } from "../../../src/gameIdentity.ts";
 import type { prepareLocalProject } from "../project/localProject.ts";
@@ -173,7 +176,6 @@ defineExpose({ focus, select: choice.select });
         type="button"
         role="radio"
         class="tpl"
-        :class="{ 'tpl-ai': option.value === 'ai' }"
         :aria-checked="kind === option.value"
         :tabindex="kind === option.value || (!kind && option.value === 'starter') ? 0 : -1"
         :disabled="saving"
@@ -183,13 +185,16 @@ defineExpose({ focus, select: choice.select });
         @keydown="onChoiceKey($event, option.value)"
       >
         <TemplatePicture v-if="option.value !== 'ai'" :kind="option.value" />
-        <span v-else class="ai-art" aria-hidden="true">
-          <svg width="40" height="40" viewBox="0 0 16 16">
-            <path d="M8 1.5 9.4 6.6 14.5 8 9.4 9.4 8 14.5 6.6 9.4 1.5 8 6.6 6.6z" />
-          </svg>
-          <svg class="spark2" width="16" height="16" viewBox="0 0 16 16">
-            <path d="M8 1.5 9.4 6.6 14.5 8 9.4 9.4 8 14.5 6.6 9.4 1.5 8 6.6 6.6z" />
-          </svg>
+        <span v-else class="ai-art">
+          <img
+            :src="aiThumbnail"
+            alt=""
+            title="Knight's Trial, drawn by Claude Opus 5.5"
+            width="320"
+            height="168"
+          />
+          <UiIcon name="sparkles" :size="16" class="ai-mark" />
+          <UiChip v-if="!aiReady" class="ai-need">Needs an AI key</UiChip>
         </span>
         <span class="tpl-b"
           ><strong>{{ option.title }}</strong
@@ -214,7 +219,7 @@ defineExpose({ focus, select: choice.select });
     >
       {{ error }}
     </UiBanner>
-    <div v-if="kind" class="start-row">
+    <div v-if="kind" class="start-row" :class="{ 'start-row--ai': aiVisible }">
       <UiButton
         type="submit"
         variant="primary"
@@ -234,6 +239,7 @@ defineExpose({ focus, select: choice.select });
           >Connect</UiButton
         >
       </template>
+      <slot v-else-if="aiVisible" name="ai-note" />
     </div>
   </form>
 </template>
@@ -290,33 +296,53 @@ defineExpose({ focus, select: choice.select });
   color: var(--ink-2);
   font-size: var(--text-sm);
 }
-.tpl-ai {
-  background: linear-gradient(160deg, var(--surface-2), var(--surface-1));
-}
+/* A frame from a game that Create with AI made: app/test/home-thumbnails.test.ts names it. */
 .ai-art {
-  aspect-ratio: 320 / 168;
-  display: grid;
-  place-items: center;
   position: relative;
-  border-bottom: 1px solid var(--hairline);
+  aspect-ratio: 320 / 168;
 }
-.ai-art {
-  background: radial-gradient(circle at 50% 55%, var(--action-soft), transparent 60%);
+.ai-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
 }
-.ai-art svg {
-  fill: var(--action);
-}
-.spark2 {
+.ai-mark {
   position: absolute;
-  left: 60%;
-  top: 26%;
-  opacity: 0.6;
+  left: var(--space-3);
+  bottom: var(--space-3);
+  padding: var(--space-1);
+  color: var(--action);
+  background: var(--surface-overlay);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+}
+.ai-need {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  background: var(--surface-overlay);
 }
 .start-row {
   display: flex;
   gap: var(--space-4);
   align-items: center;
 }
+/* The briefs run past a small screen, so the button waits at its bottom edge. */
+.start-row--ai {
+  position: sticky;
+  bottom: 0;
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-0);
+}
+/* An open keyboard leaves about half a phone's height, and all of it goes to the writing. */
+@media (max-width: 760px) and (max-height: 600px), (max-height: 480px) {
+  .start-row--ai {
+    position: static;
+  }
+}
+.start-row :slotted(.note),
 .note {
   color: var(--ink-2);
   font-size: var(--text-sm);
@@ -335,11 +361,6 @@ defineExpose({ focus, select: choice.select });
   }
   .start-row {
     flex-wrap: wrap;
-  }
-}
-@media (max-width: 520px) {
-  .templates {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>
