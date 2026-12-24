@@ -49,7 +49,9 @@ import { createPictureSurface, type GameContainer, type PictureSurface } from ".
 import { parseView } from "../src/view/view.ts";
 import { parseSound } from "../src/sound/sound.ts";
 import { buildSound } from "../src/agent/soundBuilder.ts";
+import { createAgentSessionState } from "../src/agent/agentState.ts";
 import { parseGameTests } from "../src/agent/gameTestFormat.ts";
+import { runGameTests, type GameTestOutcome } from "../src/agent/gameTestsRunner.ts";
 import { readInventoryObjects } from "../src/agent/inventory.ts";
 import { scanStaticExits, type EdgeSide } from "../src/agent/roomMap.ts";
 import { DEFAULT_V2_PROFILE } from "../src/runtime/profile.ts";
@@ -910,6 +912,10 @@ export function logic0TemplateSource(
 }
 
 // ---------------------------------------------------------------- per run
+interface BootCheck {
+  room?: number;
+  success?: boolean;
+}
 /** The fields of a genesis run's report.json this matrix reads. */
 interface RunReport {
   provider?: string;
@@ -920,7 +926,10 @@ interface RunReport {
   /** The template revision the run seeded, when the report declares it. */
   template?: { logic0Sha256?: string };
   completion?: boolean;
-  playtest?: { room?: number; simulation?: string; success?: boolean };
+  /** Whether the game starts and shows a playable room; no player takes a step. */
+  boots?: BootCheck;
+  /** The name of `boots` in 1.0.0's reports. */
+  playtest?: BootCheck;
   usage?: { input?: number; cachedInput?: number; cacheWriteInput?: number; output?: number };
   costUsd?: number | null;
   usageIncomplete?: boolean;
@@ -936,6 +945,7 @@ type TestSummary =
 
 function analyzeRun(ref: RunRef, outCaseDir: string, brief: Brief | null) {
   const report = readJson(join(ref.dir, `${ref.stem}.report.json`)) as RunReport;
+  const boots = report.boots ?? report.playtest;
   const resDir = join(ref.dir, `${ref.stem}.resources`);
   const files = new Map<string, Uint8Array>();
   for (const n of readdirSync(resDir))
@@ -995,7 +1005,7 @@ function analyzeRun(ref: RunRef, outCaseDir: string, brief: Brief | null) {
   const authored = logics.filter((l) => l.templateStatus !== "identical");
   const shared = new Set<number>([0, ...logics.flatMap((l) => l.calls)]);
   const rooms = logics.filter((l) => !shared.has(l.num));
-  const startRoom = rooms.find((l) => l.num === (report.playtest?.room ?? 1)) ?? rooms[0];
+  const startRoom = rooms.find((l) => l.num === (boots?.room ?? 1)) ?? rooms[0];
   const cmds = (ls: LogicInfo[]) =>
     [...new Set(ls.flatMap((l) => [...l.actions, ...l.tests]))].sort(compareCodePoints);
   const saidAll = rooms.flatMap((l) => l.saidPatterns);
@@ -1056,8 +1066,21 @@ function analyzeRun(ref: RunRef, outCaseDir: string, brief: Brief | null) {
 
   // Tests
   let tests: TestSummary[];
+  const ownTests = { passed: 0, total: 0, needRoom: 0 };
   try {
-    tests = parseGameTests(files.get("TESTS.JSON")).tests.map((t) => ({
+    const { tests: stored } = parseGameTests(files.get("TESTS.JSON"));
+    const state = createAgentSessionState(container);
+    state.testsPayload = files.get("TESTS.JSON");
+    const outcomes = runGameTests(state, null).details!["gameTests"] as GameTestOutcome[];
+    ownTests.total = stored.length;
+    ownTests.passed = outcomes.filter((outcome) => outcome.passed).length;
+    // The app writes a room when the player first walks in, so a test may lead to one not made yet.
+    ownTests.needRoom = stored.filter((t) =>
+      [t.expect?.["room"], ...t.steps.map((s) => (s["until"] as { room?: unknown } | null)?.room)]
+        .filter((room) => typeof room === "number")
+        .some((room) => !container.getResource("logic", room)),
+    ).length;
+    tests = stored.map((t) => ({
       name: t.name,
       room: t.room,
       steps: t.steps.length,
@@ -1126,7 +1149,7 @@ function analyzeRun(ref: RunRef, outCaseDir: string, brief: Brief | null) {
     effort: report.effectiveEffort ?? report.effort,
     promptVariant: report.promptVariant,
     completion: report.completion,
-    playtest: report.playtest,
+    boots,
     cost: {
       costUsd: cost,
       usageIncomplete: report.usageIncomplete,
@@ -1188,6 +1211,7 @@ function analyzeRun(ref: RunRef, outCaseDir: string, brief: Brief | null) {
     views,
     sounds,
     tests,
+    ownTests,
     session,
     brief: {
       checklist,
@@ -1211,6 +1235,8 @@ function table(head: string[], rows: (string | number | null | undefined)[][]): 
     ...rows.map((r) => `| ${r.map(cell).join(" | ")} |`),
   ].join("\n");
 }
+const ownTestsCell = ({ passed, total, needRoom }: Run["ownTests"]) =>
+  total ? `${passed}/${total}${needRoom ? ` (${needRoom} need another room)` : ""}` : "none";
 const short = (lane: string) => lane.replace(/^(anthropic|openai)-/, "").replace(/-lean-/, " ");
 function caseMarkdown(caseName: string, runs: Run[], outDir: string): string {
   const out: string[] = [`## ${caseName} (${runs.length} run${runs.length === 1 ? "" : "s"})`];
@@ -1229,7 +1255,8 @@ function caseMarkdown(caseName: string, runs: Run[], outDir: string): string {
         "output tok",
         "authored res.",
         "$/res.",
-        "playtest",
+        "boots",
+        "own tests",
       ],
       runs.map((r) => [
         short(r.lane),
@@ -1245,7 +1272,8 @@ function caseMarkdown(caseName: string, runs: Run[], outDir: string): string {
         `${round((r.cost.outputTokens ?? 0) / 1e3, 1)}k`,
         r.cost.authoredResources,
         r.cost.costPerAuthoredResource,
-        r.playtest?.simulation ?? (r.playtest?.success ? "ok" : "fail"),
+        r.boots?.success ? "yes" : "no",
+        ownTestsCell(r.ownTests),
       ]),
     ),
   );
@@ -1272,7 +1300,7 @@ function caseMarkdown(caseName: string, runs: Run[], outDir: string): string {
       ],
       runs.map((r) => {
         const start =
-          r.logic.exits.find((e) => e.from === (r.playtest?.room ?? 1)) ?? r.logic.exits[0];
+          r.logic.exits.find((e) => e.from === (r.boots?.room ?? 1)) ?? r.logic.exits[0];
         const authoredSounds = r.sounds.filter((s) => !s.template);
         const ego = r.views.find((v) => v.num === r.logic.egoView);
         return [
@@ -1455,10 +1483,11 @@ function caseMarkdown(caseName: string, runs: Run[], outDir: string): string {
   );
   const priority = by((r) => r.pictures[0]?.depthDrawnPct ?? 0);
   out.push(
-    `- Priority-drawn priority area (pri 5-15): ${priority.map((r) => `${short(r.lane)} ${r.pictures[0]?.depthDrawnPct ?? 0}%`).join(", ")}.`,
+    `- Priority-drawn area (pri 5-15): ${priority.map((r) => `${short(r.lane)} ${r.pictures[0]?.depthDrawnPct ?? 0}%`).join(", ")}.`,
   );
   out.push(
-    `- All runs passed the harness playtest: ${runs.every((r) => r.playtest?.success) ? "yes" : "no"}.`,
+    `- Games that start and show a playable room: ${runs.filter((r) => r.boots?.success).length} of ${runs.length}.`,
+    `- Tests the models wrote for their own games, played by this engine: ${runs.map((r) => `${short(r.lane)} ${ownTestsCell(r.ownTests)}`).join(", ")}.`,
   );
   const readingPath = join(outDir, `reading-${caseName}.md`);
   if (existsSync(readingPath)) out.push("\n" + readFileSync(readingPath, "utf8").trim());
@@ -1502,7 +1531,7 @@ function main(): void {
     `Source: \`${resultsDir}\`. One row per completed run (report.json + resources). Regenerate with \`npm run eval:matrix -- <results-dir> <out-dir>\`.`,
     "Measured columns come from report.json, events.json, transcript.json and the AGI files (parsed with the repo's own container/logic/picture/view/sound code). The brief checklist is a keyword heuristic. Judgment lives only in the optional hand-written `reading-<case>.md`.",
     "",
-    "Definitions: *room code B* = bytecode bytes of room logics (excludes logic 0 and called logics like 255). *said (distinct / groups)* = said() calls in room logics (distinct word-id patterns / distinct word groups). *cmds used* = distinct AGI actions + tests in room logics. *priority-drawn %* = picture cells whose priority is 5..15 (4 is the unpainted default). *ctlN %* = share of the 160x168 plane holding control value N (0 barrier, 1 conditional barrier, 2 trigger, 3 water). *reachable %* = flood fill from the ego start over footprints (ego cel width) that avoid control 0/1, rows at or below the horizon. *authored res.* = resources not byte-identical to the base template.",
+    "Definitions: *room code B* = bytecode bytes of room logics (excludes logic 0 and called logics like 255). *said (distinct / groups)* = said() calls in room logics (distinct word-id patterns / distinct word groups). *cmds used* = distinct AGI actions + tests in room logics. *priority-drawn %* = picture cells whose priority is 5..15 (4 is the unpainted default). *ctlN %* = share of the 160x168 plane holding control value N (0 barrier, 1 conditional barrier, 2 trigger, 3 water). *reachable %* = flood fill from the ego start over footprints (ego cel width) that avoid control 0/1, rows at or below the horizon. *authored res.* = resources not byte-identical to the base template. *boots* = the game starts and shows a room that takes commands; nobody plays it. *own tests* = the tests the model wrote for its own game, played step by step by this version's engine: passed / all, and how many lead into a room the game does not have yet. The score says that a game does what its maker checked. A game with one easy test scores full marks, and no score here says that a game can be finished or is fun.",
     "",
     ...[...byCase].map(([c, runs]) => caseMarkdown(c, runs, outDir) + "\n"),
   ].join("\n");

@@ -84,7 +84,7 @@ cache entry and the conversation tail as the default 5-minute one; OpenAI
 requests carry an explicit breakpoint at every turn's end under one routing
 key per session.
 
-Genesis records model calls, compiler feedback, token usage and playtest results.
+Genesis records model calls, compiler feedback, token usage and whether the game starts.
 Genesis and picture fidelity send provider turns through the app's conversation
 clients, including caching, thinking, compaction and model token limits. Their
 `--effort` option overrides the production model default. Genesis traces carry

@@ -58,7 +58,7 @@ interface TraceEntry {
   durationMs?: number;
 }
 
-function metrics(trace: TraceEntry[], elapsedMs: number, playtest: AgentToolResult) {
+function metrics(trace: TraceEntry[], elapsedMs: number, boot: AgentToolResult) {
   const usage = { input: 0, output: 0, cachedInput: 0, cacheWriteInput: 0 };
   const failedTurns = new Set<number>();
   let modelTurns = 0,
@@ -92,10 +92,9 @@ function metrics(trace: TraceEntry[], elapsedMs: number, playtest: AgentToolResu
     modelLatencyMs,
     toolLatencyMs,
     elapsedMs,
-    playtest: {
-      success: playtest.success,
-      simulation: playtest.details?.["simulation"] ?? "failed",
-      ...(playtest.error ? { error: playtest.error } : {}),
+    boots: {
+      success: boot.success,
+      ...(boot.error ? { error: boot.error } : {}),
     },
     repairDefinition:
       "A model response immediately following a turn with one or more failed tool calls.",
@@ -312,8 +311,8 @@ async function runCliGenesis(): Promise<void> {
       console.error(`${ANSI.red}${runError}${ANSI.reset}`);
     }
   }
-  const playtest = validateGenesis(session);
-  const summary = metrics(trace, performance.now() - started, playtest);
+  const boot = validateGenesis(session);
+  const summary = metrics(trace, performance.now() - started, boot);
 
   // Save trace
   try {
@@ -352,7 +351,7 @@ async function runCliGenesis(): Promise<void> {
   }
 
   console.log(`${ANSI.gray}Metrics: ${JSON.stringify(summary)}${ANSI.reset}`);
-  if (!session.genesisComplete || runError || !playtest.success) {
+  if (!session.genesisComplete || runError || !boot.success) {
     console.error(`\n${ANSI.red}${ANSI.bold}Genesis authoring failed to complete.${ANSI.reset}`);
     process.exit(1);
   } else {
