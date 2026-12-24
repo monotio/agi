@@ -116,6 +116,21 @@ test("a blank game's first picture appears under PICTURES with its room", () => 
   );
 });
 
+test("a VIEW names the rooms that use it, so a new drawing belongs to its room at once", () => {
+  const views = workspaceParts({
+    keys: ["logic:1", "logic:2", "view:0", "view:1", "view:2"],
+    rooms: [
+      { room: 2, pictures: [], resources: ["view:0"] },
+      { room: 1, pictures: [], resources: ["view:0", "view:1"] },
+    ],
+    currentRoom: 2,
+  }).find((group) => group.label === "VIEWS")!;
+  assert.deepEqual(
+    views.entries.map((row) => row.usedIn),
+    [[1, 2], [1], []],
+  );
+});
+
 test("room shortcuts sort pictures and deleted rooms no longer label their resources", () => {
   const groups = workspaceParts({
     keys: ["logic:1", "picture:9", "picture:3", "picture:7"],

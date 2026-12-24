@@ -561,7 +561,6 @@ function freeSpot(
 watch(
   [x, y, view],
   () => {
-    notice.value = "";
     if (kind.value === "place-ego") emit("change");
   },
   { flush: "sync" },
@@ -613,6 +612,8 @@ const doorReady = computed(
 const inputComplete = computed(() =>
   kind.value === "door" ? boxPicked.value && destination.value !== undefined : showPreview.value,
 );
+// An answer to the last try is about what the fields said then.
+watch(action, () => (notice.value = ""));
 const problem = computed(
   () =>
     notice.value ||
@@ -909,11 +910,11 @@ function add(): void {
           }}</pre>
         </UiDisclosure>
       </template>
-      <p v-if="problem" role="status">{{ problem }}</p>
-      <p v-if="kind === 'door' && destination === room" role="status">
-        Choose another room for this door.
-      </p>
-      <span class="guided-submit">
+      <div class="guided-submit">
+        <p v-if="problem" role="status">{{ problem }}</p>
+        <p v-if="kind === 'door' && destination === room" role="status">
+          Choose another room for this door.
+        </p>
         <UiButton
           size="sm"
           type="submit"
@@ -922,7 +923,7 @@ function add(): void {
           >{{ kind === "place-ego" ? egoSubmitLabel : "Add" }}</UiButton
         >
         <UiButton size="sm" variant="ghost" @click="kind = undefined">Cancel</UiButton>
-      </span>
+      </div>
     </form>
   </div>
 </template>
@@ -933,6 +934,9 @@ function add(): void {
   max-height: calc(100dvh - 160px);
   box-sizing: border-box;
   overflow: auto;
+  padding-bottom: 0;
+  /* A field reached with Tab stops above the buttons. */
+  scroll-padding-bottom: calc(var(--control-h-touch) + var(--space-5));
   border-radius: var(--radius-lg);
 }
 .workspace-guided__header {
@@ -982,8 +986,21 @@ function add(): void {
   border-radius: var(--radius-sm);
   color: var(--ink-2);
 }
+/* The fields scroll behind the answer and the buttons, which stay at the form's bottom edge. */
 .guided-submit {
-  white-space: nowrap;
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-3) calc(-1 * var(--space-5)) 0;
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-2);
+}
+.guided-submit p {
+  flex-basis: 100%;
+  margin: 0;
 }
 .guided-code {
   margin: var(--space-3) 0;

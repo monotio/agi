@@ -80,10 +80,17 @@ const MISTAKES: readonly (readonly [string, string, string, string?])[] = [
     "Line 1: The action 'sound' needs 2 values, and this has 1: sound(resource, flag).",
   ],
   ['get("key");', '"key"', "Line 1: Write an object here, such as i1."],
+  ["get(key);", "key", "Line 1: Nothing is named key. Write the number of the object, such as i0."],
   [
-    "get(key);",
+    "if (has(key)) { return; }",
     "key",
-    "Line 1: Nothing is named key. Check the spelling, or give an object this name.",
+    "Line 1: Nothing is named key. Write the number of the object, such as i0.",
+  ],
+  [
+    "#define brass_key i3\nget(bras_key);",
+    "bras_key",
+    "Line 2: Nothing is named bras_key. Did you mean brass_key?",
+    "#define brass_key i3\nget(brass_key);",
   ],
   [
     "print(Hello there);",

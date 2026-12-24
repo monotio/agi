@@ -57,7 +57,8 @@ when you open another room. **Undo**, the arrow to the right of it, takes back a
    Click the left edge of the picture and then the right edge, a bit above the middle. Click
    **Done**. This is where the sky meets the grass.
 3. Choose **Fill**, the paint bucket. Pick light blue under the picture and click above the line.
-   Pick light green and click below it.
+   Pick light green and click below it. If a colour runs past the line, choose **Undo**, draw the
+   line all the way to the edge and fill again.
 4. Choose **Rectangle**, the square, and tick **Filled**. Pick brown and drag a small flower pot on
    the grass.
 5. Open the **Add** menu and choose **Place hero**. A small box opens. Click **Place hero** in it.
