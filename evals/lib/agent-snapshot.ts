@@ -7,6 +7,7 @@
  * evals/results-status.ts asks today's app for the same request and compares.
  * No request leaves the computer.
  */
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,6 +28,13 @@ export interface MeasuredAgent {
   readonly model: string;
   /** 1.0.0's results name the first two parts only. */
   readonly sha256: Partial<PerPart>;
+}
+
+/** The commit a result was measured at, ending in "-dirty" when files differed from it. */
+export function measuredCommit(): string {
+  const args = ["describe", "--always", "--dirty", "--abbrev=40", "--exclude=*"];
+  const git = spawnSync("git", args, { cwd: import.meta.dirname, encoding: "utf8" });
+  return git.stdout?.trim() || "unknown";
 }
 
 const textOf = (value: unknown) =>

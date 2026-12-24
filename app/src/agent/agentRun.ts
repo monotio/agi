@@ -24,6 +24,7 @@ import { sha256Hex } from "../../../src/crypto.ts";
 import {
   MODEL_CAPABILITIES,
   modelCapability,
+  modelPrice,
   providerUsageUrl,
   requestRates,
 } from "../../../src/agent/modelEffort.ts";
@@ -147,7 +148,7 @@ export class AgentRun {
       allowance: budget,
       requests: 0,
       usageIncomplete: false,
-      priceKnown: !!MODEL_CAPABILITIES[model]?.price,
+      priceKnown: !!modelPrice(model),
       cacheHitShare: null,
     };
   }
@@ -219,7 +220,7 @@ export class AgentRun {
       budget: earlier?.budget ?? this.allowance,
       requests: 0,
       usageIncomplete: earlier?.incomplete ?? false,
-      priceKnown: !!MODEL_CAPABILITIES[this.model]?.price && earlier?.priceKnown !== false,
+      priceKnown: !!modelPrice(this.model) && earlier?.priceKnown !== false,
       cacheHitShare: null,
     };
     this.account = beginProviderBudget(this.allowance);
@@ -309,7 +310,7 @@ export class AgentRun {
     if (declined && model !== this.model) this.pause(STOPPED);
     this.model = model;
     this.state.usageUrl = providerUsageUrl(capability?.provider);
-    this.state.priceKnown &&= !!capability?.price;
+    this.state.priceKnown &&= !!modelPrice(model);
     this.publish();
   }
   /** End the run without discarding its task: the caller keeps the work and why it waits. */
@@ -350,10 +351,15 @@ export class AgentRun {
     this.taskInput += usage.input - (previous?.input ?? 0);
     this.taskCachedInput += Math.min(usage.input, usage.cachedInput) - (previous?.cachedInput ?? 0);
     this.state.cacheHitShare = this.taskInput > 0 ? this.taskCachedInput / this.taskInput : null;
-    const rate = MODEL_CAPABILITIES[model]?.price;
-    if (!rate) {
+    const price = modelPrice(model);
+    if (!price) {
       this.state.priceKnown = false;
       this.state.usageIncomplete = true;
+    }
+    // A model nobody has priced yet may answer after a refusal. The chosen model's price stands in
+    // for it, so the task still reaches its budget and pauses.
+    const rate = price ?? modelPrice(this.model);
+    if (!rate) {
       this.publish();
       return;
     }

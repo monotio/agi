@@ -166,8 +166,20 @@ export function qualityRow(q: GameQuality): Record<string, string> {
   };
 }
 
+/** Every room as the game first shows it, the hero included, and what the game says to LOOK. */
+export function drawRooms(name: string, game: Pick<GameQuality, "rooms" | "player">) {
+  const { rooms, player } = game;
+  return [...rooms].map(([room, scene]) => {
+    player.goBack(scene);
+    const { engine } = player;
+    const frame = { ...engine.getPresentation(), cycle: 0, picRow: engine.displayBase };
+    const png = frameToPng(frame, "visual");
+    return { name: `${name}-room-${room}`, png, text: player.say("look").reply };
+  });
+}
+
 /** The games in a folder: itself, or any folder inside it with a LOGDIR and words. */
-function findGames(dir: string): string[] {
+export function findGames(dir: string): string[] {
   const names = readdirSync(dir);
   if (names.some((name) => /^words\.tok$/i.test(name))) return [dir];
   return names
@@ -212,16 +224,12 @@ function main(): void {
         `| game | ${Object.keys(row).join(" | ")} |\n|${" --- |".repeat(Object.keys(row).length + 1)}`,
       );
     console.log(`| ${name} | ${Object.values(row).join(" | ")} |`);
-    const { rooms, player, ...facts } = quality;
+    const { rooms: _rooms, player: _player, ...facts } = quality;
     report[name] = facts;
     if (!values.out) continue;
     mkdirSync(values.out, { recursive: true });
-    for (const [room, scene] of rooms) {
-      player.goBack(scene);
-      const { engine } = player;
-      const frame = { ...engine.getPresentation(), cycle: 0, picRow: engine.displayBase };
-      writeFileSync(join(values.out, `${name}-room-${room}.png`), frameToPng(frame, "visual"));
-    }
+    for (const room of drawRooms(name, quality))
+      writeFileSync(join(values.out, `${room.name}.png`), room.png);
     writeFileSync(join(values.out, "quality.json"), JSON.stringify(report, null, 1));
   }
 }

@@ -11,7 +11,9 @@ import {
   defaultModelEffort,
   IMAGE_MODEL_OPTIONS,
   modelEffortOptions,
+  offeredModels,
   type ImageModelProvider,
+  type ModelOption,
 } from "../../../src/agent/modelEffort.ts";
 import {
   copyAiSettings,
@@ -21,9 +23,9 @@ import {
   type AiSettingsProvider,
 } from "./aiSettings.ts";
 
-const { settings, budgetUsd, note } = defineProps<{
+const { settings, models, budgetUsd, note } = defineProps<{
   settings: AiSettings;
-  models: Record<AiSettingsProvider, readonly { id: string; label: string }[]>;
+  models: Record<AiSettingsProvider, readonly ModelOption[]>;
   allowStub: boolean;
   saving: boolean;
   error: string;
@@ -64,6 +66,10 @@ const edited = ref(false);
 /** Saved with a note: the dialog waits for Done, or for the next change. */
 const savedNote = computed(() => (edited.value ? "" : note));
 
+const modelChoices = computed(() => {
+  const name = draft.value.provider;
+  return offeredModels(models[name], settings.profiles[name].model);
+});
 const imageSharesAgentKey = computed(() => draft.value.provider === draftImage.value.provider);
 const imageProviderLabel = computed(() => PROVIDER_LABELS[draftImage.value.provider]);
 const imageApiKeyLinkLabel = computed(() =>
@@ -193,7 +199,7 @@ defineExpose({ show, close });
               data-testid="model-select"
               @change="applyModelDefault"
             >
-              <option v-for="option in models[draft.provider]" :key="option.id" :value="option.id">
+              <option v-for="option in modelChoices" :key="option.id" :value="option.id">
                 {{ option.label }}
               </option>
             </UiSelect>

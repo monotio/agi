@@ -14,6 +14,7 @@ import {
 
 export const MODEL_IDS = {
   gpt62Sol: "gpt-6.2-sol",
+  gpt63Astra: "gpt-6.3-astra",
   gpt62Astra: "gpt-6.2-astra",
   gpt61Terra: "gpt-6.1-terra",
   gpt61Sol: "gpt-6.1-sol",

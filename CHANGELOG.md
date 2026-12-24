@@ -19,7 +19,8 @@ on a phone.
   number is divided by zero.
 - **Source files** is a third download: your game with its LOGIC, words and
   objects as text, for other AGI tools.
-- Claude Opus 5.6 and Claude Sonnet 5.6 are in AI settings.
+- Claude Opus 5.6 and Claude Sonnet 5.6 are in AI settings, and GPT-6.3 Astra takes
+  the place of GPT-6.2 Astra. The model you chose stays yours.
 - **Remove** takes a saved AI key out of the browser.
 - A finger can draw in the PICTURE editor.
 - When a player walks to a room nobody has built, the game says so and offers
