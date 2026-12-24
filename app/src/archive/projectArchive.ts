@@ -183,7 +183,7 @@ function measureStoredArchive(entries: readonly ZipFileInput[]): {
   return { entries: entries.length, expanded, packed };
 }
 
-function finishArchive(entries: ZipFileInput[]): Uint8Array<ArrayBuffer> {
+export function finishArchive(entries: ZipFileInput[]): Uint8Array<ArrayBuffer> {
   measureStoredArchive(entries);
   return buildZip(entries);
 }

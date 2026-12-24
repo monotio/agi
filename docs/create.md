@@ -74,6 +74,12 @@ edits** in Create holds it. If the backup reports missing edits, keep the origin
 the message before you switch browsers. Choose **Playable game** to share the updated game without
 your drafts.
 
+**Source files** is the playable game with a `src` folder of text, for git and other AGI tools: each
+LOGIC with your comments and names, and lists of the words, objects and room names. AGI Studio
+[opens those LOGIC files](https://agistudio.sourceforge.net/help/logic_editor_main.html), and its
+compiler may ask for small changes, such as `goto(done);` for `goto done;`. Keep a Project file as
+your backup: opened here, the source ZIP is the playable game without its text.
+
 If pending edits cannot be restored automatically, **Download pending edits** keeps a copy before
 **Discard edits** removes them from this browser. To put the download back, choose
 **Add game → ZIP file** on Home and pick `agi-unsaved-edits.zip`. The edits return to their original
