@@ -192,6 +192,10 @@ const renameValue = ref("");
 const renameError = ref("");
 const renameBusy = ref(false);
 const nameInput = useTemplateRef("nameInput");
+/** Typing replaces the name. The field gets it at the end of the update that shows the field. */
+function selectName(field: { select(): void }): void {
+  void nextTick(() => field.select());
+}
 function startRename(row: string, name: string): void {
   clearTimeout(revealTimer);
   if (props.readOnly) return;
@@ -206,7 +210,7 @@ watch(
     const target = Array.isArray(element) ? element[0] : element;
     if (!target || current === previous) return;
     target.focus();
-    target.select();
+    selectName(target);
   },
   { flush: "post" },
 );
@@ -372,7 +376,7 @@ watch(
     const target = Array.isArray(element) ? element[0] : element;
     if (!target) return;
     target.focus();
-    target.select();
+    selectName(target);
   },
   { flush: "post" },
 );

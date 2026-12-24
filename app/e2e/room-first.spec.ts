@@ -1,6 +1,13 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "./test.ts";
-import { isolateStorage, textHook, workspaceSaved, workspaceUpdated } from "./engineProbe.ts";
+import {
+  enterCreateMode,
+  isolateStorage,
+  textHook,
+  waitForRoom,
+  workspaceSaved,
+  workspaceUpdated,
+} from "./engineProbe.ts";
 import { clickContextAction, workspaceDocument } from "./workspaceShared.ts";
 
 /** Desktop WebKit runs the 1063 variant and phone WebKit the 390 one; other widths run in Chromium only. */
@@ -91,6 +98,7 @@ test.describe("touch room naming", () => {
       ).toBeVisible();
       await expect(rename).toBeFocused();
       await page.keyboard.type("Garden");
+      await expect(rename).toHaveValue("Garden");
       await page.keyboard.press("Escape");
       const second = page.getByTestId("part-room:2");
       await expect(second).toBeVisible();
@@ -487,3 +495,27 @@ for (const [width, height] of [
     });
   });
 }
+
+test("typing names a room added beside others, and a part after a double click @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await waitForRoom(page, 1, { coldBoot: true });
+  await enterCreateMode(page);
+  await page.getByRole("button", { name: "Add a room", exact: true }).click();
+  const room = page.getByTestId("room-rename-input");
+  await expect(room).toBeFocused();
+  await page.keyboard.type("Garden");
+  await expect(room).toHaveValue("Garden");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("part-room:2")).toContainText("Garden");
+  await page.getByTestId("part-view:0").dblclick();
+  const view = page.getByRole("textbox", { name: "New name for hero_view", exact: true });
+  await expect(view).toBeFocused();
+  await page.keyboard.type("hero");
+  await expect(view).toHaveValue("hero");
+});

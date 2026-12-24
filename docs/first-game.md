@@ -85,7 +85,7 @@ A door is a box on the screen. When the hero walks into the box, the other room 
 First, make the key.
 
 1. Find **OBJECTS** further down the list of parts, point at it and click **+**.
-2. A row called **Object** opens. Double-click that name and type `key`. Under **Room**, choose
+2. A row called **Object** opens with its name selected. Type `key`. Under **Room**, choose
    **Garden · Room 2**. **Show it in the room…** is for things the player can see. This key is
    hidden, so leave that button.
 
