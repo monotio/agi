@@ -466,6 +466,15 @@ export async function openLibraryActions(page: Page, card: Locator): Promise<voi
   await expect(page.getByRole("menu", { name: "Game actions", exact: true })).toBeVisible();
 }
 
+/** Open a card's game in Create: a person's own game has Edit on the card, others in the ⋯ menu. */
+export async function editFromCard(page: Page, card: Locator): Promise<void> {
+  await expect(card).toBeVisible();
+  const own = card.getByTestId("edit-own-game");
+  if (await own.isVisible()) return own.click();
+  await openLibraryActions(page, card);
+  await page.getByTestId("edit-library-game").click();
+}
+
 /**
  * Open a game card's action menu. Cards can sit deep in the library: the
  * trigger's scroll-into-view plus scroll-anchored layout shifts can still be

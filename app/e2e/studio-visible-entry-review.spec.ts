@@ -1,4 +1,4 @@
-import { openLibraryActions, savedGameCard, storedAutosave } from "./engineProbe.ts";
+import { editFromCard, savedGameCard, storedAutosave } from "./engineProbe.ts";
 import { blockProviders, createProjectViaUi, prepareIsolatedPage } from "./logicDebugShared.ts";
 import { expect, reviewShot, test } from "./test.ts";
 
@@ -10,8 +10,7 @@ test("a manually created game has a Edit action in its game menu", async ({ page
   const title = "Visible creation route";
   await createProjectViaUi(page, title);
   const card = savedGameCard(page, title);
-  await openLibraryActions(page, card);
-  const edit = page.getByTestId("edit-library-game");
+  const edit = card.getByTestId("edit-own-game");
   await expect(edit).toBeVisible();
   await expect(edit).toBeEnabled();
   await expect(card.getByTestId("btn-resume-cached")).toBeVisible();
@@ -55,7 +54,6 @@ test("leaving during cold creation saves the project without Play progress when 
     return (await listStoredProjects()).find((project) => project.title === title)!.projectId;
   }, title);
   expect(await storedAutosave(page, id)).toBeNull();
-  await openLibraryActions(page, card);
-  await page.getByTestId("edit-library-game").click();
+  await editFromCard(page, card);
   await expect(page.getByTestId("parts-list")).toBeVisible();
 });

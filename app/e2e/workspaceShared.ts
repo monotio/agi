@@ -4,7 +4,7 @@ import type { ProjectSession } from "../src/project/projectSession.ts";
 import {
   enterCreateMode,
   FIRST_LOAD_BUDGET_MS,
-  openLibraryActions,
+  editFromCard,
   savedGameCard,
   waitForGameInput,
   workspaceSaved,
@@ -23,8 +23,7 @@ export async function focusWorkspaceGame(page: Page): Promise<void> {
 }
 
 export async function openStoredWorkspace(page: Page, title: string): Promise<void> {
-  await openLibraryActions(page, savedGameCard(page, title));
-  await page.getByTestId("edit-library-game").click();
+  await editFromCard(page, savedGameCard(page, title));
   await expect(page.getByRole("heading", { name: title, exact: true, level: 1 })).toBeVisible();
   await expect(page.getByTestId("input-line")).toBeEnabled();
   const parts = page.getByTestId("parts-list");

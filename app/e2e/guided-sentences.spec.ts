@@ -4,7 +4,7 @@ import type { Page } from "@playwright/test";
 import type { WorkerQueryFn } from "../src/worker/workerProtocol.ts";
 import {
   isolateStorage,
-  openLibraryActions,
+  editFromCard,
   savedGameCard,
   workspaceUpdated,
   textHook,
@@ -24,8 +24,7 @@ async function start(page: Page) {
     await prepareLocalProject({ title: "Sunny clearing", kind: "starter" }).save();
   });
   await page.reload();
-  await openLibraryActions(page, savedGameCard(page, "Sunny clearing"));
-  await page.getByTestId("edit-library-game").click();
+  await editFromCard(page, savedGameCard(page, "Sunny clearing"));
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
   await expect(page.getByTestId("workspace-logic-editor")).toBeVisible();
   await expect(page.getByTestId("workspace-context")).toBeVisible();

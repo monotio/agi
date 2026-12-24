@@ -26,8 +26,9 @@ test.use({ keepDetectedProfileOption: false });
  * The game card's play split button and ⋯ menu (S6). The primary button
  * plays or resumes; a ▾ "More ways to play" menu appears only when the game
  * offers another way to play (Start over with a saved game, Watch
- * walkthrough with a recording). The ⋯ menu is flat: Edit in Create,
- * Rename…, Make a copy, then Download… and Details…, then Remove game….
+ * walkthrough with a recording). The ⋯ menu is flat: Edit in Create (on the
+ * card itself for a person's own game), Rename…, Make a copy, then Download…
+ * and Details…, then Remove game….
  */
 
 const ACTION_ITEMS = [
@@ -142,6 +143,16 @@ test("a person's own game shows its first room and Edit, which opens Create", as
     return [...seen];
   });
   expect(colours, "blue is the room's own fill").toContain("0,0,170");
+
+  // Edit stands on the card, so the ⋯ menu does not repeat it.
+  await openLibraryActions(page, card);
+  expect(
+    await page
+      .getByRole("menu", { name: "Game actions", exact: true })
+      .getByRole("menuitem")
+      .allInnerTexts(),
+  ).toEqual(ACTION_ITEMS.slice(1));
+  await page.keyboard.press("Escape");
 
   // Saved progress adds the ▾ half; every control still sits inside the card on a phone.
   await card.getByTestId("btn-resume-cached").click();

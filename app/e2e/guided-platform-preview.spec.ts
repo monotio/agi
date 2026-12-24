@@ -3,7 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import {
   FIRST_LOAD_BUDGET_MS,
   isolateStorage,
-  openLibraryActions,
+  editFromCard,
   savedGameCard,
 } from "./engineProbe.ts";
 import { clickContextAction } from "./workspaceShared.ts";
@@ -55,8 +55,7 @@ async function startAmiga(page: Page, logic0 = BOOT_SCRIPT): Promise<void> {
   await page.getByTestId("profile-picker-confirm").click();
   const card = savedGameCard(page, "amiga-guided");
   await expect(card.getByTestId("btn-resume-cached")).toBeVisible();
-  await openLibraryActions(page, card);
-  await page.getByTestId("edit-library-game").click();
+  await editFromCard(page, card);
   await expect(page.getByTestId("workspace-context")).toBeVisible({
     timeout: FIRST_LOAD_BUDGET_MS,
   });

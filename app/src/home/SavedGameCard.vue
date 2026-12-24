@@ -5,10 +5,10 @@ import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
  * of detail, and the play split button — Resume or Play, with a ▾ "More ways
  * to play" half when the game offers a choice (Start over with a saved game,
  * Watch walkthrough with a recording) — plus a flat ⋯ menu (edit, rename,
- * copy, download, details, remove). A game the person made or remixed also
- * shows Edit, and its first room while nothing else pictures it. With
- * `featured`, the card is also that catalog release's only card on the shelf
- * (the tutorial): it keeps the catalog card's test ids and badge.
+ * copy, download, details, remove). A game the person made or remixed shows
+ * Edit on the card instead, and its first room while nothing else pictures
+ * it. With `featured`, the card is also that catalog release's only card on the
+ * shelf (the tutorial): it keeps the catalog card's test ids and badge.
  */
 import { computed, ref, useSlots, useTemplateRef, watch } from "vue";
 import type { UnbuiltRoomExit } from "../../../src/agent/roomFlow.ts";
@@ -362,6 +362,7 @@ function openDetails(): void {
           :test-id="featured ? `game-actions-${featured.id}` : `game-actions-${game.projectId}`"
         >
           <button
+            v-if="!own"
             type="button"
             role="menuitem"
             data-testid="edit-library-game"
