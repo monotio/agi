@@ -356,13 +356,6 @@ export interface AgiProfile {
   /** Actions 0xa3/0xa4 enable/clear the fixed input width, or do nothing (3.002.149). */
   readonly inputWidthActions: InputWidthActions;
   /**
-   * v19 receives the low byte of every type-1 key event BEFORE the
-   * input-acceptance gate and the line editor across every shipped PC, Amiga,
-   * and IIgs interpreter (docs/fidelity.md "Original input, menu and modal
-   * handling").
-   */
-  readonly keyByteStoredBeforeEdit: boolean;
-  /**
    * The event queue keeps the full 16-bit keypad Enter/Escape words and every
    * GetKey-consuming path normalizes them to their main-keyboard twins
    * (docs/fidelity.md "Original input, menu and modal handling").
@@ -386,18 +379,6 @@ export interface AgiProfile {
    */
   readonly joystickCalibration: "none" | "fire-button" | "enter";
   /**
-   * Keys that acknowledge a print/showObj/showPri modal. "enter-escape":
-   * ChkAcAb accepts CR or ESC only across every shipped PC, Amiga, and IIgs
-   * interpreter (docs/fidelity.md "Original input, menu and modal handling").
-   */
-  readonly modalDismissalKeys: "enter-escape" | "enter-escape-space";
-  /**
-   * The acknowledgement-only inventory list ends on a bare WaitEvent — ANY
-   * event dismisses it, including zero-low-byte extended words and
-   * navigation (docs/fidelity.md "Original input, menu and modal handling").
-   */
-  readonly inventoryListEndsOnAnyEvent: boolean;
-  /**
    * The word loop tests the retained-word count BEFORE each match and exits
    * silently at ten: tokens past the tenth are never examined, so an unknown
    * word there is not reported (docs/fidelity.md "Parser verdicts").
@@ -419,12 +400,6 @@ export interface AgiProfile {
    * second pass", F-Parser-10).
    */
   readonly parserStripsPunctuation: boolean;
-  /**
-   * Whether the line editor uses the original interpreter capacity formula
-   * modeled by `inputLineEditCap` (docs/fidelity.md "Original input, menu and
-   * modal handling").
-   */
-  readonly originalInputCapacity: boolean;
   /**
    * Exact line-editor character-cap formula from the binary disassembly
    * (docs/fidelity.md "Original input, menu and modal handling"):
@@ -532,16 +507,6 @@ export interface AgiProfile {
    */
   readonly timedPrintClearsV21: boolean;
   /**
-   * The original window-text behaviors: wrap consumes the break space and
-   * strips continuation leading spaces, an overlong message is replaced by
-   * the "Message too verbose:" notice, print.at row/col overrides are used
-   * verbatim with picTop added on both paths, the status line uses the
-   * profile's `statusLineFormat`, and the window frame uses the profile's
-   * `windowFrameGeometry` (docs/fidelity.md "Original window and status-line
-   * text").
-   */
-  readonly originalTextWindows: boolean;
-  /**
    * Status-line formatting variant (docs/fidelity.md "Original window and
    * status-line text"):
    * - `"booter-2.001"`: col 1 `"Score:%d  "`, col 30 `"Sound:%s"`, `"on "`/`"off"`.
@@ -624,12 +589,6 @@ export interface AgiProfile {
    */
   readonly clampExactZeroLeftBoundary: boolean;
   /**
-   * Whether add.to.pic packs (margin << 4) | priority into a byte and gates
-   * the control box on packed <= 0x3f (PC and Amiga builds checked;
-   * docs/fidelity.md "Original add.to.pic control box", F-VIEWS-04, F-VIEWS-09).
-   */
-  readonly addToPicPacking: boolean;
-  /**
    * Whether ObjInPic replaces a zero priority nibble with the baseline's band
    * (`pri_tbl[y]`) before drawing: 2.089 and later, Amiga and IIgs. The 2.001
    * ObjInPic (`0x532a`) calls InsertObj directly, so priority 0 draws as 0
@@ -637,40 +596,17 @@ export interface AgiProfile {
    */
   readonly addToPicBandForZeroPriority: boolean;
   /**
-   * Whether add.to.pic runs the scratch-entry FindPosn relocation spiral before
-   * objinpic (verified across all 18 profiles; docs/fidelity.md, F-VIEWS-03).
-   */
-  readonly addToPicRelocation: boolean;
-  /**
    * Whether the cel blit clips negative-top and right-edge rows/columns in
    * place without shifting left and masks priority to its low nibble (verified
    * across all 18 profiles; docs/fidelity.md, F-VIEWS-05, F-VIEWS-07).
    */
   readonly originalCelBlitClippingAndPriorityMask: boolean;
   /**
-   * Whether new.room's object reset preserves newlyPositioned (0x0400) and
-   * cycleDelay (0x1000) across room transitions (verified across all 18
-   * profiles; docs/fidelity.md, F-motion-10).
-   */
-  readonly newRoomPreservesReposAndCycleDelay: boolean;
-  /**
    * Whether menu Home and End load the first/last menu heading unconditionally
    * without scanning for an enabled item (verified on 2.936; docs/fidelity.md,
    * F-IN-15).
    */
   readonly menuHomeEndUnconditional: boolean;
-  /**
-   * Whether show.pri.screen preserves an open text window across the priority
-   * screen modal (verified across all 18 profiles; docs/fidelity.md,
-   * F-picture-04).
-   */
-  readonly showPriScreenPreservesWindow: boolean;
-  /**
-   * Whether show.obj on a descriptionless view (vdesc == 0) formats the raw
-   * view header bytes from offset 0 (verified across all 18 profiles;
-   * docs/fidelity.md, F-VIEWS-11).
-   */
-  readonly showObjUncheckedDescOffset: boolean;
 
   // ---- pictures ----
   /** Highest dispatched picture command byte: 0xf8 in the early profiles, 0xfa later. */
@@ -703,13 +639,6 @@ export interface AgiProfile {
   /** Action 0x80 accepts restart without confirmation while f16 is set (false in 2.001..2.411 and Amiga 2.082). */
   readonly restartPromptBypassedByF16: boolean;
   /**
-   * The original restart/restore contract: the restart/quit prompts carry
-   * the original wording, the authentic restore tail clears controllers and
-   * leaves v19/f2/f4 untouched, and input acceptance survives restart
-   * (docs/fidelity.md "Persistence verdicts").
-   */
-  readonly originalRestartRestore: boolean;
-  /**
    * The accepted restart cancels the partly typed input line (CancelLine):
    * false on 2.001, whose restart branch has no CancelLine call, true on
    * every other build (docs/fidelity.md "Original restart state boundary").
@@ -741,20 +670,6 @@ export interface AgiProfile {
    * "Persistence verdicts", F-persistence-03).
    */
   readonly restoreRewritesMachineState: boolean;
-  /**
-   * Replay-pair capacity of a game that never calls script.size: the shipped
-   * interpreter data image holds SCRIPTSIZE = 0x0032 (50 pairs) across every
-   * PC, Amiga, and IIgs build (docs/fidelity.md "Original script capacity and
-   * version handlers"). A game's own script.size replaces it.
-   */
-  readonly defaultScriptBufferPairs: number;
-  /**
-   * script.size stores the capacity, then resets the recorded pair sequence
-   * and refreshes the object update lists: RestoreAll + InitScript +
-   * AllInBack across every PC, Amiga, and IIgs build (docs/fidelity.md
-   * "Original script capacity and version handlers").
-   */
-  readonly scriptSizeResetsSequence: boolean;
   /** The heap diagnostic prints the later "rm.0, etc." line (PC 2.903..3.002.149 only). */
   readonly heapDiagnosticExtraLine: boolean;
   /** Save envelope block count: four in 2.089, five on PC and Amiga, six on the Apple IIgs build. */
@@ -772,13 +687,6 @@ export interface AgiProfile {
   // ---- sound ----
   /** Sound scheduling/output family. */
   readonly sound: SoundProfile;
-  /**
-   * sound() runs StopSnd FIRST — setting the interrupted sound's done flag —
-   * then reads the operands, resets the new done flag, and only then can the
-   * lookup fault across every PC, Amiga, and IIgs build (docs/fidelity.md
-   * "Sound verdicts").
-   */
-  readonly soundStopsBeforeFault: boolean;
   /** Representative PC sound hardware; docs/fidelity.md "PCjr and Tandy noise". */
   readonly psgNoise: "sn76496" | "ncr8496";
   /** Decay-envelope selection for the "common" family (unused by early/booter sound). */
@@ -810,17 +718,13 @@ const BASE_2936: AgiProfile = {
   releaseGateAction: "increment",
   releaseGateClearAction: false,
   inputWidthActions: "effect",
-  keyByteStoredBeforeEdit: true,
   keypadWordsNormalized: true,
   keypadStop: true,
   ctrlXPostsCtrlC: false,
   joystickCalibration: "enter",
-  modalDismissalKeys: "enter-escape",
-  inventoryListEndsOnAnyEvent: true,
   parserStopsAtTenthWord: true,
   parserDefaultsLoneAAndI: true,
   parserStripsPunctuation: true,
-  originalInputCapacity: true,
   inputLineEditCap: "dialogue-36",
   closeWindowClearsInputWidth: true,
   priorityBaseAction: "effect",
@@ -846,7 +750,6 @@ const BASE_2936: AgiProfile = {
   showPictureClearsF15: true,
   printConsumesF15: true,
   timedPrintClearsV21: true,
-  originalTextWindows: true,
   statusLineFormat: "common",
   windowFrameGeometry: "pc",
   presentation: "pc",
@@ -856,14 +759,9 @@ const BASE_2936: AgiProfile = {
   statusLineGate: "unconditional",
   showPictureReveal: "instant",
   clampExactZeroLeftBoundary: false,
-  addToPicPacking: true,
   addToPicBandForZeroPriority: true,
-  addToPicRelocation: true,
   originalCelBlitClippingAndPriorityMask: true,
-  newRoomPreservesReposAndCycleDelay: true,
   menuHomeEndUnconditional: false,
-  showPriScreenPreservesWindow: true,
-  showObjUncheckedDescOffset: true,
   pictureMaxCommand: 0xfa,
   patternProfile: "shaped-v2",
   startupSoundVoices: "device",
@@ -871,13 +769,10 @@ const BASE_2936: AgiProfile = {
   cgaRgbStart: true,
   versionEndsLine: false,
   restartPromptBypassedByF16: true,
-  originalRestartRestore: true,
   restartCancelsLine: true,
   restartKeepsMaxScore: false,
   confirmPromptModes: "timed-and-f15",
   restoreRewritesMachineState: true,
-  defaultScriptBufferPairs: 50,
-  scriptSizeResetsSequence: true,
   heapDiagnosticExtraLine: true,
   saveBlocks: 5,
   saveBlock3Xor: false,
@@ -885,7 +780,6 @@ const BASE_2936: AgiProfile = {
   frameTiming: "fixed",
   pacingAdmission: "reaches-v10",
   sound: "common",
-  soundStopsBeforeFault: true,
   psgNoise: "ncr8496",
   soundEnvelope: "2.917",
 };

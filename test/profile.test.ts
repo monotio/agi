@@ -875,17 +875,11 @@ test("every shipped profile carries its binary-verified authenticity fields", ()
       !earlyGroup.has(id),
       `${id}.preLogicDirectionMirror`,
     );
-    assert.equal(profile.defaultScriptBufferPairs, 50, `${id}.defaultScriptBufferPairs`);
-    assert.equal(profile.scriptSizeResetsSequence, true, `${id}.scriptSizeResetsSequence`);
-    assert.equal(profile.keyByteStoredBeforeEdit, true, `${id}.keyByteStoredBeforeEdit`);
     assert.equal(
       profile.keypadWordsNormalized,
       !id.startsWith("amiga-") && id !== "iigs-1.014",
       `${id}.keypadWordsNormalized`,
     );
-    assert.equal(profile.modalDismissalKeys, "enter-escape", `${id}.modalDismissalKeys`);
-    assert.equal(profile.inventoryListEndsOnAnyEvent, true, `${id}.inventoryListEndsOnAnyEvent`);
-    assert.equal(profile.originalTextWindows, true, `${id}.originalTextWindows`);
     const expectedStatusFormat =
       id === "2.001" ? "booter-2.001" : id === "2.089" ? "early-2.089" : "common";
     assert.equal(profile.statusLineFormat, expectedStatusFormat, `${id}.statusLineFormat`);
@@ -900,7 +894,6 @@ test("every shipped profile carries its binary-verified authenticity fields", ()
     assert.equal(profile.windowFrameGeometry, expectedGeometry, `${id}.windowFrameGeometry`);
     assert.equal(profile.parserStopsAtTenthWord, true, `${id}.parserStopsAtTenthWord`);
     assert.equal(profile.parserDefaultsLoneAAndI, id !== "2.001", `${id}.parserDefaultsLoneAAndI`);
-    assert.equal(profile.originalInputCapacity, true, `${id}.originalInputCapacity`);
     const expectedEditCap =
       id === "2.001" || id === "2.089" || id === "2.230"
         ? "early-35"
@@ -910,7 +903,6 @@ test("every shipped profile carries its binary-verified authenticity fields", ()
             ? "iigs-39"
             : "dialogue-36";
     assert.equal(profile.inputLineEditCap, expectedEditCap, `${id}.inputLineEditCap`);
-    assert.equal(profile.originalRestartRestore, true, `${id}.originalRestartRestore`);
     const latePcGroup = new Set<ProfileId>([
       "2.917",
       "2.936",
@@ -923,7 +915,6 @@ test("every shipped profile carries its binary-verified authenticity fields", ()
       latePcGroup.has(id),
       `${id}.restoreRewritesMachineState`,
     );
-    assert.equal(profile.soundStopsBeforeFault, true, `${id}.soundStopsBeforeFault`);
     assert.equal(profile.printConsumesF15, !earlyGroup.has(id), `${id}.printConsumesF15`);
     assert.equal(profile.timedPrintClearsV21, id !== "2.001", `${id}.timedPrintClearsV21`);
     assert.equal(profile.showPictureClearsF15, !earlyGroup.has(id), `${id}.showPictureClearsF15`);
