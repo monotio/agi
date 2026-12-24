@@ -447,7 +447,8 @@ messages and strings are formatted recursively, but output is only appended,
 never rescanned, so a variable's digits cannot extend a code before it. The
 original bounds its output by counting lines; the engine uses an insert stack
 with a character and step budget so that a self-referencing string cannot run
-away. View descriptions shown by `show.obj` get the same formatting.
+away. View descriptions shown by `show.obj` get the same formatting and open in
+the same centered window.
 
 String operands address a bank of 40-byte slots. Only `parse` checks the slot
 number; every other string command uses the computed address unchecked, and
@@ -2487,8 +2488,9 @@ box at 0x1f70. The `print` handler at 0x1e8e calls the same routine with a
 looked-up message, and that routine's window builder at 0x201e runs its text
 through the formatter at 0x21c9. Fact: a view description receives the same
 `%` expansion as a printed message. Gold Rush's bank statement relies on it to
-show the account number held in a variable. v2 images were not inspected; the
-engine applies the formatting to every profile by inference.
+show the account number held in a variable. `print` and `show.obj` share the
+message box in every other local build too (`F-VIEWS-13`), so the engine formats
+descriptions on every profile.
 
 **Tests:** [opcodes.test.ts](../test/opcodes.test.ts).
 
@@ -2586,13 +2588,45 @@ Amiga InsertObj is `h112+0x0000` (`2.082`) / `h149+0x0000` (`2.176..2.333`).
   | 3.002.102/107 | `0x6323` | `0x642f`     |
   | 3.002.149     | `0x6272` | `0x6360`     |
 
-  On `2.089`, `2.230` and `2.272` the action handler is ShowObj itself; on `2.411` and later the
-  handler (for example `0x5ebf` on `2.936`) calls it. `2.001` was located by the instruction
-  pattern only. With `vdesc == 0` ShowObj prints the
+  On `2.001..2.272` the action handler is ShowObj itself; on `2.411` and later the
+  handler (for example `0x5ebf` on `2.936`) calls it. With `vdesc == 0` ShowObj prints the
   NUL-terminated bytes at offset 0 of the view header. The Amiga and IIgs ShowObj addresses of the
-  earlier pass did not survive re-checking (`h138` is a BSS hunk on `2.176`) and are removed; the
-  Amiga and IIgs behavior was not re-verified. Engine: every
-  profile prints them.
+  earlier pass did not survive re-checking (`h138` is a BSS hunk on `2.176`) and are removed;
+  `F-VIEWS-13` has the right ones. The missing test for zero was not re-verified there. Engine:
+  every profile prints them.
+
+- **F-VIEWS-13 (fact on PC, Amiga and IIgs; engine matches).** The description window is centered,
+  exactly where `print` would put the same text. ShowObj passes only the text to the message box
+  that the `print` handler calls. The box's window builder centers (`F-text-04`) unless a stored
+  row or column differs from `-1`. Those words ship as `-1`, and only the shared routine behind
+  `print.at` and `print.at.v` writes them: it sets them, calls the box and puts `-1` back. `2.001`
+  has no such words, and its builder (`0x1b41`) always centers.
+
+  | Build              | Call in ShowObj | Message box   | Row word          | Read by the builder |
+  | ------------------ | --------------- | ------------- | ----------------- | ------------------- |
+  | 2.001              | `0x57f2`        | `0x1b15`      | none              | centers at `0x1be8` |
+  | 2.089              | `0x57c5`        | `0x1ba9`      | `DS:0x0a97`       | `0x1cfa`            |
+  | 2.230              | `0x57ba`        | `0x1aeb`      | `DS:0x0a9b`       | `0x1c3c`            |
+  | 2.272              | `0x5826`        | `0x1b87`      | `DS:0x0b73`       | `0x1cd8`            |
+  | 2.411              | `0x5dd4`        | `0x1c95`      | `DS:0x0ce3`       | `0x1e16`            |
+  | 2.439              | `0x5dfe`        | `0x1ca3`      | `DS:0x0ce3`       | `0x1e24`            |
+  | 2.440              | `0x5e06`        | `0x1cab`      | `DS:0x0ce3`       | `0x1e2c`            |
+  | 2.903              | `0x5f12`        | `0x1ce1`      | `DS:0x0d03`       | `0x1e62`            |
+  | 2.915              | `0x5f11`        | `0x1ce6`      | `DS:0x0d03`       | `0x1e67`            |
+  | 2.917              | `0x5f25`        | `0x1ce8`      | `DS:0x0d03`       | `0x1e69`            |
+  | 2.936              | `0x5fed`        | `0x1ce8`      | `DS:0x0d0b`       | `0x1e69`            |
+  | 3.002.086          | `0x6426`        | `0x1fa1`      | `DS:0x0d41`       | `0x2122`            |
+  | 3.002.102/107      | `0x6435`        | `0x1fb7`      | `DS:0x0d54`       | `0x2138`            |
+  | 3.002.149          | `0x6366`        | `0x1f70`      | `DS:0x0b18`       | `0x20ea`            |
+  | Amiga 2.082        | `h106+0x18a`    | `h40+0x150`   | `h41+0x4`         | `h40+0x2fa`         |
+  | Amiga 2.176, 2.202 | `h142+0x1c6`    | `h57+0x150`   | `h58+0x4`         | `h57+0x33c`         |
+  | Amiga 2.310..2.333 | `h142+0x1be`    | `h57+0x150`   | `h58+0x4`         | `h57+0x344`         |
+  | IIgs 1.014         | `seg2+0x5be2`   | `seg2+0x2239` | `~globals+0x159a` | `seg2+0x2b36`       |
+
+  Engine: `showObj` places its window with the same call as `print`, so it follows each profile's
+  own formula.
+  **Tests:** [text-surface.test.ts](../test/text-surface.test.ts),
+  [opcodes.test.ts](../test/opcodes.test.ts).
 
 ### Original string slot addressing
 

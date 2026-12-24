@@ -3592,9 +3592,7 @@ export class Engine {
       }
     }
     const lines = windowLines(this.expandMessage(rawDescription), 30, maxLines);
-    const win = placePrintWindow(lines, this.displayBaseRow, this.profile.windowFrameGeometry, {
-      row: 2,
-    });
+    const win = placePrintWindow(lines, this.displayBaseRow, this.profile.windowFrameGeometry);
     const saved: SavedWindow = this.text.save(
       win.textTop,
       win.textLeft,
