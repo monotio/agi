@@ -13,6 +13,7 @@ the tools give it enough feedback to correct mistakes.
 | Prompt cache      | `npm run eval:cache`                 | Prefix stability of consecutive requests offline; cache reads and writes live               |
 | Production effort | `npm --prefix evals run eval:effort` | Complete app Genesis runs, startup payloads, cost, repairs and playable output              |
 | Genesis matrix    | `npm run eval:matrix`                | Cost, content, picture priority and control lines, and brief coverage per run               |
+| Game quality      | `npm run eval:quality`               | What a scripted player finds in a finished game: ending, points, exits, replies and scenery |
 
 ## Offline verification
 
@@ -158,6 +159,17 @@ Inspect renders and play the game alongside numerical scores.
 
 These Genesis costs cover the playable opening and its boot validation. Later
 room authoring and a complete adventure playthrough are outside this benchmark.
+
+`npm run eval:quality -- <game-folder>` sends two scripted players through a game on the real
+engine, offline and free. Neither knows the solution. One types every sentence the rules accept,
+so what it cannot reach nobody can. The other types common words and words the game has shown,
+which finds puzzles a person could only solve by guessing a word. The table marks with an
+asterisk what to look at, and `--out <dir>` keeps a picture of every room and the way to the end.
+The marks find faults; whether a game is fun takes people. `tests/game-quality.test.ts` breaks a
+small finished game on purpose and checks that the right measure is marked.
+
+A new game opens with one room and builds the others as the player walks in, so its ending is
+usually "not built". `fixtures/briefs/two-room-game.md` asks for a whole small game at once.
 
 Optimize total cost per usable result, including repairs. Fewer startup tokens or
 a successful boot alone do not establish better value. Compare effort levels on
