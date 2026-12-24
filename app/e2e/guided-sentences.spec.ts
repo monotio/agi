@@ -1,4 +1,4 @@
-import { test, expect } from "./test.ts";
+import { test, expect, reviewShot } from "./test.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import type { Page } from "@playwright/test";
 import type { WorkerQueryFn } from "../src/worker/workerProtocol.ts";
@@ -387,4 +387,33 @@ test("unknown play sentences open Answer and Players tried teaches beside its ro
     "look at moon",
   );
   await expect(words.getByLabel("A sentence a player might type")).toHaveValue("look at tree");
+});
+
+test("Answer it opens the form with the cursor in the answer", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await start(page);
+  await page.getByTestId("part-words").click();
+  const words = page.getByTestId("workspace-words-editor");
+  await words.getByRole("textbox", { name: "A sentence a player might type" }).fill("open cottage");
+  await words.getByRole("button", { name: "Answer it", exact: true }).first().click();
+  const form = page.getByTestId("workspace-guided-form");
+  const sentence = form.getByLabel("When the player types…", { exact: true });
+  await expect(sentence).toHaveValue("open cottage");
+  await expect(form.getByLabel("The game says…", { exact: true })).toBeFocused();
+  await reviewShot(page, "answer-it");
+  await page.keyboard.press("Escape");
+  await expect(form).toBeHidden();
+});
+
+test("a Door chosen on the game starts there from any editor", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await start(page);
+  await page.getByTestId("part-view:0").click();
+  await expect(page.getByTestId("view-canvas")).toBeVisible();
+  await page.locator(".screen").click({ button: "right" });
+  const menu = page.getByTestId("game-room-menu");
+  await menu.getByRole("menuitem", { name: "Door", exact: true }).click();
+  await expect(page.getByTestId("guided-placement")).toContainText(
+    "Drag a box where the hero leaves",
+  );
 });

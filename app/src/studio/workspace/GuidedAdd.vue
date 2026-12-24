@@ -7,6 +7,7 @@ import {
   computed,
   nextTick,
   onBeforeUnmount,
+  onMounted,
   onWatcherCleanup,
   ref,
   useTemplateRef,
@@ -119,8 +120,12 @@ const roomActionKind = computed<RoomActionKind | undefined>(() =>
   kind.value !== undefined && kind.value in labels ? (kind.value as RoomActionKind) : undefined,
 );
 const formVisible = computed(() => roomActionKind.value !== undefined && !placing.value);
-watch(kind, (next) => {
-  if (next !== undefined && next in labels) open(next as RoomActionKind);
+watch(kind, () => {
+  if (roomActionKind.value) open(roomActionKind.value);
+});
+// Answer it and the menu on the game open a room with its form already chosen.
+onMounted(() => {
+  if (roomActionKind.value) open(roomActionKind.value);
 });
 watch(
   [formVisible, roomActionKind],
@@ -156,7 +161,7 @@ watch(
       const root = form.value;
       if (!root || !formVisible.value) return;
       const fields = [
-        ...root.querySelectorAll<HTMLElement>(
+        ...root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
           'input:not([disabled]):not([type="hidden"]), textarea:not([disabled])',
         ),
       ].filter((element) => element.offsetParent !== null);
@@ -165,10 +170,10 @@ watch(
           'button:not([disabled]):not([data-testid="guided-close"])',
         ),
       ].filter((element) => element.offsetParent !== null);
-      (fields[0] ?? fallback[0])?.focus();
+      (fields.find((field) => !field.value) ?? fields[0] ?? fallback[0])?.focus();
     });
   },
-  { flush: "post" },
+  { flush: "post", immediate: true },
 );
 const rooms = computed(
   () =>
