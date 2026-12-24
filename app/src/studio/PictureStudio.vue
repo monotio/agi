@@ -1031,7 +1031,7 @@ function onKeyup(event: KeyboardEvent): void {
       @update:tool="pickTool"
       @probe="standIn.toggle()"
     />
-    <main class="studio__frame">
+    <div class="studio__frame">
       <div
         ref="stage"
         class="studio__stage"
@@ -1137,7 +1137,7 @@ function onKeyup(event: KeyboardEvent): void {
           </StudioCanvas>
         </div>
       </div>
-    </main>
+    </div>
 
     <aside class="studio__side">
       <UiSegmented
