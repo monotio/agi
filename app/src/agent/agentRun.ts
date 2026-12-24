@@ -477,7 +477,9 @@ export class AgentRun {
       if (current.kind === "cancelled") throw new AgentCancelledError();
       if (current.kind === "idle") return waited;
       if (admittedRunId !== null && current.runId !== admittedRunId) return waited;
-      if (billable && this.account && providerBudgetReached(this.account)) {
+      // However it began, a pause at a reached budget says so: only its Continue spends more.
+      const pausing = billable || current.kind === "stopping";
+      if (pausing && this.account && providerBudgetReached(this.account)) {
         const budgetReason =
           "Budget reached. Continue adds another task budget. Your work is kept.";
         if (current.kind === "running") {

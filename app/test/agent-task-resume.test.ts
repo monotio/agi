@@ -141,6 +141,31 @@ test("the reply that crossed the budget is used before the pause, so a closed pa
   session.dispose();
 });
 
+test("Stop while a reply that reached the budget is used leaves only Continue to spend more", async (t) => {
+  const { session, agent } = await newGame({}, "anthropic", 0.5);
+  const script = scriptProvider(
+    t,
+    "anthropic",
+    [[write(1, LOOK), write(1, "return;")], write(1, LOOK), finish],
+    { outputTokens: 30_000 },
+  );
+  const stopAsToolsStart = agent.subscribe(() => {
+    if (script.requests.length !== 1 || agent.progress.length < 2) return;
+    stopAsToolsStart();
+    agent.stop();
+  });
+  void agent.send("Describe the room").catch(() => {});
+  await waitUntil(() => agent.task?.status === "paused", "Stop never paused the task");
+  assert.match(agent.task!.reason!, /Continue adds another task budget/);
+  agent.steer("Darker");
+  assert.equal(agent.task!.status, "paused", "a message went on past the budget");
+  assert.equal(agent.task!.budget, 0.5);
+  void agent.continue();
+  await waitUntil(() => script.requests.length === 2, "Continue sent nothing");
+  await agent.cancel();
+  session.dispose();
+});
+
 test("Discard after a reload removes the task for good, and the chat stays", async (t) => {
   const { projectId } = await crashAfterStep(t, []);
   const { session, agent } = await visit(projectId);
