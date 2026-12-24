@@ -493,6 +493,8 @@ test("an autosave resumes the courtyard across a browser reload", async ({ page 
 test("Start over discards the autosave and boots the game from the top @webkit-desktop", async ({
   page,
 }) => {
+  // Starts the game three times and reads its saves in between.
+  test.setTimeout(120_000);
   await page.goto("/");
   await bootKq1(page);
   await advanceToCourtyard(page);
