@@ -233,6 +233,96 @@ test("every shape of condition asks what a reader would ask, left to right, once
   assert.ok(jumped > 40, "the shapes include ones that need jumps");
 });
 
+test("a flag may be asked again, so one if in the written order is enough for a later have.key()", () => {
+  assert.deepEqual(
+    [
+      ...assembleLogic("if (v11 > 2 || (isset(f50) && have.key())) { set(f60); }", { dictionary })
+        .code,
+    ],
+    [
+      ...[0xff, 0xfc, 5, 11, 2, 7, 50, 0xfc], // v11 > 2 or f50
+      ...[0xfc, 5, 11, 2, 0x0d, 0xfc, 0xff, 2, 0], // and v11 > 2 or have.key()
+      ...[0x0c, 60, 0],
+    ],
+  );
+});
+
+test("in every shape of condition the bytes take the keys that the text takes, in its order", () => {
+  type Test = { text: string; ask: (flags: number, key: () => boolean) => boolean };
+  let seed = 11;
+  const pick = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  const made = (depth: number): Test => {
+    if (depth === 0 || pick(4) === 0) {
+      if (pick(9) < 4) return { text: "have.key()", ask: (_, key) => key() };
+      const bit = pick(5);
+      return { text: `isset(f${50 + bit})`, ask: (flags) => ((flags >> bit) & 1) === 1 };
+    }
+    const one = made(depth - 1);
+    if (pick(6) === 0) return { text: `!(${one.text})`, ask: (...with_) => !one.ask(...with_) };
+    const two = made(depth - 1);
+    return pick(2) === 0
+      ? {
+          text: `(${one.text} && ${two.text})`,
+          ask: (...with_) => one.ask(...with_) && two.ask(...with_),
+        }
+      : {
+          text: `(${one.text} || ${two.text})`,
+          ask: (...with_) => one.ask(...with_) || two.ask(...with_),
+        };
+  };
+  /** Run `if (…) { set(f60); }` from the encoding in the agi-re "Logic Bytecode" chapter. */
+  const run = (code: Uint8Array, flags: number, key: () => boolean): boolean => {
+    let pc = 0;
+    const jump = () => {
+      pc += 2 + (((code[pc]! | (code[pc + 1]! << 8)) << 16) >> 16);
+    };
+    for (;;) {
+      const op = code[pc++];
+      if (op === 0) return false;
+      if (op === 0x0c) return true;
+      if (op === 0xfe) jump();
+      else {
+        let holds = true;
+        let any: boolean | null = null;
+        let not = false;
+        for (let test = code[pc++]; test !== 0xff; test = code[pc++]) {
+          if (test === 0xfd) not = true;
+          else if (test === 0xfc) {
+            if (any === false) holds = false;
+            any = any === null ? false : null;
+          } else {
+            const flag = test === 0x0d ? 0 : code[pc++]! - 50;
+            if (holds && any !== true) {
+              const yes = (test === 0x0d ? key() : ((flags >> flag) & 1) === 1) !== not;
+              if (any === null) holds = yes;
+              else any = yes;
+            }
+            not = false;
+          }
+        }
+        if (holds) pc += 2;
+        else jump();
+      }
+    }
+  };
+  for (let round = 0; round < 6000; round++) {
+    const { text, ask } = made(3);
+    const { code } = assembleLogic(`if (${text}) { set(f60); }`, { dictionary });
+    for (let flags = 0; flags < 32; flags++)
+      for (const presses of [0, 1, 2]) {
+        const taken = (by: (key: () => boolean) => boolean) => {
+          let left = presses;
+          const answer = by(() => left > 0 && left-- > 0);
+          return `${answer}, ${left} left`;
+        };
+        const read = taken((key) => ask(flags, key));
+        const played = taken((key) => run(code, flags, key));
+        if (played !== read)
+          assert.equal(played, read, `${text}, flags ${flags.toString(2)}, ${presses} presses`);
+      }
+  }
+});
+
 test("a LOGIC stored by an earlier release keeps its bytes until its text changes", () => {
   const rule = 'if (said("hug") || (isset(f50) && said("cat"))) { set(f60); }';
   // The one if of earlier releases: (f50 or hug) and (cat or hug).
