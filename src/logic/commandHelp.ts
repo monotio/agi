@@ -203,7 +203,7 @@ export const CONDITION_HELP: Record<number, string> = {
   0x0b: "True when the object's left X and baseline Y are within the inclusive rectangle.",
   0x0c: "True when the selected mapped-event status byte is nonzero.",
   0x0d: "True when a raw key is available or v19 already holds one; captures a new nonzero low key byte in v19 and discards non-key events while searching. Polled once per cycle it never blocks (the skip-key idiom); a loop that spins on it inside one pass waits for a key.",
-  0x0e: "Can match only when f2 is set, the parser count/error position is nonzero, and f4 is clear. Word ID 1 matches one word. Profile 2.089 requires an exact count and treats 9999 literally; later profiles use 9999 to accept the remaining tail, including a terminator-only recorded unknown token. Success sets f4.",
+  0x0e: 'True when the player typed these words, such as said("open", "door"). Can match only when f2 is set, the parser count/error position is nonzero, and f4 is clear. Word ID 1 matches one word. Profile 2.089 requires an exact count and treats 9999 literally; later profiles use 9999 to accept the remaining tail, including a terminator-only recorded unknown token. Success sets f4.',
   0x0f: "Remove spaces, tabs, periods, commas, semicolons, colons, apostrophes, exclamation marks, and hyphens from each string, lowercase ASCII A..Z, then compare exactly.",
   0x10: "True when both ends of the object's X..X+width-1 span and its baseline Y are within the inclusive rectangle.",
   0x11: "True when the object's X+floor(width/2) center and baseline Y are within the inclusive rectangle.",

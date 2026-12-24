@@ -408,11 +408,11 @@ test("assembler errors point at the line the agent wrote, with or without named 
   const source = "assignn(v40, 1);\nassignn(v41, 300);\nreturn;";
   const state = createAgentSessionState();
   const bare = executeAgentTool(state, "write_logic", { room: 1, source });
-  assert.match(bare.error ?? "", /\. 2:\d+: byte value out of range/);
+  assert.match(bare.error ?? "", /Line 2: This number is too high/);
   for (const name of ["gate_open", "lamp_lit"])
     executeAuthoringTool(state, "reserve_name", { kind: "flag", name, id: null });
   const bound = executeAgentTool(state, "write_logic", { room: 1, source });
-  assert.match(bound.error ?? "", /\. 2:\d+: byte value out of range/);
+  assert.match(bound.error ?? "", /Line 2: This number is too high/);
 });
 
 test("a room's name is its title, and other unknown fields list the ones accepted", () => {

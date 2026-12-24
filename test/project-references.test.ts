@@ -90,7 +90,7 @@ test("a local picture assignment identifies the picture loaded and drawn in the 
   });
   assert.deepEqual(
     missing.diagnostics.map(({ code, message }) => [code, message]),
-    [["missing-resource", "PICTURE 7 is absent."]],
+    [["missing-resource", "There is no PICTURE 7. Add it, or change this number."]],
   );
 });
 

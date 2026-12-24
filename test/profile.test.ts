@@ -636,7 +636,7 @@ describe("amiga interpreter profiles", () => {
       assert.doesNotThrow(() => bootAs(SOURCE, id), id);
     // The slot is above the earlier Amiga bounds and absent on PC profiles.
     for (const id of ["amiga-2.082", "amiga-2.176", "amiga-2.202"] as const)
-      assert.throws(() => bootAs(SOURCE, id), /not available/, id);
+      assert.throws(() => bootAs(SOURCE, id), /has no (action|condition)/, id);
     const container = createContainer();
     container.putResource(
       "logic",
@@ -654,7 +654,7 @@ describe("amiga interpreter profiles", () => {
     for (const id of ["amiga-2.310", "amiga-2.316", "amiga-2.333"] as const)
       assert.doesNotThrow(() => bootAs(SOURCE, id), id);
     for (const id of ["amiga-2.082", "amiga-2.176", "amiga-2.202"] as const)
-      assert.throws(() => bootAs(SOURCE, id), /not available/, id);
+      assert.throws(() => bootAs(SOURCE, id), /has no (action|condition)/, id);
     const container = createContainer();
     container.putResource(
       "logic",
@@ -801,7 +801,7 @@ describe("apple iigs profile (docs/fidelity.md, SQ2.SYS16 1.014)", () => {
     assert.equal(host.quits, 1, "the wild dispatch reaches the quit path");
     assert.equal(engine.vars[50], 0, "the pass aborted before the next action");
     // The terminate name is not PC v3 vocabulary: 2.936 has no 0xb1 at all.
-    assert.throws(() => bootAs("terminate(); return;", "2.936"), /not available/);
+    assert.throws(() => bootAs("terminate(); return;", "2.936"), /has no (action|condition)/);
     // The same bytecode is not an action at all under the PC bound.
     const container = createContainer();
     container.putResource(
@@ -825,7 +825,7 @@ describe("apple iigs profile (docs/fidelity.md, SQ2.SYS16 1.014)", () => {
     // dispatch as an error rather than guessing a result; the game itself
     // contains no genuine 0x13 condition, and the assembler rejects one.
     const source = "if (click.move.pending()) { set(f221); }\nreturn;";
-    assert.throws(() => bootAs(source, "iigs-1.014"), /not available.*iigs-1\.014/);
+    assert.throws(() => bootAs(source, "iigs-1.014"), /interpreter, iigs-1\.014, has no /);
     // The same byte assembled for the Amiga 2.31x handler reaches the engine.
     const container = createContainer();
     container.putResource(

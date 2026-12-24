@@ -38,7 +38,8 @@ test("LOGIC quick fix creates a Game state flag and one Undo removes it @webkit-
     )
     .toEqual([
       {
-        message: "1:12: No flag is named scary_sound_off.",
+        message:
+          "Line 1: No flag is named scary_sound_off. Check the spelling, or give a flag this name.",
         operand: "scary_sound_off",
         startLineNumber: 1,
         startColumn: 12,

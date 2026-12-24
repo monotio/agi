@@ -766,7 +766,9 @@ test("readProjectDocuments, compileProjectDocuments, and prepareProjectEdit pres
   assert.ok(
     flagEdit.diagnostics.some(
       (d) =>
-        d.document === "logic:0" && d.severity === "error" && /cannot assign f/.test(d.message),
+        d.document === "logic:0" &&
+        d.severity === "error" &&
+        /A variable holds a number/.test(d.message),
     ),
   );
 });

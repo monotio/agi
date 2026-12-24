@@ -232,7 +232,8 @@ test("logic Monaco adapter serves shared-worker completion, signature, hover, de
   });
   expect(markers.length).toBeGreaterThan(0);
   expect(markers[0]?.severity).toBe(8);
-  expect(markers[0]?.startLineNumber).toBe(3);
+  // The unfinished line is marked, not the empty one after it.
+  expect(markers[0]?.startLineNumber).toBe(2);
   expect(requests.some((url) => url.includes("analysis.worker"))).toBe(true);
   expect(pageErrors).toEqual([]);
 

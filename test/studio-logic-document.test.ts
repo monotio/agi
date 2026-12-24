@@ -124,4 +124,27 @@ describe("logic document", () => {
       ],
     );
   });
+
+  it("reads no rule from inside a block comment", () => {
+    const rule = (id: string) => [`// @rule ${id} "${id}" exit`, "set(f1);", "// @end"];
+    const source = [
+      "/*",
+      ...rule("hidden"),
+      '*/ // @rule tail "tail" exit',
+      "[ /*",
+      ...rule("shown"),
+      'print("/*");',
+      ...rule("last"),
+    ].join("\n");
+    const { document, diagnostics } = parseLogicDocument(source);
+    assert.deepEqual(diagnostics, []);
+    assert.deepEqual(
+      document.rules.map(({ id, openLine, closeLine }) => [id, openLine, closeLine]),
+      [
+        ["shown", 7, 9],
+        ["last", 11, 13],
+      ],
+    );
+    assert.deepEqual(codes('// @rule a "A" exit\n/*\n// @end\n*/'), ["1:unterminated-item"]);
+  });
 });

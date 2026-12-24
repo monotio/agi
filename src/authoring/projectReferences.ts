@@ -226,7 +226,7 @@ export function inspectProjectReferences(input: {
           ...origin,
           code: "missing-word",
           severity: "error",
-          message: `Word group ${target.num} has no dictionary entry.`,
+          message: `WORDS has no group ${target.num}. Add a word to it, or change this number.`,
         });
     } else if (target.kind === "item") {
       if (inventoryCount !== undefined && target.num >= inventoryCount)
@@ -234,7 +234,7 @@ export function inspectProjectReferences(input: {
           ...origin,
           code: "missing-item",
           severity: "error",
-          message: `Inventory item ${target.num} is absent.`,
+          message: `There is no object ${target.num}. Add it, or change this number.`,
         });
     } else {
       const part = readPart(target.kind, target.num);
@@ -244,7 +244,7 @@ export function inspectProjectReferences(input: {
         ...origin,
         code: "missing-resource",
         severity: reference.document === "bindings" ? "warning" : "error",
-        message: `${target.kind.toUpperCase()} ${target.num} is absent.`,
+        message: `There is no ${target.kind.toUpperCase()} ${target.num}. Add it, or change this number.`,
       });
     }
   }

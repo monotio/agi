@@ -687,7 +687,9 @@ test("reopening a session after a rejected flag assignment keeps the diagnostic 
       .capture()
       .diagnostics.some(
         (d) =>
-          d.document === "logic:0" && d.severity === "error" && /cannot assign f/.test(d.message),
+          d.document === "logic:0" &&
+          d.severity === "error" &&
+          /A variable holds a number/.test(d.message),
       ),
     JSON.stringify(reopenedLegacy.capture().diagnostics),
   );

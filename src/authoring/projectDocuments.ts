@@ -534,6 +534,7 @@ function resolveUntouchedLegacyPayloads(input: {
         profile,
         dictionary,
         bindings: typed,
+        stored,
       }).assembly.payload;
       typedMatches = sameBytes(compiled, stored);
     } catch {
@@ -545,6 +546,7 @@ function resolveUntouchedLegacyPayloads(input: {
         profile,
         dictionary,
         bindings: untyped,
+        stored,
       }).assembly.payload;
       if (sameBytes(legacy, stored)) reused.set(key, stored);
     } catch {
@@ -607,6 +609,7 @@ interface CompileContext {
       { readonly kind?: AuthoringState["bindings"][string]["kind"]; readonly num: number }
     >
   >;
+  readonly stored?: Uint8Array | undefined;
 }
 
 /** The one compile path shared by source verification and image building. */
@@ -631,6 +634,7 @@ function compileTextDocument(
             profile: context.profile,
             dictionary: context.dictionary,
             bindings: context.bindings,
+            stored: context.stored,
           }).assembly.payload;
         case "picture":
           return compilePictureSource(text, { profile: context.profile }).bytes;
@@ -789,6 +793,7 @@ export function readProjectDocuments(input: ReadProjectDocumentsInput): ProjectD
         const compiled = compileTextDocument(target, source, {
           ...context,
           dictionary: logicDictionary,
+          stored,
         });
         matched = sameBytes(compiled, stored);
       } catch (error) {
@@ -800,6 +805,7 @@ export function readProjectDocuments(input: ReadProjectDocumentsInput): ProjectD
             profile,
             dictionary: logicDictionary,
             bindings: untypedLogicBindings(bindings),
+            stored,
           }).assembly.payload;
           matched = sameBytes(legacy, stored);
         } catch {
@@ -984,7 +990,17 @@ export function compileProjectDocuments(
         payload =
           preserved !== undefined
             ? new Uint8Array(preserved)
-            : compileTextDocument(documentKey, content, context);
+            : compileTextDocument(documentKey, content, {
+                ...context,
+                // An earlier release's bytes stay with the text they were made from. With
+                // base files, `files` holds a finished image to check, not the saved one.
+                stored:
+                  input.base === undefined ||
+                  input.base.files !== undefined ||
+                  input.base.documents[key] === content
+                    ? indexedPayload(container, kind, num)
+                    : undefined,
+              });
         if (kind === "logic") sources[String(num)] = content;
       } else {
         payload = content;
