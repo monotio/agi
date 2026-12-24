@@ -191,9 +191,9 @@ how to contribute a reproducible route with milestone assertions.
 ## Reporting bugs
 
 Open an [issue](https://github.com/monotio/agi/issues) with the expected
-behavior, what happened, and the smallest steps that reproduce it. Include the
-application version or commit and your browser; for compatibility bugs, include
-the game edition and interpreter profile. Prefer an original minimal resource
+behavior, what happened, and the smallest steps that reproduce it. Include your
+browser and device, and the commit if you run your own copy; for compatibility
+bugs, include the game edition and interpreter profile. Prefer an original minimal resource
 or input sequence that another contributor can run without commercial game
 files.
 
