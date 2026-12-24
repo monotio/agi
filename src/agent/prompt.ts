@@ -174,7 +174,7 @@ ${templateText.trim()}
 }
 
 /** "1-4, 7" for [1,2,3,4,7]; keeps the resource index one line per kind. */
-function numberRanges(nums: readonly number[]): string {
+export function numberRanges(nums: readonly number[]): string {
   const parts: string[] = [];
   let start: number | null = null;
   let prev = 0;

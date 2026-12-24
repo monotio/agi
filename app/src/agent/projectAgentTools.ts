@@ -16,6 +16,7 @@ import {
   readCommandReference,
 } from "../../../src/agent/commandReference.ts";
 import type { AgentToolResult } from "../../../src/agent/agentState.ts";
+import { numberRanges } from "../../../src/agent/prompt.ts";
 import { prepareToolArguments } from "../../../src/agent/schemaValidate.ts";
 import type { ToolDefinition } from "../../../src/agent/tools.ts";
 import {
@@ -177,6 +178,23 @@ function sameContent(a: DocumentContent | undefined, b: DocumentContent | null):
   return a.length === b.length && a.every((byte, index) => byte === b[index]);
 }
 
+/**
+ * Every document key in one line, as "logic:0-3,7; words". A large game's full list is trimmed
+ * before the model reads it. Attachments are named in the images document.
+ */
+function documentNames(keys: readonly string[]): string {
+  const numbers = new Map<string, number[]>();
+  for (const key of keys) {
+    const [kind = key, num] = key.split(":");
+    if (kind !== "attachment") numbers.set(kind, [...(numbers.get(kind) ?? []), Number(num)]);
+  }
+  return [...numbers]
+    .map(([kind, nums]) =>
+      keys.includes(kind) ? kind : `${kind}:${numberRanges(nums.sort((a, b) => a - b))}`,
+    )
+    .join("; ");
+}
+
 /** Create the per-request tool dispatcher over one captured workspace. */
 export function createProjectAgentDriver(
   workspace: Pick<AgentWorkspace, "base" | "profileId" | "diagnostics" | "documents"> &
@@ -207,7 +225,7 @@ export function createProjectAgentDriver(
     return {
       success: true,
       message:
-        `Profile ${workspace.profileId}; ${keys.length} documents; ` +
+        `Profile ${workspace.profileId}; ${keys.length} documents: ${documentNames(keys)}; ` +
         `${compilable === undefined ? "inspection reads the captured draft" : compilable ? "the captured set compiles" : "the captured set does not compile"}; ` +
         `${diagnostics.length} diagnostic(s). ` +
         (pendingProposal
