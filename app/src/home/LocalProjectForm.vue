@@ -219,7 +219,7 @@ defineExpose({ focus, select: choice.select });
     >
       {{ error }}
     </UiBanner>
-    <div v-if="kind" class="start-row">
+    <div v-if="kind" class="start-row" :class="{ 'start-row--ai': aiVisible }">
       <UiButton
         type="submit"
         variant="primary"
@@ -327,6 +327,14 @@ defineExpose({ focus, select: choice.select });
   gap: var(--space-4);
   align-items: center;
 }
+/* The briefs run past a small screen, so the button waits at its bottom edge. */
+.start-row--ai {
+  position: sticky;
+  bottom: 0;
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-0);
+}
 .note {
   color: var(--ink-2);
   font-size: var(--text-sm);
@@ -345,11 +353,6 @@ defineExpose({ focus, select: choice.select });
   }
   .start-row {
     flex-wrap: wrap;
-  }
-}
-@media (max-width: 520px) {
-  .templates {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

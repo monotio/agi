@@ -138,7 +138,11 @@ async function closeCreateSection(): Promise<void> {
 function onHashChange(): void {
   if (open.value && location.hash !== HASH) open.value = false;
 }
-onMounted(() => window.addEventListener("hashchange", onHashChange));
+onMounted(() => {
+  window.addEventListener("hashchange", onHashChange);
+  // A game that AI could not finish comes back to its filled-in form.
+  if (engine.state.phase === "error" && engine.state.genesisStarter) open.value = true;
+});
 onBeforeUnmount(() => window.removeEventListener("hashchange", onHashChange));
 
 bridge.openCreateSection = (updateHash) => void openCreateSection(updateHash);
@@ -151,10 +155,9 @@ function chooseAi(): void {
 watch(selectedTemplateId, (id) => {
   if (id) form.value?.select("ai");
 });
+const IDEA_EXAMPLE =
+  "For example: I am the night guard at a museum where the exhibits come alive. A tiny dinosaur has stolen my keys.";
 const editingOutline = ref(false);
-const selectedTemplateTitle = computed(
-  () => BUILTIN_TEMPLATES.find((template) => template.id === selectedTemplateId.value)?.title,
-);
 watch(selectedTemplateId, () => {
   opening++;
   editingOutline.value = false;
@@ -171,15 +174,25 @@ async function toggleOutline(): Promise<void> {
 
 async function onAiCreated(title: string): Promise<void> {
   const intent = ++opening;
+  const templateId = selectedTemplateId.value;
   loadFailure.value = undefined;
   try {
-    await prepareTemplate(selectedTemplateId.value);
+    await prepareTemplate(templateId);
     if (intent !== opening) return;
-    adventureDraft.value.title = title;
-    if (intent !== opening) return;
-    adventureDraft.value.brief = completeAdventureOutline(adventureDraft.value.brief, title).trim();
-    adventureDraft.value.frontmatter = "";
-    const accepted = await onBootSelectedTemplate(() => intent === opening);
+    const draft = adventureDraft.value;
+    const { brief, frontmatter } = draft;
+    draft.title = title;
+    draft.brief = completeAdventureOutline(brief, title).trim();
+    draft.frontmatter = "";
+    let accepted = false;
+    try {
+      accepted = await onBootSelectedTemplate(() => intent === opening);
+    } finally {
+      // The form keeps what was typed. The name stays with it until a game carries it.
+      Object.assign(draft, { brief, frontmatter });
+      if (accepted)
+        draft.title = BUILTIN_TEMPLATES.find(({ id }) => id === templateId)?.title ?? "";
+    }
     if (intent !== opening) return;
     const { currentGame } = engine;
     const projectId = currentGame()?.projectId;
@@ -213,7 +226,7 @@ async function onAiCreated(title: string): Promise<void> {
       v-if="open"
       ref="form"
       :initial-choice="selectedTemplateId ? 'ai' : undefined"
-      :suggested-title="selectedTemplateTitle"
+      :suggested-title="adventureDraft.title || undefined"
       :ai-ready="aiConfigured"
       :ai-unavailable="aiSettingsUnavailable"
       :ai-valid="Boolean(adventureDraft.brief.trim())"
@@ -226,6 +239,16 @@ async function onAiCreated(title: string): Promise<void> {
         <div class="ai-pick">
           <div class="ai-list" role="listbox" aria-label="Adventure">
             <button
+              type="button"
+              role="option"
+              :aria-selected="selectedTemplateId === 'custom'"
+              data-testid="template-custom"
+              @click="selectedTemplateId = 'custom'"
+            >
+              <strong>Your own idea</strong
+              ><span>One or two lines are enough. AI plans the rest.</span>
+            </button>
+            <button
               v-for="template in BUILTIN_TEMPLATES"
               :key="template.id"
               type="button"
@@ -236,19 +259,12 @@ async function onAiCreated(title: string): Promise<void> {
             >
               <strong>{{ template.title }}</strong><span>{{ template.description }}</span>
             </button>
-            <button
-              type="button"
-              role="option"
-              :aria-selected="selectedTemplateId === 'custom'"
-              data-testid="template-custom"
-              @click="selectedTemplateId = 'custom'"
-            >
-              <strong>Your own premise</strong>
-            </button>
           </div>
           <div class="ai-brief">
             <div class="ai-brief-h">
-              <span id="outline-label" class="outline-label">Outline</span>
+              <span class="outline-label">{{
+                selectedTemplateId === "custom" ? "Your idea" : "Outline"
+              }}</span>
               <UiButton v-if="selectedTemplateId !== 'custom'" size="sm" @click="toggleOutline">
                 {{ editingOutline ? "View outline" : "Edit as text" }}
               </UiButton>
@@ -261,7 +277,8 @@ async function onAiCreated(title: string): Promise<void> {
               id="adventure-brief"
               ref="outlineInput"
               v-model="adventureDraft.brief"
-              aria-label="Adventure outline"
+              :aria-label="selectedTemplateId === 'custom' ? 'Your idea' : 'Adventure outline'"
+              :placeholder="selectedTemplateId === 'custom' ? IDEA_EXAMPLE : undefined"
               spellcheck="false"
               data-testid="custom-adventure-input"
             />

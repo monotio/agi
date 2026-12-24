@@ -86,7 +86,7 @@ test("AI choice reveals full editable sources and creates with the stub provider
   await page.getByRole("button", { name: "Edit as text", exact: true }).click();
   await expect(outline).toHaveValue(edited);
   await page.getByTestId("template-custom").click();
-  await expect(outline).toHaveValue("");
+  await expect(page.getByRole("textbox", { name: "Your idea" })).toHaveValue("");
   await page.getByTestId("template-polyester-nights").click();
   await page.getByRole("button", { name: "Edit as text", exact: true }).click();
   await expect(outline).toHaveValue(edited);
@@ -121,7 +121,60 @@ for (const size of [
     await configureAi(page, { provider: "openai", key: "test-placeholder" });
     await expect(card).not.toContainText("Needs an AI key");
   });
+
+  test(`Create with AI puts one's own idea first and keeps its button in view at ${size.width}${tag}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await isolateStorage(page);
+    await page.goto("/#create-adventure");
+    await page.getByTestId("local-create-kind-ai").click();
+    await expect(page.getByTestId("boot-game")).toBeInViewport({ ratio: 1 });
+    await expect(page.getByTestId("connect-create-ai")).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: test.info().outputPath(`ai-brief-${size.width}.png`) });
+    const ideas = page.getByRole("listbox", { name: "Adventure" }).getByRole("option");
+    await expect(ideas.first()).toContainText("Your own idea");
+    await ideas.first().click();
+    // The example shows how little is enough.
+    const idea = page.getByRole("textbox", { name: "Your idea" });
+    await expect(idea).toHaveAttribute("placeholder", /^For example: /);
+    await idea.scrollIntoViewIfNeeded();
+    await expect(page.getByTestId("boot-game")).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: test.info().outputPath(`ai-idea-${size.width}.png`) });
+  });
 }
+
+test("a game that AI could not finish comes back to its filled-in form", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.route("**/api/openai/v1/responses", (route) =>
+    route.fulfill({
+      status: 400,
+      json: { error: { message: "mocked refusal", type: "invalid_request_error" } },
+    }),
+  );
+  await page.goto("/");
+  await configureAi(page, { provider: "openai", key: "test-placeholder" });
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-ai").click();
+  await page.getByTestId("template-custom").click();
+  await page.getByTestId("local-create-title").fill("Lantern Bay");
+  const idea = page.getByTestId("custom-adventure-input");
+  await idea.fill("A lighthouse keeper loses the light.");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const request = page.waitForRequest("**/api/openai/v1/responses");
+    await page.getByTestId("boot-game").click();
+    const sent = JSON.stringify((await request).postDataJSON());
+    expect(sent).toContain("# Lantern Bay");
+    expect(sent).toContain("A lighthouse keeper loses the light.");
+    await expect(page.getByTestId("error-panel")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("local-create-title")).toHaveValue("Lantern Bay");
+    await expect(idea).toHaveValue("A lighthouse keeper loses the light.");
+    await expect(page.getByTestId("boot-game")).toBeEnabled();
+  }
+  await expect(page.getByTestId("error-panel")).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: test.info().outputPath("ai-failed-1280.png") });
+});
 
 for (const size of [{ width: 1440, height: 900 }]) {
   test(`new game page screenshots at ${size.width}×${size.height}`, async ({ page }) => {
