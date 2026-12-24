@@ -170,6 +170,30 @@ test("word usage links resolve their named LOGIC with the shared row format", ()
   );
 });
 
+test("many uses of a word fold into one line, and a few stay listed", () => {
+  const uses = (logics: number, each: number) =>
+    Array.from({ length: logics * each }, (_, use) => ({
+      logic: Math.floor(use / each) + 1,
+      line: (use % each) + 1,
+    }));
+  const many = formatMeaningUses(uses(40, 3));
+  assert.equal(many.count, "120 uses in 40 LOGICs");
+  assert.equal(many.folded, true);
+  assert.equal(many.locations.length, 40);
+  assert.equal(formatMeaningUses(uses(1, 13)).count, "13 uses in 1 LOGIC");
+  assert.deepEqual(
+    [uses(3, 4), uses(1, 12), uses(1, 1)].map((few) => {
+      const { count, folded } = formatMeaningUses(few);
+      return [count, folded];
+    }),
+    [
+      ["12 uses", false],
+      ["12 uses", false],
+      ["1 use", false],
+    ],
+  );
+});
+
 test("recording leaves clock checks unchecked", () => {
   const start = { room: 1, vars: Array(256).fill(0), flags: [], inventory: [] };
   const end = { ...start, vars: [...start.vars] };
