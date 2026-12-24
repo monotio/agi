@@ -26,6 +26,19 @@ function crtFramePosition(u: number, v: number, amount: number): { x: number; y:
   return { x, y };
 }
 
+/** Where the CRT shows a frame position, on a 320x200 screen: what `crtFramePosition` undoes. */
+export function crtScreenPoint(x: number, y: number, amount: number): { x: number; y: number } {
+  let u = x / 320;
+  let v = y / 200;
+  // The glass moves a point by a few percent, so each step leaves about a fifth of the error.
+  for (let step = 0; step < 6; step++) {
+    const at = crtFramePosition(u, v, amount);
+    u += (x - at.x) / 320;
+    v += (y - at.y) / 200;
+  }
+  return { x: u * 320, y: v * 200 };
+}
+
 /** Top-left screen UV to the frame sampled by the CRT; border clicks are outside. */
 export function crtFramePoint(
   u: number,
