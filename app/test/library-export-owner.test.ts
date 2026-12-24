@@ -637,6 +637,8 @@ test("a project backup keeps unfinished edits separate, including across Undo an
     lifetime: target.bodyEpoch,
     currentImage: () => image,
     read: () => saved,
+    // The test flushes by itself; a slow download must not let the timer do it first.
+    delay: 60_000,
   });
   t.after(() => drafts.dispose());
   await drafts.ready;
