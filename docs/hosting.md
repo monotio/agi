@@ -160,7 +160,10 @@ Before opening the final `release/X.Y` → `main` pull request:
       site (`scripts/verify-deploy.ts` and `e2e:production`), tag `vX.Y.0`,
       publish the GitHub Release, and delete `release/X.Y`.
 
-A patch release is a hotfix. It branches from the latest `main`, sets both
+A patch release is a hotfix, and it stays small: at most about 1,500 net lines in
+`src/` and `app/src/` (`git diff --shortstat main... -- src app/src`) and no new
+saved field. Anything larger is a minor release and goes through a release
+candidate. It branches from the latest `main`, sets both
 package versions to `X.Y.Z`, and merges into `main` through its own fully
 checked pull request, with the same full walkthrough run before it is
 accepted. Before the pull request opens, check the pictures, guides, README and
@@ -199,10 +202,20 @@ repository.
 
 #### Release review
 
+Freeze the commit first. Wait until every automated reviewer has reported on it,
+merge their findings and your own into one list without duplicates, fix them
+together and push once. This holds for patch releases too.
+
+The depth of a review follows what changed. A change to saves, formats, storage or
+the worker gets an independent reader for its failure paths, however small it is.
+Copy, guides and a change inside one editor need their own tests and a read of the
+diff.
+
 Before a release candidate is accepted, answer every automated review thread
-against the code, not necessarily with code. Declining a disproportionate finding
-with a plain technical reason is a valid answer. A reproducible incorrect approval
-or lost work stays open until it is fixed.
+against the code, not necessarily with code. An answer that declines a finding
+names the file and line in the frozen commit that it rests on.
+[Done](../AGENTS.md#done) says which findings block a release and where a
+declined one is written down.
 
 Then have another vendor's reviewer read the whole change once for failure paths,
 a second tab, and closing before a write commits. Reviews of one push at a time
