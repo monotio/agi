@@ -235,6 +235,7 @@ const {
   workingSnapshot,
   missingRoomNotice,
   buildErrorNotice,
+  restartNotice,
   restoreVersion,
   nameVersion,
   clearVersionName,
@@ -1015,6 +1016,9 @@ onBeforeUnmount(() => {
         <UiButton v-if="buildErrorNotice" @click="goToBuildError">Go to error</UiButton>
         <UiButton v-else-if="missingRoomNotice" @click="editor.startFromBeginning"
           >From the beginning</UiButton
+        >
+        <UiButton v-else-if="restartNotice" @click="editor.update.value?.(true)"
+          >Update and restart</UiButton
         >
         <template v-else-if="closedTabEdits.length">
           <UiButton data-testid="closed-tab-download" @click="editor.downloadUnsavedEdits"
