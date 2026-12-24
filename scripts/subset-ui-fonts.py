@@ -13,7 +13,7 @@ parser = argparse.ArgumentParser(description="Build the bundled OFL UI font subs
 parser.add_argument(
     "sources",
     type=Path,
-    help="Directory of the five upstream TTF files in CONTRIBUTING.md",
+    help="Directory of the five upstream TTF files in docs/architecture.md",
 )
 parser.add_argument("output", type=Path, help="Directory for the two WOFF2 subsets")
 args = parser.parse_args()

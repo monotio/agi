@@ -33,6 +33,8 @@ export default defineConfig({
     // The server transforms the whole client before its first answer (testServerWarmup in
     // vite.config.ts): a few seconds alone, and several times that while a gate loads the machine.
     timeout: 120_000,
+    // Room for the server to close and remove its dependency cache; the default is an instant kill.
+    gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
     // Vite's own lines (ready, warm-up, dependency re-bundling, restarts) go into the run's log,
     // so a failure while the server re-bundles or restarts can be told apart from a test fault.
     stdout: "pipe",

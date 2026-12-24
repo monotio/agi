@@ -7,6 +7,7 @@ import type * as ProjectContentModule from "../../src/authoring/projectContent.t
 import type * as ResourceRevisionModule from "../../src/authoring/resourceRevision.ts";
 import type * as GameIdentityModule from "../../src/gameIdentity.ts";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import type { Page, Download } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { releasedTemplates } from "../../test/released-template-fixtures.ts";
@@ -909,7 +910,7 @@ test("an older JSON VIEW journal opens its saved game with an edits download and
     {
       oldView,
       logic0: releasedTemplates.at(-1)!.source,
-      engineRoot: `/@fs${new URL("../../src/", import.meta.url).pathname}`,
+      engineRoot: `/@fs${fileURLToPath(new URL("../../src/", import.meta.url))}`,
     },
   );
   // A full navigation reloads Home's index after the test seeds browser storage.
@@ -959,7 +960,7 @@ test("an older JSON VIEW journal opens its saved game with an edits download and
         raw: localStorage.getItem(key),
       };
     },
-    { ...retained, engineRoot: `/@fs${new URL("../../src/", import.meta.url).pathname}` },
+    { ...retained, engineRoot: `/@fs${fileURLToPath(new URL("../../src/", import.meta.url))}` },
   );
   expect(saved).toEqual({ updates: 1, logic: "accept.input(); return;", raw: retained.raw });
 });

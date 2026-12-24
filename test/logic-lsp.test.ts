@@ -419,6 +419,27 @@ test("CLI reports usage on stderr for --help and rejects unknown profiles", () =
   assert.match(missingWords.stderr, /WORDS\.TOK/);
 });
 
+test("CLI names a wrong project folder in one line", () => {
+  const empty = mkdtempSync(join(tmpdir(), "agi-lsp-empty-"));
+  try {
+    for (const [folder, reason] of [
+      [join(empty, "missing"), /^agi-language-server: .*missing/],
+      [empty, /^agi-language-server: Choose one AGI game folder/],
+    ] as const) {
+      const wrong = spawnSync(
+        process.execPath,
+        ["--experimental-strip-types", SERVER, "--stdio", "--project", folder],
+        { encoding: "utf8" },
+      );
+      assert.equal(wrong.status, 1);
+      assert.match(wrong.stderr, reason);
+      assert.equal(wrong.stderr.trim().split("\n").length, 1, "no stack trace");
+    }
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
+  }
+});
+
 test("initialize advertises only the implemented capabilities over the npm entry point", async () => {
   const server = start([], true);
   try {

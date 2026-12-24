@@ -1,0 +1,564 @@
+# Architecture
+
+How the engine, the worker, the app and the editors fit together, and where each part lives. The
+[working agreements](../AGENTS.md#architecture-rules) hold the rules, and
+[Contributing](../CONTRIBUTING.md) the setup and commands.
+
+## Where things live
+
+| Directory                                                                 | Responsibility                                                                      |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `src/runtime/`                                                            | Interpreter, profiles, input, objects, sound timing and saves                       |
+| `src/container/`, `src/logic/`, `src/picture/`, `src/view/`, `src/sound/` | AGI binary formats, compilers, readers and rendering                                |
+| `src/agent/`                                                              | Authoring tools, prompts, command help and isolated playtests                       |
+| `src/studio/`, `app/src/studio/`                                          | Workspace editors, loaded on first use in Create                                    |
+| `app/src/`                                                                | The browser app: Vue shell, engine worker, storage and ZIPs                         |
+| `games/`                                                                  | Original adventure briefs and the tutorial                                          |
+| `scripts/`                                                                | Language server, media, deploy, sheet conversion, walkthrough and interpreter tools |
+| `test/`, `app/test/`, `app/e2e/`                                          | Engine, adapter and browser verification                                            |
+| `evals/`                                                                  | Stored bad cases, evaluation runners and benchmark results                          |
+| `src/authoring/`                                                          | ProjectModel, documents, workspace, History codecs and project language bindings    |
+| `src/creative/`                                                           | Image preparation and reference operations                                          |
+| `src/template/`, `src/games/`                                             | Template parsing, original games and release identities                             |
+| `src/vocabulary.ts`                                                       | Shared labels, explanations and action help                                         |
+| `app/src/studio/workspace/`                                               | Parts list, editor docks, LOGIC, WORDS, SOUND and workspace controls                |
+
+The engine in `src/` has no runtime dependencies and runs unchanged in the
+browser, a Web Worker and Node; platform access is injected through adapters.
+
+`src/authoring/projectModel.ts` holds `ProjectModel`, the authoritative document
+set. Its compiled container is a derived playable image. The running Create
+project's `ProjectSession` owns that model, edit History and autosave. Editors
+borrow the session and submit proposals through one validation, worker admission
+and persistence path. History records immutable commits with content-addressed
+blobs; Undo and Redo submit changes through the same path. A validated edit that needs a new execution boundary remains saved in
+the model and History while MAIN runs the previous image. `pendingRestart` names
+the reason and action; `restartWithChanges()` validates the complete current
+image before replacing the Engine, and `reenterRoom()` admits it at the same
+strict idle boundary as explicit updates before running real room-entry semantics.
+The workspace flush barrier drains editor submissions and awaits the session's
+IndexedDB acknowledgement. Edits arriving during either await are included until
+the queue and durable owner are both settled; continuous typing can extend that
+barrier. A refused edit identifies its document and retains its draft. Retry has
+the same success contract. Exit, project replacement and version naming await
+this barrier for writable sessions. Stale sessions can reload or leave; removed
+sessions can leave without writing. Download attempts the barrier and can offer the admitted project
+with a limitations report after a failure. Discard and exit deliberately retires
+pending editor work. Discard and exit and Back to game stay disabled while Retry is pending.
+A named version contains the visible documents, including invalid source, while
+the playable image remains the last admissible build. Restore, Undo and Redo keep
+their busy guards.
+
+Editor buffers stay in memory until accepted and saved, or explicitly discarded.
+Keep the tab open until it says Saved. Unsaved edits may be lost if the tab closes
+abruptly. A browser leave warning is registered while edits are unsaved or saving;
+hiding the page attempts a flush. Download unsaved edits reads current text,
+resource bytes and authoring metadata directly, including SOUND tempo, without
+compiling, saving or asking the worker. Download game contains accepted content.
+
+The journal carries accepted project captures whose storage acknowledgement could
+be interrupted. Recovery validates lifetime and base, then rebuilds the accepted
+image and History with an idempotent commit identity. The v1/v2 readers also retain
+older captures. Journals behind a newer write retain their original bytes with
+Download edits and Discard edits. Stale and removed sessions are
+read-only; their existing buffers remain visible for Download unsaved edits.
+Journal-producing callbacks stop before ownership is released. The IndexedDB
+lifetime/deletion fence prevents old writers from recreating removed data; a
+same-ID reimport starts a new lifetime.
+
+A writing session publishes journals only after its exclusive Web Lock callback
+has acquired ownership. Recovery requests that lock with `ifAvailable`, skips
+live owners, and acknowledges only exact observed entries. Browsers without
+`navigator.locks` open projects read-only with Download. Conditional IndexedDB
+commits fence project lifetimes and generations.
+
+Installed games store only their conversation. Each page journals its newest
+unacknowledged chats in browser storage before the IndexedDB write, under a key it
+owns through the same Web Lock, and removes the journal when the write commits.
+Opening the conversation again merges journals whose pages have closed: a chat one
+side changed takes that side, a longer continuation wins, and diverged chats are
+both kept. Conversation saves stay separate from play progress and resource commits.
+
+Draft saved confirms pending editor drafts are stored; Saved confirms project
+document storage, independently of play progress. Checkpoint preparation checks stored documents and returns not ready
+during saving or admission. Each acknowledgement requests a fresh checkpoint;
+preparation never waits for a future boundary or player input. Publication and clearing use a short
+per-project lock. Resume requires the exact executable revision, lifetime and
+compatible profile. An older position stays intact; Play and Create offer Start
+the latest version. Play publishes progress under the current tab's writer generation.
+The newest tab takes control, and each physical progress or slot write checks that generation.
+Create captures the Play moment before it executes and uses temporary progress and save slots.
+From my game, Back and returning to Play adopt that moment on the current files.
+A changed resource that prevents exact return offers Restart.
+On upgrade from 1.1, supported legacy progress loads automatically into the
+current physical storage identity. Autosaves, slots and maps use project lifetime
+or installed-release identities; the current resume pointer is `resumeTarget`.
+Legacy records and the old `lastGame` pointer remain separately readable, so
+old-tab writes cannot replace current progress. Home binds progress from the
+body and lifetime; History blobs load when opened.
+A rejected History read keeps the original data available through raw Download.
+Its advisory rejection cache is scoped to lifetime and generation and clears
+when validation succeeds.
+
+Restart and re-entry publish the running identity only after worker acknowledgement. Re-entry
+preserves global state through `new.room`; room LOGIC controls subsequent actor
+placement and side effects. Each action opens a rewind segment with the admitted
+image, retaining the preceding run and its queued recording batches.
+
+Inside `app/src/`, `main.ts` mounts `App.vue`, the shell's root component, and
+each folder holds one responsibility:
+
+| Folder           | Responsibility                                                                             |
+| ---------------- | ------------------------------------------------------------------------------------------ |
+| `engine/`        | The main thread's side of the engine: worker link, queries, lifecycle, `useEngine.ts`      |
+| `worker/`        | The engine worker: its entry, the message protocol, dispatch, clock and host               |
+| `play/`          | The Play screen: stage, keyboard and touch input, prompts and presentation                 |
+| `render/`        | Frame composition: the EGA palette, the 8×8 font and the 320×200 compositor                |
+| `three/`         | GPU presentation and CRT effects                                                           |
+| `audio/`         | Sound output on the main thread                                                            |
+| `inspector/`     | The AGI inspector: its dock, overlay, coordinate mapping and layer picking                 |
+| `history/`       | The always-on recording, its storage and the transport bar under the stage                 |
+| `walkthrough/`   | Walkthrough playback and the replay driver the browser tests use                           |
+| `saves/`         | A player's progress: save slots, autosaves and their thumbnails                            |
+| `project/`       | The stored project: bodies, identities, metadata and the transactions every write takes    |
+| `archive/`       | ZIP formats: project archives, published games and `HISTORY.JSON`                          |
+| `library/`       | The game library: folder, ZIP and disk imports, catalog, previews and profile choice       |
+| `home/`          | The Home screen: the shelf, its cards and the create panel                                 |
+| `shell/`         | Page chrome, modes, commands, keyboard focus, Create workspace, Settings, Help and routing |
+| `settings/`      | AI provider, model and key settings                                                        |
+| `authoring/`     | The agent's panels, the controller that runs AI turns, and recorded game tests             |
+| `agent/`         | Provider sessions, conversation transport and worker bridge; the stack loads on AI use     |
+| `references/`    | Reference art the player supplies for the agent to encode                                  |
+| `world/`         | The world map, its room graph and plan, and the editor launchers                           |
+| `studio/`        | Workspace editors, loaded on first use in Create                                           |
+| `lessons/`       | Workspace lessons tied to catalog releases                                                 |
+| `ui/`, `styles/` | Base controls, design tokens and global stylesheets                                        |
+| `types/`         | Ambient declarations                                                                       |
+
+## How it fits together
+
+Three boundaries carry every feature. The Vue shell on the main thread owns the
+page; the engine worker owns the interpreter and its clock; the engine in
+`src/` is plain TypeScript with no platform access. The AI authoring stack
+loads on demand: `authoringLoader.ts` imports it on the first AI action.
+The Create top action attaches the debugger to MAIN when enabled breakpoints exist.
+Runs without breakpoints keep the debugger lazy. Breakpoints and Disable breakpoints
+are remembered per project. Its stop
+holds project admission through steps; Continue releases queued edits at the
+next safe boundary and rebinds the source maps and breakpoints. Isolated test
+sessions remain helpers for offline tests.
+
+```mermaid
+flowchart LR
+  subgraph shell["Main thread: Vue shell (app/src)"]
+    link["engine/useWorkerLink.ts"]
+    present["play/usePresentation.ts → three/AgiStage.ts"]
+    commit["project/resourceCommit.ts"]
+    authoring["authoring/useAuthoringController.ts"]
+    loader["agent/authoringLoader.ts"]
+  end
+  subgraph lazy["Authoring stack, loaded on first use"]
+    stack["agent/authoringStack.ts"]
+  end
+  subgraph worker["Engine worker (app/src/worker)"]
+    dispatch["dispatch.ts"]
+    cycle["cycle.ts"]
+    presentation["presentation.ts"]
+    hostRequests["hostRequests.ts"]
+  end
+  subgraph engine["src/: zero-dependency engine"]
+    runtime["runtime/engine.ts"]
+    formats["container, logic, picture, view, sound"]
+  end
+  link -->|WorkerInbound| dispatch
+  presentation -->|frame| link
+  hostRequests -->|hostRequest| link
+  link -->|hostAnswer| dispatch
+  commit -->|patch| dispatch
+  authoring --> loader
+  loader -.->|"import()"| stack
+  link --> present
+  dispatch --> runtime
+  cycle --> runtime
+  runtime --> formats
+  style lazy stroke-dasharray: 5 5
+```
+
+**A keypress becomes a frame**
+
+1. `App.vue` listens for `keydown` and hands it to `play/useGameKeys.ts`, which maps it to an AGI key code.
+2. `play/useInputController.ts` posts `{ type: "key" }`, a `WorkerInbound` message (`worker/workerProtocol.ts`).
+3. `worker/engine.worker.ts` passes it to `worker/dispatch.ts`, and `worker/input.ts` queues it.
+4. `worker/cycle.ts` ticks at 60 Hz and calls `Engine.tick()` (`src/runtime/engine.ts`), which drains the queue through the host (`worker/host.ts`) into `src/runtime/inputQueue.ts` and runs logic 0.
+5. `worker/presentation.ts` posts the screen as a `frame` message, transferring its buffers.
+6. `engine/useWorkerLink.ts` receives it, and `play/usePresentation.ts` composites it (`render/composite.ts`) onto the GPU stage (`three/AgiStage.ts`).
+
+**A conversation becomes an answer or edit**
+
+1. `agent/AgentDrawer.vue` places one `AgentPanel.vue` in Play, Create or the blank stage. Closing it or changing modes retains its draft and read position.
+2. `useAuthoringController.getConversationAgent` supplies the game’s shared `WorkspaceAgent`. Saved projects use their `ProjectSession`; installed editions use a detached conversation adapter.
+3. `WorkspaceAgent.submit` captures request authority and identities before calling the provider. Play and prepared inspection requests use `ASK_TOOLS`; ordinary Create requests can read or propose changes with `WORKSPACE_AGENT_TOOLS`.
+4. Native reads retain captured result payloads. Complete change sets go through `ProjectSession` admission and History; the conversation never writes resources through a second owner.
+5. Conversation storage failures retain the answer and expose Retry save. `agentNavigation.ts` checks identities when a result opens its native editor; older results retain their own preview.
+
+AI settings wait for conversation startup. The controller rechecks the current
+owner and running task before accepting a change; a synchronous commit saves
+settings before publishing the runtime configuration.
+
+Game tests are project documents about a game. Saving, editing or deleting a test records History,
+Undo and autosave without sending a worker command or changing game admission. Validate test
+structure at save; rooms, command words and objects may be added later, and a run names missing
+references. Tests never block game edits. Room deletion offers checked test cleanup; retained tests
+fail when run. Agent test changes compare base and candidate by name, then apply only changed,
+added or removed names over the current document. Later commits win for a shared changed name;
+History and Undo retain the earlier version. Exports read the committed tests document; Agent test
+runs apply the same merge to the Agent's proposed tests first.
+
+**Room generation answers the interpreter**
+
+1. When the project's room-generation setting is on, `new.room` calls the `prepareRoom` host hook (`Engine.newRoom`); `worker/host.ts` asks for a room only when the room has no logic yet. Create with AI turns the setting on by default. Other games start with it off, and every import does, whatever the file says. The creator can switch it in Home or Create game Details.
+2. `worker/hostRequests.ts` posts a `hostRequest` and parks the interpreter; the worker keeps serving other messages.
+3. `authoring/useAuthoringController.ts` loads the authoring stack and hands the request to `AgentSession` (`agent/agentSession.ts`), which forks the game state.
+4. The provider conversation (`agent/llmClient.ts`) calls tools through `executeAgentToolAsync` (`src/agent/tools.ts`), which refuses any tool outside the session's allowlist.
+5. Each tool validates what it writes: logic goes through the assembler (`src/logic/assembler.ts`), pictures and views through their compilers, and the `finish` tool runs the tests last, as Apply would leave them, against all prepared edits and pending proposals. A turn that hands over no documents keeps its answer without a handover check or test status. That check belongs to the Agent handover: creator approval, partial approval and test saves never rerun it, and proposal labels never become finish notes. The Agent may finish with red tests when its `testReasons` give every failing test a reason; its result and reply start with the test status, followed by each `test: reason` as written, which review shows again. The Agent never weakens a test on its own; a test change the creator asks for is proposed, `testReasons` say why each existing test changed, and review shows the test before and after. Existing test edits or deletions need explicit creator review even with Auto-approve on. Direct room and power-up turns refuse those edits and keep game edits available. Creator test and game writes remain free.
+6. The gate: `turnBaseGuard` (`authoring/useAuthoringController.ts`) records the revision the turn builds on, and `requireSaved` (`project/projectTransaction.ts`) refuses the turn before it spends and again before its room lands if non-test game documents in the stored project moved on. Test saves and test Undo leave the turn current.
+7. `prepareRoomPatch` (`src/agent/roomPatch.ts`) checks the room as a whole, the answer returns in `hostAnswer`, and the worker checks it again before `Engine.patchResources` resumes `new.room`.
+8. For an owned project, the controller validates the complete candidate through `ProjectSession`. After the room answer resumes the worker, `mainProjectAdmission.ts` verifies the exact landed resource revision before recording one History commit and saving the background task chat. Detached compatibility services retain `writeOverSaved` and `confirmSaved`.
+
+**A PICTURE edit becomes bytes**
+
+1. `useStudioDocument.ts` opens the picture as annotated source (`src/studio/pictureDocument.ts`): items are comment blocks, so annotations leave the bytes unchanged.
+2. A gesture on `StudioCanvas.vue` reaches `useStudioInput.ts` and then `useStudioDrag.ts`, `useStudioEditing.ts` or `useStudioTools.ts`.
+3. `useStudioDraft.ts` applies it as an edit operation (`src/studio/editOperations.ts`), which rewrites the source; several selected items take a batch (`applyEdits`), checked and undone as one edit.
+4. `compileEditDocument` (`src/studio/editValidation.ts`) compiles the source to bytes and decoded planes.
+5. `checkStudioEdit` (`studioLocks.ts`) checks the decoded pixels against the lens's locks (`validateEdit` in `editValidation.ts`, with the lens locks from `lensRules.ts`). What an accepted edit changes in other items' output, such as a fill that pours differently around a moved outline, is reported as a side effect (`src/studio/sideEffects.ts`), not refused; AI proposals report theirs the same way.
+6. A completed gesture emits its edited document to `studio/workspace/CreateWorkspace.vue` and saves a per-part draft through `projectPartDrafts.ts`. The editor previews the draft while MAIN keeps the last update. Update and restart submits all changed parts together through `project/projectSession.ts`, which validates the complete candidate, admits it at a safe boundary, records one History step and saves it conditionally.
+
+**An image becomes project art**
+
+`src/creative/imageOperations.ts` supplies the same pure proposals for editors
+and tools: `traceImageChanges` attaches immutable originals and normalized
+pixels, and `makeCelsChanges` appends prepared native VIEW cels. Submit the whole
+proposal through `ProjectSession` to share autosave, Undo, Redo and History.
+PICTURE tracing blends above art by default; its optional `behindArt` field and
+opacity persist with the reference. The editor keeps its normal canvas layout.
+Attachments use SHA-256 document keys and History's blob store. Private archive
+version 1 writes each image blob once in `ATTACHMENTS/`, shared by the workspace
+and History; public exports contain playable resources. Workspace and History
+version 1 include image documents, game notes and chat checkpoints.
+The image panel and generation controller load at their first use. Generate
+submits the chosen prompt, model, quality and size directly. Agent and image
+requests share a budget with actual reported spend and Stop; a completed request
+that crosses the budget pauses the task with Continue and Discard. Hero preview changes presentation
+pixels; interpreter state and recorded play retain the admitted game.
+`src/creative/imageOperations.ts` detects alpha or corner-colour backgrounds,
+boxes connected figures across sheet gaps and derives cel width from one height.
+`src/creative/imageCelGeometry.ts` owns pixel snapping, bounded drawing,
+linked edge resizing, unlinking, ordering and loop assignment. The sheet editor
+asks before replacing edited boxes and renders thumbnails from prepared cels.
+The marks stay local until Add cels stages the VIEW. Update and restart submits the proposal. Editing a mirror loop gives it independent cels while
+preserving its displayed frames.
+
+**A LOGIC edit becomes a saved project**
+
+Library **Game actions → Create** opens the running workspace on a LOGIC.
+`studio/workspace/LogicEditor.vue` retains Monaco models and their view state,
+with code intelligence from the analysis worker. `projectPartDrafts.ts` saves only
+the edited part after a short pause and journals pending writes for recovery. Each
+stored edit records the part it was typed over, so an edit whose part the game
+left alone stays ordinary, and a part both changed is combined or waits for the
+creator's choice.
+Invalid source remains a draft while the admitted game runs. Update and restart sends the changed parts together through `ProjectSession`
+admission, adds one History step, and launches the open room. Its menu offers
+Update and keep playing at a message or completed cycle boundary. Every editor shares the same update and history owner.
+
+**Where authority lives.** Each of these is a check in code:
+
+- `agent/AgentPanel.vue` renders the conversation in both Play and Create.
+  `agent/workspaceAgent.ts` owns its chats, requests, results and recovery.
+  Each request captures its mode, authority, profile, runtime and resource identity;
+  Play inspects, while Create answers questions or proposes requested edits.
+  Prepared inspection actions apply read-only authority to their own request.
+  Installed editions use the same controller over detached documents with a
+  conversation-only storage adapter. Opening an editable copy carries its chats.
+- `WORKSPACE_AGENT_TOOLS` in `app/src/agent/workspaceAgentTools.ts` combines project changes, Notes and image tools for Create. Tool help comes from `VOCABULARY_ACTIONS` through `toolDescription`.
+- `AUTHORING_TOOL_NAMES`, `ASK_TOOLS` and `SELECTION_TASK_TOOLS` in `src/agent/tools.ts` are allowlists for room authoring, inspection and offline selection checks: a tool outside the selected list is refused before dispatch. Create edit requests dispatch only `WORKSPACE_AGENT_TOOLS`.
+- `prepareRoomPatch` accepts a room only if it is whole: it parses every payload under the game's profile, lets the vocabulary only grow, and stages the result on a copy.
+- `editValidation.ts` checks Studio gestures by their decoded pixels. Workspace agent changes use `src/authoring/projectAgentCandidate.ts` to validate complete coordinated documents and native resources; `agentScope.ts` remains in detached Studio compatibility services.
+- `src/agent/projectInspection.ts` reads a detached native image for agent inspection, with resource-local failures and no candidate or admission capability. Exact document reads carry draft identity; native reads retain resource evidence origins and add the selected profile and resource revision. Admitted metadata accompanies live bytes only when their resource identities match. Agent inspection withholds authored world intent, retains pending reviews on interruption, and saves conversations through the ordinary ownership and storage checks.
+- `project/projectTransaction.ts` owns saved, installed and current: the base an edit was made from, what storage holds, and what the running game confirmed it installed. Every project write (an editor change, an AI turn, a room written mid-play, an autosave) is refused as stale unless storage still holds its base, and only an acknowledged install moves the booted game forward.
+- `project/projectSession.ts` owns Create’s current documents, diagnostics, live admission, autosave and History. Workspace editors store per-part drafts. Update and restart submits their complete change set; approved agent changes submit through the same admission pipeline. Review selects a validated coordinated change set; Auto-approve records each valid proposal immediately. Chat checkpoints identify the change and its preceding History commit.
+- `project/resourceCommit.ts` and `project/editableProject.ts` retain the compatibility and detached authoring services exercised by their unit tests.
+- The logic assembler and the container writer are the validators of last resort.
+
+Two words carry more than one meaning. `prepareRoom` is the engine's host hook,
+`AgentSession.prepareRoom` is the turn that answers it, and `prepareRoomPatch`
+is the check on that answer. The known-games catalog (`src/games/knownGames.ts`)
+fingerprints releases, while the Home shelf (`app/src/library/gameCatalog.ts` and a
+host's `catalog.json`) lists games to play.
+
+**Project storage and archives.** Follow the
+[release contract](../AGENTS.md#release-contract) when extending formats or versions.
+Stored bodies, the localStorage index and
+private `PROJECT.JSON` archives retain released version 1. Agent fields keep
+their original top-level layout and are optional for manually authored games.
+Optional `workspace`, `projectHistory`, `chats` and `recoveryDraft` fields carry
+source documents, edit History, task conversations and unfinished detached draft
+state. Workspace and project History are version 1. Missing optional fields read
+as their original absence; unknown versions refuse without rewriting data.
+Chats contain transcripts and messages, with model handoffs summarized into a
+continuing conversation. Public game exports contain playable resources.
+Optional message fields retain captured request authority, task identity, spend
+and typed results. Resource inspection results retain their exact source or native
+payload under the selected profile; applied changes reconstruct their previews
+from History. Navigation checks project and document identity before opening an
+editor. Later resources are opened explicitly from earlier result previews.
+Private backups preserve the stored playable files byte for byte; public Game
+exports still synthesize an empty `OBJECT` when a game lacks one.
+
+These are separate contracts; a version on one says nothing about another.
+Every writer version and accepted reader set is a constant in the cited code:
+
+| Contract                                                                                                                                           | Writer | Reads          | Migration trigger                                                                                                                                                                                                                                                           | Retained fixture                                                                               |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Playback recording (`recording.version`, `src/agent/history.ts`)                                                                                   | 3      | 1–3            | Version 3 adds the parked window's pixel frame (`saved.window`), the `menu`/`joystick` causes and `pcDisplay` on boots and anchors                                                                                                                                          | `app/test/formats/project-v1.zip` (v1), `test/formats/history-v2-project-image.json` (v2)      |
+| Host autosave image (`src/runtime/persistence.ts`)                                                                                                 | 2      | 1–2            | Version 2 admits the parked window's pixel frame (`saved.window`) in the continuation                                                                                                                                                                                       | `app/test/formats/history-1.2.2-paused-reenter.json` (released anchors inside the worker tape) |
+| Engine replay state inside tapes, History checkpoints and recorded tests (`src/runtime/replayState.ts`)                                            | 2      | 1–2            | Written only while a state carries corrected 2.001 booter playback; every other state keeps the released form, so its fingerprint is unchanged. Omission means version 1; the recording restore boundary migrates released booter sound cursors from their resource's bytes | `test/formats/sound-1.2.4.json.gz`                                                             |
+| Stored project body (`monotio.agi.stored-project`) and localStorage index (`monotio.agi.project-index`), `app/src/project/gameStorage.ts`          | 1      | 1              | None — extend at the same version with optional fields                                                                                                                                                                                                                      | `app/test/formats/project-v1.json`, `project-v1.zip`                                           |
+| Private archive `PROJECT.JSON` (`monotio.agi.project`) and `HISTORY.JSON` (`monotio.agi.history`) wrappers                                         | 1      | 1              | None — the nested History recording carries its own version                                                                                                                                                                                                                 | `app/test/formats/project-v1.zip`                                                              |
+| Workspace (`monotio.agi.project-workspace`), edit History (`monotio.agi.project-history`) and recovery draft (`monotio.agi.recovery-draft`) codecs | 1      | 1              | None                                                                                                                                                                                                                                                                        | `test/formats/project-workspace-v1.json`, `project-history-v1.json`, `recovery-draft-v1.json`  |
+| Game tests `TESTS.JSON` (`monotio.agi.tests`)                                                                                                      | v2     | v1–v2          | v2 adds deterministic entropy: a v1 document reads with `rngVersion: 1` and keeps it on edit; new tests default to version 2                                                                                                                                                | `TESTS.JSON` in `app/test/formats/project-v1.zip` (v1)                                         |
+| Walkthrough tape (`monotio.agi.walkthrough`)                                                                                                       | v2     | v1–v2          | v2 selects RNG version 2                                                                                                                                                                                                                                                    | `app/public/walkthroughs/*.json` (all v2; no v1 tape is retained)                              |
+| IndexedDB `monotio-agi-projects` schema (`app/src/project/gameBodyStorage.ts`)                                                                     | 2      | upgrade from 1 | Schema 2 fences older application writers from the coordinated project/History transactions; a schema-1 database's records are preserved                                                                                                                                    | —                                                                                              |
+
+Authentic save files retain their existing contract. The workspace codec stores
+text and bytes exactly without compiling them; recompile documents against their
+resource revision to establish that sources reproduce playable bytes, as
+`app/src/project/localProject.ts` does at creation.
+
+Readers keep the original stored replay state and fingerprints. History viewing and
+rewind ([historyDrive.ts](../app/src/worker/historyDrive.ts)) and retained earlier sessions
+([resumePoint.ts](../app/src/worker/resumePoint.ts)) share `fingerprintMatchesRecorded` in
+[releasedHostImage.ts](../app/src/worker/releasedHostImage.ts): it authenticates the stored
+fingerprint before deriving a migrated expectation. An old booter-sound tape can differ
+after its anchor because of the earlier sound-timing correction; see
+[2.001 speaker row execution](fidelity.md#2001-speaker-row-execution).
+
+### Terminology
+
+The glossary in `src/vocabulary.ts` gives each concept one term per register.
+Plain words belong in visible copy, Help and lessons.
+Technical words belong in engine explanations, LOGIC documentation and tool contracts.
+Code names use the technical term in camelCase; `Studio` names the canvas editor implementation.
+Editor features have vendor-neutral names: code intelligence, completion, signature help,
+hover documentation.
+
+| Concept              | Plain                                        | Technical                    | Code                                      |
+| -------------------- | -------------------------------------------- | ---------------------------- | ----------------------------------------- |
+| LOGIC                | LOGIC                                        | LOGIC N                      | logic                                     |
+| shared LOGIC         | SHARED LOGIC                                 | shared LOGIC                 | sharedLogic                               |
+| room                 | Room                                         | room N                       | room                                      |
+| PICTURE              | PICTURE                                      | PICTURE N                    | picture                                   |
+| lens                 | Visual, Priority                             | visual plane, priority plane | lens                                      |
+| picture item         | item                                         | item (annotated source)      | item, PictureItem                         |
+| picture step         | step                                         | picture command              | step                                      |
+| VIEW                 | VIEW                                         | VIEW N                       | view, ViewDocument                        |
+| loop                 | loop                                         | loop N                       | loop                                      |
+| cel                  | cel                                          | cel N                        | cel                                       |
+| mirror loop          | mirror loop                                  | mirror bit                   | mirror                                    |
+| transparent colour   | transparent colour                           | transparency index           | transparent                               |
+| feet                 | feet                                         | baseline                     | feet, baseline                            |
+| cel background       | Background                                   | background                   | background, CelBackground, RoomBackground |
+| added to the picture | added to the picture                         | add.to.pic                   | addToPic                                  |
+| SOUND                | SOUND                                        | SOUND N                      | sound                                     |
+| music                | music                                        | music intent document        | music                                     |
+| sound voice          | Voice, Drums                                 | channel, noise voice         | voice                                     |
+| note                 | note                                         | frequency divisor            | note                                      |
+| pitch                | pitch                                        | frequency divisor            | pitch                                     |
+| volume               | volume                                       | attenuation                  | volume                                    |
+| OBJECT               | OBJECT                                       | OBJECT file                  | objects                                   |
+| inventory object     | object                                       | inventory object iN          | object, inventory                         |
+| inventory            | inventory                                    | inventory, room 255          | inventory                                 |
+| WORDS                | WORDS                                        | WORDS.TOK                    | words                                     |
+| word meaning         | meaning                                      | word group N, synonym group  | wordGroup, group                          |
+| screen object        | actor                                        | screen object oN             | ScreenObject, screenObject                |
+| ego                  | hero                                         | ego, o0                      | ego                                       |
+| story character      | character                                    | story character              | character                                 |
+| priority             | Priority                                     | priority, band, set.pri.base | priority, priorityBand                    |
+| control              | Walk: Wall, Gate, Trigger, Water             | control 0..3                 | control, walk                             |
+| horizon              | horizon                                      | set.horizon                  | horizon                                   |
+| base line            | base line                                    | baseline                     | baseY                                     |
+| rendered frame       | frame                                        | frame                        | frame, FRAME_WIDTH                        |
+| image sheet          | sheet                                        | sheet, cel region            | sheet, SheetCel, cutGrid                  |
+| script buffer        | script buffer                                | script buffer, script.size   | script                                    |
+| message              | message                                      | mN                           | message                                   |
+| command              | command                                      | said()                       | command                                   |
+| response             | response                                     | response                     | response                                  |
+| flag                 | flag                                         | fN                           | flag                                      |
+| variable             | variable                                     | vN                           | variable                                  |
+| string               | string                                       | sN                           | string                                    |
+| controller           | controller                                   | cN                           | controller                                |
+| exit                 | Exit, door                                   | new.room transition          | exit, door                                |
+| parts list           | parts                                        | resource, slot               | part, WorkspacePartGroup                  |
+| PICTURE editor       | PICTURE editor                               | PICTURE editor               | PictureStudio, picture-studio             |
+| VIEW editor          | VIEW editor                                  | VIEW editor                  | ViewStudio, view-                         |
+| LOGIC editor         | LOGIC editor                                 | LOGIC editor                 | LogicEditor                               |
+| SOUND editor         | SOUND editor                                 | SOUND editor                 | SoundPanel                                |
+| WORDS editor         | WORDS editor                                 | WORDS editor                 | WordsEditor                               |
+| OBJECT editor        | OBJECT editor                                | OBJECT editor                | TableEditor                               |
+| Items panel          | Items                                        | Items panel                  | ItemList, itemGroups                      |
+| Stand-in             | Stand-in                                     | probe cel                    | standIn                                   |
+| Speckled brush       | Speckled                                     | splatter                     | stipple                                   |
+| Onion skin           | Onion skin                                   | Onion skin                   | onion                                     |
+| Trace                | Trace                                        | underlay                     | trace                                     |
+| Reference image      | Reference image                              | reference image              | reference                                 |
+| Focus                | Focus                                        | Focus                        | focus                                     |
+| agent                | Agent                                        | agent                        | agent                                     |
+| agent changes        | changes, Review, Apply, Reject               | proposal, candidate          | proposal, candidate                       |
+| project history      | History, version, Name this version, Restore | commit                       | history, commit                           |
+| engine checkpoint    | Earlier                                      | checkpoint                   | checkpoint                                |
+| resource commit      | Saved                                        | commit                       | commit, resourceCommit                    |
+| plan                 | plan                                         | plan                         | plan                                      |
+| game tests           | game tests                                   | game tests                   | gameTests                                 |
+| Test walk            | Test walk                                    | Test walk                    | walk                                      |
+| Playtest room        | Playtest room                                | Playtest room                | playtest                                  |
+| launch               | launch                                       | launch                       | launch                                    |
+
+Game content and `FORMAT_LITERALS` are outside the glossary.
+
+### Extending
+
+See [extension recipes](extending.md) for adding profiles and workspace agent
+tools, [game briefs](../games/README.md#adding-a-template) for templates, and
+[stored eval cases](../evals/README.md#offline-verification) for regression inputs.
+
+| Task                                 | Files                                                                                                                                                                                                                                                                                                                                                | Test                                                                                                                    | Gate                                   |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| An agent tool                        | Its definition in the family's module (`src/agent/roomTools.ts`, `pictureTools.ts`, `authoringToolDefinitions.ts`, …), gathered into `AGENT_TOOLS` in `src/agent/tools.ts`; add it to `ASK_TOOLS` or `SELECTION_TASK_TOOLS` only if those sessions need it; Create tools belong in `WORKSPACE_AGENT_TOOLS` in `app/src/agent/workspaceAgentTools.ts` | `test/agent-tools.test.ts` or the family's test; a failure it must reject as a JSON case in `evals/fixtures/bad-cases/` | `npm run eval:replay`, `npm run check` |
+| An interpreter quirk for one profile | A flag on the profile in `src/runtime/profile.ts`, its behavior in `src/runtime/`, and an entry in `docs/fidelity.md` with build, binary hash, addresses and conclusion                                                                                                                                                                              | A hand-computed engine test under `test/`; the code comment cites the entry, checked by `test/doc-citations.test.ts`    | `npm test`, `npm run check`            |
+| A fan game the app recognises        | A `KNOWN_GAMES` entry in `src/games/knownGames.ts`: the SHA-256 of its `WORDS.TOK` and `OBJECT`, its era and profile                                                                                                                                                                                                                                 | `app/test/known-games.test.ts`; `npm run fixtures:audit` on your copy in `games/`, where fixture tests skip without it  | `npm run check`                        |
+| A PICTURE editor tool                | `StudioTool` and `TOOL_SHORTCUTS` in `app/src/studio/studioTools.ts`, a rail entry in `StudioToolRail.vue`, its name, status-bar hint and cheat-sheet line in `studioHelp.ts`, handling in `useStudioTools.ts`                                                                                                                                       | `app/test/studio-tools.test.ts`; `app/e2e/studio-tools.spec.ts` for the visible path                                    | `npm run check`, the spec              |
+
+TypeScript holds the editor recipe together: a tool without a shortcut or help
+text does not compile, the rail reads its shortcut from `TOOL_SHORTCUTS`, and
+`studio-tools.test.ts` fails when two tools share a letter. A new edit
+operation goes in `src/studio/editOperations.ts` with a test in
+`test/studio-edit-operations.test.ts`; the editor validators check it like any
+other edit.
+
+## Loading by activity
+
+`npm run check` catches static imports of deferred Home modules in `lint:deps`,
+using the existing dependency graph. It follows imports and re-exports from the
+Home entry and earlier-progress activity; dynamic and type-only edges end a path.
+The source patterns and activity roots live in `scripts/deferred-modules.mjs`,
+shared with the bundle check. Failures show the import path; the step reports its
+elapsed time. `npm run check:bundle` remains the authority for emitted chunks
+after a production build.
+
+`npm run check:bundle` runs after `npm run build` and fails, in CI too, when the
+compressed JavaScript, CSS, fonts or workers loaded from opening Home to a catalog
+game's first frame outgrow their budgets. It measures Home, cold Play and the
+Create shell separately and checks their module paths: the agent, debugger,
+editors, WORDS analysis and SOUND previews load with their activities. Home
+uses cached opening images; clicking Play loads and checks the catalog game.
+Editor families load on first use. The agent loads when its panel opens or an
+editor requests suggestions.
+`app/e2e/lazy-authoring.spec.ts` walks the same path in a browser, on the
+development server and on the production build. It checks which source modules
+each requested script carries. Separately,
+`app/e2e/perf-budgets.spec.ts` bounds cold-boot preparation work and checks
+editor outcomes. Draft edits bound whole-game builds per key or stroke, and map
+tests require warm opens to reuse prepared pictures. Elapsed boot, frame and
+input samples are retained as `performance-*.json` trends. There is currently no
+same-job main baseline, so those timings do not decide regressions or emit
+regression warnings. The `@perf` tests run alone on one worker through
+`npm --prefix app run e2e:perf`; the ordinary browser command leaves them out,
+and CI gives them a separate Linux job. Change a work bound only on purpose and
+give the reason in the commit.
+
+## Design system
+
+The app styles itself from `app/src/styles/tokens.css`: colours, font sizes,
+spacing and radii are tokens, and the base controls (buttons, dialogs, chips,
+icon buttons) live in `app/src/ui/`. `npm run lint:tokens` fails on raw colours,
+font sizes and radii outside the tokens file, so new chrome should reach for a
+token or a `ui/` component first.
+`app/ui-gallery.html` and `app/studio-harness.html?probe=1`
+are dev/test pages. Run `npm run dev`, then open their corresponding URLs.
+
+### UI fonts
+
+UI text uses the self-hosted variable Geist 1.7.2 subset named AGI Geist;
+code, coordinates and keyboard chips use Geist Mono 1.7.2. Both cover Latin
+text and the UI's punctuation, arrows and keyboard symbols. AGI Geist includes
+static outlines for missing symbols from Inter 4.1, Noto Sans Math and Noto Sans
+Symbols 2. Mono uses AGI Geist for missing symbols. All these font sources and
+derivatives use SIL OFL 1.1; [NOTICE](../app/public/fonts/NOTICE.txt) and the complete
+licences under `app/public/licenses/` ship with them. The game's GPU text uses
+the project's separate 8×8 bitmap font.
+
+The two WOFF2 files in `app/public/fonts/` are 29,228 and 22,404 bytes. Both are
+used on Home, so `app/index.html` preloads them with `crossorigin`; CSS uses
+`font-display: swap`. The tokens provide Arial/Liberation Sans and Courier
+New/Liberation Mono fallbacks with `size-adjust` and vertical metric overrides.
+The adjustments match average advances of ASCII letters and digits at weight
+400 and Geist's 1005/-295/0 ascent/descent/gap per 1000 units. This reduces
+loading shifts; individual strings and other weights can still differ before
+the fonts load. Loaded Latin text uses the same metrics across platforms;
+glyphs outside the subset may use installed fonts. Monaco reads `--font-mono`
+when each editor is created and remeasures after fonts finish loading.
+
+The bundle check counts both fonts separately with a 55 kB compressed budget;
+WOFF2 is already compressed. Font changes also need `e2e/ui-font.spec.ts`, the
+Studio layout specs and `npm --prefix app run e2e:perf`. The font spec checks
+Chromium's actual glyph sources, including symbols and Monaco, and verifies
+that the page requests two WOFF2 files.
+
+To reproduce the subsets, install `fonttools[woff]==4.66.1` in a Python virtual
+environment. Supply these upstream TTFs in one source directory:
+
+| Files                                    | Upstream source                                                                                                                                                |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Geist[wght].ttf`, `GeistMono[wght].ttf` | [Geist 1.7.2 release](https://github.com/vercel/geist-font/releases/tag/v1.7.2)                                                                                |
+| `InterVariable.ttf`                      | [Inter 4.1 release](https://github.com/rsms/inter/releases/tag/v4.1)                                                                                           |
+| `NotoSansMath-Regular.ttf`               | [Google Fonts math source](https://github.com/google/fonts/blob/dbd1ab6e65dc59bcda3ca8de9fd372f58f98e0af/ofl/notosansmath/NotoSansMath-Regular.ttf)            |
+| `NotoSansSymbols2-Regular.ttf`           | [Google Fonts symbols source](https://github.com/google/fonts/blob/7b6724ac7ececc713e9ba93af309f7520c9a80a3/ofl/notosanssymbols2/NotoSansSymbols2-Regular.ttf) |
+
+Run `python scripts/subset-ui-fonts.py <source-directory> <output-directory>`.
+The script verifies source SHA-256 identities, retains the 100–900 weight axes
+and licence metadata, adds missing symbol outlines at their default weight,
+and preserves timestamps for repeatable bytes. Review the generated files
+before replacing the bundled ones; update their content-hashed URLs in the
+tokens and preload links together. Keep the upstream OFL notices with them.
+
+## Interpreter behavior
+
+The engine implements Peter Kelly's
+[AGI behavioral specification](https://peterkelly.github.io/agi-re/spec/).
+Before implementing an opcode, read the common contract and the variants for the
+selected interpreter profile.
+
+When a game depends on behavior the specification leaves open, or builds
+disagree, the original interpreter is the reference.
+[Interpreter compatibility](fidelity.md) collects what is known and how it
+was established; its [coverage table](fidelity.md#coverage) summarizes each
+aspect's evidence per platform, and its appendices describe the tooling for inventorying, decoding,
+disassembling and probing an interpreter you supply locally. Record a new
+finding there with its build, binary hash, addresses and conclusion, label facts
+and inferences, and cite the entry's heading from code comments; the offsets
+stay in the entry. Documented hardware limits are allowed. MAME also emulates the
+graphics and sound chips, so explain each difference instead of copying MAME's
+output. Keep decoded binaries and disassembly with your local
+fixtures, outside the repository.
+
+## Known limits
+
+Findings that were looked at and declined, so that nobody has to find them again. An entry says what
+happens, who meets it, why it stays and where the code is. Differences from the original
+interpreters belong in [Interpreter compatibility](fidelity.md) instead.
+
+- **Lint finds a forgotten `await` only in the browser specs.** Contributors meet it: a dropped
+  promise in `app/src/` passes the checks. The rule marked 31 calls there, such as `nextTick` and
+  `resumeAudio`, whose result nobody waits for, and reading types for every file makes linting much
+  slower. `eslint.config.js`, `monotio_agi/browser-specs`.
