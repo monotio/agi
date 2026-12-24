@@ -418,8 +418,11 @@ export function createGameLibrary(
 
   async function saveGameTitle(): Promise<void> {
     const id = selectedProjectId.value;
-    if (!id || !(await renameAuthoredGame(id, gameTitle.value))) {
-      renameError.value = "Could not save the name. Use 1–100 characters and try again.";
+    try {
+      if (!id || !(await renameAuthoredGame(id, gameTitle.value)))
+        throw new Error("Could not save the name. Use 1–100 characters and try again.");
+    } catch (cause) {
+      renameError.value = cause instanceof Error ? cause.message : String(cause);
       return;
     }
     cachedMeta.value = getCachedGameMeta(id);

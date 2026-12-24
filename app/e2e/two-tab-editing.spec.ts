@@ -3,7 +3,10 @@ import type { ProjectSession } from "../src/project/projectSession.ts";
 import {
   configureAi,
   isolateStorage,
+  openLibraryActions,
+  openSavedGameDetails,
   openWorkspaceAgent,
+  savedGameCard,
   waitForRoom,
   workspaceSaved,
   workspaceUpdated,
@@ -90,6 +93,53 @@ test("the older tab's Agent cannot stop the tab in use from updating the game @w
   await page.getByTestId("btn-exit").click();
   await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
   await editAndUpdate(second, projectId, "Typed after the first tab left.");
+});
+
+test("Home changes a game only after the tab that edits it has closed @webkit-desktop", async ({
+  page,
+  context,
+}) => {
+  const refusal = "This game is open in another tab. Close that tab, then try again.";
+  const { projectId } = await starter(page);
+  const title = await page.getByRole("heading", { level: 1 }).innerText();
+  const home = await context.newPage();
+  await home.goto("/");
+  const card = savedGameCard(home, title);
+  await openLibraryActions(home, card);
+  await home.getByTestId("rename-game").click();
+  await home.getByLabel("Game name", { exact: true }).fill("A better name");
+  const rename = home.getByRole("button", { name: "Rename", exact: true });
+  await rename.click();
+  await expect(home.getByText(refusal)).toBeVisible();
+  await home.getByText(refusal).scrollIntoViewIfNeeded();
+  await home.screenshot({ path: test.info().outputPath("rename-on-home.png") });
+  await home.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  const details = await openSavedGameDetails(card);
+  const rooms = details.getByRole("switch", {
+    name: "AI makes new rooms when the hero walks into one",
+  });
+  const before = await rooms.isChecked();
+  await rooms.click();
+  await expect(details.getByRole("alert")).toHaveText(refusal);
+  expect(await rooms.isChecked()).toBe(before);
+  await home.screenshot({ path: test.info().outputPath("room-setting-on-home.png") });
+
+  await editAndUpdate(page, projectId, "Typed after both.");
+  await page.close();
+  // A browser may let go of a closed tab a moment later.
+  await expect
+    .poll(() =>
+      home.evaluate(async () =>
+        (await navigator.locks.query()).held!.some(({ name }) =>
+          name!.startsWith("monotio_agi.edit."),
+        ),
+      ),
+    )
+    .toBe(false);
+  await rooms.click();
+  await expect(details.getByRole("alert")).toHaveCount(0);
+  await expect(rooms).toBeChecked({ checked: !before });
 });
 
 test("a tab that does not answer holds the game back for a few seconds, and what it saved is there", async ({

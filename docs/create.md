@@ -112,7 +112,8 @@ edits and closes the game, and the new tab opens it with all of them. A task the
 on pauses, and **Continue** goes on with it in the new tab. The first tab still shows its text and
 cannot change it. **Take back** opens the game in that tab again, as it was last saved. If a tab
 cannot save its edits, it stays as it is, and **Take back** then offers **Download unsaved edits**
-and **Retry**.
+and **Retry**. Home can rename a game, or change its computer profile or room setting, once no
+other tab has it open.
 
 When two tabs changed the same part and the tab whose edit was refused has closed, the project opens
 read-only and says so. **Download unsaved edits** holds both versions, and **Discard changes**
