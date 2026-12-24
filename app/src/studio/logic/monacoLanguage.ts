@@ -129,7 +129,8 @@ monaco.languages.register({ id: LOGIC_LANGUAGE_ID });
 monaco.languages.setMonarchTokensProvider(LOGIC_LANGUAGE_ID, {
   tokenizer: {
     root: [
-      [/\/\/.*$/, "comment"],
+      [/(?:\/\/|\[).*$/, "comment"],
+      [/\/\*/, { token: "comment", next: "@comment" }],
       [/#(?:define|message)\b/, "keyword"],
       [/#.*$/, "comment"],
       [/"(?:[^"\\]|\\.)*\\?$/, "string"],
@@ -140,9 +141,14 @@ monaco.languages.setMonarchTokensProvider(LOGIC_LANGUAGE_ID, {
       [/[a-zA-Z_][\w.]*(?=\s*\()/, "type.identifier"],
       [/[a-zA-Z_][\w.]*/, "variable"],
       [/[{}()]/, "@brackets"],
-      [/[=!<>+*&|-]+/, "operator"],
+      [/[=!<>+*/&|-]+/, "operator"],
       [/[;,:]/, "delimiter"],
       [/\s+/, "white"],
+    ],
+    comment: [
+      [/\/\*/, { token: "comment", next: "@push" }],
+      [/\*\//, { token: "comment", next: "@pop" }],
+      [/[^/*]+|./, "comment"],
     ],
     string: [
       [/\\(?:[\\"nrt]|x[0-9a-fA-F]{2})/, "string.escape"],
@@ -154,7 +160,7 @@ monaco.languages.setMonarchTokensProvider(LOGIC_LANGUAGE_ID, {
 });
 
 monaco.languages.setLanguageConfiguration(LOGIC_LANGUAGE_ID, {
-  comments: { lineComment: "//" },
+  comments: { lineComment: "//", blockComment: ["/*", "*/"] },
   brackets: [
     ["{", "}"],
     ["(", ")"],
@@ -172,7 +178,7 @@ monaco.languages.setLanguageConfiguration(LOGIC_LANGUAGE_ID, {
   // Dotted command names (move.obj) and registers (f42) select as one word.
   wordPattern: /[a-zA-Z0-9_.]+/,
   indentationRules: {
-    increaseIndentPattern: /^((?!\/\/).)*\{\s*(?:\/\/.*)?$/,
+    increaseIndentPattern: /^((?!\/\/|\[).)*\{\s*(?:(?:\/\/|\[).*)?$/,
     decreaseIndentPattern: /^\s*\}/,
   },
   onEnterRules: [

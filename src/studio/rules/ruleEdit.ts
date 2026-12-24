@@ -24,6 +24,7 @@ import { assembleAuthoredLogic, type AgentSessionState } from "../../agent/agent
 import { executeAuthoringTool } from "../../agent/authoringTools.ts";
 import { validateAuthoringState, type BindingKind } from "../../agent/authoringState.ts";
 import { normalizeAuthoredLogic } from "../../agent/logicText.ts";
+import { analyzeLogicSyntax } from "../../logic/syntax.ts";
 import { PICTURE_ITEM_ID } from "../pictureDocument.ts";
 import {
   LOGIC_RULE_ID,
@@ -106,36 +107,24 @@ interface Structure {
   readonly firstStatement: number | null;
 }
 
-/** Top-level structure from a comment- and string-aware brace scan. */
+/** Top-level structure from the compiler's own tokens. */
 function scanStructure(lines: readonly string[]): Structure {
   const tokens: { text: string; line: number; col: number; priority: number }[] = [];
   const priority: number[] = [];
   let level = 0;
-  for (let line = 0; line < lines.length; line++) {
-    priority.push(level);
-    const text = lines[line]!;
-    if (text.trimStart().startsWith("#")) continue;
-    for (let i = 0; i < text.length;) {
-      const ch = text[i]!;
-      if (text.startsWith("//", i)) break;
-      const col = i;
-      if (ch === '"') {
-        for (i++; i < text.length && text[i] !== '"'; i += text[i] === "\\" ? 2 : 1);
-        i++;
-        tokens.push({ text: '"', line, col, priority: level });
-        continue;
-      }
-      const word = /^[A-Za-z0-9_.]+/.exec(text.slice(i));
-      if (word) {
-        tokens.push({ text: word[0], line, col, priority: level });
-        i += word[0].length;
-        continue;
-      }
-      if (ch === "}") level--;
-      if (!/\s/.test(ch)) tokens.push({ text: ch, line, col, priority: level });
-      if (ch === "{") level++;
-      i++;
-    }
+  let directive = 0;
+  for (const { type, text, line, col } of analyzeLogicSyntax(lines.join("\n")).tokens) {
+    while (priority.length < line) priority.push(level);
+    if (type === "directive") directive = line;
+    if (line === directive || type === "eof") continue;
+    if (type === "punct" && text === "}") level--;
+    tokens.push({
+      text: type === "string" ? '"' : text,
+      line: line - 1,
+      col: col - 1,
+      priority: level,
+    });
+    if (type === "punct" && text === "{") level++;
   }
   let initClose: number | null = null;
   let finalReturn: Structure["finalReturn"] = null;

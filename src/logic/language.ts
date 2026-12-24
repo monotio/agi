@@ -8,7 +8,13 @@ import { assembleLogic, AssemblerError, logicMistakes } from "./assembler.ts";
 import { commandReference } from "./commandReference.ts";
 import { readableSignature } from "./opcodes.ts";
 import { quoteLogicString } from "./quote.ts";
-import { analyzeLogicSyntax, mistake, scanLogicTokens, type Token } from "./syntax.ts";
+import {
+  analyzeLogicSyntax,
+  commentsBetween,
+  mistake,
+  scanLogicTokens,
+  type Token,
+} from "./syntax.ts";
 import { collectLogicResourceUses } from "./resourceUses.ts";
 import { collectLogicOperands, numberedOperandKind, BINDING_KINDS } from "./languageOperands.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
@@ -105,15 +111,22 @@ export function createLogicLanguageSnapshot(input: {
         (token.type === "ident" ||
           token.type === "number" ||
           token.type === "string" ||
-          (token.type === "invalid" && source[token.start] === '"')),
+          (token.type === "invalid" && /["/]/.test(source[token.start]!))),
     );
     const at = under !== undefined && under.type !== "punct" ? under : endsAtCaret;
     const previous = syntax.tokens
       .filter((token) => token.end <= offset && token.type !== "eof")
       .at(-1);
-    const gap = source.slice(Math.max(previous?.end ?? 0, lineStart), offset);
-    if ((!at || at.type === "eof") && (gap.includes("//") || gap.trimStart().startsWith("#")))
-      return [];
+    const next = syntax.tokens.find((token) => token.start >= offset);
+    const inComment = commentsBetween(
+      source,
+      previous?.end ?? 0,
+      next?.start ?? source.length,
+    ).some(
+      ({ start, end }) =>
+        start < offset && (offset < end || (offset === end && !source.startsWith("/*", start))),
+    );
+    if ((!at || at.type === "eof") && inComment) return [];
     const context = contextAt(offset);
     if (context.call?.name === "said") {
       if (at && !["string", "invalid", "ident", "eof"].includes(at.type)) return [];

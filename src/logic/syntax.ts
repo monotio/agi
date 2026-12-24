@@ -91,13 +91,56 @@ const ADVICE: Readonly<Record<string, string>> = {
   for: "LOGIC has no for. It runs again every cycle, so use if and count with a variable.",
   "&": "Use && for and.",
   "|": "Use || for or.",
-  "+": "Use increment(v30) to add 1, or addn(v30, 5) to add more.",
-  "-": "Use decrement(v30) to take away 1, or subn(v30, 5) to take away more.",
+  "+": "Write v30 += 5 to add to a variable.",
+  "-": "Write v30 -= 5 to take away from a variable.",
+  "*": "Write v30 *= 5 to multiply a variable.",
+  "/": "Write v30 /= 5 to divide a variable.",
 };
+
+/** The marks that change a variable, and the action each one writes. */
+const CHANGES: Readonly<Record<string, string>> = {
+  "=": "assign",
+  "++": "increment",
+  "--": "decrement",
+  "+=": "add",
+  "-=": "sub",
+  "*=": "mul",
+  "/=": "div",
+};
+
+export function changesVariable(tok: Token | undefined): boolean {
+  return tok?.type === "punct" && Object.hasOwn(CHANGES, tok.text);
+}
 
 function lineEnd(source: string, from: number): number {
   const end = source.indexOf("\n", from);
   return end < 0 ? source.length : source[end - 1] === "\r" ? end - 1 : end;
+}
+
+/** Where the comment at `at` ends, if one starts there. Block comments nest; an unclosed one has no end. */
+function commentEnd(source: string, at: number): number | undefined {
+  if (source[at] === "[" || source.startsWith("//", at)) return lineEnd(source, at);
+  if (!source.startsWith("/*", at)) return undefined;
+  const marks = /\/\*|\*\//g;
+  marks.lastIndex = at;
+  let depth = 0;
+  for (let mark = marks.exec(source); mark; mark = marks.exec(source)) {
+    depth += mark[0] === "/*" ? 1 : -1;
+    if (depth === 0) return marks.lastIndex;
+  }
+  return Infinity;
+}
+
+/** The comments, and the # lines that read as comments, in the space between two tokens. */
+export function commentsBetween(source: string, from: number, to: number) {
+  const comments: { readonly start: number; readonly end: number }[] = [];
+  for (let at = from; at < to; at++) {
+    const end = source[at] === "#" ? lineEnd(source, at) : commentEnd(source, at);
+    if (end === undefined) continue;
+    comments.push({ start: at, end: Math.min(end, to) });
+    at = end - 1;
+  }
+  return comments;
 }
 
 /** `includes` collects the lines that ask for another file; the caller decides how much they matter. */
@@ -141,8 +184,19 @@ function lex(source: string, errors?: AssemblerError[], includes?: AssemblerErro
         i++;
         continue;
       }
-      if (ch === "/" && source[i + 1] === "/") {
-        while (i < source.length && source[i] !== "\n") i++;
+      const comment = commentEnd(source, i);
+      if (comment !== undefined) {
+        const opening = here(2);
+        for (; i < Math.min(comment, source.length); i++)
+          if (source[i] === "\n") {
+            line++;
+            lineStart = i + 1;
+          }
+        if (comment > source.length)
+          throw new AssemblerError(
+            "This /* has no matching */. Add */ where the comment ends.",
+            opening,
+          );
         continue;
       }
       if (ch === "#") {
@@ -223,7 +277,10 @@ function lex(source: string, errors?: AssemblerError[], includes?: AssemblerErro
         continue;
       }
       const pair = source.slice(i, i + 2);
-      const mark = ["&&", "||", "==", "!=", "<=", ">="].includes(pair) ? pair : ch;
+      const mark =
+        ["&&", "||", "==", "!=", "<=", ">="].includes(pair) || Object.hasOwn(CHANGES, pair)
+          ? pair
+          : ch;
       if (mark.length === 2 || "(){};:,!<>=".includes(ch)) {
         append({ type: "punct", text: mark, line, col: col() });
         i += mark.length;
@@ -238,7 +295,7 @@ function lex(source: string, errors?: AssemblerError[], includes?: AssemblerErro
           fix: { start: place.start, end: place.end, text },
         });
       }
-      const place = here(/^(?:\+\+|--|[-+*/]=|[^])/u.exec(source.slice(i, i + 2))![0].length);
+      const place = here(/^(?:\*\/|[^])/u.exec(pair)![0].length);
       i = place.end;
       throw new AssemblerError(
         Object.hasOwn(ADVICE, ch)
@@ -626,7 +683,9 @@ class Parser {
       let else_: Stmt[] | null = null;
       if (this.peek().type === "ident" && this.peek().text === "else") {
         this.next();
-        else_ = this.parseBlock("else");
+        if (this.peek().type === "ident" && this.peek().text === "if")
+          this.parseEntry((else_ = []), true);
+        else else_ = this.parseBlock("else");
       }
       return { type: "if", test, then, else_ };
     }
@@ -637,17 +696,24 @@ class Parser {
         fix: { start, end, text: "=" },
       });
     }
-    if (this.is("=")) {
+    if (changesVariable(this.peek())) {
       this.pos--;
-      return this.parseAssignment();
+      return this.parseChange();
     }
     if (tok.text === "return") {
+      if (this.is("(")) {
+        this.next();
+        this.mark(")");
+      }
       this.mark(";");
       return { type: "return" };
     }
     if (tok.text === "goto") {
+      const open = this.is("(");
+      if (open) this.next();
       const label = this.expect("ident", "goto needs the name of a label, such as goto done;");
       this.reference("label", label);
+      if (open) this.mark(")");
       this.mark(";");
       return { type: "goto", label: label.text, tok };
     }
@@ -657,10 +723,11 @@ class Parser {
     return { type: "action", name: tok.text, args, tok };
   }
 
-  private parseAssignment(): StmtBody {
+  /** `v30 = 5`, `v30 += v31` and `v30++` are the actions assignn, addv and increment. */
+  private parseChange(): StmtBody {
     const tok = this.peek();
     const target = this.parseRef("var");
-    // On the left of `=`, a numeric name is the variable with that number.
+    // On the left, a numeric name is the variable with that number.
     const left: Ref = target.kind === "num" ? { kind: "v", index: target.value, tok } : target;
     if (left.kind !== "v")
       throw new AssemblerError(
@@ -669,7 +736,15 @@ class Parser {
           : "Only a variable changes this way, such as v30 = 5.",
         tok,
       );
-    this.next();
+    const mark = this.next().text;
+    const change = (name: string, ...args: Ref[]): StmtBody => {
+      this.requireCommand("action", { ...tok, text: name });
+      return { type: "action", name, args: [left, ...args], tok };
+    };
+    if (mark === "++" || mark === "--") {
+      this.mark(";");
+      return change(CHANGES[mark]!);
+    }
     const right = this.parseRef();
     this.mark(";");
     if (right.kind !== "num" && right.kind !== "v")
@@ -677,8 +752,7 @@ class Parser {
         "A variable holds a number. Use a number or another variable here.",
         right.tok ?? tok,
       );
-    const name = right.kind === "num" ? "assignn" : "assignv";
-    return { type: "action", name, args: [left, right], tok };
+    return change(CHANGES[mark]! + (right.kind === "num" ? "n" : "v"), right);
   }
 
   /** Name the nearest command, or the place where this one belongs. */

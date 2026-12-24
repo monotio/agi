@@ -1,7 +1,7 @@
 /** Numbered symbols retain the argument kind, including numeric source operands. */
 import { resourceReferenceOperand, type CommandReference } from "./commandReference.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
-import type { analyzeLogicSyntax, Token } from "./syntax.ts";
+import { type analyzeLogicSyntax, changesVariable, type Token } from "./syntax.ts";
 import { systemBindings } from "./systemNames.ts";
 
 export type NumberedKind =
@@ -129,6 +129,7 @@ export function collectLogicOperands(
       previous?.text === "#define" ||
       next?.text === ":" ||
       previous?.text === "goto" ||
+      frames.at(-1)?.name === "goto" ||
       next?.text === "("
     )
       continue;
@@ -140,7 +141,7 @@ export function collectLogicOperands(
       const kind = numberedOperandKind(byName.get(call.name)!, call.parameter);
       if (kind) add(token, kind);
     } else if (
-      next?.text === "=" ||
+      changesVariable(next) ||
       (next && ["==", "!=", "<", ">", "<=", ">="].includes(next.text))
     ) {
       add(

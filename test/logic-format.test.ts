@@ -86,7 +86,7 @@ for (const source of [
   "if(f1){return;",
   'print("broken);',
   "return",
-  "v1+=2;",
+  "v1+2;",
   "if () { return; }",
 ]) {
   test(`formatter refuses syntax errors: ${source}`, () =>

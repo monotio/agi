@@ -33,8 +33,25 @@ v11 to v14 and `have.key()` change. The flags of `end.of.loop`, `reverse.loop` a
 `move.obj` change after the pass, so test those once per cycle.
 Format document (Shift+Alt+F) applies two-space indentation and spacing; Settings offers opt-in Format on leaving the editor.
 
-`//` comments run to the end of a line. Identifiers and command names are
+`//` and `[` comments run to the end of a line. `/* */` comments can span lines
+and hold other `/* */` comments. Identifiers and command names are
 case-sensitive; use the spellings in the tables below. Numbers are decimal.
+
+LOGIC written for AGI Studio or WinAGI can also use these spellings. Each
+compiles to the bytes of the command beside it, and a LOGIC read back from a game
+shows the command.
+
+| Spelling                                        | Command                                        |
+| ----------------------------------------------- | ---------------------------------------------- |
+| `return();`                                     | `return;`                                      |
+| `goto(done);`                                   | `goto done;`                                   |
+| `else if (condition) { ... }`                   | `else { if (condition) { ... } }`              |
+| `v30 = 5;` `v30 = v31;`                         | `assignn(v30, 5);` `assignv(v30, v31);`        |
+| `v30++;` `v30--;`                               | `increment(v30);` `decrement(v30);`            |
+| `v30 += 5;` `v30 -= 5;` `v30 *= 5;` `v30 /= 5;` | `addn`, `subn`, `muln`, `divn` with a number   |
+| `v30 += v31;` and the other three               | `addv`, `subv`, `mulv`, `divv` with a variable |
+
+`v30++;` stops at 255 and `v30--;` stops at 0. `v30 += 1;` goes from 255 to 0.
 
 Variables, flags, screen objects, messages and strings use `v5`, `f5`, `o5`,
 `m5` and `s5`, or numeric operands. `#define name number` gives a numeric value
