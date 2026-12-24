@@ -203,7 +203,7 @@ describe("view source", () => {
   it("keeps the answer short when every row is wrong", () => {
     const { lines } = refusal(`view\ncel a 3 30 0\n${"12\n".repeat(30)}endcel\nloop 0 a\nendview`);
     assert.equal(lines.length, 21);
-    assert.equal(lines.at(-1), "and 10 more errors.");
+    assert.equal(lines.at(-1), "and 10 more.");
   });
 
   it("accepts a name after view and compiles the example in its own documentation", () => {

@@ -105,6 +105,43 @@ describe("view authoring tools", () => {
     assert.equal(state.container.getResource("view", 0), null);
   });
 
+  it("takes only the corrected cels after a refusal and keeps the rest of the view", () => {
+    const state = createAgentSessionState();
+    const source =
+      "view\ncel a 3 2 0\n12\n123\nendcel\ncel b copy a\nrow 1 321\nendcel\nloop 0 a b\nendview";
+    const refused = writeView(state, source, 4);
+    assert.match(
+      refused?.error ?? "",
+      /cel a row 0 has 2 symbols; its width is 3\. Send exactly 3\.\nCall write_view for view 4 again with only cel a, .* The rest is kept\./,
+    );
+    // The correction can itself be wrong; the kept view waits for the next one.
+    const again = writeView(state, "view\ncel a 3 2 0\n1234\n123\nendcel\nendview", 4);
+    assert.match(again?.error ?? "", /cel a row 0 has 4 symbols/);
+    const fixed = writeView(state, "cel a 3 2 0\n111\n123\nendcel", 4);
+    assert.equal(fixed?.success, true, fixed?.error ?? "");
+    const whole = createAgentSessionState();
+    writeView(whole, source.replace("\n12\n", "\n111\n"), 4);
+    assert.deepEqual(
+      state.container.getResource("view", 4),
+      whole.container.getResource("view", 4),
+      "the corrected view is the one a complete source writes",
+    );
+    // Once written, or for another view, there is nothing to correct.
+    for (const num of [4, 5])
+      assert.match(
+        writeView(state, "view\ncel a 3 2 0\n111\n123\nendcel\nendview", num)?.error ?? "",
+        /a view needs at least one loop/,
+      );
+  });
+
+  it("asks for the whole view when a mistake is outside its cels", () => {
+    const state = createAgentSessionState();
+    const refused = writeView(state, "view\ncel a 3 1 0\n12\nendcel\nloop 0 a c\nendview");
+    assert.match(refused?.error ?? "", /cel a row 0 has 2 symbols/);
+    assert.match(refused?.error ?? "", /loop 0 uses cel c/);
+    assert.doesNotMatch(refused?.error ?? "", /with only/);
+  });
+
   it("reads one selected cel as exact rendered rows, colors and revision", () => {
     const state = createAgentSessionState();
     writeView(state, ACTOR);

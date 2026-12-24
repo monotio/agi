@@ -29,7 +29,7 @@ import {
   pictureComparisonPng,
 } from "./pictureFeedback.ts";
 import { viewFeedback } from "./viewFeedback.ts";
-import { normalizeAuthoredLogic } from "./logicText.ts";
+import { logicProblems, normalizeAuthoredLogic } from "./logicText.ts";
 import { readInventoryObjects } from "./inventory.ts";
 import { decodeInventoryFile } from "../runtime/inventoryFile.ts";
 import { resourceCacheHint, resourceSetHint } from "./authoringState.ts";
@@ -48,7 +48,11 @@ import {
   SELECTION_REQUIRED,
   type SelectionEdit,
 } from "./selectionTools.ts";
-import { compileViewSource, viewSourceWarnings } from "../view/viewSource.ts";
+import {
+  compileViewSource,
+  viewSourceWarnings,
+  ViewSourceSyntaxError,
+} from "../view/viewSource.ts";
 import { SOUND_TOOLS, executeSoundTool } from "./soundTools.ts";
 import { PICTURE_TOOLS, executePictureTool } from "./pictureTools.ts";
 import {
@@ -419,6 +423,15 @@ function readDiagnostic(
   };
 }
 
+/** The refused source with corrected cels in place. Anything but whole cels stands on its own. */
+function correctedViewSource(refused: string | undefined, source: string): string {
+  const cel = /^[ \t]*cel[ \t]+(\w+)[^]*?^[ \t]*endcel[ \t\r]*$/gm;
+  const cels = new Map([...source.matchAll(cel)].map(([block, name]) => [name, block]));
+  const rest = source.replace(cel, "").replace(/^[ \t]*(?:(?:end)?view\b|#|\/\/).*$/gm, "");
+  if (refused === undefined || !cels.size || rest.trim()) return source;
+  return refused.replace(cel, (block, name) => cels.get(name) ?? block);
+}
+
 /** edit_source compiles its patched text through the ordinary logic or picture writer. */
 function executeSourceEdit(
   session: AgentSessionState,
@@ -727,8 +740,8 @@ function executeLegacyTool(
       if (source.trim().length === 0) {
         return { success: false, error: "Logic source code cannot be empty." };
       }
+      const normalized = normalizeAuthoredLogic(source);
       try {
-        const normalized = normalizeAuthoredLogic(source);
         const assembled = assembleAuthoredLogic(session, normalized.source);
         session.container.putResource("logic", room, assembled.payload);
         session.sources.logics.set(room, normalized.source);
@@ -764,25 +777,41 @@ function executeLegacyTool(
           },
         };
       } catch (err) {
-        const text = String(err);
-        const match = /(?:unknown )?(action|condition) '([^']+)'/.exec(text);
-        const command = match?.[2];
-        const kind = match?.[1] as "action" | "condition" | undefined;
-        const related = command ? relatedCommands(session.profile, command, kind) : [];
-        const nextSteps = text.includes("is not in the dictionary")
-          ? [
-              "Use read_words to inspect existing word groups, then write_words to register the missing words or its synonyms before retrying the source.",
-            ]
-          : [
-              "Use read_command_reference for the active profile's exact signatures and semantics. Candidates below are suggestions; choose by intended behavior, not spelling alone.",
-            ];
+        const problems = logicProblems(normalized.source, (text) =>
+          assembleAuthoredLogic(session, text),
+        ).map(String);
+        if (!problems.length) problems.push(String(err));
+        const commands = problems.flatMap((text) => {
+          const match = /(?:unknown )?(action|condition) '([^']+)'/.exec(text);
+          return match ? [{ kind: match[1] as "action" | "condition", name: match[2]! }] : [];
+        });
+        const missingWord = (text: string) => text.includes("is not in the dictionary");
+        const nextSteps = [
+          ...(problems.some(missingWord)
+            ? [
+                "Use read_words to inspect existing word groups, then write_words to register the missing words or its synonyms before retrying the source.",
+              ]
+            : []),
+          ...(problems.every(missingWord)
+            ? []
+            : [
+                "Use read_command_reference for the active profile's exact signatures and semantics. Candidates below are suggestions; choose by intended behavior, not spelling alone.",
+              ]),
+        ];
         return {
           success: false,
-          error: `Assembler error in logic ${room}: ${text}. ${nextSteps[0]}`,
+          error: `Assembler error in logic ${room}: ${problems.join("\n")}\n${nextSteps.join(" ")}`,
           details: {
             profile: session.profile.id,
             nextSteps,
-            ...(command ? { command, relatedCommands: related } : {}),
+            ...(commands[0]
+              ? {
+                  command: commands[0].name,
+                  relatedCommands: commands.flatMap(({ name: command, kind }) =>
+                    relatedCommands(session.profile, command, kind),
+                  ),
+                }
+              : {}),
           },
         };
       }
@@ -1146,13 +1175,24 @@ function executeLegacyTool(
       }
       if (typeof args["source"] !== "string")
         return { success: false, error: "write_view needs `source`, the view as text." };
+      const source = correctedViewSource(session.refusedViews.get(num), args["source"]);
+      const correction = source !== args["source"];
+      session.refusedViews.delete(num);
       let spec: BuildViewInput;
       try {
-        spec = compileViewSource(args["source"]);
+        spec = compileViewSource(source);
       } catch (err) {
+        const cels = err instanceof ViewSourceSyntaxError ? err.cels : [];
+        if (cels.length) session.refusedViews.set(num, source);
+        const text = err instanceof Error ? err.message : String(err);
         return {
           success: false,
-          error: `View ${num} was not written: ${err instanceof Error ? err.message : String(err)}`,
+          // A correction's lines are counted in the kept source, which the model does not see.
+          error: `View ${num} was not written: ${correction ? text.replace(/^line \d+: /gm, "") : text}${
+            cels.length
+              ? `\nCall write_view for view ${num} again with only cel ${cels.join(", ")}, complete from the cel line to endcel. The rest is kept.`
+              : ""
+          }`,
         };
       }
       try {

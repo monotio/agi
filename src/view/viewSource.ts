@@ -69,8 +69,7 @@ export class ViewSourceSyntaxError extends Error {
     const shown = errors
       .slice(0, MAX_SHOWN_ERRORS)
       .map(({ line, message }) => `line ${line}: ${message}`);
-    if (errors.length > shown.length)
-      shown.push(`and ${errors.length - shown.length} more errors.`);
+    if (errors.length > shown.length) shown.push(`and ${errors.length - shown.length} more.`);
     super(shown.join("\n"));
     this.name = "ViewSourceSyntaxError";
     const cels = errors.flatMap(({ cel }) => cel ?? []);
