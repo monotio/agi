@@ -1319,6 +1319,85 @@ test("Medium 4c: worker-query rejection on Play path after close resolves false 
   }
 });
 
+test("the ways out of an unbuilt room stay when Play is chosen while the project opens, until the room is built", async () => {
+  resetHooks();
+  const data = makeAuthoredData("unbuilt-room-while-opening");
+  await saveAuthoredGame(data.projectId, data);
+  const opening = Promise.withResolvers<void>();
+  hooks.projectSessionGate = opening;
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    let current: PreviewLaneIdentity = makeIdentity();
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot") {
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+          projectAdmission: { runToken: "run-create", identity: current },
+        });
+      } else if (msg.type === "projectPlay" && msg.id !== undefined) {
+        worker.emit({
+          type: "projectPlayed",
+          id: msg.id,
+          ok: false,
+          reason: "Room 3 needs a LOGIC. Choose Restart to play from the beginning.",
+          unbuiltRoom: 3,
+        });
+      } else if (msg.type === "previewUpdateStatus") {
+        worker.emit({
+          type: "previewUpdateStatus",
+          id: msg.id,
+          runToken: "run-create",
+          current,
+          transaction: null,
+        });
+      } else if (msg.type === "previewUpdate") {
+        const expected = current;
+        const { buildId, revision, documentId } = msg.candidate;
+        current = {
+          ...expected,
+          updateSerial: expected.updateSerial + 1,
+          buildId,
+          revision,
+          documentId: documentId!,
+        };
+        worker.emit({
+          type: "previewUpdateResult",
+          id: msg.id,
+          runToken: "run-create",
+          status: "committed",
+          expected,
+          current,
+          patchGeneration: 1,
+        });
+      }
+    };
+    const entering = engine.setProjectMode("create");
+    await bootCached(engine, data);
+    await entering;
+    await waitUntil(() => hooks.projectSessionImports > 0, "the project began to open");
+
+    assert.equal(await engine.setProjectMode("play"), false);
+    assert.equal(engine.state.returnRoom, 3);
+    opening.resolve();
+    await waitUntil(() => engine.getProjectSession() !== null, "the project opened");
+    assert.equal(engine.state.returnRoom, 3, "opening the project built nothing");
+    assert.match(engine.state.returnProblem, /Room 3/);
+
+    const update = (room: number) =>
+      engine.getProjectSession()!.update([{ key: `logic:${room}`, content: "return;" }], false);
+    assert.equal((await update(2)).status, "committed");
+    assert.equal(engine.state.returnRoom, 3, "another room was built");
+    assert.equal((await update(3)).status, "committed");
+    assert.equal(engine.state.returnRoom, null, "the room is there, so Play may ask again");
+    assert.equal(engine.state.returnProblem, "");
+  } finally {
+    scope.stop();
+  }
+});
+
 test("Medium 5: retrying AI settings after a failed authoring load still updates the running game controller", async () => {
   resetHooks();
   const data = makeAuthoredData("medium-5-ai-retry");
