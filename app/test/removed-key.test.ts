@@ -6,7 +6,9 @@ import { createWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
 import { pauseActions } from "../src/agent/agentTaskPresentation.ts";
 import { useAuthoringController } from "../src/authoring/useAuthoringController.ts";
 import { createAiConfigUpdater } from "../src/engine/aiConfigUpdate.ts";
+import { AI_SETTINGS_KEY, loadAiSettings } from "../src/settings/aiSettings.ts";
 import { createAgentSessionState } from "../../src/agent/agentState.ts";
+import { DEFAULT_MODELS } from "../../src/agent/modelEffort.ts";
 import { waitUntil } from "./async.ts";
 import {
   declined,
@@ -194,3 +196,43 @@ test("a key that cannot be removed from storage stays with the waiting room", as
   await work;
   assert.deepEqual(keysSent(script), ["first-key", "first-key", "first-key"]);
 });
+
+for (const provider of PROVIDERS)
+  test(`${provider}: a task goes on with the key that another tab left in the browser`, async (t) => {
+    const { session, agent } = openChat(provider);
+    const stored = new Map<string, string>();
+    const localStorage = {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+    };
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: localStorage });
+    t.after(() => Reflect.deleteProperty(globalThis, "localStorage"));
+    // This tab still holds "first-key"; only what the browser has saved changes.
+    const saveElsewhere = (apiKey: string) => {
+      const settings = loadAiSettings(localStorage, DEFAULT_MODELS, false);
+      settings.profiles[provider].apiKey = apiKey;
+      localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(settings));
+    };
+    saveElsewhere("first-key");
+    const script = scriptProvider(t, provider, ["WAIT", write(1, LOOK), finish]);
+    const work = agent.send("Describe the room").catch(() => {});
+    await waitUntil(() => script.requests.length === 1, "the first request never left");
+    agent.stop();
+    await waitUntil(() => agent.task?.status === "paused", "Stop never paused");
+
+    saveElsewhere("");
+    await agent.continue().catch(() => {});
+    await waitUntil(
+      () => agent.task?.reason === MISSING[provider],
+      "the task did not ask for a key",
+    );
+    assert.equal(agent.task?.status, "paused");
+    assert.equal(script.requests.length, 1, "nothing is sent with the removed key");
+
+    saveElsewhere("second-key");
+    await agent.continue();
+    await work;
+    assert.deepEqual(keysSent(script), ["first-key", "second-key", "second-key"]);
+    assert.match(String(agent.pending()!.changes()[0]!.content), /A bright room/);
+    session.dispose();
+  });

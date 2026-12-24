@@ -889,6 +889,122 @@ test("a key removed in one tab is not put back by saving in another", async ({ p
   await expect(dialog.getByTestId("api-key-input")).not.toHaveAttribute("placeholder");
 });
 
+test("a key removed in one tab stays removed when a save in another ends later", async ({
+  page,
+  context,
+}) => {
+  await isolateStorage(page);
+  await page.goto("/");
+  await configureAi(page, { provider: "openai", key: "test-openai-key-for-1a2B" });
+  const asked = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<void>();
+  await page.route("**/api/gemini/v1beta/models?*", async (route) => {
+    asked.resolve();
+    await answer.promise;
+    await route.fulfill({ json: {} });
+  });
+  await openAiSettings(page);
+  const dialog = page.getByTestId("ai-settings-dialog");
+  await dialog.getByTestId("image-provider-select").selectOption("gemini");
+  await dialog.getByTestId("image-api-key-input").fill("test-gemini-key-for-3c4D");
+  await dialog.getByTestId("ai-settings-save").click();
+  await asked.promise;
+
+  const other = await context.newPage();
+  await other.goto("/");
+  await openAiSettings(other);
+  await other.getByTestId("api-key-remove").click();
+  await expect.poll(() => storedKeys(other)).toEqual({});
+  // The first tab shows it at once, while its own save still waits.
+  await expect(dialog.getByTestId("api-key-input")).not.toHaveAttribute("placeholder");
+
+  answer.resolve();
+  await expect(dialog).toBeHidden();
+  expect(await storedKeys(page)).toEqual({ gemini: "test-gemini-key-for-3c4D" });
+});
+
+test("a task stops when another tab removes its key, and goes on with the key saved there", async ({
+  page,
+  context,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await expect(page.getByTestId("input-line")).toBeEnabled();
+  await configureAi(page, { provider: "anthropic", key: "test-first-key-for-1a2B" });
+  await openWorkspaceAgent(page);
+  const keys: (string | undefined)[] = [];
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/anthropic/v1/messages*", async (route) => {
+    if (keys.push(route.request().headers()["authorization"]) === 1) await release.promise;
+    await route
+      .fulfill(
+        providerReply("anthropic", {
+          id: `reply-${keys.length}`,
+          type: "message",
+          role: "assistant",
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: "A lamp needs a room first." }],
+          usage: { input_tokens: 0, output_tokens: 1 },
+        }),
+      )
+      .catch(() => {}); // The first request was stopped.
+  });
+  await page.getByTestId("agent-message").fill("Add a lamp");
+  await page.getByTestId("agent-send").click();
+  await expect.poll(() => keys.length).toBe(1);
+
+  const other = await context.newPage();
+  await other.goto("/");
+  await openAiSettings(other);
+  await other.getByTestId("api-key-remove").click();
+  const reason = page.getByTestId("agent-pause-reason");
+  await expect(reason).toContainText("Stopped");
+  release.resolve();
+  await page.screenshot({ path: testInfo.outputPath("key-removed-elsewhere.png") });
+  await page.getByTestId("agent-continue").click();
+  await expect(reason).toHaveText(
+    "The Anthropic API key is missing. Add it in AI settings, then try again.",
+  );
+  expect(keys).toHaveLength(1);
+
+  await other.getByTestId("api-key-input").fill("test-second-key-for-5e6F");
+  await other.getByTestId("ai-settings-save").click();
+  await expect(other.getByTestId("ai-settings-dialog")).toBeHidden();
+  await page.getByTestId("agent-continue").click();
+  await expect(page.getByText("A lamp needs a room first.")).toBeVisible();
+  expect(keys).toEqual(["Bearer test-first-key-for-1a2B", "Bearer test-second-key-for-5e6F"]);
+});
+
+test("Create with AI stops when another tab removes its key", async ({ page, context }) => {
+  await isolateStorage(page);
+  await page.goto("/");
+  await configureAi(page, { provider: "openai", key: "test-openai-key-for-1a2B" });
+  let requests = 0;
+  // No answer comes; the request ends when the task stops.
+  await page.route("**/api/openai/v1/responses", () => void requests++);
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-ai").click();
+  await page.getByTestId("template-custom").click();
+  await page.getByRole("textbox", { name: "Your idea" }).fill("Find a blue lantern.");
+  await page.getByTestId("boot-game").click();
+  await expect.poll(() => requests).toBe(1);
+
+  const other = await context.newPage();
+  await other.goto("/");
+  await openAiSettings(other);
+  await other.getByTestId("api-key-remove").click();
+  await expect(page.getByTestId("agent-pause-reason")).toContainText("Stopped");
+  // Nothing was made yet, so there is nothing to wait with.
+  await page.getByTestId("agent-continue").click();
+  await expect(page.getByTestId("error-panel")).toContainText(
+    "The OpenAI API key is missing. Add it in AI settings, then try again.",
+  );
+  expect(requests).toBe(1);
+});
+
 test("a waiting task whose key is removed says so and goes on with the next key", async ({
   page,
 }, testInfo) => {

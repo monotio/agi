@@ -20,11 +20,11 @@ export async function withProviderErrors<T>(
   loadSdk: () => Promise<SdkErrorClasses>,
   work: () => Promise<T>,
 ): Promise<T> {
-  requireKey(provider, key);
+  const current = requireKey(provider, key);
   try {
     return await work();
   } catch (error) {
-    throw toProviderError(error, provider, await loadSdk(), key);
+    throw toProviderError(error, provider, await loadSdk(), current);
   }
 }
 

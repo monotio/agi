@@ -542,6 +542,10 @@ watch(
   },
   { immediate: true },
 );
+// Another tab removed the key that this task uses.
+watch(settings.aiConfigured, (configured) => {
+  if (!configured && agent.value?.task?.status === "running") agent.value.stop();
+});
 watch(
   () => editor.selected.value,
   (key) => {

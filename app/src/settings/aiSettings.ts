@@ -187,6 +187,13 @@ export function keyEnding(apiKey: string): string {
   return key.length < 20 ? "" : key.slice(-4);
 }
 
+/** The key this browser has saved for `name` now; undefined when there are no saved settings. */
+export function savedKey(name: AiSettingsProvider): string | undefined {
+  if (typeof localStorage === "undefined") return undefined;
+  const stored = storedRecord(localStorage)?.["profiles"] as AiSettings["profiles"] | undefined;
+  return stored && String(stored[name]?.apiKey ?? "").trim();
+}
+
 /**
  * `next` with the keys the browser holds now, except those changed since `opened`: another tab
  * can have removed or saved one.
