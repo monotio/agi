@@ -369,6 +369,21 @@ test("legacy records without an image choice resolve defaults from the active pr
   });
 });
 
+test("settings that a full browser refuses fail with words a person can act on", () => {
+  const storage = new MemoryStorage();
+  const settings = loadAiSettings(storage, defaults, true);
+  storage.setItem = () => {
+    throw new DOMException(
+      `Failed to execute 'setItem' on 'Storage': Setting the value of '${AI_SETTINGS_KEY}' exceeded the quota.`,
+      "QuotaExceededError",
+    );
+  };
+  assert.throws(
+    () => saveAiSettings(storage, settings),
+    (error) => String(error).startsWith("Your browser has no space left."),
+  );
+});
+
 test("a saved key is named by its last four characters, and a short one not at all", () => {
   assert.equal(keyEnding("sk-placeholder-of-usual-length-1a2B"), "1a2B");
   assert.equal(keyEnding("  sk-placeholder-of-usual-length-1a2B\n"), "1a2B");
