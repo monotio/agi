@@ -92,7 +92,7 @@ function refuse(error: string): { ok: false; error: string } {
 }
 
 function assemblyError(error: unknown): string {
-  return `The room's logic would not assemble. ${error instanceof Error ? error.message : String(error)}`;
+  return `The room's LOGIC has a mistake. ${error instanceof Error ? error.message : String(error)}`;
 }
 
 // ---------- Structure scan ----------

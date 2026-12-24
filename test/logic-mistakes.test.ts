@@ -380,7 +380,7 @@ test("a line that asks for another file is named first when a name is missing, a
 
 test("dividing by zero warns where the zero is written, and the game goes on with 0", () => {
   const message = (line: number) =>
-    `Line ${line}: Dividing by zero gives 0 here. The original interpreters have no defined answer.`;
+    `Line ${line}: Dividing by zero gives 0 here. Original interpreters may do something else.`;
   for (const [source, marked, line] of [
     ["v30 = 7;\ndivn(v30, 0);", "0", 2],
     ["v30 = 7;\nv30 /= 0;", "0", 2],
@@ -425,11 +425,6 @@ test("a language client shows dividing by zero as a warning", () => {
   })!.result as LspOperations["textDocument/diagnostic"];
   assert.deepEqual(
     items!.map(({ severity, message }) => [severity, message]),
-    [
-      [
-        2,
-        "Line 1: Dividing by zero gives 0 here. The original interpreters have no defined answer.",
-      ],
-    ],
+    [[2, "Line 1: Dividing by zero gives 0 here. Original interpreters may do something else."]],
   );
 });
