@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./test.ts";
 import { enterCreateMode, isolateStorage, waitForRoom } from "./engineProbe.ts";
-import { start, open } from "./pictureWorkspaceShared.ts";
+import { start, open, viewsSlider } from "./pictureWorkspaceShared.ts";
 import { workspaceDocument } from "./workspaceShared.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 
@@ -88,8 +88,10 @@ async function drag(page: Page, figure: Locator, pane: Locator, cells: number) {
   await page.mouse.up();
 }
 
+/** The lens switch: a wide editor shows it in the frame's row. */
 async function lens(studio: Locator, name: "Visual" | "Priority") {
   await studio
+    .page()
     .getByRole("radiogroup", { name: "Lens", exact: true })
     .getByRole("radio", { name, exact: true })
     .click();
@@ -108,8 +110,7 @@ async function select(studio: Locator, name: string) {
 }
 
 async function views(studio: Locator, value: number) {
-  const slider = studio.getByRole("slider", { name: "Views", exact: true });
-  await expect(slider).toBeVisible();
+  const slider = await viewsSlider(studio);
   await slider.evaluate((el, value) => {
     (el as HTMLInputElement).value = String(value);
     el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -151,10 +152,10 @@ test("Sierra's two layers: the Priority lens holds the control lines, the walk t
   } else {
     await expect(aloneRadio).toBeVisible();
   }
-  // Walls, gates, triggers and water share the Priority palette with the bands.
+  // Walls, gates, triggers and water share the Priority palette with the bands, "here" and Off.
   await studio.locator('button[data-tool="line"]').click();
   const strip = studio.getByRole("radiogroup", { name: "Priority", exact: true });
-  await expect(strip.getByRole("radio")).toHaveCount(16);
+  await expect(strip.getByRole("radio")).toHaveCount(18);
   for (const name of [/^Wall:/, /^Gate:/, /^Trigger:/, /^Water:/, /^Priority 4:/, /^Priority 15:/])
     await expect(strip.getByRole("radio", { name })).toBeVisible();
   // The filter offers the control lines as one choice.
@@ -505,10 +506,10 @@ for (const size of [
       .click();
     // 4. Priority: the palette with the control lines, the filter, the room tools.
     await lens(studio, "Priority");
-    const filter = studio.getByTestId("priority-filter");
+    const filter = page.getByTestId("priority-filter");
     if (await filter.isVisible()) await filter.selectOption("controls");
     else {
-      await studio.getByRole("toolbar", { name: "View", exact: true }).getByRole("button").click();
+      await page.getByRole("toolbar", { name: "View", exact: true }).getByRole("button").click();
       await page
         .getByRole("menuitemradio", { name: "Walls, water, triggers, gates", exact: true })
         .click();

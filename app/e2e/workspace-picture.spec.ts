@@ -1,5 +1,5 @@
 import { test, expect } from "./test.ts";
-import { start, open } from "./pictureWorkspaceShared.ts";
+import { start, open, viewsSlider } from "./pictureWorkspaceShared.ts";
 import {
   textHook,
   workspaceUpdated,
@@ -36,8 +36,7 @@ test("Views are static at 0, 50 and 100; dragging drafts LOGIC and Update places
   await open(page, "part-room:8:picture:8");
   const studio = page.getByTestId("picture-studio").filter({ visible: true });
   await expect(studio).toBeVisible();
-  const slider = studio.getByRole("slider", { name: "Views", exact: true });
-  await expect(slider).toBeVisible();
+  const slider = await viewsSlider(studio);
   await expect(studio.getByTestId("room-views")).toHaveCount(0);
   const initial = await runningWorkspaceDocument(page, "logic:8");
   const initialPicture = await runningWorkspaceDocument(page, "picture:8");
@@ -129,7 +128,7 @@ test("Views are static at 0, 50 and 100; dragging drafts LOGIC and Update places
   if (await latest.isVisible()) await latest.click();
   await expect(heading).toBeVisible();
   await open(page, "part-room:8:picture:8");
-  await expect(page.getByRole("slider", { name: "Views", exact: true })).toHaveValue("100");
+  await expect(await viewsSlider(page.getByTestId("picture-studio"))).toHaveValue("100");
 });
 
 test("computed placements move a preview, and game motion never paints the picture @webkit-desktop", async ({
@@ -176,8 +175,7 @@ test("computed placements move a preview, and game motion never paints the pictu
   const before = await textHook(page);
   await expect.poll(async () => (await textHook(page)).egoX).not.toBe(before.egoX);
   expect(await canvas.screenshot()).toEqual(shot);
-  const slider = studio.getByRole("slider", { name: "Views", exact: true });
-  await expect(slider).toBeVisible();
+  const slider = await viewsSlider(studio);
   await slider.evaluate((el) => {
     (el as HTMLInputElement).value = "100";
     el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -228,8 +226,7 @@ test("an unfinished bindings draft leaves the picture available", async ({ page 
   await open(page, "part-room:8:picture:8");
   const studio = page.getByTestId("picture-studio");
   await expect(studio).toBeVisible();
-  const slider = studio.getByRole("slider", { name: "Views", exact: true });
-  await expect(slider).toBeVisible();
+  const slider = await viewsSlider(studio);
   await slider.evaluate((el) => {
     (el as HTMLInputElement).value = "100";
     el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -259,8 +256,7 @@ for (const size of [
     await open(page, "part-room:8:picture:8");
     const studio = page.getByTestId("picture-studio").filter({ visible: true });
     await expect(studio).toBeVisible();
-    const slider = studio.getByRole("slider", { name: "Views", exact: true });
-    await expect(slider).toBeVisible();
+    const slider = await viewsSlider(studio);
     await slider.evaluate((el) => {
       (el as HTMLInputElement).value = "100";
       el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -466,8 +462,7 @@ test("picture-only editor sits beside the game with a Views slider", async ({ pa
   await expect(studio.locator(".play-area")).toHaveCount(0);
   await expect(studio).not.toHaveClass(/is-live-game/);
   await expect(page.locator(".play-area:visible")).toBeVisible();
-  const slider = studio.getByRole("slider", { name: "Views", exact: true });
-  await expect(slider).toBeVisible();
+  const slider = await viewsSlider(studio);
   await expect(slider).toHaveValue("0");
 });
 

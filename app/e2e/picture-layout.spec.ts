@@ -16,10 +16,19 @@ async function picture(page: Page, focus: boolean): Promise<Locator> {
   return studio;
 }
 
-/** The picture's box once two frames agree, so a layout still settling is not read. */
+/**
+ * The picture's place in the editor once two frames agree, so a layout still settling is not read.
+ * On a phone the editor scrolls to its Items list; that is the person's own move.
+ */
 async function box(studio: Locator) {
-  const pixels = studio.locator(".studio-pane__pixels").first();
-  let last = await pixels.boundingBox();
+  const read = () =>
+    studio.evaluate((editor) => {
+      const { x, y, width, height } = editor
+        .querySelector(".studio-pane__pixels")!
+        .getBoundingClientRect();
+      return { x, y: y + editor.scrollTop, width, height };
+    });
+  let last = await read();
   await expect(async () => {
     const previous = last;
     await studio.evaluate(
@@ -28,10 +37,10 @@ async function box(studio: Locator) {
           requestAnimationFrame(() => requestAnimationFrame(() => done())),
         ),
     );
-    last = await pixels.boundingBox();
+    last = await read();
     expect(last).toEqual(previous);
   }).toPass();
-  return last!;
+  return last;
 }
 
 for (const [width, height, focus] of [
@@ -81,3 +90,45 @@ for (const [width, height, focus] of [
       expect(moved).toEqual([]);
     });
   });
+
+test("in Focus on a laptop the picture gets close to half the screen, under one bar", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const studio = await picture(page, true);
+  const row = page.getByTestId("workspace-context");
+  const bar = row.getByTestId("studio-options-bar");
+  await expect(bar.getByRole("radiogroup", { name: "Lens", exact: true })).toBeVisible();
+  await expect(row.getByText("Trace an image", { exact: true }).first()).toBeVisible();
+  // The colours and the draw order share the row under the picture.
+  const colours = (await studio.getByTestId("studio-current-values").boundingBox())!;
+  const order = (await studio.getByTestId("studio-scrubber").boundingBox())!;
+  expect(order.x).toBeGreaterThanOrEqual(colours.x + colours.width - 1);
+  expect(order.y).toBeLessThan(colours.y + colours.height);
+  const { width, height } = await box(studio);
+  expect((width * height) / (1280 * 720)).toBeGreaterThan(0.45);
+  // The bar's keys are the editor's, and an open line leaves its options in reach.
+  await studio.locator('button[data-tool="polygon"]').click();
+  await studio.locator(".studio__stage").click({ position: { x: 300, y: 300 } });
+  await expect(row.getByTestId("studio-path")).toBeVisible();
+  await bar.getByTestId("studio-tool-filled").check();
+  await bar.getByRole("radio", { name: "Visual", exact: true }).press("Escape");
+  await expect(row.getByTestId("studio-path")).toHaveCount(0);
+});
+
+test("a stand-in answers in the Views tab and gives the tab back", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const studio = await picture(page, false);
+  const tab = (name: string) =>
+    studio
+      .getByRole("radiogroup", { name: "Side panel", exact: true })
+      .getByRole("radio", { name, exact: true });
+  const probe = studio.getByTestId("studio-probe-toggle");
+  await probe.click();
+  await expect(tab("Views")).toHaveAttribute("aria-checked", "true");
+  const readout = studio.getByTestId("views-panel").getByTestId("stand-in-probe-readout");
+  await expect(readout).toBeVisible();
+  await expect(readout.locator('[data-role="stand-in-verdict"]')).toBeVisible();
+  await probe.click();
+  await expect(tab("Items")).toHaveAttribute("aria-checked", "true");
+});

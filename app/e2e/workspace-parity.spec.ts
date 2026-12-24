@@ -576,7 +576,7 @@ test("Walk edits a door box and an edge exit and shows drawing errors beside the
   await expect(focus).toBeVisible();
   await focus.click();
   await expect(page.locator(".play-area")).toBeHidden();
-  await studio
+  await page
     .getByRole("radiogroup", { name: "Lens", exact: true })
     .getByRole("radio", { name: "Priority", exact: true })
     .click();

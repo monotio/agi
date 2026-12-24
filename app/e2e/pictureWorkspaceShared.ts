@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { isolateStorage, waitForRoom, workspaceUpdated, savePlayProgress } from "./engineProbe.ts";
 
@@ -47,4 +47,14 @@ export async function start(page: Page) {
 export async function open(page: Page, id: string) {
   if (page.viewportSize()!.width <= 600) await page.getByTestId("workspace-parts").click();
   await page.getByTestId(id).click();
+}
+/** The slider that shows the room's VIEWs over the picture, in the Views tab. */
+export async function viewsSlider(studio: Locator): Promise<Locator> {
+  await studio
+    .getByRole("radiogroup", { name: "Side panel", exact: true })
+    .getByRole("radio", { name: "Views", exact: true })
+    .click();
+  const slider = studio.getByRole("slider", { name: "Views", exact: true });
+  await expect(slider).toBeVisible();
+  return slider;
 }
