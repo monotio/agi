@@ -57,8 +57,8 @@ import UiChip from "../ui/UiChip.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 import UiKbd from "../ui/UiKbd.vue";
-import UiSegmented from "../ui/UiSegmented.vue";
 import UiSelect from "../ui/UiSelect.vue";
+import UiSwitch from "../ui/UiSwitch.vue";
 import AgentTaskControls from "../authoring/AgentTaskControls.vue";
 import "./agentPanel.css";
 import { ProviderRequestError, providerFailureDetail } from "./providerFailure.ts";
@@ -639,28 +639,6 @@ const autoApprove = computed({
     if (agent.value) agent.value.autoApprove = value;
   },
 });
-const approvalMode = computed({
-  get: () => (autoApprove.value ? "auto" : "review"),
-  set: (value: string) => {
-    autoApprove.value = value === "auto";
-  },
-});
-const approvalModes = computed(() => [
-  {
-    disabled: !agent.value || editor.readOnly.value,
-    value: "review",
-    label: VOCABULARY.review.label,
-    title: VOCABULARY.review.help,
-    testid: "agent-review-mode",
-  },
-  {
-    disabled: !agent.value || editor.readOnly.value,
-    value: "auto",
-    label: VOCABULARY.autoApprove.label,
-    title: VOCABULARY.autoApprove.help,
-    testid: "agent-auto-approve",
-  },
-]);
 const roomName = computed(() => {
   if (engine.state.phase !== "running") return null;
   const room = engine.roomMap.currentRoom.value ?? 0;
@@ -1040,19 +1018,14 @@ onBeforeUnmount(() => {
         class="agent-panel__status"
         data-testid="agent-header-status"
         :title="
-          creating
-            ? `${settings.aiModelLabel.value} · ${autoApprove ? VOCABULARY.autoApprove.label : VOCABULARY.review.label}`
+          creating && autoApprove
+            ? `${settings.aiModelLabel.value} · ${VOCABULARY.autoApprove.label}`
             : settings.aiModelLabel.value
         "
         @click="toggleSettings"
       >
         <span class="agent-panel__status-model">{{ settings.aiModelLabel.value }}</span>
-        <span
-          v-if="creating"
-          class="agent-panel__status-mode"
-          :class="{ 'agent-panel__status-mode--auto': autoApprove }"
-          >{{ autoApprove ? "Auto" : "Review" }}</span
-        >
+        <span v-if="creating && autoApprove" class="agent-panel__status-mode">Auto-apply</span>
       </button>
       <UiIconButton
         icon="history"
@@ -1077,13 +1050,15 @@ onBeforeUnmount(() => {
       />
     </header>
     <div v-if="settingsOpen" class="agent-panel__mode">
-      <UiSegmented
+      <UiSwitch
         v-if="creating"
-        v-model="approvalMode"
+        v-model="autoApprove"
         size="sm"
-        label="Agent changes"
-        :options="approvalModes"
-      />
+        :disabled="!agent || editor.readOnly.value"
+        data-testid="agent-auto-approve"
+      >
+        {{ VOCABULARY.autoApprove.label }}<small>{{ VOCABULARY.autoApprove.help }}</small>
+      </UiSwitch>
       <button
         @click="settings.openAiSettings($event, 'agent')"
         class="agent-panel__model"

@@ -609,7 +609,7 @@ export const VOCABULARY = {
   review: {
     id: "review",
     label: "Review",
-    help: "Review asks before applying changes. Auto-approve applies game edits and new tests. Existing test edits need review.",
+    help: "The agent shows its changes and waits for you to choose Apply. Turn on “Apply changes automatically” in its settings to skip the wait.",
     technical: "",
   },
   approve: {
@@ -645,8 +645,8 @@ export const VOCABULARY = {
   redo: { id: "redo", label: "Redo", help: "Steps back or forward one change.", technical: "" },
   autoApprove: {
     id: "autoApprove",
-    label: "Auto-approve",
-    help: "Review asks before applying changes. Auto-approve applies game edits and new tests. Existing test edits need review.",
+    label: "Apply changes automatically",
+    help: "Game changes and new tests go in at once. Changes to your existing tests still wait for Apply.",
     technical: "",
   },
   reject: {

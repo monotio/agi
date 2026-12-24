@@ -92,7 +92,7 @@ async function creatorSavesTests(page: Page, tests: readonly unknown[]) {
   }, tests);
 }
 
-test("Agent finish names red tests: Auto-approve commits a failing test and runs the committed document @webkit-desktop", async ({
+test("Agent finish names red tests: applying automatically commits a failing test and runs the committed document @webkit-desktop", async ({
   page,
 }) => {
   let requests = 0;
@@ -173,7 +173,7 @@ test("Agent finish names red tests: Auto-approve commits a failing test and runs
   });
   await start(page, "openai");
   const before = await documents(page);
-  await page.getByRole("radio", { name: "Auto-approve", exact: true }).click();
+  await page.getByTestId("agent-auto-approve").click();
   await page.getByTestId("agent-message").fill("Record and validate the score test");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByTestId("workspace-agent-panel")).toContainText("Applied automatically");
@@ -213,13 +213,10 @@ for (const size of [{ width: 1440, height: 900 }]) {
     await expect(panel.locator(".agent-panel__context")).toContainText("LOGIC 1");
     await expect(panel.locator(".agent-panel__context")).toContainText("Meadow");
     await expect(panel.locator(".agent-panel__context")).not.toContainText("logic:1");
-    const modes = panel.getByRole("radiogroup", { name: "Agent changes" });
-    await expect(modes.getByRole("radio", { name: "Review", exact: true })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
-    await expect(modes.getByRole("radio", { name: "Auto-approve", exact: true })).toHaveCount(1);
-    await expect(modes).toHaveCSS("white-space", "nowrap");
+    // Changes wait for Apply until the creator turns the one switch on.
+    await expect(
+      panel.getByRole("switch", { name: /^Apply changes automatically/ }),
+    ).toHaveAttribute("aria-checked", "false");
     if (size.width === 1440) {
       await page
         .getByTestId("workspace-logic-editor")
@@ -279,16 +276,17 @@ for (const size of [{ width: 1440, height: 900 }]) {
     await page.getByTestId("agent-reject").click();
     expect((await documents(page))["logic:1"]).toBe(before["logic:1"]);
   });
-  test(`workspace agent auto-approves and retains task chats ${size.width}`, async ({ page }) => {
+  test(`workspace agent applies automatically and retains task chats ${size.width}`, async ({
+    page,
+  }) => {
     await page.setViewportSize(size);
     await start(page);
     const before = await documents(page);
     await page.getByTestId("agent-auto-approve").click();
     await expect(page.getByTestId("agent-auto-approve")).toBeVisible();
     await expect(page.getByTestId("agent-auto-approve")).toHaveAttribute("aria-checked", "true");
-    await expect(page.getByTestId("agent-auto-approve")).toHaveAttribute(
-      "title",
-      "Review asks before applying changes. Auto-approve applies game edits and new tests. Existing test edits need review.",
+    await expect(page.getByTestId("agent-auto-approve")).toContainText(
+      "Game changes and new tests go in at once. Changes to your existing tests still wait for Apply.",
     );
     await page.evaluate(() => {
       const panel = document.querySelector("[data-testid=workspace-agent-panel]")!;
@@ -1246,7 +1244,7 @@ for (const width of [1440, 390])
       );
     });
     await start(page, "openai", false);
-    await page.getByRole("radio", { name: "Auto-approve", exact: true }).click();
+    await page.getByTestId("agent-auto-approve").click();
     await creatorSavesTests(page, [
       { name: "Open door", room: 1, steps: [], expect: { score: 99 } },
       { name: "Treasure", room: 1, steps: [], expect: { score: 99 } },
