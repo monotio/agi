@@ -14,6 +14,7 @@ the tools give it enough feedback to correct mistakes.
 | Production effort | `npm --prefix evals run eval:effort` | Complete app Genesis runs, startup payloads, cost, repairs and playable output              |
 | Genesis matrix    | `npm run eval:matrix`                | Cost, content, picture priority and control lines, and brief coverage per run               |
 | Game quality      | `npm run eval:quality`               | What a scripted player finds in a finished game: ending, points, exits and scenery          |
+| Room pictures     | `npm run eval:judge`                 | Whether another company's model finds the hero, the exits and the things in each picture    |
 
 ## Offline verification
 
@@ -43,7 +44,7 @@ the final reply) is graded by the under-fetch rule against `expectedUnviewed`.
 Choose a provider and model explicitly and set its API key in the environment.
 Live runs are billed to that provider account. A paid run takes consent on the
 command line: every runner calls a provider only with both `--live` and
-`--budget-usd <cap>` (`evals/lib/live-guard.ts`), and
+`--budget-usd <cap>`, for the picture judge `--max-usd <cap>` (`evals/lib/live-guard.ts`), and
 the promptfoo comparisons need `EVAL_LIVE=1` with `EVAL_RUN_BUDGET_USD` (the effort
 comparison: `EVAL_EFFORT_RUN_BUDGET_USD`). Without them a runner says what it would
 have run and exits non-zero; `tests/live-guard.test.ts` spawns each one with keys
@@ -177,6 +178,14 @@ route back, and "stuck" scenes where nothing can be done. `--out <dir>` keeps a 
 room and the way to the end. The marks find faults; whether a game is fun takes people.
 `tests/game-quality.test.ts` breaks a small finished game on purpose and checks that the right
 measure is marked.
+
+`npm run eval:judge -- <game-folder|game.zip|picture-folder> --out <dir> --live --max-usd <cap>` asks
+a model of another company than the one that made the game five questions about the picture of each
+room, one at a time: where the hero is, where to leave, what to touch, whether something floats or
+covers another thing wrongly, and whether the picture shows the place the game describes. "Cannot
+tell" is no pass. Its score from 1 to 5 can be compared with a person's, and only that comparison
+shows whether to trust it. `--dry-run` draws the pictures free, and `tests/picture-judge.test.ts`
+plays it with made-up replies.
 
 A new game opens with one room and builds the others as the player walks in, so its ending is
 usually "not built". `fixtures/briefs/two-room-game.md` asks for a whole small game at once.

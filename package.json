@@ -70,6 +70,7 @@
     "eval:cache": "node --experimental-strip-types evals/cache-probe.ts",
     "eval:matrix": "node --experimental-strip-types evals/genesis-matrix.ts",
     "eval:quality": "node --experimental-strip-types evals/game-quality.ts",
+    "eval:judge": "node --experimental-strip-types evals/picture-judge.ts",
     "eval:snapshot": "node --experimental-strip-types evals/snapshot-genesis.ts",
     "fixtures:audit": "node --experimental-strip-types scripts/audit-fixtures.ts",
     "conformance": "node --experimental-strip-types scripts/conformance.ts",

@@ -23,6 +23,8 @@ export interface LiveRun {
   readonly plan: string;
   /** The harness's offline form: "--dry-run", "--provider stub", "--provider fake". */
   readonly offline: string;
+  /** The option that gives the cap, when it is not `--budget-usd`. */
+  readonly cap?: string;
 }
 
 /** The validated cap, or a LiveRunRefused naming the missing consent. */
@@ -32,7 +34,7 @@ export function assertLiveRun(run: LiveRun): number {
   if (run.live && budgetOk) return budget;
   const missing = [
     ...(run.live ? [] : ["--live"]),
-    ...(budgetOk ? [] : ["--budget-usd <cap in USD>"]),
+    ...(budgetOk ? [] : [`${run.cap ?? "--budget-usd"} <cap in USD>`]),
   ];
   throw new LiveRunRefused(
     `Refusing to call a paid provider: this would run ${run.plan}, billed to the key's account. ` +

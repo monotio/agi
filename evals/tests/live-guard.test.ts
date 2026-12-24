@@ -39,6 +39,10 @@ test("the guard needs both --live and --budget-usd, whatever the environment hol
   assert.throws(() => assertLiveRun({ ...base, live: true, budgetUsd: 0 }), LiveRunRefused);
   assert.equal(assertLiveRun({ ...base, live: true, budgetUsd: 2.5 }), 2.5);
   assert.throws(
+    () => assertLiveRun({ ...base, live: true, budgetUsd: NaN, cap: "--max-usd" }),
+    /Add --max-usd <cap in USD>/,
+  );
+  assert.throws(
     () => assertLiveEnv({ ...KEYS, EVAL_BUDGET: "3" }, "EVAL_BUDGET", "x"),
     /EVAL_LIVE=1/,
   );
@@ -98,6 +102,10 @@ const HARNESSES: readonly { file: string; args: (dir: string) => string[] }[] = 
   {
     file: "evals/picture-fidelity.ts",
     args: () => ["--provider", "openai", "--budget-usd", "1"],
+  },
+  {
+    file: "evals/picture-judge.ts",
+    args: (dir) => [dir, "--out", join(dir, "judge"), "--max-usd", "1"],
   },
 ];
 
