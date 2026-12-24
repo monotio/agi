@@ -1,0 +1,261 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { assembleLogic, AssemblerError } from "../src/logic/assembler.ts";
+import { createLogicLspServer } from "../src/logic/lspServer.ts";
+import type { LspOperations } from "../src/logic/lspTypes.ts";
+import { createProjectLogicLanguageSnapshot } from "../src/authoring/projectLanguage.ts";
+import { executeAgentTool } from "../src/agent/tools.ts";
+import { createAgentSessionState } from "../src/agent/agentState.ts";
+import { PROFILES } from "../src/runtime/profile.ts";
+
+/**
+ * A mistake names its line and the next step, in the same words for the
+ * editor, a language client and the agent. Expected text is written by hand.
+ */
+const words = [
+  ["look", 100],
+  ["open", 101],
+  ["door", 102],
+] as const;
+const profile = PROFILES["2.936"];
+const dictionary = new Map(words);
+const uri = "agi-project:///logic.1.lgc";
+
+function editor(source: string) {
+  return createProjectLogicLanguageSnapshot({ source, profile, dictionary, bindings: {} });
+}
+function apply(source: string, edit: { start: number; end: number; text: string }) {
+  return source.slice(0, edit.start) + edit.text + source.slice(edit.end);
+}
+
+/** Source, the marked text, the message, and the source after its quick fix. */
+const MISTAKES: readonly (readonly [string, string, string, string?])[] = [
+  [
+    'set(f30)\nprint("Hi.");',
+    ")",
+    "Line 1: Add ; at the end of this line.",
+    'set(f30);\nprint("Hi.");',
+  ],
+  ["set(f30) reset(f31);", "reset", "Line 1: Add ; before reset.", "set(f30); reset(f31);"],
+  ['print("Hi.";', ";", "Line 1: Add ) before the ;.", 'print("Hi.");'],
+  ['print "Hi.");', '"Hi."', "Line 1: Add ( after print.", 'print( "Hi.");'],
+  ["sound(5 f30);", "f30", "Line 1: Add , before f30.", "sound(5, f30);"],
+  ["set(f30));", ")", "Line 1: This ) has no matching (. Remove it.", "set(f30);"],
+  ["if (isset(f30))\n  set(f31);", ")", "Line 1: Put the commands for this if between { and }."],
+  [
+    "if (isset(f30)) {\n  set(f31);",
+    "{",
+    "Line 1: This { has no matching }. Add } after its last command.",
+  ],
+  [
+    "if (isset(f30)) {\n  set(f31);\n}\n}",
+    "}",
+    "Line 4: This } has no matching {. Remove it.",
+    "if (isset(f30)) {\n  set(f31);\n}\n",
+  ],
+  [
+    "new_room(2);",
+    "new_room",
+    "Line 1: There is no action 'new_room'. Did you mean new.room?",
+    "new.room(2);",
+  ],
+  [
+    'Print("Hi.");',
+    "Print",
+    "Line 1: There is no action 'Print'. Did you mean print?",
+    'print("Hi.");',
+  ],
+  ["isset(f30);", "isset", "Line 1: The condition 'isset' belongs inside if ( )."],
+  [
+    "if (set(f30)) { return; }",
+    "set",
+    "Line 1: The action 'set' belongs on its own line, outside if ( ).",
+  ],
+  [
+    "sound(5);",
+    "sound",
+    "Line 1: The action 'sound' needs 2 values, and this has 1: sound(resource, flag).",
+  ],
+  ['get("key");', '"key"', "Line 1: get needs an object, such as i1, in place of text."],
+  [
+    "get(key);",
+    "key",
+    "Line 1: Nothing is named key. Check the spelling, or give an object this name.",
+  ],
+  [
+    "print(Hello there);",
+    "Hello",
+    'Line 1: Nothing is named Hello. Put text in quotes: "Hello there".',
+    'print("Hello there");',
+  ],
+  [
+    "if (said(open)) { return; }",
+    "open",
+    'Line 1: Nothing is named open. Put words in quotes: "open".',
+    'if (said("open")) { return; }',
+  ],
+  [
+    'if (said("open", "dor")) { return; }',
+    '"dor"',
+    "Line 1: The word 'dor' is not in the dictionary. Add it to WORDS, or use door.",
+  ],
+  [
+    "#define lamp_lit f40\nset(lamp_lt);",
+    "lamp_lt",
+    "Line 2: No flag is named lamp_lt. Did you mean lamp_lit?",
+    "#define lamp_lit f40\nset(lamp_lit);",
+  ],
+  ['print("Hi.);\nreturn;', '"Hi.);', 'Line 1: Add " where this text ends.'],
+  ["print(“Hi.”);", "“Hi.”", 'Line 1: Put text in straight double quotes: "Hi.".', 'print("Hi.");'],
+  [
+    "if (v30 = 5) { return; }",
+    "=",
+    "Line 1: Use == to compare. One = changes a variable.",
+    "if (v30 == 5) { return; }",
+  ],
+  [
+    "if (v30) { return; }",
+    "v30",
+    "Line 1: v30 is a variable. Compare it with a number, such as v30 > 0.",
+  ],
+  ["if (o1) { return; }", "o1", "Line 1: Write a condition here, such as isset(f30) or v30 == 5."],
+  [
+    "#define lamp_lit 40\nif (lamp_lit) { return; }",
+    "lamp_lit",
+    "Line 2: Write isset(lamp_lit) to test a flag.",
+    "#define lamp_lit 40\nif (isset(lamp_lit)) { return; }",
+  ],
+  ["f30 = 1;", "f30", "Line 1: f30 is a flag. Use set(f30) or reset(f30)."],
+  ["v30 = 300;", "300", "Line 1: This number is too high. Use 0 to 255."],
+  ["goto start;", "goto", "Line 1: No label is named start. Add start: where the jump lands."],
+  [
+    "while (isset(f30)) {\n  set(f31);\n}",
+    "while",
+    "Line 1: LOGIC has no while. It runs again every cycle, so use if.",
+  ],
+  [
+    "#define ego o0\ndraw(ego);",
+    "o0",
+    "Line 1: Write the number alone: #define ego 0.",
+    "#define ego 0\ndraw(ego);",
+  ],
+];
+
+for (const [source, marked, message, repaired] of MISTAKES)
+  test(`${JSON.stringify(source)} reads: ${message}`, () => {
+    assert.throws(
+      () => assembleLogic(source, { profile, dictionary }),
+      (error) => error instanceof AssemblerError && error.message === message,
+    );
+    const { diagnostics, quickFixes } = editor(source);
+    assert.deepEqual(
+      diagnostics.map((entry) => entry.message),
+      [message],
+      "one mistake gives one message",
+    );
+    assert.equal(source.slice(diagnostics[0]!.start, diagnostics[0]!.end), marked);
+    const server = createLogicLspServer({
+      project: { profileId: "2.936", words, bindings: {}, documents: { "logic:1": { source } } },
+    });
+    const { items } = server.handle({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "textDocument/diagnostic",
+      params: { textDocument: { uri } },
+    })!.result as LspOperations["textDocument/diagnostic"];
+    assert.deepEqual(
+      items!.map((entry) => entry.message),
+      [message],
+    );
+    const [fix] = quickFixes().filter((entry) => !entry.binding && entry.title !== CONSTANT);
+    assert.equal(fix && apply(source, fix.edits[0]!), repaired);
+    if (repaired) assembleLogic(repaired, { profile, dictionary });
+  });
+const CONSTANT = "Define as a constant in this file…";
+
+test("the agent reads the same line and advice as the editor", () => {
+  const result = executeAgentTool(createAgentSessionState(), "write_logic", {
+    room: 2,
+    source: 'print("Hi.");\nnew_room(2);',
+  });
+  assert.match(
+    result.error ?? "",
+    /Line 2: There is no action 'new_room'\. Did you mean new\.room\?/,
+  );
+});
+
+test("an editor lists every mistake in reading order, and a skipped block adds none", () => {
+  const source = [
+    "if (door_open) {",
+    "  prnt(1);",
+    "  set(f30)",
+    '  if (said("dor")) { sound(1); }',
+    "}",
+    "while (isset(f30)) {",
+    "  goto nowhere;",
+    "}",
+    "v30 = 999;",
+  ].join("\n");
+  assert.deepEqual(
+    editor(source).diagnostics.map((entry) => entry.line),
+    [1, 2, 3, 4, 4, 6, 9],
+  );
+});
+
+test("a LOGIC full of mistakes lists the first hundred", () => {
+  for (const line of ["v30 = 300;", "goto nowhere;"]) {
+    const { diagnostics } = editor(`${line}\n`.repeat(400));
+    assert.equal(diagnostics.length, 100, line);
+    assert.equal(diagnostics.at(-1)?.line, 100);
+  }
+});
+
+test("a forgotten brace or quote never advises removing the braces and else that follow", () => {
+  const rest = "\n  set(f31);\n} else {\n  set(f34);\n}\n";
+  for (const [header, message] of [
+    ["if (isset(f30))", "Line 1: Put the commands for this if between { and }."],
+    ["if ((isset(f30)) {", "Line 1: Add ) before the {."],
+    ['if (said("look)) {', 'Line 1: Add " where this text ends.'],
+    ['if (said(look")) {', 'Line 1: Add " where this text ends.'],
+    ["while (isset(f30)) {", "Line 1: LOGIC has no while. It runs again every cycle, so use if."],
+  ] as const)
+    assert.deepEqual(
+      editor(header + rest).diagnostics.map((entry) => entry.message),
+      [message],
+    );
+});
+
+test("a line that asks for another file is named first when a name is missing, and only warns when nothing is", () => {
+  const message =
+    "Line 2: LOGIC cannot read other files. Copy the lines of defines.txt here, then remove this line.";
+  const source = 'print("Hi.");\n#include "defines.txt"\nset(lamp_lit);';
+  assert.throws(
+    () => assembleLogic(source, { profile, dictionary }),
+    (error) => error instanceof AssemblerError && error.message === message,
+  );
+  assert.deepEqual(
+    editor(source).diagnostics.map((entry) => [entry.severity, entry.line]),
+    [
+      ["error", 2],
+      ["error", 3],
+    ],
+  );
+  const harmless = 'print("Hi.");\n#include "defines.txt"\nset(f30);';
+  assert.deepEqual(
+    editor(harmless).diagnostics.map((entry) => [entry.severity, entry.message]),
+    [["warning", message]],
+  );
+  // A plain mistake is its own cause, so the agent hears about that one.
+  const missing = 'print("Hi.")\n#include "defines.txt"\nset(f30);';
+  assert.throws(
+    () => assembleLogic(missing, { profile, dictionary }),
+    /^AssemblerError: Line 1: Add ; at the end of this line\.$/,
+  );
+  assert.deepEqual(
+    editor(missing).diagnostics.map((entry) => [entry.severity, entry.line]),
+    [
+      ["error", 1],
+      ["warning", 2],
+    ],
+  );
+});

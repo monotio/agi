@@ -474,7 +474,7 @@ for (const cause of [
       )
         assert.match(
           text,
-          /^The agent stopped after this error: .*sparkle.*\. Ask again, or describe the change differently\.$/,
+          /^The agent stopped after this error: .*sparkle.*[.…] Ask again, or describe the change differently\.$/,
         );
       else if (cause === "a test run with bad arguments")
         assert.match(
@@ -489,7 +489,7 @@ for (const cause of [
       else if (cause === "withdrawn after an error")
         assert.match(
           text,
-          /^The agent withdrew its changes after this error: .*sparkle.*\. Ask again, or describe the change differently\.$/,
+          /^The agent withdrew its changes after this error: .*sparkle.*[.…] Ask again, or describe the change differently\.$/,
         );
       else
         assert.equal(

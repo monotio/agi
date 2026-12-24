@@ -75,8 +75,18 @@ The editor offers **Move text to #message** and **Put text inline**.
 allocate slots automatically. `#message N` declares an absent slot;
 `#message N ""` declares a present empty message. Message characters represent
 bytes. String escapes are `\n`, `\r`, `\\`, `\"` and `\xNN`; keep literal text
-on one source line. Other `#` directive lines are ignored by the lexer; source
-includes and macros belong outside this dialect.
+on one source line. An `#include` line is skipped with a warning that names it;
+copy the lines you need into the LOGIC. Other lines that start with `#` read as
+comments.
+
+## Mistakes
+
+A message names the line and the next step, such as
+`Line 4: Add ; at the end of this line.` or
+`Line 7: There is no action 'new_room'. Did you mean new.room?` The LOGIC editor,
+the language server and the agent show the same text. The editor lists every
+mistake in the LOGIC, and **Quick fix…** offers the edit where one edit repairs
+the line.
 
 ## Conditions
 

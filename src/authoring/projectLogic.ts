@@ -82,8 +82,12 @@ export function compileProjectLogic(
     // Preserve prelude diagnostics as generated-source errors; only authored
     // lines can be translated back into the document the caller is editing.
     if (!(error instanceof AssemblerError) || error.line <= generated.length) throw error;
-    const detail = error.message.slice(`${error.line}:${error.col}: `.length);
-    throw new AssemblerError(detail, error.line - generated.length, error.col);
+    throw new AssemblerError(error.detail, {
+      line: error.line - generated.length,
+      col: error.col,
+      start: error.start - expansion.authoredStart,
+      end: error.end - expansion.authoredStart,
+    });
   }
 }
 

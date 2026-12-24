@@ -4,10 +4,10 @@
  * to their documents. Browser workers and local protocol adapters share this
  * service; it never writes documents, saves a project or changes a running game.
  */
-import { assembleLogic, AssemblerError } from "./assembler.ts";
+import { assembleLogic, AssemblerError, logicMistakes } from "./assembler.ts";
 import { commandReference } from "./commandReference.ts";
 import { quoteLogicString } from "./quote.ts";
-import { analyzeLogicSyntax, scanLogicTokens, type Token } from "./syntax.ts";
+import { analyzeLogicSyntax, mistake, scanLogicTokens, type Token } from "./syntax.ts";
 import { collectLogicResourceUses } from "./resourceUses.ts";
 import { collectLogicOperands, numberedOperandKind, BINDING_KINDS } from "./languageOperands.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
@@ -34,54 +34,25 @@ export function createLogicLanguageSnapshot(input: {
   const profile = { ...input.profile };
   const dictionary = new Map(input.dictionary);
   const builtins = input.builtins ?? systemBindings();
-  const syntax = analyzeLogicSyntax(source, builtins);
+  const syntax = analyzeLogicSyntax(source, builtins, profile);
   const commands = commandReference(profile);
   const operands = collectLogicOperands(syntax, commands, profile, builtins);
   const byName = new Map(commands.map((command) => [command.name, command]));
-  const diagnostics = syntax.diagnostics.map((entry) => {
-    const kind = operandKindAt(entry.start);
-    return {
-      ...entry,
-      message: entry.message.replace(
-        "Nothing is named",
-        kind === "f"
-          ? "No flag is named"
-          : kind === "v"
-            ? "No variable is named"
-            : "Nothing is named",
-      ),
-      severity: "error" as "error" | "warning",
-    };
-  });
   let payload: Uint8Array | undefined;
-  if (!diagnostics.length) {
-    try {
-      const compiled = assembleLogic(source, { profile, dictionary, builtins });
-      payload = compiled.payload;
-      diagnostics.push(
-        ...compiled.diagnostics.map((entry) => ({ ...entry, severity: "warning" as const })),
-      );
-    } catch (error) {
-      if (!(error instanceof AssemblerError)) throw error;
-      const token = syntax.tokens.find(
-        (entry) => entry.line === error.line && entry.col === error.col,
-      );
-      let start = token?.start;
-      if (start === undefined) {
-        start = 0;
-        for (let line = 1; line < error.line; line++) start = source.indexOf("\n", start) + 1;
-        start = Math.min(source.length, start + error.col - 1);
-      }
-      diagnostics.push({
-        message: error.message,
-        line: error.line,
-        col: error.col,
-        start,
-        end: token?.end ?? Math.min(source.length, start + 1),
-        severity: "error",
-      });
-    }
+  let mistakes: ReturnType<typeof logicMistakes> = [];
+  let warnings: readonly ReturnType<typeof mistake>[] = [];
+  try {
+    ({ payload, diagnostics: warnings } = assembleLogic(source, { profile, dictionary, builtins }));
+  } catch (error) {
+    if (!(error instanceof AssemblerError)) throw error;
+    mistakes = logicMistakes(syntax, { profile, dictionary });
+    if (!mistakes.length) mistakes = [mistake(error)];
+    if (!mistakes.some((entry) => entry.unknown)) warnings = syntax.includes;
   }
+  const diagnostics: (ReturnType<typeof mistake> & { severity: "error" | "warning" })[] = [
+    ...mistakes.map((entry) => ({ ...entry, severity: "error" as const })),
+    ...warnings.map((entry) => ({ ...entry, severity: "warning" as const })),
+  ];
 
   function checkOffset(offset: number): void {
     if (!Number.isInteger(offset) || offset < 0 || offset > source.length)
@@ -110,17 +81,6 @@ export function createLogicLanguageSnapshot(input: {
       previous = token;
     }
     return { frames, call: [...frames].reverse().find((frame) => byName.has(frame.name)) };
-  }
-
-  function operandKindAt(offset: number) {
-    checkOffset(offset);
-    const context = contextAt(offset);
-    if (context.call)
-      return numberedOperandKind(byName.get(context.call.name)!, context.call.parameter);
-    const index = syntax.tokens.findIndex((token) => token.start <= offset && token.end > offset);
-    const next = syntax.tokens[index + 1];
-    if (next && ["=", "==", "!=", "<", ">", "<=", ">="].includes(next.text)) return "v";
-    return undefined;
   }
 
   function completeAt(offset: number) {
@@ -506,7 +466,6 @@ export function createLogicLanguageSnapshot(input: {
     operands,
     resourceUses: collectLogicResourceUses(source, profile, syntax),
     operandAt,
-    operandKindAt,
     diagnostics: Object.freeze(diagnostics.map((entry) => Object.freeze(entry))),
     completeAt,
     signatureAt,

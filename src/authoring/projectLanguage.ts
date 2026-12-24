@@ -1,6 +1,6 @@
 /** Project-aware language operations retain authored ranges and binding ownership. */
 import { createLogicLanguageSnapshot } from "../logic/language.ts";
-import { analyzeLogicSyntax } from "../logic/syntax.ts";
+import { analyzeLogicSyntax, atLine } from "../logic/syntax.ts";
 import type { NumberedOperand } from "../logic/languageOperands.ts";
 import { systemBindings, systemName } from "../logic/systemNames.ts";
 import { expandProjectLogic, projectNameDiagnostics } from "./projectLogic.ts";
@@ -30,15 +30,14 @@ export function createProjectLogicLanguageSnapshot(
     .filter((entry) => entry.start >= base)
     .map((entry) => {
       const line = entry.line - expansion.generated.length;
-      const prefix = `${entry.line}:${entry.col}: `;
+      const { fix } = entry;
       return Object.freeze({
         ...entry,
         line,
         start: entry.start - base,
         end: entry.end - base,
-        message: entry.message.startsWith(prefix)
-          ? `${line}:${entry.col}: ${entry.message.slice(prefix.length)}`
-          : entry.message,
+        ...(fix ? { fix: { ...fix, start: fix.start - base, end: fix.end - base } } : {}),
+        message: entry.message.replace(atLine(entry.line, ""), atLine(line, "")),
       });
     });
   diagnostics.push(
@@ -169,58 +168,48 @@ export function createProjectLogicLanguageSnapshot(
       edits: { start: number; end: number; text: string }[];
       binding?: { name: string; kind: "flag" | "variable"; num: number };
     }[] = [];
-    const tokens = analyzeLogicSyntax(source).tokens;
     for (const diagnostic of diagnostics) {
-      const unknown = /(?:Nothing|No flag|No variable) is named ([a-zA-Z_.][a-zA-Z0-9_.]*)\./.exec(
-        diagnostic.message,
-      );
-      if (unknown && !Object.hasOwn(input.bindings, unknown[1]!)) {
-        const name = unknown[1]!;
-        const kind = language.operandKindAt(expandedOffset(diagnostic.start));
-        let num: number | undefined = 0;
-        if (kind === "f" || kind === "v") {
-          const canonical = kind === "f" ? "flag" : "variable";
-          const used = new Set([
-            ...projectOperands
-              .filter((operand) => operand.kind === kind)
-              .map((operand) => operand.num),
-            ...Object.values(input.bindings)
-              .filter((binding) => binding.kind === canonical)
-              .map((binding) => binding.num),
-          ]);
-          num = Array.from({ length: 256 }, (_, number) => number).find(
-            (number) => !systemName(kind, number) && !used.has(number),
-          );
-          if (num !== undefined && /^[a-z][a-z0-9_]{0,63}$/.test(name))
-            fixes.push({
-              title: `Create ${canonical} ${name} (${kind === "f" ? "Flag" : "Variable"} ${num})`,
-              diagnostic,
-              binding: { name, kind: canonical, num },
-              edits: [],
-            });
-        }
-        if (num !== undefined)
+      const { fix, unknown } = diagnostic;
+      if (fix)
+        fixes.push({
+          title: !fix.text
+            ? `Remove ${source.slice(fix.start, fix.end)}`
+            : fix.start === fix.end
+              ? `Add ${fix.text}`
+              : `Change to ${fix.text}`,
+          diagnostic,
+          edits: [fix],
+        });
+      if (!unknown || Object.hasOwn(input.bindings, unknown.name)) continue;
+      const { name, kind } = unknown;
+      let num: number | undefined = 0;
+      if (kind) {
+        const canonical = kind === "f" ? "flag" : "variable";
+        const used = new Set([
+          ...projectOperands
+            .filter((operand) => operand.kind === kind)
+            .map((operand) => operand.num),
+          ...Object.values(input.bindings)
+            .filter((binding) => binding.kind === canonical)
+            .map((binding) => binding.num),
+        ]);
+        num = Array.from({ length: 256 }, (_, number) => number).find(
+          (number) => !systemName(kind, number) && !used.has(number),
+        );
+        if (num !== undefined && /^[a-z][a-z0-9_]{0,63}$/.test(name))
           fixes.push({
-            title: "Define as a constant in this file…",
+            title: `Create ${canonical} ${name} (${kind === "f" ? "Flag" : "Variable"} ${num})`,
             diagnostic,
-            edits: [{ start: 0, end: 0, text: `#define ${name} ${num}\n` }],
+            binding: { name, kind: canonical, num },
+            edits: [],
           });
       }
-      if (/expected ;/.test(diagnostic.message)) {
-        const previous = tokens
-          .filter((token) => token.end <= diagnostic.start && token.type !== "eof")
-          .at(-1);
-        if (previous) {
-          const changed = source.slice(0, previous.end) + ";" + source.slice(previous.end);
-          const result = createProjectLogicLanguageSnapshot({ ...input, source: changed });
-          if (result.diagnostics.length < diagnostics.length)
-            fixes.push({
-              title: "Insert semicolon",
-              diagnostic,
-              edits: [{ start: previous.end, end: previous.end, text: ";" }],
-            });
-        }
-      }
+      if (num !== undefined)
+        fixes.push({
+          title: "Define as a constant in this file…",
+          diagnostic,
+          edits: [{ start: 0, end: 0, text: `#define ${name} ${num}\n` }],
+        });
     }
     return fixes;
   }

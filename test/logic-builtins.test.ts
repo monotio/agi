@@ -70,7 +70,7 @@ test("completion inserts built-in names once and project bindings take precedenc
         ...context,
         bindings: { room: { kind: "variable", num: 0 } },
       }),
-    /Nothing is named/,
+    /No variable is named/,
   );
 });
 
@@ -255,7 +255,7 @@ test("renaming a project binding cannot claim another built-in slot", () => {
 test("only declared built-in identifiers resolve", () => {
   assert.throws(
     () => assembleLogic("increment(constructor); return;", context),
-    /Nothing is named/,
+    /No variable is named/,
   );
 });
 

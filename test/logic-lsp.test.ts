@@ -469,7 +469,7 @@ test("didOpen publishes versioned semantic diagnostics and full changes update t
       first.diagnostics.some(
         (entry: Diagnostic) =>
           entry.severity === DiagnosticSeverity.Error &&
-          /unknown action/.test(diagnosticMessage(entry)),
+          /There is no action/.test(diagnosticMessage(entry)),
       ),
     );
     assert.equal(first.diagnostics[0]!.range.start.line, 0);
@@ -489,7 +489,7 @@ test("didOpen publishes versioned semantic diagnostics and full changes update t
       () => published(server, uri, (p) => p.version === 3 && p.diagnostics.length > 0),
       server,
     );
-    assert.match(diagnosticMessage(third.diagnostics[0]!), /unknown action/);
+    assert.match(diagnosticMessage(third.diagnostics[0]!), /There is no action/);
   } finally {
     await shutdown(server);
   }
@@ -686,9 +686,7 @@ test("positions count UTF-16 code units across astral characters", async () => {
       () => published(server, uri, (p) => p.version === 1 && p.diagnostics.length > 0),
       server,
     );
-    const diagnostic = params.diagnostics.find((entry) =>
-      /expected ;/.test(diagnosticMessage(entry)),
-    )!;
+    const diagnostic = params.diagnostics.find((entry) => /Add ;/.test(diagnosticMessage(entry)))!;
     // 'print("😀") ' is 12 UTF-16 code units; the emoji contributes two.
     assert.deepEqual(diagnostic.range.start, { line: 0, character: 12 });
     assert.deepEqual(diagnostic.range.end, { line: 0, character: 15 });
@@ -1099,13 +1097,16 @@ test("code actions define missing names and repair syntax using compiler diagnos
       range: missing.diagnostics[0]!.range,
       context: { diagnostics: missing.diagnostics },
     })) as { title: string; edit: WorkspaceEdit }[];
-    assert.ok(repairs.some((a) => a.title === "Insert semicolon"));
-    const filtered = await server.connection.sendRequest("textDocument/codeAction", {
+    assert.ok(repairs.some((a) => a.title === "Add ;"));
+    const filtered = (await server.connection.sendRequest("textDocument/codeAction", {
       textDocument: { uri },
       range: missing.diagnostics[0]!.range,
       context: { diagnostics: missing.diagnostics, only: ["refactor"] },
-    });
-    assert.deepEqual(filtered, []);
+    })) as { title: string }[];
+    assert.deepEqual(
+      filtered.map((a) => a.title),
+      ["Move text to #message"],
+    );
   } finally {
     await shutdown(server);
   }
@@ -1465,7 +1466,7 @@ test(".lgc files attach through generic clients with another host language id", 
       () => published(server, uri, (p) => p.version === 1),
       server,
     );
-    assert.match(diagnosticMessage(diagnostics.diagnostics[0]!), /unknown action/);
+    assert.match(diagnosticMessage(diagnostics.diagnostics[0]!), /There is no action/);
   } finally {
     await shutdown(server);
   }

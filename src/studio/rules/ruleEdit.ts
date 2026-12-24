@@ -24,7 +24,6 @@ import { assembleAuthoredLogic, type AgentSessionState } from "../../agent/agent
 import { executeAuthoringTool } from "../../agent/authoringTools.ts";
 import { validateAuthoringState, type BindingKind } from "../../agent/authoringState.ts";
 import { normalizeAuthoredLogic } from "../../agent/logicText.ts";
-import { AssemblerError } from "../../logic/assembler.ts";
 import { PICTURE_ITEM_ID } from "../pictureDocument.ts";
 import {
   LOGIC_RULE_ID,
@@ -91,11 +90,7 @@ function refuse(error: string): { ok: false; error: string } {
 }
 
 function assemblyError(error: unknown): string {
-  if (error instanceof AssemblerError) {
-    const detail = error.message.slice(`${error.line}:${error.col}: `.length);
-    return `The room's logic would not assemble: ${detail} (line ${error.line}).`;
-  }
-  return `The room's logic would not assemble: ${error instanceof Error ? error.message : String(error)}`;
+  return `The room's logic would not assemble. ${error instanceof Error ? error.message : String(error)}`;
 }
 
 // ---------- Structure scan ----------

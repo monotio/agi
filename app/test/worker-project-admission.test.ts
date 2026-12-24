@@ -612,6 +612,6 @@ test("MAIN admission carries an existing exit to a missing room and refuses only
     const result = control.at(-1);
     assert.ok(result?.type === "previewUpdateResult");
     assert.equal(result.status, expected, source);
-    if (expected === "refused") assert.match(result.reason ?? "", /LOGIC 4 is absent/);
+    if (expected === "refused") assert.match(result.reason ?? "", /There is no LOGIC 4/);
   }
 });

@@ -154,7 +154,8 @@ test("error: unknown action with position", () => {
   assert.throws(
     () => assembleLogic("frobnicate(1);", { dictionary: DICT }),
     (e: unknown) =>
-      e instanceof AssemblerError && /1:1: unknown action 'frobnicate'/.test((e as Error).message),
+      e instanceof AssemblerError &&
+      /^Line 1: There is no action 'frobnicate'/.test((e as Error).message),
   );
 });
 
@@ -162,7 +163,7 @@ test("error: wrong arity", () => {
   assert.throws(
     () => assembleLogic("print(1, 2);", { dictionary: DICT }),
     (e: unknown) =>
-      e instanceof AssemblerError && /takes 1 operand\(s\), got 2/.test((e as Error).message),
+      e instanceof AssemblerError && /needs 1 value, and this has 2/.test((e as Error).message),
   );
 });
 
@@ -170,7 +171,7 @@ test("error: goto of undefined label", () => {
   assert.throws(
     () => assembleLogic("goto nowhere;", { dictionary: DICT }),
     (e: unknown) =>
-      e instanceof AssemblerError && /undefined label 'nowhere'/.test((e as Error).message),
+      e instanceof AssemblerError && /No label is named nowhere\./.test((e as Error).message),
   );
 });
 
@@ -178,14 +179,14 @@ test("error: duplicate #message", () => {
   assert.throws(
     () => assembleLogic('#message 1 "a"\n#message 1 "b"', { dictionary: DICT }),
     (e: unknown) =>
-      e instanceof AssemblerError && /duplicate #message 1/.test((e as Error).message),
+      e instanceof AssemblerError && /Another #message has number 1\./.test((e as Error).message),
   );
 });
 
 test("error: message 0 rejected", () => {
   assert.throws(
     () => assembleLogic('#message 1 "a"\nprint(m0);', { dictionary: DICT }),
-    (e: unknown) => e instanceof AssemblerError && /1-based/.test((e as Error).message),
+    (e: unknown) => e instanceof AssemblerError && /go from 1 to 255/.test((e as Error).message),
   );
 });
 
@@ -193,7 +194,7 @@ test("error: an unknown name is reported plainly", () => {
   assert.throws(
     () => assembleLogic("set(door);", { dictionary: DICT }),
     (e: unknown) =>
-      e instanceof AssemblerError && /Nothing is named door\./.test((e as Error).message),
+      e instanceof AssemblerError && /No flag is named door\./.test((e as Error).message),
   );
 });
 
@@ -229,7 +230,7 @@ test("error: duplicate label across nesting levels", () => {
   assert.throws(
     () => assembleLogic("dup:\nif (isset(f1)) { dup: return; }", { dictionary: DICT }),
     (e: unknown) =>
-      e instanceof AssemblerError && /duplicate label 'dup'/.test((e as Error).message),
+      e instanceof AssemblerError && /Another label is named dup\./.test((e as Error).message),
   );
 });
 
@@ -315,7 +316,8 @@ test("every byte 0..255 round-trips through a message losslessly", () => {
 test("error: a raw newline inside a string is still rejected", () => {
   assert.throws(
     () => assembleLogic('#message 1 "a\nb"', { dictionary: DICT }),
-    (e: unknown) => e instanceof AssemblerError && /unterminated string/.test((e as Error).message),
+    (e: unknown) =>
+      e instanceof AssemblerError && /Add " where this text ends/.test((e as Error).message),
   );
 });
 
@@ -323,7 +325,7 @@ test("error: unknown escape names the offending character", () => {
   assert.throws(
     () => assembleLogic('#message 1 "a\\q"', { dictionary: DICT }),
     (e: unknown) =>
-      e instanceof AssemblerError && /unknown escape '\\q'/.test((e as Error).message),
+      e instanceof AssemblerError && /\\q has no meaning in text/.test((e as Error).message),
   );
 });
 
@@ -456,7 +458,7 @@ test("AGI Studio spellings assemble to the canonical commands", () => {
       error instanceof AssemblerError &&
       error.line === 2 &&
       error.col === 14 &&
-      /0\.\.255/.test(error.message),
+      /Use 0 to 255/.test(error.message),
   );
   // A game that defines the word keeps its own meaning.
   const rol = new Map([

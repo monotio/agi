@@ -46,7 +46,7 @@ test("#define aliases stay numeric constants; only a vN ref is a variable", () =
       e instanceof AssemblerError &&
       e.line === 2 &&
       e.col === 5 &&
-      /unsupported comparison operands \(num == v\)/.test(e.message),
+      /Compare a variable with a number/.test(e.message),
   );
   // On the right the constant is fine: v1 == STEP lowers to equaln(v1, 7).
   //   ff 01 01 07 ff | 01 00 | 00   — false-delta 1 skips the 1-byte return.

@@ -1245,12 +1245,7 @@ function roomSourceOf(
   try {
     return { ok: true, key, source: doc, room: parseRoomSource(doc, env.bindings) };
   } catch (error) {
-    const detail =
-      error instanceof AssemblerError
-        ? `${error.message} (line ${error.line})`
-        : error instanceof Error
-          ? error.message
-          : String(error);
+    const detail = error instanceof Error ? error.message : String(error);
     return refuse(
       env.kind,
       env.label,

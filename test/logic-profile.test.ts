@@ -16,7 +16,7 @@ describe("profile-selected logic bytecode", () => {
       const payload = buildLogicResource(code, []);
       assert.deepEqual(disassembleLogicWarnings(payload, opts), []);
       assert.deepEqual(assembleLogic(disassembleLogic(payload, opts), opts).code, code);
-      assert.throws(() => assembleLogic("quit(1); return;", opts), /takes 0 operand/);
+      assert.throws(() => assembleLogic("quit(1); return;", opts), /needs no values/);
     });
   }
 
@@ -46,15 +46,15 @@ describe("profile-selected logic bytecode", () => {
   it("rejects actions beyond an early profile's range", () => {
     assert.throws(
       () => assembleLogic("set.menu(1);", { dictionary, profile: PROFILES["2.230"] }),
-      /not available.*2\.230/,
+      /interpreter, 2\.230, lacks/,
     );
     assert.throws(
       () => assembleLogic("hold.key();", { dictionary, profile: PROFILES["2.411"] }),
-      /not available.*2\.411/,
+      /interpreter, 2\.411, lacks/,
     );
     assert.throws(
       () => assembleLogic("set.pri.base(40);", { dictionary, profile: PROFILES["2.917"] }),
-      /not available.*2\.917/,
+      /interpreter, 2\.917, lacks/,
     );
   });
 
@@ -70,7 +70,7 @@ describe("profile-selected logic bytecode", () => {
     const opts = { dictionary, profile: { ...PROFILES["2.936"], maxCondition: 0x11 } };
     assert.throws(
       () => assembleLogic("if (right.posn(o0, 0, 0, 1, 1)) { return; }", opts),
-      /not available/,
+      /lacks the/,
     );
     const payload = buildLogicResource(
       new Uint8Array([0xff, 0x12, 0, 0, 0, 1, 1, 0xff, 1, 0, 0]),
@@ -115,7 +115,7 @@ describe("profile-selected logic bytecode", () => {
       const opts = { dictionary, profile: PROFILES[id] };
       assert.throws(
         () => assembleLogic("if (click.move.pending()) { return; } return;", opts),
-        new RegExp(`not available.*${id.replace(".", "\\.")}`),
+        new RegExp(`interpreter, ${id.replace(".", "\\.")}, lacks`),
       );
     }
     // The Amiga 2.31x handler is real, so the name assembles there.
@@ -139,7 +139,11 @@ describe("profile-selected logic bytecode", () => {
       "mouse.posn(v1, v2);",
       "adj.ego.move.to.x.y(1, 2);",
     ])
-      assert.throws(() => assembleLogic(source, opts), /not available.*iigs-1\.014/, source);
+      assert.throws(
+        () => assembleLogic(source, opts),
+        /interpreter, iigs-1\.014, lacks the action|There is no action 'slow\.mouse'/,
+        source,
+      );
     // Its own 0xae is discard.sound with the sound number as an immediate.
     assert.deepEqual(
       Array.from(assembleLogic("discard.sound(3); return;", opts).code),

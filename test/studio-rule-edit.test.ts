@@ -364,7 +364,7 @@ describe("rule edits", () => {
     assert.equal(result.ok, false);
     assert.match(
       result.ok ? "" : result.error,
-      /^The room's logic would not assemble: message table full \(255 messages\) \(line \d+\)\.$/,
+      /^The room's logic would not assemble\. Line \d+: This LOGIC has 255 messages, the most it can hold\.$/,
     );
   });
 

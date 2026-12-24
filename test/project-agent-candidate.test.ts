@@ -904,7 +904,10 @@ describe("captureAgentWorkspace: defects the game already had carry forward", ()
     );
     assert.deepEqual(
       added.diagnostics.map((d) => [d.key, d.message]),
-      [["logic:8", "LOGIC 200 is absent."]].map(([key]) => [key, "LOGIC 201 is absent."]),
+      [["logic:8", "There is no LOGIC 200. Add it, or change this number."]].map(([key]) => [
+        key,
+        "There is no LOGIC 201. Add it, or change this number.",
+      ]),
     );
     // Another use of the same absent target elsewhere is new damage too.
     thrown(

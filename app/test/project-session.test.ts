@@ -1841,7 +1841,7 @@ test("room generation switches validation immediately and persists through a rej
     assert.equal(session.allowMissingRooms, false);
     assert.deepEqual(
       session.capture().diagnostics.map((d) => d.message),
-      ["LOGIC 3 is absent."],
+      ["There is no LOGIC 3. Add it, or change this number."],
     );
     // The exit was already in the project, so it warns rather than blocking edits.
     assert.equal(session.capture().diagnostics[0]?.severity, "warning");
