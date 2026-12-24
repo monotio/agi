@@ -13,6 +13,7 @@ import {
   type GuidedOutcome,
 } from "../src/authoring/guidedProject.ts";
 import { openContainer } from "../src/container/container.ts";
+import { assembleLogic } from "../src/logic/assembler.ts";
 import { parseWordsTok } from "../src/logic/words.ts";
 import { PROFILES } from "../src/runtime/profile.ts";
 import { Engine, type EngineHost } from "../src/runtime/engine.ts";
@@ -171,6 +172,22 @@ test("two things in a room keep apart, and one high up stays where it was put", 
   const coin = engine.readObjects().find(({ num }) => num === 2)!;
   assert.deepEqual([coin.x, coin.y], [20, 60]);
   assert.equal(type("get gold coin"), "Shiny.");
+});
+
+test("a thing keeps apart from what a shared LOGIC moves, as source or as bytes", () => {
+  const shared = "animate.obj(o1);\ncall(8);\nreturn;\n";
+  const inner = "animate.obj(o2);\nreturn;\n";
+  for (const compile of [
+    (source: string) => source,
+    (source: string) => assembleLogic(source, { dictionary: new Map() }).payload,
+  ]) {
+    const ctx = workspace();
+    write(ctx, "logic:8", compile(inner));
+    write(ctx, "logic:9", compile(shared));
+    const room = ctx.draft.capture().read("logic:1")!.content as string;
+    write(ctx, "logic:1", `${room}call(9);\n`);
+    assert.match(add(ctx, prepareGuidedItem(ctx, KEY)), /draw\(o3\);/);
+  }
 });
 
 test("a room can get its thing first and its hero afterwards", () => {

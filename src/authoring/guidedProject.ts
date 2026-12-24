@@ -68,6 +68,7 @@ import {
   type TestExpr,
   type Token,
 } from "../logic/syntax.ts";
+import { decodeLogicInsns } from "../logic/disassembler.ts";
 import { actionSpec, conditionSpec, SAID_ANY_WORD, SAID_REST } from "../logic/opcodes.ts";
 import { readInventoryObjects } from "./inventory.ts";
 import {
@@ -2915,15 +2916,47 @@ export interface GuidedItemInput {
   readonly response: string;
 }
 
-/** The screen objects a LOGIC animates, at any depth. */
-function animatedObjects(stmts: readonly Stmt[]): number[] {
-  return stmts.flatMap((stmt) => {
-    if (stmt.type === "if")
-      return [...animatedObjects(stmt.then), ...animatedObjects(stmt.else_ ?? [])];
-    if (stmt.type !== "action" || stmt.name !== "animate.obj") return [];
-    const ref = stmt.args[0];
-    return [ref?.kind === "o" ? ref.index : (numRef(ref) ?? 0)];
-  });
+/** Every statement of a LOGIC, at any depth. */
+function everyStatement(stmts: readonly Stmt[]): Stmt[] {
+  return stmts.flatMap((stmt) =>
+    stmt.type === "if"
+      ? [stmt, ...everyStatement(stmt.then), ...everyStatement(stmt.else_ ?? [])]
+      : [stmt],
+  );
+}
+
+/** The actions of a LOGIC, each with its first number, from its source or from its bytes. */
+function numberedActions(env: Env, num: number): { name?: string; first: number }[] {
+  const document = env.documents[`logic:${num}`];
+  if (document === undefined) return [];
+  try {
+    if (typeof document !== "string")
+      return decodeLogicInsns(document, { profile: env.profile }).map(({ name, args }) => ({
+        ...(name ? { name } : {}),
+        first: args?.[0] ?? 0,
+      }));
+    return everyStatement(parseRoomSource(document, env.bindings).program).flatMap((stmt) => {
+      if (stmt.type !== "action") return [];
+      const ref = stmt.args[0];
+      return [{ name: stmt.name, first: ref?.kind === "o" ? ref.index : (numRef(ref) ?? 0) }];
+    });
+  } catch {
+    return []; // An unfinished LOGIC cannot run yet.
+  }
+}
+
+/** A screen object that nothing animates in this room, in LOGIC 0 or in a LOGIC they call. */
+function freeScreenObject(env: Env, room: number): number {
+  const running = new Set([0, room]);
+  const taken = new Set<number>();
+  for (const logic of running)
+    for (const { name, first } of numberedActions(env, logic)) {
+      if (name === "animate.obj") taken.add(first);
+      else if (name === "call") running.add(first);
+    }
+  let free = 1;
+  while (taken.has(free)) free++;
+  return free;
 }
 
 /**
@@ -3031,20 +3064,7 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
       `The picture has a walk barrier at (${x}, ${y}). Drag the ${name} to another spot.`,
     );
 
-  const taken = new Set(animatedObjects(room.program));
-  for (const [document, text] of Object.entries(env.documents)) {
-    const logic = /^logic:(\d+)$/.exec(document)?.[1];
-    if (logic === undefined || typeof text !== "string" || env.world.rooms[logic]) continue;
-    try {
-      for (const num of animatedObjects(parseRoomSource(text, env.bindings).program))
-        taken.add(num);
-    } catch {
-      /* An unfinished shared LOGIC cannot run yet. */
-    }
-  }
-  let screen = 1;
-  while (taken.has(screen)) screen++;
-  const object = `o${screen}`;
+  const object = `o${freeScreenObject(env, input.room)}`;
   const item = `i${lying ? same : items.length}`;
   const lies = `obj.in.room(${item}, current_room)`;
   const high = !entry.ok || entry.setup.horizon === "dynamic" || y <= entry.setup.horizon;
