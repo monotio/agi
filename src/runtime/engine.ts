@@ -1003,7 +1003,7 @@ export class Engine {
   private inputRow = 22;
   private statusRow = 0;
   /** Engine-owned text surface (spec "Text geometry and surfaces"). */
-  private readonly text: TextSurface;
+  private text: TextSurface;
   private readonly trace = new TraceWindow();
   /**
    * Host-armed structured trace sink. Unlike the authentic on-screen overlay,
@@ -3105,6 +3105,22 @@ export class Engine {
   }
 
   /**
+   * Read the engine as releases up to 1.3.4 showed it while an item window is open: two rows
+   * below the picture's top row (docs/fidelity.md, F-VIEWS-13). Their recordings hold that text.
+   */
+  withReleasedItemWindow<T>(read: () => T): T {
+    const modal = this.modal;
+    if (modal?.kind !== "showObj") return read();
+    const text = this.text;
+    this.text = text.withWindowAt(modal.saved, this.displayBaseRow + 2);
+    try {
+      return read();
+    } finally {
+      this.text = text;
+    }
+  }
+
+  /**
    * Replace the live edit buffer (a host that edits input in its own widget
    * mirrors it here so the input row shows what the player typed).
    */
@@ -3770,6 +3786,17 @@ export class Engine {
       return AGI_KEY.ENTER;
     }
     return null;
+  }
+
+  /**
+   * Where a recorded click lands now. A click made on the item window of a release up to 1.3.4,
+   * where `withReleasedItemWindow` reads it, moves with the window.
+   */
+  recordedClick(x: number, y: number): [number, number] {
+    const win = this.modal?.kind === "showObj" ? this.modal.saved.window : undefined;
+    if (win === undefined || this.windowHitAt(win, x, y)) return [x, y];
+    const moved = y + 8 * (win.textTop - this.displayBaseRow - 2);
+    return [x, this.windowHitAt(win, x, moved) ? moved : y];
   }
 
   /**

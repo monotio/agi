@@ -2601,6 +2601,9 @@ Amiga InsertObj is `h112+0x0000` (`2.082`) / `h149+0x0000` (`2.176..2.333`).
   row or column differs from `-1`. Those words ship as `-1`, and only the shared routine behind
   `print.at` and `print.at.v` writes them: it sets them, calls the box and puts `-1` back. `2.001`
   has no such words, and its builder (`0x1b41`) always centers.
+  Releases 1.2.5 to 1.3.4 put the window's first text row two rows below the picture's top row.
+  Their recordings hold a check value of that text and the clicks that closed the window, so
+  replay also accepts the window there.
 
   | Build              | Call in ShowObj | Message box   | Row word          | Read by the builder |
   | ------------------ | --------------- | ------------- | ----------------- | ------------------- |

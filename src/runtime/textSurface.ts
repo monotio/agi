@@ -626,6 +626,17 @@ export class TextSurface {
     this.dirty++;
   }
 
+  /** A copy of the text whose open window, over the cells saved in `under`, starts on row `top`. */
+  withWindowAt(under: SavedRect, top: number): TextSurface {
+    const copy = new TextSurface(this.releasedErased !== undefined);
+    copy.restore(this.save(0, 0, TEXT_ROWS - 1, TEXT_COLS - 1));
+    copy.restore(under);
+    const window = this.save(under.top, under.left, under.bottom, under.right);
+    const bottom = Math.min(TEXT_ROWS - 1, top + window.bottom - window.top);
+    copy.restore({ ...window, top, bottom });
+    return copy;
+  }
+
   /** The row as text; transparent cells read as spaces, glyph codes as '#'. */
   rowText(row: number, overlay?: TextSurface, releasedErasure = false): string {
     const erased = releasedErasure ? this.releasedErased : undefined;

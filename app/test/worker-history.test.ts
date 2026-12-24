@@ -8,6 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { GameContainer } from "../../src/types.ts";
 import {
+  computeSyncMark,
   HISTORY_INFLIGHT_MAX,
   historySyncDigest,
   type HistorySegment,
@@ -30,6 +31,7 @@ import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { testRevision } from "./identity.ts";
 import { appendHistoryBatch, loadGameHistory } from "../src/history/historyStorage.ts";
 import { installedProgressTarget } from "../src/project/progressTarget.ts";
+import { loadAppearance } from "../src/render/appearance.ts";
 
 /** The installed instance these ephemeral sessions persist under, bound at boot. */
 const TAPE_TARGET = installedProgressTarget(
@@ -370,6 +372,113 @@ test("an older recording whose Enter sent the letters typed after it replays as 
   assert.equal(replayed.applied, 2);
   assert.equal(replayed.ctx.run.engine!.modalKind, "print", "the recorded answer window opens");
   assert.equal(replayed.ctx.run.engine!.inputEdit, "");
+});
+
+/** Text on the rows an item's window covers now and covered in released versions. */
+const itemRoom = () =>
+  gameContainer(
+    [
+      `if (isset(f5)) {
+         load.pic(v50); draw.pic(v50); show.pic(); load.view(1);
+         ${[2, 3, 10, 11].map((row) => `display(${row}, 0, "Row ${row} of the text behind the window ...");`).join("\n")}
+       }
+       if (isset(f200)) { reset(f200); show.obj(1); }
+       return;`,
+    ],
+    (c) => {
+      c.putResource("picture", 0, PICTURE_1);
+      const description = [...new TextEncoder().encode("A small key"), 0];
+      c.putResource(
+        "view",
+        1,
+        new Uint8Array([0, 0, 1, 15, 0, 7, 0, 1, 3, 0, 3, 1, 0, 0x53, 0, ...description]),
+      );
+    },
+  );
+
+/** Look at the item, take a save point, close its window and play on. */
+function itemRecording(
+  close: WorkerInbound = { type: "dismissPrint" },
+  boot: Partial<BootMessage> = {},
+): { segment: HistorySegment; textWithWindowOn(row: number): string } {
+  const h = historyHarness(itemRoom(), boot);
+  h.tick(120); // the Amiga dissolves the picture in first
+  h.send({ type: "debugWrite", id: 1, flags: [[200, 1]] });
+  h.tick(4);
+  const engine = h.ctx.run.engine!;
+  assert.equal(engine.modalKind, "showObj");
+  h.send({ type: "pause", paused: true });
+  h.send({ type: "pause", paused: false });
+  h.ctx.fns.stopTimers();
+  h.send(close);
+  h.tick(60);
+  h.send({ type: "pause", paused: true });
+  assert.equal(engine.modalKind, null);
+  const segment = collectSegments(h.control)[0]!;
+  assert.ok(segment.sync.some((mark) => mark.modal === "showObj"));
+  assert.ok(segment.sync.at(-1)!.modal === null, "play went on after the window closed");
+  const room = Array.from({ length: 25 }, (_, row) => engine.textRow(row));
+  const textWithWindowOn = (row: number): string => {
+    const rows = room.with(row, `${room[row]!.slice(0, 14)}A small key${room[row]!.slice(25)}`);
+    return computeSyncMark(
+      {
+        vars: [],
+        flags: [],
+        readObjects: () => [],
+        textRow: (r) => rows[r]!,
+        patchGeneration: 0,
+        modalKind: null,
+      },
+      0,
+      0,
+      0,
+    ).text;
+  };
+  return { segment, textWithWindowOn };
+}
+
+const withItemWindowText = (segment: HistorySegment, text: string): HistorySegment => ({
+  ...segment,
+  sync: segment.sync.map((mark) => (mark.modal === "showObj" ? { ...mark, text } : mark)),
+});
+
+test("a recording from a release that opened the item window near the top replays to its end", () => {
+  const { segment, textWithWindowOn } = itemRecording();
+  // Releases 1.2.5 to 1.3.4 opened it two rows below the picture's top row (docs/fidelity.md, F-VIEWS-13).
+  const replayed = replayHistorySegment(withItemWindowText(segment, textWithWindowOn(3)));
+  assert.equal(replayed.error, null);
+  assert.equal(replayed.diverged, null);
+  assert.equal(replayed.seq, segment.end?.seq ?? segment.events.at(-1)!.seq + 1);
+});
+
+test("a click that closed the item window in a release closes it on replay", async () => {
+  await loadAppearance("amiga-2.316");
+  // The Amiga takes a click only on the window: text row 10 now, row 2 in those releases.
+  const click = (row: number) => ({ type: "click" as const, x: 160, y: row * 8 + 4 });
+  const { segment, textWithWindowOn } = itemRecording(click(10), { profile: "amiga-2.316" });
+  assert.equal(replayHistorySegment(segment).diverged, null, "a recording made now");
+  const released = withItemWindowText(segment, textWithWindowOn(2));
+  const { type: _type, ...at } = click(2);
+  released.events = segment.events.map((event) =>
+    event.cause.kind === "click" ? { ...event, cause: { kind: "click", ...at } } : event,
+  );
+  const replayed = replayHistorySegment(released);
+  assert.equal(replayed.error, null);
+  assert.equal(replayed.diverged, null);
+  assert.equal(replayed.ctx.run.engine!.modalKind, null);
+});
+
+test("other text beside an open item window is still a divergence", () => {
+  const { segment, textWithWindowOn } = itemRecording();
+  assert.ok(
+    segment.sync.every((mark) => mark.modal !== "showObj" || mark.text === textWithWindowOn(11)),
+    "a recording made now holds the centered window",
+  );
+  assert.equal(replayHistorySegment(segment).diverged, null);
+  for (const row of [4, 10]) {
+    const replayed = replayHistorySegment(withItemWindowText(segment, textWithWindowOn(row)));
+    assert.match(replayed.diverged?.detail ?? "", /text digest/, `the window on row ${row}`);
+  }
 });
 
 test("released combined-digest sync marks replay unverified, however their fields drift", () => {
