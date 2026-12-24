@@ -26,19 +26,18 @@ Read the guide for the task:
 ## Commands
 
 Node 22.22 or newer. The root package (engine, tests, scripts) and the `app/` workspace (Vue shell)
-share one install. `evals/` has its own optional install for live model comparisons.
+share one install.
 
 ```bash
 npm ci                                        # install root and app workspace
 npm run dev                                   # dev server on http://localhost:5199
 AGI_DEV_KEYS=1 npm run dev                    # same, AI settings filled from OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY (paid QA)
 npm run check                                 # types, lint, structure, engine + app tests, eval replay
-npm run gate                                  # everything before a push, with one result (docs/testing.md)
+npm run gate                                  # everything before a push, with one result
 node --import ./test/no-network.ts --test --experimental-strip-types test/<file>.test.ts   # one engine test file
 npm run test:app                              # app unit tests
-npm --prefix app run e2e -- e2e/<file>.spec.ts               # one browser spec
-npm --prefix app run e2e:webkit                              # WebKit: tests tagged @webkit-desktop or @phone
-npm --prefix app run build && npm run check:bundle           # build and bundle boundaries
+npm --prefix app run e2e -- e2e/<file>.spec.ts     # one browser spec
+npm --prefix app run build && npm run check:bundle # build and bundle boundaries
 ```
 
 ## Done
@@ -50,10 +49,10 @@ spec also passes ten repeats (`--repeat-each=10`) beside other work: a race that
 under CI load. [CI verification](docs/testing.md#ci-verification) says which kinds of change need
 less.
 
-Debug on your own machine: CI runs cost money. Reproduce Linux WebKit and fonts with the container
-in docs/testing.md, and read CI failures with `gh run view <id> --log-failed`. A failure on
-unchanged code is a finding to fix or report, not a reason to rerun until green. Browser suites run
-once with zero retries; repeat a run only as an explicit diagnostic.
+Debug on your own machine: CI runs cost money. Read CI failures with
+`gh run view <id> --log-failed`, and reproduce Linux WebKit in the docs/testing.md container.
+A failure on unchanged code is a finding to fix or report, not a reason to rerun until green.
+Browser suites run once with zero retries; repeat a run only as an explicit diagnostic.
 
 While iterating, run the tests for what you touched. Run `npm run gate` once per head you intend to
 push or merge, and push only a head that passed. Gather every review finding first, because each
@@ -62,10 +61,14 @@ push reruns the whole CI matrix.
 Ask before pushing, opening or merging pull requests, tagging, deleting shared branches, spending on
 paid model or image APIs, or taking actions outside the repository that change or publish something.
 
-Stop and ask the owner whether a simpler boundary (manual review, editable boilerplate or preview)
-is better before adding a new store, background process, protocol, dependency or agent authority,
-and before a third round of fixes inside the same mechanism.
+Reproducible lost work, a wrong approval or a locked project always blocks a release. Any other
+finding blocks only when a real person is likely to meet it, it costs them something real, and there
+is no easy way out. Write a declined finding, with its reason, file and line, under
+[Known limits](docs/architecture.md#known-limits), so that nobody finds it again.
 
+Before a third round of fixes in the same mechanism, or a subsystem over 100 lines, the owner
+decides which promises to keep, and whether manual review, editable boilerplate or a preview would
+do.
 
 ## Authenticity
 
@@ -166,6 +169,10 @@ The audience includes children building their first game, so copy is plain and c
   does, briefly and positively.
 - Say a thing once. A label, caption or action repeated on every item of a list belongs in the
   list's header, on hover, or on the selected item.
+- A list keeps its order while its items are used, and a group's name says who owns its contents.
+  Everything usable can be found on screen, not only through completion or the Agent.
+- The PICTURE editor draws nothing over the picture, such as chips, labels or fades, except the
+  selected item's handles and fill tint.
 - Error notices name the cause and the next action. State real constraints and irreversible
   consequences; leave out reassurance and tips that repeat what the screen shows.
 - Dismiss-only overlays and panels close with a top-right × labelled "Close" and with Esc; popovers
@@ -235,8 +242,8 @@ in examples. Public attribution, historical release dates and synthetic test dat
   subagent with an explicit file scope, its own worktree and branch, and commits without pushing.
   Its report opens with the verdict, commits, gates and every open question, in about 150 words. The
   integrator reviews the diff, runs the gate on the combined head and removes the worktree and
-  branch. Any agent vendor or model may take a lane; [docs/agent-lanes.md](docs/agent-lanes.md) has
-  the procedure and its scripts, never a runner of your own.
+  branch. [docs/agent-lanes.md](docs/agent-lanes.md) has the procedure and its scripts; never write
+  a runner of your own.
 - A plan-only request ends with the plan and handoff brief. Start implementation when the current
   request authorizes it.
 - Default to what a first-time player expects, and make the full fix. Prefer the principled fix
@@ -252,7 +259,6 @@ in examples. Public attribution, historical release dates and synthetic test dat
   real app.
 - Before showing a mockup or asking for a scope decision, explain the proposal in plain words: the
   problem, who it serves, where it came from, its cost and its benefit.
-- Treat README.md, CONTRIBUTING.md and the architecture docs as product, and keep them consistent
-  with shipped behavior. Keep the agent harness (evals, gates and lanes) visible and legible, and
-  the project easy to fork and build on. Add a Markdown file only for a reader the existing
-  documents do not serve.
+- Treat the README and the guides as product, consistent with shipped behavior. Keep the agent
+  harness (evals, gates and lanes) legible and the project easy to fork. Add a Markdown file only
+  for a reader the existing documents do not serve.

@@ -30,8 +30,8 @@ storage, save and sync, worker and engine internals, and complex architecture.
 When a lane fails review or the gate, consider giving the fix to a stronger
 model: Devin → Sol high → Astra high. Sol low or medium goes to Sol high. The fix
 lane's report names the root cause (for example, only new tests were run) so the
-brief or the checks change too; a stronger model is never the diagnosis. After two fix rounds in the same mechanism — whether from lane failures or automated PR review
-threads — stop and check the design from the player's side with the owner before a third: reviews
+brief or the checks change too; a stronger model is never the diagnosis. Lane failures and automated
+review threads both count toward the [third round](../AGENTS.md#done) that goes to the owner: reviews
 that check code against its brief rarely question the design itself, and automated review loops can
 compound complexity fast. Keep briefs anchored to a concrete user failure rather than a theoretical
 permutation matrix.
@@ -311,9 +311,8 @@ cross-cutting changes, the independent plan review happens before any lane
 starts: a design problem costs far less to fix in a plan than in a pushed
 branch. It reads each report and the actual diff, examines
 test assertions and gate evidence, and resolves conflicts and cross-lane effects.
-A green report requires review before integration. Decline disproportionate review findings with a
-plain technical reason rather than layering speculative machinery; reproducible incorrect approval
-or lost work stays open until fixed.
+A green report requires review before integration. [Done](../AGENTS.md#done) says which review
+findings block a release and where a declined one is written down.
 
 Merge a lane's reviewed local branch into the shared
 integration branch, in the main checkout, resolve conflicts, and run the affected checks and
@@ -338,3 +337,6 @@ gate wall time from the results in `.local/gate/`. Keep the comparison in the pr
 release report. Targets are under 200 main-thread steps, about two CI runs per
 release and zero post-merge failures; compare gate wall time under similar load
 to find workflow regressions.
+
+Then read the private notes in `.local/` once. Move what is still true into the
+repository or one short page, ask the owner, and delete the rest.

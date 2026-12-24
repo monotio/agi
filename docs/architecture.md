@@ -547,3 +547,14 @@ finding there with its build, binary hash, addresses and conclusion, label facts
 and inferences, and cite the entry's heading from code comments; the offsets
 stay in the entry. Keep decoded binaries and disassembly with your local
 fixtures, outside the repository.
+
+## Known limits
+
+Findings that were looked at and declined, so that nobody has to find them again. An entry says what
+happens, who meets it, why it stays and where the code is. Differences from the original
+interpreters belong in [Interpreter compatibility](fidelity.md) instead.
+
+- **Lint finds a forgotten `await` only in the browser specs.** Contributors meet it: a dropped
+  promise in `app/src/` passes the checks. The rule marked 31 calls there, such as `nextTick` and
+  `resumeAudio`, whose result nobody waits for, and reading types for every file makes linting much
+  slower. `eslint.config.js`, `monotio_agi/browser-specs`.
