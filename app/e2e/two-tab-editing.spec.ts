@@ -361,6 +361,25 @@ test("the hero stands where the other tab left him, however lately the game was 
   await expect.poll(async () => (await textHook(page)).egoX).toBe(further);
 });
 
+test("a game that was never saved opens where the hero stands in the other tab", async ({
+  page,
+  context,
+}) => {
+  await saveOnlyWhenAsked(context);
+  await starter(page);
+  const title = await page.getByRole("heading", { level: 1 }).innerText();
+  const play = (tab: Page) => savedGameCard(tab, title).getByTestId("btn-resume-cached").click();
+  const second = await context.newPage();
+  await second.goto("/");
+  await page.getByTestId("btn-exit").click();
+  await play(page);
+  await waitForRoom(page, 1);
+  const stood = await walk(page);
+  await play(second);
+  await waitForRoom(second, 1);
+  await expect.poll(async () => (await textHook(second)).egoX).toBe(stood);
+});
+
 test("a tab keeps the game while the browser refuses to save the hero's place", async ({
   page,
   context,

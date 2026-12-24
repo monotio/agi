@@ -2527,6 +2527,7 @@ export function useEngine(
     runTests,
     resumeLastGame: autosaveController.resumeLastGame,
     resumeFromRecord: autosaveController.resumeFromRecord,
+    takeProject: projectOwner.take,
     /**
      * Earlier progress "Open checkpoint": a proven, rebound checkpoint into
      * its explicitly selected destination — revalidated against the live

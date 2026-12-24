@@ -139,6 +139,7 @@ export function createGameLibrary(
     bootGame,
     bootAuthoredGame,
     resumeFromRecord,
+    takeProject,
     startOver,
     currentGame,
     getBootedGame,
@@ -1117,7 +1118,7 @@ export function createGameLibrary(
     // The checkpoint answers to the live body incarnation: its target is
     // re-bound atomically with the body at admission, so a click between a
     // delete and a recreate can never resume the removed epoch's record.
-    const target = await bindSaved(selected).catch(() => null);
+    let target = await bindSaved(selected).catch(() => null);
     if (selectionContext !== context) return;
     // A caller carrying the binding it proved — an ended note's own target —
     // accepts only the live body bound to that exact instance: the id may
@@ -1125,7 +1126,22 @@ export function createGameLibrary(
     // never answers for the note's intent.
     if (expected !== undefined && !bindsTarget(target, expected)) return;
     if (isCurrent !== undefined && !isCurrent()) return;
-    const autosave = target === null ? null : projectCheckpoint(target);
+    let autosave = target === null ? null : projectCheckpoint(target);
+    if (
+      target !== null &&
+      expected === undefined &&
+      autosave?.game.identity.revision !== target.identity.revision &&
+      !libraryActionBusy.value
+    ) {
+      // Another tab that has the game open stores its edits and its place as it hands the game
+      // over. When it keeps the game, the opening below says why.
+      libraryActionBusy.value = true;
+      await takeProject(selected).catch(() => {});
+      target = await bindSaved(selected).catch(() => null);
+      libraryActionBusy.value = false;
+      if (selectionContext !== context || (isCurrent !== undefined && !isCurrent())) return;
+      autosave = target === null ? null : projectCheckpoint(target);
+    }
     if (
       autosave !== null &&
       target !== null &&
