@@ -65,6 +65,7 @@ import {
   IF,
   NOT,
   OR,
+  OPERANDS,
   readableSignature,
   RETURN,
   SAID_ANY_WORD,
@@ -396,19 +397,6 @@ class Emitter {
 
 // ---------- Condition/action validation & emission ----------
 
-/** How a hint names each operand, and one spelling of it. */
-const OPERANDS: Readonly<Record<OperandKind, string>> = {
-  imm: "a number here, such as 5",
-  var: "a variable here, such as v30",
-  flag: "a flag here, such as f30",
-  item: "an object here, such as i1",
-  object: "an actor here, such as o1",
-  resource: "a number here, such as 1",
-  controller: "a controller here, such as c1",
-  message: 'a message here, such as "Hello"',
-  string: "a string here, such as s1",
-};
-
 function checkCount(kind: "action" | "condition", spec: ActionSpec, count: number, tok: Token) {
   const wanted = spec.operands.length;
   if (count === wanted) return;
@@ -420,7 +408,8 @@ function checkCount(kind: "action" | "condition", spec: ActionSpec, count: numbe
 
 function refByte(ref: Ref, operand: OperandKind, tok: Token): number {
   const at = ref.tok ?? tok;
-  if (ref.kind === "str") throw new AssemblerError(`Write ${OPERANDS[operand]}.`, at);
+  const [noun, example] = OPERANDS[operand];
+  if (ref.kind === "str") throw new AssemblerError(`Write ${noun} here, such as ${example}.`, at);
   const value = ref.kind === "num" ? ref.value : ref.index;
   if (value > 255) throw new AssemblerError(BYTE_RANGE, at);
   return value;

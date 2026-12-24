@@ -9,6 +9,7 @@ import {
   commandNames,
   conditionSpec,
   knownCommand,
+  OPERANDS,
   type OperandKind,
 } from "./opcodes.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
@@ -376,14 +377,6 @@ export const BYTE_RANGE = "This number is too high. Use 0 to 255.";
 const WORD_RANGE = "This number is too high. Use 0 to 65535.";
 const CONDITION_NEEDED = "Write a condition here, such as isset(f30) or v30 == 5.";
 export const MESSAGE_RANGE = "Message numbers go from 1 to 255.";
-
-/** What a name stands for in each operand; the others are numbers. */
-const NOUNS: Readonly<Partial<Record<OperandKind | "word", string>>> = {
-  flag: "a flag",
-  var: "a variable",
-  item: "an object",
-  object: "an actor",
-};
 
 /** A token as the author sees it, short enough for one line. */
 function shown(tok: Token): string {
@@ -881,7 +874,7 @@ class Parser {
 
   private unknownName(tok: Token, operand?: OperandKind | "word"): AssemblerError {
     const kind = operand === "flag" ? "f" : operand === "var" ? "v" : undefined;
-    const noun = (operand && NOUNS[operand]) ?? "a number";
+    const noun = operand && operand !== "word" ? OPERANDS[operand][0] : "a number";
     const near = closestSpelling(tok.text, [
       ...this.defines.keys(),
       ...Object.keys(this.builtins).filter((name) => this.builtins[name]!.kind === kind),

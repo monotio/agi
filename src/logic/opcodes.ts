@@ -402,17 +402,22 @@ export function knownCommand(
     .find(Boolean);
 }
 
-/** Operands whose names in hints differ from the ones in the tables above. */
-const READABLE: Readonly<Partial<Record<OperandKind, string>>> = {
-  imm: "number",
-  controller: "number",
-  var: "variable",
-  item: "object",
-  object: "actor",
+/** What people call each kind of operand, and an example to write. */
+export const OPERANDS: Readonly<Record<OperandKind, readonly [noun: string, example: string]>> = {
+  imm: ["a number", "5"],
+  var: ["a variable", "v30"],
+  flag: ["a flag", "f30"],
+  item: ["an object", "i1"],
+  object: ["an actor", "o1"],
+  resource: ["a resource", "1"],
+  controller: ["a number", "5"],
+  message: ["a message", '"Hello"'],
+  string: ["a string", "s1"],
 };
 
 /** `position(actor, number, number)`: the form people read in hints. */
 export function readableSignature(spec: Pick<ActionSpec, "name" | "operands">): string {
   if (spec.name === "said") return "said(word, ...)";
-  return `${spec.name}(${spec.operands.map((kind) => READABLE[kind] ?? kind).join(", ")})`;
+  const names = spec.operands.map((kind) => OPERANDS[kind][0].replace(/^an? /, ""));
+  return `${spec.name}(${names.join(", ")})`;
 }
