@@ -10,7 +10,10 @@ Add an OpenAI, Anthropic or Google Gemini API key in AI settings. The app talks 
 browser, and asks it once whether it accepts a new key when you save. A refused key saves nothing;
 if the provider cannot be reached, the settings are saved and the dialog says the key was not
 checked. The key is saved in browser storage and sent only to the provider you choose, along with
-the game content each request needs. [Security](../SECURITY.md) covers storage and data flow.
+the game content each request needs. A saved key is never shown again: AI settings names it by its
+last four characters. **Remove key** deletes it from the browser at once, and a task that was
+waiting keeps its work until you add another key. The key itself stays valid until you delete it at
+the provider. [Security](../SECURITY.md) covers storage and data flow.
 
 You can change the model or the key while a chat is open. With a new key the same conversation goes
 on; a new model starts from a summary of it, and the earlier chat stays in the list. Claude Opus 5.6

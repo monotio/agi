@@ -196,6 +196,7 @@ const {
   aiSettingsError,
   aiSettingsNote,
   applyAiSettings,
+  removeAiKey,
   onAiSettingsClosed,
   llmConfig,
 } = ai;
@@ -1166,6 +1167,7 @@ watch(
       :error="aiSettingsError"
       :note="aiSettingsNote"
       @save="applyAiSettings"
+      @remove-key="removeAiKey"
       @closed="onAiSettingsClosed"
     />
 

@@ -23,7 +23,11 @@ interface AiConfigUpdateDeps {
 
 /** Shared settings settle an already requested authoring controller before publishing. */
 export function createAiConfigUpdater(deps: AiConfigUpdateDeps) {
-  return async function updateAiConfig(config: LlmConfig, commit?: () => void): Promise<void> {
+  return async function updateAiConfig(
+    config: LlmConfig,
+    commit?: () => void,
+    keyRemoved?: boolean,
+  ): Promise<void> {
     let controller = deps.getController();
     const loading = controller ? undefined : deps.getLoading();
     if (loading) {
@@ -42,7 +46,8 @@ export function createAiConfigUpdater(deps: AiConfigUpdateDeps) {
     }
     // The loaded controller owns its opening, catalog fork and settings transaction.
     // Home keeps the direct path until an authoring controller has been requested.
-    if (controller) await controller.updateAiConfig(config, () => deps.publish(config, commit));
+    if (controller)
+      await controller.updateAiConfig(config, () => deps.publish(config, commit), keyRemoved);
     else deps.publish(config, commit);
   };
 }

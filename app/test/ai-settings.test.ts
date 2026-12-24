@@ -12,9 +12,11 @@ import {
 import {
   AI_SETTINGS_KEY,
   copyAiSettings,
+  keyEnding,
   loadAiSettings,
   resolveImageSettings,
   saveAiSettings,
+  withStoredKeys,
   type AiSettings,
 } from "../src/settings/aiSettings.ts";
 import { OPENAI_IMAGE_MODELS } from "../src/studio/creative/openaiImageProvider.ts";
@@ -365,4 +367,34 @@ test("legacy records without an image choice resolve defaults from the active pr
     provider: "gemini",
     model: "gemini-nano-banana-3",
   });
+});
+
+test("a saved key is named by its last four characters, and a short one not at all", () => {
+  assert.equal(keyEnding("sk-placeholder-of-usual-length-1a2B"), "1a2B");
+  assert.equal(keyEnding("  sk-placeholder-of-usual-length-1a2B\n"), "1a2B");
+  assert.equal(keyEnding("a-short-placeholder"), "");
+  assert.equal(keyEnding(""), "");
+});
+
+test("a key that another tab removed or saved is not undone by saving here", () => {
+  const storage = new MemoryStorage();
+  const opened = loadAiSettings(storage, defaults, true);
+  opened.profiles.openai.apiKey = "removed elsewhere";
+  opened.profiles.anthropic.apiKey = "replaced here";
+  const elsewhere = copyAiSettings(opened);
+  elsewhere.profiles.openai.apiKey = "";
+  elsewhere.profiles.gemini.apiKey = "saved elsewhere";
+  elsewhere.profiles.gemini.effort = "low";
+  saveAiSettings(storage, elsewhere);
+
+  const edited = copyAiSettings(opened);
+  edited.profiles.anthropic.apiKey = "typed here";
+  const saved = withStoredKeys(storage, opened, edited);
+  assert.deepEqual(
+    [saved.profiles.openai, saved.profiles.anthropic, saved.profiles.gemini].map(
+      ({ apiKey }) => apiKey,
+    ),
+    ["", "typed here", "saved elsewhere"],
+  );
+  assert.equal(saved.profiles.gemini.effort, edited.profiles.gemini.effort, "only keys are merged");
 });

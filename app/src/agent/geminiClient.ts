@@ -16,7 +16,12 @@ import {
   resolveModelEffort,
   DEFAULT_MODELS,
 } from "../../../src/agent/modelEffort.ts";
-import { ProviderRequestError, brokenStreamError, cleanProviderText } from "./providerFailure.ts";
+import {
+  ProviderRequestError,
+  brokenStreamError,
+  cleanProviderText,
+  requireKey,
+} from "./providerFailure.ts";
 import type {
   LlmConfig,
   LlmRequestTelemetry,
@@ -106,6 +111,7 @@ export function createGeminiConversation(
   }
 
   async function step(textOnly = false): Promise<LlmTurnResult> {
+    requireKey("gemini", config.apiKey);
     validateTranscript(contents, "gemini");
     const requestIndex = ++requestCount;
     const toolContent = pendingToolContent;
