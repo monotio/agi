@@ -23,8 +23,8 @@ A line that starts with `//` is a note to yourself. `f40` is a flag, a switch th
 `v40` is a variable, a number it remembers. Every recipe uses different ones, so you can use several
 in one game. **Game state** in the parts list shows which ones your game uses.
 
-LOGIC has `else` and no `else if`: put the next `if` inside the braces of the `else`, as the first
-recipe does. The [LOGIC reference](logic-language.md) lists every command.
+The [LOGIC reference](logic-language.md) lists every command, and the spellings from AGI Studio and
+WinAGI that work here too.
 
 ## Recipes
 

@@ -26,21 +26,23 @@ Requests are billed to your account. Each task starts with a $5 budget that you 
 budget covers agent requests and generated images. The app shows actual spending as your provider
 reports it, for example **$0.14 / $5 spent**.
 
-The request in flight finishes before the agent pauses at the budget, so spending can pass it.
-**Continue** adds another task budget. A task keeps the budget it began with, so a new one in AI
-settings counts from the next task. **Stop** pauses the task and keeps its work, and so does a
-request that fails: go on with **Continue** or **Try again**, send a message, or **Discard** the
-unfinished work. A task that a closed or reloaded page left waits in its chat with **Continue** and
+At the budget the agent pauses. The reply that reached it is still used, so spending can pass the
+budget. Only **Continue** spends more: it adds another task budget, and a message you send waits
+until then. A task keeps the budget it began with, so a new one in AI settings counts from the next
+task. **Stop** pauses the task and keeps its work, and so does a request that fails: go on with
+**Continue** or **Try again**, send a message, or **Discard** the unfinished work. A task that a
+closed or reloaded page left waits in its chat with **Continue** and
 **Discard**. If the browser refuses to store a task, a notice says to keep the tab open until it
 finishes; leaving then goes back to the last stored step. For models whose prices the app does not
 list, check your provider's usage page.
 
 ## Create with AI
 
-**Make a new game → Create with AI** offers themed briefs or your own hero, setting and trouble. The
-agent builds the opening from editable Boilerplate.
+**Make a new game → Create with AI** starts from your own idea. One or two lines are enough: the
+agent plans the rest and builds the opening from editable Boilerplate. You can also pick a
+ready-made adventure:
 
-| Template                                                   | Your predicament                                                     |
+| Adventure                                                  | Your predicament                                                     |
 | ---------------------------------------------------------- | -------------------------------------------------------------------- |
 | [Knight's Trial](../games/knights-trial/SKILL.md)          | Find three impossible treasures before the kingdom runs out of time. |
 | [Badge of Millhaven](../games/badge-of-millhaven/SKILL.md) | A rookie cop discovers that procedure is easier to follow on paper.  |
@@ -74,6 +76,8 @@ The same conversation follows you between Play and Create.
   untouched.
 - In **Create**, open **Agent** (⌘I, which works in Play too) over any editor to ask questions or
   change resources together.
+- An empty chat offers three requests to try. Choose one to put it in the message box, and change it
+  before you send it if you like.
 - Ask a question while the agent works. Its answer appears with the proposed changes and
   stays in the chat after Apply or Reject. If the answer is unavailable, you can still
   review the changes.
@@ -91,7 +95,8 @@ The same conversation follows you between Play and Create.
   list and the agent starts a new one. A conversation that is too long for the model offers
   **Continue in new chat**, which takes the edits and a summary along.
 - With an **Images** key in AI settings, the agent can draw a room as an image and trace it into a
-  PICTURE with its priority, and build a four-direction walk from one sheet of artwork.
+  PICTURE with its priority, and build a four-direction walk from one sheet of artwork. Without one,
+  the model you chose draws the pictures itself. If an image model makes no image, the chat says why.
 - Attach reference images for rooms and actors. The agent gets a thumbnail of each and looks closer
   at the parts it needs.
 - Preview the game's sounds as WAV clips.
