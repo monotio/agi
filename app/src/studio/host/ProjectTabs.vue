@@ -8,7 +8,7 @@ import UiIcon from "../../ui/UiIcon.vue";
  * draft mutation. A tab whose key left the document set stays listed,
  * marked missing.
  */
-import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onWatcherCleanup, ref, useTemplateRef, watch } from "vue";
 import UiChip from "../../ui/UiChip.vue";
 
 /** One open tab: identity, resolved name, draft and availability state. */
@@ -116,22 +116,31 @@ watch(
   },
 );
 
+/** The open tab stays in sight when it changes, and when the strip gets less room. */
+function showSelectedTab(): void {
+  if (selectedKey === null) return;
+  const tab = tabElement(selectedKey);
+  const strip = root.value;
+  if (!tab || !strip) return;
+  // Offsets are whole pixels and a tab's width is not, so its end takes one more.
+  const end = tab.offsetLeft + tab.offsetWidth + 1;
+  if (tab.offsetLeft < strip.scrollLeft) strip.scrollLeft = tab.offsetLeft;
+  else if (end > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = end - strip.clientWidth;
+}
 watch(
   () => [selectedKey, tabs],
-  () => {
-    void nextTick(() => {
-      if (selectedKey === null) return;
-      const tab = tabElement(selectedKey);
-      const strip = root.value;
-      if (!tab || !strip) return;
-      // Offsets are whole pixels and a tab's width is not, so its end takes one more.
-      const end = tab.offsetLeft + tab.offsetWidth + 1;
-      if (tab.offsetLeft < strip.scrollLeft) strip.scrollLeft = tab.offsetLeft;
-      else if (end > strip.scrollLeft + strip.clientWidth)
-        strip.scrollLeft = end - strip.clientWidth;
-    });
-  },
+  () => void nextTick(showSelectedTab),
   { immediate: true },
+);
+watch(
+  root,
+  (strip) => {
+    if (!strip) return;
+    const observer = new ResizeObserver(showSelectedTab);
+    observer.observe(strip);
+    onWatcherCleanup(() => observer.disconnect());
+  },
+  { flush: "post" },
 );
 
 function tabLabel(tab: ProjectStudioTab): string {

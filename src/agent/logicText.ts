@@ -77,9 +77,9 @@ function withoutProblem(source: string, error: AssemblerError): string | null {
     source.slice(end);
   const wrong = tokens[at]!;
   // A word that said does not know, in a place where a word belongs, gives way to any word.
-  const paren = tokens.findLastIndex(
-    ({ type, text }, index) => index < at && type !== "string" && (text === "(" || text === ")"),
-  );
+  let paren = at;
+  while (paren > 0 && (tokens[paren]!.type === "string" || !/^[()]$/.test(tokens[paren]!.text)))
+    paren--;
   if (
     wrong.type === "string" &&
     ["(", ","].includes(tokens[at - 1]?.text ?? "") &&

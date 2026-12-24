@@ -7,6 +7,7 @@
  */
 import "./workspace.css";
 import { frameTask } from "../../ui/frameTask.ts";
+import { splitWidth } from "./splitWidth.ts";
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 import {
   emptyStageBootFailure,
@@ -155,9 +156,7 @@ function resize(event: PointerEvent): void {
   const target = event.currentTarget as HTMLElement;
   const host = target.parentElement!;
   const area = host.getBoundingClientRect();
-  const left = host.querySelector(".parts-list")?.getBoundingClientRect().width ?? 0;
-  const right = parseFloat(getComputedStyle(host).paddingRight) || 0;
-  const usableWidth = Math.max(1, area.width - left - right);
+  const usableWidth = splitWidth(host);
   target.setPointerCapture(event.pointerId);
   let value = editor.effectiveSplit.value;
   const move = (e: PointerEvent) => {
@@ -167,7 +166,7 @@ function resize(event: PointerEvent): void {
         75,
         editor.stackedLayout.value
           ? (100 * (e.clientY - area.top)) / area.height
-          : (100 * (e.clientX - area.left - left)) / usableWidth,
+          : (100 * (e.clientX - area.left)) / usableWidth,
       ),
     );
     resizeFrame.schedule(() => {
@@ -214,6 +213,7 @@ function resize(event: PointerEvent): void {
       class="shell-body shell-body--workspace shell-body--create"
       :class="{
         'shell-body--stacked': editor.stackedLayout.value,
+        'shell-body--beside': !editor.stackedLayout.value,
         'shell-body--no-editor': editor.phoneFrame.value,
         'shell-body--fold-left': !editor.phoneFrame.value && workspace.collapsed.left,
       }"

@@ -13,6 +13,8 @@ interface Use {
   logic: number;
   line: number;
 }
+/** Uses that fit beside their word stay listed. More than this fold into one line. */
+const LISTED = { uses: 12, logics: 3 };
 /** Keep each LOGIC label once, with independently navigable source lines. */
 export function formatMeaningUses(uses: readonly Use[], context: NumberedLabelContext = {}) {
   const locations: { logic: number; label: string; lines: number[] }[] = [];
@@ -28,7 +30,15 @@ export function formatMeaningUses(uses: readonly Use[], context: NumberedLabelCo
     location.lines.sort((a, b) => a - b);
     location.label = `${numberedLabel("logic", location.logic, context, "row")} ${location.lines.length === 1 ? "line" : "lines"}`;
   }
-  return { count: `${uses.length} ${uses.length === 1 ? "use" : "uses"}`, locations };
+  const count = `${uses.length} ${uses.length === 1 ? "use" : "uses"}`;
+  const folded = uses.length > LISTED.uses || locations.length > LISTED.logics;
+  return {
+    count: folded
+      ? `${count} in ${locations.length} ${locations.length === 1 ? "LOGIC" : "LOGICs"}`
+      : count,
+    folded,
+    locations,
+  };
 }
 interface MeaningUse extends Use {
   words: string[];

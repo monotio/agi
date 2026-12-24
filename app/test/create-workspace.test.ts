@@ -66,6 +66,39 @@ test("workspace split orientation defaults side by side on wide windows, stacked
   }
 });
 
+test("a tablet held sideways puts the editor beside the game, upright stacks them, and a choice stays", () => {
+  const previousStorage = globalThis.localStorage;
+  const previousWindow = globalThis.window;
+  const turned: ((event: { matches: boolean }) => void)[] = [];
+  const query = "(pointer: coarse) and (orientation: landscape)";
+  Object.assign(globalThis, {
+    localStorage: memoryStorage(),
+    window: {
+      innerWidth: 1180,
+      matchMedia: (media: string) => ({
+        matches: media === query,
+        addEventListener: (_: string, listener: (event: { matches: boolean }) => void) => {
+          if (media === query) turned.push(listener);
+        },
+      }),
+    },
+  });
+  try {
+    const editor = createWorkspaceEditor({} as EngineApi);
+    editor.open("logic:1");
+    assert.equal(editor.splitAxis.value, "horizontal");
+    assert.equal(editor.besideGame.value, true);
+    for (const turn of turned) turn({ matches: false });
+    assert.equal(editor.splitAxis.value, "vertical");
+    assert.equal(editor.besideGame.value, false);
+    editor.setSplitAxis("vertical");
+    for (const turn of turned) turn({ matches: true });
+    assert.equal(editor.splitAxis.value, "vertical");
+  } finally {
+    Object.assign(globalThis, { localStorage: previousStorage, window: previousWindow });
+  }
+});
+
 test("workspaceParts orders ROOMS first and summarizes multi-room usage", () => {
   const groups = workspaceParts({
     keys: ["logic:0", "logic:1", "logic:2", "picture:1", "view:0", "sound:1"],

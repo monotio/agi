@@ -59,7 +59,10 @@ for (const width of [1063, 1440, 390]) {
         const editor = (await page.getByTestId("workspace-editor").boundingBox())!;
         // Side by side is the default arrangement on >= 1200px viewports.
         expect(editor.x).toBeGreaterThanOrEqual(game.x + game.width);
-        expect(editor.height).toBeCloseTo(game.height, 0);
+        // The editor is as high as the game and the parts list under it.
+        const parts = (await page.getByTestId("parts-list").boundingBox())!;
+        expect(editor.y).toBeCloseTo(game.y, 0);
+        expect(editor.height).toBeCloseTo(game.height + parts.height, 0);
       }
       await page.evaluate(() => document.fonts.ready);
       await page.screenshot({ path: test.info().outputPath(`picture-${width}.png`) });
