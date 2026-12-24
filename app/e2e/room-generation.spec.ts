@@ -196,6 +196,14 @@ for (const mode of ["Play", "Create"] as const) {
       await expect(page.getByTestId("room-generation-continue")).toHaveText("Continue");
       await expect(stop).toBeHidden();
       await page.screenshot({ path: test.info().outputPath("room-stopped.png") });
+      // Only the player can end this wait, so Reload names it and what to do.
+      await page.evaluate(() => window.dispatchEvent(new Event("vite:preloadError")));
+      const update = page.getByTestId("stale-version-notice");
+      await update.getByRole("button", { name: "Reload", exact: true }).click();
+      await expect(page.getByTestId("stale-version-problem")).toHaveText(
+        "Your latest work isn't saved yet. The next room is waiting for you. Finish or discard it, then try Reload again.",
+      );
+      await update.getByRole("button", { name: "Close", exact: true }).click();
       await page.getByTestId("room-generation-discard").click();
       await expect(page.getByTestId("room-generation")).toBeHidden();
       release.resolve();
