@@ -208,7 +208,7 @@ test("byte outside the action table throws a descriptive error", () => {
 });
 
 test("damaged LOGIC names the LOGIC and the byte to look at", () => {
-  // A plain sentence reaches the player; before, each of these showed a raw JavaScript error.
+  // A plain sentence reaches the player.
   const damaged: [string, number[], number][] = [
     ["a jump to before the first byte", [0x0c, 40, 0xfe, 0xf0, 0xff], 2],
     ["a skipped block that ends before the first byte", [0xff, 0x00, 0xff, 0xf0, 0xff, 0x00], 0],
@@ -234,6 +234,18 @@ test("damaged LOGIC names the LOGIC and the byte to look at", () => {
       what,
     );
   }
+});
+
+test("a game plays on past a command cut off at the end of its LOGIC", () => {
+  // Released versions play such a game, so it can still be added, opened and repaired.
+  const container = createContainer();
+  const caller = [0x16, 5, 0x0c, 41, 0x00];
+  container.putResource("logic", 0, buildLogicResource(new Uint8Array(caller), []));
+  container.putResource("logic", 5, buildLogicResource(new Uint8Array([0x0c, 40, 0x0c]), []));
+  const engine = new Engine(container, new ScriptedHost(), DICT);
+  engine.tick();
+  assert.equal(engine.flags[40], 1, "what comes before the cut set runs");
+  assert.equal(engine.flags[41], 1, "the LOGIC that called it carries on");
 });
 
 test("presentation caching reuses composed frame across repeated queries and invalidates on tick", () => {

@@ -7620,7 +7620,14 @@ export class Engine {
             active.clockWrites.set(at, generations);
           }
         }
-        frame.pc = this.dispatchAction(code, pc);
+        try {
+          frame.pc = this.dispatchAction(code, pc);
+        } catch (error) {
+          // A command cut off by the end of the LOGIC runs without the missing bytes, and the
+          // pass ends after it. One that cannot do without them names the damage.
+          if (error instanceof Error && this.cutShort(code, pc)) throw this.damagedLogic(pc);
+          throw error;
+        }
         if (this.observeOperation(frames, boundary, "completed")) {
           this.parkedClockWait = false;
           // The stop parks the pass — record the modal it just opened the
@@ -8014,7 +8021,14 @@ export class Engine {
     return pc + 1 + spec.operands.length;
   }
 
-  /** The code jumps outside itself or ends inside a command: nothing the interpreter can run. */
+  /** The code ends before the last operand of the action at `pc`. */
+  private cutShort(code: Uint8Array, pc: number): boolean {
+    const op = code[pc]!;
+    const operands = actionSpec(op, this.profile)?.operands.length ?? 0;
+    return op <= this.profile.maxAction && pc + 1 + operands > code.length;
+  }
+
+  /** The code jumps outside itself or ends where the interpreter needs another byte. */
   private damagedLogic(pc: number): Error {
     return new Error(
       `LOGIC ${this.activation?.logic ?? 0} is damaged at byte ${pc}. Add a fresh copy of the game.`,
@@ -8396,7 +8410,6 @@ export class Engine {
     }
     const a = (i: number) => code[pc + 1 + i]!;
     const next = pc + 1 + spec.operands.length;
-    if (next > code.length) throw this.damagedLogic(pc);
     const obj = (i: number) => this.objects[a(i)]!;
 
     switch (op) {

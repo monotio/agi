@@ -8279,6 +8279,11 @@ changing the engine.
 | A damaged compressed resource                               | Unpacked unchecked; only a wrong length asks for the disk again (3.002.086 `0x0864..0x094b`, `0x32f4`, `0x3342`)                                        | Refused with an error                                   |
 | Conditions `0x10` to `0x12` on 2.001                        | Error 15 (2.001 `0x0a0e`)                                                                                                                               | Runs them                                               |
 
+A LOGIC whose code ends inside a command is not probed. From the file layout, the
+original would run on into the message table that follows the code. The engine runs
+the command without the missing bytes and returns; when it cannot, it stops and
+names the LOGIC and the byte.
+
 The shared object parameter bank at `0x27..0x2a` is already evidenced; it does
 not prove the remaining flags or full-machine save reconstruction across arbitrary games.
 Controlled file bytes and mapped-state imports are covered by the
