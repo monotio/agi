@@ -142,17 +142,13 @@ const DAMAGE: Record<string, [Partial<typeof game>, string[]]> = {
     },
     ["faults"],
   ],
-  "a silent game in one colour, with no depth and few answers": [
+  "a silent game in one colour, with no depth": [
     {
       meadow: meadow.replace(/load\.sound.*f60\);/, ""),
-      garden: garden.replace(
-        "A pot stands in the grass.",
-        "A pot, a rake, a hen, a well, a wall, a gate and a swing.",
-      ),
       meadowPicture: meadowPicture.replace(/^pri .*$/gm, ""),
       heroColor: 10,
     },
-    ["things answered", "hero lost", "walk behind", "sounds"],
+    ["hero lost", "walk behind", "sounds"],
   ],
 };
 for (const [what, [changes, expected]] of Object.entries(DAMAGE))

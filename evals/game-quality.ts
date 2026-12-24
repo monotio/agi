@@ -29,53 +29,9 @@ import { decodeLogicInsns } from "../src/logic/disassembler.ts";
 import { priorityForY } from "../src/runtime/priority.ts";
 import { walkableMask } from "../src/runtime/walkable.ts";
 import { forEachPaintedPixel } from "../src/view/view.ts";
-import { COMMON_WORDS, explore, type Player, type Scene } from "./lib/game-walk.ts";
+import { explore, type Player, type Scene } from "./lib/game-walk.ts";
 
 export type GameFiles = ReadonlyMap<string, Uint8Array>;
-
-const ARTICLE = /^(an?|the|your|his|her)$/;
-const NAME_ENDS =
-  /^(an?|the|your|his|her|and|or|of|in|on|at|to|by|with|from|for|is|are|was|has|that|which|who|as|but|into|under|over|behind|beside|near)$/;
-/** Things a text names: up to three words after an article. */
-function namesIn(text: string): string[][] {
-  return text.split(/[^a-z' -]+/).flatMap((phrase) => {
-    const words = phrase.match(/[a-z'-]+/g) ?? [];
-    return words.flatMap((word, at) => {
-      const name = ARTICLE.test(word) ? words.slice(at + 1, at + 4) : [];
-      const end = name.findIndex((next) => NAME_ENDS.test(next));
-      return name.length > 0 && end !== 0 ? [name.slice(0, end < 0 ? undefined : end)] : [];
-    });
-  });
-}
-
-/** How many things the room's text names, and which of them LOOK says nothing about. */
-function namedThings(player: Player, scene: Scene) {
-  player.goBack(scene);
-  const known = new Set([...player.words.values()].flat());
-  const text = `${scene.text}\n${player.say("look").reply}`.toLowerCase();
-  const ask = (word: string) => {
-    player.goBack(scene);
-    try {
-      return player.say(`look ${word}`).reply;
-    } catch {
-      return ""; // counted as a fault by the walk
-    }
-  };
-  // What the game answers to nonsense is not an answer.
-  const nothing = new Set([
-    "",
-    ...COMMON_WORDS.filter((w) => known.has(w))
-      .slice(1, 9)
-      .map(ask),
-  ]);
-  const things = new Map<string, boolean>();
-  for (const name of namesIn(text))
-    things.set(
-      name.join(" "),
-      name.some((word) => known.has(word) && !nothing.has(ask(word))),
-    );
-  return things;
-}
 
 /** The hero against the scenery, over every place in the room it can walk to from here. */
 function heroInScene(player: Player, scene: Scene) {
@@ -151,15 +107,8 @@ export function measureGame(files: GameFiles, ticks?: number) {
     for (const { name, args } of decodeLogicInsns(logic))
       if (name === "addn" && args![0] === 3) awarded += args![1]!;
   }
-  const things: Record<string, boolean> = {};
   const heroes: Record<number, ReturnType<typeof heroInScene>> = {};
-  for (const [room, scene] of rooms) {
-    heroes[room] = heroInScene(player, scene);
-    // The story is over there, so nobody looks around.
-    if (room === end?.room) continue;
-    for (const [name, answered] of namedThings(player, scene))
-      things[`${room}: ${name}`] = answered;
-  }
+  for (const [room, scene] of rooms) heroes[room] = heroInScene(player, scene);
   const drawn = Object.values(heroes).filter((hero) => hero !== null);
   const sting = Buffer.from(buildSound(BASE_TEMPLATE_DEATH_TRACKS));
   const heard = new Set(walks.flatMap((walk) => [...walk.player.heard]));
@@ -180,7 +129,6 @@ export function measureGame(files: GameFiles, ticks?: number) {
     ),
     stuck: all.stuck,
     guess: { end: guess.end !== null, points: guess.points, rooms: guess.rooms.size },
-    things,
     heroes,
     lost: Math.max(0, ...drawn.map((hero) => hero.lost)),
     behind: drawn.filter((hero) => hero.behind > 0).length,
@@ -197,8 +145,6 @@ export type GameQuality = ReturnType<typeof measureGame>;
 /** Each measure as a table cell; an asterisk marks what a person should look at. */
 export function qualityRow(q: GameQuality): Record<string, string> {
   const mark = (text: string | number, fine: boolean) => `${text}${fine ? "" : " *"}`;
-  const answers = Object.values(q.things);
-  const answered = answers.filter(Boolean).length;
   // Rooms that are not built yet may hold the ending and the other points.
   const opening = q.unmade.length > 0;
   const { guess } = q;
@@ -213,7 +159,6 @@ export function qualityRow(q: GameQuality): Record<string, string> {
     "one way": mark(q.oneWay.length, q.oneWay.length === 0),
     stuck: mark(q.stuck.length, q.stuck.length === 0),
     faults: mark(q.faults.length, q.faults.length === 0),
-    "things answered": mark(`${answered}/${answers.length}`, answered * 3 >= answers.length),
     "hero lost": mark(`${Math.round(q.lost * 100)}%`, q.lost < 0.1),
     "walk behind": mark(`${q.behind}/${q.reached}`, q.behind > 0),
     sounds: mark(q.sounds, q.sounds > 0),

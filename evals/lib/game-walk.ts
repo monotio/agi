@@ -14,7 +14,7 @@ import { DIRECTION_KEYS } from "../../src/runtime/keys.ts";
 import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
 
 /** Words people try in any adventure game, whatever its texts say. */
-export const COMMON_WORDS =
+const COMMON_WORDS =
   "look examine read take get drop open close push pull move use give show talk speak ask enter climb go walk swim eat drink wear light help yes no hello north south east west up down in out n s e w".split(
     " ",
   );
@@ -32,8 +32,8 @@ export class Player {
   readonly heard = new Set<number>();
   /** Every word a message or caption has shown. */
   readonly shown = new Set<string>();
-  /** Messages since the last action, and the room each was shown in. */
-  printed: { readonly room: number; readonly text: string }[] = [];
+  /** Messages since the last action. */
+  printed: string[] = [];
   /** The room the game asked for and does not have. */
   unmade: number | null = null;
   ticks = 0;
@@ -54,7 +54,7 @@ export class Player {
       this.container,
       {
         print: (text) => {
-          this.printed.push({ room: this.engine.vars[0]!, text });
+          this.printed.push(text);
           show(text);
         },
         displayAt: (_row, _col, text) => show(text),
@@ -109,13 +109,7 @@ export class Player {
     this.printed = [];
     this.line = line;
     this.tick();
-    return { free: this.settle(), reply: this.told() };
-  }
-
-  /** The messages since the last action, in one room or in all. */
-  told(room?: number): string {
-    const heard = this.printed.filter((message) => room === undefined || message.room === room);
-    return heard.map(({ text }) => text).join("\n");
+    return { free: this.settle(), reply: this.printed.join("\n") };
   }
 
   /** Walk to a place in this room; false when no route leads there. */
@@ -213,8 +207,6 @@ export type Scene = NonNullable<ReturnType<Player["remember"]>> & {
   readonly items: readonly number[];
   /** The way here from the start, for a person to repeat. */
   readonly path: readonly string[];
-  /** What the game said on arrival. */
-  readonly text: string;
 };
 /** The scene further into the game first. */
 const ahead = (a: Scene, b: Scene) => b.score - a.score || b.items.length - a.items.length;
@@ -263,9 +255,8 @@ export function explore(
     if (news.every((fact) => known.has(fact))) return null;
     for (const fact of news) known.add(fact);
     const moment = player.remember();
-    const text = player.told(room);
     const most = engine.vars[7]!;
-    const scene = moment && { ...moment, room, score, most, items, path, text };
+    const scene = moment && { ...moment, room, score, most, items, path };
     if (scene && !rooms.has(room)) rooms.set(room, scene);
     return scene;
   };
@@ -323,7 +314,7 @@ export function explore(
       const score = engine.vars[3]!;
       points = Math.max(points, score);
       const most = engine.vars[7]!;
-      const over = (most > 0 && score >= most) || THE_END.test(player.told());
+      const over = (most > 0 && score >= most) || THE_END.test(player.printed.join("\n"));
       // Walking moves counters of its own, so only a sentence can change a variable that counts.
       const changed = [...(did.length > 1 && room === scene.room ? engine.vars.keys() : [])]
         .filter((id) => id > 25 && engine.vars[id] !== from.vars[id] && !restless.has(`v${id}`))

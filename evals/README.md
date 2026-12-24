@@ -13,7 +13,7 @@ the tools give it enough feedback to correct mistakes.
 | Prompt cache      | `npm run eval:cache`                 | Prefix stability of consecutive requests offline; cache reads and writes live               |
 | Production effort | `npm --prefix evals run eval:effort` | Complete app Genesis runs, startup payloads, cost, repairs and playable output              |
 | Genesis matrix    | `npm run eval:matrix`                | Cost, content, picture priority and control lines, and brief coverage per run               |
-| Game quality      | `npm run eval:quality`               | What a scripted player finds in a finished game: ending, points, exits, replies and scenery |
+| Game quality      | `npm run eval:quality`               | What a scripted player finds in a finished game: ending, points, exits and scenery          |
 
 ## Offline verification
 
