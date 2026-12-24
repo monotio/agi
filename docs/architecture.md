@@ -350,6 +350,8 @@ The glossary in `src/vocabulary.ts` gives each concept one term per register.
 Plain words belong in visible copy, Help and lessons.
 Technical words belong in engine explanations, LOGIC documentation and tool contracts.
 Code names use the technical term in camelCase; `Studio` names the canvas editor implementation.
+Editor features have vendor-neutral names: code intelligence, completion, signature help,
+hover documentation.
 
 | Concept              | Plain                                        | Technical                    | Code                                      |
 | -------------------- | -------------------------------------------- | ---------------------------- | ----------------------------------------- |
@@ -545,7 +547,9 @@ aspect's evidence per platform, and its appendices describe the tooling for inve
 disassembling and probing an interpreter you supply locally. Record a new
 finding there with its build, binary hash, addresses and conclusion, label facts
 and inferences, and cite the entry's heading from code comments; the offsets
-stay in the entry. Keep decoded binaries and disassembly with your local
+stay in the entry. Documented hardware limits are allowed. MAME also emulates the
+graphics and sound chips, so explain each difference instead of copying MAME's
+output. Keep decoded binaries and disassembly with your local
 fixtures, outside the repository.
 
 ## Known limits

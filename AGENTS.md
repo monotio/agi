@@ -253,10 +253,10 @@ in examples. Public attribution, historical release dates and synthetic test dat
   shared UX): an independent reviewer reads the plan first, then reviews the whole change once
   before the pull request, looking for failure paths, a second tab, and closing before a write
   commits.
-- Verify the documented QA setup before starting tools or delegating, and report exactly what
-  remains untested. Reproduce a QA finding in the environment its reader uses (same server, stored
-  data and AI settings) and attach a screenshot. Check visual and UX quality with screenshots of the
-  real app.
+- Verify the documented QA setup before starting tools or delegating. Fix setup mistakes within the
+  authorized scope; report genuine missing prerequisites and exactly what remains untested.
+  Reproduce a QA finding in the environment its reader uses (same server, stored data and AI
+  settings) and attach a screenshot. Check visual and UX quality with screenshots of the real app.
 - Before showing a mockup or asking for a scope decision, explain the proposal in plain words: the
   problem, who it serves, where it came from, its cost and its benefit.
 - Treat the README and the guides as product, consistent with shipped behavior. Keep the agent

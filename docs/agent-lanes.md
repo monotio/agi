@@ -8,8 +8,8 @@ Tasks that depend on the same files usually belong in one lane or in sequence.
 
 ## Model roster
 
-Record what a model did in this repository here; a vendor benchmark is a lead, not
-evidence. Choose by task and the owner's current quota. Match reasoning effort to
+Any agent vendor or model may take a lane. Record what a model did in this
+repository here; a vendor benchmark is a lead, not evidence. Choose by task and the owner's current quota. Match reasoning effort to
 the task: low or medium for UI, copy, docs and well-specified fixes; high or xhigh for
 storage, save and sync, worker and engine internals, and complex architecture.
 `run-lane.sh` starts only the presets below.
