@@ -44,16 +44,19 @@ export function createProgressOwnership(ports: OwnershipPorts) {
       ports.changed(false);
     });
   }
+  /** Another tab opens the game: this one stops playing and stores no more progress. */
+  function giveUp(): void {
+    generation = undefined;
+    ports.changed(true);
+  }
   function observe(key: string | null): void {
     if (!target || key !== progressWriterKey(target.locator)) return;
-    if (!progressWriterMatches(ports.storage, target.locator, generation)) {
-      generation = undefined;
-      ports.changed(true);
-    }
+    if (!progressWriterMatches(ports.storage, target.locator, generation)) giveUp();
   }
   return {
     acquire,
     observe,
+    giveUp,
     generation: () => generation,
     lastGeneration: () => lastGeneration,
     epoch: () => epoch,

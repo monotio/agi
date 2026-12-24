@@ -132,6 +132,8 @@ export interface GameLifecycleOptions {
   readonly getSessionId: () => number;
   readonly nextSessionId: () => number;
   readonly acquirePlayOwnership?: (game: BootedGame) => Promise<void>;
+  /** Another tab that has the project saves and closes it before this one reads it. */
+  readonly takeProject?: (projectId: ProjectId) => Promise<void>;
   readonly getActiveReplayRngVersion?: () => 1 | 2;
   readonly getActiveReplaySeed: () => number | null;
   readonly setActiveReplaySeed: (seed: number | null) => void;
@@ -1093,6 +1095,8 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       if (bootOptions?.useCached) {
         // Start the authoring stack's download while storage reads the world.
         if (getCachedGameMeta(projectId)?.roomGeneration) void loadAuthoring().catch(() => {});
+        await options.takeProject?.(projectId);
+        if (!isCurrent()) return;
         const loaded = await loadAuthoredGameWithHistoryLifetime(
           projectId,
           options.getProjectMode?.() === "create",

@@ -28,7 +28,7 @@ interface KeptTask {
 const lockName = (taskId: string) => `monotio.agi.agent-task.${taskId}`;
 
 /** Games that are closing in this page and still finish their last write. */
-const closing = new Set<Promise<void>>();
+const closing = new Set<Promise<boolean>>();
 
 /** What earlier pages left behind for a game. */
 export interface FoundTasks {
@@ -154,18 +154,30 @@ export function openTaskStore(game: () => TaskGame, failed: (failed: boolean) =>
         if (task.key !== undefined && task.key !== agentTaskKey(projectId, taskId) && !task.removed)
           void begin(taskId, task);
     },
-    /** The game closed in this tab: once `last` is done, its tasks wait for whoever opens it next. */
-    close(last: Promise<unknown> = Promise.resolve()): void {
+    /**
+     * The game closed in this tab: once `last` is done, its tasks wait for whoever opens it next.
+     * With `keep`, a task the browser still refuses keeps them all here, and the answer is false.
+     */
+    close(last: Promise<unknown> = Promise.resolve(), keep = false): Promise<boolean> {
       const ending = last
         .catch(() => {})
         .then(async () => {
           closed = true;
-          await Promise.all([...kept.values()].map((task) => task.writing));
+          await Promise.all(
+            [...kept].map(([id, task]) => (task.refused ? begin(id, task) : task.writing)),
+          );
+          const stored = ![...kept.values()].some((task) => task.refused);
+          if (keep && !stored) {
+            closed = false;
+            return false;
+          }
           for (const task of kept.values()) task.lock.release();
           kept.clear();
+          return stored;
         })
         .finally(() => closing.delete(ending));
       closing.add(ending);
+      return ending;
     },
   };
 }

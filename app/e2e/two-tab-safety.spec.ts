@@ -17,12 +17,13 @@ import {
   workspaceUpdated,
 } from "./engineProbe.ts";
 import { expect, keepDetectedProfile, test } from "./test.ts";
+import { heardFrom } from "./workspaceShared.ts";
 
 /**
  * Two tabs of one browser share its storage. Tab B keeps a PICTURE editor edit
  * while tab A still runs the revision it booted; nothing tab A does after
  * that — Download game, Agent, leaving — may put its older game back in
- * storage, and when the browser can say so, tab A hears of the edit at once.
+ * storage. Tab A stored everything when tab B opened the game, so all it offers is Take back.
  */
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -121,7 +122,7 @@ async function keepInTabB(page: Page): Promise<Locator> {
 }
 
 /** Tab B: the same project, one autosaved PICTURE editor label edit. */
-async function keepLabelInTabB(page: Page): Promise<void> {
+async function keepLabelInTabB(page: Page): Promise<Page> {
   const tabB = await page.context().newPage();
   await keepDetectedProfile(tabB);
   await tabB.goto("/");
@@ -147,6 +148,7 @@ async function keepLabelInTabB(page: Page): Promise<void> {
   });
   expect(result).toBe("committed");
   await workspaceUpdated(tabB);
+  return tabB;
 }
 
 /** What storage holds for the project: its revision, its notes and its checkpoint's revision. */
@@ -212,46 +214,47 @@ test("a stale tab's Download game, Agent and Exit leave another tab's saved edit
   expect(await stored(page)).toEqual(kept);
 });
 
-test("a tab running an older revision hears of another tab's saved edit at once and reloads it", async ({
+test("a tab whose game another tab updated offers only Take back, which loads the edit", async ({
   page,
 }) => {
   await bootTabA(page);
   const booted = await stored(page);
-  await keepInTabB(page);
+  const studio = await keepInTabB(page);
   const kept = await stored(page);
   expect(kept.revision).not.toBe(booted.revision);
+  await heardFrom(page, studio.page());
 
   // Playing, agent closed: the stage says so, once, and nothing is modal.
-  const note = page.getByTestId("stale-tab-note");
-  await expect(note).toBeVisible();
-  await expect(note).toHaveText(
-    /Changed in another tab\. Editing is paused\. Download your unsaved edits, then reload\./,
-  );
-  await expect(note).toHaveAttribute("role", "status");
+  const notice = page.getByTestId("other-tab-notice");
+  await expect(notice).toHaveText(/^\s*This game is open in another tab\.\s*Take back\s*$/);
+  await expect(notice).toHaveAttribute("role", "status");
+  await expect(page.getByTestId("stale-tab-note")).toHaveCount(0);
   await expect(page.getByTestId("workspace-agent-panel")).toBeHidden();
   await expect(page.locator("dialog[open]")).toHaveCount(0);
-  await expect(page.getByTestId("other-tab-notice")).toBeVisible();
   await expect.poll(async () => (await textHook(page)).paused).toBe(true);
   const cycle = (await textHook(page)).cycle;
   await downloadGame(page);
   expect((await textHook(page)).cycle).toBe(cycle);
   expect(await stored(page)).toEqual(kept);
-  await expect(note.getByRole("button", { name: "Close", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  for (const name of ["Download unsaved edits", "Download game", "Reload", "Exit"])
-    await expect(note.getByRole("button", { name, exact: true })).toBeVisible();
+  await expect(notice).toBeVisible();
 
-  // The Agent still offers the same reload, which loads the edit.
+  // The Agent names the same way back and has no other one.
   await page.getByTestId("menu-agent").click();
-  await expect(page.getByTestId("agent-error")).toContainText(
-    "Changed in another tab. Editing is paused.",
+  await expect(page.getByTestId("agent-error")).toHaveText(
+    "This game is open in another tab. Press Take back to go on here.",
   );
-  await page.getByTestId("agent-reload").click();
+  await expect(page.getByTestId("agent-message")).toBeDisabled();
+  await expect(page.getByTestId("agent-reload")).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("older-tab-agent.png") });
+
+  await notice.getByRole("button", { name: "Take back", exact: true }).click();
+  await expect(notice).toBeHidden();
+  await expect(page.getByTestId("agent-error")).toHaveCount(0);
   // The old room and cycle remain visible until the replacement worker boots.
   await expect(page.getByTestId("input-line")).toBeEnabled();
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
   await waitForCycles(page, 2);
-  await expect(note).toHaveCount(0);
   // Running the kept revision now, this tab's checkpoint is the saved edit's own.
   await page.getByTestId("btn-exit").click();
   await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
@@ -262,28 +265,19 @@ test("a tab running an older revision hears of another tab's saved edit at once 
   });
 });
 
-test("a label saved in another tab is heard at once, and nothing this tab saves drops it", async ({
+test("a label saved in another tab stays when the tab that offers only Take back is left", async ({
   page,
 }) => {
   await bootTabA(page);
   const booted = await stored(page);
-  await keepLabelInTabB(page);
+  const other = await keepLabelInTabB(page);
   const kept = await stored(page);
   // The bytes, their revision and the checkpoint stay; only the notes moved.
   expect(kept.revision).toBe(booted.revision);
   expect(kept.authoringState).toContain("Low bench");
-
-  const note = page.getByTestId("stale-tab-note");
-  await expect(note).toBeVisible();
-  await expect(note).toHaveText(
-    /Changed in another tab\. Editing is paused\. Download your unsaved edits, then reload\./,
-  );
-  await page.getByTestId("menu-agent").click();
-  await expect(page.getByTestId("agent-error")).toContainText(
-    "Changed in another tab. Editing is paused.",
-  );
-  await expect(page.getByTestId("agent-reload")).toBeVisible();
-  await page.getByTestId("agent-panel-close").click();
+  await heardFrom(page, other);
+  await expect(page.getByTestId("other-tab-notice")).toBeVisible();
+  await expect(page.getByTestId("stale-tab-note")).toHaveCount(0);
 
   // Leaving writes this tab's older notes over nothing, and is not refused.
   await page.getByTestId("btn-exit").click();

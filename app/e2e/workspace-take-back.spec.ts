@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
 import { isolateStorage, waitForRoom, workspaceSaved, workspaceUpdated } from "./engineProbe.ts";
-import { storedDocument } from "./workspaceShared.ts";
+import { heardFrom, storedDocument } from "./workspaceShared.ts";
 
 // Take back returns a game to this tab after another tab opened it. The other tab may have
 // typed meanwhile, so this tab first saves its own unsaved edits and then opens the project as
@@ -79,6 +79,7 @@ for (const updated of [false, true])
   test(`Take back after the other tab typed${updated ? " and updated the game" : ""} shows its text, and I edit and save again`, async ({
     page,
   }) => {
+    // This tab handed everything over, so Take back is all it offers, also after an update.
     await page.setViewportSize({ width: 1280, height: 720 });
     const projectId = await starter(page);
     const notes = page.getByLabel("Game notes", { exact: true });
@@ -92,7 +93,12 @@ for (const updated of [false, true])
     await workspaceSaved(other);
     if (updated) {
       await workspaceUpdated(other);
-      await expect(page.getByTestId("stale-tab-note")).toBeVisible();
+      await heardFrom(page, other);
+      await expect(page.getByTestId("stale-tab-note")).toHaveCount(0);
+      await page.screenshot({
+        path: test.info().outputPath("take-back-after-update.png"),
+        animations: "disabled",
+      });
     }
 
     // The first tab still shows its own text, and cannot type.
@@ -142,8 +148,8 @@ for (const size of [
     const notes = page.getByLabel("Game notes", { exact: true });
     await notes.fill("Only in the first tab.");
     await workspaceSaved(page);
-    await secondTab(page);
-    // Storage refuses this tab's next save of its unsaved edits, once each time it is armed.
+    // Storage refuses this tab's next save of its unsaved edits, once each time it is armed: first
+    // the save that makes way for the other tab, then the one before Take back.
     await page.evaluate(() => {
       const session = (window as unknown as Probe).__AGI_PROJECT__.getSession()!;
       const drafts = session.drafts();
@@ -152,6 +158,8 @@ for (const size of [
       drafts.flush = () =>
         probe.refuseSaves-- > 0 ? Promise.reject(new Error("Storage refused the write")) : flush();
     });
+    await secondTab(page);
+    await page.evaluate(() => Object.assign(window, { refuseSaves: 1 }));
     const sameProject = () =>
       page.evaluate(
         () =>
@@ -219,12 +227,14 @@ test("typing while Take back saves and reopens the project is refused, and the t
   await notes.fill("Before.");
   await workspaceSaved(page);
   await secondTab(page);
-  // Hold this tab's save, so Take back stays in progress while the creator types.
+  // Hold the check of the stored game, so Take back stays in progress while the creator types.
   await page.evaluate(() => {
-    const drafts = (window as unknown as Probe).__AGI_PROJECT__.getSession()!.drafts();
-    const flush = drafts.flush.bind(drafts);
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
     const held = new Promise<void>((release) => Object.assign(window, { release }));
-    drafts.flush = () => held.then(flush);
+    crypto.subtle.digest = async (...input) => {
+      await held;
+      return digest(...input);
+    };
   });
 
   const notice = page.getByTestId("other-tab-notice");
