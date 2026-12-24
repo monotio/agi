@@ -123,7 +123,12 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   for (const one of Array.from({ length: rounds }, () => asked).flat()) {
     if (spent() >= budgetUsd) break;
     const text = QUESTIONS[one.id]! + (one.id === "place" ? `\n\n${one.text}` : "");
-    const parts = [{ type: "image", png: one.png } as const, { type: "text", text } as const];
+    // The words before a picture are its caption, and Claude refuses an empty one.
+    const parts = [
+      { type: "text", text: "The picture:" } as const,
+      { type: "image", png: one.png } as const,
+      { type: "text", text } as const,
+    ];
     const judge = judges[one.judge];
     try {
       one.answers.push(readAnswer(await judge.complete(SYSTEM, parts, judge.model)));
