@@ -290,3 +290,55 @@ test("the splitter follows the pointer, at most once a frame, and the game is si
   await expect.poll(async () => (await box(parts(page))).height).toBeGreaterThanOrEqual(199);
   await expect(bar(page)).toBeInViewport({ ratio: 1 });
 });
+
+test.describe("on a tablet", () => {
+  test.use({ viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: true });
+
+  test("the editor stands beside the game sideways and under it upright", async ({ page }) => {
+    await starter(page);
+    await page.getByTestId("part-room:1:picture:1").click();
+    await expect(editor(page)).toBeVisible();
+    await expect.poll(async () => (await box(editor(page))).x).toBeGreaterThan(300);
+    await expectListUnderKeys(page);
+    await reviewShot(page, "beside-tablet-1180");
+    // Opened Keys use the list's room, not the game's.
+    const { width } = await surfaceBox(page);
+    const extra = page.getByTestId("touch-controls").getByText("Keys", { exact: true });
+    await extra.click();
+    await expect
+      .poll(async () => (await box(page.getByTestId("touch-controls"))).height)
+      .toBeGreaterThan(400);
+    expect((await surfaceBox(page)).width).toBeCloseTo(width, 0);
+    await reviewShot(page, "beside-tablet-keys-1180");
+    await extra.click();
+
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await expect
+      .poll(
+        async () => (await box(editor(page))).y - (await box(page.locator(".play-area"))).bottom,
+      )
+      .toBeGreaterThanOrEqual(0);
+    expect((await box(parts(page))).right).toBeLessThanOrEqual((await box(editor(page))).x + 1);
+
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await expect.poll(async () => (await box(editor(page))).x).toBeGreaterThan(300);
+    await expectListUnderKeys(page);
+  });
+});
+
+/** Game, its bar, the touch keys whole, then the list. */
+async function expectListUnderKeys(page: Page): Promise<void> {
+  await expectBarUnderGame(page);
+  const line = await box(bar(page));
+  const keys = page.getByTestId("touch-controls");
+  const pad = await box(keys);
+  expect(pad.y).toBeGreaterThanOrEqual(line.bottom - 1);
+  for (const key of await keys.locator(".touch-main button, summary").all()) {
+    const place = await box(key);
+    expect(place.y).toBeGreaterThanOrEqual(pad.y);
+    expect(place.bottom).toBeLessThanOrEqual(pad.bottom);
+  }
+  const list = await box(parts(page));
+  expect(list.y).toBeGreaterThanOrEqual(pad.bottom - 1);
+  expect(list.height).toBeGreaterThanOrEqual(88);
+}

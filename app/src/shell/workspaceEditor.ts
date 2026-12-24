@@ -304,12 +304,21 @@ export function createWorkspaceEditor(engine: EngineApi) {
   const verticalSplit = ref(50);
   const chosenVerticalSplit = ref(false);
   const horizontalSplit = ref(38);
-  const defaultAxis: "horizontal" | "vertical" =
-    typeof window !== "undefined" && window.innerWidth >= 1200 ? "horizontal" : "vertical";
-  const splitAxis = ref<"horizontal" | "vertical">(defaultAxis);
+  const wide = typeof window !== "undefined" && window.innerWidth >= 1200;
+  /** A tablet held sideways, where the editor stands beside the game as on a laptop. */
+  const tablet =
+    typeof window === "undefined"
+      ? undefined
+      : window.matchMedia?.("(pointer: coarse) and (orientation: landscape)");
+  const sideways = ref(tablet?.matches ?? false);
+  tablet?.addEventListener("change", (event) => (sideways.value = event.matches));
+  const chosenAxis = ref<"horizontal" | "vertical">();
+  const splitAxis = computed(
+    () => chosenAxis.value ?? (wide || sideways.value ? "horizontal" : "vertical"),
+  );
   try {
     const storedAxis = localStorage.getItem("monotio_agi.workspaceSplitAxis");
-    if (storedAxis === "horizontal" || storedAxis === "vertical") splitAxis.value = storedAxis;
+    if (storedAxis === "horizontal" || storedAxis === "vertical") chosenAxis.value = storedAxis;
   } catch {
     /* Keep the default arrangement. */
   }
@@ -334,7 +343,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     () => selected.value !== undefined && !focus.value && !stackedLayout.value,
   );
   function setSplitAxis(axis: "horizontal" | "vertical"): void {
-    splitAxis.value = axis;
+    chosenAxis.value = axis;
     try {
       localStorage.setItem("monotio_agi.workspaceSplitAxis", axis);
     } catch {
