@@ -607,7 +607,10 @@ test("Project imports validate review bytes and count workspace lookalikes outsi
     );
 
   chat.pendingReview = review;
-  await assert.rejects(importProject({ authoringState: { extra: workspace } }), /node count limit/);
+  await assert.rejects(
+    importProject({ authoringState: { extra: new Array(10).fill(workspace) } }),
+    /node count limit/,
+  );
 
   chat.pendingReview = {
     ...review,

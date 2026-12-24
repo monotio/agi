@@ -1057,9 +1057,10 @@ export function useWorkspaceSession(input: {
       next,
     );
   }
+  /** A name entered while an Update saves stays in the draft, as typed text does. */
   function renameRoom(room: number, title: string): void {
     const active = getConnection();
-    if (!active || editingPaused.value || actionBusy.value) return;
+    if (!active || editingPaused.value) return;
     stageWorld(active, (current) => {
       const world: AuthoringState["world"] =
         typeof current === "string" ? JSON.parse(current) : { rooms: {}, facts: {}, quests: {} };

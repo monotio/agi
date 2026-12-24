@@ -215,8 +215,12 @@ provideWorkspaceEditor(workspaceEditor);
 const workspace = createCreateWorkspace({
   panelDock: (id) => workspaceEditor.panelDock(id),
   viewOnly: () => phone.value,
+  // Under the game the list takes no width from the Agent.
   compactAgent: () =>
-    state.powerUp.open && viewport.value.width >= 601 && viewport.value.width < 1440,
+    state.powerUp.open &&
+    viewport.value.width >= 601 &&
+    viewport.value.width < 1440 &&
+    !workspaceEditor.besideGame.value,
   agentOpen: () => state.powerUp.open,
   parts: {
     open: workspaceEditor.partsOpen,
@@ -1018,6 +1022,7 @@ watch(
           'shell-body--logic': creating && workspaceEditor.kind.value === 'logic',
           'shell-body--sound': creating && workspaceEditor.kind.value === 'sound',
           'shell-body--stacked': creating && workspaceEditor.stackedLayout.value,
+          'shell-body--beside': creating && workspaceEditor.besideGame.value,
           'shell-body--focus':
             creating && workspaceEditor.focus.value && !!workspaceEditor.selected.value,
           'shell-body--sheet': creating && phone,

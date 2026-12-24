@@ -11,6 +11,8 @@ import {
   lifetimeHolds,
   ProjectDeletedError,
   INITIAL_LIFETIME,
+  storageError,
+  StorageFullError,
   type HistoryLifetime,
   type BodyRecordsOutcome,
 } from "./gameBodyStorage.ts";
@@ -515,10 +517,11 @@ async function putVersionedRecord<S, T>(
       }
     };
     transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(contractError ?? transaction.error);
     transaction.onabort = () =>
       reject(
-        contractError ?? transaction.error ?? new Error("Project storage transaction aborted."),
+        contractError ??
+          storageError(transaction.error) ??
+          new Error("Project storage transaction aborted."),
       );
   });
 }
@@ -692,10 +695,11 @@ async function writeCurrentBody(
     };
 
     transaction.oncomplete = () => resolve({ lifetime, replaced });
-    transaction.onerror = () => reject(contractError ?? transaction.error);
     transaction.onabort = () =>
       reject(
-        contractError ?? transaction.error ?? new Error("Project storage transaction aborted."),
+        contractError ??
+          storageError(transaction.error) ??
+          new Error("Project storage transaction aborted."),
       );
   });
 }
@@ -2170,6 +2174,7 @@ async function removeProjectRecords(
   options?: {
     target?: ProjectProgressTarget;
     observedLocal?: readonly RawLocalEntry[];
+    browserFull?: boolean;
   },
 ): Promise<ProjectRemovalResult> {
   const db = await openDatabase();
@@ -2281,14 +2286,20 @@ async function removeProjectRecords(
         });
         // Keep a small deletion receipt outside the history prefix. A writer
         // in another tab must not recreate a tape, even if its boot arrives
-        // late.
-        store.put({
-          projectId: `lifetime/${project}`,
-          epoch: crypto.randomUUID(),
-          deleted: true,
-        } satisfies HistoryLifetime);
+        // late. A full browser refuses even that row and takes only deletes.
+        // Without a receipt the lifetime reads as `initial`, which refuses the
+        // same writers, unless the game's own lifetime was `initial`.
+        const lifetime = liveLifetime(receipt);
+        if (options?.browserFull && lifetime !== INITIAL_LIFETIME)
+          store.delete(`lifetime/${project}`);
+        else
+          store.put({
+            projectId: `lifetime/${project}`,
+            epoch: crypto.randomUUID(),
+            deleted: true,
+          } satisfies HistoryLifetime);
         store.delete(project);
-        outcome = { recoveryId, removedLifetime: liveLifetime(receipt) };
+        outcome = { recoveryId, removedLifetime: lifetime };
       } catch (error) {
         fail(error);
       }
@@ -2300,11 +2311,16 @@ async function removeProjectRecords(
         resolve(outcome);
       }
     };
-    transaction.onerror = () => reject(contractError ?? transaction.error);
     transaction.onabort = () =>
       reject(
-        contractError ?? transaction.error ?? new Error("Project storage transaction aborted."),
+        contractError ??
+          storageError(transaction.error) ??
+          new Error("Project storage transaction aborted."),
       );
+  }).catch((error: unknown) => {
+    // Removing a game is how a person makes room, so a full browser gets one more try.
+    if (options?.browserFull || !(error instanceof StorageFullError)) throw error;
+    return removeProjectRecords(project, { ...options, browserFull: true });
   });
 }
 
@@ -2331,9 +2347,11 @@ function captureRemovalCleanup(projectId: ProjectId) {
   return async (lifetime: string | null) => {
     if (lifetime === null) return;
     try {
-      // The shelf cache belongs to the removed body only while the name is vacant.
+      // The shelf cache belongs to the removed body only while the name is vacant: a game made
+      // again has a lifetime of its own.
+      const live = await readHistoryLifetime(projectId).catch(() => undefined);
       if (
-        (await readHistoryLifetime(projectId).catch(() => undefined)) === null &&
+        (live === null || live === INITIAL_LIFETIME) &&
         localStorage.getItem(getStorageKey(projectId)) === index
       )
         localStorage.removeItem(getStorageKey(projectId));
@@ -2393,7 +2411,6 @@ export async function listLegacyProgress(source?: string): Promise<LegacyProgres
       },
       () => resolve(found),
     );
-    transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () =>
       reject(transaction.error ?? new Error("Recovery listing was aborted."));
   });
@@ -2412,7 +2429,6 @@ export async function loadLegacyProgressRecord(
     const transaction = db.transaction("projects", "readonly");
     const request = transaction.objectStore("projects").get(recoveryId);
     request.onsuccess = () => resolve(readLegacyProgressRecord(request.result));
-    transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () =>
       reject(transaction.error ?? new Error("Recovery lookup was aborted."));
   });
@@ -2450,7 +2466,6 @@ export async function listLegacyProgressRows(
       () => resolve(rows),
       bounds,
     );
-    transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () =>
       reject(transaction.error ?? new Error("Recovery listing was aborted."));
   });
@@ -2484,7 +2499,6 @@ export async function readLegacyProgressRow(key: string): Promise<LegacyProgress
           : { key, state, value };
     };
     transaction.oncomplete = () => resolve(row ?? { key, state: "absent" });
-    transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () =>
       reject(transaction.error ?? new Error("Recovery lookup was aborted."));
   });
@@ -2542,7 +2556,6 @@ export async function readLegacySourceSnapshot(source: string): Promise<LegacySo
         records.push({ key: `lifetime/${source}`, value: receipt.result });
       resolve({ source, records });
     };
-    transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () =>
       reject(transaction.error ?? new Error("Legacy source read was aborted."));
   });
@@ -2596,7 +2609,6 @@ export async function scanLegacyHistoryKeys(
         limit: limit + 1,
       },
     );
-    transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () =>
       reject(transaction.error ?? new Error("History key scan was aborted."));
   });
@@ -2651,7 +2663,6 @@ async function storedProjectRecords(): Promise<CapturedRecord[]> {
         }
       };
       transaction.oncomplete = () => resolve(found);
-      transaction.onerror = () => reject(transaction.error ?? keysRequest.error);
       transaction.onabort = () =>
         reject(transaction.error ?? new Error("Project storage transaction aborted."));
     });
@@ -2764,7 +2775,6 @@ async function readRecoveryRecords(
       records.push({ key, value: cursor.value });
     });
     transaction.oncomplete = () => resolve({ raw: body.result, records });
-    transaction.onerror = () => reject(transaction.error ?? body.error);
     transaction.onabort = () =>
       reject(transaction.error ?? new Error("Project download was aborted."));
   });

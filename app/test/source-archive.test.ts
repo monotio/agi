@@ -46,17 +46,26 @@ async function unpack(zip: Uint8Array): Promise<Map<string, string>> {
  * Compile a file as AGI Studio and WinAGI document it: the #include line is replaced by the
  * contents of the file it names, and nothing outside the folder is consulted.
  */
-function compile(text: string, src: Map<string, string>, files: Record<string, Uint8Array>) {
+function compile(
+  text: string,
+  src: Map<string, string>,
+  files: Record<string, Uint8Array>,
+  repeatTests: boolean,
+) {
   const whole = text.replace(/^#include "([^"]+)"$/gm, (_, name: string) => {
     const included = src.get(`src/${name}`);
     assert.ok(included, `${name} is in the ZIP`);
     return included;
   });
   const dictionary = new Map(parseWordsTok(files["WORDS.TOK"]!).map(({ word, id }) => [word, id]));
-  return assembleLogic(whole, { profile, dictionary }).payload;
+  return assembleLogic(whole, { profile, dictionary, repeatTests }).payload;
 }
 
-async function assertCompiles(data: CachedGameData): Promise<Map<string, string>> {
+/** `repeatTests` compiles as releases before 1.3.5 did, for a game they made. */
+async function assertCompiles(
+  data: CachedGameData,
+  { repeatTests = false } = {},
+): Promise<Map<string, string>> {
   const { zip, notes } = buildSourceZip(data);
   assert.deepEqual(notes, []);
   const src = await unpack(zip);
@@ -67,7 +76,11 @@ async function assertCompiles(data: CachedGameData): Promise<Map<string, string>
     const text = src.get(`src/logic${num}.txt`);
     assert.equal(text === undefined, payload === null, `LOGIC ${num} has one text file`);
     if (!payload || text === undefined) continue;
-    assert.deepEqual(compile(text, src, data.files), payload, `LOGIC ${num} keeps its bytes`);
+    assert.deepEqual(
+      compile(text, src, data.files, repeatTests),
+      payload,
+      `LOGIC ${num} keeps its bytes`,
+    );
     checked++;
   }
   assert.ok(checked > 0);
@@ -102,7 +115,8 @@ for (const kind of ["starter", "boilerplate"] as const)
     assert.match(src.get("src/globals.txt")!, /^#define first_pic 1 \/\/ PICTURE 1$/m);
   });
 
-test("every LOGIC of the bundled tutorial compiles to the game's bytes", async () => {
+// The tutorial keeps the bytes it was released with; an outside compiler gives the repaired rules.
+test("every LOGIC of the bundled tutorial keeps its text", async () => {
   const tutorial = buildTutorial();
   const src = await assertCompiles(
     stored({
@@ -110,6 +124,7 @@ test("every LOGIC of the bundled tutorial compiles to the game's bytes", async (
       words: tutorial.words,
       authoringState: tutorial.project!.authoringState,
     }),
+    { repeatTests: true },
   );
   assert.match(src.get("src/logic0.txt")!, /#define C_MENU 200/);
 });

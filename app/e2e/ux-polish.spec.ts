@@ -203,7 +203,14 @@ test.describe("compact layout", () => {
       if (size.width !== 1063) {
         await openWorkspaceAgent(page);
         await page.setViewportSize({ width: 1063, height: 815 });
-        await expect(page.getByTestId("parts-list")).toBeHidden();
+        const parts = page.getByTestId("parts-list");
+        // Beside an open part the list stands under the game and takes no width from the Agent.
+        if (size.width === 1440) {
+          await expect(parts).toBeVisible();
+          const list = (await parts.boundingBox())!;
+          const bar = (await page.getByTestId("workspace-game-bar").boundingBox())!;
+          expect(list.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
+        } else await expect(parts).toBeHidden();
       }
     });
   }

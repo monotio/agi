@@ -358,6 +358,29 @@ test("a rejected draft write retains its journal and retries exact bytes", async
   assert.deepEqual(drafts.changes()[0]?.content, Uint8Array.of(1, 2));
 });
 
+// Chromium refuses a write to a full browser with an error whose message is empty.
+test("an edit the browser has no room for shows as not saved until it is stored", async (t) => {
+  const drafts = open("draft-no-room", journal());
+  await drafts.ready;
+  drafts.stage([{ key: "notes", content: "typed on a full browser" }]);
+  const set = records.set.bind(records);
+  const refuse = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+    if (key === "part-drafts/draft-no-room/notes") throw new DOMException("", "QuotaExceededError");
+    return set(key, value);
+  });
+  // Leaving Create would discard the edit, so the advice leads to a new tab and back.
+  const message =
+    "Your browser has no space left. Open this site in a new tab and remove a game you are done with. Then press Retry here.";
+  await assert.rejects(drafts.flush(), { name: "QuotaExceededError", message });
+  assert.equal(drafts.status().error, message);
+  assert.equal(drafts.status().pending, true);
+
+  refuse.mock.restore();
+  await drafts.flush();
+  assert.deepEqual([drafts.status().error, drafts.status().pending], ["", false]);
+  drafts.dispose();
+});
+
 test("two tabs cannot overwrite an unseen draft of the same part", async () => {
   const storage = journal();
   const first = open("draft-tabs", storage);
@@ -441,7 +464,7 @@ test("retry saves the latest draft after a refused journal replacement, even whe
       throw new DOMException("Storage full", "QuotaExceededError");
     return set(key, value);
   });
-  await assert.rejects(drafts.flush(), /Storage full/);
+  await assert.rejects(drafts.flush(), { name: "QuotaExceededError" });
   refuse.mock.restore();
   const close = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
     if (key === `part-drafts/${projectId}/notes`) drafts.dispose();
@@ -491,8 +514,8 @@ for (const closeBeforeAcknowledgment of [false, true])
         throw new DOMException("Storage full", "QuotaExceededError");
       return set(key, value);
     });
-    await assert.rejects(drafts.flush(), /Storage full/);
-    await assert.rejects(drafts.clear(), /Storage full/);
+    await assert.rejects(drafts.flush(), { name: "QuotaExceededError" });
+    await assert.rejects(drafts.clear(), { name: "QuotaExceededError" });
     assert.equal(storage.getItem(key), raw, "a rejected Discard leaves the recovery copy");
     assert.deepEqual(drafts.changes(), [{ key: "notes", content: "Second draft" }]);
     refuse.mock.restore();
@@ -2258,7 +2281,7 @@ for (const onlyMoveMarker of [false, true])
     const recovered = reopen();
     t.after(() => recovered.dispose());
     await recovered.ready;
-    await assert.rejects(recovered.flush(), /IndexedDB full/);
+    await assert.rejects(recovered.flush(), { name: "QuotaExceededError" });
     assert.deepEqual(recovered.changes(), [{ key: operation.to, content: "late source" }]);
     unavailable.mock.restore();
     await recovered.flush();

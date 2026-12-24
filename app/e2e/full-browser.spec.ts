@@ -1,0 +1,113 @@
+import type { Page } from "@playwright/test";
+import { DEADLINES } from "./deadlines.ts";
+import { test, expect } from "./test.ts";
+import { openLibraryActions, savedGameCard, workspaceSaved } from "./engineProbe.ts";
+import { open, start } from "./pictureWorkspaceShared.ts";
+import { workspaceDocument } from "./workspaceShared.ts";
+
+// Chromium refuses each write past the site's share of the disk, with an error that has a name
+// and no message. The share is made small here, and another database fills it to the last byte.
+
+async function limitStorage(page: Page): Promise<void> {
+  const session = await page.context().newCDPSession(page);
+  const { origin } = new URL(test.info().project.use.baseURL!);
+  await session.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: 8_000_000 });
+}
+
+async function fillStorage(page: Page): Promise<void> {
+  const refusal = await page.evaluate(async () => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("filler");
+      request.onupgradeneeded = () => request.result.createObjectStore("rows");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const add = (size: number) =>
+      new Promise<DOMException | null>((resolve) => {
+        const bytes = new Uint8Array(size);
+        for (let at = 0; at < size; at += 65_536)
+          crypto.getRandomValues(bytes.subarray(at, at + 65_536));
+        const transaction = database.transaction("rows", "readwrite");
+        transaction.objectStore("rows").add(bytes, crypto.randomUUID());
+        transaction.oncomplete = () => resolve(null);
+        transaction.onabort = () => resolve(transaction.error);
+      });
+    let error: DOMException | null = null;
+    for (const size of [400_000, 50_000, 5_000, 500, 50, 1])
+      do error = await add(size);
+      while (error === null);
+    database.close();
+    return [error?.name, error?.message];
+  });
+  expect(refusal).toEqual(["QuotaExceededError", ""]);
+}
+
+test("an edit made on a full browser is shown as not saved until there is room", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await limitStorage(page);
+  await start(page);
+  await open(page, "part-notes");
+  const notes = page.getByLabel("Game notes", { exact: true });
+  await expect(notes).toBeVisible();
+  await workspaceSaved(page);
+
+  await fillStorage(page);
+  await notes.fill("Written on a full browser");
+  await expect(page.getByTestId("workspace-saved")).toHaveText("Could not save. Retry");
+  const problem = page.getByRole("alert").filter({ hasText: "Your browser has no space left." });
+  await expect(problem).toContainText("Open this site in a new tab");
+  // Leaving would discard the edit, so it stops and gives the same advice.
+  await page.getByRole("button", { name: "Back to library", exact: true }).click();
+  const leaving = page.getByTestId("eject-refusal");
+  await expect(leaving).toContainText("Open this site in a new tab");
+  await leaving.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(leaving).toBeHidden();
+
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase("filler");
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      }),
+  );
+  // Chromium notices the free space within half a minute.
+  await expect(async () => {
+    await problem.getByRole("button", { name: "Retry", exact: true }).click({ timeout: 1_000 });
+    await expect(problem).toBeHidden({ timeout: 1_000 });
+  }).toPass({ timeout: DEADLINES.save + 30_000 });
+  await workspaceSaved(page);
+  await page.reload();
+  await expect(page.getByTestId("parts-list")).toBeVisible({ timeout: DEADLINES.project });
+  await workspaceSaved(page);
+  expect(await workspaceDocument(page, "notes")).toContain("Written on a full browser");
+});
+
+test("a full browser removes a game, and a tab that still has it open cannot bring it back", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await limitStorage(page);
+  await start(page);
+  const title = (await page.getByRole("heading", { level: 1 }).textContent())!;
+  await open(page, "part-notes");
+  await workspaceSaved(page);
+  await fillStorage(page);
+
+  const home = await page.context().newPage();
+  await home.goto("/");
+  const card = savedGameCard(home, title);
+  await openLibraryActions(home, card);
+  await home.getByRole("menuitem", { name: "Remove game…", exact: true }).click();
+  await home.getByTestId("remove-game-confirm").click();
+  await expect(card).toHaveCount(0);
+
+  await expect(page.getByText("This project was removed.").first()).toBeVisible();
+  await page.close({ runBeforeUnload: false });
+  await home.reload();
+  await expect(home.getByTestId("saved-game-gallery")).toBeVisible();
+  await expect(card).toHaveCount(0);
+});

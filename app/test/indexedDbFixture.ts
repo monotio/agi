@@ -71,6 +71,19 @@ export function installIndexedDbFixture(): Map<IDBValidKey, unknown> {
       values: () => [...keys()].map(get),
     };
   };
+  // A browser that refuses one write reports it on the transaction while the
+  // transaction still has no error of its own. The error is there on abort,
+  // which always follows.
+  const refuse = (transaction: Record<string, unknown>, error: unknown) => {
+    transaction["aborted"] = true;
+    transaction["settled"] = true;
+    queueMicrotask(() => {
+      (transaction["onerror"] as (() => void) | null)?.();
+      transaction["error"] = error;
+      (transaction["onabort"] as (() => void) | null)?.();
+      (transaction["release"] as (() => void) | undefined)?.();
+    });
+  };
   const complete = (transaction: Record<string, unknown>) => {
     if (transaction["settled"]) return;
     const stage = transaction["stage"] as Stage | undefined;
@@ -85,14 +98,7 @@ export function installIndexedDbFixture(): Map<IDBValidKey, unknown> {
       // native Map methods so the same injected fault cannot break rollback.
       Map.prototype.clear.call(records);
       for (const [key, value] of before) Map.prototype.set.call(records, key, value);
-      transaction["aborted"] = true;
-      transaction["settled"] = true;
-      transaction["error"] = error;
-      queueMicrotask(() => {
-        (transaction["onerror"] as (() => void) | null)?.();
-        (transaction["onabort"] as (() => void) | null)?.();
-        (transaction["release"] as (() => void) | undefined)?.();
-      });
+      refuse(transaction, error);
       return;
     }
     transaction["settled"] = true;
@@ -119,19 +125,11 @@ export function installIndexedDbFixture(): Map<IDBValidKey, unknown> {
             if (!transaction["aborted"] && transaction["pending"] === 0) complete(transaction);
           });
         } catch (error) {
-          // A failed request settles its transaction the way IndexedDB does:
-          // the request errors, then the transaction errors and aborts.
+          // The request errors before its transaction does.
           value.error = error as DOMException;
           value.onerror?.();
           transaction["pending"] = Number(transaction["pending"]) - 1;
-          transaction["aborted"] = true;
-          transaction["settled"] = true;
-          transaction["error"] = error;
-          queueMicrotask(() => {
-            (transaction["onerror"] as (() => void) | null)?.();
-            (transaction["onabort"] as (() => void) | null)?.();
-            (transaction["release"] as (() => void) | undefined)?.();
-          });
+          refuse(transaction, error);
         }
       };
       if (gate === undefined) run();
@@ -152,6 +150,7 @@ export function installIndexedDbFixture(): Map<IDBValidKey, unknown> {
         aborted: false,
         settled: false,
         pending: 0,
+        error: null,
         mode,
       };
       if (mode === "readwrite") {
@@ -201,14 +200,7 @@ export function installIndexedDbFixture(): Map<IDBValidKey, unknown> {
             cursorRequest["error"] = error;
             (cursorRequest["onerror"] as (() => void) | null)?.();
             transaction["pending"] = Number(transaction["pending"]) - 1;
-            transaction["aborted"] = true;
-            transaction["settled"] = true;
-            transaction["error"] = error;
-            queueMicrotask(() => {
-              (transaction["onerror"] as (() => void) | null)?.();
-              (transaction["onabort"] as (() => void) | null)?.();
-              (transaction["release"] as (() => void) | undefined)?.();
-            });
+            refuse(transaction, error);
           };
           let keys: IDBValidKey[] = [];
           let index = -1;

@@ -168,6 +168,7 @@ test("Create with AI shows a load failure before any game is saved", async ({ pa
   await page.route("**/sound/psgNoise.ts", (route) => route.abort("connectionreset"));
   await page.goto("/#create-adventure");
   await page.getByTestId("local-create-kind-ai").click();
+  await page.getByTestId("template-knights-trial").click();
   await page.getByTestId("boot-game").click();
   const failure = page.getByTestId("local-create-open-error");
   await expect(failure).toContainText("Game loading failed. Reload to try again.");
@@ -184,6 +185,7 @@ test("Create with AI shows a load failure before any game is saved", async ({ pa
   await failure.getByRole("button", { name: "Reload", exact: true }).click();
   await expect(page.getByTestId("local-create-form")).toBeVisible();
   await page.getByTestId("local-create-kind-ai").click();
+  await page.getByTestId("template-knights-trial").click();
   await page.getByTestId("boot-game").click();
   await expect(page.getByTestId("parts-list")).toBeVisible();
 });
