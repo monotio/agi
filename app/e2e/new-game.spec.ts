@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import type { Locator } from "@playwright/test";
 import { test, expect } from "./test.ts";
 import { isolateStorage, textHook, configureAi, waitForRoom } from "./engineProbe.ts";
 
@@ -132,7 +133,7 @@ for (const size of [
     await expect(page.getByTestId("boot-game")).toBeInViewport({ ratio: 1 });
     await expect(page.getByTestId("connect-create-ai")).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: test.info().outputPath(`ai-brief-${size.width}.png`) });
-    const ideas = page.getByRole("listbox", { name: "Adventure" }).getByRole("option");
+    const ideas = page.getByRole("group", { name: "Adventure" }).getByRole("button");
     await expect(ideas.first()).toContainText("Your own idea");
     await ideas.first().click();
     // The example shows how little is enough.
@@ -144,29 +145,56 @@ for (const size of [
   });
 }
 
+/** The middle of each of the first lines in the box, with nothing over them. */
+const linesInSight = (idea: Locator, lines: number): Promise<boolean> =>
+  idea.evaluate((box, count) => {
+    const { left, top } = box.getBoundingClientRect();
+    const { lineHeight, paddingTop } = getComputedStyle(box);
+    return Array.from({ length: count }, (_, line) => line + 0.5).every(
+      (line) =>
+        document.elementFromPoint(
+          left + 40,
+          top + parseFloat(paddingTop) + line * parseFloat(lineHeight),
+        ) === box,
+    );
+  }, lines);
+
 for (const phone of [false, true])
   test.describe(() => {
     test.use({
       hasTouch: phone,
       viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 720 },
     });
-    test(`Create with AI opens on an empty box for one's own idea, ${phone ? "and a phone waits for a tap before its keyboard opens @phone" : "with the cursor in it"}`, async ({
+    test(`${phone ? "the box for one's own idea is in sight when the form opens on a phone, and its keyboard waits for a tap @phone" : "Create with AI opens on an empty box for one's own idea, with the cursor in it"}`, async ({
       page,
     }) => {
       await isolateStorage(page);
       await page.goto("/");
-      await configureAi(page, { provider: "openai", key: "test-placeholder" });
+      // Without an image key, the note beside the button takes the most room from the box.
+      await configureAi(page, { provider: "anthropic", key: "test-placeholder" });
       await page.goto("/#create-adventure");
       const card = page.getByTestId("local-create-kind-ai");
       await (phone ? card.tap() : card.click());
-      const own = page.getByRole("listbox", { name: "Adventure" }).getByRole("option").first();
+      const own = page.getByRole("group", { name: "Adventure" }).getByRole("button").first();
       await expect(own).toContainText("Your own idea");
-      await expect(own).toHaveAttribute("aria-selected", "true");
+      await expect(own).toHaveAttribute("aria-pressed", "true");
       const idea = page.getByRole("textbox", { name: "Your idea" });
       await expect(idea).toHaveValue("");
       const start = page.getByTestId("boot-game");
       await expect(start).toBeDisabled();
       if (phone) {
+        await expect(own).toBeInViewport({ ratio: 1 });
+        await expect(page.getByText("Your idea", { exact: true })).toBeInViewport({ ratio: 1 });
+        await expect.poll(() => linesInSight(idea, 2)).toBe(true);
+        // The page has the same order as the screen: the card, its box, then the other ideas.
+        const stops = page
+          .getByTestId("local-create-form")
+          .locator(".ai-pick :is(button, textarea)");
+        await expect(stops.nth(1)).toHaveAttribute("aria-label", "Your idea");
+        const tops = await stops.evaluateAll((all) =>
+          all.map((stop) => stop.getBoundingClientRect().top),
+        );
+        expect(tops).toEqual(tops.toSorted((a, b) => a - b));
         // The cursor would come with the box, so two frames later it is not coming.
         await page.evaluate(
           () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
@@ -198,19 +226,6 @@ for (const note of [false, true])
     await expect(page.getByTestId("create-ai-images")).toHaveCount(note ? 1 : 0);
     const own = page.getByTestId("template-custom");
     const idea = page.getByRole("textbox", { name: "Your idea" });
-    /** The middle of each of the first lines in the box, with nothing over them. */
-    const inSight = (lines: number) =>
-      idea.evaluate((box, count) => {
-        const { left, top } = box.getBoundingClientRect();
-        const { lineHeight, paddingTop } = getComputedStyle(box);
-        return Array.from({ length: count }, (_, line) => line + 0.5).every(
-          (line) =>
-            document.elementFromPoint(
-              left + 40,
-              top + parseFloat(paddingTop) + line * parseFloat(lineHeight),
-            ) === box,
-        );
-      }, lines);
     const picture = (name: string) =>
       page.screenshot({
         path: test.info().outputPath(`idea-${name}${note ? "-note" : ""}.png`),
@@ -219,7 +234,7 @@ for (const note of [false, true])
     await own.click();
     await expect(idea).toBeFocused();
     // The example takes three lines.
-    await expect.poll(() => inSight(3)).toBe(true);
+    await expect.poll(() => linesInSight(idea, 3)).toBe(true);
     await expect(page.getByTestId("boot-game")).toBeInViewport({ ratio: 1 });
     await picture("844");
     await page.keyboard.type("I am a lighthouse keeper and the lamp is gone.");
@@ -227,14 +242,14 @@ for (const note of [false, true])
     await page.setViewportSize({ width: 390, height: 460 });
     await page.keyboard.type(" A gull knows where it went.");
     await picture("typing-460");
-    await expect.poll(() => inSight(2)).toBe(true);
+    await expect.poll(() => linesInSight(idea, 2)).toBe(true);
     await page.getByTestId("boot-game").scrollIntoViewIfNeeded();
     await expect(page.getByTestId("boot-game")).toBeInViewport({ ratio: 1 });
     // The same holds where the screen is that low from the start.
     await page.getByTestId("template-knights-trial").click();
     await own.click();
     await expect(idea).toBeFocused();
-    await expect.poll(() => inSight(3)).toBe(true);
+    await expect.poll(() => linesInSight(idea, 3)).toBe(true);
     await picture("460");
   });
 

@@ -14,7 +14,7 @@ test("one's own idea comes selected and empty, templates expose editable Markdow
   await expect(page.getByTestId("create-adventure-disclosure")).not.toHaveAttribute("open");
   await openCreateAdventure(page);
   await expect(page.getByTestId("create-adventure-disclosure")).toHaveAttribute("open", "");
-  await expect(page.getByTestId("template-custom")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("template-custom")).toHaveAttribute("aria-pressed", "true");
   await expect(brief).toHaveValue("");
   await expect(page.getByTestId("boot-game")).toBeDisabled();
   for (const templateId of [

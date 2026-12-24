@@ -354,7 +354,7 @@ test("Home offers one Your own game card and neutral entries clear an AI pick", 
   await page.getByTestId("local-create-kind-ai").click();
   await page.getByTestId("template-knights-trial").click();
   await expect(page.getByTestId("local-create-kind-ai")).toHaveAttribute("aria-checked", "true");
-  await expect(page.getByTestId("template-knights-trial")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("template-knights-trial")).toHaveAttribute("aria-pressed", "true");
   await page.getByTestId("create-adventure-close").click();
   await page.getByTestId("create-adventure-toggle").click();
   await expect(
