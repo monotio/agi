@@ -29,6 +29,7 @@ import { matchDictionaryPhrase, parseWordsTok, type WordEntry } from "../logic/w
 import { renderPicture } from "../picture/renderer.ts";
 import { compilePictureSource } from "../picture/source.ts";
 import { PROFILES, type AgiProfile, type ProfileId } from "../runtime/profile.ts";
+import { doorWithinReach, reachableCells, walkableMask } from "../runtime/walkable.ts";
 import { createPictureSurface, type GameContainer } from "../types.ts";
 import { buildView, parseView, type AgiView, type BuildViewInput } from "../view/view.ts";
 import {
@@ -1118,6 +1119,58 @@ function insideBox(x: number, y: number, box: RuleBox): boolean {
   return x >= box.x1 && x <= box.x2 && y >= box.y1 && y <= box.y2;
 }
 
+/** Actions that take the hero past the walls of the room's one picture. */
+const PASSES_WALLS =
+  /^(move\.obj|reposition|position\.v|step\.size|set\.priority|ignore\.blocks|overlay\.pic)/;
+
+/**
+ * The box as the hero of the room can walk into it, or null when walls keep him out of all of it.
+ * A room without a hero gets the game's first VIEW, as Place hero does. A box stays as drawn where
+ * the LOGIC changes the hero's VIEW or holds his loop: his size at the door is not known then.
+ */
+function doorFor(env: Env, room: ParsedRoom, drawn: RuleBox): RuleBox | null {
+  const actions = everyStatement(room.program);
+  const hero = (name: string) => actionsNamed(actions, name).filter(({ args }) => isEgo(args[0]));
+  const views = new Set(hero("set.view").map(({ args }) => numRef(args[1])));
+  if (views.size > 1 || hero("set.view.v").length + hero("fix.loop").length > 0) return drawn;
+  const drawings = Object.keys(env.documents).filter((key) => key.startsWith("view:"));
+  const first = Math.min(...drawings.map((key) => Number(key.slice(5))));
+  const loops = viewOf(env, [...views][0] ?? first)?.loops;
+  const entry = recognizeEgoSetup(room);
+  if (!loops?.length || !entry.ok || entry.setup.horizon === "dynamic") return drawn;
+  const horizon = hero("ignore.horizon").length > 0 ? null : entry.setup.horizon;
+  // Loop 0 walks right and loop 3 away.
+  const box = doorWithinReach(drawn, {
+    egoWidth: Math.max(...loops[0]!.cels.map((cel) => cel.width)),
+    egoHeight: Math.max(...(loops[3] ?? loops[0]!).cels.map((cel) => cel.height)),
+    horizon,
+  });
+  const pic = roomPicture(room, entry.setup.init);
+  const priority = pic === null ? null : pictureSurface(env, pic);
+  const pictures = actionsNamed(actions, "draw.pic").length;
+  if (
+    !priority ||
+    pictures > 1 ||
+    actions.some((stmt) => "name" in stmt && PASSES_WALLS.test(stmt.name))
+  )
+    return box;
+  const cels = loops.flatMap((loop) => loop.cels);
+  const open = walkableMask({
+    priority,
+    egoWidth: Math.min(...cels.map((cel) => cel.width)),
+    egoHeight: Math.min(...cels.map((cel) => cel.height)),
+    observeBlocks: true,
+    waterGate: null,
+    horizon,
+  });
+  const starts = hero("position").map(({ args }) => numRef(args[2])! * 160 + numRef(args[1])!);
+  if (starts.length === 0 || !starts.every((cell) => open[cell])) return box;
+  const reached = reachableCells(starts, 1, (cell) => open[cell] === 1);
+  return reached.some((hit, cell) => hit && insideBox(cell % 160, Math.floor(cell / 160), box))
+    ? box
+    : null;
+}
+
 /** A free rule id below the given stem (`stem`, `stem-2`, …). */
 function freeRuleId(rules: readonly RoomRule[], stem: string): string | null {
   const taken = new Set(rules.map((rule) => rule.id));
@@ -2190,8 +2243,7 @@ export function prepareGuidedConnectDoor(
 
   if (!intIn(input.room, 1, 255) || !intIn(input.destination, 1, 255))
     return refuse(kind, label, "invalid-input", "room and destination must be LOGIC ids 1..255.");
-  const box = input.box;
-  if (!box || !boxValid(box))
+  if (!input.box || !boxValid(input.box))
     return refuse(
       kind,
       label,
@@ -2209,6 +2261,15 @@ export function prepareGuidedConnectDoor(
       "missing",
       `There is no room LOGIC ${input.destination}; add the room first.`,
       `logic:${input.destination}`,
+    );
+  const box = doorFor(env, src.room, input.box);
+  if (!box)
+    return refuse(
+      kind,
+      label,
+      "invalid-input",
+      "The hero cannot walk into this box. Draw it where the hero can walk.",
+      src.key,
     );
 
   const srcScan = scanRules(src.source);

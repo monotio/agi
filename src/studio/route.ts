@@ -25,6 +25,7 @@ import { openContainer } from "../container/container.ts";
 import { detectProfile, type AgiProfile, type ProfileId } from "../runtime/profile.ts";
 import { SCREEN_WIDTH, type GameContainer } from "../types.ts";
 import {
+  reachableCells,
   standVerdict,
   walkableBounds,
   walkableMask,
@@ -193,29 +194,10 @@ function stepper(input: Omit<RouteInput, "to">, goal: number | null) {
 
 /** 160x168: 1 where the start reaches over the estimate, in whole movement steps. */
 function reachable(input: Omit<RouteInput, "to">): Uint8Array {
-  const step = stepOf(input);
   // Any border cell may be the goal: the search to it then allows stepping on.
   const { canStep } = stepper(input, null);
-  const seen = new Uint8Array(SCREEN_WIDTH * 168);
   const start = input.from.y * SCREEN_WIDTH + input.from.x;
-  const queue = [start];
-  seen[start] = 1;
-  while (queue.length) {
-    const at = queue.pop()!;
-    const x = at % SCREEN_WIDTH;
-    const y = Math.floor(at / SCREEN_WIDTH);
-    for (const dy of [-step, 0, step])
-      for (const dx of [-step, 0, step]) {
-        const nx = x + dx;
-        const ny = y + dy;
-        if (nx < 0 || nx >= SCREEN_WIDTH || ny < 0 || ny > 167) continue;
-        const next = ny * SCREEN_WIDTH + nx;
-        if (seen[next] || !canStep(at, next)) continue;
-        seen[next] = 1;
-        queue.push(next);
-      }
-  }
-  return seen;
+  return reachableCells([start], stepOf(input), (cell) => canStep(start, cell));
 }
 
 /** Navigation's anchor search from the start to one cell. */

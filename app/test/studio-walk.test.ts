@@ -658,6 +658,15 @@ describe("the room logic draft", () => {
     rig.stop();
   });
 
+  it("a door drawn or moved to the right edge starts where ego's feet stop", () => {
+    const rig = walkRig();
+    assert.equal(rig.walk.addDoor({ x1: 158, y1: 124, x2: 159, y2: 130 }), true);
+    assert.deepEqual(rig.walk.selectedDoor.value?.box, { x1: 157, y1: 124, x2: 159, y2: 130 });
+    assert.equal(rig.walk.moveDoor("door-1", { x1: 159, y1: 120, x2: 159, y2: 130 }), true);
+    assert.equal(rig.walk.selectedDoor.value?.box?.x1, 157);
+    rig.stop();
+  });
+
   it("stores a box following moved art in the kept frame, and the commit moves it for real", () => {
     const rig = walkRig();
     const { logic, walk } = rig;
