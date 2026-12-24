@@ -8,15 +8,16 @@ The Agent reads these same recipes and notes when it builds a game with you.
 
 ## Use a recipe
 
-1. Open the room's **LOGIC** and paste the recipe at the end, below the last line.
+1. Open the room's **LOGIC** and look for the words listed under **Words**. If the room answers them
+   already, select that answer, from its `if` to its last `}`, and paste the recipe over it. The
+   first answer that fits is the one the player gets. If not, paste the recipe at the end, below the
+   last line.
 2. Make what the recipe asks for under **You need**, and check its numbers. `i0` is Object 0 in
    **OBJECTS**. `new.room(3)` goes to Room 3.
 3. Change the messages and words to fit your story. **Words** lists what the player types. A word
    the game has not learned yet goes in **WORDS**: choose **Add meaning**, type the word and press
    Enter. Put words that mean the same in one row, like `get` and `take`.
-4. If the room already answers those words, change the answer it has. The first answer that fits
-   is the one the player gets.
-5. Click the room's button in the top bar to try it.
+4. Click the lit button in the top bar to try it.
 
 A line that starts with `//` is a note to yourself. `f40` is a flag, a switch the game remembers.
 `v40` is a variable, a number it remembers. Every recipe uses different ones, so you can use several
@@ -54,7 +55,7 @@ if (said("get", "key")) {
 
 ### Show an object until the player takes it
 
-**You need:** The `key` object from the first recipe, and a drawing of it in VIEW 1. Use this in place of the first recipe.
+**You need:** The `key` object from the first recipe, and a drawing of it: click **+** beside VIEWS and draw it with the Pencil. In a Starter game that is VIEW 1. Use this in place of the first recipe.
 
 **Words:** `get`, `key`.
 
@@ -117,7 +118,7 @@ if (said("knock")) {
 
 ### Let something happen only once, and score it
 
-**You need:** The highest score, set when the game starts. In a Starter or Boilerplate game, add `assignn(max_score, 10);` after `set(f200);` in LOGIC 0.
+**You need:** The highest score, which is all the points in your game added up. In a Starter or Boilerplate game, open **boot_logic · LOGIC 0** under SHARED LOGIC and add `assignn(max_score, 5);` on a new line after `set(f200);`.
 
 **Words:** `shake`, `tree`.
 
@@ -137,7 +138,7 @@ if (said("shake", "tree")) {
 
 ### Trade one object for another
 
-**You need:** Objects `apple` and `lantern` in the second and third slots of OBJECTS. Set the Room of the lantern to Nowhere.
+**You need:** Objects `apple` and `lantern`, second and third in OBJECTS. To try it, set the Room of the apple to Carried by the player and the Room of the lantern to Nowhere.
 
 **Words:** `give`, `apple`.
 
@@ -172,7 +173,7 @@ if (said("talk", "parrot")) {
 
 ### Leave by the edge of the screen
 
-**You need:** A room to the east. Here it is Room 2.
+**You need:** A room to the right. Here it is Room 2.
 
 ```agi
 if (equaln(ego_edge, 2)) {
@@ -183,7 +184,7 @@ if (isset(new_room) && equaln(prev_room, 2)) {
 }
 ```
 
-`ego_edge` is 1 at the top, 2 at the right, 3 at the bottom and 4 at the left. The second part runs when the hero comes back from Room 2, and puts the hero by that edge.
+`ego_edge` is 1 at the top, 2 at the right, 3 at the bottom and 4 at the left. The second part runs when the hero comes back from Room 2, and puts the hero by that edge. Room 2 needs a way back: the same recipe with 4 for the left edge, the number of this room, and `position(o0, 8, 140);`.
 
 ### Stand still when the hero stops
 
@@ -200,7 +201,7 @@ A VIEW keeps moving its legs until LOGIC stops it. Starter's first room already 
 
 ### End the game at a dangerous place
 
-**You need:** A Trigger drawn in the picture's Priority lens, and the game-over LOGIC 255 that Starter and Boilerplate games have.
+**You need:** A Trigger on the dangerous spot. In the room's PICTURE, choose **Priority** at the top, pick **2** in the row of numbers under the picture, and draw with the Rectangle tool and **Filled** ticked. It also needs the game-over LOGIC 255 that Starter and Boilerplate games have.
 
 ```agi
 if (isset(ego_on_trigger)) {
@@ -251,7 +252,7 @@ if (isset(f41)) {
 
 ### Tell a story on a black screen
 
-**You need:** A room of its own for the story, with this as its whole LOGIC. The game goes on in Room 2.
+**You need:** A new room for the story, with this as its whole LOGIC, and a door or `new.room` in another room that leads to it. The game goes on in Room 2.
 
 ```agi
 if (isset(new_room)) {
@@ -280,13 +281,12 @@ if (equaln(v43, 0)) {
 
 ### Point at things with a cursor
 
-**You need:** A cursor in VIEW 5, and the Enter key named once in LOGIC 0 with `set.key(13, 0, 20);`. This is the whole LOGIC of Room 1.
+**You need:** A new room, with this as its whole LOGIC and a chest in its PICTURE, and a cursor drawn in a new VIEW. Here it is VIEW 5. The Enter key also needs a line in LOGIC 0: add `set.key(13, 0, 20);` after `set(f200);`.
 
 ```agi
 if (isset(new_room)) {
-  assignn(v47, 1);
-  load.pic(v47);
-  draw.pic(v47);
+  load.pic(current_room);
+  draw.pic(current_room);
   show.pic();
   load.view(5);
   animate.obj(o0);
@@ -321,8 +321,9 @@ The hero is the cursor, as in Manhunter. `get.posn` reads where it points, and `
 
 ## How AGI games behave
 
-These notes explain what happens underneath, from the original interpreters and the games Sierra
-made. Read them when a recipe is not enough. `ego` is the hero, `o0`.
+You can make a whole game without this part. It is for later, when a recipe is not enough: notes on
+what happens underneath, from the original interpreters and the games Sierra made. `ego` is the
+hero, `o0`.
 
 <!-- notes:start -->
 

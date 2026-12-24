@@ -83,9 +83,9 @@ const PLAYS: Record<string, readonly Play[]> = {
   ],
   "Let something happen only once, and score it": [
     {
-      boot: "assignn(max_score, 10);",
+      boot: "assignn(max_score, 5);",
       steps: [...type("shake tree"), ...type("shake tree")],
-      expect: { score: 5, printed: "nothing left to drop", text: "Score:5 of 10" },
+      expect: { score: 5, printed: "nothing left to drop", text: "Score:5 of 5" },
     },
   ],
   "Trade one object for another": [

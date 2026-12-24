@@ -57,7 +57,7 @@ export const LOGIC_RECIPES: readonly LogicRecipe[] = [
     title: "Show an object until the player takes it",
     topic: "puzzles-and-inventory",
     needs:
-      "The `key` object from the first recipe, and a drawing of it in VIEW 1. Use this in place of the first recipe.",
+      "The `key` object from the first recipe, and a drawing of it: click **+** beside VIEWS and draw it with the Pencil. In a Starter game that is VIEW 1. Use this in place of the first recipe.",
     code: `if (isset(new_room) && obj.in.room(i0, current_room)) {
   load.view(1);
   animate.obj(o1);
@@ -107,7 +107,7 @@ if (said("get", "key")) {
     title: "Let something happen only once, and score it",
     topic: "puzzles-and-inventory",
     needs:
-      "The highest score, set when the game starts. In a Starter or Boilerplate game, add `assignn(max_score, 10);` after `set(f200);` in LOGIC 0.",
+      "The highest score, which is all the points in your game added up. In a Starter or Boilerplate game, open **boot_logic · LOGIC 0** under SHARED LOGIC and add `assignn(max_score, 5);` on a new line after `set(f200);`.",
     code: `if (said("shake", "tree")) {
   if (isset(f40)) {
     print("The tree has nothing left to drop.");
@@ -123,7 +123,7 @@ if (said("get", "key")) {
     title: "Trade one object for another",
     topic: "puzzles-and-inventory",
     needs:
-      "Objects `apple` and `lantern` in the second and third slots of OBJECTS. Set the Room of the lantern to Nowhere.",
+      "Objects `apple` and `lantern`, second and third in OBJECTS. To try it, set the Room of the apple to Carried by the player and the Room of the lantern to Nowhere.",
     code: `if (said("give", "apple")) {
   if (has(i1)) {
     drop(i1);
@@ -149,14 +149,14 @@ if (said("get", "key")) {
   {
     title: "Leave by the edge of the screen",
     topic: "walking-barriers-and-water",
-    needs: "A room to the east. Here it is Room 2.",
+    needs: "A room to the right. Here it is Room 2.",
     code: `if (equaln(ego_edge, 2)) {
   new.room(2);
 }
 if (isset(new_room) && equaln(prev_room, 2)) {
   position(o0, 145, 140);
 }`,
-    how: "`ego_edge` is 1 at the top, 2 at the right, 3 at the bottom and 4 at the left. The second part runs when the hero comes back from Room 2, and puts the hero by that edge.",
+    how: "`ego_edge` is 1 at the top, 2 at the right, 3 at the bottom and 4 at the left. The second part runs when the hero comes back from Room 2, and puts the hero by that edge. Room 2 needs a way back: the same recipe with 4 for the left edge, the number of this room, and `position(o0, 8, 140);`.",
   },
   {
     title: "Stand still when the hero stops",
@@ -173,7 +173,7 @@ if (isset(new_room) && equaln(prev_room, 2)) {
     title: "End the game at a dangerous place",
     topic: "walking-barriers-and-water",
     needs:
-      "A Trigger drawn in the picture's Priority lens, and the game-over LOGIC 255 that Starter and Boilerplate games have.",
+      "A Trigger on the dangerous spot. In the room's PICTURE, choose **Priority** at the top, pick **2** in the row of numbers under the picture, and draw with the Rectangle tool and **Filled** ticked. It also needs the game-over LOGIC 255 that Starter and Boilerplate games have.",
     code: `if (isset(ego_on_trigger)) {
   print("The old bridge breaks under your feet.");
   call(255);
@@ -214,7 +214,7 @@ if (isset(f41)) {
     title: "Tell a story on a black screen",
     topic: "text-and-captions",
     needs:
-      "A room of its own for the story, with this as its whole LOGIC. The game goes on in Room 2.",
+      "A new room for the story, with this as its whole LOGIC, and a door or `new.room` in another room that leads to it. The game goes on in Room 2.",
     code: `if (isset(new_room)) {
   prevent.input();
   text.screen();
@@ -241,11 +241,10 @@ if (equaln(v43, 0)) {
     title: "Point at things with a cursor",
     topic: "cutscenes-and-interfaces",
     needs:
-      "A cursor in VIEW 5, and the Enter key named once in LOGIC 0 with `set.key(13, 0, 20);`. This is the whole LOGIC of Room 1.",
+      "A new room, with this as its whole LOGIC and a chest in its PICTURE, and a cursor drawn in a new VIEW. Here it is VIEW 5. The Enter key also needs a line in LOGIC 0: add `set.key(13, 0, 20);` after `set(f200);`.",
     code: `if (isset(new_room)) {
-  assignn(v47, 1);
-  load.pic(v47);
-  draw.pic(v47);
+  load.pic(current_room);
+  draw.pic(current_room);
   show.pic();
   load.view(5);
   animate.obj(o0);
