@@ -160,10 +160,7 @@ Before opening the final `release/X.Y` → `main` pull request:
       site (`scripts/verify-deploy.ts` and `e2e:production`), tag `vX.Y.0`,
       publish the GitHub Release, and delete `release/X.Y`.
 
-A patch release is a hotfix, and it stays small: at most about 1,500 net lines in
-`src/` and `app/src/` (`git diff --shortstat main... -- src app/src`) and no new
-saved field. Anything larger is a minor release and goes through a release
-candidate. It branches from the latest `main`, sets both
+A patch release is a hotfix. It branches from the latest `main`, sets both
 package versions to `X.Y.Z`, and merges into `main` through its own fully
 checked pull request, with the same full walkthrough run before it is
 accepted. Before the pull request opens, check the pictures, guides, README and
