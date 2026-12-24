@@ -1,5 +1,5 @@
 import { test, expect } from "./test.ts";
-import { isolateStorage, waitForRoom, openWorkspaceView } from "./engineProbe.ts";
+import { enterCreateMode, isolateStorage, openWorkspaceView, waitForRoom } from "./engineProbe.ts";
 import { buildTutorial } from "../../games/adventure-department/game.ts";
 import { openContainer } from "../../src/container/container.ts";
 
@@ -40,6 +40,39 @@ test("Focus never makes a VIEW's cel smaller or hides its preview", async ({ pag
     .poll(async () => (await cel.boundingBox())!.height)
     .toBeGreaterThanOrEqual(beside.height);
 });
+
+for (const [width, height] of [
+  [390, 844],
+  [844, 390],
+] as const)
+  test(`the first pixel on a ${width}×${height} phone leaves the cel large and still @phone`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await isolateStorage(page);
+    await page.goto("/");
+    await page.getByTestId("catalog-play-adventure-department").click();
+    await waitForRoom(page, 1, { coldBoot: true });
+    await enterCreateMode(page);
+    if (width > height) await openWorkspaceView(page, 0, false);
+    else {
+      await page.getByTestId("workspace-parts").click();
+      await page.getByTestId("part-view:0").click();
+    }
+    const studio = page.getByTestId("view-studio").filter({ visible: true });
+    const cel = studio.locator(".view-studio__canvas canvas").first();
+    // The hero is 24 pixels high; three screen points each is the least a finger can hit.
+    await expect.poll(async () => (await cel.boundingBox())!.height).toBeGreaterThanOrEqual(72);
+    const before = (await cel.boundingBox())!;
+    expect(before.y + before.height).toBeLessThanOrEqual(height);
+    await page.mouse.click(before.x + before.width / 2, before.y + before.height / 2);
+    const notice = page.getByTestId("studio-notice");
+    await expect(notice).toBeVisible();
+    expect(await cel.boundingBox()).toEqual(before);
+    await page.getByTestId("studio-notice-close").click();
+    await expect(notice).toHaveCount(0);
+    expect(await cel.boundingBox()).toEqual(before);
+  });
 
 test("a cel sheet opens its staged changes in the workspace VIEW editor", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

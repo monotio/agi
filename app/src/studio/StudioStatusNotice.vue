@@ -94,6 +94,17 @@ const RECOVERY_LABELS: Record<CommitRecovery, string> = {
   line-height: 1.2;
   white-space: normal;
 }
+/* A phone's status bar is one line: the notice rides above it, so the drawing keeps its size. */
+@media (max-width: 600px) {
+  .ui-banner.status-notice {
+    position: fixed;
+    right: var(--space-4);
+    bottom: calc(var(--workspace-status-h, 0px) + var(--space-3));
+    left: var(--space-4);
+    z-index: var(--z-popover);
+    background: var(--surface-2);
+  }
+}
 .status-notice__content {
   display: inline-flex;
   align-items: center;

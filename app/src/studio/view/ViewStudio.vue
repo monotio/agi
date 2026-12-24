@@ -933,6 +933,13 @@ const status = computed(() => {
 .view-studio.is-context-open.is-compact.is-in-workspace .view-studio__panel {
   bottom: 0;
 }
+/* A window as short as a phone held sideways scrolls the timeline out of the way of the cel. */
+@media (max-height: 480px) {
+  .view-studio.is-in-workspace {
+    grid-template-rows: 0 40px minmax(200px, 1fr) 120px;
+    overflow: hidden auto;
+  }
+}
 @media (max-height: 780px) {
   .view-studio__panel :deep(.view-preview) {
     gap: var(--space-1);
