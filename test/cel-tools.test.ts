@@ -134,6 +134,20 @@ describe("view authoring tools", () => {
       );
   });
 
+  it("names a new cel sent beside a corrected one, which the kept view cannot show", () => {
+    const state = createAgentSessionState();
+    writeView(state, "view\ncel a 3 1 0\n12\nendcel\nloop 0 a\nendview", 4);
+    const added = "cel wave 3 1 0\n321\nendcel";
+    const leftOut =
+      /Left out cel wave: the kept view has none of that name\. Send the whole view to add it\./;
+    const refused = writeView(state, `cel a 3 1 0\n1234\nendcel\n${added}`, 4);
+    assert.match(refused?.error ?? "", /cel a row 0 has 4 symbols/);
+    assert.match(refused?.error ?? "", leftOut);
+    const fixed = writeView(state, `cel a 3 1 0\n123\nendcel\n${added}`, 4);
+    assert.equal(fixed?.success, true, fixed?.error ?? "");
+    assert.match(fixed?.message ?? "", leftOut);
+  });
+
   it("asks for the whole view when a mistake is outside its cels", () => {
     const state = createAgentSessionState();
     const refused = writeView(state, "view\ncel a 3 1 0\n12\nendcel\nloop 0 a c\nendview");

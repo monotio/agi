@@ -421,13 +421,24 @@ export function readDiagnostic(
   };
 }
 
-/** The refused source with corrected cels in place. Anything but whole cels stands on its own. */
-function correctedViewSource(refused: string | undefined, source: string): string {
+/**
+ * The refused source with corrected cels in place, and a note naming the cels it has no place
+ * for. Anything but whole cels stands on its own.
+ */
+function correctedViewSource(refused: string | undefined, source: string) {
   const cel = /^[ \t]*cel[ \t]+(\w+)[^]*?^[ \t]*endcel[ \t\r]*$/gm;
   const cels = new Map([...source.matchAll(cel)].map(([block, name]) => [name, block]));
   const rest = source.replace(cel, "").replace(/^[ \t]*(?:(?:end)?view\b|#|\/\/).*$/gm, "");
-  if (refused === undefined || !cels.size || rest.trim()) return source;
-  return refused.replace(cel, (block, name) => cels.get(name) ?? block);
+  if (refused === undefined || !cels.size || rest.trim()) return { source, note: "" };
+  const added = new Set(cels.keys());
+  const corrected = refused.replace(cel, (block, name) => {
+    added.delete(name);
+    return cels.get(name) ?? block;
+  });
+  const note = added.size
+    ? ` Left out cel ${[...added].join(", ")}: the kept view has none of that name. Send the whole view to add it.`
+    : "";
+  return { source: corrected, note };
 }
 
 /** edit_source compiles its patched text through the ordinary logic or picture writer. */
@@ -1179,7 +1190,7 @@ function executeLegacyTool(
       }
       if (typeof args["source"] !== "string")
         return { success: false, error: "write_view needs `source`, the view as text." };
-      const source = correctedViewSource(session.refusedViews.get(num), args["source"]);
+      const { source, note } = correctedViewSource(session.refusedViews.get(num), args["source"]);
       const correction = source !== args["source"];
       session.refusedViews.delete(num);
       let spec: BuildViewInput;
@@ -1196,7 +1207,7 @@ function executeLegacyTool(
             cels.length
               ? `\nCall write_view for view ${num} again with only cel ${cels.join(", ")}, complete from the cel line to endcel. The rest is kept.`
               : ""
-          }`,
+          }${note}`,
         };
       }
       try {
@@ -1207,7 +1218,7 @@ function executeLegacyTool(
         const warnings = viewSourceWarnings(spec);
         return {
           success: true,
-          message: `View ${num} compiled successfully (${spec.loops.length} loops, ${payload.length} bytes). Inspect the view preview.${warnings.length ? ` ${warnings.join(" ")}` : ""}`,
+          message: `View ${num} compiled successfully (${spec.loops.length} loops, ${payload.length} bytes). Inspect the view preview.${note}${warnings.length ? ` ${warnings.join(" ")}` : ""}`,
           images: [{ png, caption }],
           details: {
             view: num,
