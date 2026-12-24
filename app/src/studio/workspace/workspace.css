@@ -215,16 +215,25 @@ p.workspace-error,
   background: var(--warn-soft);
   font-size: var(--text-sm);
 }
-.workspace-build-error {
-  position: absolute;
-  right: var(--space-3);
-  bottom: calc(var(--space-3) + var(--space-7));
-  z-index: calc(var(--z-dock) - 1);
-  max-width: min(560px, calc(100% - var(--space-6)));
-  box-sizing: border-box;
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-pop);
+/* A refused update stands in the status bar, clear of the part that is open. */
+p.workspace-build-error {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0;
+  background: none;
+  font-family: var(--font-sans);
+  white-space: normal;
+}
+.workspace-status__left:has(.workspace-build-error) > :not(.workspace-build-error) {
+  display: none;
+}
+@media (pointer: fine) {
+  .workspace-build-error > .ui-btn.ui-btn--sm {
+    min-height: var(--control-h-xs);
+    padding-block: 0;
+  }
 }
 /* In Focus the way back to the game stands with the frame's controls, in the bar with the tabs. */
 .workspace-game-chip {

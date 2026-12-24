@@ -1006,8 +1006,8 @@ onBeforeUnmount(() => {
     <Teleport
       v-if="creating && editor.error.value && !engine.state.leaving && !editor.exitRefusal.value"
       defer
-      :to="editor.history.value ? '#workspace-history-errors' : undefined"
-      :disabled="!editor.history.value"
+      :to="editor.history.value ? '#workspace-history-errors' : '#workspace-status-left'"
+      :disabled="!editor.history.value && !buildErrorNotice"
     >
       <p
         class="workspace-error"
@@ -1015,7 +1015,7 @@ onBeforeUnmount(() => {
         role="alert"
       >
         {{ editor.error.value }}
-        <UiButton v-if="buildErrorNotice" @click="goToBuildError">Go to error</UiButton>
+        <UiButton v-if="buildErrorNotice" size="sm" @click="goToBuildError">Go to error</UiButton>
         <UiButton v-else-if="missingRoomNotice" @click="editor.startFromBeginning"
           >From the beginning</UiButton
         >
