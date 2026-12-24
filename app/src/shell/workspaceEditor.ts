@@ -111,6 +111,8 @@ export function createWorkspaceEditor(engine: EngineApi) {
     await update.value?.(true, "beginning");
   }
   const discardDrafts = shallowRef<() => Promise<void>>();
+  /** Discard changes is asked for and waits for the creator's confirmation. */
+  const discardAsked = ref(false);
   const changeCount = ref(0);
   const problemCount = ref(0);
   const updatedParts = ref(0);
@@ -293,6 +295,8 @@ export function createWorkspaceEditor(engine: EngineApi) {
   const canUndo = ref(false);
   const canRedo = ref(false);
   const busy = ref(false);
+  /** While busy: a press of Undo or Redo now waits for the running Update, then runs. */
+  const stepsWait = ref(false);
   const historyStep =
     shallowRef<(direction: "undo" | "redo", review?: ComputedRoomRemovalReview) => Promise<void>>();
   const error = ref("");
@@ -437,8 +441,11 @@ export function createWorkspaceEditor(engine: EngineApi) {
   ): Promise<void> {
     await historyStep.value?.(direction, review);
   }
+  let downloadFailure = "";
   async function downloadUnsavedEdits(): Promise<void> {
-    error.value = "";
+    // A notice about something else stays: it may hold the reason for this download.
+    if (downloadFailure && error.value === downloadFailure) error.value = "";
+    downloadFailure = "";
     try {
       const buffers = unsavedEdits.value?.() ?? {};
       const files = Object.entries(buffers).map(([key, content]) => ({
@@ -453,12 +460,14 @@ export function createWorkspaceEditor(engine: EngineApi) {
       URL.revokeObjectURL(url);
     } catch (cause) {
       const message = (cause instanceof Error ? cause.message : String(cause)).replace(/[.]+$/, "");
-      error.value = `Could not download unsaved edits: ${message}. Try Download unsaved edits again.`;
+      downloadFailure =
+        error.value = `Could not download unsaved edits: ${message}. Try Download unsaved edits again.`;
     }
   }
   function reset(): void {
     changeCount.value = problemCount.value = updatedParts.value = 0;
     updateResult.value = "";
+    discardAsked.value = false;
     actionRoom.value = undefined;
     actionRoomName.value = "";
     actionBeginning.value = false;
@@ -504,6 +513,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     retry,
     update,
     discardDrafts,
+    discardAsked,
     changeCount,
     problemCount,
     updatedParts,
@@ -561,6 +571,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     canUndo,
     canRedo,
     busy,
+    stepsWait,
     historyStep,
     error,
     exitRefusal,

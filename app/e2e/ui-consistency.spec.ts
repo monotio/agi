@@ -170,7 +170,7 @@ test("library details stay concise and Add game is a secondary action", async ({
   const card = savedGameCard(page, "Adventure Department");
   const height = (await card.boundingBox())!.height;
   const details = await openSavedGameDetails(card);
-  await expect(details).toContainText("Monotio");
+  await expect(details).toContainText("AGI IS HERE");
   await expect(details).toContainText("Interpreter");
   await expect(details).toContainText("Opening checked");
   await expect(details).not.toContainText(/Later rooms|Project keeps|Ready to play/);
@@ -235,7 +235,7 @@ test("keyboard focus draws one ring on page buttons and dialog buttons alike", a
   await expect(create).toBeFocused();
   expect(await create.evaluate(ring), "a hero button").toEqual(expected);
   await openAiSettings(page);
-  await page.getByTestId("task-budget").focus();
+  await page.getByTestId("image-model-select").focus();
   await page.keyboard.press("Tab");
   const cancel = page.getByTestId("ai-settings-cancel");
   await expect(cancel).toBeFocused();

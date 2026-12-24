@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { AGENT_TOOLS, toolCatalogWithImageGen } from "../../src/agent/tools.ts";
+import { AGENT_TOOLS } from "../../src/agent/tools.ts";
 import { anthropicToolDefinitions } from "../../src/agent/toolTransport.ts";
 import { bodyText, requestWithBody, runGenesisSession } from "../providers/genesis-session.ts";
 
@@ -90,11 +90,11 @@ test("captures the actual Anthropic Genesis turn with the full tool catalog", as
         }),
     });
     const body = JSON.parse(readFileSync(report.artifacts.firstRequest, "utf8"));
-    const catalog = anthropicToolDefinitions(toolCatalogWithImageGen(AGENT_TOOLS, false));
+    const catalog = anthropicToolDefinitions(AGENT_TOOLS);
     assert.deepEqual(
       body.tools.map((tool: { name: string }) => tool.name),
       catalog.map((tool) => tool.name),
-      "Anthropic advertises the stable session catalog (excluding image-gen tools when unconfigured)",
+      "Anthropic advertises the one stable session catalog, with or without an image key",
     );
     // Genesis is one flow: the first request is the single genesis turn that
     // records the world through update_plan and builds the opening room.

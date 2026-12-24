@@ -81,7 +81,8 @@ test("a pending room scan keeps positions and rejects cancelled revision answers
     3,
     "another game owns a fresh scan even with the same resource bytes",
   );
-  game.files = { LOGDIR: Uint8Array.of(0, 0, 0), "VOL.0": Uint8Array.of(0) };
+  // Two spellings of one directory: the whole container is refused, not one record.
+  game.files = { LOGDIR: Uint8Array.of(0, 0, 0), logdir: Uint8Array.of(0, 0, 0) };
   state.patchTick++;
   await nextTick();
   assert.equal(requests[2]!.cancelled, true);

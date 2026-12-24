@@ -961,7 +961,7 @@ test("a locally loaded patched game can be downloaded and imported", async ({ pa
   const downloading = page.waitForEvent("download");
   await downloadFromSettings(page);
   const download = await downloading;
-  expect(download.suggestedFilename()).toMatch(/^agi-remix-[a-f0-9-]+-game\.zip$/);
+  expect(download.suggestedFilename()).toMatch(/^King's Quest I .* Remix-game\.zip$/);
   expect(await download.failure()).toBeNull();
   const imported = await readGameZip(await readFile((await download.path())!));
   const container = openContainer(new Map(Object.entries(imported.files)));

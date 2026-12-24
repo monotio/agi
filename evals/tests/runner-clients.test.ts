@@ -19,7 +19,11 @@ function assertSettings(
   if (shape === "anthropic") {
     assert.deepEqual(body["cache_control"], { type: "ephemeral" });
     assert.deepEqual(body["output_config"], { effort });
-    assert.deepEqual(body["thinking"], { type: "adaptive", display: "updates" });
+    assert.deepEqual(body["thinking"], {
+      type: "adaptive",
+      block_binding: { prefix_mismatch_behavior: "drop_block" },
+      display: "updates",
+    });
     assert.equal(body["max_tokens"], 128000);
     assert.ok(body["context_management"]);
     assert.deepEqual((body["system"] as Record<string, unknown>[])[0]!["cache_control"], {

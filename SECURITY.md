@@ -15,6 +15,7 @@ receive fixes before release; update to the latest patch within your minor.
 
 AGI IS HERE runs in the browser. Your provider key is stored in localStorage
 for the app's origin and sent to your chosen provider, OpenAI, Anthropic or Google Gemini.
+Saving a new key first asks that provider for its model list, to check the key.
 Production calls the provider directly; the development server proxies requests
 locally. Creating and remixing send relevant game source, messages, rendered
 previews and authoring conversation to that provider. Provider calls use your
@@ -27,16 +28,22 @@ quality and size; **Generate** submits the request. Agent requests and images
 share a task budget, initially $5. The app displays actual provider-reported
 usage as spending, for example **$0.14 of $5 spent**, alongside **Stop**.
 An in-flight request finishes before the task pauses after crossing the budget;
-spending can exceed it. **Continue** adds another task budget, and **Stop** ends
-the task while keeping completed work. For unverified model prices, consult
-your provider's usage page.
+spending can exceed it. **Continue** adds another task budget, and **Stop** pauses
+the task and keeps its work. For unverified model prices, consult your
+provider's usage page.
 
 Projects are saved in IndexedDB with a localStorage index.
 Open **Download…** from **Settings → This game** or Home's **Game actions**.
 **Project file** is a private backup containing available chats, notes, images,
 source, history and saved progress alongside the game. **Playable game** contains
-playable resources and public metadata for sharing. API credentials are excluded
-from both. Downloads are local files; sharing them is a separate action.
+playable resources and public metadata for sharing. The API keys in
+**AI settings** are excluded from both; a key typed into a chat stays in that
+chat. Downloads are local files; sharing them is a separate action.
+A Project file from someone else brings their chats, notes and project settings into your browser.
+Its AI rooms stay off until you turn them on.
+
+To remove a provider key from this browser, clear its **API key** field in **AI settings** and
+select **Save settings**. If someone else may have used the key, revoke it with your provider too.
 
 ## Trust boundaries
 
@@ -48,6 +55,8 @@ from both. Downloads are local files; sharing them is a separate action.
 - Game files and model responses are untrusted inputs. Resource readers, tool
   schemas and the assembler validate them before use. The worker interprets
   AGI bytecode through defined opcodes rather than executing it as JavaScript.
+- A Project file can hold someone else's words. Its chats stay closed until you
+  open one, and its notes reach the model in a marked block, apart from your request.
 - Diagnostic exports can include game content and authoring conversations.
   Review them before attaching them to an issue.
 

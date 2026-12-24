@@ -109,6 +109,35 @@ test("a deleted/recreated lifetime cannot inherit an old receipt", async () => {
   assert.equal((await storage.loadAuthoredGame(input.projectId))!.generation, 1);
 });
 
+// Each save stores a receipt that answers a retry of the same save. The receipts leave with
+// the project. The one of the commit that created it stays, so a late retry of that commit is
+// still refused and cannot create the removed project again.
+test("removing a project removes its save receipts and still refuses a retry of each save", async () => {
+  const input = request("receipts-leave-with-project");
+  let saved = (await storage.commitProject(input)).receipt.saved;
+  const saves: Parameters<typeof storage.commitProject>[0][] = [input];
+  for (const commitId of ["second", "third", "fourth"]) {
+    const next = { ...input, commitId, expected: saved, data: { ...input.data, title: commitId } };
+    saved = (await storage.commitProject(next)).receipt.saved;
+    saves.push(next);
+  }
+  const receipts = () =>
+    [...records.keys()].filter((key) => String(key).startsWith(`commit/${input.projectId}/`));
+  assert.equal(receipts().length, 4);
+
+  await storage.clearCachedGame(input.projectId);
+  assert.deepEqual(receipts(), [`commit/${input.projectId}/first`]);
+  for (const stale of saves)
+    await assert.rejects(storage.commitProject(stale), /removed|replaced|lifetime/i);
+  assert.equal(await storage.loadAuthoredGame(input.projectId), null);
+
+  // The same holds once a game with the same id exists again.
+  await storage.commitProject({ ...input, commitId: "again" });
+  for (const stale of saves)
+    await assert.rejects(storage.commitProject(stale), /removed|replaced|lifetime/i);
+  assert.equal((await storage.loadAuthoredGame(input.projectId))!.generation, 1);
+});
+
 test("commit captures input before its first await and refuses future project bodies", async () => {
   const input = request("receipt-owned-input");
   const pending = storage.commitProject(input);

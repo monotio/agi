@@ -40,7 +40,7 @@ the stage.
   **Game**.
 - **Focus** gives an editor the whole workspace while the game keeps running. Toggle it again, or
   press Escape twice, to return. Focus is remembered for each editor type.
-- **Play** enters the room using its selected Launch. Unused art opens with **Make it a room**.
+- **Play** enters the room using its selected Launch. An unused PICTURE opens with **Make it a room**.
 - **Game state** in the parts list names the game's flags and variables, with Rename.
 - **Explainers** sit beside resource headings and editor terms. Hover, focus or click a **?** for
   its help line; editor explainers link to their Help topic.
@@ -52,11 +52,27 @@ Create works best on a larger screen. Games play on phones too.
 Edits save automatically as drafts. **Draft saved** confirms that pending edits are stored in this
 browser, and dots mark the parts waiting for an update.
 
+When the game changes a part that also has a pending edit, the two are combined where they can be.
+In a LOGIC, the Notes or a picture's source, changes to different lines are combined: a notice names
+the part, and its **Undo** sets your own text beside the game's version again. Shared documents such
+as Game state and World combine both sides, and your entry stays where the two differ.
+
+Changes to the same lines, or to any other kind of part, show both versions in place of the part's
+editor. **Keep my edit** keeps your edit on the game's part. **Use the game's version** takes the
+game's part, and Undo brings your edit back. Every other part stays editable while you choose.
+
+When an Agent change clashes with a pending edit, **Apply** asks first. **Apply and choose** applies
+the change and shows both versions; **Cancel** leaves the review and your edit as they were.
+Auto-approve waits for the same answer.
+
 To keep working in another browser, download a private **Project file** and open it with
-**Add game**. Play starts from the last update. Create opens matching drafts so you can
-edit them before you update the copy. If the backup reports missing edits, keep the original
-project and follow the message before you switch browsers. Choose **Playable game** to
-share the updated game without your drafts.
+**Add game**. AI rooms start off in every imported game; turn on **AI makes new rooms when the hero
+walks into one** in **Details…** to have the agent build them. Play starts from the last update.
+Create opens matching drafts so you can edit them before you update the copy. An edit that still
+shows both versions stays in this browser: the download names its part, and **Download unsaved
+edits** in Create holds it. If the backup reports missing edits, keep the original project and follow
+the message before you switch browsers. Choose **Playable game** to share the updated game without
+your drafts.
 
 If pending edits cannot be restored automatically, **Download pending edits** keeps a copy before
 **Discard edits** removes them from this browser. To put the download back, choose
@@ -69,7 +85,8 @@ original project.
 entry LOGIC. Until then the game keeps running your last update. A source error keeps the game on
 its last working build, and **Saved** confirms the updated project.
 
-**Undo** and **Redo** step across edits to every part. **Saved** opens **History**, where you can
+**Undo** and **Redo** step across edits to every part. Pressed while an update is saving, they run
+right after it. **Saved** opens **History**, where you can
 name a checkpoint or restore an earlier one. **Discard changes…** returns parts to the last update.
 
 ## Launches
@@ -89,7 +106,16 @@ applying drafts. Restart runs a Launch again, so a death can be tuned over and o
 
 **Update and keep playing** preserves the game's moment; a waiting message finishes before its
 changed LOGIC runs. Create uses temporary progress and save slots. With two tabs open, the newest
-tab plays, and **Take back** returns control to the older tab.
+tab plays, and **Take back** returns control to the older tab. Take back first saves the older
+tab's unsaved edits, then opens the game as it was last saved, so that tab shows what the other one
+changed. If its edits cannot be saved, the tab stays as it is and offers **Download unsaved edits**
+and **Retry**.
+
+When two tabs changed the same part and the tab whose edit was refused has closed, the project opens
+read-only and says so. **Download unsaved edits** holds both versions, and **Discard changes**
+returns the parts to the game's last update so you can go on. While the other tab is open, switch
+to it instead. A part that an unsaved edit deleted has no text to download, so the ZIP names it in
+`deleted-parts.txt`.
 
 ## Editors
 
@@ -101,7 +127,8 @@ steer the hero.
 
 ![Drawing a white fence across the Starter meadow with the Line tool, then Done](media/clip-picture-line.gif)
 
-- The items list names what the picture draws. "Insert here" on an item draws new shapes before it.
+- The items list names what the picture draws. **Insert here** in an item's ⋯ menu draws new shapes
+  before it.
 - The tool rail draws lines, rectangles, polygons, fills and brush strokes at the selected point in
   the draw order. A stand-in shows whether a character would stand in front of the scene or behind
   it.
@@ -123,7 +150,7 @@ steer the hero.
 **Trace an image** blends a dropped, pasted or chosen image over a PICTURE at adjustable opacity,
 and **Behind art** places it beneath the drawing. Opacity and placement follow Undo and History.
 
-**Generate** uses your OpenAI key to draw from your words in Sierra EGA style. Details holds the
+**Generate** uses your OpenAI or Google Gemini key to draw from your words in Sierra EGA style. Details holds the
 model, quality and size, and the agent's task budget covers these images too. Images autosave with
 History and travel in private project downloads; public game exports carry the resulting AGI
 resources.
@@ -144,14 +171,14 @@ keeps mirrored loops together; editing one gives it its own cels.
 3. Try the animation on the running hero, then **Add cels** adds the frames and the image in one
    History step.
 
-**Find frames** again asks before replacing boxes you have edited.
+**Find cels again** asks before replacing boxes you have edited.
 
 ### LOGIC
 
 LOGIC has code completion, hover documentation, definition navigation and a Problems panel. Resource
-names open their editors, and flags and variables show where they are set and checked. **+ Add**
-guides **Add a room**, **Place hero** (with Start here or a drag), a drawn **Door**, **Answer a
-sentence** and **Play a sound when…**.
+names open their editors, and flags and variables show where they are set and checked. **Add**
+guides **Place hero** (with Start here or a drag), a drawn **Door**, **Answer a sentence** and
+**Sound when…**. The **+** beside **Rooms** in the parts list adds a room.
 
 The [LOGIC language reference](logic-language.md) lists every command. The same code intelligence
 runs in other editors through the [LOGIC language server](editor-setup.md).
@@ -208,6 +235,12 @@ selected room and Launch; **F5** runs the same action, or continues while paused
   settings are saved per project.
 
 Stopped runs show their exact running source. **Update and restart** starts a fresh room entry.
+
+When a LOGIC repeats forever, the game stands still and a note over it names the LOGIC, with a button
+that opens it. Fix the loop and update the game. The editor, **Undo**, History and the **Project file**
+download keep working meanwhile. In Play the note offers **Restart**. If you open Create while the
+game is stuck, **Play** returns to the moment you opened it and runs the room's LOGIC again with the
+same variables. If the game was showing a text screen or a window, Play asks for a restart instead.
 
 ## Keyboard shortcuts
 

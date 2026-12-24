@@ -157,6 +157,7 @@ export function handleImportSav(
     ctx.run.input.keyQueue.length = 0;
     ctx.run.input.deferredMovement.length = 0;
     ctx.run.input.inputBuffer.length = 0;
+    ctx.run.input.waitingTyping.length = 0;
     ctx.run.input.clickQueue.length = 0;
     ctx.run.input.sentence = null;
     ctx.fns.applyTraceChannel();
@@ -173,6 +174,8 @@ export function handleImportSav(
     ctx.fns.markRestore();
     ctx.fns.noteTransition();
     ctx.run.presentation.lastVisual = null;
+    // Typing dropped above never reached the engine; send the page the restored line.
+    ctx.run.presentation.lastInputEdit = null;
     ctx.fns.postFrame(true);
     ctx.fns.autosave(true);
   } catch (error) {

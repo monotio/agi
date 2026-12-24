@@ -314,6 +314,7 @@ repository root. The browser checks use the local app and stub provider.
 | Generated artwork and provider regressions                 | `npm run eval:replay`                                                                                                                                      |
 | Agent replies and animated comparisons                     | `npm --prefix app run e2e -- e2e/agent-followup.spec.ts e2e/agent-view-review.spec.ts`                                                                     |
 | Keyboard, touch, contrast and focus                        | `npm --prefix app run e2e -- e2e/accessibility.spec.ts`                                                                                                    |
+| Covered, cut and unreachable editor controls               | `npm --prefix app run e2e -- e2e/editor-reach.spec.ts`                                                                                                     |
 
 For a release, use one clean revision and the same optional fixtures throughout. Run the
 following groups in separate terminals. Wait for the build before production checks.

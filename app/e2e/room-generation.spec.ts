@@ -4,7 +4,13 @@ import { AgentSession } from "../src/agent/agentSession.ts";
 import { buildProjectZip } from "../src/archive/projectArchive.ts";
 import { testProjectId } from "../test/identity.ts";
 import { providerReply } from "../../test/provider-stream.ts";
-import { configureAi, enterCreateMode, isolateStorage, textHook } from "./engineProbe.ts";
+import {
+  configureAi,
+  enterCreateMode,
+  isolateStorage,
+  textHook,
+  workspaceSaved,
+} from "./engineProbe.ts";
 
 async function openGame(page: Page, mode: "Play" | "Create") {
   const session = new AgentSession({ provider: "stub", apiKey: "", model: "stub" }, () => {});
@@ -32,6 +38,14 @@ async function openGame(page: Page, mode: "Play" | "Create") {
     mimeType: "application/zip",
     buffer: Buffer.from(zip),
   });
+  // An import arrives with AI rooms off; the notice's switch turns them on.
+  const rooms = page.getByRole("switch", {
+    name: "AI makes new rooms when the hero walks into one",
+    exact: true,
+  });
+  await rooms.click();
+  await expect(rooms).toHaveAttribute("aria-checked", "true");
+  await expect(rooms).toBeEnabled();
   await page.getByTestId("btn-resume-cached").click();
   await expect(page.locator(".game-surface:visible")).toBeVisible();
   await expect.poll(async () => (await textHook(page)).modal).toBe("print");
@@ -153,7 +167,7 @@ for (const size of [
 }
 
 for (const mode of ["Play", "Create"] as const) {
-  test(`${mode} Stop cancels a room request and keeps the departure room${mode === "Play" ? " @webkit-desktop" : ""}`, async ({
+  test(`${mode} Stop pauses a room request, and Discard keeps the departure room${mode === "Play" ? " @webkit-desktop" : ""}`, async ({
     page,
   }) => {
     await openGame(page, mode);
@@ -173,10 +187,17 @@ for (const mode of ["Play", "Create"] as const) {
       const { request, reply } = intercepted!;
       expect(request.failure()).toBeNull();
       await stop.click();
-      await expect(page.getByTestId("room-generation")).toBeHidden();
       await expect
         .poll(() => request.failure(), { message: "Stop aborts the held room request" })
         .toBeTruthy();
+      await expect(page.getByTestId("room-generation-step")).toHaveText(
+        "Stopped. Your work is kept.",
+      );
+      await expect(page.getByTestId("room-generation-continue")).toHaveText("Continue");
+      await expect(stop).toBeHidden();
+      await page.screenshot({ path: test.info().outputPath("room-stopped.png") });
+      await page.getByTestId("room-generation-discard").click();
+      await expect(page.getByTestId("room-generation")).toBeHidden();
       release.resolve();
       await reply;
       // The worker opens a print window when it resumes a declined room change.
@@ -194,6 +215,40 @@ for (const mode of ["Play", "Create"] as const) {
     }
   });
 }
+
+test("leaving the page while a room is built asks first", async ({ page }) => {
+  await openGame(page, "Create");
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/openai/v1/responses", (route) =>
+    release.promise.then(() => route.fulfill(roomReply("built"))),
+  );
+  let questions = 0;
+  page.on("dialog", (dialog) => {
+    if (dialog.type() === "beforeunload") questions++;
+    void dialog.dismiss();
+  });
+  try {
+    await walkEast(page);
+    await expect(page.getByTestId("room-generation-stop")).toBeVisible();
+    await page.close({ runBeforeUnload: true });
+    await expect.poll(() => questions).toBe(1);
+    await page.getByTestId("room-generation-stop").click();
+    await expect(page.getByTestId("room-generation-continue")).toBeVisible();
+    await page.close({ runBeforeUnload: true });
+    await expect.poll(() => questions).toBe(2);
+    release.resolve();
+    await page.getByTestId("room-generation-continue").click();
+    await expect.poll(async () => (await textHook(page)).room).toBe(2);
+    await expect(page.getByTestId("room-generation")).toBeHidden();
+    await workspaceSaved(page);
+    const closed = page.waitForEvent("close");
+    await page.close({ runBeforeUnload: true });
+    await closed;
+    expect(questions).toBe(2);
+  } finally {
+    release.resolve();
+  }
+});
 
 for (const size of [
   { width: 1440, height: 900 },
@@ -235,7 +290,7 @@ for (const size of [
       await expect(page.getByTestId("room-generation-continue")).toBeVisible();
       await expect(spend).toHaveText("$5.12 of $5 spent");
       expect(requests).toBe(2);
-      await expect(page.getByTestId("room-generation-stop")).toBeVisible();
+      await expect(page.getByTestId("room-generation-discard")).toBeVisible();
       await page.screenshot({
         path: test.info().outputPath(`room-budget-crossed-${size.width}.png`),
       });
@@ -249,7 +304,7 @@ for (const size of [
   });
 }
 
-test("room errors offer Retry and Stop with the drawer closed", async ({ page }) => {
+test("room errors offer Retry and Discard with the drawer closed", async ({ page }) => {
   await openGame(page, "Create");
   let requests = 0;
   await page.route("**/api/openai/v1/responses", async (route) => {
@@ -264,11 +319,107 @@ test("room errors offer Retry and Stop with the drawer closed", async ({ page })
   await expect(page.getByTestId("room-generation-error")).toBeVisible();
   // A provider refusal reads in plain words; the raw provider text stays in Activity.
   await expect(page.getByTestId("room-generation-error")).toHaveText(
-    "OpenAI could not complete the request. Try again, and open Settings → Advanced → Developer activity for details if it keeps failing.",
+    "OpenAI could not complete the request. Try again.",
   );
-  await expect(page.getByTestId("room-generation-stop")).toBeVisible();
+  await expect(page.getByTestId("room-generation-discard")).toBeVisible();
+  await expect(page.getByTestId("room-generation-activity")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("room-error.png") });
   await page.getByTestId("room-generation-retry").click();
   await expect.poll(async () => (await textHook(page)).room).toBe(2);
   await expect(page.getByTestId("room-generation")).toBeHidden();
   expect(requests).toBe(2);
+});
+
+test("a room that the model declined goes on with another model", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openGame(page, "Play");
+  const models: string[] = [];
+  await page.route("**/api/openai/v1/responses", async (route) => {
+    const request = models.push((route.request().postDataJSON() as { model: string }).model);
+    const usage = { input_tokens: 0, output_tokens: 1 };
+    if (request === 1)
+      await route.fulfill(
+        providerReply("openai", {
+          id: "look",
+          usage,
+          output: [{ type: "function_call", call_id: "read", name: "read_plan", arguments: "{}" }],
+        }),
+      );
+    else if (request === 2)
+      await route.fulfill(
+        providerReply("openai", {
+          id: "declined",
+          usage,
+          output: [
+            {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "refusal", refusal: "I cannot help with that." }],
+            },
+          ],
+        }),
+      );
+    else await route.fulfill(roomReply("built"));
+  });
+  await walkEast(page);
+  const step = page.getByTestId("room-generation-step");
+  await expect(step).toHaveText(
+    "The model declined this request. Choose another model in AI settings.",
+  );
+  await expect(page.getByTestId("room-generation-continue")).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("room-declined-1280.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: test.info().outputPath("room-declined-390.png") });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.getByTestId("room-generation-settings").click();
+  const dialog = page.getByTestId("ai-settings-dialog");
+  const other = await dialog
+    .getByTestId("model-select")
+    .locator("option:not(:checked)")
+    .first()
+    .getAttribute("value");
+  await dialog.getByTestId("model-select").selectOption(other!);
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  await expect(step).toHaveText("Stopped. Your work is kept.");
+  await page.screenshot({ path: test.info().outputPath("room-declined-other-model.png") });
+  await page.getByTestId("room-generation-continue").click();
+  await expect.poll(async () => (await textHook(page)).room).toBe(2);
+  expect(models[2]).toBe(other);
+});
+
+test("a room that waits for a key goes on with the one saved in AI settings", async ({ page }) => {
+  await openGame(page, "Play");
+  const keys: (string | undefined)[] = [];
+  await page.route("**/api/openai/v1/responses", async (route) => {
+    const request = keys.push(route.request().headers()["authorization"]);
+    if (request === 1)
+      await route.fulfill(
+        providerReply("openai", {
+          id: "look",
+          usage: { input_tokens: 0, output_tokens: 1 },
+          output: [{ type: "function_call", call_id: "read", name: "read_plan", arguments: "{}" }],
+        }),
+      );
+    else if (request === 2)
+      await route.fulfill({
+        status: 401,
+        json: { error: { code: "invalid_api_key", message: "Incorrect API key provided." } },
+      });
+    else await route.fulfill(roomReply("built"));
+  });
+  await walkEast(page);
+  await expect(page.getByTestId("room-generation-step")).toHaveText(
+    "OpenAI did not accept your API key. Check it in AI settings.",
+  );
+  await page.screenshot({ path: test.info().outputPath("room-rejected-key.png") });
+  await page.getByTestId("room-generation-settings").click();
+  const dialog = page.getByTestId("ai-settings-dialog");
+  await dialog.getByTestId("api-key-input").fill("another-placeholder");
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  await page.getByTestId("room-generation-continue").click();
+  await expect.poll(async () => (await textHook(page)).room).toBe(2);
+  expect(keys[1]).toBe("Bearer test-placeholder");
+  expect(keys[2]).toBe("Bearer another-placeholder");
 });

@@ -12,6 +12,8 @@ import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts
 import { createContainer } from "../../src/container/container.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { requireProjectId } from "../../src/gameIdentity.ts";
+/** A game with none of the parts these edits touch. */
+const noParts = (): undefined => undefined;
 
 installWebLocksFixture();
 const records = installIndexedDbFixture();
@@ -93,6 +95,7 @@ test("Update saves the second tab's notes while the stale tab keeps its refused 
   // Sessions share one owner per JS realm. The first tab uses its own draft store.
   let stale = false;
   const first = openProjectDrafts({
+    read: noParts,
     projectId,
     lifetime,
     journal: storage,
@@ -138,9 +141,14 @@ test("Update saves the second tab's notes while the stale tab keeps its refused 
   const reopened = openSession("reopened");
   t.after(() => reopened.dispose());
   await reopened.drafts().ready;
+  // The game and the older edit both changed Notes. The game shows its version, the edit
+  // waits for the creator, and the project keeps saving.
   assert.equal(reopened.model.capture().read("notes")?.content, "From the other tab");
-  assert.equal(reopened.workingSnapshot().read("notes")?.content, "Local unsaved notes");
-  await assert.rejects(reopened.drafts().flush(), /another tab/);
+  assert.equal(reopened.workingSnapshot().read("notes")?.content, "From the other tab");
+  assert.deepEqual(reopened.drafts().waiting(), [{ key: "notes", content: "Local unsaved notes" }]);
+  await reopened.drafts().flush();
+  assert.equal(reopened.drafts().status().error, "");
+  assert.equal(reopened.drafts().isBlocked(), false);
 });
 
 for (const next of ["retry", "close", "typing"] as const)
@@ -163,6 +171,7 @@ for (const next of ["retry", "close", "typing"] as const)
     await drafts.flush();
     const version = drafts.editVersion();
     const second = openProjectDrafts({
+      read: noParts,
       projectId,
       lifetime,
       journal: storage,
@@ -220,7 +229,9 @@ for (const next of ["retry", "close", "typing"] as const)
     t.after(() => reopened.dispose());
     await reopened.drafts().ready;
     assert.equal(reopened.model.capture().read("notes")?.content, applied.content);
-    assert.deepEqual(reopened.drafts().changes(), [newer]);
+    // The Update and the other tab both changed Notes, so the newer edit waits beside the game.
+    assert.deepEqual(reopened.drafts().waiting(), [newer]);
+    assert.deepEqual(reopened.drafts().changes(), []);
     assert.equal(storage.getItem(path), remainingJournal);
     assert.deepEqual(records.get(`${manifest}/notes`), newerRow);
   });
@@ -1847,4 +1858,35 @@ test("room generation switches validation immediately and persists through a rej
   } finally {
     session.dispose();
   }
+});
+
+test("a page says whether its unsaved edits are stored, and says no while storage refuses them", async (t) => {
+  const projectId = requireProjectId("store-unsaved-edits");
+  const { openSession } = notesSessions(t, projectId);
+  const session = openSession("page");
+  t.after(() => session.dispose());
+  await session.ready;
+  // A page that opened no unsaved edits holds none.
+  assert.equal(await session.storeDrafts(), true);
+
+  const drafts = session.drafts();
+  await drafts.ready;
+  const set = records.set.bind(records);
+  const refuse = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+    if (key === `part-drafts/${projectId}/notes`) throw new Error("Storage is full");
+    return set(key, value);
+  });
+  drafts.stage([{ key: "notes", content: "Typed before the other page took over" }]);
+  assert.equal(await session.storeDrafts(), false);
+  assert.equal(records.has(`part-drafts/${projectId}/notes`), false);
+  assert.deepEqual(drafts.changes(), [
+    { key: "notes", content: "Typed before the other page took over" },
+  ]);
+
+  refuse.mock.restore();
+  assert.equal(await session.storeDrafts(), true);
+  assert.equal(
+    (records.get(`part-drafts/${projectId}/notes`) as { content: string }).content,
+    "Typed before the other page took over",
+  );
 });

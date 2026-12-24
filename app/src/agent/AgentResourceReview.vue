@@ -35,9 +35,12 @@ const props = defineProps<{
   profile: AgiProfile;
   navigation?: boolean;
   inspection?: boolean;
+  /** What the two sides are called; "Before" and "After" when omitted. */
+  sideNames?: readonly [before: string, after: string];
 }>();
 defineEmits<{ open: [target: { resource: string; loop: number; cel: number }] }>();
 const engine = useEngineApi();
+const sideName = (index: number) => props.sideNames?.[index] ?? (index ? "After" : "Before");
 const launchChanges = computed(() => {
   if (props.after !== null || !props.documentKey.startsWith("logic:")) return [];
   const worldText = props.beforeDocuments["world"];
@@ -76,7 +79,7 @@ const images = computed(() =>
     return sides.value
       .filter(({ image }) => image !== undefined)
       .map(({ image, index }) => {
-        const label = `${documentLabel(target, projectLabelContext(index ? props.afterDocuments : props.beforeDocuments, props.profile))} ${index ? "After" : "Before"}`;
+        const label = `${documentLabel(target, projectLabelContext(index ? props.afterDocuments : props.beforeDocuments, props.profile))} ${sideName(index)}`;
         const bytes = image?.getResource(kind, Number(num));
         const surface = createPictureSurface();
         if (bytes) renderPicture(bytes, surface, { profile: props.profile });
@@ -92,7 +95,7 @@ const images = computed(() =>
         );
         return {
           label,
-          caption: props.inspection ? "Preview" : index ? "After" : "Before",
+          caption: props.inspection ? "Preview" : sideName(index),
           url: dataUrl(png, "image/png"),
         };
       });
@@ -167,7 +170,7 @@ const sounds = computed(() => {
     .map(({ image, index }) => {
       const bytes = image?.getResource("sound", Number(props.documentKey.split(":")[1]));
       return {
-        caption: `${documentLabel(props.documentKey, projectLabelContext(index ? props.afterDocuments : props.beforeDocuments, props.profile))}${props.inspection ? "" : index ? " After" : " Before"}`,
+        caption: `${documentLabel(props.documentKey, projectLabelContext(index ? props.afterDocuments : props.beforeDocuments, props.profile))}${props.inspection ? "" : ` ${sideName(index)}`}`,
         url: bytes ? dataUrl(renderSoundPreview(bytes, props.profile).wav, "audio/wav") : "",
       };
     });
@@ -192,7 +195,7 @@ const tests = computed(() => {
   if (props.documentKey !== "tests") return [];
   return sides.value.map(({ index }) => {
     const content = index ? props.after : props.before;
-    const label = props.inspection ? "Tests" : index ? "After" : "Before";
+    const label = props.inspection ? "Tests" : sideName(index);
     return { label, ...readGameTestReviewSide(content, props.profile) };
   });
 });
@@ -241,6 +244,7 @@ const removed = computed(() =>
       v-bind="view"
       :profile="profile"
       :navigation="navigation"
+      :side-names="sideNames"
       :current="currentViews[view.resource]"
       @open="$emit('open', $event)"
     />
@@ -261,8 +265,8 @@ const removed = computed(() =>
         <thead>
           <tr>
             <th></th>
-            <th>Before</th>
-            <th>After</th>
+            <th>{{ sideName(0) }}</th>
+            <th>{{ sideName(1) }}</th>
           </tr>
         </thead>
         <tbody>

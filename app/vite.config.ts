@@ -604,6 +604,30 @@ function testServerWarmup(): Plugin {
   };
 }
 
+/**
+ * AI settings checks a new key with its provider. The Playwright server answers that itself, so a
+ * test that saves a placeholder never reaches a provider; a test about the check routes its own.
+ */
+function testServerModelLists(): Plugin {
+  let enabled = false;
+  return {
+    name: "agi-test-model-lists",
+    apply: "serve",
+    configResolved(config) {
+      enabled = config.mode === "test";
+    },
+    configureServer(server) {
+      if (!enabled) return;
+      server.middlewares.use((req, res, next) => {
+        if (!/^\/api\/(openai|anthropic|gemini)\/v1(beta)?\/models\?/.test(req.url ?? ""))
+          return next();
+        res.setHeader("Content-Type", "application/json");
+        res.end("{}");
+      });
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     vue(),
@@ -611,6 +635,7 @@ export default defineConfig({
     devProviderKeys(),
     bundleGraph(),
     buildIdentity(),
+    testServerModelLists(),
     testServerDependencies(),
     testServerWarmup(),
   ],

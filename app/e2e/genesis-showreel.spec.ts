@@ -1,6 +1,6 @@
 import { providerReply } from "../../test/provider-stream.ts";
 import { expect, test } from "./test.ts";
-import { configureAi } from "./engineProbe.ts";
+import { configureAi, openWorkspaceAgent } from "./engineProbe.ts";
 
 const ROOM_PIC_SOURCE = [
   "vis 1",
@@ -241,4 +241,13 @@ test("Genesis shows live slowly-drawn room art, planned rooms, animated VIEWs an
   await expect(showreel).toBeHidden();
   await expect(page.getByRole("heading", { name: "Neon Demo", level: 1 })).toBeVisible();
   await expect(page.locator("canvas.game-surface:visible")).toBeVisible();
+  // The chat opens with the brief that was sent, without the app's own instructions around it.
+  if (isPhone) return;
+  await openWorkspaceAgent(page);
+  const chat = page.getByTestId("agent-conversation");
+  await expect(chat.getByRole("heading", { name: "Knight's Trial" })).toBeVisible();
+  await expect(chat).toContainText("Building Neon Plaza and its soundtrack.");
+  await expect(chat).not.toContainText("GENESIS");
+  await expect(chat.getByText("You", { exact: true })).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath("genesis-chat.png") });
 });

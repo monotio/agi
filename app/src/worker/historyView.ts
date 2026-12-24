@@ -14,7 +14,7 @@
  * session's segment ends with reason "resume" — the tape is never
  * rewritten, only continued.
  */
-import { adoptResumePoint, runUnstarted } from "./resumePoint.ts";
+import { adoptResumePoint, gameStuck, runUnstarted } from "./resumePoint.ts";
 import { bytesToBase64 } from "../project/bytes.ts";
 import {
   stampBoot,
@@ -379,11 +379,13 @@ export function createHistoryView(
               ? ("prompt" as const)
               : ctx.fns.debugCaptureBlocked()
                 ? ("busy" as const)
-                : engine?.textModeActive
-                  ? ("text-mode" as const)
-                  : starting
-                    ? ("starting" as const)
-                    : ("busy" as const),
+                : gameStuck(ctx)
+                  ? ("stuck" as const)
+                  : engine?.textModeActive
+                    ? ("text-mode" as const)
+                    : starting
+                      ? ("starting" as const)
+                      : ("busy" as const),
           }
         : {}),
     });

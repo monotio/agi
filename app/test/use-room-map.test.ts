@@ -489,6 +489,55 @@ test("rooms report the pictures they draw and Studio reads their stored bytes", 
   assert.equal(studioPictureSource(scan, 1, undefined), null);
 });
 
+/** Two rooms and two PICTUREs, each directory naming one more record in a volume the game lacks. */
+function gameWithMissingRecords(): Record<string, Uint8Array> {
+  const game = createContainer();
+  const dictionary = new Map<string, number>();
+  for (const room of [1, 9]) {
+    game.putResource("picture", room, Uint8Array.of(0xf0, 3, 0xf8, 0, 0, 0xff));
+    const source = "load.pic(v0);draw.pic(v0);show.pic();return;";
+    game.putResource("logic", room, assembleLogic(source, { dictionary }).payload);
+  }
+  const files = Object.fromEntries(game.files);
+  for (const [directory, num] of [
+    ["LOGDIR", 5],
+    ["PICDIR", 4],
+  ] as const) {
+    const bytes = files[directory]!.slice();
+    bytes.set([0x90, 0, 0], num * 3);
+    files[directory] = bytes;
+  }
+  return files;
+}
+
+test("a record in a missing volume costs that record only", async () => {
+  const { map, boot } = makeHarness();
+  await boot(gameWithMissingRecords());
+  map.openMap({ experience: "create" });
+  const scan = map.resources.value;
+  assert.equal(scan.profile?.id, "2.936", "the game's profile is known");
+  assert.deepEqual([...scan.logic], [1, 9], "LOGICs after the missing one are still found");
+  assert.deepEqual([...scan.picture], [1, 9], "so are PICTUREs");
+  assert.deepEqual(
+    [...scan.scans].filter(([, room]) => room.pictures.length > 0).map(([room]) => room),
+    [1, 9],
+    "and the rooms they belong to",
+  );
+  assert.notEqual(map.analysisStatus.value, "failed");
+});
+
+test("a game whose container cannot be read keeps the profile it was detected with", async () => {
+  const { map, boot } = makeHarness();
+  const files = gameWithMissingRecords();
+  // Two spellings of one directory: the container refuses to choose.
+  files["logdir"] = files["LOGDIR"]!;
+  await boot(files);
+  map.openMap({ experience: "create" });
+  assert.equal(map.resources.value.profile?.id, "2.936");
+  assert.equal(map.resources.value.logic.size, 0);
+  assert.equal(map.analysisStatus.value, "failed", "the empty scan is never taken for an answer");
+});
+
 // ---- the map as the plan surface --------------------------------------------
 
 /**

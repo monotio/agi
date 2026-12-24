@@ -14,7 +14,12 @@ import {
   resolveModelEffort,
   DEFAULT_MODELS,
 } from "../../../src/agent/modelEffort.ts";
-import { ProviderRequestError, classifyProviderFailure } from "./providerFailure.ts";
+import {
+  ProviderRequestError,
+  brokenStreamError,
+  classifyProviderFailure,
+  cleanProviderText,
+} from "./providerFailure.ts";
 import { requestTextOnly } from "./textOnlyRequest.ts";
 import type {
   AssistantMessage,
@@ -213,7 +218,7 @@ export function createOpenAiConversation(
             throw new ProviderRequestError(
               classifyProviderFailure({ code: event.code }),
               "openai",
-              event.message,
+              cleanProviderText(event.message, config.apiKey),
             );
         }
         throw new Error(
@@ -223,11 +228,12 @@ export function createOpenAiConversation(
         usageIncomplete = true;
         responseMs = performance.now() - startedAt;
         run?.markUsageIncomplete();
-        throw error;
+        throw brokenStreamError(error, "openai", config.apiKey);
       }
     };
     const response = await withProviderErrors(
       "openai",
+      config.apiKey,
       () => import("openai"),
       () => (textOnly ? requestTextOnly(run, send) : run ? run.request(send) : send()),
     );
@@ -259,7 +265,7 @@ export function createOpenAiConversation(
       const reason =
         response.incomplete_details?.reason === "max_output_tokens"
           ? "The provider response reached its output limit before completion. Partial tool arguments were not executed."
-          : `The model stopped before completing the turn (${response.incomplete_details?.reason ?? response.status}). ${response.error?.message ?? ""}`;
+          : `The model stopped before completing the turn (${response.incomplete_details?.reason ?? response.status}). ${cleanProviderText(response.error?.message ?? "", config.apiKey)}`;
       closePending(reason);
       throw new LlmResponseError(reason, usage, telemetry);
     }
@@ -306,7 +312,7 @@ export function createOpenAiConversation(
     }
 
     if (refusals.length) {
-      const reason = refusals.join("\n");
+      const reason = cleanProviderText(refusals.join("\n"), config.apiKey);
       closePending(reason);
       throw new LlmRefusalError(reason, usage, telemetry);
     }

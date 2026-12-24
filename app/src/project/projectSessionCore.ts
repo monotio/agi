@@ -9,7 +9,7 @@ import { ProjectHistory } from "../../../src/authoring/projectHistory.ts";
 import { readProjectHistory } from "../../../src/authoring/projectHistoryCodec.ts";
 import { migrateScriptSize } from "../../../src/authoring/scriptSizeMigration.ts";
 import { sameWorldGameContent, copyWorldLaunches } from "./projectWorld.ts";
-import { compileWorkingProjectImage } from "./projectWorkingImage.ts";
+import { compileWorkingProjectImage, partSourceCompiles } from "./projectWorkingImage.ts";
 import {
   prepareProjectEdit,
   type PreparedProjectEdit,
@@ -314,6 +314,7 @@ function createSession(
       ...(transferFrom === undefined ? { savedHistory: acceptedHistory } : {}),
       canWrite: () => current() && journal.writeBlock === undefined && partDrafts?.store === store,
       read: (key) => model.capture().read(key)?.content,
+      compiles: (key, source, read) => partSourceCompiles(key, source, read, inspection.profileId),
       changed() {
         if (partDrafts?.store !== store) return;
         for (const observer of draftObservers) observer();
@@ -334,7 +335,10 @@ function createSession(
     const previous = partDrafts.store;
     if (
       previous.isReady() &&
-      (previous.isBlocked() || (previous.changes().length === 0 && !previous.hasPendingRenumber()))
+      (previous.isBlocked() ||
+        (previous.changes().length === 0 &&
+          previous.waiting().length === 0 &&
+          !previous.hasPendingRenumber()))
     ) {
       previous.dispose();
       partDrafts = undefined;
@@ -387,6 +391,27 @@ function createSession(
       adoptPartDraftsOnFork();
       partDrafts ??= openOwnedPartDrafts(data.projectId, journal.expected.lifetime);
       return partDrafts.store;
+    },
+    /**
+     * Parts among `changes` whose unsaved edit in this page would have to wait if the game took
+     * them. A page that never opened its unsaved edits holds none, and they stay unopened.
+     */
+    draftClashes(changes: readonly ProjectChange[]): readonly string[] {
+      return partDrafts?.store.clashes(changes) ?? [];
+    },
+    /**
+     * Stores the unsaved edits this page holds and answers whether all of them are stored.
+     * A page that opened none holds none.
+     */
+    async storeDrafts(): Promise<boolean> {
+      if (!partDrafts) return true;
+      try {
+        await partDrafts.store.flush();
+      } catch {
+        return false;
+      }
+      const status = partDrafts.store.status();
+      return !(status.conflict || status.error || status.pending);
     },
     partDraftBackup(projectId: ProjectId, lifetime: string) {
       if (projectId !== data.projectId || lifetime !== journal.expected.lifetime) return undefined;
@@ -528,6 +553,10 @@ function createSession(
         journal.captureSave(model.capture());
         return next;
       });
+    },
+    /** The saved game's id; it changes when a built-in game becomes a remix. */
+    get projectId() {
+      return data.projectId;
     },
     get lifetime() {
       return journal.expected.lifetime;

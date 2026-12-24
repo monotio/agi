@@ -7,6 +7,7 @@ import {
   type PortableProjectRecovery,
 } from "../../../src/authoring/projectRecoveryCodec.ts";
 import { sha256Hex } from "../../../src/crypto.ts";
+import { documentLabel } from "../../../src/logic/numberedLabels.ts";
 import { generationOf, readProjectDraftSnapshot } from "./gameStorage.ts";
 import type { CachedGameData } from "./gameTypes.ts";
 import { capturePartDraftRecovery, type PartDraftJournalReader } from "./projectPartDrafts.ts";
@@ -44,6 +45,16 @@ const unreadableDraftBackup =
   "Drafts could not be checked. Keep this browser's project and download again.";
 const unconfirmedDraftBackup =
   "Another tab may have newer drafts. Download the Project file from Create in the tab where you made the latest edits.";
+
+/** An edit that waits is no part of the file: importing it would choose it over the game. */
+function waitingDraftBackup(waiting: readonly string[]): string {
+  const parts = new Intl.ListFormat("en", { type: "conjunction" }).format(
+    waiting.map((key) => documentLabel(key)),
+  );
+  return waiting.length === 1
+    ? `This file leaves out your unsaved edit to ${parts}, which waits for your choice. Open the project in Create to choose, or use Download unsaved edits there.`
+    : `This file leaves out your unsaved edits to ${parts}, which wait for your choice. Open the project in Create to choose, or use Download unsaved edits there.`;
+}
 
 /** Call after journal replay to flag accepted updates left outside the offered body. */
 export function projectSaveBackupWarning(project: CachedGameData["projectId"]): string | undefined {
@@ -89,7 +100,8 @@ export async function captureDraftBackup(
     const captured = await sample();
     if (captured === "unconfirmed") return { ...retained, warning: unconfirmedDraftBackup };
     if (captured === undefined) return { ...retained, warning: changedDraftBackup };
-    const { recovery, receipts } = captured;
+    const { recovery, receipts, waiting } = captured;
+    const leftOut = waiting.length ? { warning: waitingDraftBackup(waiting) } : {};
     const verify = async () => {
       try {
         const latest = await sample();
@@ -99,14 +111,14 @@ export async function captureDraftBackup(
         return unreadableDraftBackup;
       }
     };
-    if (recovery.changes.length === 0) return { ...retained, verify };
+    if (recovery.changes.length === 0) return { ...retained, ...leftOut, verify };
     if (pending !== undefined)
       return {
         ...retained,
         warning:
           "The project has two recovery copies. This download contains the earlier copy. Keep this browser's drafts.",
       };
-    return { recovery: writeProjectRecovery(base, recovery), verify };
+    return { recovery: writeProjectRecovery(base, recovery), ...leftOut, verify };
   } catch {
     return { ...retained, warning: unreadableDraftBackup };
   }

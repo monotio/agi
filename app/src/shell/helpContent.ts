@@ -21,6 +21,8 @@ interface HelpTopic {
   readonly title: string;
   /** Paragraphs of plain text. */
   readonly body: readonly string[];
+  /** Pages of the project's own guides, opened in a new tab. */
+  readonly links?: readonly { readonly label: string; readonly href: string }[];
   readonly action?: HelpRequest & { readonly label: string };
 }
 
@@ -29,6 +31,8 @@ export interface HelpSection {
   readonly title: string;
   readonly topics: readonly HelpTopic[];
 }
+
+const GUIDES = "https://github.com/monotio/agi/blob/main/docs/";
 
 export const HELP_SECTIONS: readonly HelpSection[] = [
   {
@@ -68,7 +72,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         title: "Saving and rewinding",
         body: [
           "Most Sierra games save with F5 and restore with F7. In Create, click the game to use its keys. Click the editor to use F5 for the top run action, or Continue while paused. Create runs pause at breakpoints; Disable breakpoints lets them pass. The app also autosaves, so Resume picks up where you stopped.",
-          "Every session records itself. Open History under the game to look back, then Resume from here to play on from that moment. Undo rewind takes you back if you went too far.",
+          "Every session records itself. Use the timeline under the game to look back, then Resume from here to play on from that moment. Undo rewind takes you back if you went too far.",
           "Settings → This game → Save files… imports and exports original Sierra .SAV files (including DOS KQ1SG.1, Amiga and Apple IIgs saves) for every build except the 2.001 booter.",
           "Start over keeps your earlier sessions: Undo start over, offered just after, returns to where you left off, and after that the timeline's mark where you started over is the way back.",
         ],
@@ -95,6 +99,16 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     title: "Creating",
     topics: [
       {
+        id: "guides",
+        title: "Guides",
+        body: ["Longer walk-throughs for making games. They open in a new tab."],
+        links: [
+          { label: "Build your first game", href: `${GUIDES}first-game.md` },
+          { label: "Create guide", href: `${GUIDES}create.md` },
+          { label: "LOGIC reference", href: `${GUIDES}logic-language.md` },
+        ],
+      },
+      {
         id: "modes",
         title: "Play and Create",
         body: [
@@ -117,7 +131,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "rooms",
         title: "Rooms appear as you walk",
         body: [
-          "Walk into a room that is still unbuilt and play pauses while the agent writes it. Everything it makes is real AGI: pictures, views, logic and sound that you can inspect, download and play again.",
+          "Walk into a room that is still unbuilt and play pauses while the agent writes it. Everything it makes is real AGI: pictures, views, logic and sound that you can inspect, download and play again. Imported games start with this turned off; turn it on in Details….",
           "Download… offers both files. The playable game is a ZIP of standard Sierra AGI files for original Sierra interpreters or modern engines; if any exit leads to an unbuilt room, Download names those rooms and offers one button to seal them with the agent. The project file carries the editable project so you can keep building after importing it.",
         ],
       },
@@ -179,7 +193,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         body: [
           VOCABULARY.drawOrder.help,
           VOCABULARY.step.help,
-          "The transport under the canvas steps through the picture shape by shape. Insert here on an item makes new shapes draw before it, and Back to the end puts them last again. Select loose steps and Group them into a named item.",
+          "The transport under the canvas steps through the picture shape by shape. Insert here in an item's ⋯ menu makes new shapes draw before it, and Back to the end puts them last again. Select loose steps and Group them into a named item.",
         ],
       },
       {
@@ -232,7 +246,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         body: [
           VOCABULARY.agent.help,
           VOCABULARY.review.help,
-          "Select items and describe your change. The preview shows Before, After and the changed pixels. Approve applies the change as one Undo step.",
+          "Select items and describe your change. The preview shows Before, After and the changed pixels. Apply puts the change in the game as one Undo step.",
         ],
       },
       {
@@ -297,7 +311,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         title: "Keys and budget",
         body: [
           "Connect an OpenAI, Anthropic or Google Gemini key (including Gemini 4) for the agent, and OpenAI or Google Gemini image models to generate reference images and cel sheets.",
-          "Your key is saved in this browser and sent to your provider, and only to your provider, with each request. Requests are billed to your provider account. Agent tasks and generated images share the budget you set.",
+          "Your key is saved in this browser and sent to your provider, and only to your provider, with each request. Requests are billed to your provider account. Agent tasks and generated images share the budget you set. A task that stops or fails keeps its work: Continue goes on and Discard drops it.",
           "What the agent writes comes from your provider's model. Play through the game to review it before sharing, especially with children.",
         ],
         action: { kind: "ai-settings", label: "AI settings" },
@@ -318,6 +332,13 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         action: { kind: "add-game", label: "Add a game" },
       },
       {
+        id: "keep",
+        title: "Keep your games",
+        body: [
+          "Your games are stored in this browser. Safari can delete them after seven days of Safari use without a visit here. A Project file is your backup: choose Download… under Settings → This game.",
+        ],
+      },
+      {
         id: "verified",
         title: "Games verified to boot",
         body: [
@@ -330,7 +351,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "share",
         title: "Download and share",
         body: [
-          "Choose Settings → This game → Download…. Share the Playable game ZIP to give someone your last update. The project file adds your editable drafts and available chats, images, notes, tests, history and saves. The backup report lists any limitations.",
+          "Choose Settings → This game → Download…. Share the Playable game ZIP to give someone your last update. The project file adds your editable drafts and available chats, images, notes, tests, history and saves, so keep it as your private backup. The backup report lists any limitations.",
           "Open either ZIP with Add game. Keep the original project until you see your edits in Create on the other browser. If a save fails, Download unsaved edits keeps a separate copy of the changes in that tab.",
         ],
       },

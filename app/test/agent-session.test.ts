@@ -1,4 +1,4 @@
-import { waitUntil } from "./async.ts";
+import { endAtPause, waitUntil } from "./async.ts";
 import { scheduler as testScheduler } from "node:timers/promises";
 import { providerSse } from "../../test/provider-stream.ts";
 import assert from "node:assert/strict";
@@ -768,7 +768,7 @@ test("Genesis executes advertised room inspection through the shared asynchronou
       if (message.startsWith("[Genesis] read_room") && event?.result) result = event.result;
     },
   );
-  await assert.rejects(session.startGenesis("A quiet courtyard."));
+  await assert.rejects(endAtPause(session, session.startGenesis("A quiet courtyard.")));
   assert.equal(requests, 2);
   assert.equal(result?.success, true, result?.error ?? "room context was not returned");
 });
@@ -815,7 +815,7 @@ test("genesis is one turn: the world plan and resource writes share the tool sur
     { provider: "openai", apiKey: "test-placeholder", model: "gpt-6-sol" },
     () => {},
   );
-  await assert.rejects(session.startGenesis("A dockside mystery."));
+  await assert.rejects(endAtPause(session, session.startGenesis("A dockside mystery.")));
   const tools = requests[0]!.tool_choice!.tools.map((tool) => tool.name);
   assert.ok(tools.includes("update_plan"));
   assert.ok(tools.includes("write_logic"), "resource tools share the genesis surface");
@@ -857,7 +857,7 @@ test("a genesis finish waits until the model has read a failure from its own bat
     { provider: "openai", apiKey: "test-placeholder", model: "gpt-6-sol" },
     () => {},
   );
-  await assert.rejects(session.startGenesis("A dockside mystery."));
+  await assert.rejects(endAtPause(session, session.startGenesis("A dockside mystery.")));
   assert.equal(bodies.length, 2, "the failure reached the model before genesis ended");
   assert.match(bodies[1]!, /Not finished: write_logic failed earlier in this batch/);
   assert.equal(session.state.genesisComplete, false);
@@ -930,6 +930,26 @@ test("a finished turn's adopt keeps a live map edit the turn never touched", asy
   assert.equal(adoptTurnState(live, again, fork2), true);
   assert.equal(live.authoring.world.rooms["3"]?.title, "Crypt");
   assert.equal(live.authoring.world.rooms["4"], undefined);
+});
+
+test("a turn cannot commit a LOGIC it made unreadable, and one the game never had stays as it is", async () => {
+  const { changedResources, forkAgentState } = await import("../src/agent/sessionState.ts");
+  const live = createAgentSessionState();
+  live.container.putResource(
+    "logic",
+    1,
+    assembleLogic("return;", { dictionary: new Map() }).payload,
+  );
+  /** Point a LOGIC at VOL.3, which the game does not have. */
+  const lose = (state: typeof live, logic: number) =>
+    state.container.files.get("LOGDIR")!.set([0x30, 0, 0], logic * 3);
+  lose(live, 9);
+  const staged = forkAgentState(live);
+  const view = buildView({ loops: [{ cels: [{ width: 1, height: 1, pixels: [1] }] }] });
+  staged.container.putResource("view", 1, view);
+  assert.deepEqual(changedResources(live, staged), [{ kind: "view", num: 1, payload: view }]);
+  lose(staged, 1);
+  assert.throws(() => changedResources(live, staged), /invalid or removed logic 1/);
 });
 
 test("adoptAuthoredData verifies the adopted revision and leaves the hold for the caller", async () => {

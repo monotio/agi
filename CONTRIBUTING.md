@@ -434,7 +434,7 @@ runs apply the same merge to the Agent's proposed tests first.
 
 **Room generation answers the interpreter**
 
-1. When the project's room-generation setting is on, `new.room` calls the `prepareRoom` host hook (`Engine.newRoom`); `worker/host.ts` asks for a room only when the room has no logic yet. Create with AI turns the setting on by default. Other games start with it off. The creator can switch it in Home or Create game Details.
+1. When the project's room-generation setting is on, `new.room` calls the `prepareRoom` host hook (`Engine.newRoom`); `worker/host.ts` asks for a room only when the room has no logic yet. Create with AI turns the setting on by default. Other games start with it off, and every import does, whatever the file says. The creator can switch it in Home or Create game Details.
 2. `worker/hostRequests.ts` posts a `hostRequest` and parks the interpreter; the worker keeps serving other messages.
 3. `authoring/useAuthoringController.ts` loads the authoring stack and hands the request to `AgentSession` (`agent/agentSession.ts`), which forks the game state.
 4. The provider conversation (`agent/llmClient.ts`) calls tools through `executeAgentToolAsync` (`src/agent/tools.ts`), which refuses any tool outside the session's allowlist.
@@ -467,7 +467,7 @@ version 1 include image documents, game notes and chat checkpoints.
 The image panel and generation controller load at their first use. Generate
 submits the chosen prompt, model, quality and size directly. Agent and image
 requests share a budget with actual reported spend and Stop; a completed request
-that crosses the budget pauses the task with Continue and Stop. Hero preview changes presentation
+that crosses the budget pauses the task with Continue and Discard. Hero preview changes presentation
 pixels; interpreter state and recorded play retain the admitted game.
 `src/creative/imageOperations.ts` detects alpha or corner-colour backgrounds,
 boxes connected figures across sheet gaps and derives cel width from one height.
@@ -482,7 +482,10 @@ preserving its displayed frames.
 Library **Game actions → Create** opens the running workspace on a LOGIC.
 `studio/workspace/LogicEditor.vue` retains Monaco models and their view state,
 with code intelligence from the analysis worker. `projectPartDrafts.ts` saves only
-the edited part after a short pause and journals pending writes for recovery.
+the edited part after a short pause and journals pending writes for recovery. Each
+stored edit records the part it was typed over, so an edit whose part the game
+left alone stays ordinary, and a part both changed is combined or waits for the
+creator's choice.
 Invalid source remains a draft while the admitted game runs. Update and restart sends the changed parts together through `ProjectSession`
 admission, adds one History step, and launches the open room. Its menu offers
 Update and keep playing at a message or completed cycle boundary. Every editor shares the same update and history owner.
@@ -627,7 +630,7 @@ Code names use the technical term in camelCase; `Studio` names the canvas editor
 | Reference image      | Reference image                              | reference image              | reference                                 |
 | Focus                | Focus                                        | Focus                        | focus                                     |
 | agent                | Agent                                        | agent                        | agent                                     |
-| agent changes        | changes, Review, Approve, Reject             | proposal, candidate          | proposal, candidate                       |
+| agent changes        | changes, Review, Apply, Reject               | proposal, candidate          | proposal, candidate                       |
 | project history      | History, version, Name this version, Restore | commit                       | history, commit                           |
 | engine checkpoint    | Earlier                                      | checkpoint                   | checkpoint                                |
 | resource commit      | Saved                                        | commit                       | commit, resourceCommit                    |

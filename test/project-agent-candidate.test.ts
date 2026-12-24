@@ -858,6 +858,49 @@ describe("captureAgentWorkspace: defects the game already had carry forward", ()
     assert.deepEqual([...after.getResource("logic", 1)!], [...before.getResource("logic", 1)!]);
   });
 
+  test("a task finishes beside a LOGIC the game lists and does not have", () => {
+    const project = createStarterProject("starter");
+    const { draft } = authoredDraft(project);
+    const workspace = capture(project, draft, { files: damagedFiles(project) });
+    const { state, finish } = workspace.openToolState();
+    const use = (name: string, args: Record<string, unknown>) =>
+      executeAgentTool(state, name, args);
+
+    // Room 2 names an exit, so writing room 2 also checks the plan against the whole game.
+    state.authoring.world.rooms["2"] = {
+      title: "Hall",
+      description: "",
+      exits: { north: 1 },
+    };
+    const hall = use("write_logic", {
+      room: 2,
+      source: "if (equaln(v2, 1)) { new.room(1); }\nreturn;",
+    });
+    assert.equal(hall.success, true, hall.error);
+    const finished = use("finish", { testReasons: null });
+    assert.equal(finished.success, true, finished.error);
+    assert.deepEqual(
+      finish("hall")
+        .changes()
+        .map((change) => change.key),
+      ["logic:2", "world"],
+    );
+    // Asked for that LOGIC itself, the tool says it cannot be read.
+    assert.match(use("read_logic", { num: 200 }).error!, /^Cannot read logic 200: /);
+  });
+
+  test("a task cannot hand over a part it made unreadable", () => {
+    const project = createStarterProject("starter");
+    const { draft } = authoredDraft(project);
+    for (const files of [filesRecord(project), damagedFiles(project)]) {
+      const candidate = capture(project, draft, { files }).openToolState();
+      // LOGIC 1 now points past the end of its volume.
+      candidate.state.container.files.get("LOGDIR")!.set([0x00, 0xff, 0xff], 1 * 3);
+      const refused = thrown(() => candidate.finish("broken"), AgentCandidateError);
+      assert.ok(refused.diagnostics.some((finding) => finding.key === "logic:1"));
+    }
+  });
+
   test("a reference to an absent LOGIC carries forward; a new one refuses in plain words", () => {
     const project = createStarterProject("starter");
     const { draft } = authoredDraft(project);

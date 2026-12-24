@@ -12,6 +12,7 @@ import {
   type VersionRef,
 } from "../../../../src/creative/catalog.ts";
 import type { CreativeImageFormat } from "../../../../src/creative/imageHeader.ts";
+import { cleanProviderText } from "../../agent/providerFailure.ts";
 
 /** What the user asked for; transport decides the endpoint, not the name. */
 export type CreativeImageKind = "generate" | "variation" | "edit";
@@ -290,15 +291,10 @@ export interface CreativeImageProvider {
   ): Promise<CreativeImageOffer>;
 }
 
-/** Replace a credential wherever untrusted provider text might echo it. */
-function scrubImageSecret(text: string, secret: string): string {
-  return secret === "" ? text : text.split(secret).join("[key]");
-}
-
 /** Scrub and bound untrusted text; empty or non-string input stays absent. */
 export function boundedMessage(value: unknown, max: number, secret: string): string | undefined {
   if (typeof value !== "string") return undefined;
-  const safe = scrubImageSecret(value, secret);
+  const safe = cleanProviderText(value, secret);
   const trimmed = safe.trim();
   if (trimmed.length === 0) return undefined;
   return trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed;

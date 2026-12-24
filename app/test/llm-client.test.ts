@@ -892,7 +892,10 @@ test("Gemini rejects premature SSE EOF without persisting partial calls, aborts 
     model: "gemini-4-neon",
     apiKey: "gm-secret-text-key",
   });
-  await assert.rejects(eofConv.sendUserMessage("draw"), /ended before completing/i);
+  await assert.rejects(
+    eofConv.sendUserMessage("draw"),
+    /The reply from Google Gemini was cut off\. Try again\./,
+  );
   assert.equal(eofConv.getTranscript().length, 1, "partial model turn is not persisted on EOF");
 
   scenario = "leak";
@@ -1015,7 +1018,7 @@ test("Gemini preserves partial usage reported before an abrupt stream close", as
     model: "gemini-4-neon",
     apiKey: "gm-test-partial-usage",
   });
-  await assert.rejects(conv.sendUserMessage("hello"), /stream ended|completion status/i);
+  await assert.rejects(conv.sendUserMessage("hello"), /The reply from Google Gemini was cut off/);
   assert.deepEqual(conv.getUsage?.(), {
     input: 25,
     output: 3,

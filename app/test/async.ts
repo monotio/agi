@@ -15,6 +15,19 @@ export async function waitUntil(
   }
 }
 
+/**
+ * End a bounded turn whose provider fails after the first step: the turn waits for Continue
+ * there, and Discard ends it.
+ */
+export async function endAtPause<T>(
+  session: { readonly task: { snapshot(): { status: string }; cancel(): void } },
+  work: Promise<T>,
+): Promise<T> {
+  await waitUntil(() => session.task.snapshot().status === "paused", "the turn never paused");
+  session.task.cancel();
+  return work;
+}
+
 /** Advance deadlines separately so each timer's promise continuations finish before the next. */
 export function useTestClock(): { advance(ms: number): Promise<void> } {
   let tick: (ms: number) => void;

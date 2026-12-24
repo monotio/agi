@@ -7,7 +7,9 @@ writes is a standard AGI resource.
 ## Connect a provider
 
 Add an OpenAI, Anthropic or Google Gemini API key in AI settings. The app talks to your provider directly from the
-browser. The key is saved in browser storage and sent only to the provider you choose, along with
+browser, and asks it once whether it accepts a new key when you save. A refused key saves nothing;
+if the provider cannot be reached, the settings are saved and the dialog says the key was not
+checked. The key is saved in browser storage and sent only to the provider you choose, along with
 the game content each request needs. [Security](../SECURITY.md) covers storage and data flow.
 
 Requests are billed to your account. Each task starts with a $5 budget that you can change, and one
@@ -15,8 +17,13 @@ budget covers agent requests and generated images. The app shows actual spending
 reports it, for example **$0.14 / $5 spent**.
 
 The request in flight finishes before the agent pauses at the budget, so spending can pass it.
-**Continue** adds another task budget; **Stop** ends the task and keeps your work in this tab. For
-models whose prices the app does not list, check your provider's usage page.
+**Continue** adds another task budget. A task keeps the budget it began with, so a new one in AI
+settings counts from the next task. **Stop** pauses the task and keeps its work, and so does a
+request that fails: go on with **Continue** or **Try again**, send a message, or **Discard** the
+unfinished work. A task that a closed or reloaded page left waits in its chat with **Continue** and
+**Discard**. If the browser refuses to store a task, a notice says to keep the tab open until it
+finishes; leaving then goes back to the last stored step. For models whose prices the app does not
+list, check your provider's usage page.
 
 ## Create with AI
 
@@ -43,8 +50,8 @@ _The agent's reply in this clip is recorded; it writes the tutorial's own Sprite
 Checking, compiling and entering the room are the app's own._
 
 The setting **AI makes new rooms when the hero walks into one** controls this. It starts on for
-Create with AI and off for imported games and local templates. Change it in **Details…**, from
-Home's Game actions or Create's game menu.
+Create with AI and off for local templates and every imported game, a Project file included. Change
+it in **Details…**, from Home's **Game actions** or the editor tab's **More actions** menu.
 
 **World map** renames rooms, edits their briefs and pins notes the agent reads when it builds that
 part of the world.
@@ -55,7 +62,8 @@ The same conversation follows you between Play and Create.
 
 - In **Play**, **Agent** gives hints and answers questions. It reads the game and leaves it
   untouched.
-- In **Create**, open **Agent** (⌘I) over any editor to ask questions or change resources together.
+- In **Create**, open **Agent** (⌘I, which works in Play too) over any editor to ask questions or
+  change resources together.
 - Ask a question while the agent works. Its answer appears with the proposed changes and
   stays in the chat after Apply or Reject. If the answer is unavailable, you can still
   review the changes.
@@ -64,14 +72,17 @@ The same conversation follows you between Play and Create.
   left edge and baseline, so a jump between poses stays visible.
 - Previews of pictures, animation frames, sounds and source appear beside the conversation. A
   coordinated change applies as one History commit, or turn on **Auto-approve** for the current game
-  session.
+  session. **Undo this** takes an applied change back and marks it **Undone**, and **Redo** brings it
+  again. If a change cannot be undone, the message says why and points to Project history.
 - Start task chats, or resume earlier ones. The game's **Notes** give every chat its style and
-  rules. Private project backups keep the chats.
+  rules. Private project backups keep the chats. When you open a Project file, its chats are in the
+  list and the agent starts a new one. A conversation that is too long for the model offers
+  **Continue in new chat**, which takes the edits and a summary along.
 - Attach reference images for rooms and actors. The agent gets a thumbnail of each and looks closer
   at the parts it needs.
 - Preview the game's sounds as WAV clips.
 
-![Agent review with code differences, PICTURE previews and Approve and Reject controls](media/agent-review-1.2.png)
+![Agent review with code differences, PICTURE previews and Apply and Reject controls](media/agent-review-1.2.png)
 
 Play conversations save alongside the game without editing its resources. If a save fails, the
 answer stays visible and **Retry save** retries storage without another AI request. Result previews

@@ -37,7 +37,7 @@ test("Home keeps a refused download open and closes after a successful retry", a
   await expect(error).toBeVisible();
   await expect(error).toContainText("Download failed");
   await expect(projectFile).toBeEnabled();
-  await expect(projectFile).toContainText("Your last update, draft edits");
+  await expect(projectFile).toContainText("Private backup with your drafts");
   expect(downloads).toHaveLength(0);
   await page.screenshot({ path: test.info().outputPath("home-download-refused.png") });
 

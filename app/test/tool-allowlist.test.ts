@@ -5,6 +5,7 @@
  * list; the refusal must come from the task's allowlist (or Ask's read-only
  * rule), before any other gate sees the call.
  */
+import { endAtPause } from "./async.ts";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { providerSse } from "../../test/provider-stream.ts";
@@ -142,7 +143,7 @@ test("read_reference_image is listed for the reference tasks and offered only wh
   assert.equal(offered(0), true, "a turn with art offers it");
   // Genesis carries no art: its turn never offers the tool.
   bodies.length = 0;
-  await assert.rejects(withArt.startGenesis("A quiet courtyard."));
+  await assert.rejects(endAtPause(withArt, withArt.startGenesis("A quiet courtyard.")));
   assert.equal(offered(0), false);
 });
 
@@ -154,13 +155,17 @@ test("Remix refuses a tool outside its list by its allowlist", async (t) => {
 
 test("genesis refuses a tool outside its list by its allowlist", async (t) => {
   const bodies = scriptProvider(t, "read_edit_context", { images: null });
-  await assert.rejects(modelSession().startGenesis("A quiet courtyard."));
+  const session = modelSession();
+  await assert.rejects(endAtPause(session, session.startGenesis("A quiet courtyard.")));
   assert.match(toolResult(bodies), PHASE_REFUSAL);
 });
 
 test("room writing refuses a tool outside its list by its allowlist", async (t) => {
   const bodies = scriptProvider(t, "read_edit_context", { images: null });
-  await assert.rejects(modelSession().handle({ op: "room", context: { room: 2, from: 1 } }));
+  const session = modelSession();
+  await assert.rejects(
+    endAtPause(session, session.handle({ op: "room", context: { room: 2, from: 1 } })),
+  );
   assert.match(toolResult(bodies), PHASE_REFUSAL);
 });
 

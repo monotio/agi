@@ -16,15 +16,36 @@ import {
   DEFAULT_TASK_BUDGET_USD,
   AgentCancelledError,
   AgentRun,
+  RequestReplacedError,
   type AgentRunState,
+  type TaskSpend,
 } from "./agentRun.ts";
+import {
+  LENGTH_PAUSE,
+  pauseAfter,
+  newChatPause,
+  reachedLengthLimit,
+  STOPPED,
+  type TaskPause,
+} from "./taskPause.ts";
+import {
+  endsWithReply,
+  restageChanges,
+  storedTask,
+  taskContent,
+  type PausedTask,
+  type TaskOutcome,
+  type UnfinishedChange,
+  type UnfinishedTask,
+} from "./unfinishedTask.ts";
+import { openTaskStore, type FoundTasks, type TaskStore } from "./taskStore.ts";
 import {
   configuredImageModelLabel,
   createAgentImageGenerator,
   hasConfiguredImageGenerator,
   readStoredAiSettings,
 } from "./agentImageGenerator.ts";
-import { imageGenerationPromptNote } from "../../../src/agent/prompt.ts";
+import { gameNotesBlock, imageGenerationPromptNote } from "../../../src/agent/prompt.ts";
 import {
   createLlmConversation,
   LlmResponseError,
@@ -33,14 +54,13 @@ import {
   type LlmTurnResult,
   type UnifiedConversation,
 } from "./llmClient.ts";
-import { providerFailureDetail } from "./providerFailure.ts";
+import { ProviderRequestError, refusedAsSent } from "./providerFailure.ts";
 import { createProjectAgentDriver, PROJECT_AGENT_TOOLS } from "./projectAgentTools.ts";
 import {
   ASK_TOOLS,
   finishAfterFailures,
   validateAgentHandover,
   validateAgentGameHandover,
-  toolCatalogWithImageGen,
   withImageGen,
   withReferences,
   executeAgentToolAsync,
@@ -72,6 +92,8 @@ import { validateToolArguments } from "../../../src/agent/schemaValidate.ts";
 import type { ProjectChange } from "../../../src/authoring/projectContent.ts";
 import type { ImageCel } from "../../../src/creative/imageOperations.ts";
 import { PROFILES } from "../../../src/runtime/profile.ts";
+import { documentLabel } from "../../../src/logic/numberedLabels.ts";
+import { projectLabelContext } from "../shell/projectLabelContext.ts";
 import { colourIdForProfile, colourTableForProfile } from "../../../src/runtime/colourTables.ts";
 import { parseWordsTok } from "../../../src/logic/words.ts";
 import { disassembleLogic } from "../../../src/logic/disassembler.ts";
@@ -120,6 +142,7 @@ function stoppedNotice(
 const HANDOFF =
   "Summarize this task for a different model using the compaction summary pattern: objective, decisions, completed changes, unresolved work, resource identifiers, and next steps. Return only the summary. Preserve user constraints. Omit thinking blocks, credentials and protocol records.";
 const FOLLOWUP_ANSWER = "Follow-up answer:";
+const CONTINUE_TASK = "Continue the task from successful tool results.";
 
 function followupReply(turn: LlmTurnResult): string {
   const text = turn.text?.trim() ?? "";
@@ -156,6 +179,11 @@ export interface ApproveOptions {
   readonly taskRuntime?: WorkspaceAgentRuntime;
   /** The touched definitions of the Tests comparison on screen at the Apply click; absent when none was. */
   readonly shownTests?: AgentTestReview["touched"];
+  /**
+   * The creator was told which unsaved edits clash with these changes and chose to apply:
+   * those edits then wait beside the game's parts for a choice.
+   */
+  readonly chooseAfterwards?: boolean;
 }
 export type ReplyFormatter = (reply: string) => {
   text: string;
@@ -168,6 +196,21 @@ export interface AgentSubmission extends AgentTurnContext {
   readonly mode: "play" | "create";
   readonly readOnly?: boolean;
   readonly formatReply?: ReplyFormatter;
+}
+/** What one run of a task starts from: a new message, or a task that stopped before it finished. */
+interface TaskStart {
+  readonly instruction: string;
+  readonly context: string;
+  readonly readOnly?: boolean;
+  /** Background work: no card of its own, so a failure ends it. */
+  readonly automatic?: boolean;
+  readonly formatReply?: ReplyFormatter | undefined;
+  readonly turnContext?: AgentTurnContext;
+  readonly from?: UnfinishedTask;
+  /** The provider refused `from`'s conversation as it was. */
+  readonly refused?: boolean;
+  /** The person pressed Continue at the budget: the task gets one more. */
+  readonly addBudget?: boolean;
 }
 export interface WorkspaceAgentRuntime extends AgentRuntimeDeps {
   /** Authorize only the revision produced by this task's own admission. */
@@ -183,18 +226,22 @@ export type ConversationSession = Pick<
   | "allowMissingRooms"
   | "chats"
   | "closed"
+  | "drafts"
   | "flush"
   | "history"
   | "model"
-  | "restore"
+  | "redo"
   | "saveChats"
   | "submit"
   | "subscribe"
   | "undo"
   | "workingSnapshot"
->;
+> &
+  Partial<Pick<ProjectSession, "draftClashes" | "projectId" | "lifetime" | "ready">>;
 interface Options {
   readonly session: ConversationSession;
+  /** Where unfinished tasks are stored; without it they last as long as the page. */
+  readonly tasks?: (failed: (failed: boolean) => void) => TaskStore;
   readonly readOnly?: boolean;
   readonly profileId: ProfileId;
   readonly config: () => LlmConfig;
@@ -388,6 +435,13 @@ function stubConversation(initial: unknown[]): UnifiedConversation {
     },
   };
 }
+/** `turnContext` is missing for a task from an earlier page; the panel then gives its own. */
+type WaitingTask = PausedTask & {
+  readonly turnContext?: AgentTurnContext;
+  /** The provider read its last request and refused it as it was. */
+  readonly refused?: boolean;
+};
+
 let sequence = 0;
 const owned = new WeakMap<
   ConversationSession,
@@ -400,8 +454,14 @@ export function borrowWorkspaceAgent(options: Options) {
       Object.assign(existing.options, { beforeApprove: options.beforeApprove });
     return existing.agent;
   }
-  const agent = createWorkspaceAgent(options);
-  owned.set(options.session, { agent, options });
+  const { session } = options;
+  const own: Options = {
+    tasks: (failed) =>
+      openTaskStore(() => ({ projectId: session.projectId!, lifetime: session.lifetime! }), failed),
+    ...options,
+  };
+  const agent = createWorkspaceAgent(own);
+  owned.set(session, { agent, options: own });
   return agent;
 }
 export function createWorkspaceAgent(options: Options) {
@@ -483,16 +543,34 @@ export function createWorkspaceAgent(options: Options) {
   }
   review = store.active === null ? null : (reviews.get(store.active) ?? null);
   let activeRun: AgentRun | null = null;
+  /** The AI settings of the task in progress. */
+  let runConfig: LlmConfig | undefined;
+  /** The task in progress; settles once everything about it is saved. */
+  let driving: Promise<void> = Promise.resolve();
   let activeRequest: AgentRequest | null = null;
   let nextSteps: { id: string; text: string }[] = [];
   let acceptingSteps = false;
   const completedRuns = new Map<string, AgentRunState>();
+  /** Edit tasks that stopped before they finished, by chat; each waits for Continue or Discard. */
+  const unfinished = new Map<string, WaitingTask>();
+  /** How the editor that asked a question shows its answer. */
+  const replyFormats = new Map<string, ReplyFormatter>();
   let autoApprove = false;
+  /** Parts where the creator's unsaved edits clash with the review that Apply was asked for. */
+  let clash: {
+    readonly review: NonNullable<typeof review>;
+    readonly keys: readonly string[];
+    readonly automatic: boolean;
+  } | null = null;
   const reviewOutcomes = new Map<string, string>();
   let error = "";
   /** Plain sentences about parts of the game that cannot be read or are missing. */
   let notice: readonly string[] = [];
+  /** What Discard left behind, until the next task or chat. */
+  let discardNotice = "";
   let chatSaveError = "";
+  let taskStoreFailed = false;
+  let foundTasks: FoundTasks | undefined;
   let busy = false;
   let applying = false;
   let actionQueue: string[] | null = null;
@@ -560,6 +638,7 @@ export function createWorkspaceAgent(options: Options) {
       store.active = chat.id;
       review = null;
       error = "";
+      discardNotice = "";
       notify();
     }
     void save()
@@ -571,12 +650,85 @@ export function createWorkspaceAgent(options: Options) {
       });
     return chat;
   }
+  const tasks =
+    session.projectId === undefined
+      ? undefined
+      : options.tasks?.((failed) => {
+          if (taskStoreFailed === failed) return;
+          taskStoreFailed = failed;
+          notify();
+        });
+  /** Save the chats now, so a reload finds the message that was just sent. */
+  async function saveMessages(): Promise<void> {
+    try {
+      await save();
+      await session.flush();
+      chatSaveError = "";
+    } catch (cause) {
+      chatSaveError = "Saving the conversation failed. Retry save.";
+      progress.push(cause instanceof Error ? cause.message : String(cause));
+      notify();
+    }
+  }
+  let closing = false;
   session.subscribe(() => {
-    if (session.closed) activeRun?.cancel();
-    else syncTasks();
+    undone = undefined;
+    if (session.closed) {
+      if (closing) return;
+      closing = true;
+      // Leaving the game ends the task here and keeps its record for the next visit.
+      activeRun?.setAside();
+      tasks?.close(driving);
+    } else {
+      syncTasks();
+      tasks?.follow();
+    }
     notify();
   });
   if (store.active === null) newChat();
+  /** Show the tasks that an earlier page left, each in its own chat. */
+  async function restoreTasks(from: TaskStore): Promise<void> {
+    await session.ready;
+    const found = await from.load();
+    if (session.closed) return;
+    syncTasks();
+    for (const { taskId, record } of found.tasks) {
+      const chat = store.chats.find((entry) =>
+        entry.messages.some((message) => message.id === taskId && message.request),
+      );
+      const messages = chat?.messages.filter((entry) => entry.taskId === taskId) ?? [];
+      const request = chat?.messages.find((entry) => entry.id === taskId)?.request;
+      if (!chat || !request) {
+        // This tab may have read the chats before the task began, so it is for a newer page.
+        from.leave(taskId);
+        continue;
+      }
+      // A saved reply that says what the task cost ended it; only the removal was cut short.
+      if (messages.some((entry) => entry.role === "assistant" && entry.spend)) {
+        void from.remove(taskId).catch(() => {});
+        continue;
+      }
+      // A task that moved to a new chat left its conversation behind.
+      const moved = chat.id !== record.chatId;
+      unfinished.set(
+        chat.id,
+        storedTask(
+          request,
+          moved ? { ...record, transcript: null, decisions: chat.transcript.length } : record,
+        ),
+      );
+      // The chat may have been saved before the record or after it. What the model has is in the
+      // record's conversation; everything else goes out with the next request.
+      chat.messages = chat.messages.map((message) =>
+        message.taskId === taskId && message.delivery && message.delivery !== "cancelled"
+          ? { ...message, delivery: record.received.includes(message.id) ? "received" : "queued" }
+          : message,
+      );
+    }
+    foundTasks = found;
+    notify();
+  }
+  const restoring = tasks && restoreTasks(tasks).catch(() => {});
   function current(): AgentChat {
     return structuredClone(store.chats.find((chat) => chat.id === store.active)!);
   }
@@ -597,6 +749,7 @@ export function createWorkspaceAgent(options: Options) {
   }
   async function approve(keys?: readonly string[], approval: ApproveOptions = {}) {
     const { automatic = false, taskRuntime } = approval;
+    if (!automatic && isPaused()) await setAside();
     const approving = review;
     if (approving === null || applying || (!automatic && busy)) return;
     applying = true;
@@ -611,6 +764,11 @@ export function createWorkspaceAgent(options: Options) {
         .changes()
         .filter((change) => keys === undefined || keys.includes(change.key));
       if (changes.length === 0) throw new Error("Select a change to approve.");
+      // An unsaved edit that cannot be combined with a change would have to wait for a choice.
+      // Apply asks first, and an automatic Apply leaves the review pending with the reason.
+      const clashing = approval.chooseAfterwards ? [] : (session.draftClashes?.(changes) ?? []);
+      clash = clashing.length ? { review: approving, keys: clashing, automatic } : null;
+      if (clash) return;
       const requireAutomaticTestReview = () => {
         if (!automatic) return;
         const current = session.model.capture();
@@ -796,26 +954,104 @@ export function createWorkspaceAgent(options: Options) {
       notify();
     }
   }
-  async function drive(
+  /** The chat keeps what the task cost and which of its messages never reached the model. */
+  function settleTask(
     chat: AgentChat,
-    instruction: string,
-    context: string,
-    readOnly = false,
-    automatic = false,
-    formatReply?: ReplyFormatter,
-    turnContext: AgentTurnContext = {},
-  ) {
+    taskId: string,
+    completed: AgentRunState,
+    undelivered: readonly string[],
+  ): void {
+    completedRuns.set(chat.id, completed);
+    const finalMessage = chat.messages.findLast(
+      (message) => message.role === "assistant" && message.taskId === taskId,
+    );
+    chat.messages = chat.messages.map((message) => {
+      if (undelivered.includes(message.id)) return { ...message, delivery: "cancelled" };
+      if (message !== finalMessage) return message;
+      return {
+        ...message,
+        spend: {
+          amount: completed.reportedSpent,
+          budget: completed.budget,
+          priceKnown: completed.priceKnown,
+          incomplete: completed.usageIncomplete,
+        },
+      };
+    });
+  }
+  /** Remove a task's record before its work goes; a refusal says how to try again. */
+  async function forgetTask(taskId: string): Promise<boolean> {
+    try {
+      await tasks?.remove(taskId);
+      return true;
+    } catch {
+      error = "This browser could not remove the unfinished task. Press Discard again.";
+      return false;
+    }
+  }
+  /** A task that ends without a result takes its own unfinished review with it, never an earlier one. */
+  function dropReviewOf(chat: AgentChat, taskId: string): void {
+    const messageId = chat.pendingReview?.messageId;
+    if (!chat.messages.some((entry) => entry.id === messageId && entry.taskId === taskId)) return;
+    chat.messages = chat.messages.filter((entry) => entry.id !== messageId);
+    delete chat.pendingReview;
+    reviews.delete(chat.id);
+    if (review?.chatId === chat.id) review = null;
+  }
+  /**
+   * End a task without its staged changes. The chat keeps what was said, the answers it already
+   * got and the changes that were applied; `record` adds a line to the conversation.
+   */
+  function discardTask(
+    chat: AgentChat,
+    task: UnfinishedTask,
+    outcome: TaskOutcome,
+    cause: unknown,
+    record: ((text: string) => void) | undefined,
+  ): void {
+    const taskId = task.request.id;
+    if (cause instanceof AgentCancelledError && !activeRun?.aside && !session.closed)
+      discardNotice = chat.messages.some((entry) => entry.taskId === taskId && entry.commit)
+        ? "Discarded. Changes already applied stay in the game."
+        : "Discarded. The game is unchanged.";
+    record?.("The task was interrupted; outstanding tools were not executed.");
+    dropReviewOf(chat, taskId);
+    const inspectionAnswers = task.answers.filter((answer) => !answer.needsHandover);
+    if (inspectionAnswers.length)
+      chat.messages.push({
+        id: id(),
+        role: "assistant",
+        taskId,
+        text: inspectionAnswers.map((answer) => answer.text).join("\n\n"),
+      });
+    action(chat, "interruption", {
+      outcome: cause instanceof LlmRefusalError ? "refused" : "interrupted",
+      ...(cause instanceof ProviderRequestError ? { kind: cause.kind } : {}),
+      error: cause instanceof Error ? cause.message : String(cause),
+      ...outcome,
+    });
+  }
+  function drive(chat: AgentChat, start: TaskStart): Promise<void> {
+    return (driving = work(chat, start));
+  }
+  async function work(chat: AgentChat, start: TaskStart): Promise<void> {
     if (session.closed) throw new Error("The project session was closed.");
     if (busy || applying) throw new Error("Wait for the current task to finish.");
-    readOnly ||= options.readOnly === true;
-    const profileId = turnContext.profileId ?? options.profileId;
+    const { instruction, context, automatic = false, formatReply, turnContext = {}, from } = start;
+    const readOnly = start.readOnly === true || options.readOnly === true;
+    const profileId = from?.request.profileId ?? turnContext.profileId ?? options.profileId;
     if (!PROFILES[profileId]) throw new Error(`Unknown AGI profile: ${profileId}`);
     busy = true;
     error = "";
+    discardNotice = "";
     progress.length = 0;
     let base = readOnly ? session.workingSnapshot() : session.model.capture();
+    // Edits taken up again were never checked as a whole, so their own open references count
+    // as new against the game's.
+    let referenceFindings: ReadonlyMap<string, number> | undefined;
     function captureWorkspace(documents: Readonly<Record<string, ProjectContent>>) {
       return captureAgentWorkspace({
+        ...(referenceFindings ? { referenceFindings } : {}),
         draft: new ProjectDraft(documents),
         files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
         profileId,
@@ -825,6 +1061,7 @@ export function createWorkspaceAgent(options: Options) {
       });
     }
     let workspace = readOnly ? undefined : captureWorkspace(base.documents());
+    if (from) referenceFindings = workspace?.referenceFindings;
     if (workspace) notice = describeWorkspaceDefects(workspace.defects);
     let staged: ReturnType<ReturnType<typeof captureAgentWorkspace>["openToolState"]> | undefined;
     let inspection: ReturnType<typeof createProjectInspection> | undefined;
@@ -879,17 +1116,29 @@ export function createWorkspaceAgent(options: Options) {
     let driver = projectDriver();
     let selectionReview = "";
     let forceReview = false;
+    /** Continue found that the game or the creator had moved on; that holds until the task ends. */
+    let reviewHeld = false;
     let stagedLabel: string | undefined;
+    function withChanges(
+      documents: Readonly<Record<string, ProjectContent>>,
+      changes: readonly ProjectChange[],
+    ) {
+      const next = { ...documents };
+      for (const { key, content } of changes) {
+        if (content === null) delete next[key];
+        else next[key] = content;
+      }
+      return next;
+    }
     function stagedProposal() {
       const offered = driver.pending();
       const label = offered?.label ?? stagedLabel ?? chatTitle(instruction);
       const coordinated = withStagedNotes(offered?.changes() ?? []);
-      const changes = staged?.finish(label, coordinated).changes() ?? coordinated;
-      const documents = { ...editWorkspace().documents() };
-      for (const { key, content } of changes) {
-        if (content === null) delete documents[key];
-        else documents[key] = content;
-      }
+      const checked = staged
+        ? staged.finish(label, coordinated)
+        : from && editWorkspace().propose(label, coordinated);
+      const changes = checked?.changes() ?? coordinated;
+      const documents = withChanges(editWorkspace().documents(), changes);
       // A native edit can supersede the earlier proposal's title without
       // supplying a new one. Review and History must describe the same edit.
       const revised =
@@ -934,22 +1183,29 @@ export function createWorkspaceAgent(options: Options) {
       candidate: ProjectProposal,
       changes: readonly ProjectChange[],
     ) {
-      const documents = { ...candidate.documents() };
-      for (const { key, content } of changes) {
-        if (content === null) delete documents[key];
-        else documents[key] = content;
-      }
+      const documents = withChanges(candidate.documents(), changes);
       const captured = editWorkspace();
       captured.propose(label, diffProjectDocuments(captured.documents(), documents));
       openWorkspace(documents, label);
     }
     const config = options.config();
-    if (!automatic) beginProviderTask(config.budgetUsd ?? DEFAULT_TASK_BUDGET_USD);
-    const run = new AgentRun(config.model, () => notify(), config.budgetUsd);
+    runConfig = config;
+    // A task keeps the budget it began with; a new one in AI settings counts for the next task.
+    const allowance = from?.spend.allowance ?? config.budgetUsd;
+    if (!automatic)
+      beginProviderTask(allowance ?? DEFAULT_TASK_BUDGET_USD, from?.spend, start.addBudget);
+    const run = new AgentRun(
+      config.model,
+      (state) => {
+        storeSpend(state);
+        notify();
+      },
+      allowance,
+    );
     activeRun = run;
-    const userId = id();
-    const request: AgentRequest = {
-      id: userId,
+    run.hasNewMessage = () => nextSteps.length > 0;
+    const request: AgentRequest = from?.request ?? {
+      id: id(),
       mode: turnContext.mode ?? "create",
       capability: readOnly ? "inspect" : "edit",
       profileId,
@@ -958,19 +1214,38 @@ export function createWorkspaceAgent(options: Options) {
       context,
     };
     activeRequest = request;
-    nextSteps = [];
+    if (formatReply) replyFormats.set(request.id, formatReply);
+    nextSteps = chat.messages.flatMap(({ id, taskId, delivery, text }) =>
+      taskId === request.id && delivery === "queued" ? [{ id, text }] : [],
+    );
     acceptingSteps = true;
-    chat.messages.push({
-      id: userId,
-      request,
-      role: "user",
-      text: instruction,
-      ...(context ? { context } : {}),
-    });
-    if (chat.title === "New chat") chat.title = chatTitle(instruction);
+    if (!from) {
+      chat.messages.push({
+        id: request.id,
+        request,
+        role: "user",
+        text: instruction,
+        ...(context ? { context } : {}),
+      });
+      if (chat.title === "New chat") chat.title = chatTitle(instruction);
+    }
+    const stored = readOnly || automatic ? undefined : tasks;
+    const sent = automatic ? undefined : saveMessages();
     const make = options.conversation ?? conversation;
     let provider: UnifiedConversation | undefined;
     let unreported: { toolCallId: string; result: AgentToolResult }[] = [];
+    // The tools of the reply in progress, until every one of them has a result.
+    let openCalls: LlmTurnResult["toolCalls"] = [];
+    // Follow-ups on their way to the model, and the conversation without them.
+    let sending: { ids: readonly string[]; before: unknown[] } | undefined;
+    let storedEdits: readonly ProjectChange[] | undefined;
+    /** What the record holds, and whether it was written for a pause. */
+    let record = from && taskContent(chat.id, from);
+    let recordWaits = false;
+    /** The conversation that was refused goes out once more; a reply ends that. */
+    let resent = false;
+    let decisions = chat.transcript.length;
+    let restored = from === undefined;
     actionQueue = [];
     actionChat = chat.id;
     const persisted: { resources: readonly string[]; documentId: string; commit: string | null }[] =
@@ -984,9 +1259,9 @@ export function createWorkspaceAgent(options: Options) {
       for (const text of actionQueue ?? []) provider?.recordInterruption?.(text);
       actionQueue = [];
     }
-    let awaitingFollowupAnswer = false;
-    let followupAnswerStart = 0;
-    const followupAnswers: { text: string; needsHandover: boolean }[] = [];
+    let awaitingFollowupAnswer = from?.awaitingAnswer ?? false;
+    const followupAnswers = [...(from?.answers ?? [])];
+    let followupAnswerStart = followupAnswers.length;
     let followupPhase: "none" | "reading" | "editing" | "finish rejected" = "none";
     let followupAnswerMark = 0;
     let hadFollowupFailure = false;
@@ -1018,6 +1293,11 @@ export function createWorkspaceAgent(options: Options) {
       assertLive();
       const receiving = nextSteps;
       nextSteps = [];
+      if (receiving.length)
+        sending = {
+          ids: [...(sending?.ids ?? []), ...receiving.map((step) => step.id)],
+          before: sending?.before ?? provider!.getTranscript(),
+        };
       if (
         !textOnly &&
         !readOnly &&
@@ -1049,15 +1329,131 @@ export function createWorkspaceAgent(options: Options) {
           })),
         );
       assertLive();
-      if (receiving.length) {
-        chat.messages = chat.messages.map((message) =>
-          receiving.some((step) => step.id === message.id)
-            ? { ...message, delivery: "received" }
-            : message,
-        );
-        notify();
-      }
+      markReceived();
       return response;
+    }
+    function markReceived() {
+      const received = sending?.ids ?? [];
+      sending = undefined;
+      if (!received.length) return;
+      chat.messages = chat.messages.map((message) =>
+        received.includes(message.id) ? { ...message, delivery: "received" } : message,
+      );
+      notify();
+    }
+    /** The edits made so far, read back without the whole-game check. */
+    function stagedEdits(): readonly ProjectChange[] {
+      const coordinated = withStagedNotes(driver.pending()?.changes() ?? []);
+      return diffProjectDocuments(
+        base.documents(),
+        withChanges(editWorkspace().documents(), staged?.changes(coordinated) ?? coordinated),
+      );
+    }
+    function taskAt(
+      transcript: unknown[] | null,
+      changes: readonly ProjectChange[],
+      requestFollows = false,
+    ) {
+      const before = base.documents();
+      return {
+        request,
+        provider: chat.provider,
+        model: chat.model,
+        transcript,
+        decisions,
+        received: chat.messages.flatMap((message) =>
+          message.taskId === request.id && message.delivery === "received" ? [message.id] : [],
+        ),
+        answers: [...followupAnswers],
+        awaitingAnswer: awaitingFollowupAnswer,
+        label: driver.pending()?.label ?? stagedLabel,
+        changes: changes.map(({ key, content }): UnfinishedChange => ({
+          key,
+          before: before[key] ?? null,
+          content,
+        })),
+        review: forceReview,
+        spend: spendOf(run.snapshot(), requestFollows),
+      } satisfies UnfinishedTask;
+    }
+    const spendOf = (state: AgentRunState, requestFollows: boolean): TaskSpend => ({
+      amount: state.spent,
+      budget: state.budget,
+      allowance: state.allowance,
+      priceKnown: state.priceKnown,
+      // A page that closes during the next request never hears what it cost.
+      incomplete: state.usageIncomplete || requestFollows,
+    });
+    function storeTask(task: UnfinishedTask, ready?: Promise<unknown>): Promise<void> {
+      record = taskContent(chat.id, task);
+      return stored?.save(request.id, record, ready) ?? Promise.resolve();
+    }
+    /** A pause can last for days, and the reply before it may be paid for and not used yet. */
+    function storeSpend(state: AgentRunState): void {
+      const waits = state.status === "paused";
+      if (!stored || !record || waits === recordWaits || !(waits || state.status === "running"))
+        return;
+      recordWaits = waits;
+      record = { ...record, spend: spendOf(state, !waits) };
+      void stored.save(request.id, record);
+    }
+    /** Store the task after a finished step, when the conversation and the edits agree. */
+    function storeStep(calls: LlmTurnResult["toolCalls"]): void {
+      if (!stored) return;
+      // Reading the edits back takes a while in a large game, so a step that only read the game
+      // keeps the ones from before.
+      let changes = storedEdits;
+      if (!changes || calls.some((call) => !ASK_TOOLS.includes(call.name)))
+        try {
+          changes = storedEdits = stagedEdits();
+        } catch {
+          storedEdits = undefined;
+          return; // The last record's conversation and edits still belong together.
+        }
+      void storeTask(taskAt(provider!.getTranscript(), changes, true));
+    }
+    /** Everything Continue needs, taken from a run that ends here. */
+    function unfinishedTask(cause: unknown): UnfinishedTask {
+      if (from && !restored) return from;
+      const reported = new Set(unreported.map((entry) => entry.toolCallId));
+      const results = [
+        ...unreported,
+        ...openCalls
+          .filter((call) => !reported.has(call.id))
+          .map((call) => ({
+            toolCallId: call.id,
+            result: {
+              success: false,
+              error: "Tool call was not executed: the task stopped before this step.",
+            },
+          })),
+      ];
+      unreported = [];
+      openCalls = [];
+      if (results.length) provider?.appendToolResults(results);
+      // A reply that ended badly still read the follow-ups; a request without one did not.
+      if (cause instanceof LlmResponseError) markReceived();
+      const unread = sending?.before;
+      const decided = actionQueue ?? [];
+      actionQueue = [];
+      for (const text of decided) provider?.recordInterruption?.(text);
+      let transcript = unread
+        ? [...unread, ...decided.map((text) => syntheticUserEntry(chat.provider, text))]
+        : (provider?.getTranscript() ?? null);
+      let changes: readonly ProjectChange[] = [];
+      if (workspace)
+        try {
+          changes = stagedEdits();
+        } catch {
+          // The conversation would tell of edits that cannot be read back, so Continue starts
+          // the request over from the ones that can.
+          transcript = null;
+          changes = diffProjectDocuments(
+            base.documents(),
+            withChanges(workspace.documents(), withStagedNotes([])),
+          );
+        }
+      return taskAt(transcript, changes);
     }
     let handedOver = false;
     let validatedHandover:
@@ -1094,6 +1490,7 @@ export function createWorkspaceAgent(options: Options) {
     }
     let capturedRuntime: WorkspaceAgentRuntime = {};
     let failedSave: { cause: unknown } | undefined;
+    let kept: WaitingTask | undefined;
     async function offer(proposal: ProjectProposal, text: string) {
       assertLive();
       const changes = proposal.changes();
@@ -1151,12 +1548,19 @@ export function createWorkspaceAgent(options: Options) {
         baseImage: writeProjectWorkspace(base.lastAdmissibleBuild!.documents()),
         candidate: writeProjectWorkspace(proposal.documents()),
       };
+      const offeredBefore = reviews.get(chat.id);
       review = reviewOf(
         proposal,
         chat.id,
         messageId,
         () => !sameNonTestDocuments(base.documents(), session.model.capture().documents()),
       );
+      // The same changes offered again keep the question about the creator's unsaved edits.
+      if (clash !== null && clash.review === offeredBefore)
+        clash =
+          JSON.stringify(offeredBefore.changes()) === JSON.stringify(review.changes())
+            ? { ...clash, review }
+            : null;
       reviews.set(chat.id, review);
       notify();
       assertLive();
@@ -1180,11 +1584,32 @@ export function createWorkspaceAgent(options: Options) {
     }
     try {
       await run.run(async () => {
+        // A crash during the first request must find the task, so the request waits for it. A
+        // refused write shows its notice and holds nothing up. A question has nothing to store.
+        if (stored && !from) await storeTask(taskAt(null, [], true), sent);
         let initial = chat.transcript;
-        if (
-          (chat.transcript.length || chat.messages.length > 1) &&
-          (chat.provider !== config.provider || chat.model !== config.model)
-        ) {
+        const otherModel = chat.provider !== config.provider || chat.model !== config.model;
+        // The same conversation goes on where it stopped; another model, or a conversation that
+        // cannot be sent again, gets the request once more with the staged parts in place.
+        const goesOn = Boolean(from?.transcript) && !otherModel;
+        if (from) {
+          const restaged = restageChanges(from.changes, base.documents());
+          if (restaged.staged.length)
+            openWorkspace(restaged.documents, from.label ?? chatTitle(instruction));
+          for (const key of restaged.staged) touched.add(key);
+          const decided = chat.transcript.slice(from.decisions);
+          reviewHeld = from.review || restaged.changedSince.length > 0 || decided.length > 0;
+          forceReview = reviewHeld;
+          resent = goesOn && start.refused === true;
+          if (goesOn) initial = [...from.transcript!, ...decided];
+          else if (otherModel) {
+            const earlier = { ...chat, transcript: from.transcript ?? chat.transcript };
+            initial = [
+              syntheticUserEntry(config.provider, `Task summary:\n${agentHandoffContext(earlier)}`),
+            ];
+          }
+          restored = true;
+        } else if (otherModel && (chat.transcript.length || chat.messages.length > 1)) {
           const old = make(config, [], run, []);
           old.setAvailableTools([]);
           const handoff = await old.sendUserMessage(`${HANDOFF}\n${agentHandoffContext(chat)}`);
@@ -1205,11 +1630,10 @@ export function createWorkspaceAgent(options: Options) {
         const runtime = (turnContext.runtime ?? options.runtime)?.() ?? {};
         capturedRuntime = runtime;
         const imageGenerator = readOnly ? undefined : resolveImageGenerator(runtime);
-        const sessionCatalog = toolCatalogWithImageGen(
-          WORKSPACE_AGENT_TOOLS,
-          Boolean(imageGenerator),
-        );
-        provider = make(config, initial, run, sessionCatalog, chat.sessionId);
+        // Every turn lists the same tools, in Play and in Create and with or without an image
+        // key: Claude's reasoning and every provider's cache hold only for an unchanged list.
+        // What this turn may use is allowedTools below.
+        provider = make(config, initial, run, WORKSPACE_AGENT_TOOLS, chat.sessionId);
         if (readOnly) {
           const nativeFiles = await runtime.nativeFiles?.();
           assertLive();
@@ -1237,29 +1661,67 @@ export function createWorkspaceAgent(options: Options) {
             !JSON.stringify(initial).includes(JSON.stringify(reference.text).slice(1, -1)));
         const allowedTools = withImageGen(
           withReferences(
-            readOnly ? ASK_TOOLS : sessionCatalog.map((tool) => tool.name),
+            readOnly ? ASK_TOOLS : WORKSPACE_AGENT_TOOLS.map((tool) => tool.name),
             references,
           ),
           Boolean(imageGenerator),
         );
         provider.setAvailableTools(allowedTools);
+        // A saved conversation always belongs to the provider named beside it.
+        if (otherModel) chat.transcript = initial;
         chat.provider = config.provider;
         chat.model = config.model;
+        decisions = chat.transcript.length;
         const currentNotes = base.read("notes")?.content;
         const revised =
           review?.chatId === chat.id
             ? `\nPrevious changes for revision:\n${JSON.stringify(review.changes())}`
             : "";
+        const resumed =
+          from && !goesOn
+            ? [
+                "\nThis task was interrupted and starts again.",
+                touched.size
+                  ? ` Its staged changes are in place: ${[...touched].join(", ")}. Read them before editing and keep what is right.`
+                  : "",
+              ].join("")
+            : "";
         const imageModelLabel = imageGenerator
           ? (configuredImageModelLabel(readStoredAiSettings()) ?? "configured image model")
           : null;
         const imageNote = imageGenerationPromptNote(imageModelLabel);
-        const prompt = `${readOnly ? "Answer questions about this game using read-only tools and concise hints." : "You are the game's agent. Answer questions directly; edit when the user requests a change. Attached context identifies the current focus and does not restrict the resources you may inspect or change. Edit any resource through one coordinated change set. Read exact documents, retain existing ids and references, and use propose_changes for the final complete set. Whole-game tools stage edits. Call finish when the task is complete; repair a rejected handover before finishing. A successful finish ends the tool batch and hands the validated changes to the creator. Include concise progress notes with your next tool call while work remains. Finish testReasons give each red test, and each existing test you changed or deleted, a reason. Never weaken or delete a test on your own to make it pass: fix the game, or leave it red and say why. When the creator asks to change or delete a test, make that change; review shows it on its own line and the creator's Apply approves it."}${imageNote ? ` ${imageNote}` : ""} Write concise progress notes between tools. Game notes:\n${typeof currentNotes === "string" ? currentNotes : ""}\nAttached context:\n${context}\n${sendReference ? reference.text : ""}${revised}\nRequest:\n${instruction}`;
-        let turn = await provider.sendUserMessage(
-          prompt,
-          sendReference ? [reference.image] : undefined,
+        const prompt = `${readOnly ? "Answer questions about this game using read-only tools and concise hints." : "You are the game's agent. Answer questions directly; edit when the user requests a change. Attached context identifies the current focus and does not restrict the resources you may inspect or change. Edit any resource through one coordinated change set. Read exact documents, retain existing ids and references, and use propose_changes for the final complete set. Whole-game tools stage edits. Call finish when the task is complete; repair a rejected handover before finishing. A successful finish ends the tool batch and hands the validated changes to the creator. Include concise progress notes with your next tool call while work remains. Finish testReasons give each red test, and each existing test you changed or deleted, a reason. Never weaken or delete a test on your own to make it pass: fix the game, or leave it red and say why. When the creator asks to change or delete a test, make that change; review shows it on its own line and the creator's Apply approves it."}${imageNote ? ` ${imageNote}` : ""} Write concise progress notes between tools. ${gameNotesBlock(typeof currentNotes === "string" ? currentNotes : "")}\nAttached context:\n${context}\n${sendReference ? reference.text : ""}${revised}${resumed}\nRequest:\n${[
+          instruction,
+          ...chat.messages.flatMap((message) =>
+            message.taskId === request.id && message.delivery === "received" ? [message.text] : [],
+          ),
+        ].join("\n\n")}`;
+        const llm = provider;
+        // A reply cut short at the model's length limit waits for Continue, then goes on. A
+        // finished review never waits behind it.
+        async function reply(request: () => Promise<LlmTurnResult>): Promise<LlmTurnResult> {
+          for (let next = request; ; next = () => llm.sendUserMessage(CONTINUE_TASK))
+            try {
+              return await next();
+            } catch (cause) {
+              if (cause instanceof RequestReplacedError) return reply(() => receiveNextSteps());
+              if (!reachedLengthLimit(cause) || validatedHandover) throw cause;
+              markReceived();
+              run.pause(LENGTH_PAUSE.reason, LENGTH_PAUSE.kind);
+              await run.checkpoint();
+            }
+        }
+        let turn = await reply(() =>
+          !goesOn
+            ? llm.sendUserMessage(prompt, sendReference ? [reference.image] : undefined)
+            : nextSteps.length
+              ? receiveNextSteps()
+              : endsWithReply(initial)
+                ? llm.sendUserMessage(CONTINUE_TASK)
+                : llm.complete(),
         );
         while (true) {
+          resent = false;
           await run.checkpoint(false);
           if (session.closed) throw new Error("The project session was closed.");
           if (
@@ -1276,6 +1738,7 @@ export function createWorkspaceAgent(options: Options) {
             notify();
           }
           const results = unreported;
+          openCalls = turn.toolCalls;
           const failed: string[] = [];
           let batchFailed = false;
           for (const call of turn.toolCalls) {
@@ -1544,7 +2007,7 @@ export function createWorkspaceAgent(options: Options) {
                 withdrew = true;
                 selection = undefined;
                 selectionReview = "";
-                forceReview = false;
+                forceReview = reviewHeld;
                 touched.clear();
                 delete chat.pendingReview;
                 reviews.delete(chat.id);
@@ -1661,7 +2124,9 @@ export function createWorkspaceAgent(options: Options) {
           keepFollowupAnswer(turn, batchFailed);
           if (results.length) provider.appendToolResults(results);
           unreported = [];
+          openCalls = [];
           flushActions();
+          if (turn.toolCalls.length) storeStep(turn.toolCalls);
           if (!nextSteps.length && (handedOver || !turn.toolCalls.length)) {
             acceptingSteps = false;
             break;
@@ -1683,19 +2148,13 @@ export function createWorkspaceAgent(options: Options) {
                 }
               }
               handedOver = false;
-              turn = await receiveNextSteps();
+              turn = await reply(() => receiveNextSteps());
               continue;
             }
-            turn = await provider.complete();
+            turn = await reply(() => llm.complete());
           } catch (cause) {
             if (retainPreviousHandover()) break;
-            if (cause instanceof LlmResponseError && /output limit/i.test(cause.message)) {
-              run.pause(cause.message);
-              await run.checkpoint();
-              turn = await provider.sendUserMessage(
-                "Continue the task from successful tool results.",
-              );
-            } else throw cause;
+            throw cause;
           }
         }
         let handoverRejected = false;
@@ -1734,9 +2193,7 @@ export function createWorkspaceAgent(options: Options) {
               abandonFollowup();
               error = verdict.error ?? "Handover rejected.";
               progress.push(error);
-              delete chat.pendingReview;
-              reviews.delete(chat.id);
-              if (review?.chatId === chat.id) review = null;
+              dropReviewOf(chat, request.id);
               turn = {
                 ...turn,
                 text: [verdict.details?.["testsVerdict"], error].filter(Boolean).join("\n"),
@@ -1822,101 +2279,87 @@ export function createWorkspaceAgent(options: Options) {
             text: withFinishReport(finishStatus, finishLines, reply.text, "\n"),
           });
         }
-      });
-    } catch (cause) {
-      abandonFollowup();
-      const desired = new Map<string, ProjectContent | null>();
-      if (workspace) {
-        let changes: readonly ProjectChange[];
-        try {
-          changes = stagedProposal().changes();
-        } catch {
-          // Tool results retain validation failures when the staged changes cannot compile.
-          changes = diffProjectDocuments(base.documents(), workspace.documents());
-        }
-        for (const change of changes) {
-          touched.add(change.key);
-          desired.set(change.key, change.content);
-        }
-      }
-      if (stagedNotes !== undefined) desired.set("notes", stagedNotes);
-      const discarded = [...touched].filter(
-        (key) =>
-          !persisted.some((effect) => effect.resources.includes(key)) ||
-          !desired.has(key) ||
-          !sameProjectContent(desired.get(key), session.model.capture().read(key)?.content),
-      );
-      if (unreported.length) provider?.appendToolResults(unreported);
-      provider?.recordInterruption?.(
-        "The task was interrupted; outstanding tools were not executed.",
-      );
-      if (!readOnly && chat.pendingReview) {
-        const { messageId } = chat.pendingReview;
-        chat.messages = chat.messages.filter(
-          (message) => message.id !== messageId || message.taskId !== request.id,
-        );
-        delete chat.pendingReview;
-      }
-      const inspectionAnswers = followupAnswers.filter((answer) => !answer.needsHandover);
-      if (inspectionAnswers.length)
-        chat.messages.push({
-          id: id(),
-          role: "assistant",
-          taskId: request.id,
-          text: inspectionAnswers.map((answer) => answer.text).join("\n\n"),
-        });
-      action(chat, "interruption", {
-        outcome: cause instanceof LlmRefusalError ? "refused" : "interrupted",
-        error: providerFailureDetail(cause),
-        discarded,
+      }, from?.spend);
+    } catch (failure) {
+      const { cancelled, aside } = run;
+      const cause: unknown =
+        cancelled && !(failure instanceof AgentCancelledError)
+          ? new AgentCancelledError()
+          : failure;
+      const task = unfinishedTask(cause);
+      const desired = new Map(task.changes.map((change) => [change.key, change.content]));
+      for (const key of desired.keys()) touched.add(key);
+      const outcome = {
+        discarded: [...touched].filter(
+          (key) =>
+            !persisted.some((effect) => effect.resources.includes(key)) ||
+            !desired.has(key) ||
+            !sameProjectContent(desired.get(key), session.model.capture().read(key)?.content),
+        ),
         persisted,
-      });
-      flushActions();
-      if (!readOnly) {
-        reviews.delete(chat.id);
-        if (review?.chatId === chat.id) review = null;
+      };
+      // Only Discard drops the work of an edit task. Anything else that stops it, whatever the
+      // reason, keeps the task for Continue. A discarded task may leave no trace in the chat, so
+      // its record goes first: a page that closes in between must not bring the work back.
+      const dropped =
+        cancelled && !aside && (session.closed || !stored || (await forgetTask(request.id)));
+      if (!readOnly && !automatic && !dropped) {
+        const refused = refusedAsSent(cause);
+        const pause: TaskPause =
+          aside ??
+          (cancelled
+            ? { kind: "stopped", reason: STOPPED }
+            : refused && (resent || cause.kind === "too-large")
+              ? newChatPause(cause)
+              : pauseAfter(cause, config.provider));
+        kept = {
+          task,
+          pause,
+          outcome,
+          refused,
+          turnContext,
+          state: {
+            ...run.snapshot(),
+            status: "paused",
+            reason: pause.reason,
+            pause: pause.kind,
+          },
+        };
+      } else {
+        abandonFollowup();
+        discardTask(chat, { ...task, answers: followupAnswers }, outcome, cause, (text) =>
+          provider?.recordInterruption?.(text),
+        );
+        flushActions();
+        error = cancelled ? "" : cause instanceof Error ? cause.message : String(cause);
       }
-      error = cause instanceof Error ? cause.message : String(cause);
       throw cause;
     } finally {
-      flushActions();
+      const undelivered = nextSteps.map((step) => step.id);
+      nextSteps = [];
+      acceptingSteps = false;
+      if (kept) {
+        // The chat keeps its messages; the conversation so far travels with the task.
+        unfinished.set(chat.id, kept);
+        void storeTask(kept.task);
+      } else {
+        unfinished.delete(chat.id);
+        flushActions();
+        if (provider) chat.transcript = provider.getTranscript();
+        // Dispatched messages without a response stay queued in the saved
+        // thread. With no active task, the panel shows delivery as unconfirmed.
+        settleTask(chat, request.id, run.snapshot(), undelivered);
+      }
       actionQueue = null;
       actionChat = null;
       appliedDuringRun = null;
-      if (provider) chat.transcript = provider.getTranscript();
-      const completed = run.snapshot();
-      completedRuns.set(chat.id, completed);
-      const finalMessage = chat.messages.findLast(
-        (message) => message.role === "assistant" && message.taskId === request.id,
-      );
-      if (finalMessage)
-        chat.messages = chat.messages.map((message) =>
-          message === finalMessage
-            ? {
-                ...message,
-                spend: {
-                  amount: completed.reportedSpent,
-                  budget: completed.budget,
-                  priceKnown: completed.priceKnown,
-                  incomplete: completed.usageIncomplete,
-                },
-              }
-            : message,
-        );
-      acceptingSteps = false;
-      // Dispatched messages without a response stay queued in the saved
-      // thread. With no active task, the panel shows delivery as unconfirmed.
-      const undelivered = nextSteps;
-      nextSteps = [];
-      chat.messages = chat.messages.map((message) =>
-        undelivered.some((step) => step.id === message.id)
-          ? { ...message, delivery: "cancelled" }
-          : message,
-      );
       try {
-        await save();
-        await session.flush();
-        chatSaveError = "";
+        if (!session.closed) {
+          await save();
+          await session.flush();
+          chatSaveError = "";
+          if (!kept) await stored?.remove(request.id).catch(() => {});
+        }
       } catch (cause) {
         if (!readOnly) failedSave = { cause };
         chatSaveError = "Saving the conversation failed. Retry save.";
@@ -1930,73 +2373,301 @@ export function createWorkspaceAgent(options: Options) {
     }
     if (failedSave) throw failedSave.cause;
   }
-  async function checkpoint(messageId: string, mode: "undo" | "restore") {
-    const message = store.chats
-      .flatMap((chat) => chat.messages)
-      .find((message) => message.id === messageId);
-    if (!message?.commit || !message.beforeCommit || message.beforeCommit === message.commit)
-      throw new Error("This message has no applied changes.");
-    const chat = store.chats.find((entry) => entry.messages.includes(message))!;
-    async function recordDecision(result: unknown) {
-      const status =
-        result && typeof result === "object" && "status" in result ? result.status : "unchanged";
-      action(chat, mode, { messageId, checkpoint: message!.beforeCommit, outcome: status });
-      await save();
-      return result;
+  function activeChat(): AgentChat {
+    return store.chats.find((chat) => chat.id === store.active)!;
+  }
+  const isPaused = () => activeRun?.snapshot().status === "paused";
+  /** Whether a paused edit task would go on with AI settings that are no longer the saved ones. */
+  function settingsChanged(): boolean {
+    if (!runConfig || activeRequest?.capability !== "edit") return false;
+    const now = options.config();
+    return (["provider", "model", "apiKey", "effort"] as const).some(
+      (name) => now[name] !== runConfig![name],
+    );
+  }
+  /**
+   * End a paused run without ending its task: the task waits in its chat, and other chats,
+   * reviews and settings are free. A question has no work to keep, so it ends.
+   */
+  async function setAside(): Promise<void> {
+    if (!isPaused()) return;
+    activeRun!.setAside();
+    await driving.catch(() => {});
+  }
+  function unansweredQuestion(): AgentChat["messages"][number] | undefined {
+    if (activeRun) return undefined;
+    const { messages } = activeChat();
+    const last = messages.findLast((message) => message.request);
+    if (last?.request?.capability !== "inspect") return undefined;
+    const answered = messages.some(
+      (message) => message.role === "assistant" && message.taskId === last.id,
+    );
+    return answered ? undefined : last;
+  }
+  /**
+   * The model takes a chat no longer. The task's request, its follow-ups and its edits go on in a
+   * new chat; the conversation stays behind, and what it was about comes along as a summary.
+   */
+  function moveToNewChat(
+    old: AgentChat,
+    waiting: WaitingTask,
+  ): { chat: AgentChat; waiting: WaitingTask } {
+    const { task } = waiting;
+    const taskId = task.request.id;
+    const moves = (message: AgentChat["messages"][number]) =>
+      message.id === taskId || (message.role === "user" && message.taskId === taskId);
+    const chat = newChat();
+    chat.messages = old.messages.filter(moves);
+    chat.title = chatTitle(chat.messages[0]!.text);
+    const decided = old.transcript.length > task.decisions;
+    old.messages = old.messages.filter((message) => !moves(message));
+    unfinished.delete(old.id);
+    if (old.messages.length)
+      chat.transcript = [
+        syntheticUserEntry(chat.provider, `Task summary:\n${agentHandoffContext(old)}`),
+      ];
+    else {
+      store.chats = store.chats.filter((entry) => entry !== old);
+      reviews.delete(old.id);
     }
-    if (mode === "restore") return recordDecision(await session.restore(message.beforeCommit));
-    const history = session.history.capture();
-    if (history.cursor === message.commit) return recordDecision(await session.undo());
-    const commit = history.commits.find((commit) => commit.id === message.commit)!;
-    const parent = history.commits.find((entry) => entry.id === message.beforeCommit);
-    if (!commit || !parent) throw new Error("This checkpoint has been pruned from History.");
-    const snapshot = session.model.capture();
-    const changes = commit.changed.map((key) => {
-      const now = snapshot.read(key)?.content;
-      const hash = commit.documents[key];
-      const after = hash ? history.blobs[hash] : undefined;
-      if (
-        typeof now === "string" || typeof after === "string"
-          ? now !== after
-          : now?.toString() !== after?.toString()
-      )
-        throw new Error(`Later edits changed ${key}. Use Restore to before this.`);
-      const before = parent.documents[key];
-      return { key, content: before ? history.blobs[before]! : null };
+    const moved: WaitingTask = {
+      ...waiting,
+      refused: false,
+      task: {
+        ...task,
+        provider: chat.provider,
+        model: chat.model,
+        transcript: null,
+        decisions: chat.transcript.length,
+        review: task.review || decided,
+      },
+    };
+    unfinished.set(chat.id, moved);
+    void saveMessages();
+    void tasks?.save(taskId, taskContent(chat.id, moved.task));
+    return { chat, waiting: moved };
+  }
+  /** Start a task, or let a message join the one that waits in this chat. */
+  async function begin(start: TaskStart): Promise<string> {
+    if (restoring) await restoring;
+    const joins = !start.readOnly && !start.formatReply;
+    if (isPaused() && joins && !settingsChanged()) {
+      steer(start.instruction);
+      return "";
+    }
+    if (isPaused()) await setAside();
+    let chat = activeChat();
+    const waiting = unfinished.get(chat.id);
+    if (!waiting || busy) await drive(chat, start);
+    else if (!joins) {
+      // A question changes nothing, so it leaves the task alone and gets a chat of its own.
+      chat = newChat();
+      await drive(chat, start);
+    } else {
+      queueStep(chat, waiting.task.request.id, start.instruction);
+      // At the budget the message waits too: only Continue spends more.
+      if (waiting.pause.kind === "budget") await save();
+      else await goOn(chat, waiting, start.turnContext);
+    }
+    return chat.messages.at(-1)?.text ?? "";
+  }
+  function goOn(
+    chat: AgentChat,
+    waiting: WaitingTask,
+    turnContext: AgentTurnContext = {},
+  ): Promise<void> {
+    const { request } = waiting.task;
+    return drive(chat, {
+      instruction: chat.messages.find((message) => message.id === request.id)?.text ?? "",
+      context: request.context,
+      turnContext: waiting.turnContext ?? turnContext,
+      from: waiting.task,
+      refused: waiting.refused === true,
+      addBudget: waiting.pause.kind === "budget",
     });
-    return recordDecision(
-      await session.submit({
-        proposal: session.model.propose(snapshot, "Undo message", changes),
-        label: "Undo message",
+  }
+  async function discardWaiting(chat: AgentChat, waiting: PausedTask): Promise<void> {
+    if (busy || applying) throw new Error("Wait for the current task to finish.");
+    const { task, outcome, state } = waiting;
+    applying = true;
+    error = "";
+    try {
+      if (!(await forgetTask(task.request.id))) return;
+      unfinished.delete(chat.id);
+      if (task.transcript)
+        chat.transcript = [...task.transcript, ...chat.transcript.slice(task.decisions)];
+      discardTask(chat, task, outcome, new AgentCancelledError(), (text) =>
+        chat.transcript.push(syntheticUserEntry(chat.provider, text)),
+      );
+      settleTask(
+        chat,
+        task.request.id,
+        { ...state, status: "idle", reason: "", pause: undefined },
+        chat.messages.flatMap((message) =>
+          message.taskId === task.request.id && message.delivery === "queued" ? [message.id] : [],
+        ),
+      );
+      await save();
+      await session.flush();
+      chatSaveError = "";
+    } catch (cause) {
+      chatSaveError = "Saving the conversation failed. Retry save.";
+      progress.push(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      applying = false;
+      notify();
+    }
+  }
+  let changedParts:
+    | { readonly waiting: PausedTask; readonly revision: number; readonly keys: readonly string[] }
+    | undefined;
+  function steer(instruction: string): void {
+    if (!acceptingSteps || !activeRequest || !activeRun || !actionChat)
+      throw new Error("The task has finished. Send a new message.");
+    const text = instruction.trim();
+    if (!text) return;
+    const chat = store.chats.find((entry) => entry.id === actionChat)!;
+    nextSteps.push({ id: queueStep(chat, activeRequest.id, text), text });
+    void saveMessages();
+    notify();
+    // A message lets a paused task go on. At the budget only Continue spends more.
+    const { status, pause } = activeRun.snapshot();
+    if (status === "paused" && pause !== "budget") activeRun.resume();
+  }
+  function queueStep(chat: AgentChat, taskId: string, text: string): string {
+    const messageId = id();
+    chat.messages.push({ id: messageId, role: "user", text, taskId, delivery: "queued" });
+    return messageId;
+  }
+  /**
+   * Messages whose change is no longer in the game, read from History so that every way to undo
+   * counts, and whether Redo can bring it back: only while its parts still hold what they held
+   * before it. A change whose way back was pruned counts as applied.
+   */
+  let undone: ReadonlyMap<string, boolean> | undefined;
+  function undoneMessages(): ReadonlyMap<string, boolean> {
+    if (undone) return undone;
+    const { commits, cursor, future } = session.history.capture();
+    const versions = new Map(commits.map((commit) => [commit.id, commit]));
+    const version = (id: string | null | undefined) => (id ? versions.get(id) : undefined);
+    const found = new Map<string, boolean>();
+    for (const message of store.chats.flatMap((chat) => chat.messages)) {
+      const own = version(message.commit);
+      const before = version(message.beforeCommit);
+      if (!own || !before || own === before) continue;
+      const holds = (at: typeof own, side: typeof own) =>
+        own.changed.every((key) => at.documents[key] === side.documents[key]);
+      // The latest version that holds either side of the change decides.
+      let at = version(cursor);
+      while (at?.parent && !holds(at, own) && !holds(at, before)) at = version(at.parent);
+      if (at ? !holds(at, own) : future.includes(own.id))
+        found.set(message.id, holds(version(cursor)!, before));
+    }
+    return (undone = found);
+  }
+  /** Take a message's change back, or bring it again, and leave later edits to other parts alone. */
+  async function moveChange(messageId: string, direction: "undo" | "redo") {
+    await setAside();
+    const chat = store.chats.find((entry) => entry.messages.some(({ id }) => id === messageId));
+    const message = chat?.messages.find(({ id }) => id === messageId);
+    if (
+      !chat ||
+      !message?.commit ||
+      !message.beforeCommit ||
+      message.beforeCommit === message.commit
+    )
+      throw new Error("This message has no applied changes.");
+    const { commits, cursor, future, blobs } = session.history.capture();
+    const own = commits.find((commit) => commit.id === message.commit);
+    const before = commits.find((commit) => commit.id === message.beforeCommit);
+    if (!own || !before) throw new Error("This checkpoint has been pruned from History.");
+    const [from, to] = direction === "undo" ? [own, before] : [before, own];
+    const content = (side: typeof own, key: string) => {
+      const hash = side.documents[key];
+      return hash ? blobs[hash] : undefined;
+    };
+    const next = direction === "undo" ? cursor === own.id : future[0] === own.id;
+    const typed = session.drafts().status();
+    let result;
+    // Undo and Redo of the whole game take unsaved typing first, which this message is not about.
+    if (next && !typed.canUndo && !typed.canRedo) result = await session[direction]();
+    else {
+      const snapshot = session.model.capture();
+      const changes = own.changed.map((key) => {
+        const now = snapshot.read(key)?.content;
+        const expected = content(from, key);
+        if (
+          typeof now === "string" || typeof expected === "string"
+            ? now !== expected
+            : now?.toString() !== expected?.toString()
+        ) {
+          const names = projectLabelContext(snapshot.documents(), PROFILES[options.profileId]);
+          throw new Error(
+            `Later edits changed ${documentLabel(key, names)}. Open Project history to go back.`,
+          );
+        }
+        return { key, content: content(to, key) ?? null };
+      });
+      const label = direction === "undo" ? "Undo message" : "Redo message";
+      result = await session.submit({
+        proposal: session.model.propose(snapshot, label, changes),
+        label,
         author: "creator",
         origin: "history",
-      }),
-    );
+      });
+    }
+    // A change that leaves errors behind is made all the same, and Create lists them.
+    if (result && undoneMessages().has(messageId) !== (direction === "undo")) {
+      const problem =
+        "review" in result
+          ? result.review.messages[0]
+          : result.diagnostics.find((entry) => entry.severity === "error")?.message;
+      throw new Error(
+        problem
+          ? `${problem} Open Project history to go back.`
+          : "This change needs a fresh room. Return to the room and retry.",
+      );
+    }
+    action(chat, direction === "undo" ? "undo" : "restore", {
+      messageId,
+      checkpoint: to.id,
+      outcome: result?.status ?? "unchanged",
+    });
+    await save();
   }
   return {
     current,
     get activeRequest() {
-      return activeRequest ? { ...activeRequest } : null;
+      const request =
+        activeRequest ??
+        (store.active === null ? undefined : unfinished.get(store.active)?.task.request);
+      return request ? { ...request } : null;
     },
     get canSteer() {
       return acceptingSteps && activeRequest !== null && activeRun !== null;
     },
-    steer(instruction: string) {
-      if (!acceptingSteps || !activeRequest || !activeRun || !actionChat)
-        throw new Error("The task has finished. Send a new message.");
-      const text = instruction.trim();
-      if (!text) return;
-      const messageId = id();
-      const chat = store.chats.find((entry) => entry.id === actionChat)!;
-      chat.messages.push({
-        id: messageId,
-        role: "user",
-        text,
-        taskId: activeRequest.id,
-        delivery: "queued",
-      });
-      nextSteps.push({ id: messageId, text });
-      notify();
+    steer,
+    setAside,
+    /** The game is going away: end the run now and keep its task. */
+    leave() {
+      activeRun?.setAside();
+    },
+    /** Chats with a task that waits. */
+    get waitingChats(): ReadonlySet<string> {
+      return new Set(unfinished.keys());
+    },
+    /** Parts of the waiting task that the game changed since the task read them. */
+    get changedParts(): readonly string[] {
+      const waiting = store.active === null ? undefined : unfinished.get(store.active);
+      if (!waiting) return [];
+      const now = session.model.capture();
+      if (changedParts?.waiting !== waiting || changedParts.revision !== now.revision)
+        changedParts = {
+          waiting,
+          revision: now.revision,
+          keys: restageChanges(waiting.task.changes, now.documents()).changedSince,
+        };
+      return changedParts.keys;
     },
     reviewFor(messageId: string): PendingAgentReview | undefined {
       const chat = store.chats.find((entry) =>
@@ -2029,20 +2700,17 @@ export function createWorkspaceAgent(options: Options) {
         candidate: writeProjectWorkspace(documents(after)),
       };
     },
-    async submit(request: AgentSubmission) {
-      const chat = store.chats.find((chat) => chat.id === store.active)!;
-      await drive(
-        chat,
-        request.instruction,
-        request.context ?? "",
-        request.mode === "play" || request.readOnly === true,
-        false,
-        request.formatReply,
-        request,
-      );
-      return chat.messages.at(-1)?.text ?? "";
+    submit(request: AgentSubmission) {
+      return begin({
+        instruction: request.instruction,
+        context: request.context ?? "",
+        readOnly: request.mode === "play" || request.readOnly === true,
+        formatReply: request.formatReply,
+        turnContext: request,
+      });
     },
     reviewOutcome(messageId: string): string | undefined {
+      if (undoneMessages().has(messageId)) return "Undone";
       return (
         reviewOutcomes.get(messageId) ??
         (store.chats.some((chat) =>
@@ -2065,6 +2733,16 @@ export function createWorkspaceAgent(options: Options) {
     newChat,
     chats: () => readAgentChats(store).chats,
     pending: () => review,
+    /**
+     * Parts whose unsaved edits clash with the pending review. Apply waits for the creator's
+     * answer; `automatic` says an automatic Apply was held back for it.
+     */
+    clash: () => (clash !== null && clash.review === review ? clash : undefined),
+    /** The creator keeps the review and the unsaved edits as they are. */
+    dismissClash(): void {
+      clash = null;
+      notify();
+    },
     get autoApprove() {
       return autoApprove;
     },
@@ -2072,14 +2750,31 @@ export function createWorkspaceAgent(options: Options) {
       autoApprove = value;
       notify();
     },
+    /** Whether the Agent works right now. A paused task leaves everything else free. */
     get busy() {
-      return busy || applying;
+      return (busy && !isPaused()) || applying;
     },
     get error() {
       return error;
     },
     get notice() {
-      return notice;
+      return [
+        ...(discardNotice ? [discardNotice] : []),
+        ...(taskStoreFailed && (activeRun || unfinished.size)
+          ? [
+              "This browser could not store the unfinished task. Keep this tab open until it finishes.",
+            ]
+          : []),
+        ...(foundTasks?.elsewhere ? ["The Agent is working on this game in another tab."] : []),
+        ...(foundTasks?.problem === "newer"
+          ? [
+              "An unfinished task here was saved by a newer version of this app. Reload the page to update it.",
+            ]
+          : foundTasks?.problem === "damaged"
+            ? ["An unfinished task here could not be read. Send the request again."]
+            : []),
+        ...notice,
+      ];
     },
     get chatSaveError() {
       return chatSaveError;
@@ -2104,11 +2799,16 @@ export function createWorkspaceAgent(options: Options) {
     get progress() {
       return [...progress];
     },
-    get task() {
-      return (
-        activeRun?.snapshot() ??
-        (store.active === null ? null : (completedRuns.get(store.active) ?? null))
-      );
+    get task(): AgentRunState | null {
+      if (activeRun) return activeRun.snapshot();
+      if (store.active === null) return null;
+      const waiting = unfinished.get(store.active);
+      if (!waiting) return completedRuns.get(store.active) ?? null;
+      // What one model declined, another may do.
+      const declined = waiting.pause.kind === "refused";
+      return declined && options.config().model !== waiting.task.model
+        ? { ...waiting.state, pause: "stopped", reason: STOPPED }
+        : waiting.state;
     },
     subscribe(observer: () => void) {
       observers.add(observer);
@@ -2120,6 +2820,7 @@ export function createWorkspaceAgent(options: Options) {
       store.active = chatId;
       review = reviews.get(chatId) ?? null;
       error = "";
+      discardNotice = "";
       notify();
       void save().catch((cause) => {
         error = String(cause);
@@ -2129,45 +2830,41 @@ export function createWorkspaceAgent(options: Options) {
     deleteChat(chatId: string) {
       if (busy || applying) throw new Error("Finish the current task before deleting a chat.");
       store.chats = store.chats.filter((chat) => chat.id !== chatId);
+      const waiting = unfinished.get(chatId);
+      unfinished.delete(chatId);
+      const removed = waiting && tasks?.remove(waiting.task.request.id).catch(() => {});
       if (store.active === chatId) {
         store.active = store.chats.find((chat) => !chat.background)?.id ?? null;
         error = "";
+        discardNotice = "";
       }
       if (store.active === null) newChat();
       reviews.delete(chatId);
       review = store.active === null ? null : (reviews.get(store.active) ?? null);
       notify();
-      void save().catch((cause) => {
-        error = String(cause);
-        notify();
-      });
+      void Promise.resolve(removed)
+        .then(save)
+        .catch((cause) => {
+          error = String(cause);
+          notify();
+        });
     },
     send(instruction: string, context = "", turnContext: AgentTurnContext = {}) {
-      return drive(
-        store.chats.find((chat) => chat.id === store.active)!,
-        instruction,
-        context,
-        false,
-        false,
-        undefined,
-        turnContext,
-      );
+      return begin({ instruction, context, turnContext });
     },
-    async ask(
+    ask(
       instruction: string,
       context = "",
       formatReply?: ReplyFormatter,
       turnContext: AgentTurnContext = {},
     ) {
-      const chat = store.chats.find((chat) => chat.id === store.active)!;
-      await drive(chat, instruction, context, true, false, formatReply, turnContext);
-      return chat.messages.at(-1)?.text ?? "";
+      return begin({ instruction, context, readOnly: true, formatReply, turnContext });
     },
     async background(title: string, instruction: string) {
       const chat = newChat(title, true);
       const previous = review;
       try {
-        await drive(chat, instruction, "Background room task", false, true);
+        await drive(chat, { instruction, context: "Background room task", automatic: true });
       } finally {
         review = previous;
         notify();
@@ -2175,6 +2872,7 @@ export function createWorkspaceAgent(options: Options) {
     },
     approve,
     async reject() {
+      if (isPaused()) await setAside();
       if (applying) return;
       if (review) {
         const chat = store.chats.find((chat) => chat.id === review!.chatId)!;
@@ -2204,19 +2902,65 @@ export function createWorkspaceAgent(options: Options) {
       await save();
     },
     undoMessage(messageId: string) {
-      return checkpoint(messageId, "undo");
+      return moveChange(messageId, "undo");
     },
-    restoreBefore(messageId: string) {
-      return checkpoint(messageId, "restore");
+    redoMessage(messageId: string) {
+      return moveChange(messageId, "redo");
+    },
+    canRedo(messageId: string): boolean {
+      return undoneMessages().get(messageId) === true;
     },
     stop() {
       activeRun?.stop();
     },
-    continue(requests?: number) {
-      activeRun?.resume(requests);
+    /** Take the task up again: the same requests go on, from what it already spent. */
+    async continue(turnContext?: AgentTurnContext): Promise<void> {
+      if (isPaused() && settingsChanged()) await setAside();
+      if (activeRun) {
+        activeRun.resume();
+        return;
+      }
+      const chat = activeChat();
+      const waiting = unfinished.get(chat.id);
+      if (!waiting) return;
+      if (waiting.pause.kind === "new-chat") {
+        const moved = moveToNewChat(chat, waiting);
+        await goOn(moved.chat, moved.waiting, turnContext);
+      } else await goOn(chat, waiting, turnContext);
     },
-    cancel() {
-      activeRun?.cancel();
+    /** The last question of this chat when nothing answered it, for Ask again. */
+    get unanswered(): string | undefined {
+      return unansweredQuestion()?.id;
+    },
+    /** Ask that question once more, in place of the one that got no answer. */
+    async askAgain(turnContext: AgentTurnContext = {}): Promise<string> {
+      const question = unansweredQuestion();
+      if (!question) return "";
+      const chat = activeChat();
+      const ofQuestion = (message: AgentChat["messages"][number]) =>
+        message.id === question.id || message.taskId === question.id;
+      const instruction = chat.messages
+        .filter((message) => ofQuestion(message) && message.role === "user")
+        .map((message) => message.text)
+        .join("\n\n");
+      chat.messages = chat.messages.filter((message) => !ofQuestion(message));
+      return begin({
+        instruction,
+        context: question.request!.context,
+        readOnly: true,
+        formatReply: replyFormats.get(question.id),
+        turnContext: { ...turnContext, mode: question.request!.mode },
+      });
+    },
+    /** Discard: the only way a task loses its work. */
+    cancel(): Promise<void> | undefined {
+      if (activeRun) {
+        activeRun.cancel();
+        return undefined;
+      }
+      const chat = activeChat();
+      const waiting = unfinished.get(chat.id);
+      return waiting && discardWaiting(chat, waiting);
     },
   };
 }

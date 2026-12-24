@@ -20,6 +20,7 @@ import {
   onBeforeUnmount,
   ref,
   type ComponentPublicInstance,
+  watch,
 } from "vue";
 import { layoutDragging } from "../../play/layoutDrag.ts";
 import { usePresentation } from "../../play/usePresentation.ts";
@@ -38,6 +39,7 @@ import EditorLoading from "./EditorLoading.vue";
 import ProjectTabs from "../host/ProjectTabs.vue";
 import { useWorkspaceDebug, type LogicEditorHandle } from "./useWorkspaceDebug.ts";
 import { useWorkspaceSession, type WorkspaceSessionHooks } from "./useWorkspaceSession.ts";
+import { keptEditsNotice } from "./workspacePending.ts";
 import { useWorkspaceParts } from "./useWorkspaceParts.ts";
 import { useWorkspaceLaunches } from "./useWorkspaceLaunches.ts";
 import { useWorkspaceRenumber } from "./useWorkspaceRenumber.ts";
@@ -45,6 +47,11 @@ import WorkspaceHistoryDrawer from "./WorkspaceHistoryDrawer.vue";
 
 const props = defineProps<{ creating: boolean }>();
 const ChangeNumberDialog = defineAsyncComponent(() => import("./ChangeNumberDialog.vue"));
+const WaitingEditChoice = defineAsyncComponent({
+  loader: () => import("./WaitingEditChoice.vue"),
+  loadingComponent: EditorLoading,
+  delay: 0,
+});
 const NotesEditor = defineAsyncComponent({
   loader: () => import("./NotesEditor.vue"),
   loadingComponent: EditorLoading,
@@ -190,6 +197,13 @@ const {
   editorEpoch,
   sessionOpen,
   writeConflict,
+  waitingEdits,
+  unknownEdits,
+  closedTabEdits,
+  combinedEdits,
+  overlappingEdits,
+  chooseWaitingEdit,
+  separateCombinedEdit,
   editingPaused,
   actionBusy,
   imageBusy,
@@ -305,6 +319,69 @@ function phoneLayout(event: MediaQueryListEvent): void {
 }
 phoneQuery.addEventListener("change", phoneLayout);
 // A temporary fold never writes the saved dock setting. Opening Parts beside the Agent lasts only while the Agent is open.
+/**
+ * The waiting parts to name in the notice. An open choice speaks for itself, so they are named
+ * again once it is made.
+ */
+const waitingElsewhere = computed(() =>
+  waitingEdits.value.includes(editor.selected.value ?? "") ? [] : waitingEdits.value,
+);
+/** Combined text parts to name. They wait their turn while a choice is open. */
+const combinedShown = computed(() =>
+  waitingEdits.value.includes(editor.selected.value ?? "") ? [] : combinedEdits.value,
+);
+/** The combined part that Undo sets apart: the open one, or else the first. */
+const combinedTarget = computed(() =>
+  combinedShown.value.includes(editor.selected.value ?? "")
+    ? editor.selected.value!
+    : combinedShown.value[0],
+);
+const keptEdits = computed(() =>
+  keptEditsNotice(
+    waitingElsewhere.value,
+    overlappingEdits.value,
+    unknownEdits.value,
+    combinedShown.value,
+  ),
+);
+/** Undo a combination: the creator's own text waits beside the game's, and the choice opens. */
+function undoCombined(key: string): void {
+  separateCombinedEdit(key);
+  if (waitingEdits.value.includes(key)) openChoice(key);
+}
+/** Show the choice. A part the game deleted has no editor to load, so only the tab opens. */
+function openChoice(key: string): void {
+  editor.open(key);
+  if (phoneWidth.value) editor.partsOpen.value = false;
+}
+// When a part starts to wait and no part is open, its choice opens. A tab the creator closes
+// stays closed: the part keeps its mark in the parts list.
+watch(
+  [waitingEdits, () => props.creating],
+  ([waiting, creating]) => {
+    if (creating && waiting[0] !== undefined && !editor.selected.value) openChoice(waiting[0]);
+  },
+  { immediate: true },
+);
+/** The game's parts, read once per game version while a choice can show them. */
+const gameDocuments = computed(() =>
+  waitingEdits.value.length ? (snapshot.value?.documents() ?? {}) : {},
+);
+/** Both versions of each waiting part, and the parts its edit was made together with. */
+const waitingChoices = computed(() => {
+  const drafts = waitingEdits.value.length ? session.value?.drafts() : undefined;
+  return Object.fromEntries(
+    (drafts?.waiting() ?? []).map(({ key, content }) => [
+      key,
+      {
+        edit: content,
+        changed: !unknownEdits.value.includes(key),
+        game: snapshot.value?.read(key)?.content,
+        editedWith: drafts!.editedWith(key).map((other) => documentLabel(other)),
+      },
+    ]),
+  );
+});
 const autoFoldParts = computed(
   () => props.creating && workspace.compactAgent.value && !editor.partsOpen.value,
 );
@@ -719,6 +796,15 @@ onBeforeUnmount(() => {
         @close="editor.close"
       />
       <div class="workspace-frame-controls">
+        <button
+          v-if="editor.focus.value && !phoneWidth"
+          type="button"
+          class="workspace-game-chip"
+          data-testid="workspace-show-game"
+          @click="editor.toggleFocus"
+        >
+          Game · {{ numberedSlot("room", engine.roomMap.currentRoom.value ?? 0) }} · Show
+        </button>
         <UiIconButton
           v-if="!phoneWidth"
           icon="columns"
@@ -783,7 +869,11 @@ onBeforeUnmount(() => {
       :restart-required="numberRestart"
       @change="applyNumber"
     />
-    <div v-if="contextRow" class="workspace-context" data-testid="workspace-context">
+    <div
+      v-if="contextRow && !waitingChoices[editor.selected.value ?? '']"
+      class="workspace-context"
+      data-testid="workspace-context"
+    >
       <DebugControls v-if="debug?.stopped.value" :debug="debug" />
       <UiChip v-if="editor.debugStatus.value" tone="warn" data-testid="workspace-debug-status">{{
         editor.debugStatus.value
@@ -838,6 +928,38 @@ onBeforeUnmount(() => {
         "
       />
     </div>
+    <p
+      v-if="creating && keptEdits"
+      class="workspace-stage-note"
+      role="status"
+      data-testid="kept-edits"
+    >
+      <span>{{ keptEdits }}</span>
+      <UiButton
+        v-if="waitingElsewhere.length"
+        size="sm"
+        data-testid="kept-edits-open"
+        @click="openChoice(waitingElsewhere[0]!)"
+        >Open {{ documentLabel(waitingElsewhere[0]!) }}</UiButton
+      >
+      <UiButton
+        v-if="combinedTarget"
+        size="sm"
+        data-testid="combined-undo"
+        :disabled="editingPaused || actionBusy"
+        :title="
+          editingPaused
+            ? 'Editing is paused while another tab has this game.'
+            : actionBusy
+              ? 'Wait for the current action to finish.'
+              : `Keep your edit to ${documentLabel(combinedTarget)} apart from the game's change`
+        "
+        @click="undoCombined(combinedTarget)"
+        >{{
+          combinedShown.length > 1 ? `Undo for ${documentLabel(combinedTarget)}` : "Undo"
+        }}</UiButton
+      >
+    </p>
     <!-- Back stays available while the editor fills the workspace. -->
     <p
       v-if="launchRecovery.error"
@@ -894,6 +1016,14 @@ onBeforeUnmount(() => {
         <UiButton v-else-if="missingRoomNotice" @click="editor.startFromBeginning"
           >From the beginning</UiButton
         >
+        <template v-else-if="closedTabEdits.length">
+          <UiButton data-testid="closed-tab-download" @click="editor.downloadUnsavedEdits"
+            >Download unsaved edits</UiButton
+          >
+          <UiButton data-testid="closed-tab-discard" @click="editor.discardAsked.value = true"
+            >Discard changes</UiButton
+          >
+        </template>
         <UiButton v-else-if="!writeConflict" @click="retrySave">Retry</UiButton>
       </p>
     </Teleport>
@@ -904,7 +1034,13 @@ onBeforeUnmount(() => {
       class="workspace-editor__surface"
     >
       <ImageReferencePanel
-        v-if="!editingPaused && imagePanel === key && session && key.startsWith('view:')"
+        v-if="
+          !editingPaused &&
+          imagePanel === key &&
+          session &&
+          key.startsWith('view:') &&
+          !waitingChoices[key]
+        "
         :session="session"
         :target="key"
         :profile="profile"
@@ -919,9 +1055,28 @@ onBeforeUnmount(() => {
           refresh();
         "
       />
+      <WaitingEditChoice
+        v-if="waitingChoices[key] && profile"
+        :document-key="key"
+        :label="documentLabel(key)"
+        :game="waitingChoices[key]!.game"
+        :edit="waitingChoices[key]!.edit"
+        :changed="waitingChoices[key]!.changed"
+        :edited-with="waitingChoices[key]!.editedWith"
+        :documents="gameDocuments"
+        :profile="profile"
+        :paused="
+          editingPaused
+            ? 'Editing is paused while another tab has this game.'
+            : actionBusy
+              ? 'Wait for the current action to finish.'
+              : ''
+        "
+        @choose="chooseWaitingEdit(key, $event)"
+      />
       <PictureStudio
         :read-only="editingPaused || actionBusy"
-        v-if="key.startsWith('picture:') && native(key) && profile"
+        v-else-if="key.startsWith('picture:') && native(key) && profile"
         :active="creating && key === editor.selected.value"
         :figures="key === editor.selected.value ? figures : []"
         @place-figure="placeFigure"
@@ -1135,14 +1290,6 @@ onBeforeUnmount(() => {
         {{ preview }}
       </p>
     </div>
-    <button
-      v-if="editor.focus.value && !phoneWidth"
-      class="workspace-game-chip"
-      data-testid="workspace-show-game"
-      @click="editor.toggleFocus"
-    >
-      Game · {{ numberedSlot("room", engine.roomMap.currentRoom.value ?? 0) }} · Show
-    </button>
     <footer class="workspace-status" data-testid="workspace-status" aria-label="Status bar">
       <div id="workspace-status-left" class="workspace-status__left"></div>
       <button

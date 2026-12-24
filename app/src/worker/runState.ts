@@ -20,6 +20,7 @@ export function newRunSession(now: number): RunSession {
       keyQueue: [],
       deferredMovement: [],
       inputBuffer: [],
+      waitingTyping: [],
       clickQueue: [],
       joystick: null,
       joystickObserved: false,
@@ -43,6 +44,7 @@ export function newRunSession(now: number): RunSession {
       lastInputReady: false,
       paused: false,
       pendingClock: null,
+      repeating: { since: null, patchGeneration: 0, logic: null },
     },
     autosave: {
       autosaveIntervalMs: 5_000,
@@ -51,6 +53,7 @@ export function newRunSession(now: number): RunSession {
       lastAutosaveCycle: -1,
       lastPatchGeneration: 0,
       checkpointDue: false,
+      heldCycle: -1,
     },
     presentation: {
       recentRing: new FrameRing(100),

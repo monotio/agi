@@ -19,11 +19,18 @@ origin. Configure the `/assets/*` immutable cache rule alongside the default
 `node --experimental-strip-types scripts/serve-production.ts` serves `app/dist`
 with those headers for local production checks (`AGI_E2E_PORT`, default 5299).
 
+[app/staticwebapp.config.json](../app/staticwebapp.config.json) also answers a
+missing address with `404.html`. The canonical address and link preview in
+`app/index.html`, `app/public/robots.txt` and `app/public/sitemap.xml` name
+`agi.monotio.com`; change them to your own address.
+
 For a subpath such as `/agi/`, build with:
 
 ```bash
 npm --prefix app run build -- --base=/agi/
 ```
+
+and point the link in `app/public/404.html` to `/agi/`.
 
 Check worker loading, ZIP import and provider connections on the actual host.
 Production calls providers directly; only the development server proxies those
@@ -84,6 +91,9 @@ starts. Playing stores that release in the
 browser; later visits use the saved copy and checkpoint. Change the entry's
 version when you publish changed resources, so an existing player's saved
 release stays intact.
+
+A link ending in `#play/<id>` adds that game and starts it, so you can share one
+game directly.
 
 ## Upgrading to 1.2
 
@@ -160,7 +170,8 @@ Before opening the final `release/X.Y` → `main` pull request:
 A patch release is a hotfix. It branches from the latest `main`, sets both
 package versions to `X.Y.Z`, and merges into `main` through its own fully
 checked pull request, with the same full walkthrough run before it is
-accepted. There is no back-merge into a release branch. Verify
+accepted. Before the pull request opens, check the pictures, guides, README and
+in-app Help against what the patch changed. There is no back-merge into a release branch. Verify
 deployment before tagging `vX.Y.Z` and publishing its release notes. The next
 minor release, `release/X.(Y+1)`, is cut from `main` when it starts.
 

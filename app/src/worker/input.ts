@@ -80,6 +80,45 @@ export function createInput(ctx: WorkerContext) {
       ctx.fns.postReplay(null, !ctx.replay.isSeeking);
   }
 
+  /**
+   * Whether a key the line editor may read is still unread. It reads keys once
+   * per cycle, while an edit replaces the line at once, so typing that follows
+   * the key waits: an Enter pressed first must not submit letters typed later.
+   * Movement keys never reach the line.
+   */
+  function keyUnread(): boolean {
+    return (
+      ctx.run.input.keyQueue.some((key) => NAV_KEYS[key] === undefined) ||
+      ctx.run.engine?.rawKeyPending === true
+    );
+  }
+
+  /**
+   * Queue typing behind an unread key, or behind typing that already waits.
+   * A replay never waits: its recording holds each edit where it was entered.
+   */
+  function waitsForKey(msg: Inbound<"key" | "edit" | "input">): boolean {
+    const { waitingTyping } = ctx.run.input;
+    if (ctx.replay.replay !== null) return false;
+    if (waitingTyping.length === 0 && (msg.type !== "edit" || !keyUnread())) return false;
+    waitingTyping.push(msg);
+    return true;
+  }
+
+  /** Enter the waiting typing in order, up to an edit that follows an unread key. */
+  function releaseTyping(): void {
+    while (ctx.run.owner.active && !ctx.fns.debugStoppedHeld()) {
+      // Read again each time: a released key can enter a room, which filters the list.
+      const { waitingTyping } = ctx.run.input;
+      if (waitingTyping[0]?.type === "edit" && keyUnread()) return;
+      const msg = waitingTyping.shift();
+      if (msg === undefined) return;
+      if (msg.type === "edit") enterEdit(msg);
+      else if (msg.type === "input") enterLine(msg);
+      else enterKey(Number(msg.code) & 0xffff);
+    }
+  }
+
   function onKey(msg: Inbound<"key">): void {
     if (!ctx.run.owner.active) return;
     if (
@@ -103,6 +142,12 @@ export function createInput(ctx: WorkerContext) {
       ctx.fns.postFrame();
       return;
     }
+    // The game reads no other key until an open key wait has its answer, so typing cannot come first.
+    if (!ctx.run.engine?.awaitingKey && NAV_KEYS[key] === undefined && waitsForKey(msg)) return;
+    enterKey(key);
+  }
+
+  function enterKey(key: number): void {
     ctx.fns.historyRecord({ kind: "key", code: key });
     // A parked key wait answers from the queue directly — any key,
     // including a navigation key that would otherwise defer.
@@ -345,6 +390,10 @@ export function createInput(ctx: WorkerContext) {
 
   function onInput(msg: Inbound<"input">): void {
     if (!ctx.run.owner.active || ctx.fns.debugStoppedHeld()) return;
+    if (!waitsForKey(msg)) enterLine(msg);
+  }
+
+  function enterLine(msg: Inbound<"input">): void {
     const raw = String(msg.text);
     const text = ctx.replay.replay === null ? raw.slice(0, MAX_PARSER_INPUT_LENGTH) : raw;
     ctx.fns.historyRecord({ kind: "input", text });
@@ -353,6 +402,11 @@ export function createInput(ctx: WorkerContext) {
 
   function onEdit(msg: Inbound<"edit">): void {
     if (!ctx.run.engine || !ctx.run.owner.active || ctx.fns.debugStoppedHeld()) return;
+    if (!waitsForKey(msg)) enterEdit(msg);
+  }
+
+  function enterEdit(msg: Inbound<"edit">): void {
+    if (!ctx.run.engine) return;
     const raw = String(msg.text);
     const text = ctx.replay.replay === null ? raw.slice(0, MAX_PARSER_INPUT_LENGTH) : raw;
     ctx.run.recording.recording?.tape.record(["edit", text]);
@@ -430,6 +484,7 @@ export function createInput(ctx: WorkerContext) {
     pollJoystickInput,
     onInput,
     onEdit,
+    releaseTyping,
     onDismissPrint,
     onPcModalClick,
   };

@@ -8,6 +8,7 @@ import { testProjectId } from "../test/identity.ts";
 import {
   cacheGame,
   isolateStorage,
+  observe,
   openGameDownload,
   openGameOptions,
   openLibraryActions,
@@ -235,18 +236,18 @@ test("Download… offers the project file and the playable game", async ({ page 
   await expect(projectButton).toBeVisible();
   await expect(projectButton).toContainText("Project file");
   await expect(projectButton).toContainText(
-    "Your last update, draft edits, saves, chats and history.",
+    "Private backup with your drafts, saves, chats and history.",
   );
   await expect(gameButton).toBeVisible();
   await expect(gameButton).toContainText("Playable game");
   await expect(gameButton).toContainText(
-    "Standard Sierra AGI files from your last update. Share them or play them in a Sierra interpreter or modern engine.",
+    "Share this one. Standard Sierra AGI files from your last update, for a Sierra interpreter or modern engine.",
   );
 
   const projectPending = page.waitForEvent("download");
   await projectButton.click();
   const projectDownload = await projectPending;
-  expect(projectDownload.suggestedFilename()).toMatch(/-project\.zip$/);
+  expect(projectDownload.suggestedFilename()).toBe("Menu download-project.zip");
   await expect(dialog).toBeHidden();
   const projectPath = test.info().outputPath("menu-download-project.zip");
   await projectDownload.saveAs(projectPath);
@@ -257,8 +258,7 @@ test("Download… offers the project file and the playable game", async ({ page 
   const gamePending = page.waitForEvent("download");
   await reopened.getByTestId("export-library-game").click();
   const gameDownload = await gamePending;
-  expect(gameDownload.suggestedFilename()).toMatch(/\.zip$/);
-  expect(gameDownload.suggestedFilename()).not.toMatch(/-project\.zip$/);
+  expect(gameDownload.suggestedFilename()).toBe("Menu download-game.zip");
   const gamePath = test.info().outputPath("menu-download-game.zip");
   await gameDownload.saveAs(gamePath);
   const gameArchive = await readGameZip(new Uint8Array(await readFile(gamePath)));
@@ -268,6 +268,48 @@ test("Download… offers the project file and the playable game", async ({ page 
   await page.keyboard.press("Escape");
   await expect(third).toBeHidden();
   await expect(card.getByRole("button", { name: "Game actions", exact: true })).toBeFocused();
+});
+
+test("a new game downloads under its own name, with no note about its starting code", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/");
+  await page.getByTestId("create-adventure-toggle").click();
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByTestId("local-create-title").fill("Who? Me: the quest");
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await waitForRoom(page, 1);
+  await openGameOptions(page, "settings-menu");
+  await page.getByTestId("btn-download-game").click();
+  const inGame = page.getByTestId("settings-download-dialog");
+  await expect(inGame).toBeVisible();
+  // The scan runs after the dialog opens: give a wrong note time to show.
+  await observe(page, 20);
+  await expect(inGame.getByTestId("export-scan-incomplete")).toHaveCount(0);
+  await inGame.getByTestId("download-cancel").click();
+  await page.getByTestId("btn-exit").click();
+  const card = savedGameCard(page, "Who? Me: the quest");
+  for (const [width, height] of [
+    [390, 844],
+    [1280, 720],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    const dialog = await openGameDownload(page, card);
+    await observe(page, 20);
+    await expect(dialog.getByTestId("export-scan-incomplete")).toHaveCount(0);
+    await page.screenshot({
+      animations: "disabled",
+      scale: "css",
+      path: test.info().outputPath(`download-${width}.png`),
+    });
+    await dialog.getByTestId("download-cancel").click();
+  }
+  const dialog = await openGameDownload(page, card);
+  const downloading = page.waitForEvent("download");
+  await dialog.getByTestId("export-library-game").click();
+  expect((await downloading).suggestedFilename()).toBe("Who Me the quest-game.zip");
 });
 
 test("the in-game Settings sheet has one Download… opening the same dialog", async ({ page }) => {

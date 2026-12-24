@@ -26,7 +26,7 @@
  */
 
 import { computed, shallowRef, watch } from "vue";
-import { openContainer } from "../../../src/container/container.ts";
+import { openContainer, readableResources } from "../../../src/container/container.ts";
 import type { AgiProfile } from "../../../src/runtime/profile.ts";
 import type { PictureDocument } from "../../../src/studio/pictureDocument.ts";
 import {
@@ -203,15 +203,12 @@ export function useStudioWalk(options: StudioWalkOptions) {
 
   /** Every logic of the game, with this room's draft logic in place. */
   const logics = computed(() => {
-    const out = new Map<number, Uint8Array>();
+    let out = new Map<number, Uint8Array>();
     const files = options.files();
     if (!files) return out;
     try {
       const container = openContainer(new Map(files), { profile: options.profile() });
-      for (let n = 0; n < 256; n++) {
-        const payload = container.getResource("logic", n);
-        if (payload) out.set(n, payload);
-      }
+      out = readableResources(container, "logic");
     } catch {
       return out;
     }
@@ -295,7 +292,7 @@ export function useStudioWalk(options: StudioWalkOptions) {
     onRefusal?: (error: string) => void,
   ): boolean {
     if (options.frozen()) return refuse("This room's doors are read-only.");
-    if (options.paused?.()) return refuse("Approve or reject the AI's change first.");
+    if (options.paused?.()) return refuse("Apply or reject the AI's change first.");
     if (!logic.editable.value)
       return refuse(
         "These exits use LOGIC the door tools don't read. Edit them as text or tell the agent to change them.",

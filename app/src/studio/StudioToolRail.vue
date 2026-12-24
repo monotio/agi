@@ -3,7 +3,6 @@ import { VOCABULARY } from "../../../src/vocabulary.ts";
 import { computed, nextTick, onWatcherCleanup, ref, useTemplateRef, watch } from "vue";
 import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
-import UiKbd from "../ui/UiKbd.vue";
 import type { IconName } from "../ui/icons.ts";
 import StudioCurrentValues from "./StudioCurrentValues.vue";
 import type { LensUnlocks } from "./studioLocks.ts";
@@ -14,8 +13,8 @@ import type { StudioLens } from "./studioView.ts";
 /**
  * The tool rail on the canvas's left edge: select and point, the drawing
  * tools, the pipette, in the Priority lens the test walk and door tools, the
- * Stand-in probe and the hand, each with its key, and under them the values
- * for new drawing or the current selection.
+ * Stand-in probe and the hand, and under them the values for new drawing or
+ * the current selection. Each tooltip is the tool's name and key ("Line · L").
  *
  * The tools scroll inside the rail's column when it is shorter than they are
  * (the Priority lens's three extra tools at 1280×720, any lens on a short
@@ -96,8 +95,8 @@ const PROBE_NEEDS_VIEWS = "Stand-in · G · needs a character in the game";
 function toolTitle(entry: RailTool): string {
   if ((entry.draws || entry.doors) && frozen) return PAUSED;
   if (entry.doors && !doorsEditable) return NEEDS_LOGIC;
-  if (entry.id === "walk") return VOCABULARY.testWalk.help;
-  return `${entry.label} · ${TOOL_SHORTCUTS[entry.id]}`;
+  const title = `${entry.label} · ${TOOL_SHORTCUTS[entry.id]}`;
+  return entry.id === "walk" ? `${title} · ${VOCABULARY.testWalk.help}` : title;
 }
 
 const scroller = useTemplateRef("scroller");
@@ -169,7 +168,6 @@ watch(scroller, (el) => {
                 :data-tool="entry.id"
                 @click="tool = entry.id"
               />
-              <UiKbd aria-hidden="true">{{ TOOL_SHORTCUTS[entry.id] }}</UiKbd>
             </div>
           </template>
           <span class="tool-rail__sep" aria-hidden="true"></span>
@@ -184,7 +182,6 @@ watch(scroller, (el) => {
               data-testid="studio-probe-toggle"
               @click="emit('probe')"
             />
-            <UiKbd aria-hidden="true">{{ TOOL_SHORTCUTS.probe }}</UiKbd>
           </div>
           <div class="tool-rail__tool">
             <UiIconButton
@@ -196,7 +193,6 @@ watch(scroller, (el) => {
               data-tool="hand"
               @click="tool = 'hand'"
             />
-            <UiKbd aria-hidden="true">{{ TOOL_SHORTCUTS.hand }}</UiKbd>
           </div>
         </div>
       </div>
@@ -341,15 +337,6 @@ watch(scroller, (el) => {
 /* The focus ring sits inside the button: the scrolling column would clip one outside it. */
 .tool-rail__tool .ui-icon-btn:focus-visible {
   outline-offset: -3px;
-}
-.tool-rail__tool {
-  position: relative;
-}
-.tool-rail__tool kbd {
-  position: absolute;
-  right: 1px;
-  bottom: 0;
-  pointer-events: none;
 }
 .tool-rail__sep {
   width: var(--space-6);

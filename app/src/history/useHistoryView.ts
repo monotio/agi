@@ -1092,7 +1092,10 @@ export function useHistoryView(deps: HistoryViewDeps) {
         session?.releaseAdoption();
         return false;
       }
-      if (departing !== null && departing.boot === null) {
+      // A stuck game reaches no moment to keep: an earlier one replaces it, and its timeline stays.
+      // A restored branch leaves the kept list only for a kept session, so Undo rewind still waits.
+      const unkept = departing?.reason === "stuck" && dropBranch === undefined;
+      if (departing !== null && departing.boot === null && !unkept) {
         session?.releaseAdoption();
         v.error =
           departing.reason === "starting"

@@ -1257,6 +1257,17 @@ test("clone bin runs through npx and keeps help off stdout", () => {
   assert.match(result.stderr, /--project/);
 });
 
+test("the server opens a game that lists a LOGIC it does not have", async () => {
+  const { readProjectLanguageInput } = await import("../src/authoring/projectLanguageInput.ts");
+  const files = { ...buildTutorial().files };
+  const directory = new Uint8Array(files["LOGDIR"]!);
+  directory.set([0x30, 0, 0], 0); // LOGIC 0 points to missing VOL.3.
+  files["LOGDIR"] = directory;
+  const { sources } = readProjectLanguageInput({ files });
+  assert.equal(sources["logic:0"], undefined);
+  assert.ok(sources["logic:1"]);
+});
+
 test("tutorial compilation through the server matches the app compiler and shipped bytes", async () => {
   const { readProjectLanguageInput } = await import("../src/authoring/projectLanguageInput.ts");
   const { compileProjectLogic } = await import("../src/authoring/projectLogic.ts");

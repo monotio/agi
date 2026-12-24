@@ -196,15 +196,15 @@ watch(confirmDownload, (opened) => {
   libraryActionError.value = "";
   cardUnbuiltExits.value = [];
   cardScanStatus.value = "pending";
-  void import("../world/unbuiltExits.ts")
-    .then(async ({ inspectUnbuiltExitsInFiles }) => {
+  void import("../library/downloadExits.ts")
+    .then(async ({ inspectDownloadExits }) => {
       const data = await loadAuthoredGame(game.projectId);
       if (seq !== downloadScanSeq || !confirmDownload.value) return;
       if (!data) {
         cardScanStatus.value = "failed";
         return;
       }
-      const scan = inspectUnbuiltExitsInFiles(data.files, data.library?.profile);
+      const scan = inspectDownloadExits(data.files, data.library?.profile);
       cardUnbuiltExits.value = [...scan.exits];
       cardScanStatus.value = scan.status;
     })

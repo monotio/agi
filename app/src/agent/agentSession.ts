@@ -1,7 +1,9 @@
 import { gameTestChanges } from "../../../src/agent/gameTestReview.ts";
 import { mergeAgentTestChanges } from "../../../src/authoring/projectTestsMerge.ts";
 import { beginProviderTask } from "./providerBudget.ts";
-import type { AgentChat } from "../../../src/agent/chats.ts";
+import { providerFailureDetail } from "./providerFailure.ts";
+import { pauseAfter, reachedLengthLimit } from "./taskPause.ts";
+import { BUILD_REMINDERS, type AgentChat } from "../../../src/agent/chats.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import { AgentCancelledError, AgentRun } from "./agentRun.ts";
 /**
@@ -18,7 +20,6 @@ import {
   type AgentToolResult,
 } from "../../../src/agent/agentState.ts";
 import {
-  AGENT_TOOLS,
   ASK_TOOLS,
   finishAfterFailures,
   validateAgentHandover,
@@ -29,7 +30,6 @@ import {
   GENESIS_TOOLS,
   REMIX_TOOLS,
   ROOM_AUTHORING_TOOLS,
-  toolCatalogWithImageGen,
   withImageGen,
   withReferences,
   type AgentImageGenerator,
@@ -75,6 +75,7 @@ import {
   createGenesisPrompt,
   createOrientationPrompt,
   createRuntimeRoomPrompt,
+  gameNotesBlock,
   createRoomBrief,
   imageGenerationPromptNote,
   type OrientationInput,
@@ -285,11 +286,12 @@ export class AgentSession implements AgentHandler {
   readonly state: AgentSessionState;
   /** The game's interpreter override; rebuilt state keeps it rather than re-detecting. */
   private profileOverride: ProfileId | undefined;
-  private readonly config: LlmConfig;
+  private config: LlmConfig;
   private readonly onEvent: AgentEventSink;
   private conversation: UnifiedConversation | null;
-  /** Whether the active conversation's advertised catalog includes image-generation schemas. */
-  private conversationImageGen = false;
+  /** The game's own conversation while a room has one of its own. */
+  private outerConversation: UnifiedConversation | null = null;
+  private offeredTools: readonly string[] | undefined;
   private backgroundChats: AgentChat[] = [];
   private readonly stubFallback: StubAgent | null;
   /** Conversation data retained while a non-stub provider has no connected key. */
@@ -302,6 +304,8 @@ export class AgentSession implements AgentHandler {
   /** Local tool-execution ms since the last provider request, for telemetry. */
   private pendingToolMs = 0;
   private diagnosticSeq = 0;
+  /** Tool batches this room or new game has finished; the work a failure must not lose. */
+  private finishedBatches = 0;
   /** Context is attached to the first submitted request, never sent on panel open. */
   private oriented = false;
   private orientation: Pick<OrientationInput, "game" | "profile"> | undefined;
@@ -326,13 +330,7 @@ export class AgentSession implements AgentHandler {
     this.retainedTranscript = initialTranscript ? structuredClone(initialTranscript) : [];
     this.retainedSessionId = sessionId;
 
-    const hasImageGen = hasConfiguredImageGenerator(readStoredAiSettings());
-    this.conversationImageGen = hasImageGen;
-    this.conversation = this.createProviderConversation(
-      this.retainedTranscript,
-      sessionId,
-      hasImageGen,
-    );
+    this.conversation = this.createProviderConversation(this.retainedTranscript, sessionId);
     if (this.conversation) {
       this.stubFallback = null;
     } else if (config.provider === "stub" && config.stubScript) {
@@ -348,36 +346,60 @@ export class AgentSession implements AgentHandler {
   private createProviderConversation(
     transcript: unknown[],
     sessionId: string | undefined,
-    hasImageGen: boolean,
+    config = this.config,
   ): UnifiedConversation | null {
-    const sessionCatalog = toolCatalogWithImageGen(AGENT_TOOLS, hasImageGen);
-    if (this.config.provider === "stub" || !this.config.apiKey.trim()) return null;
+    if (config.provider === "stub" || !config.apiKey.trim()) return null;
     return createLlmConversation({
-      config: this.config,
+      config,
       transcript,
       run: this.task,
-      catalog: sessionCatalog,
       sessionId,
     });
   }
 
-  /**
-   * Ensure the live conversation's advertised tool catalog matches current
-   * image-generation availability (e.g. after AI Settings saves a new Images
-   * key or a host injects `runtime.imageGenerator` via `setRuntime`).
-   */
-  private syncConversationImageCatalog(hasImageGen: boolean): void {
-    if (!this.conversation || this.config.provider === "stub") return;
-    if (this.conversationImageGen === hasImageGen) return;
-    const rebuilt = this.createProviderConversation(
-      this.conversation.getTranscript(),
-      this.conversation.getSessionId?.() ?? this.retainedSessionId,
-      hasImageGen,
+  /** The tools of this turn, kept so that a conversation rebuilt halfway offers the same ones. */
+  private offerTools(tools: readonly string[]): void {
+    this.offeredTools = tools;
+    this.conversation?.setAvailableTools(tools);
+  }
+
+  /** The conversation as `config` can send it: exactly, or as reference text for another model. */
+  private conversationFor(
+    config: LlmConfig,
+    conversation: UnifiedConversation | null,
+  ): UnifiedConversation | null {
+    const context = this.getProviderContext();
+    const same = context.provider === config.provider && context.model === config.model;
+    return this.createProviderConversation(
+      continuationTranscript(
+        {
+          ...context,
+          transcript: conversation?.getTranscript() ?? structuredClone(this.retainedTranscript),
+        },
+        config.provider,
+        config.model,
+      ) ?? [],
+      same ? (conversation?.getSessionId?.() ?? this.retainedSessionId) : undefined,
+      config,
     );
-    if (rebuilt) {
-      this.conversation = rebuilt;
-      this.conversationImageGen = hasImageGen;
-    }
+  }
+
+  /**
+   * Give a paused room or new game new AI settings; its next request uses them. `commit` stores
+   * the settings, so a refused write leaves the pause as it was.
+   */
+  changeSettings(config: LlmConfig, commit?: () => void): void {
+    if (this.task.snapshot().status !== "paused")
+      throw new Error("Wait for the current agent task to finish before changing AI settings.");
+    const next = this.conversationFor(config, this.conversation);
+    if (!next) throw new Error("Connect an API key in AI settings before using the agent.");
+    const outer = this.outerConversation && this.conversationFor(config, this.outerConversation);
+    commit?.();
+    this.config = { ...config };
+    this.conversation = next;
+    this.outerConversation = outer;
+    if (this.offeredTools) next.setAvailableTools(this.offeredTools);
+    this.task.useModel(config.model);
   }
 
   /**
@@ -419,7 +441,7 @@ export class AgentSession implements AgentHandler {
     }
     const art = await this.referenceTurn(attachments);
     const tools = withReferences(ASK_TOOLS, art.references);
-    this.conversation.setAvailableTools(tools);
+    this.offerTools(tools);
     const inspected = forkAgentState(this.state);
     const watch = createReferenceWatch(art.references);
     try {
@@ -476,7 +498,7 @@ Answer the player's question using evidence from inspection when needed. For hin
       return text;
     } catch (error) {
       this.conversation.recordInterruption?.(
-        `The agent turn was interrupted. No game changes were applied. ${String(error)}`,
+        `The agent turn was interrupted. No game changes were applied. ${error instanceof Error ? error.message : String(error)}`,
       );
       throw error;
     }
@@ -658,12 +680,11 @@ Answer the player's question using evidence from inspection when needed. For hin
 
     const art = await this.referenceTurn(attachments);
     const imageGenerator = this.resolveImageGenerator();
-    this.syncConversationImageCatalog(Boolean(imageGenerator));
     const tools = withImageGen(
       withReferences(REMIX_TOOLS, art.references),
       Boolean(imageGenerator),
     );
-    this.conversation.setAvailableTools(tools);
+    this.offerTools(tools);
     const watch = createReferenceWatch(art.references);
     const imageNote = imageGenerationPromptNote(this.activeImageModelLabel(imageGenerator));
     const prompt =
@@ -828,7 +849,7 @@ Answer the player's question using evidence from inspection when needed. For hin
       return { text, patched, files };
     } catch (error) {
       this.conversation.recordInterruption?.(
-        `The remix turn did not finish. Its staged changes were discarded; the game resources remain as before this turn. ${String(error)}`,
+        `The remix turn did not finish. Its staged changes were discarded; the game resources remain as before this turn. ${error instanceof Error ? error.message : String(error)}`,
       );
       throw error;
     }
@@ -917,17 +938,19 @@ Answer the player's question using evidence from inspection when needed. For hin
         telemetry: error instanceof LlmResponseError ? error.telemetry : undefined,
         totalUsage: this.conversation?.getUsage?.(),
       });
-      if (
-        error instanceof LlmResponseError &&
-        /output limit/.test(error.message) &&
-        this.conversation
-      ) {
-        this.task.pause("The response reached its output limit. Work is kept; continue to finish.");
+      // A room or a new game exists only in this turn, so once some of it is made any failure
+      // waits here for Continue. Before that there is nothing to keep.
+      const madeSomething = (phase === "room" || phase === "genesis") && this.finishedBatches > 0;
+      if (this.conversation && (madeSomething || reachedLengthLimit(error))) {
+        const pause = pauseAfter(error, this.config.provider, false);
+        if (!reachedLengthLimit(error))
+          this.onEvent("error", `[Request] ${providerFailureDetail(error)}`);
+        this.task.pause(pause.reason, pause.kind);
         await this.task.checkpoint();
         return this.observeTurn(
-          this.conversation.sendUserMessage(
-            "Continue the current task from the successful tool results. The previous response was truncated; its partial tool calls were not executed. Inspect staged resources if needed and finish the remaining work.",
-          ),
+          error instanceof LlmResponseError
+            ? this.conversation.sendUserMessage(BUILD_REMINDERS.cutShort)
+            : this.conversation.complete(),
           phase,
         );
       }
@@ -943,7 +966,7 @@ Answer the player's question using evidence from inspection when needed. For hin
     return this.conversation?.getTranscript() ?? structuredClone(this.retainedTranscript);
   }
 
-  getProviderContext(): { provider: string; model: string } {
+  getProviderContext(): Pick<LlmConfig, "provider" | "model"> {
     return { provider: this.config.provider, model: this.config.model };
   }
 
@@ -1178,7 +1201,10 @@ Answer the player's question using evidence from inspection when needed. For hin
     onGenesisEvent?: (event: GenesisShowreelEvent) => void,
   ): Promise<BootResources> {
     if (this.task.snapshot().status === "idle") beginProviderTask(this.task.snapshot().allowance);
-    return this.task.run(() => this.buildTurn(templateMarkdown, onGenesisEvent));
+    return this.task.run(() => {
+      this.finishedBatches = 0;
+      return this.buildTurn(templateMarkdown, onGenesisEvent);
+    });
   }
 
   /**
@@ -1299,12 +1325,11 @@ Answer the player's question using evidence from inspection when needed. For hin
     const seed = installBoilerplateSeed(this.state);
     // Genesis carries no reference art yet, so read_reference_image stays off its list.
     const imageGenerator = this.resolveImageGenerator();
-    this.syncConversationImageCatalog(Boolean(imageGenerator));
     const genesisTools = withImageGen(
       withReferences(GENESIS_TOOLS, undefined),
       Boolean(imageGenerator),
     );
-    this.conversation?.setAvailableTools(genesisTools);
+    this.offerTools(genesisTools);
     if (this.stubFallback) {
       this.onEvent("request", "Starting Genesis using offline StubAgent");
       this.task.assertActive();
@@ -1419,6 +1444,7 @@ Answer the player's question using evidence from inspection when needed. For hin
           results.push({ toolCallId: tc.id, result: this.projectForModel(res) });
         }
         this.conversation.appendToolResults(results);
+        this.finishedBatches++;
         if (this.state.genesisComplete) break;
         turn = await this.observeTurn(this.conversation.complete(), "genesis");
       } else {
@@ -1433,9 +1459,7 @@ Answer the player's question using evidence from inspection when needed. For hin
           text: turn.text,
         });
         turn = await this.observeTurn(
-          this.conversation.sendUserMessage(
-            "Genesis is not finished: record the world plan with update_plan, adapt the seeded opening room to the brief with your write_* tools, then call finish.",
-          ),
+          this.conversation.sendUserMessage(BUILD_REMINDERS.unfinished),
           "genesis",
         );
       }
@@ -1465,19 +1489,15 @@ Answer the player's question using evidence from inspection when needed. For hin
     attachments?: TurnReferences,
   ): Promise<string> {
     return this.task.run(async () => {
-      const previous = this.conversation;
+      this.finishedBatches = 0;
+      this.outerConversation = this.conversation;
       const previousMessages = this.messages;
       this.messages = [];
-      const roomCatalog = toolCatalogWithImageGen(
-        AGENT_TOOLS,
-        Boolean(this.resolveImageGenerator()),
-      );
       if (this.config.provider !== "stub" && this.config.apiKey.trim())
         this.conversation = createLlmConversation({
           config: this.config,
           transcript: [],
           run: this.task,
-          catalog: roomCatalog,
         });
       try {
         return await this.prepareRoom(req, beforeAdopt, attachments);
@@ -1494,7 +1514,8 @@ Answer the player's question using evidence from inspection when needed. For hin
           messages: this.messages.map((message, index) => ({ ...message, id: `${id}-${index}` })),
           background: true,
         });
-        this.conversation = previous;
+        this.conversation = this.outerConversation;
+        this.outerConversation = null;
         this.messages = previousMessages;
       }
     });
@@ -1552,7 +1573,7 @@ Answer the player's question using evidence from inspection when needed. For hin
       withReferences(ROOM_AUTHORING_TOOLS, art.references),
       Boolean(imageGenerator),
     );
-    this.conversation.setAvailableTools(tools);
+    this.offerTools(tools);
     const watch = createReferenceWatch(art.references);
     const snapshot: AgentToolDeps = {
       allowedTools: tools,
@@ -1591,6 +1612,9 @@ Answer the player's question using evidence from inspection when needed. For hin
       let turn = await this.observeTurn(
         this.conversation.sendUserMessage(
           art.text +
+            (typeof req.context["gameNotes"] === "string"
+              ? `${gameNotesBlock(req.context["gameNotes"])}\n`
+              : "") +
             createRuntimeRoomPrompt(
               room,
               from,
@@ -1598,9 +1622,6 @@ Answer the player's question using evidence from inspection when needed. For hin
               plannedExit,
               this.activeImageModelLabel(imageGenerator),
             ) +
-            (typeof req.context["gameNotes"] === "string"
-              ? `\nGame notes:\n${req.context["gameNotes"]}`
-              : "") +
             `\nResources: ${resources.message ?? ""}\nInventory (preserve this order): ${JSON.stringify(staged.sources.objects)}\nPrevious room logic:\n${previous.message ?? ""}`,
           art.images,
         ),
@@ -1710,6 +1731,7 @@ Answer the player's question using evidence from inspection when needed. For hin
           results.push({ toolCallId: tc.id, result: this.projectForModel(result) });
         }
         this.conversation.appendToolResults(results);
+        this.finishedBatches++;
         if (completed) break;
         turn = await this.observeTurn(this.conversation.complete(), "room");
       }
@@ -1757,7 +1779,7 @@ Answer the player's question using evidence from inspection when needed. For hin
       return response;
     } catch (error) {
       this.conversation.recordInterruption?.(
-        `Room ${room} generation did not finish. All staged room changes were discarded. ${String(error)}`,
+        `Room ${room} generation did not finish. All staged room changes were discarded. ${error instanceof Error ? error.message : String(error)}`,
       );
       throw error;
     }

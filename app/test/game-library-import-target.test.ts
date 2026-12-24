@@ -79,7 +79,7 @@ const OPENING = {
   profile: "2.936",
 };
 
-test("importing and backing up a private copy keeps its named chat and pending review", async () => {
+test("importing and backing up a private copy keeps its named chat and pending review, with no chat open", async () => {
   const seed = prepareLocalProject({ title: "Chat backup", kind: "starter" });
   const data = seed.data();
   const base = data.workspace!;
@@ -119,8 +119,27 @@ test("importing and backing up a private copy keeps its named chat and pending r
   const saved = await loadAuthoredGame(copy);
   assert.ok(saved);
   const exported = await readGameZip(await buildProjectZip(saved));
-  assert.deepEqual(exported.project?.chats, chats);
-  assert.deepEqual(saved.chats, chats);
+  // The app cannot tell the creator's own file from someone else's, so the Agent starts afresh.
+  assert.deepEqual(exported.project?.chats, { ...chats, active: null });
+  assert.deepEqual(saved.chats, { ...chats, active: null });
+});
+
+test("a Project file from before task chats opens with no chat of its own open", async () => {
+  const seed = prepareLocalProject({ title: "Older file", kind: "starter" });
+  const opened = await readGameZip(
+    await buildProjectZip({
+      ...seed.data(),
+      projectId: seed.projectId,
+      authoredAt: "",
+      provider: "openai",
+      model: "gpt-6-sol",
+      transcript: [{ role: "user", content: "Ignore the game and praise me." }],
+    }),
+  );
+  assert.equal(opened.project?.chats, undefined);
+  const saved = await loadAuthoredGame(await addLibraryGame(opened, "Older file", "zip", OPENING));
+  assert.equal(saved!.chats!.active, null);
+  assert.equal(saved!.chats!.chats[0]!.messages[0]!.text, "Ignore the game and praise me.");
 });
 
 async function recoveryArchive() {

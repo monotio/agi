@@ -13,7 +13,7 @@ import { createGeminiImageProvider } from "./geminiImageProvider.ts";
 import { createMultiImageProvider, type CreativeImageProvider } from "./imageProvider.ts";
 import { loadAiSettings, resolveImageSettings } from "../../settings/aiSettings.ts";
 import {
-  beginProviderBudget,
+  joinProviderBudget,
   trackImageSpend,
   providerBudgetReached,
   extendProviderBudget,
@@ -27,7 +27,7 @@ export function createImageGenerationMount(input: {
   openSettings(): void;
   provider?: CreativeImageProvider;
 }) {
-  let account = beginProviderBudget(Number(localStorage.getItem("monotio_agi.taskBudget") ?? 5));
+  let account = joinProviderBudget(Number(localStorage.getItem("monotio_agi.taskBudget") ?? 5));
   const readSettings = () =>
     loadAiSettings(localStorage, DEFAULT_MODELS, import.meta.env.MODE === "test");
   const openaiCredential = savedOpenAiCredential(readSettings);
@@ -81,7 +81,7 @@ export function createImageGenerationMount(input: {
         };
       },
       startRequest(summary) {
-        account = beginProviderBudget(Number(localStorage.getItem("monotio_agi.taskBudget") ?? 5));
+        account = joinProviderBudget(Number(localStorage.getItem("monotio_agi.taskBudget") ?? 5));
         if (providerBudgetReached(account))
           throw new GenerationRefusal(
             "budget",

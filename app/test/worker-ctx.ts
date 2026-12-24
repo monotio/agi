@@ -42,7 +42,10 @@ export function gameContainer(logics: string[], extra?: (c: GameContainer) => vo
   return container;
 }
 
-export function workerHarness(container: GameContainer): WorkerHarness {
+export function workerHarness(
+  container: GameContainer,
+  now: () => number = () => 0,
+): WorkerHarness {
   const control: WorkerControl[] = [];
   const presentation: WorkerPresentation[] = [];
   const transfers: (Transferable[] | undefined)[] = [];
@@ -52,7 +55,7 @@ export function workerHarness(container: GameContainer): WorkerHarness {
       presentation.push(message);
       transfers.push(transfer);
     },
-    now: () => 0,
+    now,
   };
   const ctx = createWorkerContext(ports);
   // Fake-port tests stay synchronous: the lazy controller installs up front.

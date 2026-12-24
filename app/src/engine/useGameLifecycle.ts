@@ -223,6 +223,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
   function resetScreenState(): void {
     autosave.resetScreen();
     state.otherTab = false;
+    state.takeBack = "";
     state.returnProblem = "";
     state.returnNote = null;
     state.entryProblem = "";
@@ -760,6 +761,8 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     try {
       if (ejectOptions?.abandonHistory) await options.drainHistoryCommits();
       else await sealHistory();
+      // Create stays open during the waits above, so an edit may have come after the first save.
+      if (!ejectOptions?.abandonProject) await options.flushProject?.();
     } catch (error) {
       state.leaving = false;
       options.resumeEngine("eject");
@@ -1327,7 +1330,8 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
           projectId,
           templateId,
           title,
-          config,
+          // The settings may have changed while the new game waited for a key.
+          config: { ...config, ...genesisSession.getProviderContext() },
           initialProgressMode: bootOptions?.initialProgressMode,
         },
         bootEpoch,
@@ -1351,7 +1355,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
         return;
       state.phase = "error";
       state.genesisShowreel = null;
-      state.error = String(e);
+      state.error = String(e).replace(/^ProviderRequestError: /, "");
       if (resumeCarrier?.isCurrent()) throw e;
       if (genesisRun !== null) {
         const offer = genesisRun.recovery.fail(genesisRun.run);
@@ -1588,8 +1592,8 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     if (!game) return { status: "complete", exits: [], unresolvedCount: 0 };
     const files = await link.query("exportFiles");
     if (!files || booted !== game) return { status: "complete", exits: [], unresolvedCount: 0 };
-    const { inspectUnbuiltExitsInFiles } = await import("../world/unbuiltExits.ts");
-    return inspectUnbuiltExitsInFiles(files, game.authoredGame?.library?.profile);
+    const { inspectDownloadExits } = await import("../library/downloadExits.ts");
+    return inspectDownloadExits(files, game.authoredGame?.library?.profile);
   }
 
   return {

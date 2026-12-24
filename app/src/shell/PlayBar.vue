@@ -222,7 +222,11 @@ const shortcutsBlocked = computed(
             label="Undo"
             :title="VOCABULARY.undo.help"
             data-testid="workspace-undo"
-            :disabled="blank !== undefined || !editor.canUndo.value || editor.busy.value"
+            :disabled="
+              blank !== undefined ||
+              !editor.canUndo.value ||
+              (editor.busy.value && !editor.stepsWait.value)
+            "
             @click="editor.step('undo')"
           />
           <UiIconButton
@@ -230,7 +234,11 @@ const shortcutsBlocked = computed(
             label="Redo"
             :title="VOCABULARY.redo.help"
             data-testid="workspace-redo"
-            :disabled="blank !== undefined || !editor.canRedo.value || editor.busy.value"
+            :disabled="
+              blank !== undefined ||
+              !editor.canRedo.value ||
+              (editor.busy.value && !editor.stepsWait.value)
+            "
             @click="editor.step('redo')"
           />
           <UiButton

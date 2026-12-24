@@ -54,6 +54,8 @@ export interface ApplySessionEditOptions {
   readonly beforeRenumber?: readonly ProjectChange[] | undefined;
   readonly renumberDraftVersion?: number | undefined;
   readonly automatic?: boolean | undefined;
+  /** The parts an Update writes from the creator's unsaved edits. */
+  readonly updatedDrafts?: readonly string[] | undefined;
 }
 
 type PersistenceState = "saved" | "pending" | "saving" | "failed" | "conflict";
@@ -168,6 +170,19 @@ export function createProjectSessionAdmission(input: {
   const boundary = () =>
     input.boundary?.() ?? new Promise<void>((resolve) => setTimeout(resolve, 50));
 
+  /** Each unsaved edit is judged against its own part of the game before and after a change. */
+  function rebaseDrafts(
+    before: ProjectSnapshot,
+    after: ProjectSnapshot,
+    updated: readonly string[] | undefined,
+  ): void {
+    const step = (snapshot: ProjectSnapshot) => ({
+      documentId: snapshot.documentId,
+      world: snapshot.read("world")?.content,
+      read: (key: string) => snapshot.read(key)?.content,
+    });
+    input.draftStore()?.rebase(step(before), step(after), updated);
+  }
   async function apply(options: ApplySessionEditOptions) {
     const {
       proposal,
@@ -182,6 +197,7 @@ export function createProjectSessionAdmission(input: {
       beforeRenumber,
       renumberDraftVersion,
       automatic = false,
+      updatedDrafts,
     } = options;
     let reviewedRenumbering = offeredRenumbering;
     await input.ready();
@@ -213,12 +229,7 @@ export function createProjectSessionAdmission(input: {
       beforeCommit?.();
       const before = input.model.capture();
       const snapshot = input.model.apply(application);
-      input
-        .draftStore()
-        ?.rebase(
-          { documentId: before.documentId, world: before.read("world")?.content },
-          { documentId: snapshot.documentId, world: snapshot.read("world")?.content },
-        );
+      rebaseDrafts(before, snapshot, updatedDrafts);
       if (action !== undefined) input.history.accept(action);
       else if (prospectiveHistory !== undefined) input.history.acceptRecorded(prospectiveHistory);
       else input.history.record(snapshot.documents(), metadata);
@@ -377,12 +388,7 @@ export function createProjectSessionAdmission(input: {
     const before = input.model.capture();
     const snapshot = input.model.apply(prepared.application);
     input.noteAcceptedChanges(changes);
-    input
-      .draftStore()
-      ?.rebase(
-        { documentId: before.documentId, world: before.read("world")?.content },
-        { documentId: snapshot.documentId, world: snapshot.read("world")?.content },
-      );
+    rebaseDrafts(before, snapshot, updatedDrafts);
     if (action !== undefined) input.history.accept(action);
     else if (prospectiveHistory !== undefined) input.history.acceptRecorded(prospectiveHistory);
     else input.history.record(snapshot.documents(), metadata);
@@ -553,6 +559,7 @@ export function createProjectSessionAdmission(input: {
           reviewedRenumbering,
           beforeRenumber,
           renumberDraftVersion,
+          updatedDrafts: changes.map(({ key }) => key),
         }),
       );
     },

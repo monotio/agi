@@ -19,8 +19,8 @@ in the Meadow, with the game running beside the parts list.
    animation. **Focus** expands the editor; toggle it again or press Escape
    twice to return to the workspace.
 4. Open **WORDS** and enter `look at the tree` in the sentence tester to see
-   its meanings. Return to Meadow's LOGIC and choose **Answer a sentence** in
-   the room actions. Enter `hello` and a reply, then choose **Add**. Update,
+   its meanings. Return to Meadow's LOGIC and choose **Add → Answer a
+   sentence**. Enter `hello` and a reply, then choose **Add**. Update,
    focus the game and type `hello` to see the reply.
 5. Click **Saved** to open **History**. Enter a **Version name** and choose
    **Name this version** to name a checkpoint. Naming waits for the visible

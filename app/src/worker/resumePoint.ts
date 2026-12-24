@@ -18,13 +18,10 @@ import { configureSessionTiming } from "./session.ts";
 import { createHistory } from "./history.ts";
 import { commitRoomReentry } from "./hostRequests.ts";
 import { roomResourcesChanged } from "./roomChange.ts";
-import type { WorkerContext } from "./context.ts";
+import type { CreateProgress, WorkerContext } from "./context.ts";
 
 /** A Create boot owns its return point before any callback can execute the candidate. */
-export function prepareCreateProgress(
-  ctx: WorkerContext,
-  prepared: PreparedRun,
-): WorkerContext["run"]["progress"] {
+export function prepareCreateProgress(ctx: WorkerContext, prepared: PreparedRun): CreateProgress {
   const stage: WorkerContext = {
     ...ctx,
     boot: {
@@ -57,7 +54,15 @@ export function runUnstarted(ctx: WorkerContext): boolean {
   return engine !== null && engine.coldStart && !engine.roomEntryPending;
 }
 
-export function enterCreateRun(ctx: WorkerContext, cold = false): void {
+/**
+ * The page has named a LOGIC that never returns, and its pass still runs: an
+ * edit ends the pass before the next poll takes the name back.
+ */
+export function gameStuck(ctx: WorkerContext): boolean {
+  return ctx.run.cycle.repeating.logic !== null && ctx.run.engine?.repeatingLogic != null;
+}
+
+export function enterCreateRun(ctx: WorkerContext): void {
   if (ctx.run.progress.mode === "create") return;
   const engine = ctx.run.engine;
   if (
@@ -69,23 +74,40 @@ export function enterCreateRun(ctx: WorkerContext, cold = false): void {
   // Before the first LOGIC pass of a cold boot the game is at its start, in no room yet. That
   // moment keeps no image, as a Create boot does, so a visit offers Restart rather than Back to
   // Room 0.
-  const unstarted = cold || runUnstarted(ctx);
-  const returnPoint = ctx.fns.historySnapshot(unstarted, !unstarted);
-  if (!returnPoint) throw new Error("Continue the game, then open Create.");
-  if (!cold) ctx.fns.autosave(true);
-  ctx.run.progress = {
-    mode: "create",
-    returnPoint: stampBoot({
-      ...returnPoint,
-      clock: {
-        ...(returnPoint.clock ?? ctx.run.clocks.cycle.snapshot()),
-        paused: ctx.run.cycle.paused,
-      },
-    }),
-    cycle: ctx.run.cycle.cycleCount,
-    tick: ctx.run.cycle.tickCount,
-    room: engine.vars[0]!,
-  };
+  const unstarted = runUnstarted(ctx);
+  // A pass that never returns stays out of its moment, as an edit would leave it. The moment
+  // stays such a one until Play has run a cycle from it.
+  const stuck = gameStuck(ctx) || ctx.run.autosave.heldCycle === ctx.run.cycle.cycleCount;
+  const returnPoint = ctx.fns.historySnapshot(unstarted, !unstarted, stuck);
+  let progress: CreateProgress;
+  if (returnPoint) {
+    ctx.fns.autosave(true);
+    progress = {
+      mode: "create",
+      returnPoint: stampBoot({
+        ...returnPoint,
+        clock: {
+          ...(returnPoint.clock ?? ctx.run.clocks.cycle.snapshot()),
+          paused: ctx.run.cycle.paused,
+        },
+      }),
+      cycle: ctx.run.cycle.cycleCount,
+      tick: ctx.run.cycle.tickCount,
+      room: engine.vars[0]!,
+    };
+  } else {
+    if (!stuck) throw new Error("Continue the game, then open Create.");
+    // A text screen or a window left up keeps no moment, and this game cannot go on to one.
+    progress = prepareCreateProgress(ctx, {
+      ...prepareRoomLaunch(ctx, { room: 0, beginning: true }),
+      admission: null,
+      project: ctx.boot.project,
+      dictionary: ctx.boot.liveDictionary,
+      paused: ctx.run.cycle.paused,
+    });
+  }
+  if (stuck) progress.stuck = true;
+  ctx.run.progress = progress;
   ctx.run.scratchSlots = {};
   ctx.previewVisitSerial++;
 }
@@ -313,7 +335,8 @@ export function adoptResumePoint(
     dictionary,
     ...(options.returnToPlay ? { progress: { mode: "play" }, scratchSlots: {} } : {}),
     settings: {
-      authorRooms: options.currentFiles ? ctx.boot.authorRooms : boot.authorRooms,
+      // The person's own choice, never a recording's: AI rooms can spend their budget.
+      authorRooms: ctx.boot.authorRooms,
       createAllowed: ctx.boot.createAllowed,
       selectedSoundDevice: boot.soundDevice === 0 ? 0 : 1,
     },
@@ -373,6 +396,8 @@ export function returnToPlay(ctx: WorkerContext, restart = false): { restartedRo
     ctx.fns.autosave(true);
     return {};
   }
+  if (progress.stuck && progress.returnPoint.image === undefined)
+    throw new Error("Your game needs a fresh start. Choose Restart.");
   // The pause holds belong to the page, not to the captured moment, and the
   // page never hears of a restored pause.
   const options = {
@@ -400,6 +425,7 @@ export function returnToPlay(ctx: WorkerContext, restart = false): { restartedRo
   }
   const engine = ctx.run.engine!;
   ctx.previewVisitSerial++;
+  if (progress.stuck) ctx.run.autosave.heldCycle = progress.cycle;
   ctx.fns.autosave(true);
   return restarted ? { restartedRoom: engine.vars[0]! } : {};
 }

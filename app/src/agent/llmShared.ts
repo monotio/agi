@@ -4,6 +4,7 @@ import type { GeminiPart } from "../../../src/agent/toolTransport.ts";
 import {
   ProviderRequestError,
   classifyProviderFailure,
+  cleanProviderText,
   toProviderError,
   type ProviderName,
   type SdkErrorClasses,
@@ -14,13 +15,14 @@ import type { LlmRequestTelemetry, LlmUsage } from "./llmTypes.ts";
 /** Run a provider request; an SDK failure leaves as a ProviderRequestError with a plain message. */
 export async function withProviderErrors<T>(
   provider: ProviderName,
+  key: string,
   loadSdk: () => Promise<SdkErrorClasses>,
   work: () => Promise<T>,
 ): Promise<T> {
   try {
     return await work();
   } catch (error) {
-    throw toProviderError(error, provider, await loadSdk());
+    throw toProviderError(error, provider, await loadSdk(), key);
   }
 }
 
@@ -230,11 +232,6 @@ export function geminiUsage(usage: GeminiUsageMetadata | undefined): LlmUsage {
   };
 }
 
-export function scrubSecret(text: string, secret: string): string {
-  const trimmed = secret.trim();
-  return trimmed ? text.split(trimmed).join("[key]") : text;
-}
-
 function formatGeminiErrorDetails(details: readonly GeminiErrorDetail[] | undefined): string {
   if (!Array.isArray(details) || details.length === 0) return "";
   const items: string[] = [];
@@ -283,7 +280,7 @@ export function classifyGeminiHttpError(
   )
     code = "request_too_large";
   const kind = classifyProviderFailure({ status, code, type });
-  return new ProviderRequestError(kind, "gemini", scrubSecret(message, secret), { status });
+  return new ProviderRequestError(kind, "gemini", cleanProviderText(message, secret), { status });
 }
 
 export function isAbortError(error: unknown, signal?: AbortSignal): boolean {

@@ -5,7 +5,11 @@ import { MODEL_CAPABILITIES } from "../../src/agent/modelEffort.ts";
 import { providerSse } from "../../test/provider-stream.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { borrowWorkspaceAgent, createWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
+import {
+  borrowWorkspaceAgent,
+  createWorkspaceAgent,
+  type WorkspaceAgentRuntime,
+} from "../src/agent/workspaceAgent.ts";
 import { useAuthoringController } from "../src/authoring/useAuthoringController.ts";
 import { ProviderRequestError } from "../src/agent/providerFailure.ts";
 import { AgentSession } from "../src/agent/agentSession.ts";
@@ -1974,7 +1978,9 @@ for (const mode of ["review", "auto"] as const) {
     test(
       mode +
         " approval saves creator drafts " +
-        (refused ? "and holds review on a refused write" : "and updates approved agent changes"),
+        (refused
+          ? "and holds review on a refused write"
+          : "and asks before applying over an edit that clashes"),
       async () => {
         const { session, agent, projectId } = fixture(undefined, true, undefined, undefined, () =>
           session.drafts().flush(),
@@ -2008,16 +2014,40 @@ for (const mode of ["review", "auto"] as const) {
             if (refused) await assert.rejects(agent.approve(), /storage refused/);
             else await agent.approve();
           }
-          assert.equal(Boolean(agent.pending()), refused);
+          // A refused save of the creator's edit holds the review. So does an unsaved edit that
+          // clashes with the Agent's change: Apply asks first, and automatic Apply waits.
+          const creator = 'print("Creator typing"); return;';
+          const agentCommits = () =>
+            session.history.capture().commits.filter((commit) => commit.author === "agent").length;
+          assert.equal(Boolean(agent.pending()), true);
+          assert.equal(agentCommits(), 0);
+          assert.deepEqual(session.drafts().changes(), [{ key: "logic:0", content: creator }]);
+          assert.equal(session.model.capture().read("logic:0")!.content, "return;");
+          assert.equal(agent.reviewOutcome(agent.pending()!.messageId), undefined);
+          if (refused) {
+            assert.equal(agent.clash(), undefined);
+            return;
+          }
+          assert.deepEqual(agent.clash()?.keys, ["logic:0"]);
+          assert.equal(agent.clash()?.automatic, mode === "auto");
+          // Cancel leaves the review and the edit as they were.
+          agent.dismissClash();
+          assert.equal(agent.clash(), undefined);
+          assert.equal(Boolean(agent.pending()), true);
+          assert.deepEqual(session.drafts().changes(), [{ key: "logic:0", content: creator }]);
+          // Apply asks again, and the other answer applies: both versions are kept for a choice.
+          await agent.approve();
+          assert.deepEqual(agent.clash()?.keys, ["logic:0"]);
+          assert.equal(agentCommits(), 0);
+          await agent.approve(undefined, { chooseAfterwards: true });
+          assert.equal(agent.pending(), null);
+          assert.equal(agentCommits(), 1);
           assert.equal(
-            session.history.capture().commits.some((commit) => commit.author === "agent"),
-            !refused,
-          );
-          assert.equal(session.drafts().changes()[0]?.content, 'print("Creator typing"); return;');
-          assert.notEqual(
             session.model.capture().read("logic:0")!.content,
-            'print("Creator typing"); return;',
+            'print("Welcome"); return;',
           );
+          assert.deepEqual(session.drafts().waiting(), [{ key: "logic:0", content: creator }]);
+          assert.deepEqual(session.drafts().changes(), []);
         } finally {
           draftRecords.set = set;
           session.dispose();
@@ -2026,6 +2056,68 @@ for (const mode of ["review", "auto"] as const) {
     );
   }
 }
+for (const mode of ["review", "auto"] as const)
+  test(`${mode} Apply combines the Agent's change with an unsaved edit elsewhere in the same part`, async () => {
+    const { session, agent, projectId } = fixture(undefined, true, undefined, undefined, () =>
+      session.drafts().flush(),
+    );
+    draftRecords.set(`lifetime/${projectId}`, {
+      projectId: `lifetime/${projectId}`,
+      epoch: "test",
+      deleted: false,
+    });
+    try {
+      await session.drafts().ready;
+      // The Agent changes the first line of PICTURE 1; the creator added a line further down.
+      session.drafts().stage([{ key: "picture:1", content: "vis 1\nfill 0,0\nfill 9,9\nend\n" }]);
+      session.drafts().stage([{ key: "notes", content: "Mine\n" }]);
+      agent.autoApprove = mode === "auto";
+      await agent.send("Add sign");
+      if (mode === "review") await agent.approve();
+      assert.equal(agent.clash(), undefined);
+      assert.equal(agent.pending(), null);
+      assert.equal(session.model.capture().read("picture:1")!.content, "vis 4\nfill 0,0\nend\n");
+      assert.deepEqual(session.drafts().waiting(), []);
+      assert.deepEqual(
+        Object.fromEntries(
+          session
+            .drafts()
+            .changes()
+            .map(({ key, content }) => [key, content]),
+        ),
+        { "picture:1": "vis 4\nfill 0,0\nfill 9,9\nend\n", notes: "Mine\n" },
+      );
+      assert.deepEqual(session.drafts().status().combined, ["picture:1"]);
+    } finally {
+      session.dispose();
+    }
+  });
+test("an edit typed while Apply runs that clashes with it waits beside the game's part", async () => {
+  const creator = 'print("Typed during Apply"); return;';
+  let typed = false;
+  const { session, agent, projectId } = fixture(undefined, true, async () => {
+    if (typed) return;
+    typed = true;
+    session.drafts().stage([{ key: "logic:0", content: creator }]);
+  });
+  draftRecords.set(`lifetime/${projectId}`, {
+    projectId: `lifetime/${projectId}`,
+    epoch: "test",
+    deleted: false,
+  });
+  try {
+    await session.drafts().ready;
+    await agent.send("Add sign");
+    await agent.approve();
+    assert.equal(typed, true);
+    assert.equal(agent.clash(), undefined);
+    assert.equal(agent.pending(), null);
+    assert.equal(session.model.capture().read("logic:0")!.content, 'print("Welcome"); return;');
+    assert.deepEqual(session.drafts().waiting(), [{ key: "logic:0", content: creator }]);
+  } finally {
+    session.dispose();
+  }
+});
 test("New chat isolates requests, resume retains transcript and background tasks keep the active chat", async () => {
   const { session, agent, resumed } = fixture();
   await agent.send("First secret task");
@@ -2043,7 +2135,7 @@ test("New chat isolates requests, resume retains transcript and background tasks
   assert.ok(agent.chats().some((chat) => chat.title === "Built room 3" && chat.background));
   session.dispose();
 });
-test("notes are read by every chat, agent updates are versioned, and Restore returns to before a message", async () => {
+test("notes are read by every chat, agent updates are versioned, and Undo on a message takes them back", async () => {
   const { session, agent, sent } = fixture();
   await agent.send("notes lesson");
   await agent.approve();
@@ -2051,7 +2143,7 @@ test("notes are read by every chat, agent updates are versioned, and Restore ret
   agent.newChat();
   await agent.send("Read notes");
   assert.ok(sent.at(-1)!.includes("Keep the tone friendly."));
-  await agent.restoreBefore(message);
+  await agent.undoMessage(message);
   assert.equal(session.model.capture().read("notes"), undefined);
   session.dispose();
 });
@@ -3015,7 +3107,7 @@ for (const provider of ["openai", "anthropic"] as const) {
       apiKey: "offline",
     };
   }
-  test(`${provider} dropped response records a truthful interruption after staged notes`, async (t) => {
+  test(`${provider} dropped response keeps the staged notes, and Discard records what it dropped`, async (t) => {
     const { session } = fixture();
     let requests = 0;
     t.mock.method(
@@ -3028,7 +3120,10 @@ for (const provider of ["openai", "anthropic"] as const) {
         ),
     );
     const agent = createWorkspaceAgent({ session, profileId: "2.936", config: settings });
-    await assert.rejects(agent.send("Write notes"), /stream|message|chunks/i);
+    await assert.rejects(agent.send("Write notes"), /was cut off/);
+    assert.equal(agent.task?.status, "paused");
+    assert.deepEqual(actions(agent.current().transcript), []);
+    await agent.cancel();
     const text = JSON.stringify(agent.current().transcript);
     assert.match(text, /monotio.agi.user-action/);
     assert.match(text, /interruption/);
@@ -3076,7 +3171,7 @@ for (const provider of ["openai", "anthropic"] as const) {
     assert.match(JSON.stringify(reopened.current().transcript), /approve/);
     const message = reopened.current().messages.find((entry) => entry.commit)!;
     await reopened.undoMessage(message.id);
-    await reopened.restoreBefore(message.id);
+    await reopened.redoMessage(message.id);
     await reopened.send("What changed?");
     assert.match(JSON.stringify(bodies.at(-1)), /monotio.agi.user-action/);
     assert.match(JSON.stringify(bodies.at(-1)), /undo/);
@@ -3292,7 +3387,8 @@ for (const provider of ["openai", "anthropic"] as const) {
       }),
     });
     agent.autoApprove = true;
-    await assert.rejects(agent.send("Write notes"), /stream|message|chunks/i);
+    await assert.rejects(agent.send("Write notes"), /was cut off/);
+    await agent.cancel();
     assert.equal(session.model.capture().read("notes")?.content, "Kept");
     const events = actions(agent.current().transcript);
     assert.equal(events[0]?.["decision"], "approve");
@@ -3422,8 +3518,9 @@ for (const provider of ["openai", "anthropic"] as const) {
       }),
     });
     agent.autoApprove = true;
-    await assert.rejects(agent.send("Write notes"), /stream|message|chunks/i);
+    await assert.rejects(agent.send("Write notes"), /was cut off/);
     await human;
+    await agent.cancel();
     assert.notEqual(session.model.capture().documentId, appliedDocument);
     assert.deepEqual(actions(agent.current().transcript).at(-1)?.["persisted"], [
       { resources: ["notes"], documentId: appliedDocument, commit: appliedCommit },
@@ -4212,7 +4309,82 @@ for (const provider of ["anthropic", "openai"] as const)
       return true;
     });
     const name = provider === "openai" ? "OpenAI" : "Anthropic";
-    assert.equal(agent.error, `${name} did not accept your API key. Check it in AI settings.`);
+    assert.equal(agent.task?.status, "paused");
+    assert.equal(
+      agent.task?.reason,
+      `${name} did not accept your API key. Check it in AI settings.`,
+    );
+    session.dispose();
+  });
+
+test("every request of a chat lists the same tools: Play or Create, with or without an image key", async (t) => {
+  const { session } = fixture();
+  const listed: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    listed.push(JSON.stringify((JSON.parse(String(init.body)) as { tools: unknown }).tools));
+    return new Response(
+      providerSse("anthropic", {
+        id: "r",
+        type: "message",
+        role: "assistant",
+        content: [{ type: "text", text: "Hello" }],
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  });
+  let imageGenerator: WorkspaceAgentRuntime["imageGenerator"];
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "anthropic", model: "claude-opus-5-5", apiKey: "placeholder" }),
+    runtime: () => ({ ...(imageGenerator ? { imageGenerator } : {}) }),
+  });
+  for (const configured of [false, true]) {
+    imageGenerator = configured
+      ? {
+          provider: "openai",
+          model: "gpt-image-2",
+          supportsTransparency: false,
+          generate: () => Promise.reject(new Error("not used")),
+        }
+      : undefined;
+    await agent.ask("What is here?");
+    await agent.send("What could change?");
+  }
+  assert.equal(listed.length, 4);
+  assert.equal(new Set(listed).size, 1);
+  assert.match(listed[0]!, /generate_picture_art/);
+  session.dispose();
+});
+
+for (const provider of ["anthropic", "openai", "gemini"] as const)
+  test(`${provider} error text stays out of the saved chat`, async (t) => {
+    const { session } = fixture();
+    const message = "Bad key made-up-key for org-AbCd1234EfGh";
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async () =>
+        new Response(
+          JSON.stringify(
+            provider === "anthropic"
+              ? { type: "error", error: { type: "authentication_error", message } }
+              : { error: { message, code: "invalid_api_key", status: "UNAUTHENTICATED" } },
+          ),
+          { status: 401, headers: { "content-type": "application/json" } },
+        ),
+    );
+    const agent = createWorkspaceAgent({
+      session,
+      profileId: "2.936",
+      config: () => ({ provider, model: "test", apiKey: "made-up-key" }),
+    });
+    await agent.send("Write notes").catch(() => undefined);
+    await session.flush();
+    const saved = JSON.stringify(session.chats());
+    assert.match(saved, /Write notes/);
+    assert.doesNotMatch(saved, /made-up-key|AbCd1234|Bad key/);
     session.dispose();
   });
 
@@ -4532,7 +4704,7 @@ for (const alreadyEqual of [false, true])
           .commits.find((commit) => commit.messageId === message.id)!;
         assert.equal(message.commit, own.id);
         assert.equal(message.beforeCommit, own.parent);
-        await assert.rejects(agent.undoMessage(message.id), /Later edits changed tests/);
+        await assert.rejects(agent.undoMessage(message.id), /Later edits changed Tests\./);
         assert.equal(session.model.capture().read("tests")!.content, doc(2));
       }
     } finally {
@@ -5609,19 +5781,19 @@ test("newChat, resume, and deleteChat clear a previous turn's error", async () =
   });
   try {
     const firstId = agent.current().id;
-    await assert.rejects(agent.send("Trigger failure"), /Simulated provider failure/);
+    await assert.rejects(agent.ask("Trigger failure"), /Simulated provider failure/);
     assert.equal(agent.error, "Simulated provider failure.");
 
     agent.newChat();
     assert.equal(agent.error, "", "newChat clears the error from the prior chat");
 
-    await assert.rejects(agent.send("Trigger second failure"), /Simulated provider failure/);
+    await assert.rejects(agent.ask("Trigger second failure"), /Simulated provider failure/);
     assert.equal(agent.error, "Simulated provider failure.");
 
     agent.resume(firstId);
     assert.equal(agent.error, "", "resume clears the error from the prior chat");
 
-    await assert.rejects(agent.send("Trigger third failure"), /Simulated provider failure/);
+    await assert.rejects(agent.ask("Trigger third failure"), /Simulated provider failure/);
     assert.equal(agent.error, "Simulated provider failure.");
 
     agent.deleteChat(firstId);

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, useTemplateRef, watch } from "vue";
+import ActionMenu from "../ui/ActionMenu.vue";
 import UiButton from "../ui/UiButton.vue";
 import { VOCABULARY } from "../../../src/vocabulary.ts";
 import UiExplain from "../ui/UiExplain.vue";
@@ -21,8 +22,9 @@ import type { ItemBranch, ItemGroupRow, ItemRow, ItemSectionRow } from "./useStu
  * flat list of matching items, and Draw order lists every item flat in the
  * order it draws. A label too long for the column ellipsizes in
  * its middle, so the numbers that tell rows apart stay (studioView.ts
- * `labelParts`); the whole label is its tooltip. Each row offers "insert
- * here", which makes new shapes draw before it; while they do, a marker row
+ * `labelParts`); the whole label is its tooltip. A row's menu, at its right
+ * end on the hovered, cursor and selected rows, offers Insert here, which
+ * makes new shapes draw before it; while they do, a marker row
  * stands at that place and the rows drawn after it dim. The footer counts
  * the items and, with two or more selected, offers Group.
  */
@@ -88,6 +90,8 @@ interface Entry {
 const listId = useId();
 const list = useTemplateRef("list");
 const cursor = ref<string>();
+/** The row whose menu was opened last: it stays while the pointer moves on to the menu. */
+const menuRow = ref<string>();
 const itemTotal = computed(() => branches.reduce((n, branch) => n + branch.rows.length, 0));
 const folds = computed(() => [...sections, ...branches.flatMap((branch) => branch.group ?? [])]);
 const expanded = ref(new Set<string>());
@@ -452,18 +456,36 @@ function onDrop(entry: Entry, event: DragEvent): void {
           <span v-if="entry.row.locked" class="item-list__lock" title="Locked item"
             ><UiIcon name="lock" :size="12"
           /></span>
-          <button
+          <span
             v-if="entry.row !== loose && entry.row.entries.length > 0"
-            type="button"
-            class="item-list__insert"
-            data-testid="row-insert"
-            tabindex="-1"
-            :aria-label="`Insert here: new shapes draw before ${entry.label.full}`"
-            :title="`New shapes draw before ${entry.label.full}`"
-            @click.stop="emit('insert', entry.row.id)"
+            class="item-list__more"
+            @click.stop="menuRow = entry.row.id"
+            @keydown.stop
           >
-            insert here
-          </button>
+            <ActionMenu
+              v-if="
+                entry.row.id === menuRow ||
+                entry.row.id === cursor ||
+                isHover(entry) ||
+                selectedIds.includes(entry.row.id)
+              "
+              label="More actions"
+              test-id="row-more"
+              icon-only
+              icon="ellipsis"
+              size="sm"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="row-insert"
+                :title="`New shapes draw before ${entry.label.full}`"
+                @click="emit('insert', entry.row.id)"
+              >
+                Insert here
+              </button>
+            </ActionMenu>
+          </span>
         </li>
       </template>
       <li v-if="entries.length === 0" class="item-list__empty" role="presentation">
@@ -569,7 +591,7 @@ function onDrop(entry: Entry, event: DragEvent): void {
 .item-list__row {
   position: relative;
   display: grid;
-  grid-template-columns: 12px 12px minmax(8ch, 1fr) auto 28px 12px;
+  grid-template-columns: 12px 12px minmax(8ch, 1fr) auto 28px 12px 24px;
   align-items: center;
   gap: var(--space-2);
   height: 30px;
@@ -699,7 +721,7 @@ function onDrop(entry: Entry, event: DragEvent): void {
 /* A narrow list (1024 wide) keeps the names: the counts and chips go first. */
 @container (max-width: 232px) {
   .item-list__row {
-    grid-template-columns: 12px 12px minmax(8ch, 1fr) 12px;
+    grid-template-columns: 12px 12px minmax(8ch, 1fr) 12px 24px;
   }
   .item-list__count,
   .item-list__tag,
@@ -708,6 +730,9 @@ function onDrop(entry: Entry, event: DragEvent): void {
   }
   .item-list__lock {
     grid-column: 4;
+  }
+  .item-list__more {
+    grid-column: 5;
   }
 }
 .item-list__row.is-later {
@@ -727,30 +752,22 @@ function onDrop(entry: Entry, event: DragEvent): void {
   font-weight: var(--weight-bold);
   box-shadow: inset 0 -1px 0 0 var(--action-line);
 }
-/* "insert here" waits at the row's right edge: it shows on hover, focus and the selected row. */
-.item-list__insert {
-  position: absolute;
-  top: 50%;
-  right: var(--space-2);
-  transform: translateY(-50%);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--action-line);
-  border-radius: var(--radius-sm);
-  background: var(--surface-1);
-  color: var(--action);
-  font: var(--text-2xs) / 1.6 var(--font-sans);
-  white-space: nowrap;
-  cursor: pointer;
-  opacity: 0;
+/* A row's menu has its own place at the row's right end, on every row, so it covers nothing. */
+.item-list__more {
+  grid-column: 7;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
 }
-.item-list__row:hover .item-list__insert,
-.item-list__row.is-cursor .item-list__insert,
-.item-list__row[aria-selected="true"] .item-list__insert,
-.item-list__insert:focus-visible {
-  opacity: 1;
+.item-list__more :deep(.ui-icon-btn) {
+  width: 24px;
+  height: 24px;
 }
-.item-list__insert:hover {
-  background: var(--action-soft);
+/* A row the pointer has left shows its menu only while the menu is open. */
+.item-list__row:not(:hover, .is-hover, .is-cursor, [aria-selected="true"])
+  .item-list__more:not(:has([aria-expanded="true"])) {
+  visibility: hidden;
 }
 .item-list__empty {
   padding: var(--space-4) var(--space-5);

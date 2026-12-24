@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createPictureSurface, SCREEN_WIDTH, type PictureSurface } from "../src/types.ts";
-import { buildView, drawCel, parseView, type ViewCel } from "../src/view/view.ts";
+import { buildView, drawCel, parseView, selectViewCel, type ViewCel } from "../src/view/view.ts";
+import { openViewDocument } from "../src/view/viewDocument.ts";
+import { DEFAULT_V2_PROFILE } from "../src/runtime/profile.ts";
 import { fixtureSkip, KNOWN_GAME_HASH } from "./fixtures.ts";
 import { loadGame } from "./game-fixture.ts";
 
@@ -93,6 +95,55 @@ describe("parseView", () => {
         ),
       RangeError,
     );
+  });
+
+  it("opens a small damaged VIEW without filling memory", () => {
+    // 902 bytes: 64 loop offsets all name the loop @ 133, whose 255 cel offsets
+    // all name one 255x255 cel @ 644 with empty rows. One decoded cel is
+    // 65,025 bytes; one copy per loop and cel would be about 1 GB.
+    const payload = new Uint8Array(902);
+    const table = new DataView(payload.buffer);
+    payload[2] = 64;
+    for (let loop = 0; loop < 64; loop++) table.setUint16(5 + loop * 2, 133, true);
+    payload[133] = 255;
+    for (let cel = 0; cel < 255; cel++) table.setUint16(134 + cel * 2, 511, true);
+    payload.set([255, 255, 0], 644);
+
+    const before = process.memoryUsage().arrayBuffers;
+    const view = parseView(payload);
+    const opened = process.memoryUsage().arrayBuffers - before;
+    assert.ok(opened < 65_025, `opening it holds ${opened} bytes before a cel is shown`);
+
+    for (const loop of view.loops)
+      for (const cel of loop.cels) assert.equal(cel.pixels.length, 65_025);
+    const document = openViewDocument(payload, DEFAULT_V2_PROFILE);
+    assert.equal(document.loops[63]!.cels[254]!.pixels.length, 65_025);
+    const shown = process.memoryUsage().arrayBuffers - before;
+    assert.ok(shown < 1_000_000, `showing every cel holds ${shown} bytes`);
+  });
+
+  it("keeps the bytes it checked when they came in a Node Buffer", () => {
+    // One 3x1 cel, stored row [1, 2, 0]. A Buffer's slice shares its memory.
+    const payload = Buffer.from([
+      0x00, 0x00, 0x01, 0x00, 0x00, 0x07, 0x00, 0x01, 0x03, 0x00, 0x03, 0x01, 0x00, 0x11, 0x21,
+      0x00,
+    ]);
+    const view = parseView(payload);
+    payload[14] = 0x31;
+    assert.deepEqual([...view.loops[0]!.cels[0]!.pixels], [1, 2, 0]);
+  });
+
+  it("shows the file's own facings after play has turned a shared cel", () => {
+    // The mirrored pair above: loop 0 shows [1, 2, 0] and loop 1 [0, 2, 1].
+    const payload = new Uint8Array([
+      0x00, 0x00, 0x02, 0x00, 0x00, 0x09, 0x00, 0x09, 0x00, 0x01, 0x03, 0x00, 0x03, 0x01, 0x80,
+      0x11, 0x21, 0x00,
+    ]);
+    const view = parseView(payload);
+    payload.fill(0);
+    assert.deepEqual([...selectViewCel(view, 1, 0)!.pixels], [0, 2, 1]);
+    assert.deepEqual([...view.loops[0]!.cels[0]!.pixels], [1, 2, 0]);
+    assert.deepEqual([...view.loops[1]!.cels[0]!.pixels], [0, 2, 1]);
   });
 });
 

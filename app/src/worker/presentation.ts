@@ -21,7 +21,11 @@ export function createPresentation(ctx: WorkerContext) {
       ctx.run.presentation.lastControls = serialized;
       ctx.ports.presentation({ type: "controls", controls });
     }
-    if (ctx.run.engine.inputEdit !== ctx.run.presentation.lastInputEdit) {
+    // Typing that waits behind a key is newer than any line the engine holds.
+    if (
+      ctx.run.input.waitingTyping.length === 0 &&
+      ctx.run.engine.inputEdit !== ctx.run.presentation.lastInputEdit
+    ) {
       ctx.run.presentation.lastInputEdit = ctx.run.engine.inputEdit;
       ctx.ports.presentation({
         type: "inputEdit",

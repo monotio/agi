@@ -3,6 +3,7 @@ import json
 import math
 import os
 import subprocess
+import sys
 from pathlib import Path
 import tempfile
 from unittest.mock import patch
@@ -250,6 +251,43 @@ class Flakes(unittest.TestCase):
             return {'suites': [{'suites': [{'specs': [{'file': 'e2e/a.spec.ts', 'title': 'test',
                     'tests': [{'projectName': 'webkit', 'results': [{'status': status}]}]}]}]}]}
         self.assertEqual(len(intermittent([report('passed'), report('timedOut')])), 1)
+
+
+class Checks(unittest.TestCase):
+    def check(self, script, timeout=60):
+        # CI reads the step through a pipe, so the helper's own output is captured the same way.
+        with tempfile.TemporaryDirectory() as directory:
+            return subprocess.run(
+                [sys.executable, str(Path(__file__).with_name('tools.py')), 'check',
+                 '--log', str(Path(directory) / 'check.log'), '--timeout', str(timeout),
+                 '--', 'node', '-e', script],
+                capture_output=True, text=True, timeout=120)
+
+    def test_a_failing_test_is_named_after_output_longer_than_a_pipe_buffer(self):
+        # Node drops queued pipe output on process.exit, as the gate's runner does.
+        result = self.check(
+            "process.stdout.write('ok 1 - filler\\n'.repeat(20000));"
+            "process.stdout.write(['not ok 2 - the broken rule', '  ---', '  duration_ms: 1',"
+            "  \"  location: '/repo/app/test/broken.test.ts:5:1'\", '  ...',"
+            "  'not ok 3 - planned # TODO', 'ERROR: \"test:app\" exited with 1.', ''].join('\\n'));"
+            "process.exit(3)")
+        self.assertEqual(result.returncode, 3)
+        summary = result.stdout.split('Failures:\n')[1]
+        self.assertEqual(summary.splitlines(), [
+            'not ok 2 - the broken rule',
+            "  location: '/repo/app/test/broken.test.ts:5:1'",
+            'ERROR: "test:app" exited with 1.'])
+        self.assertEqual(result.stdout.count('ok 1 - filler\n'), 20000)
+
+    def test_a_passing_check_prints_its_output_and_no_summary(self):
+        result = self.check("console.log('all good')")
+        self.assertEqual((result.returncode, result.stdout), (0, 'all good\n'))
+
+    def test_a_hung_check_is_stopped_with_its_output_printed(self):
+        result = self.check("console.log('started'); setInterval(() => {}, 1000)", timeout=2)
+        self.assertEqual(result.returncode, 124)
+        self.assertIn('started\n', result.stdout)
+        self.assertIn('Stopped after 2 seconds.', result.stdout)
 
 
 if __name__ == '__main__':

@@ -1,3 +1,4 @@
+import { watch } from "vue";
 import { sameNonTestDocuments } from "../../../src/authoring/projectTestsMerge.ts";
 import { PROFILES, detectProfile, type ProfileId } from "../../../src/runtime/profile.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
@@ -16,7 +17,11 @@ import type { AgentFrame, FrameRequest } from "../../../src/agent/frames.ts";
 import { continuationTranscript } from "../archive/projectConversation.ts";
 import { gameRevision, updateBootedResources } from "../project/gameMetadata.ts";
 import { buildWordsTok, parseWordsTok } from "../../../src/logic/words.ts";
-import { ProviderRequestError, providerFailureDetail } from "../agent/providerFailure.ts";
+import {
+  ProviderRequestError,
+  providerFailureDetail,
+  type ProviderFailureKind,
+} from "../agent/providerFailure.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import {
   createResourceCommit,
@@ -86,6 +91,8 @@ export interface RoomGenerationUiState {
   room: number;
   busy: boolean;
   error: string;
+  /** What kind of request failure `error` is about; it picks the buttons beside Retry. */
+  failure?: ProviderFailureKind | undefined;
   feedStartSeq?: number;
 }
 
@@ -316,6 +323,11 @@ export interface AuthoringController {
    * Ask the game's session about a Studio selection. Resolves with the
    * candidate (or none) and the model's sentence; rejects when stopped.
    */
+}
+
+function askBeforeLeaving(event: BeforeUnloadEvent): void {
+  event.preventDefault();
+  event.returnValue = "";
 }
 
 export function useAuthoringController(options: AuthoringControllerOptions): AuthoringController {
@@ -688,6 +700,20 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     return session;
   }
 
+  // Create with AI and rooms live in this page only, so the browser asks before it leaves them.
+  watch(
+    () => {
+      const status = state.agentTask?.status;
+      return activeAskAgent === null && (status === "running" || status === "paused");
+    },
+    (unfinished) => {
+      if (typeof window === "undefined") return;
+      if (unfinished) window.addEventListener("beforeunload", askBeforeLeaving);
+      else window.removeEventListener("beforeunload", askBeforeLeaving);
+    },
+    { flush: "sync" },
+  );
+
   function getSession(): AgentSession | null {
     return session;
   }
@@ -716,7 +742,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         (owner) => owner.dispose(),
         () => {},
       );
-    activeAskAgent?.cancel();
+    activeAskAgent?.leave();
     activeAskAgent = null;
     retryConversationSave = null;
     state.powerUp.chatSaveError = "";
@@ -792,6 +818,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
           resolve();
         }
       });
+    await agent.setAside();
     return {
       format: "monotio.agi.chats",
       version: 1,
@@ -945,6 +972,10 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     }
     requireConfigOwner();
     const current = session;
+    if (current?.task.snapshot().status === "paused") {
+      current.changeSettings(config, commit);
+      return;
+    }
     let replacement: AgentSession;
     if (current) {
       replacement = current.reconfigure(config);
@@ -1289,7 +1320,9 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         });
         for (const id of selectedIds) removePendingReference(id);
       } catch (cause) {
-        state.powerUp.error = cause instanceof Error ? cause.message : String(cause);
+        // A task that waits says why on its own card.
+        if (agent.task?.status !== "paused")
+          state.powerUp.error = cause instanceof Error ? cause.message : String(cause);
       } finally {
         update();
         off();
@@ -1602,6 +1635,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       while (owned()) {
         progress.busy = true;
         progress.error = "";
+        progress.failure = undefined;
         try {
           let result =
             saveRoom ??
@@ -1630,6 +1664,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
           if (error instanceof ResourceCommitError && error.code === "stale")
             state.powerUp.offerReload = true;
           progress.busy = false;
+          progress.failure = error instanceof ProviderRequestError ? error.kind : undefined;
           progress.error = (error instanceof Error ? error.message : String(error)).replace(
             /^\d{3}\s+/,
             "",
@@ -2364,7 +2399,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       else session?.task.stop();
     },
     continueAgent(requestLimit) {
-      if (activeAskAgent) activeAskAgent.continue(requestLimit);
+      if (activeAskAgent) void activeAskAgent.continue();
       else session?.task.resume(requestLimit);
     },
     discardAgent() {

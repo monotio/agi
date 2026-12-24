@@ -18,12 +18,14 @@ import {
 import PendingReferences from "../references/PendingReferences.vue";
 import { pendingReferences, removePendingReference } from "../references/referenceUploadState.ts";
 import AgentReply from "./AgentReply.ts";
+import AdventureOutline from "../home/AdventureOutline.vue";
 import AgentResult from "./AgentResult.vue";
 import AgentReviewActions from "./AgentReviewActions.vue";
 import { blankAgentOpen } from "./openAgent.ts";
 import {
   AgentTestReviewChanged,
   borrowWorkspaceAgent,
+  type AgentTurnContext,
   type ReplyFormatter,
 } from "./workspaceAgent.ts";
 import { useReadingPosition } from "../shell/useReadingPosition.ts";
@@ -50,7 +52,7 @@ import {
   captureReviewOwner,
   type ReviewOwner,
 } from "./agentRequestOwner.ts";
-import type { AgentChat } from "../../../src/agent/chats.ts";
+import { personWords, type AgentChat } from "../../../src/agent/chats.ts";
 import UiChip from "../ui/UiChip.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
@@ -60,6 +62,9 @@ import UiSelect from "../ui/UiSelect.vue";
 import AgentTaskControls from "../authoring/AgentTaskControls.vue";
 import "./agentPanel.css";
 import { ProviderRequestError, providerFailureDetail } from "./providerFailure.ts";
+import { AgentCancelledError } from "./agentRun.ts";
+import { LlmRefusalError } from "./llmShared.ts";
+import { pauseActions, type PauseActions } from "./agentTaskPresentation.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
 /**
@@ -149,6 +154,8 @@ watch(
   { immediate: true },
 );
 const error = ref("");
+/** The buttons that can help with a request that failed. */
+const errorOffers = shallowRef<PauseActions>();
 const chatList = ref(false);
 const settingsOpen = ref(false);
 const addContext = ref(false);
@@ -549,7 +556,13 @@ const current = computed(() => {
   void tick.value;
   return agent.value?.current();
 });
-const visibleMessages = computed(() => current.value?.messages);
+/** Older versions stored what the app said to the model while it built a game. */
+const visibleMessages = computed(() =>
+  current.value?.messages.flatMap((message) => {
+    const text = message.role === "user" ? personWords(message.text) : message.text;
+    return text === message.text ? [message] : text ? [{ ...message, text }] : [];
+  }),
+);
 const feed = useTemplateRef("feed");
 const { following, readPosition, jumpToLatest, followLatest } = useReadingPosition(feed);
 const feedContent = useTemplateRef("feedContent");
@@ -600,6 +613,10 @@ const progress = computed(() => {
 const task = computed(() => {
   void tick.value;
   return agent.value?.task ?? null;
+});
+const unanswered = computed(() => {
+  void tick.value;
+  return agent.value?.unanswered;
 });
 const taskControlsVisible = computed(
   () =>
@@ -658,23 +675,41 @@ const chip = computed(() => {
 function contextName(key: string): string {
   return documentLabel(key, labels.value);
 }
-const profile = computed(
+const runningProfile = computed(
   () =>
-    PROFILES[
-      props.profileId ??
-        (engine.state.phase === "running"
-          ? engine.roomMap.resources.value.profile?.id
-          : undefined) ??
-        "2.936"
-    ]!,
+    props.profileId ??
+    (engine.state.phase === "running" ? engine.roomMap.resources.value.profile?.id : undefined) ??
+    "2.936",
 );
-/** The player sees the plain sentence; the provider's own text goes to Activity. */
+const profile = computed(() => PROFILES[runningProfile.value]!);
+/** Parts of the waiting task that somebody changed since; its result then waits for a review. */
+const changedParts = computed(() => {
+  void tick.value;
+  const names = (agent.value?.changedParts ?? []).map((key) => documentLabel(key, labels.value));
+  return names.length
+    ? `${new Intl.ListFormat("en").format(names)} changed since this task started. The result will wait for your review.`
+    : "";
+});
+/**
+ * The player sees the plain sentence; the provider's own text goes to Activity. A task that
+ * waits says why on its own card, so nothing is repeated here.
+ */
 function showFailure(cause: unknown) {
-  error.value = cause instanceof Error ? cause.message : String(cause);
-  if (cause instanceof ProviderRequestError) engine.logAgent("error", providerFailureDetail(cause));
+  if (cause instanceof AgentCancelledError) return; // Discard has its own notice.
+  const waiting = agent.value?.task?.status === "paused";
+  error.value = waiting ? "" : cause instanceof Error ? cause.message : String(cause);
+  errorOffers.value =
+    cause instanceof ProviderRequestError
+      ? pauseActions(cause.kind)
+      : cause instanceof LlmRefusalError
+        ? pauseActions("refused")
+        : undefined;
+  if (waiting || cause instanceof ProviderRequestError)
+    engine.logAgent("error", providerFailureDetail(cause));
 }
 async function action(work: () => unknown) {
   error.value = "";
+  errorOffers.value = undefined;
   try {
     await work();
     tick.value++;
@@ -682,12 +717,47 @@ async function action(work: () => unknown) {
     showFailure(cause);
   }
 }
+/** Save the edits in progress and hand the Agent the game as it runs now. */
+async function openTurn(
+  referenceIds: readonly string[] = [],
+  profileId = runningProfile.value,
+): Promise<AgentTurnContext> {
+  const owner = agent.value;
+  const session = props.session ?? engine.getProjectSession();
+  const game = engine.getBootedGame();
+  const assertSame = () => {
+    if (
+      retired ||
+      agent.value !== owner ||
+      (props.session ?? engine.getProjectSession()) !== session ||
+      engine.getBootedGame() !== game
+    )
+      throw new Error("The game changed. Send the request again.");
+  };
+  await editor.flush.value?.();
+  assertSame();
+  const runtime = await engine.getAgentRuntime();
+  assertSame();
+  return {
+    profileId,
+    runtime: () => ({
+      ...runtime,
+      referenceArt: async () => runtime.referenceArt?.(referenceIds),
+    }),
+  };
+}
+/** A paused task waits in its chat, so the panel can open another one or change this one. */
+async function withoutTask(work: (owner: NonNullable<typeof agent.value>) => unknown) {
+  const owner = agent.value;
+  if (!owner) return;
+  await owner.setAside();
+  if (agent.value === owner) await work(owner);
+}
 async function send() {
   if (!input.value.trim() || !canSend.value || !agent.value) return;
   const request = input.value;
   const owner = agent.value;
   const session = props.session ?? engine.getProjectSession();
-  const game = engine.getBootedGame();
   if (busy.value) {
     try {
       await owner.steer(request);
@@ -704,10 +774,7 @@ async function send() {
   const inspect = readOnly.value;
   const scoped = taskContext.value;
   const replyFormatter = formatReply.value;
-  const submittedProfile =
-    props.profileId ??
-    (engine.state.phase === "running" ? engine.roomMap.resources.value.profile?.id : undefined) ??
-    "2.936";
+  const submittedProfile = runningProfile.value;
   const context = [
     scoped,
     ...(engine.state.phase === "running"
@@ -722,44 +789,31 @@ async function send() {
       : []),
   ].join("\n");
   await action(async () => {
-    await editor.flush.value?.();
-    if (
-      retired ||
-      agent.value !== owner ||
-      (props.session ?? engine.getProjectSession()) !== session ||
-      engine.getBootedGame() !== game
-    )
-      throw new Error("The game changed. Send the request again.");
-    const runtime = await engine.getAgentRuntime();
-    if (
-      retired ||
-      agent.value !== owner ||
-      (props.session ?? engine.getProjectSession()) !== session ||
-      engine.getBootedGame() !== game
-    )
-      throw new Error("The game changed. Send the request again.");
-    const turnContext = {
-      profileId: submittedProfile,
-      runtime: () => ({
-        ...runtime,
-        referenceArt: async () => runtime.referenceArt?.(sentReferenceIds),
-      }),
-    };
+    const turnContext = await openTurn(sentReferenceIds, submittedProfile);
+    // A message that joins a waiting task leaves new art attached for the next request.
+    const joins = owner.task?.status === "paused" && !inspect && !replyFormatter;
     if (input.value === request) {
       input.value = "";
       if (formatReply.value === replyFormatter) formatReply.value = undefined;
       if (taskContext.value === scoped) taskContext.value = "";
       if (readOnly.value === inspect) readOnly.value = false;
     }
-    await owner.submit({
-      instruction: request,
-      context,
-      mode,
-      readOnly: inspect,
-      ...(replyFormatter ? { formatReply: replyFormatter } : {}),
-      ...turnContext,
-    });
-    for (const id of sentReferenceIds) removePendingReference(id);
+    try {
+      await owner.submit({
+        instruction: request,
+        context,
+        mode,
+        readOnly: inspect,
+        ...(replyFormatter ? { formatReply: replyFormatter } : {}),
+        ...turnContext,
+      });
+    } catch (cause) {
+      // A waiting task keeps the art it was sent with.
+      if (owner.task?.status === "paused" && !joins)
+        for (const id of sentReferenceIds) removePendingReference(id);
+      throw cause;
+    }
+    if (!joins) for (const id of sentReferenceIds) removePendingReference(id);
   });
 }
 function currentReviewOwner(): ReviewOwner | undefined {
@@ -786,7 +840,20 @@ const canManualApprove = computed(
     selected.value.length > 0 &&
     !(review.value?.stale() ?? true),
 );
-async function approve() {
+/** Parts whose unsaved edits clash with the pending review, once Apply was asked for. */
+const reviewClash = computed(() => {
+  void tick.value;
+  return agent.value?.clash();
+});
+const clashNames = computed(() =>
+  (reviewClash.value?.keys ?? []).map((key) => documentLabel(key, labels.value)),
+);
+function cancelClash(): void {
+  agent.value?.dismissClash();
+  tick.value++;
+}
+/** `chooseAfterwards` is the creator's answer to the clash question. */
+async function approve(chooseAfterwards = false) {
   if (!canManualApprove.value) return;
   const captured = currentReviewOwner();
   if (!captured?.writable || !captured.review) return;
@@ -806,6 +873,7 @@ async function approve() {
           await editor.flush.value?.();
         },
         shownTests,
+        chooseAfterwards,
       );
     } catch (cause) {
       // The refused comparison opens, so the next Apply carries what it shows.
@@ -815,7 +883,8 @@ async function approve() {
       }
       throw cause;
     }
-    if (agent.value === captured.owner) resultMessageId.value = undefined;
+    // A clash is asked about in the review that is on screen.
+    if (agent.value === captured.owner && !agent.value.clash()) resultMessageId.value = undefined;
   });
 }
 function reject(): void {
@@ -850,7 +919,7 @@ function useCommand(command: string): void {
   bridge.fillGameInput(command);
 }
 function newChat() {
-  void action(() => agent.value?.newChat());
+  void action(() => withoutTask((owner) => owner.newChat()));
   chatList.value = false;
 }
 function toggleChatList(): void {
@@ -911,7 +980,7 @@ bridge.agentInputEl = () => composer.value;
 const commands = useOptionalCommands();
 const offApprove = commands?.register({
   id: "agent.approve",
-  title: "Approve changes",
+  title: "Apply changes",
   keys: [{ key: "Mod+Enter", textInput: true }],
   when: (context) =>
     context.agentFocus === true &&
@@ -1062,19 +1131,20 @@ onBeforeUnmount(() => {
           :disabled="busy"
           :aria-current="chat.id === current?.id ? 'true' : undefined"
           @click="
-            action(() => agent?.resume(chat.id));
+            action(() => withoutTask((owner) => owner.resume(chat.id)));
             chatList = false;
           "
         >
           {{ chat.title === "New chat" ? "Untitled chat" : chat.title
-          }}<span v-if="chat.background"> · Background</span
+          }}<span v-if="agent?.waitingChats.has(chat.id)"> · Paused</span
+          ><span v-if="chat.background"> · Background</span
           ><span v-if="chat.archived"> · Archived</span></button
         ><UiIconButton
           icon="x"
           size="sm"
           :disabled="busy"
           :label="`Delete ${chat.title}`"
-          @click="action(() => agent?.deleteChat(chat.id))"
+          @click="action(() => withoutTask((owner) => owner.deleteChat(chat.id)))"
         />
       </div>
     </nav>
@@ -1084,7 +1154,11 @@ onBeforeUnmount(() => {
       :disabled="editor.readOnly.value || busy || !selected.length"
       :stale="review.stale()"
       :show-shortcut="canManualApprove && !input.trim()"
-      @apply="approve"
+      :clash="clashNames"
+      :held-back="reviewClash?.automatic ?? false"
+      @apply="approve()"
+      @apply-and-choose="approve(true)"
+      @cancel="cancelClash"
       @reject="reject"
       @create="shell.setMode('create')"
     />
@@ -1105,12 +1179,14 @@ onBeforeUnmount(() => {
           :class="{ 'agent-panel__message--user': message.role === 'user' }"
         >
           <strong class="agent-panel__role">{{ message.role === "user" ? "You" : "Agent" }}</strong>
-          <p v-if="message.role === 'user'">{{ message.text }}</p>
-          <AgentReply v-else :text="message.text" />
+          <AgentReply v-if="message.role === 'assistant'" :text="message.text" />
+          <!-- The outline that Create with AI sends reads as it did in the form. -->
+          <AdventureOutline v-else-if="message.text.startsWith('# ')" :source="message.text" />
+          <p v-else>{{ message.text }}</p>
           <p v-if="message.delivery" class="agent-panel__receipt" data-testid="agent-delivery">
             {{
               message.delivery === "queued"
-                ? busy && message.taskId === taskRequestId
+                ? (busy || task?.status === "paused") && message.taskId === taskRequestId
                   ? "Waiting for a response"
                   : "Delivery unconfirmed"
                 : message.delivery === "received"
@@ -1122,6 +1198,16 @@ onBeforeUnmount(() => {
             <summary>Request details</summary>
             <pre>{{ message.context }}</pre>
           </details>
+          <div v-if="message.id === unanswered" class="agent-panel__checkpoints">
+            <UiButton
+              size="sm"
+              variant="ghost"
+              class="agent-panel__checkpoint-btn"
+              data-testid="agent-ask-again"
+              @click="action(async () => agent?.askAgain(await openTurn()))"
+              >Ask again</UiButton
+            >
+          </div>
           <div
             v-if="
               agent?.reviewOutcome(message.id) ||
@@ -1132,7 +1218,9 @@ onBeforeUnmount(() => {
           >
             <UiChip
               v-if="agent?.reviewOutcome(message.id)"
-              :tone="message.commit ? 'ok' : 'neutral'"
+              :tone="
+                message.commit && agent.reviewOutcome(message.id) !== 'Undone' ? 'ok' : 'neutral'
+              "
               data-testid="agent-review-outcome"
               >{{ agent.reviewOutcome(message.id) }}</UiChip
             >
@@ -1160,19 +1248,23 @@ onBeforeUnmount(() => {
             class="agent-panel__checkpoints"
           >
             <UiButton
+              v-if="agent?.reviewOutcome(message.id) !== 'Undone'"
               size="sm"
               variant="ghost"
               class="agent-panel__checkpoint-btn"
-              :disabled="!creating || busy || editor.readOnly.value"
+              :disabled="busy || editor.readOnly.value"
               @click="action(() => agent?.undoMessage(message.id))"
               >Undo this</UiButton
-            ><UiButton
+            >
+            <UiButton
+              v-else-if="agent.canRedo(message.id)"
               size="sm"
               variant="ghost"
               class="agent-panel__checkpoint-btn"
-              :disabled="!creating || busy || editor.readOnly.value"
-              @click="action(() => agent?.restoreBefore(message.id))"
-              >Restore to before this</UiButton
+              data-testid="agent-redo"
+              :disabled="busy || editor.readOnly.value"
+              @click="action(() => agent?.redoMessage(message.id))"
+              >Redo</UiButton
             >
           </div>
         </article>
@@ -1208,6 +1300,16 @@ onBeforeUnmount(() => {
         {{ recoveryError || error || agent?.error }}
       </p>
       <UiButton
+        v-if="errorOffers?.settings"
+        size="sm"
+        variant="ghost"
+        class="agent-panel__error-action"
+        data-testid="agent-error-settings"
+        @click="settings.openAiSettings($event, 'agent')"
+        >AI settings</UiButton
+      >
+      <UiButton
+        v-if="errorOffers?.activity"
         size="sm"
         variant="ghost"
         class="agent-panel__error-action"
@@ -1248,9 +1350,12 @@ onBeforeUnmount(() => {
       v-if="task && taskControlsVisible"
       :task="task"
       :notes="progress"
+      :detail="changedParts"
       @stop="agent?.stop()"
-      @resume="agent?.continue($event)"
-      @discard="agent?.cancel()"
+      @resume="action(async () => agent?.continue(await openTurn()))"
+      @discard="action(() => agent?.cancel())"
+      @settings="settings.openAiSettings($event, 'agent')"
+      @activity="bridge.openDeveloperActivity()"
     />
     <form class="agent-panel__composer" @submit.prevent="send">
       <PendingReferences
@@ -1336,7 +1441,11 @@ onBeforeUnmount(() => {
         :disabled="editor.readOnly.value || busy || !selected.length"
         :stale="review.stale()"
         :show-shortcut="canManualApprove && !input.trim()"
-        @apply="approve"
+        :clash="clashNames"
+        :held-back="reviewClash?.automatic ?? false"
+        @apply="approve()"
+        @apply-and-choose="approve(true)"
+        @cancel="cancelClash"
         @reject="reject"
         @create="shell.setMode('create')"
       />

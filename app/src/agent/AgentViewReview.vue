@@ -26,6 +26,8 @@ const props = defineProps<{
   current: ViewReviewSide | undefined;
   profile: AgiProfile;
   navigation?: boolean | undefined;
+  /** What the two sides are called; "Before" and "After" when omitted. */
+  sideNames?: readonly [before: string, after: string] | undefined;
 }>();
 const emit = defineEmits<{ open: [target: { resource: string; loop: number; cel: number }] }>();
 
@@ -80,7 +82,12 @@ const sides = computed(() => {
   return keys.map((key) => {
     const source = key === "before" ? props.before : props.after;
     const cels = loop.value?.[key];
-    const title = key === "before" ? "Before" : props.before ? "After" : "Preview";
+    const title =
+      key === "before"
+        ? (props.sideNames?.[0] ?? "Before")
+        : props.before
+          ? (props.sideNames?.[1] ?? "After")
+          : (props.sideNames?.[1] ?? "Preview");
     const empty =
       source?.status === "unreadable"
         ? "VIEW could not be read"
@@ -318,7 +325,7 @@ watch(
         size="sm"
         variant="ghost"
         icon="layers"
-        title="Overlay Before on After"
+        :title="`Overlay ${sideNames?.[0] ?? 'Before'} on ${sideNames?.[1] ?? 'After'}`"
         :aria-pressed="overlay"
         :disabled="!canOverlay"
         @click="overlay = !overlay"

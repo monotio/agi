@@ -42,6 +42,7 @@ import { openViewDocument, type ViewDocument } from "../view/viewDocument.ts";
 import { applyViewEdit, type CelRef, type ViewEdit } from "../studio/view/viewOperations.ts";
 import { walkableMask } from "../runtime/walkable.ts";
 import { PictureSourceSyntaxError } from "../picture/source.ts";
+import { readableResources } from "../container/container.ts";
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "../types.ts";
 import { parseView } from "../view/view.ts";
 import { colourGrid, PICTURE_COMPARISON_LEGEND } from "./pictureFeedback.ts";
@@ -743,13 +744,8 @@ function roomContext(
   const out: Record<string, unknown> = {};
   if (focus.room !== undefined) {
     try {
-      const logics = new Map<number, Uint8Array>();
-      const pictures = new Set<number>();
-      for (let num = 0; num < 256; num++) {
-        const logic = session.container.getResource("logic", num);
-        if (logic) logics.set(num, logic);
-        if (session.container.getResource("picture", num)) pictures.add(num);
-      }
+      const logics = readableResources(session.container, "logic");
+      const pictures = new Set(readableResources(session.container, "picture").keys());
       const { scans, shared } = scanContainerExits(logics, session.profile);
       const use = roomPictureUse(focus.room, { scans, shared, pictures });
       out["room"] = focus.room;

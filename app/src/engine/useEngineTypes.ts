@@ -254,6 +254,13 @@ export interface EngineState {
    * revision): the stage's note offers Reload game until dismissed.
    */
   otherTab: boolean;
+  /**
+   * Take back in progress or held: `busy` while this tab saves its unsaved edits and opens the
+   * project as storage holds it, `unsaved` when those edits could not be saved and nothing was
+   * reopened. The other tab's notice shows both, and editing stays paused as it is for that
+   * notice.
+   */
+  takeBack: "" | "busy" | "unsaved";
   returnProblem: string;
   /** Play's note that its room started fresh to show changes made in Create. */
   returnNote: number | null;

@@ -185,6 +185,14 @@
   flex: none;
   border-bottom: 1px solid var(--hairline);
 }
+.agent-panel__review-clash {
+  flex-wrap: wrap;
+}
+.agent-panel__review-clash p {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: var(--text-sm);
+}
 .agent-panel__review h3 {
   font-size: var(--text-sm);
   margin: 0;

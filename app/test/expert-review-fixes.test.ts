@@ -27,6 +27,12 @@ import { collectStaticClosure } from "../../scripts/check-bundle-budget.ts";
 import { DEFAULT_MODELS } from "../../src/agent/modelEffort.ts";
 import { encodePngRgba } from "../../src/creative/composite.ts";
 import { loadAiSettings } from "../src/settings/aiSettings.ts";
+/** The game on one side of a change, holding a World and no other part. */
+const gameStep = (documentId: string, world: string | undefined) => ({
+  documentId,
+  world,
+  read: (key: string) => (key === "world" ? world : undefined),
+});
 
 function memoryStorage(): Storage {
   const data = new Map<string, string>();
@@ -201,7 +207,7 @@ test("F06: Gemini SSE mid-stream parser error cancels the unfinished reader befo
     );
     await assert.rejects(
       () => session.sendUserMessage("hello"),
-      /The provider stream ended before completing/,
+      /The reply from Google Gemini was cut off/,
     );
     assert.equal(cancelCalls, 1, "unfinished SSE stream must be cancelled once on parse failure");
   } finally {
@@ -361,10 +367,7 @@ test("F04: rebase arriving while snapshotForTransfer awaits is drained and appli
   });
 
   // Queue a rebase BEFORE snapshotForTransfer resolves (the exact F04 race window).
-  drafts.rebase(
-    { documentId: "img-1", world: baseWorld },
-    { documentId: "img-2", world: currentWorld },
-  );
+  drafts.rebase(gameStep("img-1", baseWorld), gameStep("img-2", currentWorld));
 
   resolveTransfer({
     blocked: false,

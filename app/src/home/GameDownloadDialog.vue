@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
- * The one Download dialog: Project file (including drafts) first, Playable game
- * (standard Sierra AGI archive) second, plus a conditional alert only when
- * compiled LOGIC exits actually target unbuilt rooms.
+ * The one Download dialog: Project file (the private backup, including drafts)
+ * first, Playable game (the standard Sierra AGI archive to share) second, plus a
+ * conditional alert only when compiled LOGIC exits actually target unbuilt rooms.
  */
 import { computed, watch } from "vue";
 import type { UnbuiltRoomExit } from "../../../src/agent/roomFlow.ts";
@@ -90,7 +90,7 @@ watch(
             <strong>Project file</strong>
             <span class="download-choice__format">ZIP</span>
           </span>
-          <small>Your last update, draft edits, saves, chats and history.</small>
+          <small>Private backup with your drafts, saves, chats and history.</small>
         </span>
         <UiIcon name="download" :size="18" class="download-choice__icon" />
       </button>
@@ -107,7 +107,7 @@ watch(
             <span class="download-choice__format">ZIP</span>
           </span>
           <small>
-            Standard Sierra AGI files from your last update. Share them or play them in a Sierra
+            Share this one. Standard Sierra AGI files from your last update, for a Sierra
             interpreter or modern engine.
           </small>
         </span>

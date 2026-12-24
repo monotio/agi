@@ -682,6 +682,56 @@ for (const reason of ["prompt", "busy", undefined] as const) {
   });
 }
 
+// Player rule: a game stuck in a pass that never returns has no moment to keep, so Resume from
+// here goes on without it, and Undo rewind is not offered for a session nobody can return to.
+for (const damaged of [false, true]) {
+  test(`Resume from here leaves a stuck game ${damaged ? "as it was when the take fails" : "without keeping it"}`, async () => {
+    const target = await bindViewGame();
+    await importGameHistory(target, { recording: RECORDING });
+    const h = makeHarness({ defer: ["historyRetain"], takeOk: () => !damaged });
+    await h.view.openHistory({ segment: 0, tick: 8 });
+    const taking = h.view.resumeFromHere();
+    await h.waitHeld("historyRetain");
+    h.release("historyRetain", { boot: null, from: null, reason: "stuck" });
+    await taking;
+    const v = h.state.historyView;
+    assert.equal(h.takes.length, 1, "the viewed moment was asked for");
+    assert.equal(h.sessionState.hold, null, "authoring is released");
+    assert.equal(h.state.powerUp.busy, false);
+    assert.equal(v.branches, 0, "Undo rewind is absent");
+    assert.equal((await loadRetainedBranches(target.locator)).length, 0);
+    assert.equal((await loadTapeOutline(target.locator))?.pending, 0, "nothing waits for recovery");
+    if (damaged) {
+      assert.equal(v.active, true, "the timeline stays open, with LIVE beside it");
+      assert.equal(v.error, "Resume from here failed.");
+      assert.equal(h.adoptions.length, 0);
+    } else {
+      assert.equal(v.active, false, "the earlier moment is the live game");
+      assert.equal(v.error, "");
+      assert.equal(h.adoptions.length, 1);
+    }
+  });
+}
+
+test("Undo rewind while the game is stuck keeps the earlier session it would return to", async () => {
+  const target = await bindViewGame();
+  await importGameHistory(target, { recording: RECORDING });
+  await stageRetainedOriginal(target, {
+    id: "before-the-loop",
+    boot: stampBoot(BOOT),
+    from: null,
+    retainedAt: 1,
+  });
+  await commitStagedOriginal(target, "before-the-loop");
+  const h = makeHarness({ defer: ["historyRetain"] });
+  const undoing = h.view.undoRewind();
+  await h.waitHeld("historyRetain");
+  h.release("historyRetain", { boot: null, from: null, reason: "stuck" });
+  await undoing;
+  assert.equal(h.restores.length, 0);
+  assert.equal((await loadRetainedBranches(target.locator)).length, 1);
+});
+
 test("a failed stage write releases the hold and asks the worker nothing", async () => {
   const target = await bindViewGame();
   await importGameHistory(target, { recording: RECORDING });

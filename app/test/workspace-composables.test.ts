@@ -29,6 +29,8 @@ import {
   loadAuthoredGameWithHistoryLifetime,
   saveAuthoredGameCapture,
 } from "../src/project/gameStorage.ts";
+/** A game with none of the parts these edits touch. */
+const noParts = (): undefined => undefined;
 
 installWebLocksFixture();
 const records = installIndexedDbFixture();
@@ -39,10 +41,26 @@ function fakeSession(name: string, documents: Record<string, ProjectContent>) {
   const listeners = new Set<() => void>();
   const draftListeners = new Set<() => void>();
   const staged: ProjectChange[] = [];
+  const draftState = { error: "", conflict: false };
+  const waitingEdits: ProjectChange[] = [];
+  const closedTabEdits: ProjectChange[] = [];
   const drafts = {
     ready: Promise.resolve(),
+    isReady: () => true,
     changes: () => staged.map((change) => ({ ...change })),
-    status: () => ({ error: "", pending: false, busy: false, canUndo: false, canRedo: false }),
+    status: () => ({
+      ...draftState,
+      pending: false,
+      busy: false,
+      canUndo: false,
+      canRedo: false,
+      waiting: waitingEdits.map(({ key }) => key),
+      unknown: [],
+      combined: [],
+      overlapping: [],
+    }),
+    waiting: () => waitingEdits.map((change) => ({ ...change })),
+    leftovers: () => closedTabEdits.map((change) => ({ ...change })),
     stage(changes: readonly ProjectChange[]) {
       staged.push(...changes);
       for (const listener of draftListeners) listener();
@@ -82,11 +100,21 @@ function fakeSession(name: string, documents: Record<string, ProjectContent>) {
     flush: async () => {},
     discard: () => {},
     staged,
+    draftState,
+    waitingEdits,
+    closedTabEdits,
+    notifyDrafts() {
+      for (const listener of draftListeners) listener();
+    },
     listenerCount: () => listeners.size,
     draftListenerCount: () => draftListeners.size,
   };
   return owner as unknown as ProjectSession & {
     staged: typeof staged;
+    draftState: typeof draftState;
+    waitingEdits: typeof waitingEdits;
+    closedTabEdits: typeof closedTabEdits;
+    notifyDrafts(): void;
     listenerCount(): number;
     draftListenerCount(): number;
   };
@@ -140,6 +168,88 @@ function harness(
     },
   };
 }
+
+// Editing pauses when the draft store says another page wrote first. The wording of a save
+// error decides nothing.
+test("a refused save pauses editing by its typed status, whatever its words", async () => {
+  const session = fakeSession("typed-conflict", { notes: "saved" });
+  const h = harness(session);
+  try {
+    await nextTick();
+    session.draftState.error = "Browser storage is full. Nothing changed in another tab.";
+    session.notifyDrafts();
+    await nextTick();
+    assert.equal(h.workspace.writeConflict.value, false);
+    assert.equal(h.workspace.editingPaused.value, false);
+    assert.equal(h.editor.error.value, session.draftState.error);
+
+    session.draftState.error = "This page fell behind. Reopen the game.";
+    session.draftState.conflict = true;
+    session.notifyDrafts();
+    await nextTick();
+    assert.equal(h.workspace.writeConflict.value, true);
+    assert.equal(h.workspace.editingPaused.value, true);
+  } finally {
+    h.scope.stop();
+  }
+});
+
+// A deleted part has no text to download. The download says in plain words which parts an
+// unsaved edit deleted, so Discard after it never forgets that the creator deleted them.
+test("Download unsaved edits names each part an unsaved edit deleted", async () => {
+  const session = fakeSession("deleted-download", {
+    "logic:1": "one",
+    "logic:2": "two",
+    "picture:2": "vis 3\nend\n",
+    notes: "saved",
+  });
+  const h = harness(session);
+  try {
+    await nextTick();
+    session.drafts().stage([{ key: "logic:2", content: null }]);
+    session.waitingEdits.push({ key: "logic:1", content: null });
+    session.closedTabEdits.push(
+      { key: "picture:2", content: null },
+      { key: "notes", content: "the closed tab's notes" },
+    );
+    session.notifyDrafts();
+    await nextTick();
+    const download = h.editor.unsavedEdits.value!();
+    assert.equal(
+      download["deleted-parts"],
+      [
+        "These parts were deleted in unsaved edits. The game still has them until you update it.",
+        "",
+        "LOGIC 2, deleted in this tab",
+        "LOGIC 1, deleted in this tab and waiting for your choice",
+        "PICTURE 2, deleted in a tab that is now closed",
+        "",
+      ].join("\n"),
+    );
+    assert.equal(download["notes-from-closed-tab"], "the closed tab's notes");
+  } finally {
+    h.scope.stop();
+  }
+});
+
+// The download holds the creator's own text for a part that waits, never the game's version.
+test("Download unsaved edits holds an edit that waits beside the game", async () => {
+  const session = fakeSession("waiting-download", {
+    "logic:1": "the game's version",
+    notes: "saved",
+  });
+  const h = harness(session);
+  try {
+    await nextTick();
+    session.waitingEdits.push({ key: "logic:1", content: "my edit" });
+    session.notifyDrafts();
+    await nextTick();
+    assert.deepEqual(h.workspace.waitingEdits.value, ["logic:1"]);
+    assert.deepEqual(h.editor.unsavedEdits.value!(), { "logic:1": "my edit" });
+  } finally {
+    h.scope.stop();
+  }
+});
 
 test("session switches clear drafts, overlays and session subscriptions", async () => {
   const first = fakeSession("first", { notes: "saved" });
@@ -329,6 +439,144 @@ function mountParts(h: ReturnType<typeof harness>) {
   h.scope.run(() => onScopeDispose(() => Reflect.deleteProperty(globalThis, "window")));
   return parts;
 }
+
+test("an open Add form reads the text as it is now, and a closed one costs nothing while typing", async (t) => {
+  const owner = openSession("workspace-guided-preview");
+  const h = harness(owner);
+  try {
+    await owner.ready;
+    await owner.drafts().ready;
+    const parts = mountParts(h);
+    h.editor.open(logicKey);
+    const shown = () => parts.guidedSnapshot.value?.read(logicKey)?.content;
+    shown();
+    const taken = t.mock.method(owner, "workingSnapshot");
+    h.workspace.edit(logicKey, "/return;");
+    shown();
+    const typing = taken.mock.callCount();
+    h.workspace.edit(logicKey, "//return;");
+    shown();
+    assert.equal(taken.mock.callCount(), typing);
+
+    parts.guidedKind.value = "response";
+    assert.equal(shown(), "//return;");
+    h.workspace.edit(logicKey, "// A comment.\nreturn;");
+    assert.equal(shown(), "// A comment.\nreturn;");
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+// Undo pressed while an Update is still saving used to do nothing. It waits for that Update and
+// then runs, so the press undoes the Update the creator was watching.
+for (const presses of [1, 2])
+  test(`Undo pressed ${presses === 1 ? "once" : "twice"} while an Update saves waits for it, then runs ${presses === 1 ? "once" : "twice"}`, async () => {
+    const owner = openSession(`workspace-undo-during-update-${presses}`);
+    const h = harness(owner);
+    const first = "// first\nreturn;";
+    const second = "// second\nreturn;";
+    try {
+      await saveDraft(owner, first);
+      await h.editor.update.value!(false);
+      assert.equal(owner.model.capture().read(logicKey)?.content, first);
+      await saveDraft(owner, second);
+      const gate = blockDraftAction(owner, "flush");
+      const update = h.editor.update.value!(false);
+      const steps: Promise<void>[] = [];
+      try {
+        await gate.waitFor(update);
+        for (let press = 0; press < presses; press++) steps.push(h.editor.step("undo"));
+        await nextTick();
+        // Nothing is undone before the Update has finished.
+        assert.equal(owner.model.capture().read(logicKey)?.content, first);
+        assert.equal(owner.workingSnapshot().read(logicKey)?.content, second);
+      } finally {
+        gate.release();
+        await update;
+        await Promise.all(steps);
+      }
+      assert.equal(h.editor.error.value, "");
+      assert.equal(h.editor.busy.value, false);
+      assert.equal(
+        owner.model.capture().read(logicKey)?.content,
+        presses === 1 ? first : originalLogic,
+      );
+      // The Update itself happened: Redo leads back to it.
+      for (let press = 0; press < presses; press++) await h.editor.step("redo");
+      assert.equal(owner.model.capture().read(logicKey)?.content, second);
+    } finally {
+      h.scope.stop();
+      owner.dispose();
+    }
+  });
+
+// The toolbar's Undo and Redo can be pressed exactly while a press would wait for the running
+// Update. During any other action a press would do nothing, so they stay disabled.
+test("a press of Undo waits only while an Update runs, and the toolbar is told so", async () => {
+  const owner = openSession("workspace-undo-waits-flag");
+  const h = harness(owner);
+  try {
+    await saveDraft(owner, "// first\nreturn;");
+    assert.equal(h.editor.stepsWait.value, false);
+    const saving = blockDraftAction(owner, "flush");
+    const update = h.editor.update.value!(false);
+    await saving.waitFor(update);
+    assert.equal(h.editor.busy.value, true);
+    assert.equal(h.editor.stepsWait.value, true);
+    saving.release();
+    await update;
+    assert.equal(h.editor.busy.value, false);
+    assert.equal(h.editor.stepsWait.value, false);
+
+    await saveDraft(owner, "// second\nreturn;");
+    const clearing = blockDraftAction(owner, "clear");
+    const discard = h.editor.discardDrafts.value!();
+    await clearing.waitFor(discard);
+    assert.equal(h.editor.busy.value, true);
+    assert.equal(h.editor.stepsWait.value, false);
+    clearing.release();
+    await discard;
+    assert.equal(h.editor.stepsWait.value, false);
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+test("Undo pressed while an Update fails undoes nothing else, and the failure shows", async () => {
+  const owner = openSession("workspace-undo-during-failed-update");
+  const h = harness(owner);
+  const first = "// first\nreturn;";
+  const second = "// second\nreturn;";
+  try {
+    await saveDraft(owner, first);
+    await h.editor.update.value!(false);
+    await saveDraft(owner, second);
+    const gate = blockDraftAction(owner, "flush");
+    const update = h.editor.update.value!(false);
+    let step: Promise<void> | undefined;
+    try {
+      await gate.waitFor(update);
+      step = h.editor.step("undo");
+    } finally {
+      gate.release(new Error("Storage refused the write"));
+      await update;
+      await step;
+    }
+    assert.equal(h.editor.busy.value, false);
+    assert.match(h.editor.error.value, /Storage refused the write/);
+    // The earlier Update stays in the game, and the edit that did not reach it stays unsaved.
+    assert.equal(owner.model.capture().read(logicKey)?.content, first);
+    assert.equal(owner.workingSnapshot().read(logicKey)?.content, second);
+    // A later Undo is an ordinary one again.
+    await h.editor.step("undo");
+    assert.equal(owner.workingSnapshot().read(logicKey)?.content, first);
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
 
 test("a second delete cannot enter the same flush and apply the part twice", async (t) => {
   const owner = openSession("workspace-delete-part");
@@ -1100,6 +1348,7 @@ test("a second tab cannot clean up the number change while the first tab still o
         operation.then(() => assert.fail("The number change did not reach the project write.")),
       ]);
       const second = openProjectDrafts({
+        read: noParts,
         projectId,
         lifetime: "initial",
         currentImage: () => owner.model.capture().documentId,

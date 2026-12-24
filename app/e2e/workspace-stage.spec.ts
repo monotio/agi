@@ -376,14 +376,16 @@ test("unused picture becomes a room in one Undo step @webkit-desktop", async ({ 
   await expect.poll(async () => (await textHook(page)).room).toBe(2);
 });
 
-test("Play enters a VIEW's room and unused VIEW can become a room", async ({ page }) => {
+test("Play enters a VIEW's room, and Undo in a room made from a PICTURE goes home", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await start(page);
   await open(page, "part-view:8");
   await expect(page.getByTestId("view-studio")).toBeVisible();
   await playRoom(page);
   await expect.poll(async () => (await textHook(page)).room).toBe(8);
-  await open(page, "part-view:9");
+  await open(page, "part-picture:9");
   await expect(page.getByTestId("workspace-unused")).toBeVisible();
   await expect(page.getByTestId("workspace-unused")).toContainText("Not used by a room yet");
   await expect(page.locator(".play-area")).toBeVisible();
@@ -553,13 +555,11 @@ for (const size of [
     await shot(page, "view");
     await open(page, "part-view:9");
     await expect(page.getByTestId("workspace-unused")).toBeVisible();
+    // Only a PICTURE can become a room: a VIEW is a thing to put in one.
+    const context = page.getByTestId("workspace-context");
+    await expect(context.getByText("Generate")).not.toHaveCount(0);
+    await expect(context.getByText("Make it a room")).toHaveCount(0);
     await shot(page, "view-unused");
-    await makeRoom(page);
-    await updateKeepPlaying(page);
-    await open(page, "part-room:3:logic");
-    await playRoom(page);
-    await expect.poll(async () => (await textHook(page)).room).toBe(3);
-    await shot(page, "view-make-room", [255, 255, 255]);
     await open(page, "part-room:8:logic");
     await expect(
       page.getByTestId("workspace-logic-editor").filter({ visible: true }),

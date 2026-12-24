@@ -1,4 +1,4 @@
-import { waitUntil } from "./async.ts";
+import { endAtPause, waitUntil } from "./async.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { providerSse } from "../../test/provider-stream.ts";
@@ -114,7 +114,7 @@ test("Genesis refuses to reseed a session whose authored work diverged from the 
     );
   });
   const session = new AgentSession(OPENAI, () => {});
-  await assert.rejects(session.startGenesis("A quiet garden."));
+  await assert.rejects(endAtPause(session, session.startGenesis("A quiet garden.")));
   assert.equal(requests, 2);
   const diverged = session.state.container.getResource("logic", 1)!;
   assert.equal(session.state.sources.logics.get(1), "return;", "the partial draft stays recorded");

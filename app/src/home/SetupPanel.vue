@@ -13,12 +13,15 @@ import CreatePanel from "./CreatePanel.vue";
 import LibraryPanel from "./LibraryPanel.vue";
 import HomeIntro from "./HomeIntro.vue";
 import UnsupportedProject from "./UnsupportedProject.vue";
-import type { UnsupportedStoredProject } from "../project/gameStorage.ts";
+import { listCachedGames, type UnsupportedStoredProject } from "../project/gameStorage.ts";
+import { askToKeepFirstGame } from "../library/keepGames.ts";
 import { emptyProject } from "./emptyProjectRoute.ts";
 import BootCard from "../ui/BootCard.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { useGameLibrary } from "../library/useGameLibrary.ts";
 import { useShell } from "../shell/useShell.ts";
+import { useShellBridge } from "../shell/shellBridge.ts";
+import { useAiSettings } from "../settings/useAiSettings.ts";
 
 /** Why Home opened instead of the game a link named (App.vue). */
 const {
@@ -39,6 +42,8 @@ const EmptyProjectStage = defineAsyncComponent(
 const { state, stopAgent, continueAgent, discardAgent, openStarterRecovery, currentGame } =
   useEngineApi();
 const shell = useShell();
+const bridge = useShellBridge();
+const { openAiSettings } = useAiSettings();
 
 /**
  * "Open starter" after a failed Create commits the prepared project and
@@ -48,7 +53,9 @@ const shell = useShell();
 async function openStarter(): Promise<void> {
   await openStarterRecovery();
   const projectId = currentGame()?.projectId;
-  if (projectId) shell.expectCreate(projectId);
+  if (!projectId) return;
+  shell.expectCreate(projectId);
+  if (state.phase !== "error") void askToKeepFirstGame(projectId, listCachedGames());
 }
 const { activeTemplate, onGameDrop } = useGameLibrary();
 const createOpen = ref(typeof location !== "undefined" && location.hash === "#create-adventure");
@@ -145,6 +152,8 @@ function onDrop(event: DragEvent): void {
         @stop="stopAgent"
         @resume="continueAgent"
         @discard="discardAgent"
+        @settings="openAiSettings($event, 'create')"
+        @activity="bridge.openDeveloperActivity()"
       />
     </GenesisShowreel>
     <div v-else class="splash-card">
@@ -164,6 +173,8 @@ function onDrop(event: DragEvent): void {
           @stop="stopAgent"
           @resume="continueAgent"
           @discard="discardAgent"
+          @settings="openAiSettings($event, 'create')"
+          @activity="bridge.openDeveloperActivity()"
         />
       </div>
     </div>

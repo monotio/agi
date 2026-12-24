@@ -26,6 +26,12 @@ async function picture(
   return studio;
 }
 
+/** Insert here, from an Items row's menu. */
+async function insertHere(page: Page, row: Locator) {
+  await row.getByRole("button", { name: "More actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Insert here", exact: true }).click();
+}
+
 /** Room 1's picture of the catalog game, whose art has groups, fills and a Marble bust. */
 async function catalog(page: Page, size = { width: 1440, height: 900 }) {
   await page.setViewportSize(size);
@@ -228,11 +234,35 @@ test("insert here on an Items row draws new shapes before it @webkit-desktop", a
   await expect(target).toBeVisible();
   const id = (await target.getAttribute("data-row"))!;
   const label = (await target.locator(".item-list__label").innerText()).trim();
+  // A row's menu shows while the pointer is on the row or the menu is open, and leaves with them.
+  const passing = rows.nth(5);
+  await passing.hover();
+  const passingMore = passing.getByRole("button", { name: "More actions", exact: true });
+  await passingMore.click();
+  await expect(page.getByRole("menuitem", { name: "Insert here", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await studio.locator(".studio__stage").hover();
+  await expect(passingMore).toBeHidden();
   // Select the row first: once shapes draw before it, the canvas stops at the
   // marker and the row, no longer drawn, wears no marks.
   await target.click();
   await expect(studio.locator('[data-role="selection"]').first()).toBeVisible();
-  await target.getByTestId("row-insert").click();
+  // The row's menu stands beside the row's count and marks, and covers none of them.
+  const more = (await target
+    .getByRole("button", { name: "More actions", exact: true })
+    .boundingBox())!;
+  for (const part of await target
+    .locator(".item-list__label, .item-list__count, .item-list__lenses, .item-list__lock")
+    .filter({ visible: true })
+    .all()) {
+    const box = (await part.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(more.x);
+  }
+  await page.screenshot({
+    path: test.info().outputPath("row-menu.png"),
+    animations: "disabled",
+  });
+  await insertHere(page, target);
   await expect(studio.locator('[data-role="selection"]')).toHaveCount(0);
   await target.hover();
   await expect(studio.locator('[data-role="hover"]')).toHaveCount(0);
@@ -466,7 +496,7 @@ for (const size of [
     // 3. Drawing earlier on purpose: insert here, the marker, Back to the end.
     const row = studio.locator('[role="treeitem"][data-row]:not([aria-expanded])').nth(3);
     await row.click();
-    await row.getByTestId("row-insert").click();
+    await insertHere(page, row);
     await expect(studio.getByTestId("scene-insert-marker")).toBeVisible();
     await shot("3-insert");
     await page

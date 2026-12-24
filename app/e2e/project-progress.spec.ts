@@ -252,7 +252,7 @@ test("the project archive moves the autosave to another browser; the game export
   const fresh = await browser.newContext();
   try {
     const other = await fresh.newPage();
-    await other.goto(page.url());
+    await other.goto("/");
     await other.getByTestId("game-zip-input").setInputFiles(savedPath);
     await expect(other.getByTestId("game-import-ready")).toContainText(
       /added to your library, with its saved progress[^()]*\.$/,

@@ -1,5 +1,6 @@
 import { formatDollars, formatSpent } from "./reportedSpend.ts";
 import type { AgentRunState } from "./agentRun.ts";
+import type { PauseKind } from "./taskPause.ts";
 
 export function taskSpendLabel(
   task: Pick<
@@ -8,7 +9,7 @@ export function taskSpendLabel(
   >,
 ): string {
   const budget = formatDollars(task.budget);
-  if (task.requests === 0) return `${budget} budget`;
+  if (task.requests === 0 && task.spent === 0) return `${budget} budget`;
   if (!task.priceKnown) return `${budget} budget · usage unavailable`;
   if ((task.usageIncomplete || task.status === "running") && task.spent === 0)
     return `${budget} budget · usage pending`;
@@ -21,4 +22,34 @@ export function taskSpendLabel(
     },
     "compact",
   );
+}
+
+export interface PauseActions {
+  /** Sends the same request again after a failure; any other pause simply goes on. */
+  readonly resume: "Continue" | "Try again" | "Continue in new chat" | null;
+  readonly settings: boolean;
+  readonly activity: boolean;
+}
+
+/** The buttons a paused task offers beside Discard: only the ones that can help. */
+export function pauseActions(pause: PauseKind | undefined): PauseActions {
+  switch (pause) {
+    case undefined:
+    case "stopped":
+    case "closed":
+    case "budget":
+    case "length":
+    case "repeating":
+      return { resume: "Continue", settings: false, activity: false };
+    case "new-chat":
+      return { resume: "Continue in new chat", settings: false, activity: false };
+    case "refused":
+      return { resume: null, settings: true, activity: false };
+    case "key":
+    case "permission":
+    case "model":
+      return { resume: "Try again", settings: true, activity: false };
+    default:
+      return { resume: "Try again", settings: false, activity: pause === "general" };
+  }
 }

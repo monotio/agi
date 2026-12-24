@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>Page not found | AGI IS HERE</title>
+    <style>
+      /* The app's colours and face (src/styles/tokens.css); this page stands alone. */
+      @font-face {
+        font-family: "AGI Geist";
+        src: url("/fonts/agi-geist-latin-3df578a8.woff2") format("woff2");
+        font-weight: 100 900;
+        font-display: swap;
+      }
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        min-height: 100vh;
+        margin: 0;
+        padding: 1.5rem;
+        box-sizing: border-box;
+        background: #070b0d;
+        color: #e6f1f2;
+        font:
+          1rem/1.5 "AGI Geist",
+          system-ui,
+          sans-serif;
+        text-align: center;
+      }
+      .mark {
+        width: 1rem;
+        height: 1rem;
+        background: #79e5e6;
+      }
+      h1 {
+        margin: 1.5rem 0 0.5rem;
+        font-size: 1.75rem;
+        line-height: 1.25;
+      }
+      p {
+        margin: 0 0 2rem;
+        color: #a9bcc0;
+      }
+      a {
+        padding: 0.75rem 1.25rem;
+        border-radius: 6px;
+        background: #79e5e6;
+        color: #071112;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      a:focus-visible {
+        outline: 2px solid #b6f5f6;
+        outline-offset: 3px;
+      }
+    </style>
+  </head>
+  <body>
+    <span class="mark" aria-hidden="true"></span>
+    <h1>Page not found</h1>
+    <p>There is nothing at this address.</p>
+    <a href="/">Go to AGI IS HERE</a>
+  </body>
+</html>

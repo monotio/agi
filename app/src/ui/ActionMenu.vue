@@ -193,7 +193,7 @@ function onMenuClick(event: MouseEvent): void {
       document.activeElement === document.body ||
       (menu.value?.contains(document.activeElement) ?? false);
     closeWithoutFocus();
-    if (focusStayedInMenu) triggerEl.value?.focus();
+    if (focusStayedInMenu) triggerEl.value?.focus({ preventScroll: true });
   });
 }
 

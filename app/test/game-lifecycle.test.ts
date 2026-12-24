@@ -72,7 +72,11 @@ test("Exit preserves the worker and session when autosave succeeds but history c
 });
 
 /** A lifecycle whose history barrier never answers — only the history choice decides Exit. */
-function exitWithSilentHistory(state: Record<string, unknown>, calls: string[]) {
+function exitWithSilentHistory(
+  state: Record<string, unknown>,
+  calls: string[],
+  options: Partial<GameLifecycleOptions> = {},
+) {
   return useGameLifecycle({
     state,
     hook: {},
@@ -104,6 +108,7 @@ function exitWithSilentHistory(state: Record<string, unknown>, calls: string[]) 
     setActiveReplaySeed: () => {},
     drainHistoryCommits: async () => {},
     nextSessionId: () => 0,
+    ...options,
   } as unknown as GameLifecycleOptions);
 }
 
@@ -132,6 +137,28 @@ test("Leave without this session's timeline exits past a pending history save", 
   assert.deepEqual(calls, ["historyEnd"]);
   await lifecycle.ejectGame({ abandonHistory: true });
   assert.deepEqual(calls, ["historyEnd", "terminate"]);
+});
+
+test("an edit made while the game leaves is saved, and Exit stays when storage refuses it", async () => {
+  const calls: string[] = [];
+  let edit = "";
+  let stored = "";
+  let refuse = true;
+  const lifecycle = exitWithSilentHistory(exitState(null), calls, {
+    drainHistoryCommits: async () => {
+      edit = "typed while leaving";
+    },
+    flushProject: async () => {
+      if (edit && refuse) throw new Error("Could not save. Retry");
+      stored = edit;
+    },
+  });
+  await assert.rejects(lifecycle.ejectGame({ abandonHistory: true }), /Could not save/);
+  assert.deepEqual(calls, [], "the game stays open with the edit");
+  refuse = false;
+  await lifecycle.ejectGame({ abandonHistory: true });
+  assert.equal(stored, "typed while leaving");
+  assert.deepEqual(calls, ["terminate"]);
 });
 
 test("Download game from a tab behind storage downloads the running game and never rolls storage back", async (t) => {
@@ -355,6 +382,13 @@ test("Exit leaves quietly when the current moment cannot be progress entryed", a
   await lifecycle.ejectGame();
   assert.deepEqual(calls, ["flush", "historyEnd", "terminate"], "the timeline is still sealed");
   assert.equal(state.leaving, false);
+});
+
+test("Exit leaves when newer progress replaced the save", async () => {
+  const { calls, state, lifecycle } = quitHarness({ status: "replaced" });
+  await lifecycle.ejectGame();
+  assert.deepEqual(calls, ["flush", "historyEnd", "terminate"]);
+  assert.equal(state.phase, "idle");
 });
 
 test("Exit still refuses when browser storage fails or the autosave times out", async () => {

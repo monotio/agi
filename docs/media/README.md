@@ -28,7 +28,7 @@ repository. They are covered by the project's [MIT license](../../LICENSE).
 
 ## In the browser
 
-These 1.2 captures use the bundled Adventure Department tutorial and Starter.
+These captures use the bundled Adventure Department tutorial and Starter.
 AI states use the deterministic stub provider; the room-building capture
 replays a recorded provider reply that writes the tutorial's own Sprite Lab
 picture. Validation, compiling and resource previews run through the real app.
@@ -50,7 +50,7 @@ picture. Validation, compiling and resource previews run through the real app.
 | [Action button](action-states-1.2.png)         | Restart, Play and Update and restart, named by their room   |
 | [Test run](test-run-1.2.png)                   | Create's game bar marks progress made there as a test       |
 | [Agent drawer](agent-drawer-1.2.png)           | The agent beside the editors, with the selection as context |
-| [Agent review](agent-review-1.2.png)           | Code differences, art previews, Approve and Reject          |
+| [Agent review](agent-review-1.2.png)           | Code differences, art previews, Apply and Reject            |
 | [AI rooms](room-setting-1.2.png)               | The game setting that lets the agent build new rooms        |
 | [A room being built](room-generation-1.2.png)  | Play waits while the agent writes the next room             |
 | [History](history-1.2.png)                     | Saved edits and checkpoint naming                           |
@@ -75,7 +75,7 @@ picture. Validation, compiling and resource previews run through the real app.
 
 ![The agent drawer with a PICTURE item as context](agent-drawer-1.2.png)
 
-![Agent proposal with resource previews and approval controls](agent-review-1.2.png)
+![Agent proposal with resource previews and Apply and Reject controls](agent-review-1.2.png)
 
 ![History with saved edits and checkpoint naming](history-1.2.png)
 

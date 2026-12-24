@@ -1,5 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type {
+  BetaContentBlock,
   BetaMessageParam,
   BetaToolResultBlockParam,
   BetaUsage,
@@ -17,11 +18,13 @@ import {
 } from "../../../src/agent/toolTransport.ts";
 import { AGI_SYSTEM_PROMPT } from "../../../src/agent/prompt.ts";
 import {
+  MODEL_CAPABILITIES,
   modelCapability,
   resolveModelEffort,
   type ModelEffort,
   DEFAULT_MODELS,
 } from "../../../src/agent/modelEffort.ts";
+import { brokenStreamError, cleanProviderText } from "./providerFailure.ts";
 import type {
   LlmConfig,
   LlmRequestTelemetry,
@@ -43,6 +46,23 @@ import {
   userActionText,
   withProviderErrors,
 } from "./llmShared.ts";
+
+/**
+ * The part of a reply that goes back on the next turn. When a model declines partway through a
+ * stream, another one continues after a `fallback` block, from the first one's text only: the
+ * first one's tool calls and reasoning must be left out. The answer's reasoning goes too, since
+ * the API accepts it only beside a `fallback` block, which saved chats do not hold.
+ * https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/server-side-fallback/responses
+ */
+function keptReply(content: readonly BetaContentBlock[]): BetaContentBlock[] {
+  const handover = content.findLastIndex((block) => block.type === "fallback");
+  if (handover < 0) return [...content];
+  return content.filter(
+    (block, index) =>
+      block.type === "text" ||
+      (index > handover && block.type !== "thinking" && block.type !== "redacted_thinking"),
+  );
+}
 
 /**
  * Creates an Anthropic multi-turn conversation with strict prompt caching.
@@ -191,6 +211,7 @@ export function createAnthropicConversation(
             ...(anthropicCapability.serverFallback ? ["server-side-fallback-2026-07-01"] : []),
             "compact-2026-01-12",
             "thinking-display-updates-2026-08-18",
+            "thinking-binding-controls-2026-08-01",
           ],
           ...(anthropicCapability.serverFallback ? { fallbacks: "default" as const } : {}),
           context_management: {
@@ -204,10 +225,23 @@ export function createAnthropicConversation(
               },
             ],
           },
-          // The notes Opus 5.5 and Sonnet 5.5 write between tool calls arrive as thinking
-          // blocks, empty without a display; the agent panel shows them.
-          ...(anthropicCapability.summarizedThinking
-            ? { thinking: { type: "adaptive" as const, display: "updates" as const } }
+          // Claude signs its reasoning for the exact prompt, tools and history before it. A
+          // release can change the prompt or a tool under a saved chat, so blocks that no
+          // longer match are dropped; an unset behavior can refuse the chat for good.
+          // https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks
+          // These models think adaptively by default, so naming the type changes nothing else.
+          ...(MODEL_CAPABILITIES[config.model || DEFAULT_MODELS.anthropic]
+            ? {
+                thinking: {
+                  type: "adaptive" as const,
+                  block_binding: { prefix_mismatch_behavior: "drop_block" as const },
+                  // The notes Opus 5.5 and Sonnet 5.5 write between tool calls arrive as
+                  // thinking blocks, empty without a display; the agent panel shows them.
+                  ...(anthropicCapability.summarizedThinking
+                    ? { display: "updates" as const }
+                    : {}),
+                },
+              }
             : {}),
           system: [
             {
@@ -252,13 +286,14 @@ export function createAnthropicConversation(
           recordUsage(anthropicUsage(usage), totalUsage);
         }
         run?.markUsageIncomplete();
-        throw error;
+        throw brokenStreamError(error, "anthropic", config.apiKey);
       } finally {
         requestSignal = undefined;
       }
     };
     const response = await withProviderErrors(
       "anthropic",
+      config.apiKey,
       () => import("@anthropic-ai/sdk"),
       () => (textOnly ? requestTextOnly(run, send) : run ? run.request(send) : send()),
     );
@@ -284,9 +319,11 @@ export function createAnthropicConversation(
     };
 
     // Save assistant response to conversation history
-    if (response.content.some((block) => block.type === "compaction" && block.content !== null))
+    const content = keptReply(response.content);
+    if (content.some((block) => block.type === "compaction" && block.content !== null))
       contextStart = messages.length;
-    messages.push({ role: "assistant", content: response.content });
+    // A refusal can arrive without a word, and an empty message would spoil every later request.
+    if (content.length) messages.push({ role: "assistant", content });
 
     if (!["end_turn", "tool_use", "stop_sequence"].includes(response.stop_reason ?? "")) {
       const reason =
@@ -302,7 +339,10 @@ export function createAnthropicConversation(
           .map((block) => block.text)
           .join("\n");
         throw new LlmRefusalError(
-          `${reason} ${explanation || response.stop_details?.explanation || ""}`.trim(),
+          cleanProviderText(
+            `${reason} ${explanation || response.stop_details?.explanation || ""}`.trim(),
+            config.apiKey,
+          ),
           usage,
           telemetry,
         );
@@ -312,7 +352,7 @@ export function createAnthropicConversation(
     let text = "";
     const toolCalls: ToolCallItem[] = [];
 
-    for (const block of response.content) {
+    for (const block of content) {
       if (block.type === "text") {
         text += block.text;
       } else if (block.type === "tool_use") {

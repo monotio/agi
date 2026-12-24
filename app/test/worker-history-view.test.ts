@@ -877,6 +877,38 @@ test("Resume here on a CGA run continues on CGA and its new segment replays", ()
   assert.equal(replay.ctx.run.engine!.pcDisplay, "cga-rgb");
 });
 
+// Player rule: the person's own AI rooms switch decides, never a recording. An imported Project
+// file brings its recordings along, and AI rooms can spend the player's budget.
+for (const enabled of [false, true]) {
+  test(`Resume here keeps AI rooms ${enabled ? "on" : "off"} whatever the recording holds`, () => {
+    const h = viewHarness(viewGame(), { rngSeed: 0xbeef, authorRooms: !enabled });
+    const { ctx, send, tick } = h;
+    tick(4);
+    send({ type: "debugWrite", id: 0, flags: [[200, 1]] });
+    tick(6);
+    send({ type: "pause", paused: true });
+    const recording = asRecording(collectSegments(h.control));
+    assert.equal(recording.segments[0]!.boot.authorRooms, !enabled, "recorded the other way");
+    send({ type: "authorRooms", enabled });
+    const viewTick = Math.max(...recording.segments[0]!.sync.map((s) => s.tick)) - 1;
+    send({ type: "historyViewStart", id: 1, recording, segment: 0, tick: viewTick });
+    const opened = finalView(h.control, 1);
+    assert.equal(opened.canResume, true, JSON.stringify(opened));
+    send({
+      type: "historyViewTake",
+      id: 2,
+      segment: 0,
+      tick: opened.tick,
+      seq: opened.seq,
+      generation: opened.generation,
+    });
+    const taken = h.control.find((m) => m.type === "historyTaken");
+    assert.ok(taken?.type === "historyTaken" && taken.ok, JSON.stringify(taken));
+    assert.equal(ctx.boot.authorRooms, enabled);
+    ctx.fns.stopTimers();
+  });
+}
+
 test("Resume here adopts the viewed moment; Back to before restores the original", () => {
   const { h, recording, lastTick } = playedSession();
   const { ctx, send, tick } = h;

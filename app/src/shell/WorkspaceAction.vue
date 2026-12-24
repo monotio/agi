@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed } from "vue";
 import { useWorkspaceEditor } from "./workspaceEditor.ts";
 import { useEngineApi } from "../engine/engineContext.ts";
 import ActionMenu from "../ui/ActionMenu.vue";
@@ -9,7 +9,7 @@ import UiIcon from "../ui/UiIcon.vue";
 import { launchAction, launchName } from "./launchAction.ts";
 const editor = useWorkspaceEditor();
 const engine = useEngineApi();
-const discardOpen = ref(false);
+const discardOpen = editor.discardAsked;
 const selectedName = computed(() =>
   launchName(editor.selectedLaunch.value, editor.launchChoices.value),
 );

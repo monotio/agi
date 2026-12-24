@@ -252,7 +252,7 @@ test("editor action tooltips bind to shared action help", () => {
     ],
     "app/src/studio/workspace/guidedActions.ts": ['"play-sound": "Sound when…"'],
     "app/src/studio/StudioToolRail.vue": [
-      'if (entry.id === "walk") return VOCABULARY.testWalk.help;',
+      'entry.id === "walk" ? `${title} · ${VOCABULARY.testWalk.help}` : title',
       "label: VOCABULARY.testWalk.label",
       ':title="toolTitle(entry)"',
     ],

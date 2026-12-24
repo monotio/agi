@@ -577,6 +577,28 @@ export function containerFromResources(
 }
 
 /**
+ * Every resource of one kind, by number, for code that walks a whole game. An indexed slot whose
+ * record cannot be read carries no resource: original releases ship such entries
+ * (docs/testing.md, "Fixture notes"), and the interpreter reads a record only when a logic loads
+ * it. Code that is asked for one resource calls `getResource`, which says what is wrong.
+ */
+export function readableResources(
+  container: GameContainer,
+  kind: ResourceKind,
+): Map<number, Uint8Array> {
+  const resources = new Map<number, Uint8Array>();
+  for (let num = 0; num < INITIAL_DIRECTORY_ENTRIES; num++) {
+    try {
+      const payload = container.getResource(kind, num);
+      if (payload) resources.set(num, payload);
+    } catch {
+      continue;
+    }
+  }
+  return resources;
+}
+
+/**
  * Return an independent packed image of the currently indexed resources.
  * Valid records retain their encoding; damaged records keep their directory
  * entries and indexed bytes, so loading them still reports the same corruption.

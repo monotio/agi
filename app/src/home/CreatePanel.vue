@@ -22,6 +22,7 @@ import { useShell } from "../shell/useShell.ts";
 import { gameHash } from "../shell/shellRoute.ts";
 import type { NewGameChoice } from "./newGameChoice.ts";
 import type { StarterKind } from "../../../src/authoring/starterProject.ts";
+import { askToKeepFirstGame } from "../library/keepGames.ts";
 import { openEmptyProject } from "./emptyProjectRoute.ts";
 import type { ProjectId } from "../../../src/gameIdentity.ts";
 
@@ -38,6 +39,7 @@ const {
   libraryActionError,
   libraryActionBusy,
   selectedProjectId,
+  savedGames,
 } = useGameLibrary();
 const shell = useShell();
 const engine = useEngineApi();
@@ -61,7 +63,9 @@ async function onLocalCreated(projectId: ProjectId, kind: StarterKind): Promise<
   const intent = ++opening;
   loadFailure.value = undefined;
   engine.setProjectMode("create");
+  const retried = savedGames.value.some((game) => game.projectId === projectId);
   refreshLibrary(projectId);
+  if (!retried) void askToKeepFirstGame(projectId, savedGames.value);
   if (kind === "blank") {
     await openEmptyProject(
       projectId,

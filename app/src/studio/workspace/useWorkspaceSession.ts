@@ -20,6 +20,7 @@ import type { ComputedRoomRemovalReview } from "../../project/projectSessionCore
 import type { ProjectSession } from "../../project/projectSession.ts";
 import { soundProjectChanges } from "../sound/soundEdits.ts";
 import { parseWordsTok } from "../../../../src/logic/words.ts";
+import { documentLabel } from "../../../../src/logic/numberedLabels.ts";
 import { readInventoryObjects } from "../../../../src/authoring/inventory.ts";
 import { derivedLogicSource } from "../logic/logicWorkspace.ts";
 import { createWorkspacePending } from "./workspacePending.ts";
@@ -60,7 +61,17 @@ export interface WorkspaceSessionHooks {
 interface WorkspaceConnection {
   readonly owner: ProjectSession;
   readonly pendingWorldEdits: Set<WorldEdit>;
+  /** Undo and Redo pressed while an Update or another step ran, in the order pressed. */
+  readonly waitingSteps: WaitingStep[];
+  /** The running Update or step that the waiting steps follow. */
+  stepHost: symbol | undefined;
   finishRenumber?: () => Promise<void>;
+}
+
+interface WaitingStep {
+  readonly direction: "undo" | "redo";
+  readonly review: ComputedRoomRemovalReview | undefined;
+  readonly done: () => void;
 }
 
 interface WorldEdit {
@@ -112,7 +123,10 @@ export function useWorkspaceSession(input: {
     () =>
       [...(getConnection()?.pendingWorldEdits ?? [])].findLast((edit) => edit.launches)?.launches,
   );
-  /** Notes render before the project opens; until then they have no stored text to edit. */
+  /**
+   * The project and its unsaved edits have loaded. Text typed sooner would start from the game's
+   * own version and take the place of the unsaved one.
+   */
   const sessionOpen = ref(false);
   const madeRoomArt: Record<string, string> = {};
   const coordinatedChanges = new Map<string, readonly ProjectChange[]>();
@@ -131,6 +145,16 @@ export function useWorkspaceSession(input: {
   let unsubscribe: (() => void) | undefined;
   let retired = false;
   const writeConflict = ref(false);
+  /** Parts whose unsaved edit waits because the game changed the same part. */
+  const waitingEdits = shallowRef<readonly string[]>([]);
+  /** Text parts whose unsaved edit was combined with a change the game made. */
+  const combinedEdits = shallowRef<readonly string[]>([]);
+  /** Waiting parts for which the app only knows that the two versions differ. */
+  const unknownEdits = shallowRef<readonly string[]>([]);
+  /** Parts with another version of their edit that a closed tab left in this browser. */
+  const closedTabEdits = shallowRef<readonly string[]>([]);
+  /** Documents merged with the game's where the creator's version of an entry stayed. */
+  const overlappingEdits = shallowRef<readonly string[]>([]);
   const editingPaused = computed(() => writeConflict.value || engine.state.otherTab);
   watch(
     editingPaused,
@@ -185,6 +209,7 @@ export function useWorkspaceSession(input: {
     const active = connection.value;
     if (owner.closed) {
       busyActions.clear();
+      hostingSteps.value = false;
       active?.pendingWorldEdits.clear();
     }
     const capture = owner.capture();
@@ -209,8 +234,7 @@ export function useWorkspaceSession(input: {
     } else if (Object.keys(traceUnderlays.value).length) traceUnderlays.value = {};
     const draftStatus = owner.drafts().status();
     const savingWorld = !!active?.pendingWorldEdits.size;
-    writeConflict.value =
-      capture.save.state === "conflict" || draftStatus.error.includes("another tab");
+    writeConflict.value = capture.save.state === "conflict" || draftStatus.conflict;
     editor.readOnly.value = editingPaused.value;
     editor.pendingChanges.value =
       savingWorld ||
@@ -261,17 +285,25 @@ export function useWorkspaceSession(input: {
       }
       session = next;
       const active: WorkspaceConnection | undefined = next
-        ? { owner: next, pendingWorldEdits: shallowReactive(new Set<WorldEdit>()) }
+        ? {
+            owner: next,
+            pendingWorldEdits: shallowReactive(new Set<WorldEdit>()),
+            waitingSteps: [],
+            stepHost: undefined,
+          }
         : undefined;
       connection.value = active;
       busyActions.clear();
-      sessionOpen.value = session !== null;
+      hostingSteps.value = false;
+      sessionOpen.value = next?.drafts().isReady() ?? false;
       historySummary.update(undefined);
       optimistic.value = {};
       deletedParts.value = [];
       groupMetadata.value = { world: undefined, bindings: undefined };
       draftKeys = "";
       draftMembership.value = [];
+      waitingEdits.value = overlappingEdits.value = unknownEdits.value = [];
+      combinedEdits.value = [];
       draftError = "";
       sessionRef.value = next;
       if (active) {
@@ -283,12 +315,16 @@ export function useWorkspaceSession(input: {
         });
         void drafts.ready
           .then(() => {
-            if (ownsConnection(active)) draftChanged(true);
+            if (!ownsConnection(active)) return;
+            sessionOpen.value = true;
+            draftChanged(true);
           })
           .catch((cause: unknown) => {
             if (!ownsConnection(active)) return;
             editor.error.value = cause instanceof Error ? cause.message : String(cause);
             editor.readOnly.value = writeConflict.value = true;
+            // Editing is paused from here. Nothing is left to wait for.
+            sessionOpen.value = true;
           });
       }
     }
@@ -419,12 +455,37 @@ export function useWorkspaceSession(input: {
 
   const imageBusy = ref(false);
   const busyActions = shallowReactive(new Set<symbol>());
-  const actionBusy = computed(() => busyActions.size > 0);
-  function beginAction(active: WorkspaceConnection): () => void {
+  const actionBusy = computed(
+    () => busyActions.size > 0 || (connection.value !== undefined && !sessionOpen.value),
+  );
+  /** An Update or a history step of this connection is running and takes presses of Undo. */
+  const hostingSteps = ref(false);
+  /**
+   * Marks an action as running until the returned function is called. An Update or a history
+   * step hosts the Undo and Redo pressed while it runs: when it ends well the first of them
+   * runs and hosts the rest, and when it fails they end with it, so a press never undoes
+   * something other than what the creator was watching.
+   */
+  function beginAction(
+    active: WorkspaceConnection,
+    hostsSteps = false,
+  ): (failed?: boolean) => void {
     const token = Symbol();
     busyActions.add(token);
-    return () => {
-      if (ownsConnection(active)) busyActions.delete(token);
+    if (hostsSteps) {
+      active.stepHost = token;
+      hostingSteps.value = true;
+    }
+    return (failed = false) => {
+      const current = ownsConnection(active);
+      if (current) busyActions.delete(token);
+      if (active.stepHost !== token) return;
+      active.stepHost = undefined;
+      if (current) hostingSteps.value = false;
+      const next =
+        current && !failed && !busyActions.size ? active.waitingSteps.shift() : undefined;
+      if (next) void runStep(active, next.direction, next.review).then(next.done);
+      else for (const step of active.waitingSteps.splice(0)) step.done();
     };
   }
   function changedPartKeys(changes: readonly ProjectChange[], fallback = true): string[] {
@@ -479,9 +540,11 @@ export function useWorkspaceSession(input: {
   }
   const pendingParts = createWorkspacePending((change) => changedPartKeys([change], false));
   watch(
-    [actionBusy, imageBusy],
-    ([action, image]) => {
+    [actionBusy, imageBusy, hostingSteps, editingPaused],
+    ([action, image, hosting, paused]) => {
       editor.busy.value = action || image;
+      // The same conditions under which `stepHistory` lets a press wait.
+      editor.stepsWait.value = action && hosting && !image && !paused;
     },
     { flush: "sync" },
   );
@@ -510,8 +573,10 @@ export function useWorkspaceSession(input: {
       .join("\0");
     const membershipChanged = keys !== draftKeys;
     const parts = pendingParts.parts(snapshot.value, changes);
-    if (parts.slice().sort().join("\0") !== draftMembership.value.slice().sort().join("\0"))
-      draftMembership.value = parts;
+    // A part whose edit waits is listed and marked like any part with an unsaved edit.
+    const listed = [...new Set([...parts, ...drafts.status().waiting])];
+    if (listed.slice().sort().join("\0") !== draftMembership.value.slice().sort().join("\0"))
+      draftMembership.value = listed;
     const contentChanged = changes.some(
       ({ key, content }) => content !== null && optimistic.value[key] !== content,
     );
@@ -525,7 +590,19 @@ export function useWorkspaceSession(input: {
     editor.canRedo.value = navigation.canRedo;
     if (!state.error && editor.error.value === draftError) editor.error.value = "";
     draftError = state.error;
-    editor.changeCount.value = parts.length;
+    if (state.waiting.join("\0") !== waitingEdits.value.join("\0"))
+      waitingEdits.value = state.waiting;
+    if (state.combined.join("\0") !== combinedEdits.value.join("\0"))
+      combinedEdits.value = state.combined;
+    if (state.unknown.join("\0") !== unknownEdits.value.join("\0"))
+      unknownEdits.value = state.unknown;
+    const left = drafts.leftovers().map(({ key }) => key);
+    if (left.join("\0") !== closedTabEdits.value.join("\0")) closedTabEdits.value = left;
+    if (state.overlapping.join("\0") !== overlappingEdits.value.join("\0"))
+      overlappingEdits.value = state.overlapping;
+    // A waiting edit is unsaved work too: it counts, so Discard stays within reach.
+    const pendingCount = new Set([...parts, ...state.waiting]).size;
+    editor.changeCount.value = pendingCount;
     const context = ["words", "inventory", "bindings"].map(
       (key, index) => next[key] ?? languageBase.value[index],
     );
@@ -555,12 +632,12 @@ export function useWorkspaceSession(input: {
             ? "Saving…"
             : state.pending || state.busy
               ? "Draft saving…"
-              : parts.length
+              : pendingCount
                 ? "Draft saved"
                 : "Saved";
     if (state.error) {
       editor.error.value = state.error;
-      if (state.error.includes("another tab")) {
+      if (state.conflict) {
         editor.readOnly.value = writeConflict.value = true;
       }
     }
@@ -590,14 +667,27 @@ export function useWorkspaceSession(input: {
     review?: ComputedRoomRemovalReview,
   ): Promise<void> {
     const active = getConnection();
-    if (!active || editor.busy.value || editingPaused.value) return;
+    if (!active || imageBusy.value || editingPaused.value) return;
+    if (actionBusy.value) {
+      if (active.stepHost === undefined) return;
+      return new Promise((done) => active.waitingSteps.push({ direction, review, done }));
+    }
+    return runStep(active, direction, review);
+  }
+  async function runStep(
+    active: WorkspaceConnection,
+    direction: "undo" | "redo",
+    review?: ComputedRoomRemovalReview,
+  ): Promise<void> {
     const { owner } = active;
-    const finish = beginAction(active);
-    editor.updatedParts.value = 0;
-    editor.updateResult.value = "";
-    editor.save.value = "Saving…";
-    editor.error.value = "";
+    const finish = beginAction(active, true);
+    let failed = true;
     try {
+      if (editingPaused.value) return;
+      editor.updatedParts.value = 0;
+      editor.updateResult.value = "";
+      editor.save.value = "Saving…";
+      editor.error.value = "";
       if (active.pendingWorldEdits.size) {
         await flushWriteBuffers(active);
         requireConnection(active);
@@ -610,6 +700,9 @@ export function useWorkspaceSession(input: {
         return;
       }
       editor.removalReview.value = undefined;
+      failed = !["committed", "draft", "unchanged", "restartRequired"].includes(
+        outcome?.status ?? "unchanged",
+      );
       if (outcome?.status === "diagnostics") {
         const problem =
           outcome.diagnostics.find(
@@ -628,10 +721,11 @@ export function useWorkspaceSession(input: {
             outcome.diagnostics.find((d) => d.severity === "error")?.message) ||
           "This change needs a fresh room. Return to the room and retry.";
     } catch (cause) {
+      failed = true;
       if (ownsConnection(active) && !writeConflict.value)
         editor.error.value = cause instanceof Error ? cause.message : String(cause);
     } finally {
-      finish();
+      finish(failed);
     }
   }
   editor.historyStep.value = stepHistory;
@@ -658,14 +752,18 @@ export function useWorkspaceSession(input: {
     const { owner } = active;
     const source = owner.drafts();
     const version = source.editVersion();
+    // An edit that waits for the creator's choice is no part of this Update and keeps its record.
+    const applied = source.changes().map(({ key }) => key);
     return async () => {
       requireConnection(active);
       await owner.flush();
       requireConnection(active);
       const current = owner.drafts();
-      if (current === source || move !== undefined) await current.clear(version, move);
+      // A number change takes every edit it carried; the store keeps a waiting edit out of it.
+      if (move !== undefined) await current.clear(version, move);
+      else if (current === source) await current.clear(version, undefined, applied);
       // An ordinary Update starts a fresh draft history in the remix.
-      else if (source.editVersion() === version) await current.clear(0, move);
+      else if (source.editVersion() === version) await current.clear(0, undefined, applied);
     };
   }
   /** A failed write leaves the accepted move's cleanup available to the next flush. */
@@ -703,7 +801,8 @@ export function useWorkspaceSession(input: {
     const beginning =
       editor.actionBeginning.value || launchOverride === "beginning" || launchId === "beginning";
     const fromMyGame = !beginning && launchId === "my-game";
-    const finish = beginAction(active);
+    const finish = beginAction(active, true);
+    let failed = true;
     let pause: RuntimePauseLease | undefined;
     try {
       if (restartRoom) {
@@ -739,8 +838,11 @@ export function useWorkspaceSession(input: {
           requireConnection(active);
         }
         editor.phonePlaytest.value = !(updateHooks.debugStopped?.() ?? false);
+        failed = false;
         return;
       }
+      // The note about the Update before this one would otherwise show while this one saves.
+      editor.updateResult.value = "";
       const updatedParts = pendingParts.parts(snapshot.value, changes).length;
       const waiting = engine.state.modal !== null || engine.state.waitingForKey;
       const saveUpdate = prepareUpdateSave(active);
@@ -787,17 +889,20 @@ export function useWorkspaceSession(input: {
 
       refresh();
       draftChanged(true);
+      failed = false;
     } catch (cause) {
+      failed = true;
       if (ownsConnection(active) && !writeConflict.value)
         editor.error.value = cause instanceof Error ? cause.message : String(cause);
     } finally {
       try {
         pause?.release();
       } catch (cause) {
+        failed = true;
         if (ownsConnection(active) && !editor.error.value)
           editor.error.value = cause instanceof Error ? cause.message : String(cause);
       } finally {
-        finish();
+        finish(failed);
       }
     }
   }
@@ -813,6 +918,8 @@ export function useWorkspaceSession(input: {
       editor.problemCount.value = 0;
       editor.error.value = "";
       draftChanged(true);
+      // Discarding a closed tab's edit ends the pause it caused.
+      refresh();
     } finally {
       finish();
     }
@@ -892,6 +999,7 @@ export function useWorkspaceSession(input: {
     const done = (async () => {
       // Each edit can proceed after a refusal. Actions waiting for these writes still see it.
       await previous?.done.catch(() => {});
+      if (!sessionOpen.value) await owner.drafts().ready;
       requireConnection(active);
       if (editingPaused.value)
         throw new Error("Editing is paused. Try again when editing resumes.");
@@ -942,9 +1050,52 @@ export function useWorkspaceSession(input: {
       return JSON.stringify(renameRoomTitle({ ...world, rooms: world.rooms ?? {} }, room, title));
     });
   }
+  /** Keep one version of a part whose unsaved edit waited beside the game's. */
+  function chooseWaitingEdit(key: string, version: "edit" | "game"): void {
+    const active = getConnection();
+    if (!active || editingPaused.value || actionBusy.value) return;
+    try {
+      active.owner.drafts().choose(key, version);
+      editor.error.value = "";
+      editor.updatedParts.value = 0;
+      draftChanged(true);
+    } catch (cause) {
+      editor.error.value = cause instanceof Error ? cause.message : String(cause);
+    }
+  }
+  /** Set a combined text apart again: the creator's own text then waits beside the game's. */
+  function separateCombinedEdit(key: string): void {
+    const active = getConnection();
+    if (!active || editingPaused.value || actionBusy.value) return;
+    try {
+      active.owner.drafts().separate(key);
+      editor.error.value = "";
+      draftChanged(true);
+    } catch (cause) {
+      editor.error.value = cause instanceof Error ? cause.message : String(cause);
+    }
+  }
+  /** Stage typed changes. A change that reaches a waiting part is refused, and says so. */
+  function stageEdits(
+    owner: ProjectSession,
+    changes: readonly ProjectChange[],
+    transaction = false,
+  ): boolean {
+    const drafts = owner.drafts();
+    try {
+      if (transaction) drafts.stageTransaction(changes);
+      else drafts.stage(changes);
+      return true;
+    } catch (cause) {
+      const waiting = drafts.status().waiting;
+      if (!changes.some(({ key }) => waiting.includes(key))) throw cause;
+      editor.error.value = cause instanceof Error ? cause.message : String(cause);
+      return false;
+    }
+  }
   function edit(key: string, value: ProjectContent, transaction = false): void {
     const active = getConnection();
-    if (!active || editingPaused.value) return;
+    if (!active || editingPaused.value || !sessionOpen.value) return;
     const { owner } = active;
     const before = content(key);
     if (typeof before === "string" && before === value) return;
@@ -974,8 +1125,7 @@ export function useWorkspaceSession(input: {
     editor.error.value = "";
     buildErrorLocation.value = undefined;
     const changes = editorChanges(key, value);
-    if (transaction) owner.drafts().stageTransaction(changes);
-    else owner.drafts().stage(changes);
+    if (!stageEdits(owner, changes, transaction)) return;
     const next = { ...optimistic.value };
     for (const change of changes) if (change.content !== null) next[change.key] = change.content;
     optimistic.value = next;
@@ -987,13 +1137,12 @@ export function useWorkspaceSession(input: {
   }
   function editSound(key: string, bytes: Uint8Array, tempo: number): void {
     const active = getConnection();
-    if (!active || editingPaused.value) return;
+    if (!active || editingPaused.value || !sessionOpen.value) return;
     soundTempos.set(bytes, tempo);
     if (soundTempo(key) === tempo) edit(key, bytes);
     else {
       editor.error.value = "";
-      active.owner.drafts().stage(editorChanges(key, bytes));
-      draftChanged(true);
+      if (stageEdits(active.owner, editorChanges(key, bytes))) draftChanged(true);
     }
   }
   function soundTempo(key: string): number {
@@ -1223,14 +1372,37 @@ export function useWorkspaceSession(input: {
     document.addEventListener("visibilitychange", visibilityChanged);
 
   const unsavedEditsCallback = () => {
-    const buffers = {
+    const buffers: Record<string, ProjectContent> = {
       ...(session?.saveStatus().state === "saved" ? {} : snapshot.value?.documents()),
       ...optimistic.value,
     };
+    // A deleted part has no text to hold, so the download names it.
+    const deleted = deletedParts.value.map((key) => `${documentLabel(key)}, deleted in this tab`);
+    // An edit that waits is the creator's own text, kept apart from the game's part.
+    for (const { key, content } of session?.drafts().waiting() ?? [])
+      if (content !== null) buffers[key] = content;
+      else deleted.push(`${documentLabel(key)}, deleted in this tab and waiting for your choice`);
     for (const [key, value] of Object.entries(buffers))
       if (key.startsWith("sound:"))
         for (const change of editorChanges(key, value, buffers["music"]))
           buffers[change.key] = change.content!;
+    // A closed tab's other version of an edit travels beside the one this page shows.
+    const versions: Record<string, number> = {};
+    for (const { key, content } of session?.drafts().leftovers() ?? []) {
+      if (content === null) {
+        deleted.push(`${documentLabel(key)}, deleted in a tab that is now closed`);
+        continue;
+      }
+      const version = (versions[key] = (versions[key] ?? 0) + 1);
+      buffers[`${key}-from-closed-tab${version > 1 ? `-${version}` : ""}`] = content;
+    }
+    if (deleted.length > 0)
+      buffers["deleted-parts"] = [
+        "These parts were deleted in unsaved edits. The game still has them until you update it.",
+        "",
+        ...deleted,
+        "",
+      ].join("\n");
     return buffers;
   };
   editor.unsavedEdits.value = unsavedEditsCallback;
@@ -1282,6 +1454,13 @@ export function useWorkspaceSession(input: {
     editorEpoch,
     sessionOpen,
     writeConflict,
+    waitingEdits,
+    unknownEdits,
+    closedTabEdits,
+    combinedEdits,
+    overlappingEdits,
+    chooseWaitingEdit,
+    separateCombinedEdit,
     editingPaused,
     actionBusy,
     imageBusy,

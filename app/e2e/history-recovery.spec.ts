@@ -4,10 +4,13 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./test.ts";
 import { readFile } from "node:fs/promises";
 import { readGameZip } from "../src/archive/gameZip.ts";
+import { promptGame } from "./promptGame.ts";
 import {
   downloadFromSettings,
+  gameHint,
   isolateStorage,
   openGameOptions,
+  savedGameCard,
   textHook,
   waitForCycles,
 } from "./engineProbe.ts";
@@ -36,6 +39,34 @@ async function boot(page: Page): Promise<void> {
   // The worker's existing readiness check precedes the room assertion.
   await waitForCycles(page, 3);
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
+}
+
+/** The stored game's tape becomes the pre-1.0 whole-tape layout; returns its key. */
+function makeTimelineOld(page: Page): Promise<string> {
+  return page.evaluate(
+    () =>
+      new Promise<string>((resolve, reject) => {
+        const open = indexedDB.open("monotio-agi-projects");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const store = open.result.transaction("projects", "readwrite").objectStore("projects");
+          const keys = store.getAllKeys();
+          keys.onsuccess = () => {
+            const head = (keys.result as string[]).find(
+              (k) => k.startsWith("history/") && k.split("/").length === 2,
+            )!;
+            store.put({
+              format: "monotio.agi.history",
+              version: 1,
+              projectId: head,
+              recording: { segments: [] },
+              committed: {},
+            });
+            resolve(head);
+          };
+        };
+      }),
+  );
 }
 
 async function download(page: Page) {
@@ -100,7 +131,7 @@ test("blocked stores still download current game and progress entry with explici
   const fresh = await browser.newContext();
   try {
     const imported = await fresh.newPage();
-    await imported.goto(page.url());
+    await imported.goto("/");
     await imported.getByTestId("game-zip-input").setInputFiles(result.path);
     await expect(imported.getByText(/added to your library.*Keep the original ZIP/)).toBeVisible();
     await imported.getByTestId("btn-resume-cached").click();
@@ -201,6 +232,100 @@ test("Exit keeps the game playable after history failure and succeeds after stor
   });
 });
 
+// Rule: Reload in the notice about the app leaves only when this session's play history is
+// stored, as Exit does. While it cannot be stored the page stays, says why and the game plays on.
+test("Reload for a new version stays while play history cannot be stored, and leaves once it can", async ({
+  page,
+}) => {
+  await boot(page);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    const probe = window as unknown as { refuseHistory: boolean; stayed: boolean };
+    probe.refuseHistory = probe.stayed = true;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (
+        probe.refuseHistory &&
+        (value as { projectId?: string }).projectId?.startsWith("history/")
+      )
+        throw new Error("Injected history write refusal");
+      return key === undefined ? put.call(this, value) : put.call(this, value, key);
+    };
+    // A part of the app that fails to load raises the notice.
+    window.dispatchEvent(new Event("vite:preloadError"));
+  });
+  const notice = page.getByTestId("stale-version-notice");
+  const reload = notice.getByRole("button", { name: "Reload", exact: true });
+  await reload.click();
+  await expect(page.getByTestId("stale-version-problem")).toHaveText(
+    "Your latest work isn't saved yet. This session's rewind timeline could not be saved. Try Reload again, or reload the page yourself to leave without the timeline.",
+    { timeout: 15_000 },
+  );
+  await page.screenshot({
+    path: test.info().outputPath("reload-history-unsaved.png"),
+    animations: "disabled",
+  });
+  // The page is the one that was open, and the game plays on.
+  expect(await page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed)).toBe(true);
+  await waitForCycles(page, 2);
+
+  await page.evaluate(() => {
+    (window as unknown as { refuseHistory: boolean }).refuseHistory = false;
+  });
+  const reloaded = page.waitForEvent("load", { timeout: 20_000 });
+  await reload.click();
+  await reloaded;
+  // The new page opens the game again, and nothing is owed to storage.
+  await waitForCycles(page, 2);
+  await expect(page.getByTestId("history-unsaved")).toBeHidden();
+  await expect(page.getByTestId("stale-version-notice")).toBeHidden();
+});
+
+// Rule: Reload leaves only when the game's position or its play history holds the latest play.
+test("Reload for a new version stays while neither the position nor the timeline can be stored", async ({
+  page,
+}) => {
+  await isolateStorage(page);
+  await page.goto("/");
+  await page.getByTestId("game-zip-input").setInputFiles({
+    name: "prompt.zip",
+    mimeType: "application/zip",
+    buffer: promptGame(),
+  });
+  const play = savedGameCard(page, "prompt").getByTestId("btn-resume-cached");
+  await play.click();
+  await waitForCycles(page, 3);
+  await openGameOptions(page, "settings-menu");
+  await page.getByTestId("btn-exit").click();
+  await expect(play).toBeVisible({ timeout: 15_000 });
+  await makeTimelineOld(page);
+  await play.click();
+  await expect(page.getByTestId("history-blocked")).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId("input-line").fill("look");
+  await page.getByTestId("input-line").press("Enter");
+  await expect(await gameHint(page, "prompt-hint")).toBeVisible();
+  await page.evaluate(() => {
+    (window as unknown as { stayed: boolean }).stayed = true;
+    window.dispatchEvent(new Event("vite:preloadError"));
+  });
+  const reload = page
+    .getByTestId("stale-version-notice")
+    .getByRole("button", { name: "Reload", exact: true });
+  await reload.click();
+  await expect(page.getByTestId("stale-version-problem")).toHaveText(
+    "Your latest work isn't saved yet. This session's rewind timeline could not be saved. Try Reload again, or reload the page yourself to leave without the timeline.",
+    { timeout: 15_000 },
+  );
+  expect(await page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed)).toBe(true);
+
+  // Once the question is answered the position can be saved, and Reload leaves.
+  await page.keyboard.type("7");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("prompt-hint")).toBeHidden();
+  const reloaded = page.waitForEvent("load", { timeout: 20_000 });
+  await reload.click();
+  await reloaded;
+});
+
 test("a stored timeline this version cannot extend says so once, never blocks Exit, and a new timeline can start", async ({
   page,
 }) => {
@@ -213,30 +338,7 @@ test("a stored timeline this version cannot extend says so once, never blocks Ex
   await boot(page);
   await exit();
   // Between sessions, the game's tape becomes the pre-1.0 whole-tape layout.
-  const key = await page.evaluate(
-    () =>
-      new Promise<string>((resolve, reject) => {
-        const open = indexedDB.open("monotio-agi-projects");
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const store = open.result.transaction("projects", "readwrite").objectStore("projects");
-          const keys = store.getAllKeys();
-          keys.onsuccess = () => {
-            const head = (keys.result as string[]).find(
-              (k) => k.startsWith("history/") && k.split("/").length === 2,
-            )!;
-            store.put({
-              format: "monotio.agi.history",
-              version: 1,
-              projectId: head,
-              recording: { segments: [] },
-              committed: {},
-            });
-            resolve(head);
-          };
-        };
-      }),
-  );
+  const key = await makeTimelineOld(page);
   await play.click();
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
   // The session's first batch meets the old record: one calm, permanent message.

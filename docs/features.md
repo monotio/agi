@@ -13,6 +13,7 @@ workspace and an AI co-author, running in the browser.
 - **Watch a walkthrough, then take over.** Pause, scrub the timeline, and choose **Take control** at any point.
 - **Rewind.** Every session records itself. Return to any earlier moment and carry on from there.
 - **Resume.** Autosave picks up where you left off, beside the game's own Save and Restore.
+- **Links to games.** A link to a game in the site's own list adds it and starts playing.
 - **Adventure Department.** A three-room playable tutorial about how these games are made: repair a picture, wake an actor and sort out a clerk's Priority.
 - **CRT display and full screen.** Adjustable scanlines and curved glass down to **CRT: Off** for exact 320 × 200 pixels, original monitor proportions or square pixels, and a **Full screen** button under the game.
 - **Keyboard, mouse, touch and gamepads.** Two arrow keys pressed together walk diagonally (**Settings → Advanced… → Arrow diagonals**), clicking or tapping the picture walks the hero there on PC as well as Amiga and IIgs (**Settings → Advanced… → Click to walk**), connected gamepads follow joystick controls, and phone play offers an on-screen pad with function and modified keys plus first-tap sound unlock (playing through the iPhone silent switch).
@@ -33,6 +34,7 @@ workspace and an AI co-author, running in the browser.
 
 - **Edit beside the running game.** Pictures, characters, code, words and sounds open next to the stage. See [The Create workspace](create.md).
 - **Update while you play.** **Update and keep playing** changes the game without losing your moment; **Update and restart** re-enters the room. A source error leaves the last working build running.
+- **Endless loops are named.** When a LOGIC repeats forever, the game stands still and a note names the LOGIC, so you can fix it.
 - **Open an existing game.** LOGIC and PICTURE resources disassemble into editable source. LOGIC re-assembles to the same bytecode.
 - **Four ways to start.** **Starter**, **Boilerplate**, **Blank** or **Create with AI**. The template is ordinary code you can change or replace.
 - **Plain AGI output.** Authored games are standard AGI 2.936 bytecode with no custom opcodes.
@@ -56,7 +58,8 @@ workspace and an AI co-author, running in the browser.
 - **Rooms that appear as you walk.** Walk into an unbuilt room and play pauses while the agent writes it, then the hero walks in. The setting is per game.
 - **Change the game while you stand in it.** Ask for an alligator in the moat and the agent rewrites the game's bytecode to put it there.
 - **Real AGI resources and autonomous AI art.** The agent writes logic, vector pictures with priority and control lines, animated views, vocabulary, inventory and sound. With an **Images** key configured in **AI settings**, it can also generate raster art with OpenAI or Google Gemini (including Nano Banana 3 native transparency), vectorize scenes with 2.5D depth priority and build a four-direction walk from one sheet of artwork, alongside reference-art and cel-sheet tools in the editors.
-- **Review before it lands.** Previews of pictures, frames, sounds and source differences apply as one History step. Auto-approve is available per session.
+- **Review before it lands.** Previews of pictures, frames, sounds and source differences apply as one History step. Auto-approve is available per session. **Undo this** takes an applied change back and **Redo** brings it again.
+- **Work that survives interruptions.** A task that stops, fails or is left by a closed page keeps its edits, with **Continue** and **Discard**.
 - **Animation review.** Play both versions of a VIEW in sync, step through poses and overlay cels before applying an edit. Answers to questions asked during the edit stay in the conversation after review.
 - **Self-checking handover.** Compiler messages, rendered previews, playtests and stored game tests run before handover. A failing test needs a stated reason before the agent can finish.
 - **Bring your own key.** OpenAI, Anthropic or Google Gemini (including Gemini 4), called straight from the browser with no backend server. Each task has a budget you set and shows what the provider reports as spent. See [Building with AI](ai.md) and [Security](../SECURITY.md).
@@ -67,10 +70,10 @@ workspace and an AI co-author, running in the browser.
 
 - **Zero-dependency engine.** Runs in a browser Web Worker or Node, with host access injected.
 - **LOGIC language server.** `agi-language-server` gives any LSP editor the same code intelligence as the app, including project-wide rename. See [Editor setup](editor-setup.md).
-- **Exports.** A private **Project file** can carry unfinished drafts to another browser. A **Playable game** ZIP shares the last update as standard Sierra AGI files. If compiled bytecode exits point to unbuilt rooms, the Download dialog names them and offers **Seal unbuilt exits with Agent**. Either ZIP opens again in any browser, and exported games play in original Sierra interpreters or modern engines.
+- **Exports.** A private **Project file** can carry unfinished drafts to another browser. A **Playable game** ZIP shares the last update as standard Sierra AGI files. If compiled bytecode exits point to unbuilt rooms, the Download dialog names them and offers **Ask Agent to seal unfinished exits**. Either ZIP opens again in any browser, and exported games play in original Sierra interpreters or modern engines.
 - **Self-hosting.** Host the static app and publish your own game catalog, with optional cover preview images. See [Hosting](hosting.md).
 - **Probe tools in the repo.** Scripts to inspect original interpreter routines and compare frames and audio under MAME, using game files you supply locally.
-- **Test suite.** Over 700 unit test files, over 270 browser specs in Chromium and WebKit, and 41 stored AI failure cases that replay offline.
+- **Test suite.** Over 700 unit test files, over 270 browser specs in Chromium and WebKit, and 42 stored AI failure cases that replay offline.
 - **MIT, with no commercial game assets.** Bring your own copies of commercial games.
 
 ## Not built yet

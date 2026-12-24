@@ -26,7 +26,10 @@ export interface ViewCel {
   /**
    * Decoded visual-nibble bitmap of the cel as drawn by this loop, row-major,
    * width*height bytes, 0..15. Transparent cells hold `transparentColor`;
-   * mirroring is already applied.
+   * mirroring is already applied. A parsed VIEW decodes it on first read, and
+   * loops that show the same stored cel alike share it, so never write to it.
+   * After a selection, read it from the cel again: an array read before shows
+   * the earlier facing until then.
    */
   readonly pixels: Uint8Array;
 }
@@ -354,6 +357,8 @@ function u16le(payload: Uint8Array, offset: number): number {
 }
 
 interface LoadedCel {
+  /** Payload offset of the cel header: which stored cel this is. */
+  start: number;
   cel: ViewCel;
   orientation: number;
   mirrorable: boolean;
@@ -377,9 +382,27 @@ interface LoadedView {
 const loadedViews = new WeakMap<AgiView, LoadedView>();
 
 /**
- * Validate a view and provide independent, initially selected cel previews.
+ * Whether selecting a cel through loop `index` flips its rows (F-VIEWS-01).
+ * Packed loops carry the orientation in their header, other cels in their own.
+ */
+function flipsWhenSelected(
+  packed: boolean,
+  loop: LoadedLoop,
+  cel: LoadedCel,
+  index: number,
+): boolean {
+  return packed
+    ? loop.mutable && loop.mirrorable && loop.orientation !== index
+    : cel.mirrorable && cel.orientation !== index;
+}
+
+/**
+ * Validate a view and provide initially selected cel previews.
  * Runtime users select packed loops on binding and call celForBlitting to draw:
  * selecting three aliases in sequence cannot be represented by static images.
+ *
+ * Every row stream is checked here, and pixels are decoded when first read:
+ * a few hundred bytes can name one large cel from thousands of loop slots.
  */
 export function parseView(
   payload: Uint8Array,
@@ -392,12 +415,16 @@ export function parseView(
   if (5 + loopCount * 2 > payload.length) {
     throw new RangeError("loop offset table extends past the payload");
   }
+  // Later decoding reads the bytes that were checked, whatever the caller does next.
+  payload = new Uint8Array(payload);
   const packed = profile.packedViewLoopHeader;
   const celMask = profile.celMirrorLoopMask;
   const celsByOffset = new Map<number, LoadedCel>();
   const loopsByOffset = new Map<number, LoadedLoop>();
   const loaded: LoadedView = { loops: [], packed, celMask };
   const loops: ViewLoop[] = [];
+  // Previews by stored cel, one map per facing.
+  const previews = { asStored: new Map<number, ViewCel>(), flipped: new Map<number, ViewCel>() };
   for (let loopIndex = 0; loopIndex < loopCount; loopIndex++) {
     const loopStart = u16le(payload, 5 + loopIndex * 2);
     if (loopStart + 1 > payload.length) {
@@ -420,7 +447,7 @@ export function parseView(
         const celStart = loopStart + u16le(payload, loopStart + 1 + celIndex * 2);
         let cel = celsByOffset.get(celStart);
         if (!cel) {
-          cel = decodeCel(payload, celStart, celMask);
+          cel = loadCel(payload, celStart, celMask);
           celsByOffset.set(celStart, cel);
         }
         loop.cels.push(cel);
@@ -428,21 +455,20 @@ export function parseView(
       loopsByOffset.set(loopStart, loop);
     }
     loaded.loops.push(loop);
-    // Preview each loop from the file's initial state, through the same
-    // blit boundary as runtime. These detached pixels never mutate the
-    // resource's loaded orientation or another loop's preview (F-VIEWS-01).
-    const preview: AgiView = { loops: [] };
-    const previewLoops: LoadedLoop[] = [];
-    previewLoops[loopIndex] = {
-      ...loop,
-      cels: loop.cels.map((state) => ({
-        ...state,
-        cel: { ...state.cel, pixels: state.cel.pixels.slice() },
-      })),
-    };
-    loadedViews.set(preview, { loops: previewLoops, packed, celMask });
-    if (packed) selectViewCel(preview, loopIndex, 0);
-    loops.push({ cels: loop.cels.map((_, cel) => celForBlitting(preview, loopIndex, cel)!) });
+    // Preview each loop from the file's initial state, by the rule selection
+    // uses at runtime. Previews never share pixels with the loaded cels, whose
+    // orientation changes as they are drawn (F-VIEWS-01).
+    const cels = loop.cels.map((cel) => {
+      const mirrored = flipsWhenSelected(packed, loop, cel, loopIndex);
+      const facing = mirrored ? previews.flipped : previews.asStored;
+      let preview = facing.get(cel.start);
+      if (!preview) {
+        preview = storedCel(payload, cel.start, mirrored);
+        facing.set(cel.start, preview);
+      }
+      return preview;
+    });
+    loops.push({ cels });
   }
 
   const descOffset = u16le(payload, 3);
@@ -508,7 +534,7 @@ export function restoreViewState(view: AgiView, state: PackedViewState): void {
     for (const { cel } of loop.cels) {
       if (seenCels.has(cel)) continue;
       seenCels.add(cel);
-      if (cel.mirrored !== state.cels[celIndex++]) mirrorPixels(cel);
+      if (cel.mirrored !== state.cels[celIndex++]) mirrorCel(cel);
     }
   });
 }
@@ -533,11 +559,10 @@ export function selectViewCel(
   const loop = loaded.loops[loopIndex];
   const state = loop?.cels[celIndex];
   if (!loop || !state) return undefined;
+  const flips = flipsWhenSelected(loaded.packed, loop, state, loopIndex);
   if (loaded.packed) {
+    if (flips) for (const { cel } of loop.cels) mirrorCel(cel);
     if (loop.mutable && loop.orientation !== loopIndex) {
-      if (loop.mirrorable) {
-        for (const cel of loop.cels) mirrorPixels(cel.cel);
-      }
       // The writeback is a byte store of (header & 0xCF) | (loop<<4) with the
       // loop operand UNMASKED: the equal-test above compares the full index,
       // bits 0x30 read back as the orientation, and an index ≥ 4 also sets
@@ -548,8 +573,8 @@ export function selectViewCel(
       loop.orientation = (writeback & 0x30) >>> 4;
       loop.mirrorable = loop.mirrorable || (writeback & 0x40) !== 0;
     }
-  } else if (state.mirrorable && state.orientation !== loopIndex) {
-    mirrorPixels(state.cel);
+  } else if (flips) {
+    mirrorCel(state.cel);
     state.orientation = loopIndex & loaded.celMask;
   }
   return state.cel;
@@ -566,49 +591,80 @@ export function celForBlitting(view: AgiView, loop: number, cel: number): ViewCe
     : selectViewCel(view, loop, cel);
 }
 
-function mirrorPixels(cel: ViewCel): void {
+/** Turn a loaded cel; its shared rows follow at the next read of `pixels`. */
+function mirrorCel(cel: ViewCel): void {
   cel.mirrored = !cel.mirrored;
-  // For valid row streams, reversing the decoded width is pixel-equivalent to
-  // the spec's run reversal, including explicit/implicit transparent padding.
-  for (let row = 0; row < cel.height; row++) {
-    const start = row * cel.width;
-    cel.pixels.subarray(start, start + cel.width).reverse();
-  }
 }
 
-function decodeCel(payload: Uint8Array, celStart: number, celMask: 0 | 3 | 7 = 7): LoadedCel {
+/** Check a cel's header and row stream, and load it in its stored orientation. */
+function loadCel(payload: Uint8Array, celStart: number, celMask: 0 | 3 | 7): LoadedCel {
   if (celStart + 3 > payload.length) {
     throw new RangeError("cel header outside the payload");
   }
-  const w = payload[celStart]!;
-  const h = payload[celStart + 1]!;
+  const height = payload[celStart + 1]!;
   const control = payload[celStart + 2]!;
-  const transparentColor = control & 0x0f;
-  const pixels = new Uint8Array(w * h).fill(transparentColor);
   let pos = celStart + 3;
-  for (let row = 0; row < h; row++) {
-    let x = 0;
-    for (;;) {
-      if (pos >= payload.length) {
-        throw new RangeError(`cel row ${row} has no zero terminator`);
+  for (let row = 0; row < height; row++) {
+    const terminator = payload.indexOf(0, pos);
+    if (terminator < 0) throw new RangeError(`cel row ${row} has no zero terminator`);
+    pos = terminator + 1;
+  }
+  return {
+    start: celStart,
+    cel: storedCel(payload, celStart, false),
+    orientation: (control >>> 4) & celMask,
+    mirrorable: celMask !== 0 && (control & 0x80) !== 0,
+  };
+}
+
+/** A checked cel of the payload, decoded when its pixels are first read. */
+function storedCel(payload: Uint8Array, celStart: number, mirrored: boolean): ViewCel {
+  const width = payload[celStart]!;
+  const height = payload[celStart + 1]!;
+  const transparentColor = payload[celStart + 2]! & 0x0f;
+  let pixels: Uint8Array | undefined;
+  let flipped = false;
+  return {
+    width,
+    height,
+    transparentColor,
+    mirrored,
+    get pixels() {
+      pixels ??= decodeRows(payload, celStart + 3, width, height, transparentColor);
+      if (flipped !== this.mirrored) {
+        flipped = this.mirrored;
+        // For valid row streams, reversing the decoded width is pixel-equivalent to
+        // the spec's run reversal, including explicit/implicit transparent padding.
+        for (let start = 0; start < pixels.length; start += width)
+          pixels.subarray(start, start + width).reverse();
       }
-      const run = payload[pos++]!;
-      if (run === 0) break;
+      return pixels;
+    },
+  };
+}
+
+function decodeRows(
+  payload: Uint8Array,
+  pos: number,
+  width: number,
+  height: number,
+  transparentColor: number,
+): Uint8Array {
+  const pixels = new Uint8Array(width * height).fill(transparentColor);
+  for (let row = 0; row < height; row++) {
+    let x = 0;
+    for (let run = payload[pos++]!; run !== 0; run = payload[pos++]!) {
       const color = run >>> 4;
       const length = run & 0x0f;
       if (color !== transparentColor) {
-        for (let i = 0; i < length && x + i < w; i++) {
-          pixels[row * w + x + i] = color;
+        for (let i = 0; i < length && x + i < width; i++) {
+          pixels[row * width + x + i] = color;
         }
       }
       x += length;
     }
   }
-  return {
-    cel: { width: w, height: h, transparentColor, mirrored: false, pixels },
-    orientation: (control >>> 4) & celMask,
-    mirrorable: celMask !== 0 && (control & 0x80) !== 0,
-  };
+  return pixels;
 }
 
 export interface DrawCelOptions {
@@ -693,6 +749,7 @@ export function forEachPaintedPixel(
   controlScanFallbackPriority: number | null = null,
 ): void {
   if (clipInPlaceAndMaskPriority) p &= 0x0f;
+  const { pixels } = cel;
   let left = x;
   let top = yBaseline - cel.height + 1;
   if (!clipInPlaceAndMaskPriority) {
@@ -711,7 +768,7 @@ export function forEachPaintedPixel(
     for (let sx = 0; sx < cel.width; sx++) {
       const dx = left + sx;
       if (dx < 0 || dx >= SCREEN_WIDTH) continue;
-      const color = cel.pixels[rowBase + sx]!;
+      const color = pixels[rowBase + sx]!;
       if (color === cel.transparentColor) continue;
       const cell = dy * SCREEN_WIDTH + dx;
       let comparison = surface.priority[cell]!;

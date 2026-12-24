@@ -4,10 +4,14 @@ import { observeSentence } from "./missedSentences.ts";
  * interval, plus the functions a logic cycle is made of. Pure functions of
  * the worker context — importable under Node.
  */
+import type { Engine } from "../../../src/runtime/engine.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
 
 /** Poll input/modal services at display cadence; v10 separately gates logic cycles. */
 export const HOST_POLL_MS = 1000 / 60;
+
+/** How long a pass repeats before the page names its LOGIC; a wait for a sound is not counted. */
+const REPEATING_REPORT_MS = 5_000;
 
 /** Liveness observations stay responsive at slow game-selected cycle speeds. */
 const CYCLE_REPORT_MS = 250;
@@ -266,6 +270,24 @@ export function createCycle(ctx: WorkerContext) {
     }
   }
 
+  /** The game stands still in a pass that never returns: tell the page which LOGIC to look at. */
+  function reportRepeatingLogic(now: number, engine: Engine): void {
+    const repeating = ctx.run.cycle.repeating;
+    const logic = engine.repeatingLogic;
+    // An Update may have mended it, so the wait starts again.
+    if (logic === null || repeating.patchGeneration !== engine.patchGeneration) {
+      repeating.since = null;
+      repeating.logic = null;
+      repeating.patchGeneration = engine.patchGeneration;
+    }
+    if (logic === null || ctx.run.cycle.paused || !ctx.run.owner.active || engine.soundContinues)
+      repeating.since = null;
+    else if (now - (repeating.since ??= now) >= REPEATING_REPORT_MS) repeating.logic ??= logic;
+    if (repeating.logic === ctx.reportedRepeatingLogic) return;
+    ctx.reportedRepeatingLogic = repeating.logic;
+    ctx.ports.presentation({ type: "repeatingLogic", logic: repeating.logic });
+  }
+
   /**
    * One host-poll pass — the timer body, also driven directly by Node tests
    * with a controllable ports.now().
@@ -282,6 +304,10 @@ export function createCycle(ctx: WorkerContext) {
     // since the previous poll plus whether its cycle poll fired — the tape
     // records the scheduler's output, never the wall clock itself.
     ctx.fns.historyClockObs(cycleFired);
+    // After the poll's observation, so typing records like a message that
+    // arrived between two polls.
+    ctx.fns.releaseTyping();
+    reportRepeatingLogic(now, ctx.run.engine);
     if (now - ctx.run.cycle.lastCycleReportAt >= CYCLE_REPORT_MS) {
       ctx.run.cycle.lastCycleReportAt = now;
       const scalars = ctx.run.engine.readState();
@@ -301,14 +327,20 @@ export function createCycle(ctx: WorkerContext) {
       ctx.fns.autosave(false);
   }
 
+  /** The game cannot go on from here, so the autosave from before it stays the one to resume. */
+  function stopOnError(error: unknown): void {
+    stopTimers();
+    ctx.run.autosave.heldCycle = ctx.run.cycle.cycleCount;
+    ctx.ports.control({ type: "error", message: String(error) });
+  }
+
   function startTimers(): void {
     if (ctx.run.cycle.soundTimer === null) {
       ctx.run.cycle.soundTimer = setInterval(() => {
         try {
           advanceSoundClock();
         } catch (error) {
-          ctx.ports.control({ type: "error", message: String(error) });
-          stopTimers();
+          stopOnError(error);
         }
       }, 1000 / 60) as unknown as number;
     }
@@ -317,8 +349,7 @@ export function createCycle(ctx: WorkerContext) {
         try {
           hostTick();
         } catch (e) {
-          stopTimers();
-          ctx.ports.control({ type: "error", message: String(e) });
+          stopOnError(e);
         }
       }, HOST_POLL_MS) as unknown as number;
     }

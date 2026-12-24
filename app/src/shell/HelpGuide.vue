@@ -151,6 +151,11 @@ defineExpose({ open });
         >
           <h3 :id="`help-topic-${topic.id}`" tabindex="-1">{{ topic.title }}</h3>
           <p v-for="(paragraph, index) in topic.body" :key="index">{{ paragraph }}</p>
+          <ul v-if="topic.links" class="help-links">
+            <li v-for="link in topic.links" :key="link.href">
+              <a :href="link.href" target="_blank" rel="noopener">{{ link.label }}</a>
+            </li>
+          </ul>
           <UiButton
             v-if="topic.action && props.available.includes(topic.action.kind)"
             class="help-show-me"
@@ -224,6 +229,17 @@ h3 {
   margin: 0 0 var(--space-3);
   font: var(--text-md) / 1.55 var(--font-sans);
   color: var(--ink-2);
+}
+.help-links {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: var(--text-md) / 1.55 var(--font-sans);
+}
+.help-links a {
+  color: var(--action);
 }
 h3:focus-visible {
   outline: 2px solid var(--focus);

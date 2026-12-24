@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import statistics
 import subprocess
 import sys
@@ -86,6 +87,47 @@ def changes(args):
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a') as file:
             file.write(output)
+
+
+def failures(output):
+    """Failing tests with where they live, and the scripts npm-run-all says failed."""
+    found, inside = [], False
+    for line in output.splitlines():
+        if re.match(r'\s*(not ok \d+ |✖ )', line) and not re.search(r'# (TODO|SKIP)', line):
+            found.append(line)
+            inside = True
+        elif inside and re.match(r'\s*location: ', line):
+            found.append(line)
+            inside = False
+        elif line.startswith('ERROR: '):
+            found.append(line)
+        elif line.strip() == '...':
+            inside = False
+    return found
+
+
+def check(args):
+    # npm-run-all ends with process.exit, which drops whatever is still queued for a
+    # pipe. Writes to a file complete first, so collect there and print afterwards.
+    with open(args.log, 'wb') as log:
+        process = subprocess.Popen(args.run or ['npm', 'run', 'check'], stdout=log,
+                                   stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            code, stopped = process.wait(args.timeout), False
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            code, stopped = 124, True
+    output = Path(args.log).read_bytes()
+    sys.stdout.buffer.write(output)
+    if stopped:
+        print(f'\nStopped after {args.timeout:g} seconds.')
+    if code:
+        print('\nFailures:')
+        for line in failures(output.decode(errors='replace')):
+            print(line)
+    sys.stdout.flush()
+    return code
 
 
 def playwright(command, report, extra):
@@ -254,7 +296,13 @@ def main():
     flake_issue.add_argument('--repo', default=os.environ.get('GITHUB_REPOSITORY'))
     flake_issue.add_argument('--body', default='/tmp/browser-flakes.md')
     flake_issue.add_argument('--dry-run', action='store_true')
+    gate = commands.add_parser('check', description='Run the quality gate and name what failed')
+    gate.add_argument('--log', required=True)
+    gate.add_argument('--timeout', type=float, default=17 * 60, help='seconds')
+    gate.add_argument('run', nargs='*', help='command to run instead of npm run check')
     args = parser.parse_args()
+    if args.command == 'check':
+        return check(args)
     if args.command == 'changes':
         changes(args)
         return 0

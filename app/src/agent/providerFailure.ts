@@ -15,19 +15,43 @@ export type ProviderFailureKind =
   | "model"
   | "offline"
   | "timeout"
+  | "cut-off"
   | "general";
 
-const PROVIDER_LABEL: Record<ProviderName, string> = {
+export const PROVIDER_LABEL: Record<ProviderName, string> = {
   anthropic: "Anthropic",
   openai: "OpenAI",
   gemini: "Google Gemini",
 };
+
+/** Keys and account names as the providers print them, whole or partly masked. */
+const ACCOUNT_DETAILS: readonly (readonly [RegExp, string])[] = [
+  [/(API key provided: )[^\s.]+/gi, "$1[key]"],
+  [/\bsk-(?:[\w*-]|\.{2,}|…){6,}/g, "[key]"],
+  [/\bAIza[\w*-]{6,}/g, "[key]"],
+  [/\borg-[\w*]{6,}/g, "[organization]"],
+  [/\bproj_[\w*]{6,}/g, "[project]"],
+  [/\b(projects?[/ ]|project_number:)\d{6,}/g, "$1[project]"],
+  [/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, "[id]"],
+];
+
+/**
+ * A provider's own words without the player's key or account. Every provider text that is
+ * kept, logged or handed to a model passes through here.
+ */
+export function cleanProviderText(text: string, key = ""): string {
+  const secret = key.trim();
+  let clean = secret ? text.split(secret).join("[key]") : text;
+  for (const [pattern, name] of ACCOUNT_DETAILS) clean = clean.replace(pattern, name);
+  return clean;
+}
 
 /** What the SDK reports about a failed request: its status, error code and error type. */
 export interface ProviderFailureFields {
   status?: number | undefined;
   code?: string | null | undefined;
   type?: string | null | undefined;
+  message?: string | undefined;
 }
 
 const KIND_BY_CODE: Record<string, ProviderFailureKind> = {
@@ -56,14 +80,26 @@ const KIND_BY_CODE: Record<string, ProviderFailureKind> = {
   DEADLINE_EXCEEDED: "timeout",
 };
 
+/** The provider read the request and refused it as it is; sending it again cannot help. */
+export function refusedAsSent(error: unknown): error is ProviderRequestError {
+  if (!(error instanceof ProviderRequestError)) return false;
+  const { kind, status = 0 } = error;
+  return (
+    kind === "too-large" ||
+    (kind === "general" && status >= 400 && status < 500 && status !== 408 && status !== 409)
+  );
+}
+
 /** Classify by error code or type first, since OpenAI reports quota as a 429, then by status. */
 export function classifyProviderFailure(fields: ProviderFailureFields): ProviderFailureKind {
   for (const name of [fields.code, fields.type]) {
     const kind = name && Object.hasOwn(KIND_BY_CODE, name) ? KIND_BY_CODE[name] : undefined;
     if (kind) return kind;
   }
-  const { status } = fields;
+  const { status, message = "" } = fields;
   if (status === undefined) return "general";
+  // Anthropic has no code of its own for a conversation over the model's limit.
+  if (status === 400 && /prompt is too long/i.test(message)) return "too-large";
   if (status === 402) return "billing";
   if (status === 413) return "too-large";
   if (status === 404) return "model";
@@ -75,7 +111,7 @@ export function classifyProviderFailure(fields: ProviderFailureFields): Provider
 }
 
 export function providerFailureMessage(kind: ProviderFailureKind, provider: ProviderName): string {
-  const name = PROVIDER_LABEL[provider];
+  const name = PROVIDER_LABEL[provider] ?? "The model";
   switch (kind) {
     case "key":
       return `${name} did not accept your API key. Check it in AI settings.`;
@@ -95,12 +131,14 @@ export function providerFailureMessage(kind: ProviderFailureKind, provider: Prov
       return `Could not reach ${name}. Check your internet connection, then try again.`;
     case "timeout":
       return `${name} took too long to answer. Try again.`;
+    case "cut-off":
+      return `The reply from ${name} was cut off. Try again.`;
     case "general":
-      return `${name} could not complete the request. Try again, and open Settings → Advanced → Developer activity for details if it keeps failing.`;
+      return `${name} could not complete the request. Try again.`;
   }
 }
 
-/** A failed provider request. `message` is for the player; `raw` is the provider's own text. */
+/** A failed provider request. `message` is for the player; `raw` is the provider's cleaned text. */
 export class ProviderRequestError extends Error {
   readonly kind: ProviderFailureKind;
   readonly provider: ProviderName;
@@ -138,9 +176,10 @@ export function toProviderError(
   error: unknown,
   provider: ProviderName,
   sdk: SdkErrorClasses,
+  key = "",
 ): unknown {
   if (error instanceof ProviderRequestError || error instanceof sdk.APIUserAbortError) return error;
-  const raw = error instanceof Error ? error.message : String(error);
+  const raw = cleanProviderText(error instanceof Error ? error.message : String(error), key);
   if (error instanceof sdk.APIConnectionTimeoutError)
     return new ProviderRequestError("timeout", provider, raw, { cause: error });
   if (error instanceof sdk.APIConnectionError)
@@ -151,6 +190,18 @@ export function toProviderError(
     status: fields.status,
     cause: error,
   });
+}
+
+/**
+ * An error raised while a reply was arriving. What the provider or its SDK named keeps its
+ * own kind, and Stop stays Stop; a lost connection or an early end is a reply that was cut off.
+ */
+export function brokenStreamError(error: unknown, provider: ProviderName, key = ""): unknown {
+  if (error instanceof ProviderRequestError) return error;
+  // The SDKs' own errors, Stop included, all carry a status field.
+  if (error instanceof Error && ("status" in error || error.name === "AbortError")) return error;
+  const raw = cleanProviderText(error instanceof Error ? error.message : String(error), key);
+  return new ProviderRequestError("cut-off", provider, raw, { cause: error });
 }
 
 /** The text to keep for debugging: the provider's own words when it gave any. */

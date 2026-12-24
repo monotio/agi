@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from "vue";
 import UiButton from "../ui/UiButton.vue";
-import { taskSpendLabel } from "../agent/agentTaskPresentation.ts";
+import { pauseActions, taskSpendLabel } from "../agent/agentTaskPresentation.ts";
 import type { AgentRunState } from "../agent/agentRun.ts";
 import { groupActivityFeed } from "./agentActivityFeed.ts";
 
@@ -9,8 +9,22 @@ const {
   task,
   showText = true,
   notes = [],
-} = defineProps<{ task: AgentRunState | null; showText?: boolean; notes?: readonly string[] }>();
-defineEmits<{ stop: []; resume: [requestLimit?: number]; discard: [] }>();
+  detail = "",
+} = defineProps<{
+  task: AgentRunState | null;
+  showText?: boolean;
+  notes?: readonly string[];
+  /** One more sentence about a paused task. */
+  detail?: string;
+}>();
+defineEmits<{
+  stop: [];
+  resume: [requestLimit?: number];
+  discard: [];
+  settings: [event: Event];
+  activity: [];
+}>();
+const offers = computed(() => pauseActions(task?.pause));
 const now = ref(Date.now());
 let clock: ReturnType<typeof setInterval>;
 onMounted(() => {
@@ -143,24 +157,38 @@ watch(
       <UiButton v-if="task.status === 'running'" data-testid="agent-stop" @click="$emit('stop')">
         Stop
       </UiButton>
-      <UiButton
-        v-else-if="task.status === 'paused'"
-        variant="primary"
-        data-testid="agent-continue"
-        @click="$emit('resume')"
-      >
-        Continue
-      </UiButton>
-    </div>
-    <template v-if="task.status === 'paused'">
-      <p role="status" data-testid="agent-pause-reason">{{ task.reason }}</p>
-      <div class="task-paused-actions">
-        <UiButton size="sm" data-testid="agent-paused-stop" @click="$emit('stop')">Stop</UiButton>
-        <UiButton size="sm" variant="danger" data-testid="agent-discard" @click="$emit('discard')">
-          Discard this attempt
+      <div v-else-if="task.status === 'paused'" class="task-paused-actions">
+        <UiButton variant="danger" data-testid="agent-discard" @click="$emit('discard')">
+          Discard
+        </UiButton>
+        <UiButton
+          v-if="offers.activity"
+          data-testid="agent-pause-activity"
+          @click="$emit('activity')"
+        >
+          Open Developer activity
+        </UiButton>
+        <UiButton
+          v-if="offers.settings"
+          data-testid="agent-pause-settings"
+          @click="$emit('settings', $event)"
+        >
+          AI settings
+        </UiButton>
+        <UiButton
+          v-if="offers.resume"
+          variant="primary"
+          data-testid="agent-continue"
+          @click="$emit('resume')"
+        >
+          {{ offers.resume }}
         </UiButton>
       </div>
-    </template>
+    </div>
+    <p v-if="task.status === 'paused'" role="status" data-testid="agent-pause-reason">
+      {{ task.reason }}
+    </p>
+    <p v-if="task.status === 'paused' && detail" data-testid="agent-pause-detail">{{ detail }}</p>
   </div>
 </template>
 

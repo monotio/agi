@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { numberedLabel } from "../../src/logic/numberedLabels.ts";
+import { numberedLabel, numberedSlot } from "../../src/logic/numberedLabels.ts";
 import { useProjectLabels } from "./shell/useProjectLabels.ts";
 import { VOCABULARY } from "../../src/vocabulary.ts";
 import GameHeader from "./shell/GameHeader.vue";
@@ -22,6 +22,7 @@ import {
   watch,
 } from "vue";
 import { useEngine, type AutosaveRecord } from "./engine/useEngine.ts";
+import { HistoryUnsavedError } from "./engine/useGameLifecycle.ts";
 import { MODEL_OPTIONS } from "../../src/agent/modelEffort.ts";
 import { loadAuthoredGame, reconcileGameIndex } from "./project/gameStorage.ts";
 import type { ProjectId } from "./project/gameTypes.ts";
@@ -51,6 +52,7 @@ import { createCreateWorkspace, provideCreateWorkspace } from "./shell/useCreate
 import { useCreateMode } from "./shell/useCreateMode.ts";
 import { createInspector, provideInspector } from "./inspector/useInspector.ts";
 import { referenceUpload } from "./references/referenceUploadState.ts";
+import { registerSaveBeforeReload } from "./shell/staleVersion.ts";
 
 const AgentLogPanel = defineAsyncComponent(() => import("./authoring/AgentLogPanel.vue"));
 const RoomGenerationOverlay = defineAsyncComponent(
@@ -192,6 +194,7 @@ const {
   aiSettings,
   aiSettingsSaving,
   aiSettingsError,
+  aiSettingsNote,
   applyAiSettings,
   onAiSettingsClosed,
   llmConfig,
@@ -366,8 +369,54 @@ function openDeveloperActivity(): void {
   activitySheetOpen.value = true;
 }
 shellBridge.openDeveloperActivity = openDeveloperActivity;
+// Reload after a release (shell/staleVersion.ts) stores the work first.
+registerSaveBeforeReload(async () => {
+  if (state.powerUp.busy || state.roomGeneration)
+    throw new Error("The agent is still working. Try Reload when it finishes.");
+  await workspaceEditor.flush.value?.();
+  if (state.phase !== "running") return;
+  // As Exit does: the game waits while its position and its play history are stored. At a
+  // moment the game cannot save its position the last save point stays, and the history holds
+  // what was played since; without either, Reload stays. The game then plays on.
+  engine.pauseEngine("reload");
+  try {
+    const { status } = await engine.flushAutosaveDetailed(2000);
+    if (status === "storage_failure")
+      throw new Error("Browser storage could not save your progress.");
+    if (status === "timeout") throw new Error("Saving took too long. Try Reload again.");
+    await engine.sealHistory();
+    if (status === "not_checkpointable" && state.historyBlocked) throw new HistoryUnsavedError();
+    // Create stays open during the waits above, so an edit may have come after the first save.
+    await workspaceEditor.flush.value?.();
+  } catch (error) {
+    engine.resumeEngine("reload");
+    if (!(error instanceof HistoryUnsavedError)) throw error;
+    throw new Error(
+      "This session's rewind timeline could not be saved. Try Reload again, or reload the page yourself to leave without the timeline.",
+      { cause: error },
+    );
+  }
+});
 async function restartPlay(): Promise<void> {
   if (await engine.setProjectMode("play", true)) shell.setMode("play");
+}
+/** The LOGIC to name over the game while a pass that never returns holds it. */
+const repeating = computed(() => {
+  const logic = engine.repeatingLogic.value;
+  return logic === null || state.historyView.active
+    ? null
+    : { key: `logic:${logic}`, name: numberedSlot("logic", logic) };
+});
+const repeatingOpen = computed(
+  () => !workspacePhone.value && workspaceEditor.selected.value === repeating.value?.key,
+);
+async function restartRepeatingGame(): Promise<void> {
+  try {
+    await lib.onStartOver();
+  } catch (error) {
+    if (!(error instanceof HistoryUnsavedError)) throw error;
+    state.entryProblem = error.message;
+  }
 }
 let modeChange = 0;
 let claimKeyboard = false;
@@ -753,11 +802,39 @@ function followUnsupportedProjectRoute(): boolean {
 }
 
 /**
+ * The catalog game a link names, by its id or by the address its library copy
+ * gets (`catalog-<id>-<version>`). An older version's link names it too.
+ */
+function catalogGameNamed(key: string): string | undefined {
+  return lib.catalogEntries.value
+    .filter(
+      ({ id, version }) =>
+        key === id ||
+        key === `catalog-${id}-${version}` ||
+        (key.startsWith(`catalog-${id}-`) && /^\d/.test(key.slice(`catalog-${id}-`.length))),
+    )
+    .sort((a, b) => b.id.length - a.id.length)[0]?.id;
+}
+
+/** The site's own game list loads beside startup; a link to one of its games waits for it. */
+async function hostedCatalogSettled(): Promise<void> {
+  if (!lib.hostedCatalogBusy.value) return;
+  await new Promise<void>((resolve) => {
+    const stop = watch(lib.hostedCatalogBusy, (busy) => {
+      if (busy) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
+/**
  * A cold `#play/<target>` or `#create/<target>` whose game has no pending
  * autosave: a link opened or pasted opens the stored library project or
  * installed edition it names (its own autosave, or a fresh boot). A reload
- * keeps landing on Home, which offers the game, as it always has. A game
- * this browser does not hold gets a note either way.
+ * keeps landing on Home, which offers the game, as it always has. A catalog
+ * game this browser does not hold yet is added and played; any other gets a
+ * note.
  */
 async function openRoutedGame(key: string): Promise<void> {
   const stored = lib.savedGames.value.find((game) => game.projectId === key);
@@ -768,7 +845,17 @@ async function openRoutedGame(key: string): Promise<void> {
     ),
   );
   if (!stored && !installed) {
-    routeNote.value = "That game isn't in this browser.";
+    const hash = location.hash;
+    let catalog = catalogGameNamed(key);
+    if (catalog === undefined) {
+      await hostedCatalogSettled();
+      // Another address or game took over while the list loaded.
+      if (appUnmounted || location.hash !== hash || state.phase !== "idle") return;
+      catalog = catalogGameNamed(key);
+    }
+    if (catalog !== undefined) return lib.playCatalogGame(catalog);
+    routeNote.value =
+      "That game isn't in this browser. Ask the person who shared it for the Playable game file, then use Add game.";
     return;
   }
   const navigation = performance.getEntriesByType("navigation")[0];
@@ -980,8 +1067,23 @@ watch(
               {{ state.entryProblem }}
             </UiToast>
             <UiToast v-if="state.otherTab" tone="warn" data-testid="other-tab-notice">
-              <span>This game is open in another tab.</span>
-              <UiButton size="sm" @click="engine.takePlayBack()">Take back</UiButton>
+              <template v-if="state.takeBack === 'unsaved'">
+                <span
+                  >This tab could not save its unsaved edits, so it still shows its own version.
+                  Download them, or retry.</span
+                >
+                <UiButton size="sm" @click="workspaceEditor.downloadUnsavedEdits()"
+                  >Download unsaved edits</UiButton
+                >
+                <UiButton size="sm" @click="engine.takePlayBack()">Retry</UiButton>
+              </template>
+              <span v-else-if="state.takeBack === 'busy'"
+                >Opening this game as it was last saved.</span
+              >
+              <template v-else>
+                <span>This game is open in another tab.</span>
+                <UiButton size="sm" @click="engine.takePlayBack()">Take back</UiButton>
+              </template>
             </UiToast>
             <UiToast
               v-if="state.returnNote !== null && !creating"
@@ -1006,6 +1108,27 @@ watch(
             <UiToast v-if="state.returnProblem" tone="warn" data-testid="return-notice">
               <span>{{ state.returnProblem }}</span>
               <UiButton size="sm" @click="restartPlay">Restart</UiButton>
+            </UiToast>
+            <UiToast v-if="repeating" tone="warn" data-testid="repeating-notice">
+              <template v-if="creating">
+                <span
+                  >{{ repeating.name }} seems to repeat forever. Change it, then update the
+                  game.</span
+                >
+                <UiButton
+                  v-if="!repeatingOpen"
+                  size="sm"
+                  @click="workspaceEditor.open(repeating.key)"
+                  >Open {{ repeating.name }}</UiButton
+                >
+              </template>
+              <template v-else>
+                <span
+                  >The game seems stuck in {{ repeating.name }}. Restart it if it does not go
+                  on.</span
+                >
+                <UiButton size="sm" @click="restartRepeatingGame">Restart</UiButton>
+              </template>
             </UiToast>
           </template>
           <template #strip-actions>
@@ -1043,6 +1166,7 @@ watch(
       :allow-stub="testMode"
       :saving="aiSettingsSaving"
       :error="aiSettingsError"
+      :note="aiSettingsNote"
       @save="applyAiSettings"
       @closed="onAiSettingsClosed"
     />

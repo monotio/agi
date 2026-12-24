@@ -22,6 +22,8 @@ const also = defineModel<readonly string[]>("also", { default: () => [] });
 watch(command, () => {
   also.value = [];
 });
+/** Words for looking at a thing. A sentence that starts with their meaning offers another of them. */
+const LOOKING = ["look", "examine", "inspect"];
 const check = computed(() => {
   const dictionary = new Map(words);
   const primary = parseSentence(
@@ -36,7 +38,8 @@ const check = computed(() => {
   const kept = primary.tokens
     .filter((token) => token.status === "known")
     .map((token) => token.text);
-  const tail = kept.slice(1).join(" ");
+  const looks = LOOKING.some((word) => dictionary.get(word) === primary.words[0]);
+  const tail = looks ? kept.slice(1).join(" ") : "";
   const examples = [
     ...new Set([
       command.value,
@@ -103,15 +106,6 @@ const check = computed(() => {
     Answers: {{ check.answers.join(", ")
     }}<template v-if="check.misses.length"> · Not: {{ check.misses.join(", ") }}</template>
   </p>
-  <UiButton
-    v-if="reply && check.offer"
-    size="sm"
-    variant="ghost"
-    :disabled
-    :title="disabled ? 'Finish the current change, then add an answer' : undefined"
-    @click="also = [...also, check.offer]"
-    >Also answer {{ check.offer }}</UiButton
-  >
   <template v-if="reply">
     <label
       >The game says…<UiInput
@@ -124,6 +118,17 @@ const check = computed(() => {
         :disabled
       />
     </label>
+    <!-- After the reply, so Tab from the sentence lands where the reply is typed. -->
+    <div v-if="check.offer">
+      <UiButton
+        size="sm"
+        variant="ghost"
+        :disabled
+        :title="disabled ? 'Finish the current change, then add an answer' : undefined"
+        @click="also = [...also, check.offer]"
+        >Also answer {{ check.offer }}</UiButton
+      >
+    </div>
     <AgiMessagePreview v-if="response" :text="response" :profile="profile" />
   </template>
 </template>

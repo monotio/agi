@@ -19,7 +19,8 @@ moat, a hero and a game behind it, for between three cents and two dollars. From
 
 ## Try it
 
-Open [agi.monotio.com](https://agi.monotio.com/) and choose **Play the tutorial**. **Adventure
+Open [agi.monotio.com](https://agi.monotio.com/) and choose **Play the tutorial**, or follow
+[this link straight into it](https://agi.monotio.com/#play/adventure-department). **Adventure
 Department** is a three-room tutorial about how these games are made: you repair a picture, wake up
 an actor and sort out a clerk's Priority.
 
@@ -97,7 +98,7 @@ restart** puts them in the game, and **Undo** works across every part.
 <p align="center">
   <a href="docs/media/workspace-picture-1.2.png"><img src="docs/media/workspace-picture-1.2.png" width="49%" alt="Create workspace with the parts list, running Starter game and PICTURE editor"></a>
   <a href="docs/media/logic-problems-1.2.png"><img src="docs/media/logic-problems-1.2.png" width="49%" alt="LOGIC source and Problems beside the running game"></a>
-  <a href="docs/media/agent-review-1.2.png"><img src="docs/media/agent-review-1.2.png" width="49%" alt="Agent review with code differences, PICTURE previews and Approve and Reject controls"></a>
+  <a href="docs/media/agent-review-1.2.png"><img src="docs/media/agent-review-1.2.png" width="49%" alt="Agent review with code differences, PICTURE previews and Apply and Reject controls"></a>
   <a href="docs/media/view-editor-1.2.png"><img src="docs/media/view-editor-1.2.png" width="49%" alt="VIEW editor with loops and cels prepared from an original project image"></a>
 </p>
 
@@ -122,22 +123,26 @@ you, shows previews of each change, and applies them as one History step. When a
 Gemini key is configured under **Images** in **AI settings**, the agent can also generate and trace
 real AGI pictures with 2.5D depth priority and slice VIEW cels automatically, alongside reference art
 and cel-sheet tools in the editors. Requests go from your browser straight to your provider and are
-billed to your account; each task has a budget you can change. [Building with AI](docs/ai.md) covers
+billed to your account; each task has a budget you can change. A task that stops, fails or is left
+by a closed page keeps its work, ready to continue. [Building with AI](docs/ai.md) covers
 templates, reviews, budgets and privacy.
 
 ## Save and share
 
-Games, saves and history live in your browser. The game's own Save and Restore keep their files in the app.
+Games, saves and history live in your browser, and the app asks the browser to keep them once your
+first own game is saved. Safari can still delete them after seven days of Safari use without a visit
+to the site, so keep a Project file as your backup. The game's own Save and Restore keep their files in the app.
 **Settings → This game → Save files…** imports and exports original `.SAV` files for every build except the 2.001 booter, including DOS `KQ1SG.1`, Amiga and Apple IIgs saves. The app also saves as you play, so **Resume** picks up
 where you left off.
 
-| Settings → This game → **Download…** | What you get                                                                                                                                                                                      |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Project file**                     | A private ZIP of your last update and editable drafts, with available chats, images, sources, world notes, tests, map, history, saves and autosave. Check the backup report for limitations.      |
-| **Playable game**                    | A ZIP of standard Sierra AGI files to share or play in original Sierra interpreters or modern engines, with automatic detection and one-click Agent sealing if any exit leads to an unbuilt room. |
+| Settings → This game → **Download…** | What you get                                                                                                                                                                                               |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Project file**                     | A private backup ZIP of your last update and editable drafts, with available chats, images, sources, world notes, tests, map, history, saves and autosave. Check the backup report for limitations.        |
+| **Playable game**                    | The one to share: a ZIP of standard Sierra AGI files to play in original Sierra interpreters or modern engines, with automatic detection and one-click Agent sealing if any exit leads to an unbuilt room. |
 
-Either ZIP opens again with **Add game**, in any browser. The playable ZIP leaves out
-private drafts. Open a Project file to keep editing them before your next update.
+Downloads are named after the game. Either ZIP opens again with **Add game**, in any browser, with AI
+rooms off until you turn them on. The playable ZIP leaves out private drafts. Open a Project file to
+keep editing them before your next update.
 
 ## Thirty years later
 
@@ -211,9 +216,8 @@ with your own game catalog and optional cover images.
 
 ## License
 
-Created by Joakim Riedel and published by [Monotio](https://monotio.com). The engine, authoring
-tools, browser shell and original project assets, including the Adventure Department tutorial, use
-the [MIT license](LICENSE). The bundled UI fonts use the
+The engine, authoring tools, browser shell and original project assets, including the Adventure
+Department tutorial, use the [MIT license](LICENSE). The bundled UI fonts use the
 [SIL Open Font License 1.1](app/public/fonts/NOTICE.txt), with attribution in [NOTICE](NOTICE). The
 icons are a hand-picked [Lucide](https://lucide.dev) set under
 [ISC and Feather MIT notices](app/public/licenses/lucide.txt). Dependencies and imported games keep

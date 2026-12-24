@@ -77,6 +77,8 @@ import {
 } from "../src/project/projectWorkspaceSource.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { testProjectId } from "./identity.ts";
+/** A game with none of the parts these edits touch. */
+const noParts = (): undefined => undefined;
 
 // gameTemplates.ts loads the bundled adventure briefs as `?raw` text — a
 // Vite transform Node does not know. The controller paths under test never
@@ -583,7 +585,7 @@ test("a stored project archive carries only the card's own physical sidecars", a
   await lib.onExportLibraryGame(meta, true);
   assert.equal(lib.exportRefusal.value, "", "the private download completed without notes");
   assert.equal(downloads.length, 1);
-  assert.equal(downloads[0]!.name, `agi-${id}-project.zip`);
+  assert.equal(downloads[0]!.name, "Owner game-project.zip");
   const opened = await readGameZip(await downloads[0]!.bytes());
   assert.deepEqual(opened.progress?.saves["2"] === undefined, false);
   assert.equal(
@@ -703,6 +705,108 @@ test("a project backup keeps unfinished edits separate, including across Undo an
   assert.match(lib.exportRefusal.value, /Drafts could not be checked/);
 });
 
+// A Project file holds the game and the unsaved edits that fit it. An edit that waits for the
+// creator's choice stays in the browser, and the download names its part.
+for (const from of ["Home", "Create"] as const)
+  test(`a Project file from ${from} names the part whose unsaved edit waits and carries the other unsaved edits`, async (t) => {
+    const cleanup = cleanupAfter(t);
+    installLocalStorage(t);
+    const { downloads } = installDownloads(t);
+    const source = "load.pic(v0); draw.pic(v0); show.pic(); accept.input(); return;";
+    const { files } = gameContainer(source);
+    const id = testProjectId(`export-waiting-edit-${from}`);
+    const save = (notes: string) =>
+      saveAuthoredGame(id, {
+        title: "Waiting edit",
+        provider: "stub",
+        model: "offline-stub",
+        files,
+        words: [],
+        workspace: writeProjectWorkspace({ notes, "logic:0": source }),
+      });
+    assert.equal(await save("Saved notes"), true);
+    const target = await bindSavedProgressTarget(id);
+    assert.ok(target);
+    cleanup.later(() => removeProjectWithProgress(target, []));
+    const body = await loadAuthoredGameWithHistoryLifetime(id);
+    assert.ok(body);
+    const documents = storedWorkspaceDocuments(body.data, inspectEditableProject(body.data));
+    const drafts = openProjectDrafts({
+      projectId: id,
+      lifetime: target.bodyEpoch,
+      currentImage: () => projectDocumentId(documents, sha256Hex),
+      read: (key) => documents[key],
+    });
+    await drafts.ready;
+    const mine = `// mine\n${source}`;
+    drafts.stage([{ key: "notes", content: "My notes" }]);
+    drafts.stage([{ key: "logic:0", content: mine }]);
+    await drafts.flush();
+    drafts.dispose();
+    // The game's Notes change while the project is closed. LOGIC 0 stays as it was.
+    assert.equal(await save("The game's notes"), true);
+
+    let exportNote: () => string;
+    if (from === "Home") {
+      const lib = library(fakeEngine());
+      exportNote = () => lib.exportRefusal.value;
+      await lib.onExportLibraryGame(getCachedGameMeta(id)!, true);
+    } else {
+      // Create has the project open: Notes waits there, and LOGIC 0 shows as an unsaved edit.
+      const stored = await loadAuthoredGameWithHistoryLifetime(id);
+      assert.ok(stored?.lifetime);
+      const { engine, game } = liveEngine({
+        files,
+        image: checkpointImage(files),
+        target,
+        projectId: id,
+        generation: stored.data.generation ?? 0,
+      });
+      const session = openProjectSession({
+        data: stored.data,
+        lifetime: stored.lifetime,
+        admission: {
+          runToken: "export-waiting-edit",
+          admit: async () => assert.fail("Downloading must never apply a draft"),
+        },
+      });
+      t.after(() => session.dispose());
+      const lifecycle = useGameLifecycle({
+        state: engine.state,
+        authoring: { getSession: () => null, assembleExportData: (data: object) => data },
+        getDraftSession: () => session,
+        flushProject: async (includeDrafts: boolean) => {
+          if (includeDrafts) await session.drafts().flush();
+          await session.flush();
+        },
+        link: { query: async () => files },
+      } as unknown as GameLifecycleOptions);
+      lifecycle.setBootedGame(game.booted as BootedGame);
+      engine.exportCurrentGame = lifecycle.exportCurrentGame;
+      await session.drafts().ready;
+      assert.deepEqual(session.drafts().status().waiting, ["notes"]);
+      assert.deepEqual(session.drafts().changes(), [{ key: "logic:0", content: mine }]);
+      const lib = library(engine);
+      exportNote = () => lib.exportRefusal.value;
+      await lib.onExportAgiZip(true, true);
+    }
+    assert.equal(downloads.length, 1, exportNote());
+    const archive = await readGameZip(await downloads[0]!.bytes());
+    assert.deepEqual(archive.project?.recoveryDraft?.documents, [
+      { key: "logic:0", version: 1, content: { type: "text", text: mine } },
+    ]);
+    assert.equal(
+      exportNote(),
+      "Downloaded the game. This file leaves out your unsaved edit to Notes, which waits for your choice. Open the project in Create to choose, or use Download unsaved edits there.",
+    );
+    assert.match(archive.backupWarning ?? "", /incomplete/i);
+    assert.equal(
+      (records.get(`part-drafts/${id}/notes`) as { content: string }).content,
+      "My notes",
+      "the waiting edit stays in the browser",
+    );
+  });
+
 for (const duringArchive of [false, true])
   test(`Home marks a backup incomplete when an accepted update remains in recovery${duringArchive ? " after the ZIP writer starts" : ""}`, async (t) => {
     const cleanup = cleanupAfter(t);
@@ -814,6 +918,7 @@ for (const duringFinalRead of [false, true])
       sha256Hex,
     );
     const writer = openProjectDrafts({
+      read: noParts,
       projectId: id,
       lifetime: target.bodyEpoch,
       currentImage: () => image,
@@ -902,7 +1007,12 @@ for (const duringArchive of [false, true])
       sha256Hex,
     );
     cleanup.later(() => removeProjectWithProgress(target, []));
-    const options = { projectId: id, lifetime: target.bodyEpoch, currentImage: () => image };
+    const options = {
+      read: noParts,
+      projectId: id,
+      lifetime: target.bodyEpoch,
+      currentImage: () => image,
+    };
     const first = openProjectDrafts(options);
     const second = openProjectDrafts(options);
     t.after(() => {
@@ -1096,7 +1206,7 @@ test("a stored public export stays a playable game archive — no private entrie
   await lib.onExportLibraryGame(meta, false);
   assert.equal(lib.exportRefusal.value, "");
   assert.equal(downloads.length, 1);
-  assert.equal(downloads[0]!.name, `agi-${id}-game.zip`);
+  assert.equal(downloads[0]!.name, "Public game-game.zip");
   const opened = await readGameZip(await downloads[0]!.bytes());
   assert.equal(opened.title, "Public game");
   assert.equal(opened.project, undefined);
@@ -1151,7 +1261,7 @@ test("selection moving during a held download never redirects it to another body
   assert.equal(downloads.length, 1);
   assert.equal(
     downloads[0]!.name,
-    `agi-${idA}-project.zip`,
+    "Game A-project.zip",
     "the archive is still card A's — selection is not the download's owner",
   );
   const opened = await readGameZip(await downloads[0]!.bytes());

@@ -63,6 +63,7 @@ import {
 } from "./commandReference.ts";
 import { ROOM_TOOLS, executeRoomTool } from "./roomTools.ts";
 import { verifyPlanConnections } from "./roomMap.ts";
+import { readableResources } from "../container/container.ts";
 import { buildSound, type SoundNoteInput, type SoundTrackInput } from "./soundBuilder.ts";
 import { AUTHORING_GUIDE_TOOL, readAuthoringGuide } from "./authoringGuide.ts";
 import {
@@ -86,12 +87,7 @@ import { playtestRoom, validateGenesis } from "./playtest.ts";
 import { serializeAgentLog } from "./toolTransport.ts";
 import { disassembleLogic } from "../logic/disassembler.ts";
 import { buildView, parseView, type BuildViewInput } from "../view/view.ts";
-import {
-  createPictureSurface,
-  RESOURCE_KINDS,
-  type GameContainer,
-  type ResourceKind,
-} from "../types.ts";
+import { createPictureSurface, RESOURCE_KINDS, type ResourceKind } from "../types.ts";
 import { describeKeyWord } from "../runtime/keys.ts";
 import {
   assembleAuthoredLogic,
@@ -209,16 +205,6 @@ function formatNumberRanges(nums: readonly number[]): string {
     i = j + 1;
   }
   return out.join(", ");
-}
-
-/** Every logic resource in the container, for whole-world checks. */
-function collectLogics(container: GameContainer): Map<number, Uint8Array> {
-  const logics = new Map<number, Uint8Array>();
-  for (let num = 0; num <= 255; num++) {
-    const payload = container.getResource("logic", num);
-    if (payload) logics.set(num, payload);
-  }
-  return logics;
 }
 
 /**
@@ -743,7 +729,7 @@ function executeLegacyTool(
         const planExits = session.authoring.world.rooms[String(room)]?.exits;
         const roomCheck = planExits
           ? verifyPlanConnections(
-              collectLogics(session.container),
+              readableResources(session.container, "logic"),
               { [String(room)]: { title: "", description: "", exits: planExits } },
               session.profile,
             )
@@ -1594,21 +1580,11 @@ export function withReferences(
 
 /**
  * A task's list for one turn: image generation tools only when an Images
- * provider and API key are configured. Every other name is unchanged.
+ * provider and API key are configured. Every other name is unchanged. The
+ * tools a provider is told about stay the same either way.
  */
 export function withImageGen(list: readonly string[], enabled: boolean): readonly string[] {
   return enabled ? list : list.filter((name) => !IMAGE_GEN_TOOL_NAMES.includes(name));
-}
-
-/**
- * Filter an advertised tool catalog to expose image generation schemas only
- * when an Images provider and API key are configured.
- */
-export function toolCatalogWithImageGen(
-  catalog: readonly ToolDefinition[],
-  enabled: boolean,
-): readonly ToolDefinition[] {
-  return enabled ? catalog : catalog.filter((tool) => !IMAGE_GEN_TOOL_NAMES.includes(tool.name));
 }
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
@@ -1874,7 +1850,7 @@ export function validateAgentGameHandover(
   // Every declared plan exit needs a reachable compiled transition. The first
   // handover of a new game also boots it to a shown, interactive scene.
   const connections = verifyPlanConnections(
-    collectLogics(session.container),
+    readableResources(session.container, "logic"),
     session.authoring.world.rooms,
     session.profile,
   );

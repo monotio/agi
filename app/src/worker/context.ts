@@ -117,6 +117,11 @@ interface InputState {
   /** Admitted walking releases and later walking keys wait for ordinary input. */
   deferredMovement: number[];
   inputBuffer: string[];
+  /**
+   * Typing behind an unread key, in arrival order; the first is always an edit.
+   * It enters the game and the recording once that key is read.
+   */
+  waitingTyping: Inbound<"key" | "edit" | "input">[];
   /** Pointer clicks awaiting the next input phase's takePointerClicks drain. */
   clickQueue: [number, number][];
   joystick: JoystickSample | null;
@@ -217,6 +222,8 @@ interface CycleState {
    * state applies only when the host actually releases the pause.
    */
   pendingClock: { remainder: number; increments: number; paused: boolean } | null;
+  /** A pass that never returns: since when, for which image, and what the page was told. */
+  repeating: { since: number | null; patchGeneration: number; logic: number | null };
 }
 
 /** worker/autosave.ts */
@@ -228,6 +235,11 @@ interface AutosaveState {
   lastPatchGeneration: number;
   /** A forced checkpoint the boundary refused; each host poll retries it. */
   checkpointDue: boolean;
+  /**
+   * A stuck game's moment came back to Play at this cycle, or the game stopped on an error in it;
+   * progress is saved from the next one on.
+   */
+  heldCycle: number;
 }
 
 /** worker/presentation.ts — the frame sameness cache. */
@@ -453,6 +465,7 @@ export interface WorkerFns {
   pollJoystickInput(): void;
   onInput(msg: Inbound<"input">): void;
   onEdit(msg: Inbound<"edit">): void;
+  releaseTyping(): void;
   onDismissPrint(msg?: Inbound<"dismissPrint">): void;
   onPcModalClick(msg: Inbound<"pcModalClick">): void;
   // hostRequests.ts
@@ -552,7 +565,7 @@ export interface WorkerFns {
   historyResume(): void;
   historyFlush(reason?: HistoryAnchor["reason"]): void;
   /** The parked live session's resume point — the retained original. */
-  historySnapshot(cold?: boolean, allowUndrawn?: boolean): HistoryBoot | null;
+  historySnapshot(cold?: boolean, allowUndrawn?: boolean, leavePass?: boolean): HistoryBoot | null;
   onHistoryAck(msg: Inbound<"historyAck">): void;
   /** The eject handshake: end the segment, reply once the tail is durable. */
   onHistoryEnd(msg: Inbound<"historyEnd">): void;
@@ -622,6 +635,17 @@ export interface WorkerFns {
   previewSessionInstall(prepared: PreviewPreparedSession): void;
 }
 
+/** Create runs its own game and holds the moment Play returns to. */
+export interface CreateProgress {
+  mode: "create";
+  returnPoint: HistoryBoot;
+  cycle: number;
+  tick: number;
+  room: number;
+  /** The game was stuck in a pass when Create opened, and its moment leaves that pass out. */
+  stuck?: boolean;
+}
+
 /** All authority whose lifetime follows the running interpreter. */
 export interface RunSession {
   generation: number;
@@ -631,9 +655,7 @@ export interface RunSession {
     epoch: number;
     answers: { generation: number; id: number; response: string }[];
   };
-  progress:
-    | { mode: "play" }
-    | { mode: "create"; returnPoint: HistoryBoot; cycle: number; tick: number; room: number };
+  progress: { mode: "play" } | CreateProgress;
   rng: HostRngState;
   scratchSlots: Record<string, { image: string; amigaRegion: "ntsc" | "pal" }>;
   engine: Engine | null;
@@ -673,6 +695,8 @@ export interface WorkerContext {
    * replacements; a replay keeps its recorded pause in its own run.
    */
   livePause: boolean;
+  /** The `repeatingLogic` the page last received; a replaced run clears it. */
+  reportedRepeatingLogic: number | null;
   projectLoader: {
     loading: Promise<void> | null;
     installed: boolean;
@@ -774,6 +798,7 @@ export function createWorkerContext(ports: WorkerPorts): WorkerContext {
     },
     previewVisitSerial: 0,
     livePause: false,
+    reportedRepeatingLogic: null,
     projectLoader: { loading: null, installed: false, queue: [] },
     debuggerLoader: newDebuggerLoaderState(),
     fns: {} as WorkerFns,

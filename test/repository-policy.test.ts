@@ -33,7 +33,8 @@ test("source and documentation do not reference local release plans", () => {
 
 test("lockfiles say which Linux C library each native package needs", () => {
   // Without the field, npm installs the glibc and musl builds side by side.
-  // The @libsql packages publish no such field.
+  // The @libsql packages publish no such field. Sharp and libvips name theirs
+  // after the platform alone, without a -gnu or -musl ending.
   const unmarked = ["package-lock.json", "evals/package-lock.json"].flatMap((lockfile) => {
     const { packages } = JSON.parse(readFileSync(lockfile, "utf8")) as {
       packages: Record<string, { libc?: string[] }>;
@@ -41,7 +42,9 @@ test("lockfiles say which Linux C library each native package needs", () => {
     return Object.entries(packages)
       .filter(
         ([path, { libc }]) =>
-          /linux.*-(?:gnu|musl)$/.test(path) && !path.includes("@libsql/") && libc === undefined,
+          /linux.*-(?:gnu|musl)$|@img\/sharp(?:-libvips)?-linux/.test(path) &&
+          !path.includes("@libsql/") &&
+          libc === undefined,
       )
       .map(([path]) => `${lockfile}: ${path}`);
   });
