@@ -104,7 +104,7 @@ server is already running, give the browser tests their own port:
 | `npm run lint`                                                                             | ESLint with zero warnings                                                  |
 | `npm run lint:dead`                                                                        | Find unused files, exports and dependencies with knip                      |
 | `npm run lint:deps`                                                                        | Check import boundaries, Home static imports and cycles                    |
-| `npm run mutation`                                                                         | Stryker mutation report for picture and editor kernels                     |
+| `npm run mutation`                                                                         | Stryker mutation report for picture and editor kernels, downloaded on use  |
 | `npm run mutation:test`                                                                    | Run the picture and editor tests used by mutation testing                  |
 | `npm run lint:fix`                                                                         | Apply ESLint fixes                                                         |
 | `npm run lint:tokens`                                                                      | Enforce design tokens with zero raw values                                 |
