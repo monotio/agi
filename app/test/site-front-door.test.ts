@@ -72,13 +72,15 @@ test("a wrong address keeps status 404 and shows the site's own page with one li
   assert.doesNotMatch(page, /<script\b/);
 });
 
-test("a return visit checks the page and downloads no font again", () => {
+test("a return visit downloads no font again, and Back after a release shows the new one", () => {
   const config = JSON.parse(read("staticwebapp.config.json")) as {
     globalHeaders: Record<string, string>;
     routes: { route: string; headers: Record<string, string> }[];
   };
-  // The browser asks before every use, so a release still reaches the next visit at once.
-  assert.equal(config.globalHeaders["Cache-Control"], "no-cache");
+  // A browser that may keep the page returns it on Back without asking the site, so after a
+  // release it would show the old one. A Playwright test cannot see this: Playwright starts
+  // Chromium with its kept pages (the back/forward cache) switched off.
+  assert.equal(config.globalHeaders["Cache-Control"], "no-store");
   const forGood = config.routes
     .filter(({ headers }) => headers["Cache-Control"] === "public, max-age=31536000, immutable")
     .map(({ route }) => route);
