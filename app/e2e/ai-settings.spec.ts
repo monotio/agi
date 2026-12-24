@@ -358,7 +358,7 @@ test("a rejected settings write preserves the next Agent request @webkit-desktop
   });
   await dialog.getByTestId("ai-settings-save").click();
   await expect(dialog.getByRole("alert")).toBeVisible();
-  await expect(dialog.getByRole("alert")).toContainText("Settings storage refused the write.");
+  await expect(dialog.getByRole("alert")).toContainText("Your browser has no space left.");
   expect(await page.evaluate(() => localStorage.getItem("monotio_agi.aiSettings"))).toBe(saved);
   await dialog.getByTestId("ai-settings-cancel").click();
   await openAiSettings(page);
