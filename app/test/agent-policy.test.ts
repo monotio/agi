@@ -275,7 +275,7 @@ test("fallback usage is charged at the serving model's verified price", async (t
               },
               {
                 type: "fallback_message",
-                model: "claude-sonnet-5-5",
+                model: "claude-opus-5",
                 input_tokens: 0,
                 output_tokens: 1000,
                 cache_read_input_tokens: 0,
@@ -295,5 +295,39 @@ test("fallback usage is charged at the serving model's verified price", async (t
     run,
   );
   await run.run(() => conversation.sendUserMessage("Continue."));
-  assert.equal(run.snapshot().spent, 0.01);
+  // $25 per million output tokens on Claude Opus 5, against $20 on the chosen Opus 5.5.
+  assert.equal(run.snapshot().spent, 0.025);
+});
+
+test("the budget pauses the task whichever permitted model answers after a refusal", async () => {
+  // Every model that may take over from one the app offers, and one that nobody has priced yet.
+  // https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/fallback-models
+  const handovers = [
+    ["claude-opus-5-5", "claude-opus-5", 25],
+    ["claude-fable-5-2", "claude-opus-4-8", 25],
+    ["claude-sonnet-5-5", "claude-sonnet-5", 10],
+    ["claude-opus-5-5", "claude-not-priced-yet", 20],
+  ] as const;
+  for (const [chosen, serving, perMillion] of handovers) {
+    beginProviderTask(1);
+    const run = new AgentRun(chosen, () => {}, 1);
+    let sent = 0;
+    const work = run.run(async () => {
+      for (;;)
+        await run.request(async () => {
+          sent++;
+          const usage = { input: 0, output: 30000, cachedInput: 0, cacheWriteInput: 0 };
+          run.recordStreamUsage(usage, serving);
+          if (sent > 6) run.cancel();
+        });
+    });
+    work.catch(() => {});
+    for (let i = 0; i < 40; i++) await settle();
+    const { status, pause, spent } = run.snapshot();
+    assert.deepEqual([status, pause], ["paused", "budget"], `${serving} for ${chosen}`);
+    assert.equal(sent, Math.ceil(1 / ((30000 * perMillion) / 1e6)), serving);
+    assert.equal(spent.toFixed(2), ((sent * 30000 * perMillion) / 1e6).toFixed(2), serving);
+    run.cancel();
+    await assert.rejects(work);
+  }
 });

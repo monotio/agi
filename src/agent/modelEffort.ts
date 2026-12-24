@@ -377,6 +377,23 @@ export const MODEL_CAPABILITIES: Record<string, ModelCapability> = {
 };
 
 /**
+ * List prices of the models that only answer after a refusal: Anthropic may hand a request on to
+ * them, and bills each model's part at that model's price. The app never asks for one by itself.
+ * https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/fallback-models
+ * https://platform.claude.com/docs/en/about-claude/pricing
+ */
+const FALLBACK_PRICES: Record<string, ModelPrice> = {
+  "claude-opus-5": { input: 5, output: 25 },
+  "claude-opus-4-8": { input: 5, output: 25 },
+  "claude-sonnet-5": { input: 2, output: 10 },
+};
+
+/** What a model costs per million tokens; undefined when no price is known. */
+export function modelPrice(model: string): ModelPrice | undefined {
+  return MODEL_CAPABILITIES[model]?.price ?? FALLBACK_PRICES[model];
+}
+
+/**
  * Capability for one model id. Listed ids come from the tested table; unlisted
  * ids get a conservative provider-derived policy (mandatory effort levels, the
  * provider's own caching mode, no known price) rather than a name-prefix guess.
