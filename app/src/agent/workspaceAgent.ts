@@ -438,6 +438,10 @@ function stubConversation(initial: unknown[]): UnifiedConversation {
     },
   };
 }
+function replyCount(transcript: readonly unknown[] | null): number {
+  return (transcript ?? []).filter((entry) => (entry as { role?: string }).role === "assistant")
+    .length;
+}
 /** `turnContext` is missing for a task from an earlier page; the panel then gives its own. */
 type WaitingTask = PausedTask & {
   readonly turnContext?: AgentTurnContext;
@@ -1030,7 +1034,13 @@ export function createWorkspaceAgent(options: Options) {
     action(chat, "interruption", {
       outcome: cause instanceof LlmRefusalError ? "refused" : "interrupted",
       ...(cause instanceof ProviderRequestError ? { kind: cause.kind } : {}),
-      error: cause instanceof Error ? cause.message : String(cause),
+      // A refusal can quote the half answer, which must not go back to the model.
+      error:
+        cause instanceof LlmRefusalError
+          ? "The model declined the request."
+          : cause instanceof Error
+            ? cause.message
+            : String(cause),
       ...outcome,
     });
   }
@@ -1466,6 +1476,14 @@ export function createWorkspaceAgent(options: Options) {
             withChanges(workspace.documents(), withStagedNotes([])),
           );
         }
+      // Claude's client takes back a declined request. Without one reply to the task, its
+      // conversation no longer holds what was asked, so another model gets the request anew.
+      if (
+        cause instanceof LlmRefusalError &&
+        config.provider === "anthropic" &&
+        replyCount(transcript) === replyCount(chat.transcript)
+      )
+        transcript = null;
       return taskAt(transcript, changes);
     }
     let handedOver = false;
@@ -2479,6 +2497,20 @@ export function createWorkspaceAgent(options: Options) {
     void tasks?.save(taskId, taskContent(chat.id, moved.task));
     return { chat, waiting: moved };
   }
+  /**
+   * The model in use declined the task before its first reply. It would decline that request
+   * again, so a different message is a task of its own.
+   */
+  function declinedAtOnce({ pause, task }: WaitingTask): boolean {
+    const { provider, model } = options.config();
+    return (
+      pause.kind === "refused" &&
+      !task.transcript &&
+      !task.changes.length &&
+      task.provider === provider &&
+      task.model === model
+    );
+  }
   /** Start a task, or let a message join the one that waits in this chat. */
   async function begin(start: TaskStart): Promise<string> {
     if (restoring) await restoring;
@@ -2495,6 +2527,9 @@ export function createWorkspaceAgent(options: Options) {
       // A question changes nothing, so it leaves the task alone and gets a chat of its own.
       chat = newChat();
       await drive(chat, start);
+    } else if (declinedAtOnce(waiting)) {
+      await discardWaiting(chat, waiting);
+      if (!unfinished.has(chat.id)) await drive(chat, start);
     } else {
       queueStep(chat, waiting.task.request.id, start.instruction);
       // At the budget the message waits too: only Continue spends more.

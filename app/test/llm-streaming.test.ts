@@ -664,16 +664,23 @@ test("a Claude chat goes on after a release or a tool change: reasoning that no 
   }
 });
 
-test("reasoning that Claude cut off to decline a request is not sent again", async (t) => {
-  // https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/responses
+test("a tool result that Claude declined to go on from is left out, and its call stays answered", async (t) => {
+  // The turn to take back is what the declined request added. A tool call needs a result, so the
+  // result stays without its content.
+  // https://platform.claude.com/docs/en/build-with-claude/message-threads#after-a-refusal
+  const step = [
+    { type: "thinking", thinking: "", signature: "signed" },
+    { type: "tool_use", id: "read", name: "read_room", input: { room: 1 } },
+  ];
   const replies = [
+    { stop_reason: "tool_use", content: step },
     {
       stop_reason: "refusal",
       stop_details: { type: "refusal", category: "general_harms" },
       content: [
         { type: "thinking", thinking: "", signature: "" },
-        { type: "text", text: "I will start" },
-        { type: "tool_use", id: "declined", name: "read_room", input: { room: 1 } },
+        { type: "text", text: "Half a reply" },
+        { type: "tool_use", id: "declined", name: "read_room", input: { room: 2 } },
       ],
     },
     { stop_reason: "end_turn", content: [{ type: "text", text: "Here is a gate." }] },
@@ -686,19 +693,37 @@ test("reasoning that Claude cut off to decline a request is not sent again", asy
       { headers: { "content-type": "text/event-stream" } },
     );
   });
-  const conversation = createAnthropicConversation({
+  const config = {
     provider: "anthropic",
     apiKey: "placeholder",
     model: "claude-opus-5-6",
-  });
-  await assert.rejects(conversation.sendUserMessage("Build a trap."), /declined this request/);
-  assert.equal((await conversation.sendUserMessage("Build a gate.")).text, "Here is a gate.");
-  assert.deepEqual(
-    (sent[1] as { role: string; content: { type: string }[] }[]).map(({ role, content }) =>
-      typeof content === "string" ? content : [role, ...content.map((block) => block.type)],
-    ),
-    ["Build a trap.", ["assistant", "text", "tool_use"], ["user", "tool_result"], "Build a gate."],
-  );
+  } as const;
+  const conversation = createAnthropicConversation(config);
+  await conversation.sendUserMessage("Look around.");
+  conversation.appendToolResults([
+    { toolCallId: "read", result: { success: true, message: "A trap in the floor." } },
+  ]);
+  await assert.rejects(conversation.complete(), /declined this request/);
+  // The chat can be saved, read again and continued.
+  const saved = validateTranscript(conversation.getTranscript(), "anthropic");
+  const reopened = createAnthropicConversation(config, saved);
+  assert.equal((await reopened.sendUserMessage("Build a gate.")).text, "Here is a gate.");
+  assert.deepEqual(sent[2], [
+    { role: "user", content: "Look around." },
+    { role: "assistant", content: step },
+    {
+      role: "user",
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: "read",
+          is_error: false,
+          content: "The result of this call was left out. Read the game to see what it holds now.",
+        },
+      ],
+    },
+    { role: "user", content: "Build a gate." },
+  ]);
 });
 
 test("a Claude reply that another model finished keeps the chat usable", async (t) => {
