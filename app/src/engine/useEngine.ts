@@ -445,6 +445,7 @@ export function useEngine(
       if (authoringLoader.peek()?.unsavedRoom()) return "kept";
       // A field stores what was typed as it loses focus.
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      roomMap.value?.handOver();
       progressOwnership.giveUp();
       authoringLoader.peek()?.resetSession();
       const opening = currentSessionState();

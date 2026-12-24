@@ -285,6 +285,31 @@ test("journal survives a reload through storage", async () => {
   assert.equal(second.map.journal[0]?.session, 1);
 });
 
+test("a map that another page had is read again, and never stored over that page's notes", async () => {
+  const stored = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+  };
+  const [older, newer] = [makeHarness(storage), makeHarness(storage)];
+  await older.boot();
+  older.map.setNote(1, "A gate");
+  older.map.handOver();
+  await newer.boot();
+  assert.equal(newer.map.noteFor(1), "A gate");
+  newer.map.setNote(1, "A locked gate");
+  const kept = [...stored];
+  older.map.setNote(2, "typed too late");
+  assert.deepEqual([...stored], kept);
+  newer.map.handOver();
+  // Taken back, the older page boots the same game again.
+  older.state.phase = "loading";
+  await nextTick();
+  await older.boot();
+  assert.equal(older.map.noteFor(1), "A locked gate");
+  assert.equal(older.map.noteFor(2), "");
+});
+
 test("unloading the game releases the map without leaking into the next", async () => {
   const { map, state, notice, boot } = makeHarness();
   await boot();

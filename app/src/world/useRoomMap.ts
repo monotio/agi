@@ -198,6 +198,8 @@ export interface RoomMap {
   readonly layoutVersion: Ref<number>;
   openMap(options?: { experience?: MapExperience }): void;
   closeMap(): void;
+  /** Another page opens the game: store the map, and read it again when the game is back here. */
+  handOver(): void;
   select(room: number | undefined): void;
   positionFor(room: number): { x: number; y: number };
   /** Move during a drag: in-memory only; moveNode commits. */
@@ -801,6 +803,13 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     } catch (error) {
       storageError.value = error instanceof Error ? error.message : String(error);
     }
+  }
+
+  function handOver(): void {
+    drainJournal();
+    flushLoaded();
+    // Without its target the map stores nothing more, and loadFor reads the record anew.
+    loadedKey = "";
   }
 
   /** The game left the slot: persist, then release the in-memory map. */
@@ -1518,6 +1527,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     },
     observeFrame,
     exportSidecar,
+    handOver,
     retrySave,
     storedSidecar,
     planError,
