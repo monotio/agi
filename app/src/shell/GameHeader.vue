@@ -27,6 +27,7 @@ import { useAiSettings } from "../settings/useAiSettings.ts";
 import { useShellBridge } from "./shellBridge.ts";
 import { useShell } from "./useShell.ts";
 import { useStudioLauncher } from "./useStudioLauncher.ts";
+import type { DownloadKind } from "../library/downloadName.ts";
 import { useGameLibrary } from "../library/useGameLibrary.ts";
 import { getCachedGameMeta } from "../project/gameStorage.ts";
 import { lessonCatalogId, lessonSetFor } from "../lessons/registry.ts";
@@ -65,7 +66,7 @@ const emit = defineEmits<{
   "update:originalAspect": [value: boolean];
   "update:debugOpen": [value: boolean];
   "trigger-key": [code: number];
-  "export-zip": [project: boolean];
+  "export-zip": [kind: DownloadKind];
   "start-walkthrough": [target: string];
   "developer-activity": [];
 }>();
@@ -232,8 +233,8 @@ function onStartWalkthrough(targetGame: string): void {
 }
 
 /** Live exports only; the shell owns the export path and the refusal banner. */
-function onExportAgiZip(project: boolean): void {
-  emit("export-zip", project);
+function onExportAgiZip(kind: DownloadKind): void {
+  emit("export-zip", kind);
 }
 
 const ejectBusy = ref(false);
@@ -545,7 +546,7 @@ async function onRecordSave(): Promise<void> {
           size="sm"
           data-testid="eject-download-project"
           :disabled="exportBusy"
-          @click="onExportAgiZip(true)"
+          @click="onExportAgiZip('project')"
         >
           Download game
         </UiButton>
@@ -586,7 +587,7 @@ async function onRecordSave(): Promise<void> {
           size="sm"
           data-testid="eject-keep-backup"
           :disabled="exportBusy"
-          @click="onExportAgiZip(true)"
+          @click="onExportAgiZip('project')"
         >
           Download a backup
         </UiButton>

@@ -45,6 +45,7 @@ import {
   nextViewportLayout,
   type ViewportLayout,
 } from "./play/viewportLayout.ts";
+import type { DownloadKind } from "./library/downloadName.ts";
 import { createShell, provideShell } from "./shell/useShell.ts";
 import { isGameRoute, parseGameHash } from "./shell/shellRoute.ts";
 import { createPlayAgentOpening } from "./shell/playAgentOpening.ts";
@@ -299,9 +300,9 @@ const commands = createCommandRegistry(
   () => createKeyboard.value?.context() ?? emptyCommandContext(),
 );
 provideCommands(commands);
-async function exportWorkspaceGame(project: boolean): Promise<void> {
+async function exportWorkspaceGame(kind: DownloadKind): Promise<void> {
   try {
-    await lib.onExportAgiZip(true, project);
+    await lib.onExportAgiZip(true, kind);
   } catch (cause) {
     exportRefusal.value = cause instanceof Error ? cause.message : String(cause);
   }
