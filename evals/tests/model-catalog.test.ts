@@ -221,6 +221,13 @@ test("the cost calculator prices GPT-6.1 Sol at its listed rates", () => {
   );
 });
 
+test("a one-hour cache write costs twice the input rate, a five-minute one 1.25 times", () => {
+  // $4/M input. The app keeps its instructions and tool list for one hour.
+  const usage = { input: 100_000, output: 0, cachedInput: 0, cacheWriteInput: 100_000 };
+  assert.equal(requestCost("claude-opus-5-5", usage), 0.5);
+  assert.equal(requestCost("claude-opus-5-5", { ...usage, cacheWrite1h: 60_000 }), 0.68);
+});
+
 test("Claude Haiku 5.5 bills prompts over 100K tokens at five times its base rates", () => {
   const usage = { output: 10_000, cachedInput: 0, cacheWriteInput: 0 };
   // At 100K: $0.10/M input and $0.50/M output.

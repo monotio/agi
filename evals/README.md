@@ -13,6 +13,7 @@ the tools give it enough feedback to correct mistakes.
 | Prompt cache      | `npm run eval:cache`                 | Prefix stability of consecutive requests offline; cache reads and writes live               |
 | Production effort | `npm --prefix evals run eval:effort` | Complete app Genesis runs, startup payloads, cost, repairs and playable output              |
 | Genesis matrix    | `npm run eval:matrix`                | Cost, content, picture priority and control lines, and brief coverage per run               |
+| Game quality      | `npm run eval:quality`               | What a scripted player finds in a finished game: ending, points, exits and scenery          |
 
 ## Offline verification
 
@@ -48,7 +49,9 @@ comparison: `EVAL_EFFORT_RUN_BUDGET_USD`). Without them a runner says what it wo
 have run and exits non-zero; `tests/live-guard.test.ts` spawns each one with keys
 set and a local server in the provider's place to prove nothing is sent. The cap
 is charged from provider usage at the model's list price and stops the run once
-spent. The runner headers document their options: [genesis](genesis-cli.ts) and
+spent. It is checked after each reply, so the last one can pass it. To put two new games
+on one cap, give the second `npm run eval:genesis` run `--after <trace>` of the first: it
+starts only when that run finished its game, and with what that run left. The runner headers document their options: [genesis](genesis-cli.ts) and
 [picture fidelity](picture-fidelity.ts).
 
 The Agent, reference art and prompt-cache benchmarks open the app's own Agent on a
@@ -158,6 +161,20 @@ Inspect renders and play the game alongside numerical scores.
 
 These Genesis costs cover the playable opening and its boot validation. Later
 room authoring and a complete adventure playthrough are outside this benchmark.
+
+`npm run eval:quality -- <game-folder>` sends two scripted players through a game on the real
+engine, offline and free. Neither knows the solution. One types every sentence the rules accept,
+so an ending it does not find is worth a look. The other types common words and words the game
+has shown, which finds puzzles a person could only solve by guessing a word. They press Enter at
+a title, but do not dodge, time a jump or use the mouse, and they stop at a step limit
+(`--ticks`). The table marks with an asterisk what to look at: "one way" counts exits with no
+route back, and "stuck" scenes where nothing can be done. `--out <dir>` keeps a picture of every
+room and the way to the end. The marks find faults; whether a game is fun takes people.
+`tests/game-quality.test.ts` breaks a small finished game on purpose and checks that the right
+measure is marked.
+
+A new game opens with one room and builds the others as the player walks in, so its ending is
+usually "not built". `fixtures/briefs/two-room-game.md` asks for a whole small game at once.
 
 Optimize total cost per usable result, including repairs. Fewer startup tokens or
 a successful boot alone do not establish better value. Compare effort levels on

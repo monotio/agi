@@ -11,13 +11,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
-import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertLiveEnv, assertLiveRun, LiveRunRefused } from "../lib/live-guard.ts";
 import { providerMatrix } from "../configs/providers.ts";
 import { DEADLINES } from "../../test/deadlines.ts";
+import { requestCost, spentBefore } from "../lib/usage.ts";
 import { runGenesisSession, type GenesisOptions } from "../providers/genesis-session.ts";
 
 const KEYS = {
@@ -145,4 +146,56 @@ test("every command-line harness refuses without --live and sends nothing", asyn
     server.close();
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+/** What a new-game run on GPT leaves behind, with two replies. */
+function writeTrace(path: string, changes: Record<string, unknown> = {}): number {
+  const model = "gpt-6.2-sol";
+  const usage = { input: 50000, output: 90000, cachedInput: 0, cacheWriteInput: 50000 };
+  const reply = { turn: 1, type: "model_output", payload: { usage } };
+  const run = { model, genesisComplete: true, metrics: { boots: { success: true } } };
+  writeFileSync(path, JSON.stringify({ ...run, trace: [reply, reply], ...changes }));
+  return 2 * requestCost(model, usage)!;
+}
+
+test("a run after another shares its budget, and never starts when that one failed", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "agi-shared-budget-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [first, trace] = [join(dir, "first.json"), join(dir, "second.json")];
+  const cost = writeTrace(first);
+  assert.ok(cost > 1.8 && cost < 2.2);
+  assert.equal(spentBefore(first), cost);
+
+  const second = (budget: string) => {
+    const paid = ["--provider", "anthropic", "--live", "--budget-usd", budget];
+    const args = [...paid, "--after", first, "--trace", trace, "--max-turns", "1"];
+    const { status, stderr } = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "./test/no-network.ts",
+        "--experimental-strip-types",
+        "evals/genesis-cli.ts",
+        ...args,
+      ],
+      { env: { ...process.env, ...KEYS }, encoding: "utf8", timeout: DEADLINES.childProcess },
+    );
+    assert.notEqual(status, 0);
+    // A run that starts leaves a trace, also when its first request fails.
+    return { started: existsSync(trace), stderr };
+  };
+  assert.deepEqual(second("1.5").started, false, "the first run spent the whole budget");
+  for (const failed of [
+    { genesisComplete: false },
+    { error: "Budget reached: $0.9000 of $0.9 spent." },
+    { metrics: { boots: { success: false } } },
+    { trace: [{ turn: 1, type: "model_output", payload: {} }] },
+  ]) {
+    writeTrace(first, failed);
+    const { started, stderr } = second("4");
+    assert.equal(started, false, JSON.stringify(failed));
+    assert.match(stderr, /Refusing to start/);
+  }
+  writeTrace(first);
+  assert.equal(second("4").started, true);
 });
