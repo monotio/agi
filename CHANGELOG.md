@@ -69,6 +69,7 @@ on a phone.
 - The first letters you type after a command are kept.
 - A SOUND made in the Sound editor can be deleted.
 - Update still works when a part of the app cannot be loaded.
+- A task’s budget also pauses it when an older Claude model answers after a refusal.
 
 ## [1.3.4] - 2026-12-24
 
