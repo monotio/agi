@@ -395,7 +395,7 @@ request to this repository runs the same checks here, so you can leave them off.
 | Build production artifact    | One production build, bundle boundaries and budgets, site and chunk-graph artifacts                                                                                                                              |
 | Playwright                   | Ten Chromium shards and four tagged WebKit desktop shards balanced by measured spec durations, three WebKit phone shards, and separate jobs for performance measurements and the storage benchmark on one worker |
 | Production browser           | Chromium and WebKit against the shared production artifact                                                                                                                                                       |
-| Browser diagnostics          | Manual full browser run, one pass by default; repetitions are selected explicitly when investigating a failure                                                                                                   |
+| Browser diagnostics          | Every browser test three times on Sundays, or started by hand with a chosen number of passes                                                                                                                     |
 
 The required contexts stay `Typecheck, lint, unit tests, build`,
 `Playwright (play, remix and export)` and the repository-managed `CodeQL`.
@@ -503,8 +503,9 @@ to slow the page's own work, or `AGI_E2E_LATENCY_MS` (for example `70`) to delay
 request as a busy dev server does. The first open of a lazily loaded editor fetches
 its modules one by one, so latency slows it and CPU throttling barely does: 70 ms
 makes the PICTURE editor's first open take longer than the 5 s expect default.
-The diagnostic workflow has no schedule. It retains browser reports and updates
-a diagnostic flake issue when a test has both passing and failing attempts.
+Once a week the diagnostic workflow runs every browser test on `main` three times. It
+retains browser reports and opens or updates one issue when a test has both passing and
+failing attempts.
 Consistent failures remain failures. Only that report job has `issues: write`.
 
 Performance and storage diagnostics run alone on one worker. Selection and reporting
