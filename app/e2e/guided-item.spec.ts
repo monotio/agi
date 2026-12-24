@@ -1,5 +1,5 @@
 import { test, expect, reviewShot } from "./test.ts";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { WorkerQueryFn } from "../src/worker/workerProtocol.ts";
 import {
   isolateStorage,
@@ -92,3 +92,39 @@ for (const width of [1280, 390] as const)
     await expect.poll(async () => (await textHook(page)).rows.join(" ")).toContain("old key");
     await shot("item-carried");
   });
+
+async function openForm(page: Page, action: string): Promise<Locator> {
+  await page.goto("/");
+  await page.getByTestId("create-adventure-toggle").click();
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByTestId("local-create-submit").click();
+  await waitForRoom(page, 1);
+  await workspaceUpdated(page);
+  if (page.viewportSize()!.width <= 600) await page.getByTestId("workspace-parts").click();
+  await page.getByTestId("part-room:1").click();
+  await clickContextAction(page, action);
+  return page.getByTestId("workspace-guided-form");
+}
+
+test("a refused name is forgotten as soon as the name changes", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  let form = await openForm(page, "room-action-add-item");
+  const name = form.getByLabel("What is it called?", { exact: true });
+  await name.fill("key");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(form).toBeHidden();
+  await workspaceUpdated(page);
+  await page.getByTestId("part-room:1").click();
+  await clickContextAction(page, "room-action-add-item");
+  form = page.getByTestId("workspace-guided-form");
+  await name.fill("key");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  const refused = form.getByText("OBJECTS already has a key. Choose another name.");
+  await expect(refused).toBeVisible();
+  await reviewShot(page, "item-refused");
+  await name.fill("red apple");
+  await expect(refused).toBeHidden();
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(form).toBeHidden();
+});

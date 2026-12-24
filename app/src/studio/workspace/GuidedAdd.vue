@@ -561,7 +561,6 @@ function freeSpot(
 watch(
   [x, y, view],
   () => {
-    notice.value = "";
     if (kind.value === "place-ego") emit("change");
   },
   { flush: "sync" },
@@ -613,6 +612,8 @@ const doorReady = computed(
 const inputComplete = computed(() =>
   kind.value === "door" ? boxPicked.value && destination.value !== undefined : showPreview.value,
 );
+// An answer to the last try is about what the fields said then.
+watch(action, () => (notice.value = ""));
 const problem = computed(
   () =>
     notice.value ||
