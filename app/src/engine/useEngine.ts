@@ -1539,6 +1539,7 @@ export function useEngine(
       state.returnRoom = null;
       state.returnProblem = "";
     },
+    { flush: "sync" },
   );
 
   let powerUpVisibilityGeneration = 0;
