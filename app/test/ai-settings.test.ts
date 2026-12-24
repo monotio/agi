@@ -118,6 +118,18 @@ test("somebody who chose GPT-6.2 Astra keeps it, and nobody else is offered it",
   assert.ok(!offered("gpt-6.3-astra").includes("gpt-6.2-astra"));
 });
 
+test("Claude starts with Opus 5.6, and a saved Opus 5.5 stays", () => {
+  const storage = new MemoryStorage();
+  const settings = loadAiSettings(storage, DEFAULT_MODELS, true);
+  assert.equal(settings.profiles.anthropic.model, "claude-opus-5-6");
+  settings.profiles.anthropic = { model: "claude-opus-5-5", apiKey: "secret", effort: "high" };
+  saveAiSettings(storage, settings);
+  assert.deepEqual(
+    loadAiSettings(storage, DEFAULT_MODELS, true).profiles.anthropic,
+    settings.profiles.anthropic,
+  );
+});
+
 test("future AI settings are not interpreted or overwritten by an older app", () => {
   const storage = new MemoryStorage();
   const current = loadAiSettings(storage, defaults, true);
@@ -180,7 +192,7 @@ test("the app offers the current models, each with its published price and effor
     MODEL_OPTIONS.gemini.map((option) => option.id),
     ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"],
   );
-  assert.equal(DEFAULT_MODELS.anthropic, "claude-opus-5-5");
+  assert.equal(DEFAULT_MODELS.anthropic, "claude-opus-5-6");
   assert.equal(DEFAULT_MODELS.openai, "gpt-6.2-sol");
   assert.equal(DEFAULT_MODELS.gemini, "gemini-4-neon");
   for (const model of ["claude-opus-5-6", "claude-opus-5-5"])

@@ -7,7 +7,7 @@ export type ImageModelProvider = "openai" | "gemini";
 
 /** The model each provider starts with, in the app and in the evaluation scripts. */
 export const DEFAULT_MODELS: Record<ModelProvider, string> = {
-  anthropic: "claude-opus-5-5",
+  anthropic: "claude-opus-5-6",
   openai: "gpt-6.2-sol",
   gemini: "gemini-4-neon",
   stub: "offline-stub",
@@ -201,8 +201,7 @@ export const MODEL_CAPABILITIES: Record<string, ModelCapability> = {
     serverFallback: true,
     price: { input: 2, output: 10, cacheRead: 0.1 },
   },
-  // Anthropic's default, and in the 1.0.0 Genesis benchmark medium matched
-  // high on both briefs for less.
+  // In the 1.0.0 Genesis benchmark medium matched high on both briefs for less.
   "claude-opus-5-5": {
     provider: "anthropic",
     maxOutputTokens: 128000,
