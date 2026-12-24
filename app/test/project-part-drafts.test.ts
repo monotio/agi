@@ -358,6 +358,26 @@ test("a rejected draft write retains its journal and retries exact bytes", async
   assert.deepEqual(drafts.changes()[0]?.content, Uint8Array.of(1, 2));
 });
 
+// Chromium refuses a write to a full browser with an error whose message is empty.
+test("an edit the browser has no room for shows as not saved until it is stored", async (t) => {
+  const drafts = open("draft-no-room", journal());
+  await drafts.ready;
+  drafts.stage([{ key: "notes", content: "typed on a full browser" }]);
+  const set = records.set.bind(records);
+  const refuse = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+    if (key === "part-drafts/draft-no-room/notes") throw new DOMException("", "QuotaExceededError");
+    return set(key, value);
+  });
+  await assert.rejects(drafts.flush());
+  assert.notEqual(drafts.status().error, "", "the refusal is an error a person can see");
+  assert.equal(drafts.status().pending, true);
+
+  refuse.mock.restore();
+  await drafts.flush();
+  assert.deepEqual([drafts.status().error, drafts.status().pending], ["", false]);
+  drafts.dispose();
+});
+
 test("two tabs cannot overwrite an unseen draft of the same part", async () => {
   const storage = journal();
   const first = open("draft-tabs", storage);

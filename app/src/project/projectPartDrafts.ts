@@ -1395,8 +1395,7 @@ export function openProjectDrafts(input: {
           try {
             await finishRecoveredRenumber();
           } catch (cause) {
-            error = cause instanceof Error ? cause.message : String(cause);
-            refused = cause instanceof PartDraftConflict;
+            fail(cause);
           }
         };
         // Hold the original lock and any copied journal's lock through cleanup.
@@ -1658,6 +1657,11 @@ export function openProjectDrafts(input: {
     if (pendingRetirement === currentRetirement) pendingRetirement = undefined;
     currentRetirement.previous.dispose();
   }
+  /** The editor shows a failed save while `error` has text, and a browser's own error may have none. */
+  function fail(cause: unknown): void {
+    error = (cause instanceof Error && cause.message) || String(cause);
+    refused = cause instanceof PartDraftConflict;
+  }
   function flush(): Promise<void> {
     clearTimeout(timer);
     const result = tail.then(async () => {
@@ -1678,8 +1682,7 @@ export function openProjectDrafts(input: {
         error = "";
         refused = false;
       } catch (cause) {
-        error = cause instanceof Error ? cause.message : String(cause);
-        refused = cause instanceof PartDraftConflict;
+        fail(cause);
         throw cause;
       } finally {
         busy = false;
