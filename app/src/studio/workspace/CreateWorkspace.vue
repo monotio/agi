@@ -724,7 +724,7 @@ onBeforeUnmount(() => {
     ><UiButton
       v-if="creating && unknownSentence"
       size="sm"
-      variant="ghost"
+      variant="primary"
       class="workspace-teach"
       @click="wordResponse(unknownSentence.room, unknownSentence.text)"
       >Teach this</UiButton

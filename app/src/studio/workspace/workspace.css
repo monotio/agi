@@ -516,6 +516,10 @@ p.workspace-error,
     justify-content: center;
     border-bottom: 1px solid var(--hairline);
   }
+  .workspace-phone-toggle > [aria-pressed="true"] {
+    color: var(--ink);
+    background: var(--surface-3);
+  }
   .in-game .shell-body--workspace:not(.shell-body--no-editor) > .play-area,
   .in-game .shell-body--workspace > .workspace-editor,
   .in-game .shell-body--workspace.shell-body--focus > .workspace-editor {
@@ -593,7 +597,6 @@ p.workspace-error,
   top: var(--space-2);
   right: var(--space-2);
   z-index: var(--z-dock);
-  background: var(--surface-1);
 }
 .workspace-placement-preview {
   margin: 0;
