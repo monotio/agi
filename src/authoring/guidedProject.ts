@@ -69,6 +69,7 @@ import {
   type Token,
 } from "../logic/syntax.ts";
 import { actionSpec, conditionSpec, SAID_ANY_WORD, SAID_REST } from "../logic/opcodes.ts";
+import { readInventoryObjects } from "./inventory.ts";
 import {
   compileProjectDocuments,
   inventoryLimit,
@@ -2962,10 +2963,9 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
   if (!sayable(input.response)) return refuse(kind, label, "invalid-input", UNSAYABLE);
 
   const objects = env.documents["inventory"];
-  const items = (typeof objects === "string" ? JSON.parse(objects) : []) as {
-    name: string;
-    startingRoom: number;
-  }[];
+  // A game opened from its AGI files keeps OBJECT as bytes until somebody edits it.
+  const items: { name: string; startingRoom: number }[] =
+    typeof objects === "string" ? JSON.parse(objects) : readInventoryObjects(objects, env.profile);
   const same = items.findIndex((item) => item.name.toLowerCase() === name);
   // An object that lies here already, and that the room never names, is the one meant.
   const lying = items[same]?.startingRoom === input.room && !namesItem(source, env.bindings, same);

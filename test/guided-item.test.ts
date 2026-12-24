@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { buildObjectFile } from "../src/authoring/inventory.ts";
 import { readProjectDocuments } from "../src/authoring/projectDocuments.ts";
 import { ProjectDraft } from "../src/authoring/projectDraft.ts";
 import { compileProjectSelection } from "../src/authoring/projectSelection.ts";
@@ -77,6 +78,9 @@ function workspace(): GuidedContext {
     ]),
   );
   return { draft, files, profileId: project.profileId };
+}
+function write(ctx: GuidedContext, key: string, content: string | Uint8Array): void {
+  ctx.draft.apply(ctx.draft.propose(ctx.draft.capture(), key, [{ key, content }]));
 }
 function add(ctx: GuidedContext, outcome: GuidedOutcome): string {
   assert.ok(outcome.ok, outcome.ok ? "" : outcome.message);
@@ -206,4 +210,22 @@ test("an object that lies unseen in the room gets its drawing, and no second obj
   assert.equal(ctx.draft.capture().read("inventory")?.content, objects);
   const again = prepareGuidedItem(ctx, KEY);
   assert.equal(again.ok ? "" : again.message, "OBJECTS already has a key. Choose another name.");
+});
+
+test("a game opened from its AGI files keeps every object it has", () => {
+  const ctx = workspace();
+  const objects = [
+    { name: "?", startingRoom: 0 },
+    { name: "Lamp", startingRoom: 255 },
+    { name: "Rope", startingRoom: 7 },
+  ];
+  write(ctx, "inventory", buildObjectFile(objects, PROFILES[ctx.profileId]));
+  const room = add(ctx, prepareGuidedItem(ctx, KEY));
+  assert.match(room, /get\(i3\);/);
+  assert.deepEqual(JSON.parse(ctx.draft.capture().read("inventory")!.content as string), [
+    ...objects,
+    { name: "key", startingRoom: 1 },
+  ]);
+  const lamp = prepareGuidedItem(ctx, { ...KEY, name: "lamp" });
+  assert.equal(lamp.ok ? "" : lamp.message, "OBJECTS already has a lamp. Choose another name.");
 });
