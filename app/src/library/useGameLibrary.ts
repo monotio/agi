@@ -1527,6 +1527,8 @@ export function createGameLibrary(
       catalogEntries.value = [...GAME_CATALOG, ...entries];
     } catch (error) {
       hostedCatalogError.value = String(error).replace(/^Error: /, "");
+      const cause = (error as Error).cause;
+      if (cause) engine.logAgent("error", `This site's game list did not load: ${String(cause)}`);
     } finally {
       hostedCatalogBusy.value = false;
     }

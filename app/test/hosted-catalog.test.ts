@@ -216,6 +216,14 @@ test("missing catalog is empty while resource and size failures are actionable",
     loadHostedCatalog(base, async () => new Response("down", { status: 503 })),
     /catalog.*503/i,
   );
+  // The browser's own words for a lost connection differ by browser and help nobody.
+  const lost = new TypeError("Failed to fetch");
+  const cut = new ReadableStream({ pull: (controller) => controller.error(lost) });
+  for (const fetchImpl of [() => Promise.reject(lost), () => Promise.resolve(new Response(cut))])
+    await assert.rejects(loadHostedCatalog(base, fetchImpl), {
+      message: "This site's game list did not load. Check your connection, then try again.",
+      cause: lost,
+    });
   const catalog = await loadHostedCatalog(base, async (input) =>
     String(input) === base.href
       ? new Response(
