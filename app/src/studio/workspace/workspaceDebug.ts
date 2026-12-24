@@ -6,6 +6,7 @@ import { logicValues, type LogicValue } from "./debugValues.ts";
 import { captureProjectBuild } from "../../../../src/authoring/projectBuild.ts";
 import { readBindingsDocument } from "../../../../src/authoring/projectDocuments.ts";
 import { projectLogicReader } from "../../../../src/authoring/projectLogicText.ts";
+import { readableBuild } from "../../../../src/authoring/readableBuild.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
 import type {
   DebugBreakpointSpec,
@@ -111,12 +112,18 @@ export function createWorkspaceDebug(input: {
           .map(([key, text]) => [key.slice(6), text as string]),
       );
     logicText.value = projectLogicReader(documents, PROFILES[input.profile()]).text;
-    build.value = captureProjectBuild({
-      files: Object.fromEntries(image.files()),
-      profileId: input.profile(),
-      sources: sources.value,
-      bindings: bindings.value,
-    });
+    build.value = readableBuild(
+      captureProjectBuild({
+        files: Object.fromEntries(image.files()),
+        profileId: input.profile(),
+        sources: sources.value,
+        bindings: bindings.value,
+      }),
+    );
+  }
+  /** The text that the running LOGIC came from, or reads back as. */
+  function runningSource(logic: number): string | undefined {
+    return build.value?.logics.find((row) => row.num === logic)?.authored;
   }
   async function configure(): Promise<void> {
     if (!state.epoch) return;
@@ -251,7 +258,7 @@ export function createWorkspaceDebug(input: {
     state,
     position,
     status,
-    sources,
+    runningSource,
     bindings,
     usedValues,
     stopped: input.link.stopped,
@@ -295,7 +302,7 @@ export function createWorkspaceDebug(input: {
         !stop ||
         stop.epoch !== state.epoch ||
         stop.buildId !== build.value?.identity.buildId ||
-        source !== sources.value[String(logic)]
+        source !== runningSource(logic)
       )
         return undefined;
       const lines = [stop.location, stop.previousLocation].flatMap((location) => {

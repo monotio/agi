@@ -94,10 +94,10 @@ export function useWorkspaceDebug(input: {
   async function toggleBreakpoint(key: string, line: number, column?: number): Promise<void> {
     const controller = await load();
     if (!controller) return;
-    if (
-      controller.state.epoch &&
-      logicEditors.get(key)?.displayedSource() !== controller.sources.value[key.slice(6)]
-    ) {
+    const running = controller.state.epoch
+      ? controller.runningSource(Number(key.slice(6)))
+      : undefined;
+    if (running !== undefined && logicEditors.get(key)?.displayedSource() !== running) {
       controller.state.error = "Show running source to set a breakpoint in this build.";
       editor.open("debug:breakpoints");
       return;

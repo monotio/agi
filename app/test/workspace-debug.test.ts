@@ -176,5 +176,6 @@ test("a breakpoint works in a game with many words and a LOGIC it lists but lack
     location: { logic: 1, pc: 0, kind: "action" },
   } as Extract<WorkerControl, { type: "debugStopped" }>);
   assert.deepEqual(h.debug.usedValues.value, [{ kind: "flag", slot: 40, names: "" }]);
+  assert.match(h.debug.status.value, /^Paused at LOGIC 1, line 1$/);
   h.debug.dispose();
 });
