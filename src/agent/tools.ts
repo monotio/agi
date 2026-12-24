@@ -10,6 +10,7 @@
 import { CORE_AGENT_TOOLS } from "./coreToolDefinitions.ts";
 import { normalizeToolArguments, validateToolArguments } from "./schemaValidate.ts";
 import { buildWordsTok, type WordEntry } from "../logic/words.ts";
+import { STANDARD_NAV_WORDS } from "../template/template.ts";
 import { renderPicture, type PictureFillDiagnostic } from "../picture/renderer.ts";
 import {
   compilePictureSource,
@@ -162,22 +163,6 @@ export const AGENT_TOOLS: readonly ToolDefinition[] = [
 export const AUTHORING_TOOL_NAMES: readonly string[] = AGENT_TOOLS.map((tool) => tool.name).filter(
   (name) => !SELECTION_TOOL_NAMES.includes(name),
 );
-
-const STANDARD_NAV_WORDS = [
-  "look",
-  "north",
-  "n",
-  "south",
-  "s",
-  "east",
-  "e",
-  "west",
-  "w",
-  "up",
-  "u",
-  "down",
-  "d",
-];
 
 /** Compact one-line-per-family metrics summary for the write_picture tool result. */
 function formatPictureMetrics(m: {
@@ -685,16 +670,26 @@ function executeLegacyTool(
             throw new Error(
               `'${ignoredWord}' is an ignored word (group 0) and cannot join a synonym group.`,
             );
-          if (existingIds.size > 1)
-            throw new Error(`Synonym group '${item}' combines existing word IDs.`);
+          if (existingIds.size > 1) {
+            const known = group.filter((word) => nextWords.has(word));
+            throw new Error(
+              `${known.map((word) => `'${word}' is word ${nextWords.get(word)}`).join(" and ")}. Existing words keep their numbers, so they cannot become synonyms here. Accept each one in LOGIC, as in ${known.map((word) => `said("${word}")`).join(" || ")}.`,
+            );
+          }
           const id = existingIds.size ? [...existingIds][0]! : allocateId();
           for (const word of group) nextWords.set(word, id);
         }
-        for (const word of STANDARD_NAV_WORDS) {
-          if (!nextWords.has(word)) {
-            nextWords.set(word, allocateId());
-            addedNavWords.push(word);
-          }
+        for (const [word, letter = word] of STANDARD_NAV_WORDS) {
+          // The letter joins its word. A word joins its letter only while the letter stands
+          // alone: a game with "save/s" keeps S for saving.
+          const letterId = nextWords.get(letter);
+          const alone = [...nextWords.values()].filter((id) => id === letterId).length === 1;
+          const id = nextWords.get(word) || (alone && letterId) || allocateId();
+          for (const missing of new Set([word, letter]))
+            if (!nextWords.has(missing)) {
+              nextWords.set(missing, id);
+              addedNavWords.push(missing);
+            }
         }
         const entries: WordEntry[] = [...nextWords].map(([word, id]) => ({ word, id }));
         const payload = buildWordsTok(entries);

@@ -450,6 +450,43 @@ test("a room's name is its title, and other unknown fields list the ones accepte
   );
 });
 
+test("a direction and its letter are one word in a new game, and a game that uses the letter keeps it", () => {
+  const words = (list: string[]) => {
+    const state = createAgentSessionState();
+    const written = executeAgentTool(state, "write_words", { words: list, groups: null });
+    assert.equal(written.success, true, written.error ?? "");
+    return state;
+  };
+  const pairs = [
+    ["north", "n"],
+    ["south", "s"],
+    ["east", "e"],
+    ["west", "w"],
+    ["up", "u"],
+    ["down", "d"],
+  ] as const;
+  // The model may name no direction, the word alone, or the letter alone.
+  for (const list of [["lamp"], ["lamp", ...pairs.map(([word]) => word)], ["n", "s", "e"]]) {
+    const { words: dictionary } = words(list).sources;
+    for (const [word, letter] of pairs) assert.equal(dictionary.get(letter), dictionary.get(word));
+    assert.equal(new Set(pairs.map(([word]) => dictionary.get(word))).size, pairs.length);
+  }
+  // S already saves the game here, so SOUTH stays a word of its own.
+  const saving = words(["save/s"]).sources.words;
+  assert.equal(saving.get("s"), saving.get("save"));
+  assert.notEqual(saving.get("south"), saving.get("save"));
+
+  // A game from before keeps its two numbers; the refusal says how both words can work.
+  const older = createAgentSessionState();
+  older.sources.words.set("north", 102).set("n", 103);
+  const joined = executeAgentTool(older, "write_words", { words: ["north/n"], groups: null });
+  assert.equal(joined.success, false);
+  assert.match(
+    joined.error ?? "",
+    /'north' is word 102 and 'n' is word 103\..*said\("north"\) \|\| said\("n"\)/,
+  );
+});
+
 test("write_words declares ignored words the parser drops before matching", () => {
   // Opus tried to register "a/an/the/to…" as group 0 twice in the benchmark.
   const state = createAgentSessionState();
