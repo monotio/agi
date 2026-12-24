@@ -8,6 +8,7 @@ import UiIcon from "../../ui/UiIcon.vue";
 import { gameRoomMenu } from "../../play/roomActionMenu.ts";
 import UiDialog from "../../ui/UiDialog.vue";
 import GuidedAdd from "./GuidedAdd.vue";
+import { ROOM_ACTION_LABELS } from "./guidedActions.ts";
 import ContextActions from "./ContextActions.vue";
 import { emptyCommandContext, useOptionalCommands } from "../../shell/commands/commandContext.ts";
 import { keyLabel } from "../../ui/keyLabel.ts";
@@ -1350,13 +1351,14 @@ onBeforeUnmount(() => {
       :style="{ left: `${gameRoomMenu.x}px`, top: `${gameRoomMenu.y}px` }"
       @click.stop
     >
-      <button type="button" role="menuitem" @click="pickRoomAction('door')">Door</button>
-      <button type="button" role="menuitem" @click="pickRoomAction('response')">
-        Answer a sentence
-      </button>
-      <button type="button" role="menuitem" @click="pickRoomAction('place-ego')">Place hero</button>
-      <button type="button" role="menuitem" @click="pickRoomAction('play-sound')">
-        Sound when…
+      <button
+        v-for="(label, action) in ROOM_ACTION_LABELS"
+        :key="action"
+        type="button"
+        role="menuitem"
+        @click="pickRoomAction(action)"
+      >
+        {{ label }}
       </button>
     </div>
   </div>

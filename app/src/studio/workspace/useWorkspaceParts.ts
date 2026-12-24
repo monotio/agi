@@ -21,6 +21,7 @@ import { useNodeThumbs } from "../../world/nodeThumbs.ts";
 import type { ScannedResources } from "../../world/useRoomMap.ts";
 import { parseWordsTok } from "../../../../src/logic/words.ts";
 import { roomPictureNumber } from "../logic/guided/guidedPreview.ts";
+import type { RoomActionKind } from "./guidedActions.ts";
 import { prepareWorkspaceAction, type WorkspaceAction } from "./workspaceGuided.ts";
 import { nextWordGroup } from "./wordGroups.ts";
 import {
@@ -555,7 +556,7 @@ export function useWorkspaceParts(input: {
     window.addEventListener("keydown", keys);
     onWatcherCleanup(() => window.removeEventListener("keydown", keys));
   });
-  function pickRoomAction(kind: "door" | "response" | "place-ego" | "play-sound"): void {
+  function pickRoomAction(kind: RoomActionKind): void {
     const menu = gameRoomMenu.value;
     gameRoomMenu.value = undefined;
     if (!menu) return;
@@ -731,6 +732,11 @@ export function useWorkspaceParts(input: {
             lines: first.end - first.start + 1,
             serial: (logicLocation.value?.serial ?? 0) + 1,
           };
+      }
+      if (action.kind === "add-item") {
+        // A new drawing opens for the Pencil.
+        const drawing = prepared.changes.find((change) => change.key.startsWith("view:"))?.key;
+        if (drawing) openPart(drawing);
       }
       if (action.kind === "boilerplate") {
         const key = prepared.changes.find((change) => change.key.startsWith("logic:"))?.key;

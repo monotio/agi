@@ -98,7 +98,8 @@ export type GuidedOperationKind =
   | "respond-to-command"
   | "connect-door"
   | "play-sound"
-  | "add-boilerplate";
+  | "add-boilerplate"
+  | "add-item";
 
 /** What the operations need beyond their arguments: draft, kept image, profile. */
 export interface GuidedContext {
@@ -907,7 +908,12 @@ function recognizeEgoSetup(room: ParsedRoom): EgoRecognition {
   };
 }
 
-/** An untouched entry has no object setup, even in nested hand-written branches. */
+/** Another screen object than the hero, named by its number. */
+function otherObject(ref: Ref | undefined): boolean {
+  return (ref?.kind === "o" && ref.index > 0) || (numRef(ref) ?? 0) > 0;
+}
+
+/** An untouched entry has no hero setup, even in nested hand-written branches. */
 function actorFreeEntry(stmts: readonly Stmt[], profile: AgiProfile): boolean {
   for (const stmt of stmts) {
     if (stmt.type === "if") {
@@ -916,9 +922,8 @@ function actorFreeEntry(stmts: readonly Stmt[], profile: AgiProfile): boolean {
     } else if (stmt.type === "action") {
       const spec = actionSpec(stmt.name, profile);
       if (
-        spec?.operands.includes("object") ||
+        spec?.operands.some((kind, at) => kind === "object" && !otherObject(stmt.args[at])) ||
         [
-          "animate.obj",
           "unanimate.all",
           "discard.view",
           "discard.view.v",
@@ -1013,6 +1018,12 @@ function pictureSurface(img: GuidedImage, num: number): Uint8Array | null {
   }
 }
 
+/** Whether a walk barrier of the picture runs under a cel this wide. */
+function onBarrier(img: GuidedImage, pic: number, x: number, y: number, width: number): boolean {
+  const row = pictureSurface(img, pic)?.subarray(y * 160 + x, y * 160 + Math.min(x + width, 160));
+  return row?.some((value) => value <= 1) ?? false;
+}
+
 // ---------- Command words ----------
 
 /** Command text → bounded lowercase dictionary tokens (the write_room spelling). */
@@ -1058,6 +1069,16 @@ function commandWordIds(
   }
   if (retained.length === 0) return "ignored";
   return { retained, added };
+}
+
+const UNSAYABLE = "Response must be 1 to 512 displayable characters.";
+function sayable(text: unknown): text is string {
+  return (
+    typeof text === "string" &&
+    text.trim().length > 0 &&
+    text.length <= 512 &&
+    ![...text].some((ch) => ch.codePointAt(0)! > 0xff)
+  );
 }
 
 // ---------- Emission helpers ----------
@@ -1814,19 +1835,13 @@ function egoEdits(
         );
       const pic = roomPicture(room, setup.init);
       if (pic !== null) {
-        const surface = pictureSurface(env, pic);
-        if (surface) {
-          let blocked = false;
-          for (let x = px; x < Math.min(px + foot.width, 160) && !blocked; x++)
-            if (surface[py * 160 + x] === 0 || surface[py * 160 + x] === 1) blocked = true;
-          if (blocked)
-            return refuse(
-              kind,
-              label,
-              "invalid-input",
-              `The hero cannot stand on the picture's walk barrier at (${px}, ${py}).`,
-            );
-        }
+        if (onBarrier(env, pic, px, py, foot.width))
+          return refuse(
+            kind,
+            label,
+            "invalid-input",
+            `The hero cannot stand on the picture's walk barrier at (${px}, ${py}).`,
+          );
       }
     }
   }
@@ -1989,18 +2004,7 @@ export function prepareGuidedRespondToCommand(
       "Use 1 to 10 words with lowercase letters and digits for the sentence.",
     );
   const response = input.response;
-  if (
-    typeof response !== "string" ||
-    response.trim().length === 0 ||
-    response.length > 512 ||
-    [...response].some((ch) => ch.codePointAt(0)! > 0xff)
-  )
-    return refuse(
-      kind,
-      label,
-      "invalid-input",
-      "Response must be 1 to 512 displayable characters.",
-    );
+  if (!sayable(response)) return refuse(kind, label, "invalid-input", UNSAYABLE);
 
   const found = roomSourceOf(env, input.room);
   if (!found.ok) return found;
@@ -2894,4 +2898,178 @@ export function prepareGuidedPlaySound(
   ]);
   const texts = new Map([[key, result.text]]);
   return finish(ctx, env, changes, previews, texts);
+}
+
+// ---------- 6. A thing to pick up ----------
+
+export interface GuidedItemInput {
+  /** The room it lies in. */
+  readonly room: number;
+  /** What the player calls it: its name in OBJECTS and the words after "get". */
+  readonly name: string;
+  readonly view: number;
+  readonly x: number;
+  readonly y: number;
+  /** What the game says when the player takes it. */
+  readonly response: string;
+}
+
+/** The screen objects a LOGIC animates, at any depth. */
+function animatedObjects(stmts: readonly Stmt[]): number[] {
+  return stmts.flatMap((stmt) => {
+    if (stmt.type === "if")
+      return [...animatedObjects(stmt.then), ...animatedObjects(stmt.else_ ?? [])];
+    if (stmt.type !== "action" || stmt.name !== "animate.obj") return [];
+    const ref = stmt.args[0];
+    return [ref?.kind === "o" ? ref.index : (numRef(ref) ?? 0)];
+  });
+}
+
+/**
+ * An object that lies in a room until the player takes it: its row in OBJECTS, the lines that
+ * draw it and the answer to "get" and its name, as the LOGIC cookbook writes them.
+ */
+export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): GuidedOutcome {
+  const kind: GuidedOperationKind = "add-item";
+  const label = "Thing to pick up";
+  const consulted = consult(ctx, kind, label);
+  if ("code" in consulted) return consulted;
+  const env: Env = { ...consulted, kind, label };
+
+  const found = roomSourceOf(env, input.room);
+  if (!found.ok) return found;
+  const { key, source, room } = found;
+  const tokens = normalizeCommand(input.name);
+  if (!tokens || tokens.length > 4)
+    return refuse(
+      kind,
+      label,
+      "invalid-input",
+      "Name the thing with one to four plain words, such as key.",
+    );
+  const name = tokens.join(" ");
+  if (!sayable(input.response)) return refuse(kind, label, "invalid-input", UNSAYABLE);
+
+  const objects = env.documents["inventory"];
+  const items = (typeof objects === "string" ? JSON.parse(objects) : []) as {
+    name: string;
+    startingRoom: number;
+  }[];
+  if (items.some((item) => item.name.toLowerCase() === name))
+    return refuse(
+      kind,
+      label,
+      "conflict",
+      `OBJECTS already has a ${name}. Choose another name.`,
+      "inventory",
+    );
+  if (items.length > 255)
+    return refuse(kind, label, "occupied", "OBJECTS is full. Edit an existing object.");
+
+  const entries: WordEntry[] = env.words.map((entry) => ({ ...entry }));
+  const dictionary = new Map(env.dictionary);
+  const verb = !dictionary.has("get") && dictionary.has("take") ? "take" : "get";
+  const resolved = commandWordIds([verb, ...tokens], entries, dictionary);
+  if (resolved === "exhausted")
+    return refuse(kind, label, "occupied", "The dictionary has no free word ids left.");
+  if (resolved === "ignored" || resolved.retained.length < 2)
+    return refuse(kind, label, "invalid-input", "The game ignores that word. Choose another name.");
+  if (!dictionary.has("take")) entries.push({ word: "take", id: dictionary.get("get")! });
+  const { retained } = resolved;
+  const sentence = retained.map((word) => dictionary.get(word)!);
+  const earlier = commandHandlers(room, dictionary).find((handler) =>
+    handler.seqs.some((seq) =>
+      saidSeqConsumes(seq, sentence, env.profile.wordSequenceTailTerminator),
+    ),
+  );
+  if (earlier)
+    return refuse(
+      kind,
+      label,
+      "conflict",
+      `The room already answers '${retained.join(" ")}'. Choose another name or edit the LOGIC.`,
+      key,
+      {
+        start: lineOf(source, earlier.stmt.tok.start - room.base),
+        end: lineOf(source, earlier.stmt.end - room.base),
+      },
+    );
+
+  const { view, x, y } = input;
+  const cel = env.documents[`view:${view}`] === undefined ? null : viewOf(env, view);
+  const foot = cel && footprint(cel);
+  if (!foot)
+    return refuse(kind, label, "missing", `VIEW ${view} has no drawable cel.`, `view:${view}`);
+  if (!intIn(x, 0, 160 - foot.width) || !intIn(y, foot.height - 1, 167))
+    return refuse(
+      kind,
+      label,
+      "invalid-input",
+      `The ${name} is ${foot.width} × ${foot.height} pixels and does not fit at (${x}, ${y}).`,
+    );
+  const entry = recognizeEgoSetup(room);
+  const pic = entry.ok ? roomPicture(room, entry.setup.init) : null;
+  if (pic !== null && onBarrier(env, pic, x, y, foot.width))
+    return refuse(
+      kind,
+      label,
+      "invalid-input",
+      `The picture has a walk barrier at (${x}, ${y}). Drag the ${name} to another spot.`,
+    );
+
+  const taken = new Set(animatedObjects(room.program));
+  for (const [document, text] of Object.entries(env.documents)) {
+    const logic = /^logic:(\d+)$/.exec(document)?.[1];
+    if (logic === undefined || typeof text !== "string" || env.world.rooms[logic]) continue;
+    try {
+      for (const num of animatedObjects(parseRoomSource(text, env.bindings).program))
+        taken.add(num);
+    } catch {
+      /* An unfinished shared LOGIC cannot run yet. */
+    }
+  }
+  let screen = 1;
+  while (taken.has(screen)) screen++;
+  const object = `o${screen}`;
+  const item = `i${items.length}`;
+  const lies = `obj.in.room(${item}, current_room)`;
+  const high = !entry.ok || entry.setup.horizon === "dynamic" || y <= entry.setup.horizon;
+  const inserted = insertBeforeFinalReturn(room, [
+    `// The ${name} lies here until the player takes it.`,
+    `if (isset(new_room) && ${lies}) {`,
+    `  load.view(${view});`,
+    `  animate.obj(${object});`,
+    `  set.view(${object}, ${view});`,
+    `  position(${object}, ${x}, ${y});`,
+    `  ignore.objs(${object});`,
+    ...(high ? [`  ignore.horizon(${object});`] : []),
+    `  draw(${object});`,
+    `}`,
+    `if (said(${retained.map((word) => quoteLogicString(word)).join(", ")})) {`,
+    `  if (${lies}) {`,
+    `    get(${item});`,
+    `    erase(${object});`,
+    `    print(${quoteLogicString(input.response)});`,
+    `  } else {`,
+    `    print(${quoteLogicString(`You see no ${name} here.`)});`,
+    `  }`,
+    `}`,
+  ]);
+  if (inserted === "shared-line")
+    return refuse(
+      kind,
+      label,
+      "custom-code",
+      "The room's closing `return;` does not stand on its own line; edit the source first.",
+      key,
+    );
+  const result = spliceText(source, [inserted]);
+  items.push({ name, startingRoom: input.room });
+  const changes: GuidedChange[] = [
+    { key, content: result.text },
+    { key: "inventory", content: JSON.stringify(items) },
+  ];
+  if (entries.length > env.words.length)
+    changes.push({ key: "words", content: wordsDocument(entries) });
+  return finish(ctx, env, changes, new Map([[key, result.spans]]), new Map([[key, result.text]]));
 }

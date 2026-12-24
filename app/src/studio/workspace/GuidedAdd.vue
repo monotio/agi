@@ -2,7 +2,7 @@
 import UiInput from "../../ui/UiInput.vue";
 import UiDisclosure from "../../ui/UiDisclosure.vue";
 import { ROOM_ACTION_LABELS as labels, type RoomActionKind } from "./guidedActions.ts";
-import { roomEgoView, roomPictureNumber } from "../logic/guided/guidedPreview.ts";
+import { roomEgoView } from "../logic/guided/guidedPreview.ts";
 import {
   computed,
   nextTick,
@@ -105,6 +105,11 @@ const editor = useWorkspaceEditor();
 const placing = ref(false);
 const boxPicked = ref(false);
 const arrival = ref<{ x: number; y: number }>();
+/** The thing to pick up: without a VIEW it gets a new one to draw. */
+const itemName = ref("");
+const itemView = ref<number>();
+const itemReply = ref("");
+const itemSpot = ref<{ x: number; y: number }>();
 const notice = ref("");
 const soundChoice = ref<SoundChoice>({ sound: 1 });
 const view = ref(0);
@@ -203,18 +208,21 @@ function drawRoom(
   canvas.getContext("2d")!.putImageData(image, 0, 0);
   return canvas.toDataURL("image/png");
 }
+/** Stands in for a thing nobody has drawn yet. */
+const UNDRAWN: ViewDocumentCel = {
+  width: 8,
+  height: 8,
+  transparent: 15,
+  mirrorBit: false,
+  mirrored: false,
+  encoding: null,
+  pixels: new Uint8Array(64).fill(14),
+};
 const roomImages = computed(() => {
   const images = { ...props.thumbnails };
   const rows = props.groups.find((group) => group.label === "ROOMS")?.entries ?? [];
-  for (const row of rows.filter((row) => !row.child)) {
-    if (images[row.id]) continue;
-    const picture = rows.find(
-      (child) => child.room === row.room && child.key.startsWith("picture:"),
-    );
-    images[row.id] = drawRoom(
-      picture ? pictureSurface(Number(picture.key.split(":")[1])) : undefined,
-    );
-  }
+  for (const row of rows.filter((row) => !row.child))
+    images[row.id] ??= drawRoom(roomSurface(row.room));
   return images;
 });
 const viewChoices = computed(
@@ -243,6 +251,15 @@ const action = computed<WorkspaceAction | undefined>(() => {
         x2: x2.value,
         y2: y2.value,
         ...(arrivalSent.value ? { arrival: arrivalSent.value } : {}),
+      };
+    case "add-item":
+      return {
+        kind: kind.value,
+        room,
+        name: itemName.value,
+        ...(itemView.value === undefined ? {} : { view: itemView.value }),
+        ...lies.value,
+        response: itemReply.value || itemSays.value,
       };
     case "play-sound":
       return {
@@ -278,7 +295,9 @@ const words = computed(() => {
 const showPreview = computed(() =>
   kind.value === "place-ego" || kind.value === "door" || kind.value === "add-room"
     ? true
-    : !!command.value && (kind.value === "play-sound" || !!response.value),
+    : kind.value === "add-item"
+      ? !!itemName.value
+      : !!command.value && (kind.value === "play-sound" || !!response.value),
 );
 watch(soundChoice, (choice) => {
   if (choice.sound !== undefined) sound.value = choice.sound;
@@ -296,7 +315,8 @@ function open(next: WorkspaceAction["kind"]): void {
       props.groups.find((group) => group.label === "VIEWS")?.entries[0]?.key.split(":")[1] ?? 0,
     );
   if (next === "place-ego" && documentText(`logic:${props.room}`) !== undefined) {
-    const spot = (existing === null ? undefined : egoPosition(props.room)) ?? defaultEgoSpot();
+    const spot =
+      (existing === null ? undefined : egoPosition(props.room)) ?? freeSpot(props.room, view.value);
     x.value = spot.x;
     y.value = spot.y;
     doorX.value = spot.x;
@@ -308,6 +328,7 @@ function open(next: WorkspaceAction["kind"]): void {
   notice.value = "";
   boxPicked.value = false;
   arrival.value = undefined;
+  itemSpot.value = undefined;
   alsoCommands.value = [];
   // A door starts on the game: drag the box where the hero leaves.
   if (next === "door") place("box");
@@ -322,13 +343,15 @@ async function startHere(): Promise<void> {
   y.value = state.egoY;
   notice.value = "";
 }
-function place(target: "ego" | "box" | "arrival"): void {
+function place(target: "ego" | "box" | "arrival" | "item"): void {
   const wasFocused = editor.focus.value;
   const wasPlaytesting = editor.phonePlaytest.value;
   editor.focus.value = false;
   editor.phonePlaytest.value = true;
   editor.partsOpen.value = false;
   placing.value = true;
+  const spot =
+    target === "arrival" ? arrivalSpot.value : target === "item" ? lies.value : undefined;
   function close(): void {
     placing.value = false;
     editor.focus.value = wasFocused;
@@ -336,11 +359,11 @@ function place(target: "ego" | "box" | "arrival"): void {
   }
   guidedPlacement.value = {
     kind: target === "box" ? "box" : "ego",
-    x: (target === "arrival" ? arrivalSpot.value?.x : undefined) ?? x.value,
-    y: (target === "arrival" ? arrivalSpot.value?.y : undefined) ?? y.value,
+    x: spot?.x ?? x.value,
+    y: spot?.y ?? y.value,
     box: { x1: doorX.value, y1: doorY.value, x2: x2.value, y2: y2.value },
     // A position marker works before the first VIEW is drawn.
-    cel: egoCel.value,
+    cel: target === "item" ? itemCel.value : egoCel.value,
     background:
       roomImages.value[target === "arrival" ? `room:${destination.value}` : `room:${props.room}`],
     label:
@@ -348,9 +371,12 @@ function place(target: "ego" | "box" | "arrival"): void {
         ? "Drag a box where the hero leaves"
         : target === "arrival"
           ? "Place the hero in the destination"
-          : "Drag the hero to the start",
+          : target === "item"
+            ? "Drag the thing to its place"
+            : "Drag the hero to the start",
     done(value: GuidedPlacement) {
       if (target === "arrival") arrival.value = { x: value.x, y: value.y };
+      else if (target === "item") itemSpot.value = { x: value.x, y: value.y };
       else if (target === "ego") {
         x.value = value.x;
         y.value = value.y;
@@ -396,16 +422,29 @@ const existingEgoView = computed(() => {
   const source = documentText(`logic:${props.room}`);
   return source === undefined ? null : roomEgoView(source, documentText("bindings"));
 });
-const egoCel = computed(() => {
+function celOf(viewNumber: number | undefined): ViewDocumentCel | undefined {
   try {
     const document = openViewDocument(
-      props.views[`view:${view.value}`]!,
+      props.views[`view:${viewNumber}`]!,
       PROFILES[props.profileId],
     );
     return (document.loops[2] ?? document.loops[0])?.cels[0];
   } catch {
     return undefined;
   }
+}
+const egoCel = computed(() => celOf(view.value));
+const itemCel = computed(() => celOf(itemView.value) ?? UNDRAWN);
+const itemSays = computed(() => `You take the ${itemName.value.trim().toLowerCase() || "key"}.`);
+/** Where the thing lies: the spot dragged, or a free one beside the middle of the room. */
+const lies = computed(() => itemSpot.value ?? freeSpot(props.room, itemView.value, 110));
+/** The VIEW the open form is choosing. */
+const pickedView = computed({
+  get: () => (kind.value === "add-item" ? itemView.value : view.value),
+  set: (picked) => {
+    if (kind.value === "add-item") itemView.value = picked;
+    else view.value = picked!;
+  },
 });
 const hasHero = computed(() => existingEgoView.value !== null);
 const egoSubmitLabel = computed(() => (hasHero.value ? "Update hero" : "Place hero"));
@@ -438,6 +477,13 @@ const container = computed(() => {
   const build = props.snapshot.lastAdmissibleBuild;
   return build ? openContainer(build.files(), { profile: PROFILES[props.profileId] }) : undefined;
 });
+/** The picture the parts list has for a room. */
+function roomSurface(room: number | undefined): PictureSurface | undefined {
+  const picture = props.groups
+    .find((group) => group.label === "ROOMS")
+    ?.entries.find((row) => row.room === room && row.key.startsWith("picture:"));
+  return picture && pictureSurface(Number(picture.key.split(":")[1]));
+}
 function pictureSurface(picture: number): PictureSurface | undefined {
   try {
     const document = props.snapshot.read(`picture:${picture}`)?.content;
@@ -453,7 +499,9 @@ function pictureSurface(picture: number): PictureSurface | undefined {
     return undefined;
   }
 }
-function viewFootprint(viewNumber: number): { width: number; height: number } | undefined {
+function viewFootprint(
+  viewNumber: number | undefined,
+): { width: number; height: number } | undefined {
   try {
     const bytes = props.views[`view:${viewNumber}`];
     if (!bytes) return undefined;
@@ -470,18 +518,21 @@ function viewFootprint(viewNumber: number): { width: number; height: number } | 
     return undefined;
   }
 }
-/** A walkable starting spot near a room's ordinary center-bottom position. */
-function defaultEgoSpot(room = props.room, preferredX?: number): { x: number; y: number } {
+/** A walkable spot near a room's ordinary center-bottom position. */
+function freeSpot(
+  room: number,
+  viewNumber: number | undefined,
+  preferredX?: number,
+): { x: number; y: number } {
   const fallback = { x: 80, y: 140 };
-  const foot = viewFootprint(view.value) ?? { width: 7, height: 24 };
+  const foot = viewFootprint(viewNumber) ?? { width: 8, height: 24 };
   const source = documentText(`logic:${room}`);
   if (source === undefined) return fallback;
   const horizon = roomHorizon(source);
   const minY = Math.max(horizon + 1, foot.height - 1);
   if (minY > 167 || foot.width > 160) return fallback;
   const preferredY = Math.min(167, Math.max(minY, 140));
-  const picture = roomPictureNumber(source, documentText("bindings"));
-  const priority = picture === null ? undefined : pictureSurface(picture)?.priority;
+  const priority = roomSurface(room)?.priority;
   const centerX = preferredX ?? Math.floor((160 - foot.width) / 2);
   if (!priority) return { x: centerX, y: preferredY };
   let best: { x: number; y: number; row: number; column: number } | undefined;
@@ -536,18 +587,20 @@ const arrivalSpot = computed(() =>
     ? undefined
     : (arrival.value ??
       egoPosition(destination.value!) ??
-      (newEgo.value ? defaultEgoSpot(destination.value, 80) : undefined)),
+      (newEgo.value ? freeSpot(destination.value!, view.value, 80) : undefined)),
 );
 const arrivalSent = computed(() =>
   newEgo.value ? { ...arrivalSpot.value!, view: view.value } : arrival.value,
 );
-const arrivalImage = computed(() => {
-  const picture = roomPictureNumber(behindDoor.value ?? "", documentText("bindings"));
-  return drawRoom(
-    picture === null ? undefined : pictureSurface(picture),
-    arrivalSpot.value && { ...arrivalSpot.value, cel: egoCel.value },
-  );
-});
+function roomImage(room: number, spot?: { x: number; y: number }, cel?: ViewDocumentCel): string {
+  return drawRoom(roomSurface(room), spot && { ...spot, cel });
+}
+const arrivalImage = computed(() =>
+  behindDoor.value === undefined
+    ? ""
+    : roomImage(destination.value!, arrivalSpot.value, egoCel.value),
+);
+const itemImage = computed(() => roomImage(props.room, lies.value, itemCel.value));
 const doorReady = computed(
   () =>
     kind.value !== "door" ||
@@ -652,23 +705,64 @@ function add(): void {
           >Pick spot in game</UiButton
         >
         <p>Starting at X {{ x }}, Y {{ y }}.</p>
-        <div class="guided-choices" role="group" aria-label="Pick a VIEW">
-          <button
-            v-for="entry in viewChoices"
-            :key="entry.key"
-            type="button"
-            :aria-pressed="view === Number(entry.key.split(':')[1])"
-            :disabled="busy"
-            @click="view = Number(entry.key.split(':')[1])"
-          >
-            <ViewThumbnail
-              v-if="views[entry.key]"
-              :bytes="views[entry.key]!"
-              :profile="PROFILES[profileId]"
-            />{{ entry.label }}
-          </button>
-        </div>
       </template>
+      <template v-if="kind === 'add-item'">
+        <label
+          >What is it called?<UiInput
+            size="sm"
+            v-model="itemName"
+            placeholder="key"
+            required
+            maxlength="40"
+            :disabled="busy"
+        /></label>
+        <label
+          >When the player types “get {{ itemName.trim().toLowerCase() || "key" }}”, the game
+          says…<UiInput
+            size="sm"
+            v-model="itemReply"
+            :placeholder="itemSays"
+            maxlength="512"
+            :disabled="busy"
+        /></label>
+      </template>
+      <div
+        v-if="kind === 'place-ego' || kind === 'add-item'"
+        class="guided-choices"
+        role="group"
+        aria-label="Pick a VIEW"
+      >
+        <button
+          v-if="kind === 'add-item'"
+          type="button"
+          :aria-pressed="pickedView === undefined"
+          :disabled="busy"
+          @click="pickedView = undefined"
+        >
+          <span class="guided-choices__new" aria-hidden="true"
+            ><UiIcon name="plus" :size="16" /></span
+          >New drawing
+        </button>
+        <button
+          v-for="entry in viewChoices"
+          :key="entry.key"
+          type="button"
+          :aria-pressed="pickedView === Number(entry.key.split(':')[1])"
+          :disabled="busy"
+          @click="pickedView = Number(entry.key.split(':')[1])"
+        >
+          <ViewThumbnail
+            v-if="views[entry.key]"
+            :bytes="views[entry.key]!"
+            :profile="PROFILES[profileId]"
+          />{{ entry.label }}
+        </button>
+      </div>
+      <div v-if="kind === 'add-item'" class="guided-choices">
+        <button type="button" :disabled="busy" title="Move it" @click="place('item')">
+          <img :src="itemImage" alt="" />It lies here
+        </button>
+      </div>
       <SoundPicker
         v-if="kind === 'play-sound'"
         v-model="soundChoice"

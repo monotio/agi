@@ -4,6 +4,7 @@ import { ProjectDraft } from "../../../../src/authoring/projectDraft.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
 import type { ProfileId } from "../../../../src/runtime/profile.ts";
 import { parseWordsTok } from "../../../../src/logic/words.ts";
+import { buildView } from "../../../../src/view/view.ts";
 import { nextWordGroup } from "./wordGroups.ts";
 import {
   prepareGuidedAddRoom,
@@ -11,6 +12,7 @@ import {
   prepareGuidedPlaceEgo,
   prepareGuidedRespondToCommand,
   prepareGuidedConnectDoor,
+  prepareGuidedItem,
   prepareGuidedPlaySound,
 } from "../../../../src/authoring/guidedProject.ts";
 import type { BoilerplatePart } from "../../../../src/authoring/boilerplateParts.ts";
@@ -38,8 +40,24 @@ export type WorkspaceAction =
       /** `view` dresses the hero of a room that has none yet. */
       arrival?: { x: number; y: number; view?: number };
     }
+  /** Without a `view` the thing gets a blank one to draw. */
+  | {
+      kind: "add-item";
+      room: number;
+      name: string;
+      view?: number;
+      x: number;
+      y: number;
+      response: string;
+    }
   | { kind: "play-sound"; room: number; sound: number; command: string; preset?: string }
   | { kind: "boilerplate"; part: BoilerplatePart };
+
+/** A new VIEW: one small transparent cel. */
+function blankView(): Uint8Array {
+  const cel = { width: 8, height: 8, transparentColor: 15, pixels: new Uint8Array(64).fill(15) };
+  return buildView({ loops: [{ cels: [cel] }] });
+}
 
 /** Guided kernels prepare detached changes; ProjectSession owns their admission and History. */
 export function prepareWorkspaceAction(
@@ -117,6 +135,18 @@ export function prepareWorkspaceAction(
         box: action,
         ...(action.arrival ? { arrival: action.arrival } : {}),
       });
+    case "add-item": {
+      if (action.view !== undefined)
+        return prepareGuidedItem(context, { ...action, view: action.view });
+      const documents = snapshot.documents();
+      let view = 1;
+      while (documents[`view:${view}`] !== undefined && view < 256) view++;
+      if (view > 255) return { ok: false as const, message: "VIEWS is full. Pick a VIEW." };
+      const drawing = { key: `view:${view}`, content: blankView() };
+      context.draft = new ProjectDraft({ ...documents, [drawing.key]: drawing.content });
+      const prepared = prepareGuidedItem(context, { ...action, view });
+      return prepared.ok ? { ...prepared, changes: [...prepared.changes, drawing] } : prepared;
+    }
     case "boilerplate":
       return prepareGuidedBoilerplate(context, { part: action.part });
     case "play-sound": {

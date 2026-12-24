@@ -1,0 +1,196 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readProjectDocuments } from "../src/authoring/projectDocuments.ts";
+import { ProjectDraft } from "../src/authoring/projectDraft.ts";
+import { compileProjectSelection } from "../src/authoring/projectSelection.ts";
+import { createStarterProject } from "../src/authoring/starterProject.ts";
+import {
+  prepareGuidedAddRoom,
+  prepareGuidedItem,
+  prepareGuidedPlaceEgo,
+  type GuidedContext,
+  type GuidedOutcome,
+} from "../src/authoring/guidedProject.ts";
+import { openContainer } from "../src/container/container.ts";
+import { parseWordsTok } from "../src/logic/words.ts";
+import { PROFILES } from "../src/runtime/profile.ts";
+import { Engine, type EngineHost } from "../src/runtime/engine.ts";
+
+const ENTER = 0x0d;
+const KEY = {
+  room: 1,
+  name: "Key",
+  view: 1,
+  x: 110,
+  y: 120,
+  response: "You take the key.",
+};
+
+class Host implements EngineHost {
+  keys: number[] = [];
+  lines: string[] = [];
+  printed: string[] = [];
+  waitKey(): number {
+    return 0;
+  }
+  takeKeys(): number[] {
+    return this.keys.splice(0);
+  }
+  takeInputLine(): string | null {
+    return this.lines.shift() ?? null;
+  }
+  playSound(): void {}
+  print(text: string): void {
+    this.printed.push(text);
+  }
+  displayAt(): void {}
+  statusLine(): void {}
+}
+
+/** Starter with a drawn 8 × 8 VIEW 1. */
+function workspace(): GuidedContext {
+  const project = createStarterProject("starter");
+  const files = Object.fromEntries(project.files());
+  const sources: Record<string, string> = {};
+  for (const [num, source] of project.sources.logics) sources[`logic:${num}`] = source;
+  for (const [num, source] of project.sources.pictures) sources[`picture:${num}`] = source;
+  const read = readProjectDocuments({
+    files,
+    profileId: project.profileId,
+    sources,
+    bindings: project.bindings,
+  });
+  assert.deepEqual(read.diagnostics, []);
+  const draft = new ProjectDraft(read.documents);
+  const drawn = {
+    width: 8,
+    height: 8,
+    transparentColor: 15,
+    pixels: Array(64).fill(14),
+  };
+  draft.apply(
+    draft.propose(draft.capture(), "Draw a key", [
+      {
+        key: "view:1",
+        content: JSON.stringify({ loops: [{ cels: [drawn] }] }),
+      },
+    ]),
+  );
+  return { draft, files, profileId: project.profileId };
+}
+function add(ctx: GuidedContext, outcome: GuidedOutcome): string {
+  assert.ok(outcome.ok, outcome.ok ? "" : outcome.message);
+  outcome.apply();
+  return ctx.draft.capture().read("logic:1")!.content as string;
+}
+function play(ctx: GuidedContext) {
+  const built = compileProjectSelection({
+    ...ctx,
+    keys: ctx.draft.dirtyKeys(),
+  });
+  const files = built.compiled.files();
+  const words = new Map(parseWordsTok(files.get("WORDS.TOK")!).map(({ word, id }) => [word, id]));
+  const profile = PROFILES[ctx.profileId];
+  const host = new Host();
+  const engine = new Engine(openContainer(files, { profile }), host, words, {
+    profile,
+  });
+  const type = (line: string) => {
+    host.lines.push(line);
+    for (let cycle = 0; cycle < 3; cycle++) engine.tick();
+    const said = host.printed.at(-1);
+    host.keys.push(ENTER);
+    engine.tick();
+    return said;
+  };
+  for (let cycle = 0; cycle < 6; cycle++) engine.tick();
+  return { engine, type };
+}
+
+test("a thing lies in its room until the player takes it", () => {
+  const ctx = workspace();
+  const room = add(ctx, prepareGuidedItem(ctx, KEY));
+  // The LOGIC of the cookbook's recipe "Show an object until the player takes it".
+  assert.ok(
+    room.endsWith(`// The key lies here until the player takes it.
+if (isset(new_room) && obj.in.room(i0, current_room)) {
+  load.view(1);
+  animate.obj(o1);
+  set.view(o1, 1);
+  position(o1, 110, 120);
+  ignore.objs(o1);
+  draw(o1);
+}
+if (said("get", "key")) {
+  if (obj.in.room(i0, current_room)) {
+    get(i0);
+    erase(o1);
+    print("You take the key.");
+  } else {
+    print("You see no key here.");
+  }
+}
+`),
+    room,
+  );
+  assert.deepEqual(JSON.parse(ctx.draft.capture().read("inventory")!.content as string), [
+    { name: "key", startingRoom: 1 },
+  ]);
+
+  const { engine, type } = play(ctx);
+  const lying = () => engine.readObjects().find(({ num }) => num === 1);
+  assert.deepEqual([lying()?.view, lying()?.x, lying()?.y], [1, 110, 120]);
+  assert.equal(type("take key"), "You take the key.", "take means the same as get");
+  assert.equal(lying(), undefined, "the drawing leaves the screen");
+  assert.equal(type("get key"), "You see no key here.");
+});
+
+test("two things in a room keep apart, and one high up stays where it was put", () => {
+  const ctx = workspace();
+  add(ctx, prepareGuidedItem(ctx, KEY));
+  const room = add(
+    ctx,
+    prepareGuidedItem(ctx, {
+      ...KEY,
+      name: "gold coin",
+      x: 20,
+      y: 60,
+      response: "Shiny.",
+    }),
+  );
+  assert.match(
+    room,
+    /position\(o2, 20, 60\);\n {2}ignore\.objs\(o2\);\n {2}ignore\.horizon\(o2\);/,
+  );
+  assert.match(room, /said\("get", "gold", "coin"\)[^}]*get\(i1\);\n {4}erase\(o2\);/);
+  const { engine, type } = play(ctx);
+  const coin = engine.readObjects().find(({ num }) => num === 2)!;
+  assert.deepEqual([coin.x, coin.y], [20, 60]);
+  assert.equal(type("get gold coin"), "Shiny.");
+});
+
+test("a room can get its thing first and its hero afterwards", () => {
+  const ctx = workspace();
+  const added = prepareGuidedAddRoom(ctx, { title: "Cave" });
+  assert.ok(added.ok);
+  added.apply();
+  add(ctx, prepareGuidedItem(ctx, { ...KEY, room: 2 }));
+  const hero = prepareGuidedPlaceEgo(ctx, { room: 2, view: 0, x: 80, y: 140 });
+  assert.ok(hero.ok, hero.ok ? "" : hero.message);
+});
+
+test("a thing that cannot work is refused with the reason, and nothing changes", () => {
+  const ctx = workspace();
+  add(ctx, prepareGuidedItem(ctx, KEY));
+  const before = ctx.draft.capture().revision;
+  const refusal = (change: Partial<typeof KEY>) => {
+    const outcome = prepareGuidedItem(ctx, { ...KEY, name: "coin", ...change });
+    return outcome.ok ? "accepted" : outcome.message;
+  };
+  assert.equal(refusal({ name: "key" }), "OBJECTS already has a key. Choose another name.");
+  assert.match(refusal({ name: "!" }), /^Name the thing with one to four plain words/);
+  assert.match(refusal({ x: 156 }), /^The coin is 8 × 8 pixels and does not fit/);
+  assert.match(refusal({ view: 9 }), /^VIEW 9 has no drawable cel/);
+  assert.match(refusal({ response: " " }), /^Response must be/);
+  assert.equal(ctx.draft.capture().revision, before);
+});
