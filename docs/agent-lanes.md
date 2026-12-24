@@ -127,7 +127,7 @@ Acceptance:
 Verification:
 
 - <affected tests; observe new tests fail first>
-- typecheck, lint and format for the touched files
+- typecheck, lint and format, each through `npm run turn --`
 - <build and bundle checks if imports move>
 - <browser checks and screenshot sizes for UI changes>
 - Commit on lane/<name>; do not push.
@@ -150,7 +150,9 @@ Every brief points here. A lane:
    failures and uncertainties.
 6. Backs every claim in the report with a tool result from its own session, and
    reports unverified work as unverified.
-7. Starts no other lane or agent unless the brief says so; reviews and extra lanes
+7. Runs heavy commands with `npm run turn -- <command>`, as [Share the computer](#share-the-computer)
+   describes.
+8. Starts no other lane or agent unless the brief says so; reviews and extra lanes
    are the orchestrator's choice, because they spend the owner's quota.
 
 Steps 3 and 4 apply to implementation lanes.
@@ -180,6 +182,26 @@ Steps 3 and 4 apply to implementation lanes.
   allowed where docs/testing.md needs it (Linux WebKit canvas captures). A headed
   browser on a shared workstation takes keyboard focus, so ask first or use a
   container.
+
+## Share the computer
+
+All checkouts on a computer share one queue. Run every type check, whole lint or format run,
+build, browser run and unit run of more than ten files through it, one command per turn:
+
+```sh
+npm run turn -- npm run typecheck:app
+npm run turn -- npm run test:changed -- <base>   # the unit tests your changes can reach
+npm run turn                                     # who runs and who waits
+```
+
+- Who comes first goes first, and the queue decides the number of workers, so leave out
+  `--workers`. One core is kept for static checks. The orchestrator's release work (`--release`)
+  and `npm run gate` start at once. The performance suite (or `--alone`) runs by itself, and says
+  at its end when others may have joined it.
+- A command that outlasts its kind's usual time, or your `--minutes=30`, runs on, but others stop
+  waiting for it and see it named. End a browser session before you stop to think.
+- `typecheck`, `typecheck:app`, `lint` and `lint:dead` recheck what an edit can reach; the gate
+  rechecks everything. Format only your files: `format:check` first reads the whole repository.
 
 ## Run and wait
 
@@ -317,9 +339,9 @@ findings block a release and where a declined one is written down.
 Merge a lane's reviewed local branch into the shared
 integration branch, in the main checkout, resolve conflicts, and run the affected checks and
 [the gate](testing.md#the-gate) (`npm run gate`) against the
-combined result; this is the only place it runs locally, once per head. Run no more
-lanes at once than the machine can test without slowing them down; on a laptop
-that is about four. Spend the gate once per combined head, as
+combined result; this is the only place it runs locally, once per head. The
+[queue](#share-the-computer) limits what runs at once; start fewer lanes when `npm run turn` shows
+long waits. Spend the gate once per combined head, as
 [Done](../AGENTS.md#done) describes, including the ten repeats of each lane's
 new or changed browser specs. Lanes that pass on their own can collide, and the
 specs each lane touched will not show it. CI on the push is the final Linux verdict. Review the whole change for failure paths,

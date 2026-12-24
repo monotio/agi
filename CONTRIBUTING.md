@@ -76,6 +76,7 @@ server is already running, give the browser tests their own port:
 | `npm test`                                                                                 | Engine unit tests except the walkthroughs                                  |
 | `npm run test:walkthroughs`                                                                | Whole-game walkthroughs of your own games; see docs/testing.md             |
 | `npm run test:app`                                                                         | App adapter, storage, worker and provider tests                            |
+| `npm run test:changed -- <base>`                                                           | Only the unit tests that the changes since a commit can reach              |
 | `npm run test:docs`                                                                        | Links, citations and terms in the documentation; part of the unit tests    |
 | `npm run test:e2e`                                                                         | Browser scenarios on a test server                                         |
 | `npm run e2e:webkit:linux`                                                                 | Linux WebKit suite in the pinned CI Docker image; forwards Playwright args |
@@ -87,6 +88,7 @@ server is already running, give the browser tests their own port:
 | `npm run check:dependencies`                                                               | Check installed dependencies at both roots                                 |
 | `npm run check`                                                                            | Dependency, type, lint, formatting, unit test and stored eval gate         |
 | `npm run gate`                                                                             | Everything before a push, with one result; see docs/testing.md             |
+| `npm run turn -- <command>`                                                                | Run a heavy command when the computer has room; see docs/agent-lanes.md    |
 | `npm run rework`                                                                           | Name product files that keep being fixed on this branch                    |
 | `npm run eval:genesis`                                                                     | Authoring evaluation: genesis; see evals/README.md                         |
 | `npm run eval:image-style`                                                                 | Offline image-style evaluation                                             |

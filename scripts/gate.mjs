@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // `npm run gate`: everything a commit needs before it is pushed. The stages run side by
-// side, each into its own log, and the performance suites run alone at the end. The result
+// side, each into its own log, and the performance suites run last, one at a time. The result
 // goes into .local/gate/<commit>.json, and the last line says passed or names the first
 // failing test and its log. Every run starts afresh. docs/testing.md explains the options.
 import { execFileSync, spawn } from "node:child_process";
@@ -17,6 +17,7 @@ import { availableParallelism, loadavg } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import { describeRework } from "./rework.mjs";
+import { limitWorkers } from "./turn.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 process.chdir(root);
@@ -50,9 +51,8 @@ export function gateStages(workers) {
   const add = (name, size, stage) => stages.push({ name, size, after: [], ...stage });
   const checks = scripts.check.split(" ").filter((word) => word in scripts);
   const addCheck = (name) => {
-    // Node reads its options only before the test files.
-    const limited = scripts[name].replace("--test ", `--test --test-concurrency=${suite} `);
-    if (/^test(:walkthroughs|:app)?$/.test(name)) add(name, suite, { command: limited });
+    if (/^test(:walkthroughs|:app)?$/.test(name))
+      add(name, suite, { command: limitWorkers(scripts[name], suite) });
     else add(name, 1, { command: `npm run --silent ${name}` });
   };
   const chromium = share(3 / 8);
@@ -161,9 +161,10 @@ async function main() {
     allowPositionals: true,
     options: { workers: { type: "string" } },
   });
-  // Leave a busy computer its other work, and keep enough for the largest shares.
-  const spare = availableParallelism() - Math.floor(loadavg()[0]);
-  const workers = Number(values.workers ?? Math.max(4, spare));
+  // `npm run turn` says how many workers there is room for. Without it, leave a busy computer
+  // its other work, and keep enough for the largest shares.
+  const spare = Math.max(4, availableParallelism() - Math.floor(loadavg()[0]));
+  const workers = Number(values.workers ?? process.env["AGI_WORKERS"] ?? spare);
   if (!Number.isInteger(workers) || workers < 1) throw new Error("--workers takes a whole number.");
   const all = gateStages(workers);
   const unknown = positionals.filter((name) => !all.some((stage) => stage.name === name));
@@ -180,6 +181,9 @@ async function main() {
         }))
     : all;
 
+  // Results kept by earlier runs save lanes time. The gate checks every file afresh.
+  for (const kept of ["tsc", "knip", "eslint.json", "prettier.json"])
+    rmSync(`node_modules/.cache/${kept}`, { recursive: true, force: true });
   const before = inputs();
   const id = before.commit.slice(0, 12);
   const folder = `.local/gate/${id}`;
