@@ -8030,9 +8030,7 @@ export class Engine {
 
   /** The code jumps outside itself or ends where the interpreter needs another byte. */
   private damagedLogic(pc: number): Error {
-    return new Error(
-      `LOGIC ${this.activation?.logic ?? 0} is damaged at byte ${pc}. Add a fresh copy of the game.`,
-    );
+    return new Error(`LOGIC ${this.activation?.logic ?? 0} is damaged at byte ${pc}`);
   }
 
   private consumeInstructionBudget(): void {

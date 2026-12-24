@@ -229,7 +229,7 @@ test("damaged LOGIC names the LOGIC and the byte to look at", () => {
       () => engine.tick(),
       {
         name: "Error",
-        message: `LOGIC 5 is damaged at byte ${byte}. Add a fresh copy of the game.`,
+        message: `LOGIC 5 is damaged at byte ${byte}`,
       },
       what,
     );
