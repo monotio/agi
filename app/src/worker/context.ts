@@ -118,8 +118,8 @@ interface InputState {
   deferredMovement: number[];
   inputBuffer: string[];
   /**
-   * Typing behind an unread key, in arrival order; the first is always an edit.
-   * It enters the game and the recording once that key is read.
+   * Typing behind an unread key or command, in arrival order; the first is always an edit.
+   * It enters the game and the recording once that input is read.
    */
   waitingTyping: Inbound<"key" | "edit" | "input">[];
   /** Pointer clicks awaiting the next input phase's takePointerClicks drain. */
