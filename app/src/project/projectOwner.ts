@@ -11,6 +11,8 @@ const ANSWER_MS = 3_000;
 
 export const PROJECT_OPEN_ELSEWHERE =
   "This game is open in another tab. Close that tab, then try again.";
+/** What the Agent answers in a tab that gave its project up, where the notice has Take back. */
+export const PROJECT_GIVEN_UP = "This game is open in another tab. Press Take back to go on here.";
 
 const lockName = (projectId: ProjectId): string => `monotio_agi.edit.${projectId}`;
 const webLocks = (): LockManager | undefined =>

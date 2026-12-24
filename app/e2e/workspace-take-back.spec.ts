@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
 import { isolateStorage, waitForRoom, workspaceSaved, workspaceUpdated } from "./engineProbe.ts";
-import { storedDocument } from "./workspaceShared.ts";
+import { heardFrom, storedDocument } from "./workspaceShared.ts";
 
 // Take back returns a game to this tab after another tab opened it. The other tab may have
 // typed meanwhile, so this tab first saves its own unsaved edits and then opens the project as
@@ -79,6 +79,7 @@ for (const updated of [false, true])
   test(`Take back after the other tab typed${updated ? " and updated the game" : ""} shows its text, and I edit and save again`, async ({
     page,
   }) => {
+    // This tab handed everything over, so Take back is all it offers, also after an update.
     await page.setViewportSize({ width: 1280, height: 720 });
     const projectId = await starter(page);
     const notes = page.getByLabel("Game notes", { exact: true });
@@ -92,7 +93,12 @@ for (const updated of [false, true])
     await workspaceSaved(other);
     if (updated) {
       await workspaceUpdated(other);
-      await expect(page.getByTestId("stale-tab-note")).toBeVisible();
+      await heardFrom(page, other);
+      await expect(page.getByTestId("stale-tab-note")).toHaveCount(0);
+      await page.screenshot({
+        path: test.info().outputPath("take-back-after-update.png"),
+        animations: "disabled",
+      });
     }
 
     // The first tab still shows its own text, and cannot type.

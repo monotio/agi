@@ -66,6 +66,7 @@ import { ProviderRequestError, providerFailureDetail } from "./providerFailure.t
 import { AgentCancelledError } from "./agentRun.ts";
 import { LlmRefusalError } from "./llmShared.ts";
 import { pauseActions, type PauseActions } from "./agentTaskPresentation.ts";
+import { PROJECT_GIVEN_UP } from "../project/projectOwner.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
 /**
@@ -731,8 +732,11 @@ async function action(work: () => unknown) {
 function assertOpen(): void {
   if (!openElsewhere()) return;
   // The blank stage has no Take back.
-  const next = props.session ? "Open it here again to continue." : "Press Take back to go on here.";
-  throw new Error(`This game is open in another tab. ${next}`);
+  throw new Error(
+    props.session
+      ? "This game is open in another tab. Open it here again to continue."
+      : PROJECT_GIVEN_UP,
+  );
 }
 /** Save the edits in progress and hand the Agent the game as it runs now. */
 async function openTurn(

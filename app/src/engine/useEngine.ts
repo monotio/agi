@@ -64,7 +64,7 @@ import {
   PROJECT_REMOVED_MESSAGE,
   watchProjectWrites,
 } from "../project/projectTransaction.ts";
-import { createProjectOwner } from "../project/projectOwner.ts";
+import { createProjectOwner, PROJECT_GIVEN_UP } from "../project/projectOwner.ts";
 import { createProgressOwnership } from "../saves/progressOwnership.ts";
 import { withCheckpointLock } from "../saves/gameProgress.ts";
 import { clearGameSaves } from "../saves/gameSaves.ts";
@@ -573,6 +573,8 @@ export function useEngine(
    * refused turn does, and the stage's note says it while it is closed.
    */
   function tellBehindStorage(): void {
+    // The tab that has the game now changed it. This one has no edits left, only Take back.
+    if (gaveProjectUp()) return;
     state.checkpointProblem = "";
     activeProjectSession(sessionMode)?.stopWrites();
     autosaveController.handleRecoveryError(STALE_SAVE_MESSAGE);
@@ -1073,6 +1075,7 @@ export function useEngine(
     const game = lifecycle.getBootedGame();
     const worker = link.getWorker();
     if (!game || game.installed) return null;
+    if (gaveProjectUp()) throw new Error(PROJECT_GIVEN_UP);
     const existingOpening = matchConversationProjectOpening(sessionMode, game, worker);
     if (existingOpening) return existingOpening;
     const currentState = currentSessionState();
@@ -1317,6 +1320,7 @@ export function useEngine(
       pauseEngine,
       resumeEngine,
       getBootedGame: () => lifecycle.getBootedGame(),
+      gaveProjectUp,
       setBootedGame: (next) => {
         const previous = lifecycle.getBootedGame();
         lifecycle.setBootedGame(next);

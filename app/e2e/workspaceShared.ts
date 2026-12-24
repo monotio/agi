@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { VOCABULARY } from "../../src/vocabulary.ts";
+import { PROJECT_CHANNEL } from "../src/project/projectBroadcast.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import {
   enterCreateMode,
@@ -97,6 +98,23 @@ export async function runningWorkspaceDocument(page: Page, key: string): Promise
     if (typeof content !== "string") throw new Error(`Missing text document ${key}`);
     return content;
   }, key);
+}
+
+/** Resolves once `page` has heard of every project write that `other` announced so far. */
+export async function heardFrom(page: Page, other: Page): Promise<void> {
+  await page.evaluate((name) => {
+    const heard = new Promise<void>((resolve) =>
+      new BroadcastChannel(name).addEventListener("message", ({ data }) => {
+        if (data === "all told") setTimeout(resolve);
+      }),
+    );
+    Object.assign(window, { heard });
+  }, PROJECT_CHANNEL);
+  await other.evaluate(
+    (name) => new BroadcastChannel(name).postMessage("all told"),
+    PROJECT_CHANNEL,
+  );
+  await page.evaluate(() => (window as unknown as { heard: Promise<void> }).heard);
 }
 
 export async function storedDocument(
