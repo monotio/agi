@@ -48,7 +48,14 @@ import {
 } from "./play/viewportLayout.ts";
 import type { DownloadKind } from "./library/downloadName.ts";
 import { createShell, provideShell } from "./shell/useShell.ts";
-import { isGameRoute, parseGameHash } from "./shell/shellRoute.ts";
+import {
+  arriveRoute,
+  clearRoute,
+  isGameRoute,
+  leaveRoute,
+  parseGameHash,
+  showRoute,
+} from "./shell/shellRoute.ts";
 import { createPlayAgentOpening } from "./shell/playAgentOpening.ts";
 import { createCreateWorkspace, provideCreateWorkspace } from "./shell/useCreateWorkspace.ts";
 import { useCreateMode } from "./shell/useCreateMode.ts";
@@ -500,20 +507,34 @@ watch(
   },
 );
 
-/** Back and Forward between Play and Create; at the menu a stale game route is cleared. */
+/** Back and Forward between Home, Play and Create. */
 async function onPopState(): Promise<void> {
+  arriveRoute();
   if (state.phase === "idle" && followUnsupportedProjectRoute()) {
     clearPlayHash();
     return;
   }
   if (state.phase === "idle" && (await followEmptyProjectRoute())) return;
-  if (state.phase === "running") shell.followRoute(location.hash);
-  else if (state.phase === "idle" && isGameRoute(location.hash)) clearPlayHash();
+  if (state.phase === "running") {
+    if (isGameRoute(location.hash)) shell.followRoute(location.hash);
+    else {
+      // The game stays open, and in the address, until its work is saved.
+      shell.markRoute();
+      for (const dialog of document.querySelectorAll("dialog")) dialog.close();
+      shellBridge.leaveGame();
+    }
+  } else if (state.phase === "idle" && isGameRoute(location.hash)) {
+    const route = parseGameHash(location.hash);
+    await openGameRoute();
+    if (state.phase === "idle") clearPlayHash();
+    else if (route?.mode === "create") shell.expectCreate(route.key);
+  }
 }
 
 async function onStartWalkthrough(targetGame: string): Promise<void> {
   await resumeAudio();
-  clearPlayHash();
+  cancelWatchHash();
+  clearRoute();
   await startWalkthrough(targetGame);
 }
 shellBridge.startWalkthrough = (target) => void onStartWalkthrough(target);
@@ -576,7 +597,7 @@ let watchHashTimer: number | null = null;
 function writeWatchHash(alias: string, tick: number): void {
   watchHashLastWrite = performance.now();
   const target = `${WATCH_HASH_PREFIX}${encodeURIComponent(alias)}${tick > 0 ? `/${tick}` : ""}`;
-  if (location.hash !== target) history.replaceState(null, "", target);
+  showRoute(target);
 }
 
 function cancelWatchHash(): void {
@@ -602,8 +623,7 @@ function updateWatchHash(): void {
 /** Back at the picker the URL must not name a game any more. */
 function clearPlayHash(): void {
   cancelWatchHash();
-  if (isGameRoute(location.hash) || location.hash.startsWith(WATCH_HASH_PREFIX))
-    history.replaceState(null, "", `${location.pathname}${location.search}`);
+  if (isGameRoute(location.hash) || location.hash.startsWith(WATCH_HASH_PREFIX)) leaveRoute();
 }
 
 const latestAgentAudio = computed(
@@ -766,7 +786,6 @@ async function mountApplication(): Promise<void> {
   const finish = import.meta.hot?.data?.["monotio_agi_resume"] as AutosaveRecord | undefined;
   if (import.meta.hot?.data) delete import.meta.hot.data["monotio_agi_resume"];
   lib.refreshPendingAutosave();
-  const playKey = parseGameHash(location.hash)?.key ?? null;
   const watchTarget = watchHashTarget();
   if (finish) await resumeFromRecord(finish, llmConfig());
   else if (watchTarget)
@@ -780,12 +799,7 @@ async function mountApplication(): Promise<void> {
     shell.reset();
   } else if (await followEmptyProjectRoute()) {
     return;
-  } else if (playKey) {
-    // Only a routed key that proves no resume offer takes the ordinary routed
-    // open. An offer that was attempted and refused stays the runtime's own
-    // visible result — never retried and never booted over by this caller.
-    if ((await lib.routedResume(playKey)) === "absent") await openRoutedGame(playKey);
-  }
+  } else await openGameRoute();
   if (state.phase === "idle") {
     shell.reset();
     clearPlayHash();
@@ -840,6 +854,15 @@ async function hostedCatalogSettled(): Promise<void> {
   });
 }
 
+/** Open the game the address names, at its saved position if it has one. */
+async function openGameRoute(): Promise<void> {
+  const key = parseGameHash(location.hash)?.key;
+  // Only a routed key that proves no resume offer takes the ordinary routed
+  // open. An offer that was attempted and refused stays the runtime's own
+  // visible result — never retried and never booted over by this caller.
+  if (key && (await lib.routedResume(key)) === "absent") await openRoutedGame(key);
+}
+
 /**
  * A cold `#play/<target>` or `#create/<target>` whose game has no pending
  * autosave: a link opened or pasted opens the stored library project or
@@ -872,6 +895,7 @@ async function openRoutedGame(key: string): Promise<void> {
   }
   const navigation = performance.getEntriesByType("navigation")[0];
   if (
+    initialRoutePending.value &&
     navigation instanceof PerformanceNavigationTiming &&
     navigation.type === "reload" &&
     parseGameHash(location.hash)?.mode !== "create"
