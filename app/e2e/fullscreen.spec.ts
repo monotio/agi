@@ -74,6 +74,8 @@ async function playStripLayoutIssues(page: Page): Promise<string[]> {
     for (const [index, a] of items.entries()) {
       for (const b of items.slice(index + 1)) {
         if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        // The marks of the timeline lie on it, as a group of their own beside the slider.
+        if (a.el.matches("[role='slider']") && b.el.closest(".transport-marks")) continue;
         if (
           a.box.left < b.box.right - 0.5 &&
           b.box.left < a.box.right - 0.5 &&

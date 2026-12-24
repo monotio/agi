@@ -241,6 +241,7 @@ test("Create with AI that waits for a key opens AI settings and goes on with the
   const dialog = page.getByRole("dialog", { name: "Make a new game" });
   await dialog.getByRole("textbox", { name: "Name" }).fill("Key proof");
   await dialog.getByRole("radio", { name: /Create with AI/i }).click();
+  await page.getByTestId("template-knights-trial").click();
   await dialog.getByRole("button", { name: "Create with AI", exact: true }).click();
   await expect(page.getByTestId("agent-pause-reason")).toHaveText(
     "OpenAI did not accept your API key. Check it in AI settings.",

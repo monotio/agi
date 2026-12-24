@@ -34,8 +34,11 @@ async function openGallery(page: Page, fixedZoom = false): Promise<Locator> {
   if (fixedZoom) {
     const level = page.locator(".workspace-status").locator(".studio-zoom__level");
     await expect(level).toBeVisible();
-    await page.getByRole("button", { name: "Zoom out", exact: true }).click();
-    await expect(level).toHaveText("100%");
+    // The picture opens as large as it fits, so 100%, the smallest, can be some steps away.
+    await expect(async () => {
+      await page.getByRole("button", { name: "Zoom out", exact: true }).click();
+      await expect(level).toHaveText("100%", { timeout: 500 });
+    }).toPass();
     await page.getByRole("button", { name: "Zoom in", exact: true }).click();
     const focus = page.getByTestId("workspace-focus");
     await expect(focus).toBeVisible();

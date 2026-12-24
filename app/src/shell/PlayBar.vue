@@ -116,6 +116,9 @@ const saveText = computed(() => {
   return editor.readOnly.value ? "Read-only" : editor.save.value;
 });
 
+/** A phone says it over the game, which an update shows: a row over the editor would move the work. */
+const updateShown = computed(() => !editor.phoneFrame.value || editor.phonePlaytest.value);
+
 /** The game's own save and restore, as it registered them (menu items or keys). */
 const saveShortcuts = computed(() =>
   gameShortcuts(state.controls).filter((shortcut) => /\b(save|restore)\b/i.test(shortcut.label)),
@@ -183,7 +186,7 @@ const shortcutsBlocked = computed(
         >{{ editor.changeCount.value }} pending</span
       >
       <span
-        v-else-if="editor.updateResult.value && mode === 'create'"
+        v-else-if="editor.updateResult.value && mode === 'create' && updateShown"
         class="play-bar__pending"
         data-testid="workspace-updated"
         >{{ editor.updateResult.value }} ·
@@ -479,12 +482,17 @@ const shortcutsBlocked = computed(
     width: 11px;
     overflow: hidden;
   }
-  /* Something wrong takes a row of its own. */
-  .play-bar--create:has(.is-trouble) {
+  /* Something wrong takes a row of its own, and so does what an update did, with its Undo. */
+  .play-bar--create:has(.is-trouble, [data-testid="workspace-updated"]) {
     height: auto;
   }
-  .play-bar--create .play-bar__nav:has(.is-trouble) {
-    grid-template-rows: 26px 25px auto;
+  .play-bar--create .play-bar__nav:has(.is-trouble, [data-testid="workspace-updated"]) {
+    grid-template-rows: 26px 25px auto auto;
+  }
+  .play-bar--create [data-testid="workspace-updated"] {
+    grid-area: 4 / 1 / 5 / -1;
+    padding-inline: var(--space-4);
+    line-height: 28px;
   }
   .play-bar--create [data-testid="workspace-saved"].is-trouble {
     grid-area: 3 / 1 / 4 / -1;
