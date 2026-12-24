@@ -39,6 +39,8 @@ const ACTION_ITEMS = [
   "Details…",
   "Remove game…",
 ];
+/** Edit stands on the card of a person's own game. */
+const OWN_ACTION_ITEMS = ACTION_ITEMS.slice(1);
 
 /** A minimal owned game: no walkthrough recording, no catalog identity. */
 async function seedOwnedGame(
@@ -151,7 +153,7 @@ test("a person's own game shows its first room and Edit, which opens Create", as
       .getByRole("menu", { name: "Game actions", exact: true })
       .getByRole("menuitem")
       .allInnerTexts(),
-  ).toEqual(ACTION_ITEMS.slice(1));
+  ).toEqual(OWN_ACTION_ITEMS);
   await page.keyboard.press("Escape");
 
   // Saved progress adds the ▾ half; every control still sits inside the card on a phone.
@@ -250,7 +252,7 @@ test("a remix keeps the walkthrough offer and the flat ⋯ menu", async ({ page 
   await openLibraryActions(page, remix);
   const menu = page.getByRole("menu", { name: "Game actions", exact: true });
   await expect(menu.getByRole("menuitem").first()).toBeVisible();
-  expect(await menu.getByRole("menuitem").allInnerTexts()).toEqual(ACTION_ITEMS);
+  expect(await menu.getByRole("menuitem").allInnerTexts()).toEqual(OWN_ACTION_ITEMS);
   await page.keyboard.press("Escape");
 });
 
