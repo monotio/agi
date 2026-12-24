@@ -2,7 +2,8 @@
 // the app runs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 
 const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const html = read("index.html");
@@ -69,4 +70,27 @@ test("a wrong address keeps status 404 and shows the site's own page with one li
   );
   // The host's policy allows no scripts from the page itself.
   assert.doesNotMatch(page, /<script\b/);
+});
+
+test("a return visit checks the page and downloads no font again", () => {
+  const config = JSON.parse(read("staticwebapp.config.json")) as {
+    globalHeaders: Record<string, string>;
+    routes: { route: string; headers: Record<string, string> }[];
+  };
+  // The browser asks before every use, so a release still reaches the next visit at once.
+  assert.equal(config.globalHeaders["Cache-Control"], "no-cache");
+  const forGood = config.routes
+    .filter(({ headers }) => headers["Cache-Control"] === "public, max-age=31536000, immutable")
+    .map(({ route }) => route);
+  assert.deepEqual(forGood, ["/assets/*", "/fonts/*"]);
+  // A font kept for good can only change under a new name, so its name holds its content's hash.
+  const fonts = new URL("../public/fonts/", import.meta.url);
+  const files = readdirSync(fonts).filter((name) => name.endsWith(".woff2"));
+  assert.ok(files.length > 0);
+  for (const name of files) {
+    const hash = createHash("sha256")
+      .update(readFileSync(new URL(name, fonts)))
+      .digest("hex");
+    assert.equal(name.match(/-([0-9a-f]{8})\.woff2$/)?.[1], hash.slice(0, 8), name);
+  }
 });
