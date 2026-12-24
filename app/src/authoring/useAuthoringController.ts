@@ -1312,7 +1312,11 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
           .filter((reference) => reference.project === booted?.projectId)
           .map((reference) => reference.id);
       const runtime = getAgentRuntime();
+      // A request left behind with its game says nothing in the next one.
+      const generation = requestGeneration;
+      const current = () => generation === requestGeneration;
       const update = () => {
+        if (!current()) return;
         state.powerUp.busy = agent.busy;
         state.agentTask = agent.task;
         state.powerUp.chatSaveError = agent.chatSaveError;
@@ -1334,13 +1338,15 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         for (const id of selectedIds) removePendingReference(id);
       } catch (cause) {
         // A task that waits says why on its own card.
-        if (agent.task?.status !== "paused")
+        if (current() && agent.task?.status !== "paused")
           state.powerUp.error = cause instanceof Error ? cause.message : String(cause);
       } finally {
         update();
         off();
-        activeAskAgent = null;
-        retryConversationSave = () => agent.retryChatSave();
+        if (current()) {
+          activeAskAgent = null;
+          retryConversationSave = () => agent.retryChatSave();
+        }
       }
       return;
     }

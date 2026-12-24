@@ -2562,6 +2562,67 @@ test("an Agent that did not download says so plainly, and opens on the next try"
   controller.resetSession();
 });
 
+test("a request left behind with its game changes nothing in the next game", async (t) => {
+  installLocalStorageMock(t);
+  const reached = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<Response>();
+  t.mock.method(globalThis, "fetch", () => {
+    reached.resolve();
+    return answer.promise;
+  });
+  const config = { provider: "openai", apiKey: "placeholder", model: "gpt-6-sol" } as const;
+  const files = createTestFiles();
+  const installed = (alias: string, revision: BootedGame["revision"]): BootedGame => ({
+    installed: true,
+    alias,
+    title: alias,
+    revision,
+    files,
+    words: [],
+  });
+  let game = installed("first", await gameRevision(files));
+  const ui = {
+    phase: "running" as const,
+    powerUp: createMockPowerUp(),
+    agentTask: null,
+    agentLog: [],
+    profile: "2.936",
+    worldTick: 0,
+    planDurableRev: "",
+  };
+  const controller = useAuthoringController({
+    state: ui,
+    getConversationMode: () => "play",
+    getLlmConfig: () => config,
+    getWorker: () => null,
+    query: async <T>(type: string) => (type === "state" ? ({ room: 1 } as T) : (null as T)),
+    logAgent: () => {},
+    readFrames: async () => [],
+    pauseEngine: () => {},
+    resumeEngine: () => {},
+    getBootedGame: () => game,
+    setBootedGame: () => {},
+    flushAutosave: async () => {},
+    getAutosaveWrite: async () => true,
+    clearAutosave: () => {},
+    awaitPatched: ackPatch,
+  });
+  const asked = controller.submitPowerUp("Where next?");
+  await reached.promise;
+  assert.equal(ui.powerUp.busy, true);
+
+  game = installed("second", testRevision("second game"));
+  controller.resetSession();
+  ui.powerUp.busy = false;
+  ui.agentTask = null;
+  answer.resolve(new Response("{}", { status: 400 }));
+  await asked;
+  assert.deepEqual(
+    { busy: ui.powerUp.busy, error: ui.powerUp.error, task: ui.agentTask },
+    { busy: false, error: "", task: null },
+  );
+});
+
 test("Agent opens on Connect AI at once when no model is connected, before the engine answers", async () => {
   // The drawer never shows its prompt line first and then swaps it for the
   // connect prompt once the engine's state query returns.
