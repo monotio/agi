@@ -61,3 +61,22 @@ test("walking into a room that was never built names the room and keeps the last
   ctx.fns.onFlush({ type: "flush", id: 3 });
   assert.ok(saves().length > before);
 });
+
+test("another fault is not blamed on an unbuilt room", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { ctx, control } = workerHarness(
+    gameContainer(["if(isset(f200)){assignn(v0,9);load.view(77);}return;"]),
+  );
+  t.after(() => ctx.fns.stopTimers());
+  let now = 0;
+  ctx.ports.now = () => now;
+  ctx.fns.startTimers();
+  ctx.run.engine!.flags[200] = 1;
+  now = 500;
+  t.mock.timers.tick(500);
+  assert.equal(ctx.run.engine!.vars[0], 9);
+  assert.deepEqual(
+    control.filter((message) => message.type === "error"),
+    [{ type: "error", message: "Error: view resource 77 not in container" }],
+  );
+});
