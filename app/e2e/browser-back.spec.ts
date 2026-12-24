@@ -339,6 +339,25 @@ test("a dialog about the game closes when Back leaves the game", async ({ page }
   await expect(page.getByTestId("settings-download-dialog")).toBeHidden();
 });
 
+test("a dialog stays open when Back cannot leave the game", async ({ page }) => {
+  const address = await newGame(page, "Back refused");
+  await openNotes(page);
+  await refuseDraftWrites(page, "Injected note draft write failure");
+  await notes(page).fill("kept after refusal");
+  await page.getByTestId("settings-menu").click();
+  await page.getByTestId("btn-download-game").click();
+  const dialog = page.getByTestId("settings-download-dialog");
+  await expect(dialog).toBeVisible();
+  await page.goBack();
+  const refusal = page.getByTestId("eject-refusal");
+  await expect(refusal).toContainText("Injected note draft write failure");
+  await expect.poll(() => new URL(page.url()).hash).toBe(address);
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(refusal).toBeVisible();
+  await expect(notes(page)).toHaveValue("kept after refusal");
+});
+
 test("Back saves the name that is still being typed @webkit-desktop", async ({ page }) => {
   const address = await newGame(page, "Typed names");
   await page.getByTestId("part-inventory").click();

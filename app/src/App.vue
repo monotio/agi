@@ -522,7 +522,6 @@ function followInGame(hash: string): void {
   }
   // The game stays open, and in the address, until its work is saved.
   shell.markRoute();
-  for (const dialog of document.querySelectorAll("dialog")) dialog.close();
   shellBridge.leaveGame();
 }
 
