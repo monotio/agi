@@ -2,6 +2,7 @@
 import UiSelect from "../../ui/UiSelect.vue";
 import UiInput from "../../ui/UiInput.vue";
 import { useProjectLabels } from "../../shell/useProjectLabels.ts";
+import { roomPictures } from "../../shell/roomPictures.ts";
 import { numberedLabel, numberedSlot } from "../../../../src/logic/numberedLabels.ts";
 import UiIcon from "../../ui/UiIcon.vue";
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
@@ -305,7 +306,7 @@ function askAgent(value: Exclude<WordsTask, { kind: "review" }>): void {
       : {
           ...value,
           roomName: roomName.value,
-          pictures: engine.roomMap.resources.value.scans.get(props.room)?.pictures ?? [],
+          pictures: roomPictures(props.room, engine.roomMap.resources.value.scans, props.documents),
         };
   const request = wordsTaskRequest(task, props.documents);
   openAgent(request.text, {

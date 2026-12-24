@@ -274,9 +274,17 @@ test("the splitter follows the pointer, at most once a frame, and the game is si
     .poll(async () => Math.abs((await box(splitter)).x - (start.x + 120)))
     .toBeLessThan(4);
   expect(await gameWidth()).toBe("416px");
-  // One write for the game's share and one for the editor's.
+  // One write for the game's share and one for the editor's. The last frame is counted when the
+  // next one begins.
   expect(
-    await page.evaluate(() => (window as unknown as { drag: { most: number } }).drag.most),
+    await page.evaluate(
+      () =>
+        new Promise<number>((resolve) => {
+          requestAnimationFrame(() =>
+            resolve((window as unknown as { drag: { most: number } }).drag.most),
+          );
+        }),
+    ),
   ).toBe(2);
   await page.mouse.up();
   await expect.poll(async () => (await surfaceBox(page)).width).toBeGreaterThan(530);
