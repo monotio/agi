@@ -102,6 +102,10 @@ export function useWorkspaceDebug(input: {
       },
     }));
   }
+  /** For what goes on without the debugger; the app's own notice says that a part is missing. */
+  function loadQuietly(current?: () => boolean): Promise<WorkspaceDebug | undefined> {
+    return load(current).catch(() => undefined);
+  }
   async function toggleBreakpoint(key: string, line: number, column?: number): Promise<void> {
     const controller = await load();
     if (!controller) return;
@@ -139,12 +143,13 @@ export function useWorkspaceDebug(input: {
     if (debug.value) await debug.value.run(() => debug.value!.setDisabled(disabled));
     else remember(points, disabled);
   };
+  /** Without the debugger's files the game still updates; its breakpoints wait for a reload. */
   async function armRun(current: () => boolean): Promise<void> {
-    if (loading) await loading;
+    if (loading) await loading.catch(() => {});
     if (retired || !current()) return;
     const breakpoints = debug.value?.state.breakpoints ?? points;
     if (!editor.breakpointsDisabled.value && breakpoints.some((point) => point.enabled)) {
-      const controller = await load(current);
+      const controller = await loadQuietly(current);
       if (controller && !retired && current()) await controller.start();
     } else if (debug.value?.state.epoch) await debug.value.stop();
   }
@@ -167,7 +172,8 @@ export function useWorkspaceDebug(input: {
     [snapshot, editor.changeCount],
     ([current]) => {
       if (debug.value) debug.value.refresh();
-      else if (current && points.length && engine.currentGame()?.projectId === project) void load();
+      else if (current && points.length && engine.currentGame()?.projectId === project)
+        void loadQuietly();
     },
     { immediate: true },
   );
@@ -183,7 +189,7 @@ export function useWorkspaceDebug(input: {
   watch(
     editor.selected,
     (key) => {
-      if (key === "problems" || key?.startsWith("debug:")) void load();
+      if (key === "problems" || key?.startsWith("debug:")) void loadQuietly();
     },
     { immediate: true },
   );

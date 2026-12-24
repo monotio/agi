@@ -16,6 +16,7 @@ import { sha256Hex } from "../../src/crypto.ts";
 import type { EngineApi } from "../src/engine/engineContext.ts";
 import { createWorkspaceEditor } from "../src/shell/workspaceEditor.ts";
 import { PC_APPEARANCE } from "../src/render/appearance.ts";
+import { useWorkspaceDebug } from "../src/studio/workspace/useWorkspaceDebug.ts";
 import { useWorkspaceRenumber } from "../src/studio/workspace/useWorkspaceRenumber.ts";
 import {
   useWorkspaceSession,
@@ -291,6 +292,8 @@ function openSession(
   },
 ) {
   const documents = { "logic:0": originalLogic, [logicKey]: currentLogic };
+  const admit = async () =>
+    ({ status: "committed", expected: null, current: null, patchGeneration: 0 }) as const;
   const compiled = compileProjectDocuments({
     files: Object.fromEntries(createContainer().files),
     documents,
@@ -315,15 +318,7 @@ function openSession(
       });
     },
     ...(options?.current ? { current: options.current } : {}),
-    admission: {
-      runToken,
-      admit: async () => ({
-        status: "committed",
-        expected: null,
-        current: null,
-        patchGeneration: 0,
-      }),
-    },
+    admission: { runToken, admit, reenter: admit },
     async write(request) {
       await options?.beforeWrite?.(request.documents.map(({ key }) => key));
       return {
@@ -932,6 +927,60 @@ test("a failed launch pause clears busy and reports the error in the current gam
     owner.dispose();
   }
 });
+
+// The debugger only links a code line to the running game. Its files can be missing without a
+// network or after a release, and the game is updated all the same.
+for (const asked of ["by Problems", "by a breakpoint from an earlier visit"] as const)
+  test(`Update changes the game when the debugger did not load, asked for ${asked}`, async (t) => {
+    const projectId = `workspace-no-debugger-${asked.replaceAll(" ", "-")}`;
+    const owner = openSession(projectId);
+    const updateHooks: WorkspaceSessionHooks = {};
+    let requests = 0;
+    const saved = JSON.stringify({
+      breakpoints: [{ id: "first", logic: 1, line: 1, mode: "statement", enabled: true }],
+    });
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) =>
+          asked !== "by Problems" && key === `monotio_agi.workspaceBreakpoints.${projectId}`
+            ? saved
+            : null,
+        setItem() {},
+      },
+    });
+    const h = harness(owner, updateHooks, {
+      currentGame: () => ({ projectId: requireProjectId(projectId) }) as never,
+      acquireRuntimePauseLease: async () => ({ release() {} }) as never,
+      loadExecutionDebug: async () => {
+        requests++;
+        throw new TypeError("Failed to fetch dynamically imported module");
+      },
+    });
+    t.after(() => {
+      h.scope.stop();
+      owner.dispose();
+      Reflect.deleteProperty(globalThis, "localStorage");
+    });
+    const debug = h.scope.run(() =>
+      useWorkspaceDebug({
+        creating: () => true,
+        engine: h.engine,
+        editor: h.editor,
+        snapshot: h.workspace.snapshot,
+        profile: () => "2.936",
+      }),
+    )!;
+    updateHooks.armRun = debug.armRun;
+    const edited = "// edited\nreturn;";
+    await saveDraft(owner, edited);
+    if (asked === "by Problems") h.editor.open("problems");
+    await nextTick();
+    await h.editor.update.value!(true, "beginning");
+    assert.ok(requests > 0, "the debugger was asked for");
+    assert.equal(h.editor.error.value, "");
+    assert.equal(owner.model.capture().read(logicKey)?.content, edited);
+  });
 
 function renumberHarness(owner: ProjectSession) {
   const h = harness(owner);
