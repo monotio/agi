@@ -235,7 +235,10 @@ interface AutosaveState {
   lastPatchGeneration: number;
   /** A forced checkpoint the boundary refused; each host poll retries it. */
   checkpointDue: boolean;
-  /** Play took a stuck game's moment back at this cycle; progress is saved from the next one on. */
+  /**
+   * A stuck game's moment came back to Play at this cycle, or the game stopped on an error in it;
+   * progress is saved from the next one on.
+   */
   heldCycle: number;
 }
 
