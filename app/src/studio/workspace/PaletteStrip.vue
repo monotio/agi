@@ -30,7 +30,7 @@ interface Option {
   readonly colour?: number;
 }
 /**
- * Visual offers the 16 colours. Priority offers the band under the cursor, the
+ * Visual offers the 16 colours. Priority offers the band by height, the
  * four control lines (wall, gate, trigger, water), then the priority bands
  * 4–15, each marked with the colour the canvas paints it in.
  */
@@ -51,7 +51,13 @@ const options = computed<Option[]>(() => {
   return [
     ...(band === undefined
       ? []
-      : [{ value: "band", label: `Match the band here: ${band}`, text: "here" } as const]),
+      : [
+          {
+            value: "band",
+            label: `By height: priority follows how low it stands. Now ${band}`,
+            text: "By height",
+          } as const,
+        ]),
     ...CONTROL_VALUES.map((control) => ({
       value: control.value,
       colour: control.colour,
@@ -73,14 +79,27 @@ const mark = (option: Option) =>
     : plane === "visual"
       ? { background: paletteCss(palette.value, option.colour) }
       : { "--mark": `var(--agi-${option.colour})` };
+const STEPS: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+/** Left and Right step through the choices; Up and Down too, or cross to the other row. */
 function key(event: KeyboardEvent, index: number): void {
-  const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-  if (!offset || disabled) return;
+  const step = STEPS[event.key];
+  if (!step || disabled) return;
   event.preventDefault();
-  const next = (index + offset + options.value.length) % options.value.length;
+  const cells = [...(event.currentTarget as HTMLElement).parentElement!.querySelectorAll("button")];
+  let next = (index + step + cells.length) % cells.length;
+  if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+    const from = cells[index]!.getBoundingClientRect();
+    let nearest = Infinity;
+    cells.forEach((cell, other) => {
+      const { left, top } = cell.getBoundingClientRect();
+      const away = Math.abs(left - from.left);
+      if (top === from.top || away >= nearest) return;
+      nearest = away;
+      next = other;
+    });
+  }
   emit("choose", options.value[next]!.value);
-  const cells = (event.currentTarget as HTMLElement).parentElement?.querySelectorAll("button");
-  cells?.[next]?.focus();
+  cells[next]!.focus();
 }
 </script>
 <template>
@@ -162,6 +181,10 @@ button {
 button.is-word {
   color: var(--ink-2);
   font: var(--text-2xs) var(--font-sans);
+  white-space: nowrap;
+}
+.has-band .workspace-palette__choices {
+  grid-template-columns: 60px;
 }
 /* Priority values keep their number readable over a strip of the canvas colour. */
 .is-priority button:not(.is-word) {
@@ -175,7 +198,7 @@ button:disabled {
   opacity: 0.35;
   cursor: not-allowed;
 }
-/* Nine to a row: eight values, with the band here before them or Off after them. */
+/* Eight values to a row, then Off. "By height" and Off are two cells wide, one on each row. */
 @container palette-row (max-width: 800px) {
   .is-full .workspace-palette__choices {
     grid-auto-flow: row;
@@ -189,6 +212,15 @@ button:disabled {
     grid-row: 1 / 3;
     height: auto;
     align-self: stretch;
+  }
+  .has-band .workspace-palette__choices {
+    grid-template-columns: repeat(10, minmax(0, 36px));
+  }
+  .has-band button:first-child {
+    grid-column: span 2;
+  }
+  .has-band button:last-child {
+    grid-column: 9 / 11;
   }
 }
 </style>

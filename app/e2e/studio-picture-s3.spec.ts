@@ -152,7 +152,7 @@ test("Sierra's two layers: the Priority lens holds the control lines, the walk t
   } else {
     await expect(aloneRadio).toBeVisible();
   }
-  // Walls, gates, triggers and water share the Priority palette with the bands, "here" and Off.
+  // Walls, gates, triggers and water share the Priority palette with the bands, "By height" and Off.
   await studio.locator('button[data-tool="line"]').click();
   const strip = studio.getByRole("radiogroup", { name: "Priority", exact: true });
   await expect(strip.getByRole("radio")).toHaveCount(18);

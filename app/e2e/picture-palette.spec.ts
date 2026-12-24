@@ -101,6 +101,17 @@ test("the colour row is the one place to pick a colour or a priority", async ({ 
   const bands = strip.getByRole("radiogroup", { name: "Priority", exact: true });
   await expect(bands).toBeVisible();
   await expect(bands.getByRole("radio")).toHaveCount(18);
+  // The choices stand in two rows: Left and Right step along, Up and Down cross over.
+  const wall = bands.getByRole("radio", { name: /^Wall:/ });
+  await wall.click();
+  await wall.press("ArrowRight");
+  await expect(bands.getByRole("radio", { name: /^Gate:/ })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  const below = bands.locator('[data-colour="11"]');
+  await expect(below).toBeFocused();
+  await expect(below).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("ArrowUp");
+  await expect(bands.getByRole("radio", { name: /^Gate:/ })).toBeFocused();
   await page.screenshot({
     path: test.info().outputPath("priority-1063.png"),
     animations: "disabled",
@@ -109,8 +120,9 @@ test("the colour row is the one place to pick a colour or a priority", async ({ 
   const well = studio.getByTestId("studio-value-priority");
   await expect(well).toBeVisible();
   await expect(well).toHaveAttribute("data-value", "8");
-  await bands.getByRole("radio", { name: /^Match the band here/ }).click();
+  await bands.getByRole("radio", { name: /^By height/ }).click();
   await expect(well).toHaveAttribute("data-value", "band");
+  await expect(well).toHaveAccessibleName(/^Priority for new shapes: \d+ by height$/);
   // The swatches choose what the row offers. The lens keeps the other plane locked.
   const artWell = studio.getByTestId("studio-value-visual");
   await artWell.click();

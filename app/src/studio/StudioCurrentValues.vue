@@ -8,7 +8,7 @@ import UiButton from "../ui/UiButton.vue";
 import UiExplain from "../ui/UiExplain.vue";
 import { LOCKED_PLANES, lockedPlanes, type LensUnlocks } from "./studioLocks.ts";
 import { DEFAULT_BAND, type CurrentValues } from "./studioTools.ts";
-import { CONTROL_VALUES, priorityMeaning, type StudioLens } from "./studioView.ts";
+import { CONTROL_VALUES, type StudioLens } from "./studioView.ts";
 import type { PaletteAction, PaletteValues } from "./useStudioPalette.ts";
 import PaletteStrip from "./workspace/PaletteStrip.vue";
 
@@ -40,7 +40,7 @@ const emit = defineEmits<{
 }>();
 const plane = defineModel<PicturePlane>("plane", { required: true });
 
-const target = computed(() => (paletteAction === "recolour" ? "Selection" : "New shapes"));
+const target = computed(() => (paletteAction === "recolour" ? "selection" : "new shapes"));
 const locked = computed(() => lockedPlanes(lens, unlocks).includes(plane.value));
 const lockNote = computed(() => {
   const note = `${LOCKED_PLANES[plane.value]}.`;
@@ -50,23 +50,27 @@ const lockNote = computed(() => {
 
 const band = computed(() => (cursorY === undefined ? DEFAULT_BAND : priorityForY(cursorY)));
 const priorityShown = computed(() => (values.priority === "band" ? band.value : values.priority));
-/** The words under a priority: "here" for the band under the cursor, or the control line's name. */
+/** The words under a priority: that it follows the height, or the control line's name. */
 const priorityWord = computed(() =>
-  values.priority === "band" ? "here" : CONTROL_VALUES[priorityShown.value ?? -1]?.name,
+  values.priority === "band" ? "by height" : CONTROL_VALUES[priorityShown.value ?? -1]?.name,
 );
-const visualText = computed(() =>
-  values.visual === undefined
-    ? "Visual: mixed"
-    : values.visual === null
-      ? "Visual off"
-      : `Visual ${values.visual}, ${EGA_COLOUR_NAMES[values.visual]}`,
-);
+const visualText = computed(() => {
+  const value = values.visual;
+  const text =
+    value === undefined ? "mixed" : value === null ? "off" : `${value}, ${EGA_COLOUR_NAMES[value]}`;
+  return `Visual for ${target.value}: ${text}`;
+});
 const priorityText = computed(() => {
   const value = priorityShown.value;
-  if (value === undefined) return "Priority: mixed";
-  if (value === null) return `Priority: ${VOCABULARY.none.label}`;
-  if (values.priority === "band") return `Priority ${value} here, the band under the cursor`;
-  return `Priority ${value}${priorityWord.value ? " " : ", "}${priorityMeaning(value)}`;
+  const text =
+    value === undefined
+      ? "mixed"
+      : value === null
+        ? VOCABULARY.none.label
+        : priorityWord.value
+          ? `${value} ${priorityWord.value}`
+          : `${value}`;
+  return `Priority for ${target.value}: ${text}`;
 });
 </script>
 
@@ -77,7 +81,7 @@ const priorityText = computed(() => {
         type="button"
         class="values__swatch"
         :style="values.visual == null ? undefined : { background: `var(--agi-${values.visual})` }"
-        :aria-label="`${target}: ${visualText}`"
+        :aria-label="visualText"
         :aria-pressed="plane === 'visual'"
         :title="visualText"
         data-testid="studio-value-visual"
@@ -94,7 +98,7 @@ const priorityText = computed(() => {
       <button
         type="button"
         class="values__swatch"
-        :aria-label="`${target}: ${priorityText}`"
+        :aria-label="priorityText"
         :aria-pressed="plane === 'priority'"
         :title="priorityText"
         data-testid="studio-value-priority"
