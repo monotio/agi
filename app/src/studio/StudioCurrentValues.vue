@@ -205,4 +205,23 @@ const priorityText = computed(() => {
     height: 32px;
   }
 }
+/* On a phone the two pens stand over each other, so the colours are as large as a key to type on. */
+@media (max-width: 600px) {
+  .values {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 var(--space-3);
+    height: auto;
+    padding: var(--space-2) var(--space-2) 0;
+  }
+  .values > :last-child {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+  .values__swatch {
+    flex-direction: row;
+    gap: var(--space-1);
+    width: 52px;
+    height: 24px;
+  }
+}
 </style>

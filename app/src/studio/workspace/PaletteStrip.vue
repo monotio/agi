@@ -191,4 +191,12 @@ button:disabled {
     align-self: stretch;
   }
 }
+@media (max-width: 600px) {
+  .is-full {
+    align-self: start;
+  }
+  .is-full button {
+    height: var(--control-h-touch);
+  }
+}
 </style>
