@@ -368,6 +368,9 @@ export function markBehindStorage(game: BootedGame): boolean {
 /** What a tab running a removed project tells the player, wherever it says it. */
 export const PROJECT_REMOVED_MESSAGE =
   "This project was removed. Download your unsaved edits to keep them.";
+/** The same for a new game whose first save was refused: only this page has it. */
+export const NEVER_SAVED_MESSAGE =
+  "Your browser could not save this new game. Download it to keep it.";
 
 /**
  * The running game's stored project was removed: it is behind storage for
@@ -434,7 +437,11 @@ export async function requireSaved(game: BootedGame, base: SavedBase): Promise<S
   const stale = (message = base.message) =>
     new ResourceCommitError("stale", message, { behindStorage: true });
   const removed = () =>
-    new ResourceCommitError("stale", PROJECT_REMOVED_MESSAGE, { removed: true });
+    new ResourceCommitError(
+      "stale",
+      game.historyLifetime === null ? NEVER_SAVED_MESSAGE : PROJECT_REMOVED_MESSAGE,
+      { removed: true },
+    );
   if (game.removed) throw removed();
   if (base.authoring && authoringBases.get(game)?.stale) throw stale();
   if (base.conversation && conversationBases.get(game)?.stale) throw stale();

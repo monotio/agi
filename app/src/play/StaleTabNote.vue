@@ -3,17 +3,20 @@
  * Read-only actions live in the shell so Focus and phone layouts keep them
  * visible while the game stage is hidden.
  */
+import { computed } from "vue";
 import { useWorkspaceEditor } from "../shell/workspaceEditor.ts";
 import UiButton from "../ui/UiButton.vue";
 import UiToast from "../ui/UiToast.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { useGameLibrary } from "../library/useGameLibrary.ts";
-import { PROJECT_REMOVED_MESSAGE } from "../project/projectTransaction.ts";
+import { NEVER_SAVED_MESSAGE } from "../project/projectTransaction.ts";
 
 const engine = useEngineApi();
 const editor = useWorkspaceEditor();
 const { state } = engine;
 const { exportBusy, onExportAgiZip } = useGameLibrary();
+/** Only this page has the game: there are no other edits, and nothing to reload. */
+const neverSaved = computed(() => state.projectRemoved === NEVER_SAVED_MESSAGE);
 
 async function reload(): Promise<void> {
   state.staleTab = false;
@@ -28,8 +31,10 @@ async function reload(): Promise<void> {
     tone="warn"
     data-testid="removed-tab-note"
   >
-    <span class="read-only-message">{{ PROJECT_REMOVED_MESSAGE }}</span>
-    <UiButton size="sm" @click="editor.downloadUnsavedEdits">Download unsaved edits</UiButton>
+    <span class="read-only-message">{{ state.projectRemoved }}</span>
+    <UiButton v-if="!neverSaved" size="sm" @click="editor.downloadUnsavedEdits">
+      Download unsaved edits
+    </UiButton>
     <UiButton
       size="sm"
       data-testid="removed-tab-download"
@@ -38,7 +43,7 @@ async function reload(): Promise<void> {
     >
       Download game
     </UiButton>
-    <UiButton size="sm" @click="reload">Reload</UiButton>
+    <UiButton v-if="!neverSaved" size="sm" @click="reload">Reload</UiButton>
     <UiButton size="sm" data-testid="removed-tab-leave" @click="engine.ejectGame()">
       Exit
     </UiButton>
