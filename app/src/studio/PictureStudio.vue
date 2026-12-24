@@ -1597,6 +1597,21 @@ function onKeyup(event: KeyboardEvent): void {
 .studio__side:has(.studio__views:not([style*="display: none"])) > .inspector {
   display: none;
 }
+/* A wide editor stands the draw order beside the colours; its place is a tooltip until it fits. */
+@container studio (min-width: 1240px) {
+  .studio__palette-row {
+    grid-template-columns: minmax(706px, 2.4fr) minmax(0, 1fr);
+    border-top: 1px solid var(--hairline);
+  }
+  .studio__palette-row :deep(.scrubber) {
+    grid-template-columns: auto minmax(0, 1fr);
+    border-top: 0;
+    border-left: 1px solid var(--hairline);
+  }
+  .studio__palette-row :deep(.scrubber__label) {
+    display: none;
+  }
+}
 @media (min-width: 601px) {
   @container studio (max-width: 760px) {
     .studio__palette-row :deep(.scrubber) {

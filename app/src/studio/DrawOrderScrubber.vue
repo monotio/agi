@@ -152,6 +152,7 @@ function onKeydown(event: KeyboardEvent): void {
       role="slider"
       tabindex="0"
       aria-label="Draw order"
+      :title="position"
       aria-valuemin="0"
       :aria-valuemax="total"
       :aria-valuenow="playhead"
