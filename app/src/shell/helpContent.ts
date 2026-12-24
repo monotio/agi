@@ -34,6 +34,10 @@ export interface HelpSection {
 
 const GUIDES = "https://github.com/monotio/agi/blob/main/docs/";
 
+/** A term's explanation after its name, for a line that stands without its label. */
+const named = (term: { readonly label: string; readonly help: string }): string =>
+  `${term.label[0]!.toUpperCase()}${term.label.slice(1)}: ${term.help}`;
+
 export const HELP_SECTIONS: readonly HelpSection[] = [
   {
     id: "playing",
@@ -104,8 +108,17 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         body: ["Longer walk-throughs for making games. They open in a new tab."],
         links: [
           { label: "Build your first game", href: `${GUIDES}first-game.md` },
+          { label: "LOGIC cookbook", href: `${GUIDES}logic-cookbook.md` },
           { label: "Create guide", href: `${GUIDES}create.md` },
           { label: "LOGIC reference", href: `${GUIDES}logic-language.md` },
+        ],
+      },
+      {
+        id: "first-room",
+        title: "Build a room by hand",
+        body: [
+          "Click + beside ROOMS in the parts list. The new room opens with an empty PICTURE to draw on.",
+          "Add → Place hero puts your hero in the room. In the room's LOGIC, Add → Door leads to another room, and Add → Answer a sentence replies to what the player types.",
         ],
       },
       {
@@ -117,6 +130,17 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
           "Your drafts save automatically. Update and restart puts the changed parts in the game together and starts the open room. You can also press ⌘Enter or Ctrl+Enter.",
         ],
         action: { kind: "remix", label: "Switch to Create" },
+      },
+      {
+        id: "studio-commit",
+        title: VOCABULARY.saved.label,
+        body: [
+          VOCABULARY.saved.help,
+          "Keep this tab open until it says Saved. Unsaved edits may be lost if the tab closes abruptly. Download unsaved edits keeps your current buffers.",
+          "Undo and Redo step back or forward one change.",
+          named(VOCABULARY.history),
+          named(VOCABULARY.nameVersion),
+        ],
       },
       {
         id: "start",
@@ -132,14 +156,17 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         title: "Rooms appear as you walk",
         body: [
           "Walk into a room that is still unbuilt and play pauses while the agent writes it. Everything it makes is real AGI: pictures, views, logic and sound that you can inspect, download and play again. Imported games start with this turned off; turn it on in Details….",
-          "Download… offers both files. The playable game is a ZIP of standard Sierra AGI files for original Sierra interpreters or modern engines; if any exit leads to an unbuilt room, Download names those rooms and offers one button to seal them with the agent. The project file carries the editable project so you can keep building after importing it.",
         ],
       },
       {
         id: "remix",
-        title: "Change anything",
-        body: [VOCABULARY.agent.help, VOCABULARY.review.help, VOCABULARY.approve.help],
-        action: { kind: "remix", label: "Switch to Create" },
+        title: VOCABULARY.agent.label,
+        body: [
+          VOCABULARY.agent.help,
+          VOCABULARY.review.help,
+          VOCABULARY.approve.help,
+          "Select picture items, a loop or a cel first to show which part you mean. The review shows Before and After. For a VIEW, play both together, or pause and overlay two poses.",
+        ],
       },
       {
         id: "plan",
@@ -151,22 +178,11 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         action: { kind: "map", label: "Open the map" },
       },
       {
-        id: "studio-basics",
-        title: "Editor basics",
-        body: [
-          VOCABULARY.saved.help,
-          "Keep this tab open until it says Saved. Unsaved edits may be lost if the tab closes abruptly. Download unsaved edits keeps your current buffers.",
-          VOCABULARY.undo.help,
-          VOCABULARY.history.help,
-        ],
-      },
-      {
         id: "studio-lenses",
         title: "PICTURE editor",
         body: [
           VOCABULARY.picture.help,
           "Choose PICTURE in the parts list. A picture has two layers, as Sierra named them. Visual is what players see. Priority is what stands in front, plus the walls, water, triggers and gates that guide actors. Press 1 or 2 to switch.",
-          VOCABULARY.focus.help,
         ],
       },
       {
@@ -182,17 +198,16 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         title: VOCABULARY.priority.label,
         body: [
           VOCABULARY.priority.help,
-          VOCABULARY.priority.technical,
           VOCABULARY.priorityBand.help,
-          VOCABULARY.addPriority.help,
+          named(VOCABULARY.addPriority),
         ],
       },
       {
         id: "studio-order",
-        title: VOCABULARY.drawOrder.label,
+        title: "Draw order",
         body: [
           VOCABULARY.drawOrder.help,
-          VOCABULARY.step.help,
+          "A step is one drawing command. A picture draws its steps in order.",
           "The transport under the canvas steps through the picture shape by shape. Insert here in an item's ⋯ menu makes new shapes draw before it, and Back to the end puts them last again. Select loose steps and Group them into a named item.",
         ],
       },
@@ -210,7 +225,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         title: "Drawing tools",
         body: [
           "Line, Rectangle and Polygon draw with your Visual colour and Priority value. Fill colours an enclosed area. Pipette picks Visual and Priority. Hand pans the canvas.",
-          VOCABULARY.brush.help,
+          named(VOCABULARY.brush),
         ],
       },
       {
@@ -225,7 +240,6 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         title: VOCABULARY.standIn.label,
         body: [
           VOCABULARY.standIn.help,
-          VOCABULARY.standIn.technical,
           "Press G to place a stand-in, then drag it by its body. Its card reports visibility and contact with Walls, Gates, Triggers and Water.",
         ],
       },
@@ -241,15 +255,6 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         ],
       },
       {
-        id: "studio-agent",
-        title: VOCABULARY.agent.label,
-        body: [
-          VOCABULARY.agent.help,
-          VOCABULARY.review.help,
-          "Select items and describe your change. The preview shows Before, After and the changed pixels. Apply puts the change in the game as one Undo step.",
-        ],
-      },
-      {
         id: "studio-source",
         title: "Rebuilt pictures",
         body: [
@@ -257,18 +262,13 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         ],
       },
       {
-        id: "studio-commit",
-        title: VOCABULARY.saved.label,
-        body: [VOCABULARY.saved.help, VOCABULARY.history.help, VOCABULARY.nameVersion.help],
-      },
-      {
         id: "view-loops",
         title: VOCABULARY.view.label,
         body: [
           VOCABULARY.view.help,
-          VOCABULARY.loop.help,
-          VOCABULARY.cel.help,
-          VOCABULARY.onionSkin.help,
+          named(VOCABULARY.loop),
+          named(VOCABULARY.cel),
+          named(VOCABULARY.onionSkin),
         ],
       },
       {
@@ -281,29 +281,73 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
       },
       {
         id: "view-transparent",
-        title: VOCABULARY.transparentColour.label,
-        body: [VOCABULARY.transparentColour.help, VOCABULARY.background.help],
+        title: "Transparent colour",
+        body: [VOCABULARY.transparentColour.help, named(VOCABULARY.background)],
       },
       {
         id: "view-mirror",
-        title: VOCABULARY.mirrorLoop.label,
-        body: [VOCABULARY.mirrorLoop.help, VOCABULARY.mirrorLoop.technical],
+        title: "Mirror loop",
+        body: [VOCABULARY.mirrorLoop.help],
       },
       {
         id: "view-feet",
-        title: VOCABULARY.feet.label,
+        title: "Feet",
         body: [
           VOCABULARY.feet.help,
-          "The Feet guide marks the bottom row of the cel. In room previews the cel against the room’s real Priority.",
+          "The Feet guide marks the bottom row of the cel. The In room preview shows it against the room’s real Priority.",
         ],
       },
       {
-        id: "views-agent",
-        title: VOCABULARY.agent.label,
+        id: "logic",
+        title: VOCABULARY.logic.label,
         body: [
-          VOCABULARY.agent.help,
-          VOCABULARY.review.help,
-          "Select a cel or loop and describe the change. Edit both changes mirrored loops together. In the review, play Before and After together or pause and overlay two poses.",
+          VOCABULARY.logic.help,
+          "A room's LOGIC runs from top to bottom about ten times a second while the player is there. The part inside if (isset(new_room)) runs once, when the room opens.",
+          "Add writes common pieces for you, such as a door or an answer. Point at a command to read what it does, and press Ctrl+Space for suggestions.",
+          "A red line marks a mistake, and Problems lists them all. The game keeps running its last working version until you fix them.",
+        ],
+      },
+      {
+        id: "words-objects",
+        title: "Words and objects",
+        body: [
+          `${named(VOCABULARY.words)} Words in one row mean the same, so LOGIC that answers “look” also answers “examine”.`,
+          "OBJECTS: What the player can carry. Room says where each object lies when the game starts. In LOGIC, i0 is Object 0.",
+        ],
+      },
+      {
+        id: "sounds",
+        title: VOCABULARY.sound.label,
+        body: [
+          VOCABULARY.sound.help,
+          named(VOCABULARY.voice),
+          named(VOCABULARY.grid),
+          named(VOCABULARY.tracker),
+          "Space plays the sound. Drop a MIDI or VGM file on the editor to import music. In a room's LOGIC, Add → Sound when… plays it when the player types something.",
+        ],
+      },
+      {
+        id: "launches",
+        title: "Launches",
+        body: [
+          "A Launch starts a room the way you need it for a test: where the hero comes from, flags, variables and who carries what. Choose or make one in the menu beside the room's button.",
+          "Carry over keeps your test run going. From my game continues from the moment you left Play. From the beginning starts a new game.",
+        ],
+      },
+      {
+        id: "debugger",
+        title: "Breakpoints",
+        body: [
+          "Click left of a line number in LOGIC, or press F9, to set a breakpoint. Then click the room's button in the top bar to restart the room. The game pauses when it reaches that line. Step over goes on one line at a time, and Continue lets the game run.",
+          "While it is paused, Variables shows every value and Watch follows the ones you choose.",
+        ],
+      },
+      {
+        id: "tests",
+        title: VOCABULARY.gameTests.label,
+        body: [
+          VOCABULARY.gameTests.help,
+          "Open the agent, then Agent settings, and choose Playtest. Play the part you want checked, stop, and tick what must be true. Ask the agent to run your tests after a change.",
         ],
       },
       {
@@ -329,6 +373,9 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
           "Add game takes a ZIP or a folder of AGI files. The files stay in your browser. The app recognizes Sierra's PC, Amiga and Apple IIgs releases and picks the matching interpreter; for anything else, it asks.",
           "Explore over a hundred free AGI games made by fans through the two archives linked in your library.",
         ],
+        links: [
+          { label: "Existing games and troubleshooting", href: `${GUIDES}existing-games.md` },
+        ],
         action: { kind: "add-game", label: "Add a game" },
       },
       {
@@ -351,7 +398,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "share",
         title: "Download and share",
         body: [
-          "Choose Settings → This game → Download…. Share the Playable game ZIP to give someone your last update. The project file adds your editable drafts and available chats, images, notes, tests, history and saves, so keep it as your private backup. The backup report lists any limitations.",
+          "Choose Settings → This game → Download…. Share the Playable game ZIP to give someone your last update; original Sierra interpreters and modern engines run it too. If an exit leads to an unbuilt room, Download names the room and offers to have the agent seal it. The project file adds your editable drafts and available chats, images, notes, tests, history and saves, so keep it as your private backup. The backup report lists any limitations.",
           "Open either ZIP with Add game. Keep the original project until you see your edits in Create on the other browser. If a save fails, Download unsaved edits keeps a separate copy of the changes in that tab.",
         ],
       },
