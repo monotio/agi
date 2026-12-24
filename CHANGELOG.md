@@ -21,7 +21,7 @@ on a phone.
   objects as text, for other AGI tools.
 - Claude Opus 5.6 and Claude Sonnet 5.6 are in AI settings, and GPT-6.3 Astra takes
   the place of GPT-6.2 Astra. The model you chose stays yours.
-- **Remove** takes a saved AI key out of the browser.
+- **Remove** takes a saved AI key out of the browser, in every open tab at once.
 - A finger can draw in the PICTURE editor.
 - When a player walks to a room nobody has built, the game says so and offers
   **Go back** and **Start over**.
@@ -72,6 +72,7 @@ on a phone.
 - The first letters you type after a command are kept.
 - A SOUND made in the Sound editor can be deleted.
 - Update still works when a part of the app cannot be loaded.
+- A new game that the browser could not save says so and offers **Download game**.
 - A task’s budget also pauses it when an older Claude model answers after a refusal.
 
 ## [1.3.4] - 2026-12-24
