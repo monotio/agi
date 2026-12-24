@@ -107,6 +107,18 @@ test("the parts list maps rooms to their drawn pictures", async ({ page }) => {
   await expect(parts.getByTestId("part-room:1").locator(".live-dot")).toBeVisible();
 });
 
+test("a room in the parts list opens its picture, or its LOGIC when it has none", async ({
+  page,
+}) => {
+  await bootWorkspaceGame(page);
+  await enterCreateMode(page);
+  const chosen = page.getByTestId("project-studio-tabs").getByRole("tab", { selected: true });
+  await page.getByTestId("part-room:4").click();
+  await expect(chosen).toContainText("PICTURE 7");
+  await page.getByTestId("part-room:3").click();
+  await expect(chosen).toContainText("LOGIC 3");
+});
+
 test("the World map keeps exit words on the selected room when zoomed out", async ({ page }) => {
   await bootWorkspaceGame(page);
   await enterCreateMode(page);
