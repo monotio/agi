@@ -13,7 +13,7 @@ import {
   useTemplateRef,
   watch,
 } from "vue";
-import { prepareWorkspaceAction, type WorkspaceAction } from "./workspaceGuided.ts";
+import { prepareWorkspaceAction, undrawnThing, type WorkspaceAction } from "./workspaceGuided.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
 import { PROFILES, type ProfileId } from "../../../../src/runtime/profile.ts";
 import { parseWordsTok } from "../../../../src/logic/words.ts";
@@ -209,16 +209,6 @@ function drawRoom(
   canvas.getContext("2d")!.putImageData(image, 0, 0);
   return canvas.toDataURL("image/png");
 }
-/** Stands in for a thing nobody has drawn yet. */
-const UNDRAWN: ViewDocumentCel = {
-  width: 8,
-  height: 8,
-  transparent: 15,
-  mirrorBit: false,
-  mirrored: false,
-  encoding: null,
-  pixels: new Uint8Array(64).fill(14),
-};
 const roomImages = computed(() => {
   const images = { ...props.thumbnails };
   const rows = props.groups.find((group) => group.label === "ROOMS")?.entries ?? [];
@@ -427,7 +417,7 @@ const existingEgoView = computed(() => {
 function celOf(viewNumber: number | undefined): ViewDocumentCel | undefined {
   try {
     const document = openViewDocument(
-      props.views[`view:${viewNumber}`]!,
+      viewNumber === undefined ? undrawnThing() : props.views[`view:${viewNumber}`]!,
       PROFILES[props.profileId],
     );
     return (document.loops[2] ?? document.loops[0])?.cels[0];
@@ -436,7 +426,7 @@ function celOf(viewNumber: number | undefined): ViewDocumentCel | undefined {
   }
 }
 const egoCel = computed(() => celOf(view.value));
-const itemCel = computed(() => celOf(itemView.value) ?? UNDRAWN);
+const itemCel = computed(() => celOf(itemView.value));
 const itemSays = computed(() => `You take the ${itemName.value.trim().toLowerCase() || "key"}.`);
 /** Where the thing lies: the spot dragged, or a free one beside the middle of the room. */
 const lies = computed(() => itemSpot.value ?? freeSpot(props.room, itemView.value, 110));

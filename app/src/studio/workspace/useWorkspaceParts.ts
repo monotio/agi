@@ -420,8 +420,10 @@ export function useWorkspaceParts(input: {
   }
   const labels = computed(() => {
     void revision.value;
+    // A name waiting for Update shows in the tab, as it does in the parts list.
+    const { bindings } = groupMetadata.value;
     return projectLabelContext(
-      snapshot.value?.documents() ?? {},
+      { ...snapshot.value?.documents(), ...(bindings ? { bindings } : {}) },
       engine.roomMap.resources.value.profile ?? undefined,
     );
   });

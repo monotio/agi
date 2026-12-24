@@ -2910,6 +2910,8 @@ export interface GuidedItemInput {
   /** What the player calls it: its name in OBJECTS and the words after "get". */
   readonly name: string;
   readonly view: number;
+  /** The VIEW was made for this thing, and takes its name. */
+  readonly newView?: boolean;
   readonly x: number;
   readonly y: number;
   /** What the game says when the player takes it. */
@@ -3078,15 +3080,17 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
     );
 
   const object = `o${freeScreenObject(env, input.room)}`;
+  const viewName = freeBindingName(env.bindings, `${tokens.join("_")}_view`);
+  const drawing = input.newView ? viewName : view;
   const item = `i${lying ? same : items.length}`;
   const lies = `obj.in.room(${item}, current_room)`;
   const high = !entry.ok || entry.setup.horizon === "dynamic" || y <= entry.setup.horizon;
   const inserted = insertBeforeFinalReturn(room, [
     `// The ${name} lies here until the player takes it.`,
     `if (isset(new_room) && ${lies}) {`,
-    `  load.view(${view});`,
+    `  load.view(${drawing});`,
     `  animate.obj(${object});`,
-    `  set.view(${object}, ${view});`,
+    `  set.view(${object}, ${drawing});`,
     `  position(${object}, ${x}, ${y});`,
     `  ignore.objs(${object});`,
     ...(high ? [`  ignore.horizon(${object});`] : []),
@@ -3116,6 +3120,11 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
     changes.push({
       key: "inventory",
       content: JSON.stringify([...items, { name, startingRoom: input.room }]),
+    });
+  if (input.newView)
+    changes.push({
+      key: "bindings",
+      content: bindingsDocument({ ...env.bindings, [viewName]: { kind: "view", num: view } }),
     });
   if (entries.length > env.words.length)
     changes.push({ key: "words", content: wordsDocument(entries) });

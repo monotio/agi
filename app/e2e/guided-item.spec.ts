@@ -62,7 +62,8 @@ for (const width of [1280, 390] as const)
     await form.getByRole("button", { name: "Add", exact: true }).click();
     await expect(form).toBeHidden();
 
-    // The new drawing is open, ready for the pencil.
+    // The new drawing is open under the name of the thing, ready for the pencil.
+    await expect(page.getByRole("tab", { selected: true })).toContainText("old_key_view · VIEW 1");
     const canvas = page.getByTestId("view-canvas");
     await expect(canvas).toBeVisible();
     const cel = (await canvas.boundingBox())!;

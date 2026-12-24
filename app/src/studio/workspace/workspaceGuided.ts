@@ -53,9 +53,9 @@ export type WorkspaceAction =
   | { kind: "play-sound"; room: number; sound: number; command: string; preset?: string }
   | { kind: "boilerplate"; part: BoilerplatePart };
 
-/** A new VIEW: one small transparent cel. */
-function blankView(): Uint8Array {
-  const cel = { width: 8, height: 8, transparentColor: 15, pixels: new Uint8Array(64).fill(15) };
+/** A thing nobody has drawn yet: a yellow square, so that the game shows where it lies. */
+export function undrawnThing(): Uint8Array {
+  const cel = { width: 8, height: 8, transparentColor: 15, pixels: new Uint8Array(64).fill(14) };
   return buildView({ loops: [{ cels: [cel] }] });
 }
 
@@ -142,9 +142,9 @@ export function prepareWorkspaceAction(
       let view = 1;
       while (documents[`view:${view}`] !== undefined && view < 256) view++;
       if (view > 255) return { ok: false as const, message: "VIEWS is full. Pick a VIEW." };
-      const drawing = { key: `view:${view}`, content: blankView() };
+      const drawing = { key: `view:${view}`, content: undrawnThing() };
       context.draft = new ProjectDraft({ ...documents, [drawing.key]: drawing.content });
-      const prepared = prepareGuidedItem(context, { ...action, view });
+      const prepared = prepareGuidedItem(context, { ...action, view, newView: true });
       return prepared.ok ? { ...prepared, changes: [...prepared.changes, drawing] } : prepared;
     }
     case "boilerplate":
