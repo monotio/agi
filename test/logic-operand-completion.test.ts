@@ -228,9 +228,9 @@ test("the hint beside a command being typed is one plain line, and hover has the
     'True when the player typed these words, such as said("open", "door").',
   );
   assert.match(snapshot('if (said("look")) { }').hoverAt(5)?.text ?? "", /Success sets f4/);
-  assert.equal(snapshot("position(").signatureAt(9)?.label, "position(object, number, number)");
+  assert.equal(snapshot("position(").signatureAt(9)?.label, "position(actor, number, number)");
   assert.equal(
     complete("position").find((entry) => entry.label === "position")?.detail,
-    "position(object, number, number)",
+    "position(actor, number, number)",
   );
 });

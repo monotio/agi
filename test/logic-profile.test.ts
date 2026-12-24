@@ -46,15 +46,15 @@ describe("profile-selected logic bytecode", () => {
   it("rejects actions beyond an early profile's range", () => {
     assert.throws(
       () => assembleLogic("set.menu(1);", { dictionary, profile: PROFILES["2.230"] }),
-      /interpreter, 2\.230, lacks/,
+      /interpreter, 2\.230, has no /,
     );
     assert.throws(
       () => assembleLogic("hold.key();", { dictionary, profile: PROFILES["2.411"] }),
-      /interpreter, 2\.411, lacks/,
+      /interpreter, 2\.411, has no /,
     );
     assert.throws(
       () => assembleLogic("set.pri.base(40);", { dictionary, profile: PROFILES["2.917"] }),
-      /interpreter, 2\.917, lacks/,
+      /interpreter, 2\.917, has no /,
     );
   });
 
@@ -70,7 +70,7 @@ describe("profile-selected logic bytecode", () => {
     const opts = { dictionary, profile: { ...PROFILES["2.936"], maxCondition: 0x11 } };
     assert.throws(
       () => assembleLogic("if (right.posn(o0, 0, 0, 1, 1)) { return; }", opts),
-      /lacks the/,
+      /has no (action|condition)/,
     );
     const payload = buildLogicResource(
       new Uint8Array([0xff, 0x12, 0, 0, 0, 1, 1, 0xff, 1, 0, 0]),
@@ -115,7 +115,7 @@ describe("profile-selected logic bytecode", () => {
       const opts = { dictionary, profile: PROFILES[id] };
       assert.throws(
         () => assembleLogic("if (click.move.pending()) { return; } return;", opts),
-        new RegExp(`interpreter, ${id.replace(".", "\\.")}, lacks`),
+        new RegExp(`interpreter, ${id.replace(".", "\\.")}, has no `),
       );
     }
     // The Amiga 2.31x handler is real, so the name assembles there.
@@ -141,7 +141,7 @@ describe("profile-selected logic bytecode", () => {
     ])
       assert.throws(
         () => assembleLogic(source, opts),
-        /interpreter, iigs-1\.014, lacks the action|There is no action 'slow\.mouse'/,
+        /interpreter, iigs-1\.014, has no action|There is no action 'slow\.mouse'/,
         source,
       );
     // Its own 0xae is discard.sound with the sound number as an immediate.

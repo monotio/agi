@@ -128,7 +128,7 @@ test("a forgotten brace before else if gives one message", () => {
 test("an interpreter without multiplication says so instead of writing its opcode", () => {
   assert.throws(
     () => assembleLogic("v30 *= 2;", { profile: PROFILES["2.230"], dictionary }),
-    /lacks the action 'muln'/,
+    /has no action 'muln'/,
   );
 });
 

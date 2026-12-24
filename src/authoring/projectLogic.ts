@@ -1,7 +1,7 @@
 import { assembleLogic, AssemblerError, type AssembleResult } from "../logic/assembler.ts";
 import { systemBindings } from "../logic/systemNames.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
-import { analyzeLogicSyntax, scanLogicTokens } from "../logic/syntax.ts";
+import { analyzeLogicSyntax, atLine, scanLogicTokens } from "../logic/syntax.ts";
 
 interface ProjectLogicContext {
   readonly profile: AgiProfile;
@@ -67,7 +67,14 @@ export function compileProjectLogic(
       assembly: {
         ...assembly,
         diagnostics: [
-          ...assembly.diagnostics,
+          ...assembly.diagnostics.map((entry) => ({
+            ...entry,
+            // The place addresses the expanded input; the sentence is for the author.
+            message: entry.message.replace(
+              atLine(entry.line, ""),
+              atLine(entry.line - generated.length, ""),
+            ),
+          })),
           ...projectNameDiagnostics(source, context.bindings).map((entry) => ({
             ...entry,
             start: entry.start + expansion.authoredStart,

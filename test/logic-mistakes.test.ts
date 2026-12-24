@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { assembleLogic, AssemblerError } from "../src/logic/assembler.ts";
 import { createLogicLspServer } from "../src/logic/lspServer.ts";
 import type { LspOperations } from "../src/logic/lspTypes.ts";
+import { compileProjectLogic } from "../src/authoring/projectLogic.ts";
 import { createProjectLogicLanguageSnapshot } from "../src/authoring/projectLanguage.ts";
 import { executeAgentTool } from "../src/agent/tools.ts";
 import { createAgentSessionState } from "../src/agent/agentState.ts";
@@ -76,7 +77,7 @@ const MISTAKES: readonly (readonly [string, string, string, string?])[] = [
     "sound",
     "Line 1: The action 'sound' needs 2 values, and this has 1: sound(resource, flag).",
   ],
-  ['get("key");', '"key"', "Line 1: get needs an object, such as i1, in place of text."],
+  ['get("key");', '"key"', "Line 1: Write an object here, such as i1."],
   [
     "get(key);",
     "key",
@@ -124,6 +125,17 @@ const MISTAKES: readonly (readonly [string, string, string, string?])[] = [
     "lamp_lit",
     "Line 2: Write isset(lamp_lit) to test a flag.",
     "#define lamp_lit 40\nif (isset(lamp_lit)) { return; }",
+  ],
+  ['get("key", 2);', "get", "Line 1: The action 'get' needs 1 value, and this has 2: get(object)."],
+  [
+    "position(1);",
+    "position",
+    "Line 1: The action 'position' needs 3 values, and this has 1: position(actor, number, number).",
+  ],
+  [
+    '#define hero "Bob"\nprint(hero);',
+    '"Bob"',
+    "Line 1: #define gives a name to a number. Write this text inside the command that uses it.",
   ],
   ["f30 = 1;", "f30", "Line 1: f30 is a flag. Use set(f30) or reset(f30)."],
   ["v30 = 300;", "300", "Line 1: This number is too high. Use 0 to 255."],
@@ -182,6 +194,19 @@ test("a flag may share its name with a condition and still stand alone in an if"
       payload,
       name,
     );
+});
+
+test("a project's own names do not move the line an #include warning tells", () => {
+  const bindings = { lamp_lit: { kind: "flag", num: 40 }, door_open: { kind: "flag", num: 41 } };
+  const source = '#include "defines.txt"\nset(lamp_lit);';
+  assert.deepEqual(
+    compileProjectLogic(source, { profile, dictionary, bindings }).assembly.diagnostics.map(
+      (entry) => entry.message,
+    ),
+    [
+      "Line 1: LOGIC cannot read other files. Copy the lines of defines.txt here, then remove this line.",
+    ],
+  );
 });
 
 test("the agent reads the same line and advice as the editor", () => {

@@ -619,7 +619,12 @@ class Parser {
     const typed = register && "vf".includes(register[1]!) ? register : null;
     if (value.type !== "number" && !typed) {
       // Later uses of the name are no mistakes of their own.
-      this.defines.set(name.text, { kind: "num", value: Number(register?.[2] ?? 0) });
+      this.defines.set(
+        name.text,
+        value.type === "string"
+          ? { kind: "str", text: value.text }
+          : { kind: "num", value: Number(register?.[2] ?? 0) },
+      );
       throw new AssemblerError(
         register
           ? `Write the number alone: #define ${name.text} ${register[2]}.`
@@ -772,7 +777,7 @@ class Parser {
     if (Object.hasOwn(ADVICE, tok.text)) throw new AssemblerError(ADVICE[tok.text]!, tok);
     if (knownCommand(kind, tok.text))
       throw new AssemblerError(
-        `This game's interpreter, ${profile.id}, lacks the ${kind} '${tok.text}'. Use another one.`,
+        `This game's interpreter, ${profile.id}, has no ${kind} '${tok.text}'. Use another command.`,
         tok,
       );
     this.readUnknownArgs(tok);

@@ -402,11 +402,17 @@ export function knownCommand(
     .find(Boolean);
 }
 
-/** `position(object, number, number)`: the form people read in hints. */
+/** Operands whose names in hints differ from the ones in the tables above. */
+const READABLE: Readonly<Partial<Record<OperandKind, string>>> = {
+  imm: "number",
+  controller: "number",
+  var: "variable",
+  item: "object",
+  object: "actor",
+};
+
+/** `position(actor, number, number)`: the form people read in hints. */
 export function readableSignature(spec: Pick<ActionSpec, "name" | "operands">): string {
   if (spec.name === "said") return "said(word, ...)";
-  const operands = spec.operands.map((kind) =>
-    kind === "imm" || kind === "controller" ? "number" : kind,
-  );
-  return `${spec.name}(${operands.join(", ")})`;
+  return `${spec.name}(${spec.operands.map((kind) => READABLE[kind] ?? kind).join(", ")})`;
 }

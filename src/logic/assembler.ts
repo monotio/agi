@@ -398,15 +398,15 @@ class Emitter {
 
 /** How a hint names each operand, and one spelling of it. */
 const OPERANDS: Readonly<Record<OperandKind, string>> = {
-  imm: "a number, such as 5",
-  var: "a variable, such as v30",
-  flag: "a flag, such as f30",
-  item: "an object, such as i1",
-  object: "an actor, such as o1",
-  resource: "a number, such as 1",
-  controller: "a controller, such as c1",
-  message: 'a message, such as "Hello"',
-  string: "a string, such as s1",
+  imm: "a number here, such as 5",
+  var: "a variable here, such as v30",
+  flag: "a flag here, such as f30",
+  item: "an object here, such as i1",
+  object: "an actor here, such as o1",
+  resource: "a number here, such as 1",
+  controller: "a controller here, such as c1",
+  message: 'a message here, such as "Hello"',
+  string: "a string here, such as s1",
 };
 
 function checkCount(kind: "action" | "condition", spec: ActionSpec, count: number, tok: Token) {
@@ -420,8 +420,7 @@ function checkCount(kind: "action" | "condition", spec: ActionSpec, count: numbe
 
 function refByte(ref: Ref, operand: OperandKind, tok: Token): number {
   const at = ref.tok ?? tok;
-  if (ref.kind === "str")
-    throw new AssemblerError(`${tok.text} needs ${OPERANDS[operand]}, in place of text.`, at);
+  if (ref.kind === "str") throw new AssemblerError(`Write ${OPERANDS[operand]}.`, at);
   const value = ref.kind === "num" ? ref.value : ref.index;
   if (value > 255) throw new AssemblerError(BYTE_RANGE, at);
   return value;
@@ -551,7 +550,10 @@ class MessageTable {
     if (existing !== undefined) return existing;
     for (const [n, t] of this.byNumber) if (t === text) return n;
     if (this.nextInline > 255) {
-      throw new AssemblerError("This LOGIC has 255 messages, the most it can hold.", tok);
+      throw new AssemblerError(
+        "This LOGIC has 255 messages, the most it can hold. Move some of them to another LOGIC.",
+        tok,
+      );
     }
     const n = this.nextInline++;
     this.byNumber.set(n, text);
