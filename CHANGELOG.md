@@ -16,8 +16,8 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 - A link to a game in the site’s list adds it and starts playing.
 - Help links to the project’s guides and says where games are kept.
 - The app asks the browser to keep your games after you save your first one.
-- A LOGIC that repeats forever pauses the game and names the LOGIC, so you can
-  fix it or restart.
+- When a LOGIC repeats forever, the rest of the app keeps working and a note
+  names the LOGIC, so you can fix it or restart.
 - When a game change and your unsaved edit meet in one part, changes to
   different lines are combined, and changes to the same lines show both versions
   to choose from. An Agent change that clashes asks before it applies.

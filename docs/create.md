@@ -236,8 +236,8 @@ selected room and Launch; **F5** runs the same action, or continues while paused
 
 Stopped runs show their exact running source. **Update and restart** starts a fresh room entry.
 
-A LOGIC that repeats forever pauses the game, and a note over the game names it, with a button that
-opens it. Fix the loop and update the game. The editor, **Undo**, History and the **Project file**
+When a LOGIC repeats forever, the game stands still and a note over it names the LOGIC, with a button
+that opens it. Fix the loop and update the game. The editor, **Undo**, History and the **Project file**
 download keep working meanwhile. In Play the note offers **Restart**.
 
 ## Keyboard shortcuts
