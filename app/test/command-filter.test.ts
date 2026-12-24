@@ -30,3 +30,11 @@ test("fuzzy filtering matches subsequences, ranks exact and contiguous matches, 
     ["Step", "Step into"],
   );
 });
+
+test("a part's number finds that part before longer numbers", () => {
+  const parts = ["LOGIC 20", "LOGIC 21", "meadow · LOGIC 2", "gate · LOGIC 12"];
+  assert.deepEqual(
+    fuzzyFilter(parts, "logic 2", (e) => e),
+    ["meadow · LOGIC 2", "LOGIC 20", "LOGIC 21", "gate · LOGIC 12"],
+  );
+});
