@@ -25,8 +25,8 @@
  * only after it returns, so a run can overshoot by at most one request's
  * input; the report states any overshoot.
  *
- * The dry run answers the real provider client with the stub script
- * "reference-region" (views a region, reports its colours). The script cannot
+ * The dry run answers the real provider client with a scripted model
+ * (lib/reference-stub.ts) that views a region and reports its colours. It cannot
  * write a room, so its room cases end in the recorded error; the dry run
  * proves the plumbing and the report.
  *
@@ -53,7 +53,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LlmConfig } from "../app/src/agent/llmClient.ts";
-import { createReferenceStub } from "../app/src/agent/referenceStub.ts";
+import { createReferenceStub } from "./lib/reference-stub.ts";
 import {
   roomReference,
   stageCharacterView,
@@ -585,7 +585,7 @@ async function runCase(
   };
   // The clients bind fetch when a conversation opens, so the script goes in first.
   const scripted = args.dryRun ? installScriptedProvider("anthropic") : undefined;
-  scripted?.use(createReferenceStub("reference-region"));
+  scripted?.use(createReferenceStub());
   const { room, request } = bench;
   let agent: ReturnType<typeof openRoomBuilder | typeof openAppAgent>;
   let run: () => Promise<string>;

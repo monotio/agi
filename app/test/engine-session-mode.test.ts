@@ -186,7 +186,6 @@ registerHooks({
               continueAgent: () => {},
               discardAgent: () => {},
               getAgentRuntime: async () => null,
-              retryAskSave: async () => {},
               listReferences: async () => [],
               attachRoomReference: async () => {},
               attachCharacterReference: async () => {},

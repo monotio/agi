@@ -152,9 +152,7 @@ async function openTab(projectId: ProjectId, files: Record<string, Uint8Array>, 
     clearAutosave: () => {},
   });
   if (warm) {
-    await controller.openPowerUp(STUB);
-    controller.closePowerUp();
-    assert.ok(controller.getSession(), "the tab's session is warm");
+    await controller.getOrCreateSession(game, STUB);
   }
   return { game, ui, controller };
 }

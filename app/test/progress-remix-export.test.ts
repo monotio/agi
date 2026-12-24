@@ -502,7 +502,7 @@ function quitHarness() {
     audio: { stop: noop, setPaused: noop },
     hook: {},
     logAgent: noop,
-    authoring: { getSession: () => null, isRemixNeedsSave: () => false, resetSession: noop },
+    authoring: { getSession: () => null, resetSession: noop },
     autosave: {
       // The quit path invalidates any armed resume before it departs; no
       // intent exists here, so an ordinary departure proceeds and a foreign

@@ -2371,7 +2371,6 @@ export function useEngine(
     },
     closePowerUp,
     submitPowerUp,
-    retryAskSave: async () => (await loadAuthoringController()).retryAskSave(),
     listReferences: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["listReferences"]>
     ) => (await loadAuthoringController()).listReferences(...args),

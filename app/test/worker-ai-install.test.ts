@@ -465,8 +465,7 @@ test("a room written mid-play that the worker declines is saved, never installed
       },
     },
   });
-  await r.controller.openPowerUp(STUB);
-  r.controller.closePowerUp();
+  await r.controller.getOrCreateSession(r.game(), STUB);
   // Room 1 walks on into room 2: the worker asks for it, and waits.
   for (let i = 0; i < 20 && r.ctx.run.hostRequests.hostRequestOutstanding === null; i++) r.tick();
   assert.equal(r.ctx.run.hostRequests.hostRequestOutstanding?.op, "room");

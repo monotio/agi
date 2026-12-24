@@ -231,7 +231,6 @@ test("Leaving a game behind storage saves nothing over the newer project, and is
       hook: {},
       authoring: {
         getSession: () => ({}),
-        isRemixNeedsSave: () => true,
         persistRemix: async () => {
           calls.push("persist");
           throw new Error("The game was changed elsewhere");

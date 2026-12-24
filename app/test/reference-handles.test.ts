@@ -1,9 +1,8 @@
 /**
- * Reference art by handle at the session level: what a turn with stored
- * references sends to the provider (a manifest and one contact strip, never
- * the full images), a region the model views with read_reference_image, the
- * viewed image staying in the append-only transcript across later turns, the
- * scripted stub scenarios, and the character-sheet reference's handles.
+ * Reference art by handle: what a room build with stored references sends to
+ * the provider (a manifest and one contact strip, never the full images), a
+ * region the model views with read_reference_image, the note when it never
+ * looked, and the character-sheet reference's handles.
  * Provider requests are read from the real OpenAI transport with fetch mocked.
  */
 import { endAtPause } from "./async.ts";
@@ -16,7 +15,6 @@ import { createAnthropicConversation } from "../src/agent/llmClient.ts";
 import { createAgentSessionState } from "../../src/agent/agentState.ts";
 import { encodePngRgb } from "../../src/picture/png.ts";
 import { referenceArtId } from "../../src/agent/referenceTools.ts";
-import { executeAgentToolAsync, REMIX_TOOLS, withReferences } from "../../src/agent/tools.ts";
 import {
   normalizeReferences,
   roomReference,
@@ -106,8 +104,9 @@ function references(): StoredReference[] {
 function sessionWith(
   config: ConstructorParameters<typeof AgentSession>[0],
   stored = references(),
+  onEvent: ConstructorParameters<typeof AgentSession>[1] = () => {},
 ): AgentSession {
-  const session = new AgentSession(config, () => {}, createAgentSessionState());
+  const session = new AgentSession(config, onEvent, createAgentSessionState());
   session.setRuntime({
     referenceArt: async (attached) => referenceSource(stored, attached, decodePng),
   });
@@ -132,17 +131,12 @@ function scriptProvider(t: TestContext, replies: Record<string, unknown>[][]): B
   return bodies;
 }
 
-const say = (text: string) => [
-  { type: "message", role: "assistant", content: [{ type: "output_text", text }] },
-];
-const call = (id: string, args: Record<string, unknown>) => [
-  {
-    type: "function_call",
-    call_id: id,
-    name: "read_reference_image",
-    arguments: JSON.stringify(args),
-  },
-];
+const call = (id: string, name: string, args: Record<string, unknown>) => ({
+  type: "function_call",
+  call_id: id,
+  name,
+  arguments: JSON.stringify(args),
+});
 
 /** Every image block in a request's input, as its PNG width and height. */
 function imageSizes(value: unknown): { width: number; height: number }[] {
@@ -160,20 +154,25 @@ function imageSizes(value: unknown): { width: number; height: number }[] {
 
 const MODEL = { provider: "openai", apiKey: "test-placeholder", model: "gpt-6-sol" } as const;
 
-test("a remix turn with three references sends manifests and one strip, and views a region", async (t) => {
+test("a room build lists the references with one strip, and views a region", async (t) => {
   const stored = references();
   const ids = stored.flatMap((reference) =>
     reference.images.map((image) => referenceArtId(base64ToBytes(image.png))),
   );
   const bodies = scriptProvider(t, [
-    call("v1", { id: ids[0], size: "full", region: { x: 0, y: 180, w: 32, h: 40 }, grid: true }),
-    say("The waterline sits at y 200."),
+    [
+      call("v1", "read_reference_image", {
+        id: ids[0],
+        size: "full",
+        region: { x: 0, y: 180, w: 32, h: 40 },
+        grid: true,
+      }),
+    ],
   ]);
   const session = sessionWith(MODEL, stored);
-  const result = await session.runPowerUp("Paint room 3 like the harbour.", 3, {
-    referenceIds: ["ref-harbour"],
-  });
-  assert.equal(result.text, "The waterline sits at y 200.");
+  await assert.rejects(
+    endAtPause(session, session.handle({ op: "room", context: { room: 3, from: 1 } })),
+  );
 
   const first = bodies[0]!;
   const request = JSON.stringify(first.input);
@@ -191,121 +190,27 @@ test("a remix turn with three references sends manifests and one strip, and view
   assert.match(JSON.stringify(output), /Colours here: blue 50%, light cyan 50%/);
 });
 
-test("a viewed reference stays in the transcript across later turns, unrewritten", async (t) => {
-  const stored = references();
-  const id = referenceArtId(base64ToBytes(stored[0]!.images[0]!.png));
-  const bodies = scriptProvider(t, [
-    call("v1", { id, size: "small", region: null, grid: null }),
-    say("Seen."),
-    say("Still here."),
-    say("Still here too."),
-  ]);
-  const session = sessionWith(MODEL, stored);
-  await session.runPowerUp("Look at the harbour.", 3, { referenceIds: ["ref-harbour"] });
-  const small = { width: 256, height: 160 };
-  const viewed = bodies[1]!.input.find((item) => item["type"] === "function_call_output")!;
-  assert.deepEqual(imageSizes(viewed), [small]);
-  // Two player messages later the request still carries the exact same
-  // item: a rewrite would invalidate every cached block after it, and the
-  // cached image costs a fraction of re-sending the history without it.
-  await session.runPowerUp("Anything else?", 3);
-  await session.runPowerUp("Check the harbour once more.", 3);
-  const third = bodies[3]!.input;
-  assert.deepEqual(
-    third.find((item) => item["type"] === "function_call_output"),
-    viewed,
-  );
-});
-
-test("a turn without references neither lists nor runs read_reference_image", async (t) => {
-  const bodies = scriptProvider(t, [
-    call("v1", { id: "art-0123456789", size: "small", region: null, grid: null }),
-    say("Done."),
-  ]);
-  const session = sessionWith(MODEL, []);
-  await session.runPowerUp("Add a lamp.", 1);
-  assert.ok(!bodies[0]!.tool_choice!.tools.some((tool) => tool.name === "read_reference_image"));
-  assert.deepEqual(imageSizes(bodies[0]!.input), []);
-  assert.match(
-    JSON.stringify(bodies[1]!.input),
-    /'read_reference_image' is not available in this phase/,
-  );
-  // The dispatcher refuses it the same way for any list the helper narrowed.
-  const refused = await executeAgentToolAsync(
-    createAgentSessionState(),
-    "read_reference_image",
-    { id: "art-0123456789", size: "small", region: null, grid: null },
-    { allowedTools: withReferences(REMIX_TOOLS, undefined) },
-  );
-  assert.match(refused.error ?? "", /not available in this phase/);
-});
-
-test("the manifest rides again only when the art changes or the player attaches some", async (t) => {
-  const bodies = scriptProvider(t, [say("One."), say("Two."), say("Three.")]);
-  const session = sessionWith(MODEL);
-  await session.runPowerUp("First.", 1);
-  await session.runPowerUp("Second.", 1);
-  await session.runPowerUp("Third.", 1, { referenceIds: ["ref-forest"] });
-  const lastUser = (body: Body) =>
-    JSON.stringify(body.input.filter((item) => item["role"] === "user").at(-1));
-  assert.match(lastUser(bodies[0]!), /### REFERENCE ART/);
-  assert.doesNotMatch(lastUser(bodies[1]!), /### REFERENCE ART/);
-  assert.match(
-    lastUser(bodies[2]!),
-    /Room plate · room 4 · 320x200 · [^"]*attached to this request/,
-  );
-});
-
-test("the region stub views a region and uses it; the manifest is all the request carried", async () => {
-  const events: { kind: string; message: string }[] = [];
-  const session = new AgentSession(
-    { provider: "stub", apiKey: "", model: "offline-stub", stubScript: "reference-region" },
-    (kind, message) => events.push({ kind, message }),
-    createAgentSessionState(),
-  );
-  const stored = references();
-  session.setRuntime({
-    referenceArt: async (attached) => referenceSource(stored, attached, decodePng),
+for (const looks of [true, false])
+  test(`the log ${looks ? "has no note" : "notes it"} when a room's art was ${looks ? "viewed" : "never viewed"}`, async (t) => {
+    const stored = references();
+    const harbour = referenceArtId(base64ToBytes(stored[0]!.images[0]!.png));
+    const room = [
+      call("logic", "write_logic", { room: 3, source: "return;" }),
+      call("picture", "write_picture", { room: 3, source: "vis 1\nfill 0,0\nend" }),
+    ];
+    const view = { id: harbour, size: "small", region: null, grid: null };
+    scriptProvider(t, [
+      looks ? [call("view", "read_reference_image", view), ...room] : room,
+      [call("done", "finish", { testReasons: null })],
+    ]);
+    const notes: unknown[] = [];
+    const session = sessionWith(MODEL, stored, (_kind, message, data) => {
+      if (/was not viewed/.test(message))
+        notes.push((data as { unviewedReferences: string[] }).unviewedReferences);
+    });
+    await session.handle({ op: "room", context: { room: 3, from: 1 } });
+    assert.deepEqual(notes, looks ? [] : [[harbour]]);
   });
-  const result = await session.runPowerUp("Use the forest.", 4, { referenceIds: ["ref-forest"] });
-  const transcript = session.getTranscript() as {
-    role: string;
-    images?: { width: number; height: number; caption: string }[];
-  }[];
-  const request = transcript[0]!;
-  assert.equal(request.role, "user");
-  assert.deepEqual(
-    request.images!.map(({ width, height }) => ({ width, height })),
-    [{ width: 208, height: 72 }],
-  );
-  // The forest plate is attached: the stub views its top-left 64x64 at 8x.
-  const tool = transcript.find((entry) => entry.role === "tool")!;
-  assert.deepEqual(
-    tool.images!.map(({ width, height }) => ({ width, height })),
-    [{ width: 512, height: 512 }],
-  );
-  assert.match(result.text, /is green 100%; I used those colours/);
-  assert.ok(!events.some((event) => /was not viewed/.test(event.message)));
-});
-
-test("the never-fetch stub's claim is flagged as unviewed attached art", async () => {
-  const events: { kind: string; message: string; data?: unknown }[] = [];
-  const session = new AgentSession(
-    { provider: "stub", apiKey: "", model: "offline-stub", stubScript: "reference-never" },
-    (kind, message, data) => events.push({ kind, message, data }),
-    createAgentSessionState(),
-  );
-  const stored = references();
-  session.setRuntime({
-    referenceArt: async (attached) => referenceSource(stored, attached, decodePng),
-  });
-  const result = await session.runPowerUp("Use the forest.", 4, { referenceIds: ["ref-forest"] });
-  assert.equal(result.text, "The change matches the reference art.");
-  const flagged = events.find((event) => /was not viewed/.test(event.message));
-  assert.deepEqual((flagged?.data as { unviewedReferences: string[] }).unviewedReferences, [
-    referenceArtId(base64ToBytes(stored[1]!.images[0]!.png)),
-  ]);
-});
 
 test("every room the AI writes is told which reference art the game has", async (t) => {
   const bodies = scriptProvider(t, []);
