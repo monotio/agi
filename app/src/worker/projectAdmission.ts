@@ -28,6 +28,7 @@ import { installProjectRestart } from "./projectRestart.ts";
 import { detachedHost } from "./runSession.ts";
 import { prepareRoomLaunch, runRoomLaunch, type PreparedRoomLaunch } from "./roomLaunch.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
+import type { PreviewPreparedSession } from "./debuggerState.ts";
 import type { Engine } from "../../../src/runtime/engine.ts";
 import type { HistoryProjectDocuments } from "../../../src/agent/history.ts";
 import {
@@ -708,6 +709,12 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
     if (msg.mode === "restart" || msg.launch || removedCurrentRoom) {
       let replacement;
       let launch: PreparedRoomLaunch | undefined;
+      let debugSession: PreviewPreparedSession | undefined;
+      const authority = {
+        sources: candidate.sources,
+        sourceBindings: candidate.sourceBindings,
+        bindings: candidate.bindings,
+      };
       const facade = detachedHost(ctx);
       try {
         if (msg.launch || removedCurrentRoom) {
@@ -716,14 +723,11 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
             msg.launch ?? { room: engine.vars[0]!, beginning: true },
             candidate.files,
             profile,
-            {
-              sources: candidate.sources,
-              sourceBindings: candidate.sourceBindings,
-              bindings: candidate.bindings,
-            },
+            authority,
           );
           replacement = launch.engine;
-        } else
+          debugSession = launch.debugSession;
+        } else {
           replacement = prepareProjectRestart(
             { files: candidate.files, profile: profile.id },
             facade.host,
@@ -733,6 +737,10 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
             engine.adoptsDeclaredScriptSize,
             engine.replayBehavior,
           );
+          // The breakpoints move with the new text; the old text does not match these bytes.
+          if (ctx.run.debugger.epoch)
+            debugSession = ctx.fns.prepareDebugReplacement(replacement, authority);
+        }
       } catch (error) {
         settleRefused(error instanceof Error ? error.message : String(error));
         return;
@@ -773,9 +781,9 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
                 paused: ctx.livePause,
                 activate: launch.activate,
                 debug: launch.debug,
-                ...(launch.debugSession ? { debugSession: launch.debugSession } : {}),
               }
             : { activate: facade.activate }),
+          ...(debugSession ? { debugSession } : {}),
         },
       );
       if (launch) runRoomLaunch(ctx, launch);

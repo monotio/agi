@@ -261,6 +261,8 @@ export function useWorkspaceParts(input: {
       };
     },
   );
+  /** The game is let go when its last breakpoint goes; the open part keeps its row. */
+  const debugPartOpen = computed(() => editor.selected.value?.startsWith("debug:") ?? false);
   const groups = computed(() => {
     const keys = [...new Set([...(snapshot.value?.keys ?? []), ...draftMembership.value])].filter(
       (key) => !deletedParts.value.includes(key),
@@ -364,7 +366,8 @@ export function useWorkspaceParts(input: {
       rooms,
       names,
       currentRoom: engine.roomMap.currentRoom.value,
-      debugging: editor.debugging.value || (input.breakpointCount?.() ?? 0) > 0,
+      debugging:
+        editor.debugging.value || debugPartOpen.value || (input.breakpointCount?.() ?? 0) > 0,
     });
   });
   // Parts is held only while the rename form can show: the room must still be listed (Undo can remove it).

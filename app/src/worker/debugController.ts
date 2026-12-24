@@ -478,16 +478,18 @@ export function createDebugController(ctx: WorkerContext) {
    * complete name→number map the capture verifies and the identity is hashed
    * under — the caller's full source binding map when it shipped one, else
    * the expression bindings alone. Each kind travels with its number, so a
-   * flag or variable name compiles to its `f`/`v` operand.
+   * flag or variable name compiles to its `f`/`v` operand. `words` is the
+   * running game's dictionary where it is newer than the engine's files.
    */
   function captureBuild(
     engine: Engine,
     sources: Record<string, string>,
     identityBindings: Readonly<Record<string, { readonly kind: string; readonly num: number }>>,
+    words = ctx.boot.authoredWords,
   ): CapturedBuild {
     const files: Record<string, Uint8Array> = {};
     for (const [name, bytes] of engine.containerFiles) files[name] = bytes.slice();
-    if (ctx.boot.authoredWords) files["WORDS.TOK"] = ctx.boot.authoredWords.slice();
+    if (words) files["WORDS.TOK"] = words.slice();
     return readableBuild(
       captureProjectBuild({
         files,
@@ -1016,7 +1018,9 @@ export function createDebugController(ctx: WorkerContext) {
     const sources = authority?.sources ?? d.sources;
     const sourceBindings = authority?.sourceBindings ?? d.sourceBindings;
     const bindings = authority?.bindings ?? d.bindings;
-    const build = captureBuild(engine, sources, sourceBindings ?? bindings);
+    // An Update brings its own words; the running game still has the ones before it.
+    const words = authority ? null : ctx.boot.authoredWords;
+    const build = captureBuild(engine, sources, sourceBindings ?? bindings, words);
     const breakpointPlan = createDebugBreakpointPlan({ build, bindings });
     breakpointPlan.configure({ revision: 1, breakpoints: d.breakpointSpecs });
     const watchpointPlan = createDebugWatchpointPlan({ build, bindings });

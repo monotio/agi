@@ -1,5 +1,6 @@
 /** Play previews adapt project admission to their attached debugger plans. */
 import { createProjectAdmission } from "./projectAdmission.ts";
+import { readableBuild } from "../../../src/authoring/readableBuild.ts";
 import { createDebugBreakpointPlan } from "../../../src/runtime/debugBreakpoints.ts";
 import { createDebugWatchpointPlan } from "../../../src/runtime/debugWatchpoints.ts";
 import { debugPlanSnapshot, type PreviewPreparedSession } from "./debuggerState.ts";
@@ -30,15 +31,11 @@ export function createPreviewAdmission(ctx: WorkerContext) {
       const d = ctx.run.debugger;
       const engine = ctx.run.engine;
       if (d.epoch === 0 || engine === null || d.engine !== engine) return null;
-      const breakpointPlan = createDebugBreakpointPlan({
-        build: candidate.build,
-        bindings: candidate.bindings,
-      });
+      const { bindings } = candidate;
+      const build = readableBuild(candidate.build);
+      const breakpointPlan = createDebugBreakpointPlan({ build, bindings });
       breakpointPlan.configure({ revision: 1, breakpoints: d.breakpointSpecs });
-      const watchpointPlan = createDebugWatchpointPlan({
-        build: candidate.build,
-        bindings: candidate.bindings,
-      });
+      const watchpointPlan = createDebugWatchpointPlan({ build, bindings });
       watchpointPlan.configure(
         { revision: 1, watchpoints: d.watchpointSpecs },
         debugPlanSnapshot(
@@ -48,7 +45,12 @@ export function createPreviewAdmission(ctx: WorkerContext) {
           d.richSnapshot,
         ),
       );
-      const prepared: PreviewPreparedSession = { ...candidate, breakpointPlan, watchpointPlan };
+      const prepared: PreviewPreparedSession = {
+        ...candidate,
+        build,
+        breakpointPlan,
+        watchpointPlan,
+      };
       return () => {
         ctx.fns.previewSessionInstall(prepared);
         return ctx.run.debugger.epoch;
