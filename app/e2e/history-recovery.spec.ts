@@ -254,13 +254,9 @@ test("Reload for a new version stays while play history cannot be stored, and le
   await page.evaluate(() => {
     (window as unknown as { refuseHistory: boolean }).refuseHistory = false;
   });
+  const reloaded = page.waitForEvent("load", { timeout: 20_000 });
   await reload.click();
-  await expect
-    .poll(
-      () => page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed === undefined),
-      { timeout: 20_000 },
-    )
-    .toBe(true);
+  await reloaded;
   // The new page opens the game again, and nothing is owed to storage.
   await waitForCycles(page, 2);
   await expect(page.getByTestId("history-unsaved")).toBeHidden();
@@ -294,8 +290,6 @@ test("Reload for a new version stays while neither the position nor the timeline
     (window as unknown as { stayed: boolean }).stayed = true;
     window.dispatchEvent(new Event("vite:preloadError"));
   });
-  const stayed = () =>
-    page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed === true);
   const reload = page
     .getByTestId("stale-version-notice")
     .getByRole("button", { name: "Reload", exact: true });
@@ -304,14 +298,15 @@ test("Reload for a new version stays while neither the position nor the timeline
     "Your latest work isn't saved yet. This session's rewind timeline could not be saved. Try Reload again, or reload the page yourself to leave without the timeline.",
     { timeout: 15_000 },
   );
-  expect(await stayed()).toBe(true);
+  expect(await page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed)).toBe(true);
 
   // Once the question is answered the position can be saved, and Reload leaves.
   await page.keyboard.type("7");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("prompt-hint")).toBeHidden();
+  const reloaded = page.waitForEvent("load", { timeout: 20_000 });
   await reload.click();
-  await expect.poll(stayed, { timeout: 20_000 }).toBe(false);
+  await reloaded;
 });
 
 test("a stored timeline this version cannot extend says so once, never blocks Exit, and a new timeline can start", async ({

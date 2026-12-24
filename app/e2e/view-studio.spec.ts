@@ -234,6 +234,8 @@ async function walkAndSample(page: Page, key: "ArrowLeft" | "ArrowRight", sample
 test("a mirrored actor is repaired without changing its source loop, saved, reloaded, exported and played @webkit-desktop", async ({
   page,
 }) => {
+  // Edits, plays, reloads and exports a game in one go.
+  test.setTimeout(120_000);
   await playTutorial(page);
   const catalog = new URL(page.url()).hash;
 
