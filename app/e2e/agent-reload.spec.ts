@@ -75,23 +75,35 @@ test("work the Agent had done is still there after a reload, and Continue finish
   await expect(page.getByTestId("agent-pause-reason")).toHaveCount(0);
 });
 
-test("a second tab says that the Agent works in the first one", async ({ page, context }) => {
-  await workingAgent(page);
+test("a second tab that opens the game gets the Agent's unfinished task, and Continue finishes it there", async ({
+  page,
+  context,
+}) => {
+  const { requests, answers } = await workingAgent(page);
   const second = await context.newPage();
   await second.setViewportSize({ width: 1280, height: 720 });
   await second.goto(page.url());
   await waitForRoom(second, 1, { coldBoot: true });
   await openWorkspaceAgent(second);
-  await expect(second.getByTestId("agent-notice")).toHaveText(
-    "The Agent is working on this game in another tab.",
-  );
-  await expect(second.getByTestId("agent-continue")).toHaveCount(0);
-  await second.screenshot({ path: test.info().outputPath("agent-second-tab.png") });
-  await page.close();
-  await second.reload();
-  await waitForRoom(second, 1, { coldBoot: true });
-  await openWorkspaceAgent(second);
   await expect(second.getByTestId("agent-pause-reason")).toHaveText(CLOSED);
+  await expect(second.getByTestId("agent-notice")).toHaveCount(0);
+  await expect(page.getByTestId("other-tab-notice")).toBeVisible();
+  await second.screenshot({ path: test.info().outputPath("agent-second-tab.png") });
+  // The first tab can neither go on with the task nor discard it.
+  const sent = requests.length;
+  answers.ready = true;
+  for (const name of ["Continue", "Discard"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(page.getByTestId("agent-error")).toHaveText(
+      "This game is open in another tab. Open it here again to continue.",
+    );
+  }
+  await page.screenshot({ path: test.info().outputPath("agent-first-tab.png") });
+  expect(requests.length).toBe(sent);
+  await second.getByTestId("agent-continue").click();
+  await expect(second.getByRole("button", { name: /^Apply/ }).first()).toBeVisible();
+  expect(requests.length).toBeGreaterThan(sent);
+  expect(requests.at(-1)).toContain("The cellar floods at night.");
 });
 
 test("Take back opens the game again with the task that waited in this tab", async ({

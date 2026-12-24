@@ -142,8 +142,8 @@ for (const size of [
     const notes = page.getByLabel("Game notes", { exact: true });
     await notes.fill("Only in the first tab.");
     await workspaceSaved(page);
-    await secondTab(page);
-    // Storage refuses this tab's next save of its unsaved edits, once each time it is armed.
+    // Storage refuses this tab's next save of its unsaved edits, once each time it is armed: first
+    // the save that makes way for the other tab, then the one before Take back.
     await page.evaluate(() => {
       const session = (window as unknown as Probe).__AGI_PROJECT__.getSession()!;
       const drafts = session.drafts();
@@ -152,6 +152,8 @@ for (const size of [
       drafts.flush = () =>
         probe.refuseSaves-- > 0 ? Promise.reject(new Error("Storage refused the write")) : flush();
     });
+    await secondTab(page);
+    await page.evaluate(() => Object.assign(window, { refuseSaves: 1 }));
     const sameProject = () =>
       page.evaluate(
         () =>
@@ -208,12 +210,14 @@ test("typing while Take back saves and reopens the project is refused, and the t
   await notes.fill("Before.");
   await workspaceSaved(page);
   await secondTab(page);
-  // Hold this tab's save, so Take back stays in progress while the creator types.
+  // Hold the check of the stored game, so Take back stays in progress while the creator types.
   await page.evaluate(() => {
-    const drafts = (window as unknown as Probe).__AGI_PROJECT__.getSession()!.drafts();
-    const flush = drafts.flush.bind(drafts);
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
     const held = new Promise<void>((release) => Object.assign(window, { release }));
-    drafts.flush = () => held.then(flush);
+    crypto.subtle.digest = async (...input) => {
+      await held;
+      return digest(...input);
+    };
   });
 
   const notice = page.getByTestId("other-tab-notice");
