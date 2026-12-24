@@ -22,6 +22,7 @@ const COMMON_WORDS =
 const PROGRAM = /^(save|restore|restart|quit|load|resume|bye)\b/;
 /** How a game says that it is over. */
 const THE_END = /\bthe end\s*([.!]|$)|\byou('ve| have)? (won|win)\b|\bcongratulations\b/im;
+const ENTER = 13;
 const area = (x0: number, y0: number, x1: number, y1: number): Target => ({ x0, y0, x1, y1 });
 
 export class Player {
@@ -65,7 +66,7 @@ export class Player {
           return line;
         },
         takeKeys: () => this.keys.splice(0),
-        waitKey: () => 13,
+        waitKey: () => ENTER,
         promptString: () => "Sam",
         promptNumber: () => 1,
         randomByte: () => (this.seed = (this.seed * 31821 + 1) & 0xffff) >> 8,
@@ -90,10 +91,14 @@ export class Player {
     this.engine.tick();
   }
 
-  /** Read every message away. False when the game never gives control back: a death or an ending. */
-  settle(calmTicks = 2): boolean {
-    for (let i = 0, calm = 0; i < 400; i++) {
+  /**
+   * Read every message away, and press Enter now and then while the game holds the controls. False
+   * when it never gives them back: a death or an ending.
+   */
+  settle(calmTicks = 2, limit = 400): boolean {
+    for (let i = 1, calm = 0; i <= limit; i++) {
       const { engine } = this;
+      if (i % 20 === 0 && calm === 0) this.keys.push(ENTER);
       if (engine.modalKind === "menu") engine.modalKey(27);
       else if (engine.modalKind) engine.ackPrint();
       this.tick();
@@ -110,6 +115,13 @@ export class Player {
     this.line = line;
     this.tick();
     return { free: this.settle(), reply: this.printed.join("\n") };
+  }
+
+  press(): boolean {
+    this.printed = [];
+    this.keys.push(ENTER);
+    this.tick();
+    return true;
   }
 
   /** Walk to a place in this room; false when no route leads there. */
@@ -158,6 +170,7 @@ function roomRules(player: Player, room: number) {
   const sentences = new Map<string, readonly number[]>();
   const places: Target[] = [];
   const nearObjects = new Set<number>();
+  let takesKey = false;
   const logics = new Set([0, room]);
   for (const num of logics) {
     const payload = player.container.getResource("logic", num);
@@ -165,6 +178,7 @@ function roomRules(player: Player, room: number) {
     const { predicates, instructions } = inspectLogicResource(payload);
     for (const { name, args } of predicates) {
       if (name === "said") sentences.set(args.join(), args);
+      if (name === "have.key") takesKey = true;
       const [who, x0 = 0, y0 = 0, x1 = 0, y1 = 0] = args;
       if (/posn$|^obj\.in\.box$/.test(name) && who === 0 && x0 <= x1 && y0 <= y1)
         places.push(area(x0, y0, Math.min(x1, 159), Math.min(y1, 167)));
@@ -181,7 +195,7 @@ function roomRules(player: Player, room: number) {
   for (const { num, x, y, width } of player.engine.readObjects())
     if (num > 0 && nearObjects.has(num))
       places.push(area(Math.max(0, x - 12), y - 6, Math.min(159, x + width + 4), y));
-  return { sentences: [...sentences.values()], places };
+  return { sentences: [...sentences.values()], places, takesKey };
 }
 
 /** One way to type a rule's word list, or null when a player could not know one of its words. */
@@ -265,8 +279,9 @@ export function explore(
   /** The sentences typed in each scene. */
   const tried = new Map<Scene, ReadonlySet<string>>();
   player.tick();
-  const first = player.settle() ? file([], []) : null;
-  if (!first) throw new Error("The game never lets a player act.");
+  // A title may run on for a while without taking a key.
+  const first = player.settle(2, 3000) ? file([], []) : null;
+  if (!first) throw new Error("the game gives the player no control");
   queue.push(first);
 
   const expand = (scene: Scene): void => {
@@ -295,8 +310,9 @@ export function explore(
       for (const flag of flags()) if (!idle.flags.includes(flag)) restless.add(flag);
       return true;
     });
-    const places: { at: string; target?: Target; leave?: number }[] = [
+    const places: { at: string; target?: Target; leave?: number; press?: boolean }[] = [
       { at: "" },
+      ...(rules.takesKey ? [{ at: "press Enter", press: true }] : []),
       ...rules.places.map((target) => ({ at: `walk to ${Object.values(target).join()}`, target })),
       { at: "leave up", target: area(0, engine.horizon + 1, 159, engine.horizon + 4), leave: 1 },
       { at: "leave right", target: area(146, 0, 159, 167), leave: 3 },
@@ -328,13 +344,13 @@ export function explore(
       return moved || !free;
     };
     const replies = new Set<string>();
-    for (const { at, target, leave } of places) {
+    for (const { at, target, leave, press } of places) {
       if (player.ticks > ticks) return;
       player.goBack(scene);
       const arrived = attempt(at, () => {
-        if (!target) return true;
+        if (!target && !press) return true;
         const from = standing();
-        const there = player.walk(target);
+        const there = target ? player.walk(target) : player.press();
         if (there && leave && engine.vars[0] === scene.room) player.hold(leave);
         return !consequence([at], from, player.settle()) && there && !leave;
       });

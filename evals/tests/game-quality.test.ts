@@ -50,6 +50,8 @@ if (posn(o0, 0, 100, 9, 167)) { new.room(1); }`,
   cottage: room(3, `print("You are home. The end.");`, ""),
   meadowPicture: starter.sources.pictures.get(1)!,
   heroColor: -1,
+  /** What Room 1 is instead of the meadow, which is Room 4 then. */
+  titleRoom: "",
 };
 
 function build(source: typeof game): ReadonlyMap<string, Uint8Array> {
@@ -63,7 +65,10 @@ function build(source: typeof game): ReadonlyMap<string, Uint8Array> {
     buildWordsTok([...dictionary].map(([word, id]) => ({ word, id }))),
   );
   container.putFile("OBJECT", buildObjectFile([{ name: "key", startingRoom: 2 }], profile));
-  const logics = [starter.sources.logics.get(0)!, source.meadow, source.garden, source.cottage];
+  const { meadow, garden, cottage, titleRoom } = source;
+  const logics = [starter.sources.logics.get(0)!, meadow, garden, cottage];
+  if (titleRoom)
+    logics.splice(1, 3, titleRoom, garden.replace("new.room(1)", "new.room(4)"), cottage, meadow);
   const context = { profile, dictionary, bindings: starter.bindings };
   for (const [num, text] of logics.entries())
     container.putResource("logic", num, compileProjectLogic(text, context).assembly.payload);
@@ -102,6 +107,45 @@ test("a finished game passes every measure, and the way to its end is told", () 
     quality.end.path.filter((step) => step.startsWith("say")),
     ["say get key", "say open door"],
   );
+});
+
+/** A title over the meadow, from the arrival until `done` holds. */
+const title = (hold: string, done: string) =>
+  game.meadow.replace(
+    "assignn(max_score, 15);",
+    `assignn(max_score, 15); if (!isset(f70)) { ${hold} }`,
+  ) +
+  `\nif (!isset(f70)) { increment(v70); if (${done}) { set(f70); accept.input(); player.control(); } }`;
+const TITLES: Record<string, string> = {
+  "a title that waits for a key": title("prevent.input(); program.control();", "have.key()"),
+  "a title that ends by itself after a while": title(
+    "prevent.input(); program.control(); assignn(v71, 0);",
+    "greatern(v71, 2)",
+  ).replace(
+    "increment(v70);",
+    "increment(v70); if (equaln(v70, 250)) { assignn(v70, 0); increment(v71); }",
+  ),
+};
+for (const [what, meadow] of Object.entries(TITLES))
+  test(`${what} does not hide the game behind it`, () => {
+    const { rooms, end } = measureGame(build({ ...game, meadow }));
+    assert.deepEqual([...rooms.keys()].sort(), [1, 2, 3]);
+    assert.equal(end?.room, 3);
+  });
+
+test("a title in a room of its own is passed with a key, also when the game takes sentences", () => {
+  const quality = measureGame(
+    build({
+      ...game,
+      // The game starts in Room 1, so the title is there and the meadow moves to Room 4.
+      titleRoom: `if (isset(new_room)) {
+  assignn(v50, 3); load.pic(v50); draw.pic(v50); show.pic(); accept.input();
+}
+if (have.key()) { new.room(4); }`,
+    }),
+  );
+  assert.deepEqual([...quality.rooms.keys()].sort(), [1, 2, 3, 4]);
+  assert.equal(quality.end?.room, 3);
 });
 
 const { meadow, garden, cottage, meadowPicture } = game;

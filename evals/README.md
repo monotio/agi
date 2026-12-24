@@ -162,11 +162,14 @@ room authoring and a complete adventure playthrough are outside this benchmark.
 
 `npm run eval:quality -- <game-folder>` sends two scripted players through a game on the real
 engine, offline and free. Neither knows the solution. One types every sentence the rules accept,
-so what it cannot reach nobody can. The other types common words and words the game has shown,
-which finds puzzles a person could only solve by guessing a word. The table marks with an
-asterisk what to look at, and `--out <dir>` keeps a picture of every room and the way to the end.
-The marks find faults; whether a game is fun takes people. `tests/game-quality.test.ts` breaks a
-small finished game on purpose and checks that the right measure is marked.
+so an ending it does not find is worth a look. The other types common words and words the game
+has shown, which finds puzzles a person could only solve by guessing a word. They press Enter at
+a title, but do not dodge, time a jump or use the mouse, and they stop at a step limit
+(`--ticks`). The table marks with an asterisk what to look at: "one way" counts exits with no
+route back, and "stuck" scenes where nothing can be done. `--out <dir>` keeps a picture of every
+room and the way to the end. The marks find faults; whether a game is fun takes people.
+`tests/game-quality.test.ts` breaks a small finished game on purpose and checks that the right
+measure is marked.
 
 A new game opens with one room and builds the others as the player walks in, so its ending is
 usually "not built". `fixtures/briefs/two-room-game.md` asks for a whole small game at once.

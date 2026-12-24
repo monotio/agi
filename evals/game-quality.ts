@@ -4,8 +4,8 @@
  *   npm run eval:quality -- <game-folder>... [--out <dir>] [--ticks N]
  *
  * A folder may hold one game or many, such as a benchmark's `runs/`. Two scripted players
- * explore each game (lib/game-walk.ts): one types every sentence the rules accept, so what it
- * cannot reach nobody can; the other types only common words and words the game has shown.
+ * explore each game (lib/game-walk.ts): one types every sentence the rules accept, so an ending it
+ * does not find is worth a look; the other types only common words and words the game has shown.
  * --out keeps a picture of every room and `quality.json`, with the way to every find.
  * The numbers find faults. They do not say whether a game is fun.
  */
@@ -203,7 +203,7 @@ function main(): void {
     try {
       quality = measureGame(readGame(dir), values.ticks ? Number(values.ticks) : undefined);
     } catch (error) {
-      console.log(`| ${name} | does not start: ${(error as Error).message} |`);
+      console.log(`| ${name} | not measured: ${(error as Error).message} |`);
       continue;
     }
     const row = qualityRow(quality);
