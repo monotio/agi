@@ -229,8 +229,8 @@ the room exists again.
 The debugger has Variables, Watch, Call stack and Breakpoints panels. The top action runs the
 selected room and Launch; **F5** runs the same action, or continues while paused.
 
-- **F9**, or a click in the LOGIC gutter, toggles a breakpoint. It works from the next run of the
-  room, so press **F5** after setting it.
+- **F9**, or a click in the LOGIC gutter, toggles a breakpoint. If the game runs past it, press
+  **F5** to start the room again.
 - **F10**, **F11** and **Shift+F11** step over, into and out.
 - **Shift+F5** stops debugging and leaves the game running.
 - **Disable breakpoints**, in the Breakpoints panel or the Launch menu, lets runs pass them. Both

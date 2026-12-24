@@ -338,7 +338,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "debugger",
         title: "Breakpoints",
         body: [
-          "Click left of a line number in LOGIC, or press F9, to set a breakpoint. Then click the room's button in the top bar to restart the room. The game pauses when it reaches that line. Step over goes on one line at a time, and Continue lets the game run.",
+          "Click left of a line number in LOGIC, or press F9, to set a breakpoint. The game pauses when it reaches that line. If it runs past, click the room's button in the top bar to start the room again. Step over goes on one line at a time, and Continue lets the game run.",
           "While it is paused, Variables shows every value and Watch follows the ones you choose.",
         ],
       },
