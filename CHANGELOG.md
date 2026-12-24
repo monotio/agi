@@ -3,6 +3,70 @@
 Changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Released notes are also available on [GitHub Releases](https://github.com/monotio/agi/releases).
 
+## [1.3.5] - 2026-12-24
+
+This release makes Create easier to start with, easier to read and easier to use
+on a phone.
+
+### Added
+
+- **Thing to pick up** adds an object to a room from one form: its picture, its
+  words and what the game says. An object that nothing shows in its room offers
+  **Show it in the room…**.
+- LOGIC written for AGI Studio and WinAGI opens as it is, with `#define` names for
+  actors, objects, messages and strings.
+- LOGIC says what to do about a mistake, on the line where it is, and warns when a
+  number is divided by zero.
+- **Download source files** gives your game with its LOGIC, names, words and
+  objects as text, for other AGI tools.
+- Claude Opus 5.6 and Claude Sonnet 5.6 are in AI settings.
+- **Remove** takes a saved AI key out of the browser.
+- A finger can draw in the PICTURE editor.
+- When a player walks to a room nobody has built, the game says so and offers
+  **Go back** and **Start over**.
+- Help covers the whole editor, and the first-game guide builds a whole game.
+
+### Changed
+
+- With a part open, the game and the parts list stand on one side and the editor
+  has the rest of the window, also on a tablet held sideways.
+- On a phone, Create has one row for the game and one for the tabs, with the tools
+  at the bottom. A PICTURE takes the whole width, upright and sideways.
+- The PICTURE editor has one bar and one colour row with every colour and
+  priority. The picture stays still while you change tool, colour or item, and
+  Focus is remembered from one PICTURE to the next.
+- **Create with AI** starts on your own idea and gives the form back when a build
+  fails.
+- The Agent chat offers requests that fit the open game, says when a change waits
+  for **Apply**, and says what to do when a task stops.
+- A reply that crosses the budget is used before the Agent pauses.
+- With a game open in two tabs, the newest tab gets everything the older tab had,
+  also an Agent task. The older tab offers **Take back**.
+- Home’s main button continues a new game you have not played yet, and your own
+  games offer **Edit**.
+- The browser’s Back button leaves a game for Home and saves first.
+- Tab goes to the game in Create, as in Play. Shift+Tab leaves the game.
+- A new object starts nowhere until you give it a place.
+- In PC games, a click closes the Inventory when it only lists what you carry.
+- A downloaded Project file is about a third of its former size.
+
+### Fixed
+
+- A condition that asks for the same sentence twice answers the first time. Your
+  LOGIC keeps its old behavior until you change its text.
+- PC games no longer show stray backslashes, such as those in the newspaper of
+  Police Quest 1.
+- The window that shows an item stands in the middle of the screen.
+- Timelines recorded while an item window was open play again.
+- King’s Quest IV’s notes fade as slowly as in the original.
+- Breakpoints stop in games with many words and in a LOGIC nobody has edited, and
+  a new breakpoint works without a restart.
+- A game can be removed when the browser is full, also in Safari.
+- A large project comes back whole from its download.
+- The first letters you type after a command are kept.
+- A SOUND made in the Sound editor can be deleted.
+- Update still works when a part of the app cannot be loaded.
+
 ## [1.3.4] - 2026-12-24
 
 This release is about not losing work.
