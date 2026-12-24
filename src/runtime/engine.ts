@@ -617,8 +617,8 @@ function amigaConfirmGadgets(
 
 /**
  * Internal control-flow signal: the host cannot answer an interaction
- * synchronously (the worker's request crosses the SAB bridge and its response
- * arrives on a later event-loop pass). runLogicStack catches it exactly like
+ * synchronously (the worker posts a request and its answer arrives as a later
+ * message). runLogicStack catches it exactly like
  * a modal instruction — the active logic stack parks in `pendingLogic` and
  * the outstanding interaction parks in `pendingInteraction` — so the host's
  * event loop keeps serving application commands while the game waits. The
