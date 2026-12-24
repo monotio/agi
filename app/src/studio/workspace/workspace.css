@@ -633,3 +633,18 @@ p.workspace-error,
   color: var(--ink-2);
   font-size: var(--text-sm);
 }
+/* Tables in EditorFrame. An editor overrides these with one class or scoped tag of its own. */
+:where(.editor-frame) table {
+  width: 100%;
+  border-collapse: collapse;
+}
+:where(.editor-frame) th {
+  color: var(--ink-3);
+  font: var(--weight-semibold) var(--text-xs) / var(--leading) var(--font-sans);
+  letter-spacing: var(--tracking-caps);
+  text-align: left;
+}
+:where(.editor-frame) :is(td, th) {
+  padding: var(--space-1) var(--space-3) var(--space-1) 0;
+  border-bottom: 1px solid var(--hairline);
+}

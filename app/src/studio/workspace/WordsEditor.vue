@@ -27,6 +27,7 @@ import { wordsTaskReply, wordsTaskRequest, type WordsTask } from "./wordsPrompts
 import { useOpenAgent } from "../../agent/openAgent.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
 import { prepareWorkspaceAction, type WorkspaceAction } from "./workspaceGuided.ts";
+import EditorFrame from "./EditorFrame.vue";
 import SentenceFields from "./SentenceFields.vue";
 const props = defineProps<{
   readOnly?: boolean;
@@ -319,15 +320,14 @@ function dismissPopovers(event: KeyboardEvent): void {
 }
 </script>
 <template>
-  <div class="words-editor" data-testid="workspace-words-editor" @keydown.esc="dismissPopovers">
-    <header class="words-toolbar">
-      <UiInput
-        size="sm"
-        v-model="find"
-        :aria-label="VOCABULARY.findWord.label"
-        :placeholder="VOCABULARY.findWord.label"
-        :title="VOCABULARY.findWord.help"
-      />
+  <EditorFrame
+    v-model:filter="find"
+    data-testid="workspace-words-editor"
+    :filter-label="VOCABULARY.findWord.label"
+    :filter-help="VOCABULARY.findWord.help"
+    @keydown.esc="dismissPopovers"
+  >
+    <template #actions>
       <UiButton
         size="sm"
         icon="sparkles"
@@ -338,12 +338,13 @@ function dismissPopovers(event: KeyboardEvent): void {
       >
       <UiButton
         size="sm"
+        icon="plus"
         @click="addMeaning()"
         :disabled="readOnly"
         :title="readOnly ? 'Editing is paused in this tab' : undefined"
         >{{ VOCABULARY.meaningButton.label }}</UiButton
       >
-    </header>
+    </template>
     <UiBanner v-if="error" tone="warn" class="words-error">{{ error }}</UiBanner>
     <form
       v-if="moving"
@@ -834,7 +835,7 @@ function dismissPopovers(event: KeyboardEvent): void {
         >
       </footer>
     </div>
-  </div>
+  </EditorFrame>
 </template>
 <style scoped>
 .teach-form {
@@ -866,31 +867,10 @@ function dismissPopovers(event: KeyboardEvent): void {
   font: var(--text-xs) var(--font-mono);
   max-height: 160px;
 }
-.words-editor {
-  height: 100%;
-  overflow: auto;
-  color: var(--ink-2);
-}
-.words-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-5);
-  background: var(--surface-0);
-  border-bottom: 1px solid var(--hairline);
-}
-.words-toolbar input {
-  flex: 1;
-  min-width: 100px;
-}
 .words-body {
   display: grid;
+  color: var(--ink-2);
   gap: var(--space-6);
-  padding: var(--space-5);
 }
 .words-section {
   display: flex;
@@ -1163,9 +1143,8 @@ code {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-3);
+  margin-bottom: var(--space-4);
   background: var(--surface-2);
-  border-bottom: 1px solid var(--hairline);
-  scroll-margin-top: 64px;
 }
 .words-choice label {
   font-size: var(--text-xs);
@@ -1174,7 +1153,7 @@ code {
   width: 100%;
 }
 .words-error {
-  margin: var(--space-3);
+  margin-bottom: var(--space-4);
 }
 .reserved-words {
   display: flex;

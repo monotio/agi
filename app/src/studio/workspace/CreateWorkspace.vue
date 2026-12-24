@@ -53,11 +53,6 @@ const WaitingEditChoice = defineAsyncComponent({
   loadingComponent: EditorLoading,
   delay: 0,
 });
-const NotesEditor = defineAsyncComponent({
-  loader: () => import("./NotesEditor.vue"),
-  loadingComponent: EditorLoading,
-  delay: 0,
-});
 const DocumentEditor = defineAsyncComponent({
   loader: () => import("./DocumentEditor.vue"),
   loadingComponent: EditorLoading,
@@ -1215,9 +1210,10 @@ onBeforeUnmount(() => {
         @add="addImportedSound"
         @open="openPart(`sound:${$event}`)"
       />
-      <NotesEditor
+      <DocumentEditor
         :read-only="editingPaused || actionBusy || !sessionOpen"
         v-else-if="key === 'notes'"
+        :document-key="key"
         :source="text(key) ?? ''"
         @edit="edit(key, $event)"
         @typing-end="endTyping"
