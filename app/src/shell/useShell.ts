@@ -16,8 +16,7 @@ import {
 } from "vue";
 import type { EngineApi } from "../engine/engineContext.ts";
 import type { ShellBridge } from "./shellBridge.ts";
-import type { ProjectId } from "../project/gameTypes.ts";
-import { gameHash, parseGameHash, type ShellMode } from "./shellRoute.ts";
+import { gameHash, parseGameHash, pushRoute, showRoute, type ShellMode } from "./shellRoute.ts";
 
 export type { ShellMode };
 
@@ -40,16 +39,16 @@ export interface Shell {
   /** Move to Create and open the agent on its Remix surface. */
   openRemix(): void;
   /**
-   * Open Create once `projectId` is the running game. A boot still in its
+   * Open Create once the game that `routeKey` names is running. A boot still in its
    * loading phase cannot take `setMode("create")`, so the intent waits here —
    * the panel that asked unmounts with Home before the game runs. It lands
-   * only for the named project: a failed boot, a different game in the slot,
+   * only for the named game: a failed boot, a different game in the slot,
    * or leaving the game clears it.
    */
-  expectCreate(projectId: ProjectId): void;
+  expectCreate(routeKey: string): void;
   /** The route key of the running game, or null (walkthroughs have their own). */
   routeKey(): string | null;
-  /** Re-assert the running game's route without adding a history entry. */
+  /** Name the running game in the address; from Home this is the step that Back undoes. */
   markRoute(): void;
   /** Follow Back/Forward: adopt the mode the URL names for the running game. */
   followRoute(hash: string): void;
@@ -89,9 +88,7 @@ export function createShell(deps: {
 
   function markRoute(): void {
     const key = routeKey();
-    if (!key) return;
-    const target = gameHash(mode.value, key);
-    if (location.hash !== target) history.replaceState(null, "", target);
+    if (key) showRoute(gameHash(mode.value, key));
   }
 
   function setMode(next: ShellMode): void {
@@ -99,7 +96,7 @@ export function createShell(deps: {
     if (next === "create" && !createAvailable.value) return;
     mode.value = next;
     const key = routeKey();
-    if (key) history.pushState(null, "", gameHash(next, key));
+    if (key) pushRoute(gameHash(next, key));
   }
 
   function followRoute(hash: string): void {
@@ -124,17 +121,20 @@ export function createShell(deps: {
   }
 
   /**
-   * A Create switch queued while its project finishes booting. The running
-   * phase spends it, and only when the named project is the booted one — a
+   * A Create switch queued while its game finishes booting. The running
+   * phase spends it, and only when the named game is the booted one — a
    * boot that failed or was replaced can never inherit it.
    */
-  let pendingCreate: ProjectId | null = null;
+  let pendingCreate: string | null = null;
 
   function settlePendingCreate(): void {
     if (pendingCreate === null || state.phase === "loading") return;
-    const project = pendingCreate;
+    const key = pendingCreate;
     pendingCreate = null;
-    if (state.phase === "running" && currentGame()?.projectId === project) setMode("create");
+    if (routeKey() !== key || !createAvailable.value) return;
+    // The game opens in Create, so Play is no step before it.
+    mode.value = "create";
+    markRoute();
   }
 
   // The shell owns the wait: the panel that queued the switch unmounts with
@@ -142,8 +142,8 @@ export function createShell(deps: {
   // exactly as long as the shell itself.
   watch(() => state.phase, settlePendingCreate);
 
-  function expectCreate(projectId: ProjectId): void {
-    pendingCreate = projectId;
+  function expectCreate(key: string): void {
+    pendingCreate = key;
     settlePendingCreate();
   }
 
