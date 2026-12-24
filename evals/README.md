@@ -49,7 +49,9 @@ comparison: `EVAL_EFFORT_RUN_BUDGET_USD`). Without them a runner says what it wo
 have run and exits non-zero; `tests/live-guard.test.ts` spawns each one with keys
 set and a local server in the provider's place to prove nothing is sent. The cap
 is charged from provider usage at the model's list price and stops the run once
-spent. The runner headers document their options: [genesis](genesis-cli.ts) and
+spent. It is checked after each reply, so the last one can pass it. To put two new games
+on one cap, give the second `npm run eval:genesis` run `--after <trace>` of the first: it
+starts only when that run finished its game, and with what that run left. The runner headers document their options: [genesis](genesis-cli.ts) and
 [picture fidelity](picture-fidelity.ts).
 
 The Agent, reference art and prompt-cache benchmarks open the app's own Agent on a
