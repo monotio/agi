@@ -1,0 +1,223 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { costOf, nextTurns } from "../scripts/turn.mjs";
+import { DEADLINES } from "./deadlines.ts";
+
+const NOW = 100 * 60_000;
+const minutesAgo = (minutes: number) => NOW - minutes * 60_000;
+const large = { cores: 16, tight: false };
+const small = { cores: 4, tight: false };
+
+type Ticket = Parameters<typeof nextTurns>[0][number];
+
+const ticket = (id: string, kind: Ticket["kind"], rest: Partial<Ticket> = {}): Ticket => ({
+  id,
+  kind,
+  most: 1,
+  cores: 1,
+  minutes: 10,
+  queued: minutesAgo(1),
+  ...rest,
+});
+/** A command that started a minute ago and has nine minutes left. */
+const running = (id: string, kind: Ticket["kind"], workers: number, rest: Partial<Ticket> = {}) =>
+  ticket(id, kind, { started: minutesAgo(1), most: workers, workers, ...rest });
+
+test("a short check starts beside long suites, which wait for each other", () => {
+  const waiting = [
+    ticket("suite", "long", { queued: minutesAgo(5) }),
+    ticket("lint", "short", { queued: minutesAgo(0) }),
+  ];
+  assert.deepEqual(nextTurns([running("a", "long", 3), ...waiting], small, NOW), { lint: 1 });
+  // A command that insists on its number of workers takes no more than the others' share.
+  assert.deepEqual(nextTurns([running("a", "long", 9), ...waiting], small, NOW), { lint: 1 });
+});
+
+test("release work starts at once, and lanes keep a quarter of the cores", () => {
+  const lanes = [running("a", "long", 3), running("b", "short", 1)];
+  const gate = ticket("gate", "release", { most: 16, queued: minutesAgo(0) });
+  const waiting = [
+    ticket("suite", "long", { most: 4, queued: minutesAgo(5) }),
+    ticket("lint", "short", { queued: minutesAgo(3) }),
+    ticket("types", "short", { queued: minutesAgo(2) }),
+  ];
+  assert.deepEqual(nextTurns([...lanes, gate, ...waiting], large, NOW), { gate: 12 });
+  assert.deepEqual(nextTurns([running("gate", "release", 12), ...waiting], large, NOW), {
+    suite: 3,
+    lint: 1,
+  });
+});
+
+test("who came first goes first, and a short check passes only on the core that suites never get", () => {
+  const suite = ticket("suite", "long", { queued: minutesAgo(3) });
+  const lint = ticket("lint", "short", { queued: minutesAgo(2) });
+  const full = [running("a", "long", 2), running("b", "short", 1)];
+  assert.deepEqual(nextTurns([...full, lint, suite], small, NOW), { suite: 1 });
+  assert.deepEqual(nextTurns([running("a", "long", 3), lint, suite], small, NOW), { lint: 1 });
+});
+
+test("a command that runs alone waits for what runs, and nothing joins it", () => {
+  const perf = ticket("perf", "alone", { queued: minutesAgo(5) });
+  const others = [
+    ticket("suite", "long", { queued: minutesAgo(4) }),
+    ticket("lint", "short", { queued: minutesAgo(3) }),
+  ];
+  const last = running("last", "long", 1);
+  // Room for all of them, but each would keep it waiting.
+  assert.deepEqual(nextTurns([last, perf, ...others], large, NOW), {});
+  assert.deepEqual(nextTurns([perf, ...others], large, NOW), { perf: 1 });
+  const alone = running("perf", "alone", 1);
+  const gate = ticket("gate", "release", { most: 16 });
+  assert.deepEqual(nextTurns([alone, gate, ...others], large, NOW), {});
+  // Who came before it goes before it.
+  const early = ticket("early", "long", { minutes: 5, queued: minutesAgo(6) });
+  assert.deepEqual(nextTurns([perf, early, ...others], large, NOW), { early: 1 });
+});
+
+test("others pass whoever waits only when they end before it could start", () => {
+  const nineLeft = running("last", "long", 3);
+  const inTime = ticket("in time", "short", { minutes: 9, queued: minutesAgo(1) });
+  const tooLong = ticket("too long", "short", { minutes: 9.1, queued: minutesAgo(2) });
+  const perf = ticket("perf", "alone", { queued: minutesAgo(3) });
+  const twoLeft = running("next to last", "long", 1, { minutes: 3 });
+  assert.deepEqual(nextTurns([twoLeft, nineLeft, perf, tooLong, inTime], large, NOW), {
+    "in time": 1,
+  });
+  const wide = ticket("wide", "long", { most: 14, fixed: true, queued: minutesAgo(3) });
+  const long = { ...inTime, kind: "long" as const };
+  assert.deepEqual(nextTurns([nineLeft, wide, long], large, NOW), { "in time": 1 });
+  assert.deepEqual(nextTurns([nineLeft, wide, { ...long, minutes: 9.1 }], large, NOW), {});
+});
+
+test("a command that takes longer than it said runs on, and keeps nobody waiting", () => {
+  const thinking = running("browser", "long", 3, { started: minutesAgo(70), minutes: 15 });
+  const perf = ticket("perf", "alone", { queued: minutesAgo(5) });
+  assert.deepEqual(nextTurns([thinking, perf], small, NOW), { perf: 1 });
+  assert.deepEqual(nextTurns([thinking, ticket("suite", "long", { most: 4 })], small, NOW), {
+    suite: 3,
+  });
+});
+
+test("a command's cost follows from what it does, whatever its test files are called", () => {
+  const unit = costOf(
+    "node --test --experimental-strip-types test/gate.test.ts test/format.test.ts",
+  );
+  assert.deepEqual(unit, costOf("npm test"));
+  assert.equal(costOf("npm run typecheck:app")?.kind, "short");
+  assert.equal(costOf("npm --prefix app run e2e:perf")?.kind, "alone");
+  assert.equal(costOf("npm --prefix app run e2e -- e2e/lint.spec.ts")?.kind, "long");
+});
+
+test("together the commands use as many cores as the computer has", () => {
+  const checks = Array.from({ length: 20 }, (_, index) => ticket(`check ${index}`, "short"));
+  assert.equal(Object.keys(nextTurns(checks, large, NOW)).length, 16);
+  assert.equal(Object.keys(nextTurns([running("a", "long", 10), ...checks], large, NOW)).length, 6);
+});
+
+test("a suite takes the workers there is room for, and a chosen number is kept", () => {
+  assert.deepEqual(nextTurns([ticket("suite", "long", { most: 8 })], small, NOW), { suite: 3 });
+  assert.deepEqual(nextTurns([ticket("suite", "long", { most: 8 })], large, NOW), { suite: 8 });
+  assert.deepEqual(
+    nextTurns(
+      [ticket("browser", "long", { most: 2, cores: 2 }), ticket("lint", "short")],
+      small,
+      NOW,
+    ),
+    { browser: 1, lint: 1 },
+  );
+  assert.deepEqual(
+    nextTurns([{ ...ticket("six", "long", { most: 6 }), fixed: true }], small, NOW),
+    {
+      six: 6,
+    },
+  );
+});
+
+test("a suite waits for half of its workers, and others leave it the cores it waits for", () => {
+  const waiting = [
+    ticket("suite", "long", { most: 4, queued: minutesAgo(30) }),
+    ticket("small", "long", { queued: minutesAgo(20) }),
+    ticket("lint", "short", { queued: minutesAgo(3) }),
+    ticket("types", "short", { queued: minutesAgo(2) }),
+  ];
+  assert.deepEqual(nextTurns([running("a", "long", 2), ...waiting], small, NOW), { lint: 1 });
+  assert.deepEqual(nextTurns([running("a", "long", 1), ...waiting], small, NOW), {
+    suite: 2,
+    lint: 1,
+  });
+});
+
+test("with little memory left, one command runs at a time", () => {
+  const tight = { ...large, tight: true };
+  const waiting = [ticket("a", "short"), ticket("b", "short")];
+  assert.deepEqual(nextTurns(waiting, tight, NOW), { a: 1 });
+  assert.deepEqual(nextTurns([running("r", "long", 1), ...waiting], tight, NOW), {});
+});
+
+test("a killed command leaves the queue, and the next one runs", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "agi-turns-"));
+  const { CI: _ci, AGI_TURN: _turn, ...env } = process.env;
+  let turns = folder;
+  const started: ReturnType<typeof spawn>[] = [];
+  const turn = (...words: string[]) => {
+    const child = spawn(
+      process.execPath,
+      [fileURLToPath(new URL("../scripts/turn.mjs", import.meta.url)), ...words],
+      { env: { ...env, AGI_TURNS_DIR: turns }, timeout: DEADLINES.childProcess },
+    );
+    started.push(child);
+    let printed = "";
+    child.stdout.on("data", (data) => (printed += data));
+    child.stderr.on("data", (data) => (printed += data));
+    const ended = new Promise<number | null>((resolve) => child.once("close", resolve));
+    const says = async (text: string) => {
+      const deadline = Date.now() + DEADLINES.poll;
+      while (!printed.includes(text)) {
+        assert.ok(Date.now() < deadline, `expected ${text} in:\n${printed}`);
+        // wall-clock: reason: another process prints when its turn comes, and sends no event.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    };
+    return { child, ended, says, printed: () => printed };
+  };
+  const node = (code: string) => ["node", "-e", code];
+  try {
+    const first = turn(
+      "--minutes=0.001",
+      ...node("console.log('up', process.pid); setInterval(() => {}, 1000)"),
+    );
+    await first.says("up ");
+    const list = turn();
+    assert.equal(await list.ended, 0);
+    assert.match(list.printed(), /^Running: 1\n.*expected: 0.001 min.*setInterval.*\nWaiting: 0$/m);
+    const beside = turn("--alone", process.execPath, "scripts/turn.mjs");
+    assert.equal(await beside.ended, 0);
+    assert.match(beside.printed(), /^Started after.*\nStill running:.*setInterval/m);
+    assert.match(beside.printed(), / alone, workers: 1 /);
+    // Not even its own clean-up runs, and the command it started goes too.
+    first.child.kill("SIGKILL");
+    process.kill(Number(/up (\d+)/.exec(first.printed())![1]), "SIGKILL");
+    await first.ended;
+
+    const inner = "console.log('workers', process.env.AGI_WORKERS); process.exit(3)";
+    const second = turn("--release", process.execPath, "scripts/turn.mjs", ...node(inner));
+    assert.equal(await second.ended, 3, "the command's own exit code");
+    assert.match(second.printed(), /workers \d+/);
+    assert.equal(second.printed().split("Started after").length, 2, "one turn for both");
+    assert.deepEqual(readdirSync(folder), []);
+
+    // A folder that cannot be made holds up nobody.
+    turns = join(process.execPath, "turns");
+    const third = turn(...node("process.exit(4)"));
+    assert.equal(await third.ended, 4);
+    assert.match(third.printed(), /^No queue here/);
+  } finally {
+    for (const child of started) child.kill();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});

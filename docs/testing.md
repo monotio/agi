@@ -331,8 +331,9 @@ npm run gate -- --workers=6               # leave the rest of the computer free
 npm run gate -- test:app chromium         # only these stages, while you fix something
 ```
 
-- `--workers` says how many processes may be busy at once. Without it the gate counts
-  the processors that are idle when it starts, and takes at least four.
+- `--workers` says how many processes may be busy at once. Without it the gate takes three
+  quarters of the processors, and leaves the rest to other checkouts' commands in
+  [the queue](agent-lanes.md#share-the-computer).
 - Each stage writes `.local/gate/<commit>/<stage>.log`, and the result goes to
   `.local/gate/<commit>.json`. The last line says that the gate passed, or names the first
   failing test and its log. It also says when files were not committed, because the result then

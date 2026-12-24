@@ -97,6 +97,7 @@ test("the last line says when files were not committed, and an edit during the r
   try {
     cpSync(join(root, "scripts/gate.mjs"), join(cwd, "scripts/gate.mjs"));
     cpSync(join(root, "scripts/rework.mjs"), join(cwd, "scripts/rework.mjs"));
+    cpSync(join(root, "scripts/turn.mjs"), join(cwd, "scripts/turn.mjs"));
     writeFileSync(join(cwd, ".gitignore"), ".local\nnode_modules\n");
     mkdirSync(join(cwd, "node_modules/.cache"), { recursive: true });
     writeFileSync(join(cwd, "node_modules/.cache/eslint.json"), "[]");

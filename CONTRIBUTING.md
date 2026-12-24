@@ -88,6 +88,7 @@ server is already running, give the browser tests their own port:
 | `npm run check:dependencies`                                                               | Check installed dependencies at both roots                                 |
 | `npm run check`                                                                            | Dependency, type, lint, formatting, unit test and stored eval gate         |
 | `npm run gate`                                                                             | Everything before a push, with one result; see docs/testing.md             |
+| `npm run turn -- <command>`                                                                | Run a heavy command when the computer has room; see docs/agent-lanes.md    |
 | `npm run rework`                                                                           | Name product files that keep being fixed on this branch                    |
 | `npm run eval:genesis`                                                                     | Authoring evaluation: genesis; see evals/README.md                         |
 | `npm run eval:image-style`                                                                 | Offline image-style evaluation                                             |
