@@ -53,6 +53,9 @@ import {
   clearRoute,
   isGameRoute,
   leaveRoute,
+  PAGE_STAYS_EVENTS,
+  pageLeaves,
+  pageStays,
   parseGameHash,
   showRoute,
 } from "./shell/shellRoute.ts";
@@ -507,27 +510,39 @@ watch(
   },
 );
 
+/** Where Back or Forward went while a game was opening; followed as soon as the game runs. */
+let movedTo: string | null = null;
+let openingRoute = false;
+
+function followInGame(hash: string): void {
+  if (isGameRoute(hash)) {
+    shell.followRoute(hash);
+    return;
+  }
+  // The game stays open, and in the address, until its work is saved.
+  shell.markRoute();
+  for (const dialog of document.querySelectorAll("dialog")) dialog.close();
+  shellBridge.leaveGame();
+}
+
 /** Back and Forward between Home, Play and Create. */
 async function onPopState(): Promise<void> {
-  arriveRoute();
+  const cameHome = arriveRoute();
+  if (state.phase === "loading" || (state.phase === "idle" && openingRoute)) {
+    if (!cameHome) movedTo = location.hash;
+    return;
+  }
   if (state.phase === "idle" && followUnsupportedProjectRoute()) {
     clearPlayHash();
     return;
   }
   if (state.phase === "idle" && (await followEmptyProjectRoute())) return;
-  if (state.phase === "running") {
-    if (isGameRoute(location.hash)) shell.followRoute(location.hash);
-    else {
-      // The game stays open, and in the address, until its work is saved.
-      shell.markRoute();
-      for (const dialog of document.querySelectorAll("dialog")) dialog.close();
-      shellBridge.leaveGame();
-    }
-  } else if (state.phase === "idle" && isGameRoute(location.hash)) {
+  if (state.phase === "running") followInGame(location.hash);
+  else if (state.phase === "idle" && isGameRoute(location.hash)) {
     const route = parseGameHash(location.hash);
     await openGameRoute();
     if (state.phase === "idle") clearPlayHash();
-    else if (route?.mode === "create") shell.expectCreate(route.key);
+    else if (route?.mode === "create" && movedTo === null) shell.expectCreate(route.key);
   }
 }
 
@@ -747,6 +762,8 @@ const initialRoutePending = ref(parseGameHash(location.hash) !== null);
 let appUnmounted = false;
 async function mountApplication(): Promise<void> {
   const initialHash = location.hash;
+  // A reload on the way Home stays there: the step forgets the game.
+  if (!initialHash) clearRoute();
   // An unreadable game route can never resume: drop it before anything waits.
   if (isGameRoute(location.hash) && !parseGameHash(location.hash)) clearPlayHash();
   fullscreen.mount();
@@ -757,6 +774,8 @@ async function mountApplication(): Promise<void> {
   window.addEventListener("keyup", onGlobalKeyup);
   window.addEventListener("hashchange", onMenuHashChange);
   window.addEventListener("popstate", onPopState);
+  window.addEventListener("beforeunload", pageLeaves);
+  for (const type of PAGE_STAYS_EVENTS) window.addEventListener(type, pageStays, true);
   document.addEventListener("visibilitychange", onPageHidden);
   window.addEventListener("pagehide", onPageHide);
   for (const type of AUDIO_UNLOCK_EVENTS)
@@ -857,10 +876,16 @@ async function hostedCatalogSettled(): Promise<void> {
 /** Open the game the address names, at its saved position if it has one. */
 async function openGameRoute(): Promise<void> {
   const key = parseGameHash(location.hash)?.key;
-  // Only a routed key that proves no resume offer takes the ordinary routed
-  // open. An offer that was attempted and refused stays the runtime's own
-  // visible result — never retried and never booted over by this caller.
-  if (key && (await lib.routedResume(key)) === "absent") await openRoutedGame(key);
+  openingRoute = true;
+  try {
+    // Only a routed key that proves no resume offer takes the ordinary routed
+    // open. An offer that was attempted and refused stays the runtime's own
+    // visible result — never retried and never booted over by this caller.
+    if (key && (await lib.routedResume(key)) === "absent") await openRoutedGame(key);
+  } finally {
+    openingRoute = false;
+    if (state.phase === "idle") movedTo = null;
+  }
 }
 
 /**
@@ -924,6 +949,8 @@ onUnmounted(() => {
   window.removeEventListener("keyup", onGlobalKeyup);
   window.removeEventListener("hashchange", onMenuHashChange);
   window.removeEventListener("popstate", onPopState);
+  window.removeEventListener("beforeunload", pageLeaves);
+  for (const type of PAGE_STAYS_EVENTS) window.removeEventListener(type, pageStays, true);
   document.removeEventListener("visibilitychange", onPageHidden);
   window.removeEventListener("pagehide", onPageHide);
   for (const type of AUDIO_UNLOCK_EVENTS)
@@ -951,6 +978,8 @@ watch(
   ([phase, paused, watching]) => {
     if (phase === "running") {
       routeNote.value = "";
+      if (movedTo !== null) followInGame(movedTo);
+      movedTo = null;
       if (!paused || (!watching && !state.historyView.active)) {
         if (watching) updateWatchHash();
         else shell.markRoute();
@@ -958,6 +987,7 @@ watch(
       return;
     }
     if (phase === "idle" || phase === "error") {
+      movedTo = null;
       shell.reset();
       clearPlayHash();
       lib.syncMenuPhase();
