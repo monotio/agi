@@ -249,6 +249,7 @@ const {
   guidedSounds,
   guidedKind,
   guidedCommand,
+  guidedAdded,
   guidedSnapshot,
   pickRoomAction,
   unknownSentence,
@@ -884,6 +885,7 @@ onBeforeUnmount(() => {
           selectedRoom !== undefined &&
           snapshot
         "
+        :key="guidedAdded"
         v-model:action="guidedKind"
         :room="selectedRoom"
         :initial-command="guidedCommand"

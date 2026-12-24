@@ -509,6 +509,8 @@ export function useWorkspaceParts(input: {
 
   const guidedKind = ref<WorkspaceAction["kind"]>();
   const guidedCommand = ref("");
+  /** Counts the actions added from the form, which starts empty after each. */
+  const guidedAdded = ref(0);
   watch(
     editor.selected,
     () => {
@@ -720,7 +722,11 @@ export function useWorkspaceParts(input: {
         if (key) openPart(key);
       }
       draftChanged(true);
-      if (!options.stay) guidedKind.value = undefined;
+      if (!options.stay && guidedKind.value !== undefined) {
+        guidedKind.value = undefined;
+        guidedCommand.value = "";
+        guidedAdded.value++;
+      }
       editor.error.value = "";
     } catch (cause) {
       if (!ownsConnection(active)) return;
@@ -951,6 +957,7 @@ export function useWorkspaceParts(input: {
     guidedSounds,
     guidedKind,
     guidedCommand,
+    guidedAdded,
     guidedSnapshot,
     pickRoomAction,
     unknownSentence,

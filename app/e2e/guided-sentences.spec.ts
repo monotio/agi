@@ -133,6 +133,40 @@ test("Tab goes from the sentence to its reply, and only a looking sentence offer
   expect(logic).not.toContain("examine");
 });
 
+test("after Add the form is empty; closed without Add it keeps what you typed", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await start(page);
+  const form = page.getByTestId("workspace-guided-form");
+  const command = form.getByLabel("When the player types…", { exact: true });
+  const reply = form.getByLabel("The game says…", { exact: true });
+  await clickContextAction(page, "room-action-response");
+  await command.fill("hello dragon");
+  await reply.fill("The dragon nods.");
+  await page.keyboard.press("Escape");
+  await expect(form).toBeHidden();
+  await clickContextAction(page, "room-action-response");
+  await expect(command).toHaveValue("hello dragon");
+  await expect(reply).toHaveValue("The dragon nods.");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(form).toBeHidden();
+  await clickContextAction(page, "room-action-response");
+  await expect(command).toHaveValue("");
+  await expect(reply).toHaveValue("");
+  await expect(command).toBeFocused();
+  await page.keyboard.type("take key");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("You take it.");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(form).toBeHidden();
+  expect(await workspaceDocument(page, "logic:1")).toContain(
+    'if (said("take", "key")) {\n  print("You take it.");\n}',
+  );
+  await clickContextAction(page, "room-action-play-sound");
+  await expect(command).toHaveValue("");
+});
+
 test("Add reads the LOGIC as typed, not its first keystroke", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await start(page);
