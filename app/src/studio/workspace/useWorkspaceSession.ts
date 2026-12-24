@@ -882,7 +882,7 @@ export function useWorkspaceSession(input: {
                   objects,
                   changes.find(({ key }) => key === "inventory")?.content,
                 )
-              ? "Start From the beginning to move it"
+              ? "Restart from the beginning to see it"
               : fromMyGame
                 ? "Updated · returned to my game"
                 : `Updated · ${roomName} restarted`

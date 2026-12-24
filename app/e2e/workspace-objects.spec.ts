@@ -118,7 +118,7 @@ for (const width of [1280, 390] as const)
     if (width === 390) await page.getByRole("button", { name: "Edit", exact: true }).click();
     await room.selectOption("8");
     await page.getByTestId("workspace-update").click();
-    await expect(updated).toContainText("Start From the beginning to move it");
+    await expect(updated).toContainText("Restart from the beginning to see it");
     await reviewShot(page, `object-moved-${width}`);
     const fits = await updated.evaluate((el) => el.scrollWidth <= el.clientWidth);
     expect(fits, "the whole sentence and Undo show").toBe(true);
