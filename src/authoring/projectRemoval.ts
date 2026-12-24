@@ -409,8 +409,13 @@ export function inspectProjectRemoval(input: ProjectRemovalInput): readonly Remo
   // selected repair. Keep its definite uses, including inferred picture targets
   // and unreachable code. Flow can add targets and uncertainties at those sites.
   const definiteReferences = new Set<string>();
-  for (const document of input.image.unknownDocuments)
+  for (const document of input.image.unknownDocuments) {
+    const part = PROJECT_RESOURCE_KEY.exec(document);
+    // Only LOGIC names other parts. One the game lists without a readable record
+    // never runs, so it uses nothing; original releases ship such entries.
+    if (part && !(part[1] === "logic" && input.image.logics.has(Number(part[2])))) continue;
     report(document, `${document} is damaged or unreadable, so its uses cannot be inventoried.`);
+  }
   for (const reference of input.image.references) {
     const target = reference.target;
     if ("variable" in target) {

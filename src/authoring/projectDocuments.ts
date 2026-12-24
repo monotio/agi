@@ -945,6 +945,19 @@ export function compileProjectDocuments(
     dictionary,
     bindings: buildBindings,
   };
+  // A changed native LOGIC names words even when no authored source does.
+  let nativeWords: ReadonlyMap<string, number> | undefined;
+  function nativeDictionary(): ReadonlyMap<string, number> {
+    if (nativeWords) return nativeWords;
+    nativeWords = dictionary;
+    if (dictionary.size === 0 && wordsBytes)
+      try {
+        nativeWords = new Map(parseWordsTok(wordsBytes).map(({ word, id }) => [word, id]));
+      } catch {
+        // Opaque WORDS leave only the word numbers a LOGIC can spell without them.
+      }
+    return nativeWords;
+  }
   const untouchedLegacyPayloads = untypedExpansion
     ? new Map<string, Uint8Array>()
     : resolveUntouchedLegacyPayloads({
@@ -980,7 +993,10 @@ export function compileProjectDocuments(
         // Unchanged imported bytes stay opaque; a new or changed native payload
         // must pass the family's existing structural validation.
         if (current === undefined || !sameBytes(current, content))
-          validateNativeResource(kind, num, content, context);
+          validateNativeResource(kind, num, content, {
+            ...context,
+            dictionary: kind === "logic" ? nativeDictionary() : dictionary,
+          });
       }
     } catch (error) {
       throw new ProjectDocumentCompileError(key, error);

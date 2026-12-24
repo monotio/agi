@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { prepareProjectRenumber } from "../src/authoring/projectRenumber.ts";
 import { PROFILES } from "../src/runtime/profile.ts";
 import { compileProjectLogic } from "../src/authoring/projectLogic.ts";
+import { buildWordsTok } from "../src/logic/words.ts";
 const profile = PROFILES["2.936"];
 const input = {
   "logic:0": "new.room(2); call(2); load.logics(2); return;\n",
@@ -451,6 +452,30 @@ test("recorded game tests move their saved room, cached LOGIC and replay resourc
   assert.deepEqual(host.screen, [{ kind: 0, value: 7 }]);
 });
 
+test("a byte-only LOGIC that reads a word above 255 moves its references", async () => {
+  const { compileProjectDocuments } = await import("../src/authoring/projectDocuments.ts");
+  const { createContainer } = await import("../src/container/container.ts");
+  // if (said(<word 300>)) { new.room(2); } return;
+  const code = (room: number) => [0xff, 0x0e, 1, 0x2c, 1, 0xff, 2, 0, 18, room, 0];
+  const logic = (room: number) => new Uint8Array([11, 0, ...code(room), 0, 2, 0]);
+  const files = Object.fromEntries(createContainer().files);
+  for (const words of [
+    JSON.stringify([["lantern", 300]]),
+    buildWordsTok([{ word: "lantern", id: 300 }]),
+  ]) {
+    const result = prepareProjectRenumber({
+      documents: { "logic:1": logic(2), "logic:2": new Uint8Array([1, 0, 0, 0, 2, 0]), words },
+      key: "logic:2",
+      number: 7,
+      profile,
+    });
+    assert.ok(result.ok);
+    assert.deepEqual(result.documents["logic:1"], logic(7));
+    const { documents } = result;
+    const compiled = compileProjectDocuments({ files, documents, profileId: "2.936" });
+    assert.deepEqual(compiled.documents()["logic:1"], logic(7));
+  }
+});
 test("native inventory locations move while carried and missing items keep their meanings", async () => {
   const { buildObjectFile, readInventoryObjects } = await import("../src/authoring/inventory.ts");
   const inventory = buildObjectFile(
@@ -587,4 +612,43 @@ test("the final validator keeps LOGIC 0 fixed and LOGIC destinations above zero"
     assert.equal(result.status, "diagnostics");
     assert.equal(model.capture().read(`logic:${from}`)?.content, "return;");
   }
+});
+
+test("a part changes number in a game that lists a LOGIC and a PICTURE it lacks", async () => {
+  const { compileProjectDocuments, readProjectDocuments } =
+    await import("../src/authoring/projectDocuments.ts");
+  const { createContainer } = await import("../src/container/container.ts");
+  const { ProjectModel } = await import("../src/authoring/projectModel.ts");
+  const { prepareProjectEdit } = await import("../src/authoring/projectEdit.ts");
+  const { sha256Hex } = await import("../src/crypto.ts");
+  const container = createContainer();
+  // v30 = 9; draw.pic(v30); load.view(2); return;
+  container.putResource("logic", 1, new Uint8Array([8, 0, 3, 30, 9, 25, 30, 30, 2, 0, 0, 2, 0]));
+  const view = new Uint8Array([0, 0, 1, 0, 0, 7, 0, 1, 3, 0, 1, 1, 0, 0x51, 0]);
+  container.putResource("view", 2, view);
+  const files = Object.fromEntries(container.files);
+  for (const [name, num] of [
+    ["LOGDIR", 141],
+    ["PICDIR", 9],
+  ] as const) {
+    files[name] = files[name]!.slice();
+    files[name].set([0x01, 0xff, 0xff], num * 3);
+  }
+  const { documents } = readProjectDocuments({ files, profileId: "2.936" });
+  const build = compileProjectDocuments({ files, documents, profileId: "2.936" });
+  const model = new ProjectModel({ documents, build, digest: sha256Hex });
+  const plan = prepareProjectRenumber({ documents, key: "view:2", number: 7, profile });
+  assert.ok(plan.ok);
+  const result = prepareProjectEdit({
+    model,
+    proposal: model.propose(model.capture(), "Move", plan.changes),
+    profileId: "2.936",
+    policy: { reviewedRenumbering: { key: "view:2", number: 7 } },
+  });
+  assert.deepEqual(
+    result.diagnostics.filter(({ severity }) => severity === "error"),
+    [],
+  );
+  assert.deepEqual(result.compiled?.documents()["view:7"], view);
+  assert.equal(result.compiled?.documents()["view:2"], undefined);
 });
