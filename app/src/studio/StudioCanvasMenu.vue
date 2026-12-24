@@ -6,7 +6,9 @@ import type { Point } from "../../../src/studio/shapes.ts";
  * The canvas's context menu (right-click, the Menu key or Shift+F10 at the
  * keyboard cursor): Play here from that spot, and in the Priority lens a test
  * walk from or to it. Arrow keys move between items, Enter picks one, Esc
- * closes it; focus goes back to the canvas.
+ * closes it; focus goes back to the canvas. The menu closes when focus leaves
+ * it, so a press keeps focus where it is: Safari on a Mac gives a pressed
+ * button none, and the click would find the menu gone.
  */
 export interface CanvasMenuItem {
   readonly id: string;
@@ -66,6 +68,7 @@ function onKeydown(event: KeyboardEvent): void {
     data-testid="canvas-menu"
     :style="{ left: `${pos.x}px`, top: `${pos.y}px` }"
     @keydown="onKeydown"
+    @mousedown.prevent
     @focusout="(event) => !menu?.contains(event.relatedTarget as Node) && emit('close')"
   >
     <p class="canvas-menu__head" aria-hidden="true">{{ cell.x }},{{ cell.y }}</p>

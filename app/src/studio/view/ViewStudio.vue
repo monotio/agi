@@ -597,7 +597,7 @@ const status = computed(() => {
       @flip="tools.flip()"
     />
 
-    <main class="view-studio__frame">
+    <div class="view-studio__frame">
       <div
         ref="stage"
         class="view-studio__stage"
@@ -646,7 +646,7 @@ const status = computed(() => {
         @apply="(op) => edit(op, 'Recolour')"
         @close="tools.closeRecolor()"
       />
-    </main>
+    </div>
 
     <PaletteStrip
       v-if="compact"

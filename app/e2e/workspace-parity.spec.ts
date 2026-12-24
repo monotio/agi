@@ -522,6 +522,22 @@ test("a point's context menu offers Delete point and Delete line @phone", async 
   await expect(handles).toHaveCount(2);
 });
 
+test("the picture's menu stays open under the mouse and runs what is clicked @webkit-desktop", async ({
+  page,
+}) => {
+  const studio = await drawLine(page);
+  await studio.locator('button[data-tool="point"]').click();
+  const handles = studio.locator("[data-point]");
+  await handles.nth(1).click({ button: "right" });
+  const menu = page.getByTestId("canvas-menu");
+  // The heading takes no focus in any browser, as a menu's buttons take none in Safari on a Mac.
+  await menu.locator(".canvas-menu__head").click();
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  await menu.getByRole("menuitem", { name: "Delete point", exact: true }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(handles).toHaveCount(2);
+});
+
 test("Share picture downloads a Still and a Clip when recording is supported @phone", async ({
   page,
 }) => {
