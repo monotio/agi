@@ -16,20 +16,17 @@
  * request as guidance; the composite above is what lands in the project.
  *
  * The pixel transform and the RGBA PNG encoder are the shared
- * platform-free implementation in `src/creative/composite.ts`, so the
- * issuer stage and private archive admission recompute the exact bytes a
- * composite record claims.
+ * platform-free implementation in `src/creative/composite.ts`.
  */
 import { encodePngGrayscale1 } from "../../../../src/picture/png.ts";
 import type { Rect } from "../../../../src/creative/catalog.ts";
 import {
   checkCompositeSelection,
-  compositeRegion,
   compositeSelection as compositeShared,
   encodePngRgba,
 } from "../../../../src/creative/composite.ts";
 
-/** Names the transform for recipes and derivations; bump on any change. */
+/** Names the transform; bump on any change. */
 export const EDIT_COMPOSITE_ALGORITHM = "agi.edit-selection-composite-v1";
 
 /** Why a selection or raster was refused. Stable; UI and tests branch on it. */
@@ -94,33 +91,6 @@ export function normalizeSelection(rect: Rect, width: number, height: number): R
       `The selection ${x},${y} ${w}x${h} leaves the ${width}x${height} image.`,
     );
   return { x, y, width: w, height: h };
-}
-
-/**
- * Map a base-space selection proportionally into provider-output space:
- * floor on the origin, ceil on the far edge, at least one pixel. When the
- * provider returned the base's own dimensions this is the selection itself.
- */
-export function mapSelection(
-  selection: Rect,
-  baseWidth: number,
-  baseHeight: number,
-  outWidth: number,
-  outHeight: number,
-): Rect {
-  const region = compositeRegion(selection, baseWidth, baseHeight, outWidth, outHeight);
-  return {
-    x: Math.min(outWidth - 1, region.x),
-    y: Math.min(outHeight - 1, region.y),
-    width: Math.max(
-      1,
-      Math.min(outWidth, region.x + region.width) - Math.min(outWidth - 1, region.x),
-    ),
-    height: Math.max(
-      1,
-      Math.min(outHeight, region.y + region.height) - Math.min(outHeight - 1, region.y),
-    ),
-  };
 }
 
 export interface SelectionComposite {

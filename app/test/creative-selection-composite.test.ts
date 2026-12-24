@@ -7,7 +7,6 @@ import {
   compositeSelection,
   CreativeSelectionError,
   EDIT_COMPOSITE_ALGORITHM,
-  mapSelection,
   normalizeSelection,
 } from "../src/studio/creative/creativeSelectionComposite.ts";
 import { inspectCreativeImageHeader } from "../../src/creative/imageHeader.ts";
@@ -101,6 +100,13 @@ test("a larger provider output maps the selection proportionally before sampling
   // Column 0..1 stays the protected base.
   assert.deepEqual(at(0, 0), [9, 9, 9, 255]);
   assert.deepEqual(at(1, 3), [9, 9, 9, 255]);
+  // Uneven sizes floor the near edge and ceil the far one: 1..2 of 3 maps to 2..6 of 8.
+  const uneven = compositeSelection(
+    raster(3, 3, () => [9, 9, 9, 255]),
+    edited,
+    { x: 1, y: 1, width: 1, height: 1 },
+  );
+  assert.deepEqual(uneven.region, { x: 2, y: 2, width: 4, height: 4 });
 });
 
 test("provider pixel alpha is copied verbatim inside the selection", () => {
@@ -190,26 +196,4 @@ test("the binary selection mask is a 1-bit grayscale PNG with white inside the s
   // A 2K mask stays well under the 8 MiB per-image upload ceiling (~514 KB).
   const mask2k = buildBinarySelectionMaskPng(2048, 2048, { x: 10, y: 10, width: 1, height: 1 });
   assert.ok(mask2k.byteLength < 600_000, `expected <600 KB 2K mask, got ${mask2k.byteLength}`);
-});
-
-test("mapSelection is the identity on equal dimensions and floors the origin", () => {
-  assert.deepEqual(mapSelection({ x: 1, y: 1, width: 2, height: 2 }, 4, 4, 4, 4), {
-    x: 1,
-    y: 1,
-    width: 2,
-    height: 2,
-  });
-  assert.deepEqual(mapSelection({ x: 0, y: 0, width: 1, height: 1 }, 3, 3, 8, 8), {
-    x: 0,
-    y: 0,
-    width: 3,
-    height: 3,
-  });
-  // Origin floors, far edge ceils: 1..2 of 3 maps to 2..6 of 8.
-  assert.deepEqual(mapSelection({ x: 1, y: 1, width: 1, height: 1 }, 3, 3, 8, 8), {
-    x: 2,
-    y: 2,
-    width: 4,
-    height: 4,
-  });
 });

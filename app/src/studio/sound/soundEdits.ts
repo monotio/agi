@@ -86,25 +86,6 @@ export function editSoundNote(
   return next;
 }
 
-export function moveSoundNote(
-  document: SoundDocument,
-  id: string,
-  direction: -1 | 1,
-): SoundDocument {
-  const event = document
-    .tracks()
-    ?.flat()
-    .find((entry) => entry.id === id);
-  if (!event) throw new Error("Select a note to move.");
-  const lane = document.tracks()![event.lane]!;
-  const destination = lane.findIndex((entry) => entry.id === id) + direction;
-  if (destination < 0 || destination >= lane.length) return document;
-  return document.removeEvent(id).insertEvent(event.lane, destination, {
-    ticks: event.durationTicks,
-    data: event.data,
-  });
-}
-
 /** Tempo changes bake into every stream's durations in one transaction. */
 export function retimeSound(document: SoundDocument, before: number, after: number): SoundDocument {
   checkTempo(before);

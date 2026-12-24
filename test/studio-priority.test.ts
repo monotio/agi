@@ -351,50 +351,13 @@ it("stands Starter Meadow cottage and tree up with probe-visible occlusion", () 
   assert.deepEqual(compileDocument(tree, profile).visual, compileDocument(meadow, profile).visual);
 });
 
-it("treats Add priority and derived art reshaping as intentional priority changes under lens locks", async () => {
-  const { editOperationUnlocks, NO_UNLOCKS, lockedPlanes } =
+it("treats Add priority as an intentional priority change under lens locks", async () => {
+  const { editUnlocks, lockedPlanes, NO_UNLOCKS, WHOLE_ITEM_OPERATIONS } =
     await import("../src/studio/lensRules.ts");
-  const stood = edit(bush, { type: "addPriority", itemId: "bush" });
-  assert.deepEqual(
-    lockedPlanes(
-      "visual",
-      editOperationUnlocks(bush, [{ type: "addPriority", itemId: "bush" }], NO_UNLOCKS),
-    ),
-    [],
-  );
-  assert.deepEqual(
-    lockedPlanes(
-      "visual",
-      editOperationUnlocks(
-        stood,
-        [{ type: "setPoint", line: 5, pointIndex: 1, x: 14, y: 72 }],
-        NO_UNLOCKS,
-      ),
-    ),
-    [],
-  );
-  assert.deepEqual(
-    lockedPlanes(
-      "visual",
-      editOperationUnlocks(
-        bush,
-        [{ type: "setItemColor", itemId: "bush", plane: "priority", value: 12 }],
-        NO_UNLOCKS,
-      ),
-    ),
-    ["priority"],
-  );
-  assert.deepEqual(
-    lockedPlanes(
-      "priority",
-      editOperationUnlocks(
-        stood,
-        [{ type: "setPoint", line: 5, pointIndex: 1, x: 14, y: 72 }],
-        NO_UNLOCKS,
-      ),
-    ),
-    ["visual"],
-  );
+  const locked = (type: EditOperation["type"]) =>
+    lockedPlanes("visual", editUnlocks(NO_UNLOCKS, WHOLE_ITEM_OPERATIONS.includes(type)));
+  assert.deepEqual(locked("addPriority"), []);
+  assert.deepEqual(locked("setItemColor"), ["priority"]);
 });
 
 it("round-trips priority comments, rejects malformed blocks, and refuses invalid or opaque edits atomically", () => {

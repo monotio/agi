@@ -3,11 +3,9 @@ import assert from "node:assert/strict";
 import {
   drawCelRegion,
   moveCelRegion,
-  resizeCelRegion,
   orderCelBoxes,
   reorderCelBoxes,
   assignCelLoop,
-  lockFrameSizes,
   mergeCelSuggestions,
   type CelBox,
 } from "../src/creative/imageCelGeometry.ts";
@@ -42,47 +40,6 @@ test("drawing snaps to pixels and nearby cel sizes, in either direction", () => 
     width: 6,
     height: 12,
   });
-});
-test("edge and corner resizing keep opposite edges fixed and stay inside the sheet", () => {
-  const region = box("a", 10, 6).region;
-  assert.deepEqual(resizeCelRegion(region, "nw", 3.2, 2.1, sheet, []), {
-    x: 13,
-    y: 8,
-    width: 3,
-    height: 10,
-  });
-  assert.deepEqual(resizeCelRegion(region, "e", 99, 0, sheet, []), {
-    x: 10,
-    y: 6,
-    width: 30,
-    height: 12,
-  });
-  assert.deepEqual(resizeCelRegion(region, "w", 99, 0, sheet, []), {
-    x: 15,
-    y: 6,
-    width: 1,
-    height: 12,
-  });
-  assert.deepEqual(resizeCelRegion(region, "se", 0.6, -0.7, sheet, [box("b")]), region);
-});
-test("locked cel size applies to all boxes, keeping each crop inside the sheet", () => {
-  const boxes = [box("a"), box("b", 34, 12)];
-  const next = lockFrameSizes(boxes, { width: 8, height: 14 }, sheet);
-  assert.deepEqual(
-    next.map((f) => f.region),
-    [
-      { x: 0, y: 0, width: 8, height: 14 },
-      { x: 32, y: 10, width: 8, height: 14 },
-    ],
-  );
-  assert.deepEqual(
-    next.map((f) => [f.width, f.height, f.edited]),
-    [
-      [8, 14, true],
-      [8, 14, true],
-    ],
-  );
-  assert.equal(boxes[1]!.region.x, 34);
 });
 test("default reading order and explicit reorder retain identities and loop assignments", () => {
   const boxes = [box("c", 0, 12), box("b", 12, 0), box("a")];

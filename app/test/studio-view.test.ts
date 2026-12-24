@@ -6,7 +6,6 @@ import {
   bandGuides,
   filterPriority,
   labelParts,
-  maskBox,
   maskFillPath,
   maskOutlinePath,
   paintLayer,
@@ -86,15 +85,13 @@ test("panes follow the lens and view mode", () => {
   assert.deepEqual(panesFor("priority", "priority"), ["priority-only"]);
 });
 
-test("mask geometry: box, row runs and the traced outline", () => {
+test("mask geometry: row runs and the traced outline", () => {
   const mask = new Uint8Array(CELLS);
   mask[at(2, 3)] = 1;
   mask[at(3, 3)] = 1;
   mask[at(3, 4)] = 1;
-  assert.deepEqual(maskBox(mask), { x: 2, y: 3, width: 2, height: 2 });
   assert.equal(maskFillPath(mask), "M2 3h2v1h-2zM3 4h1v1h-1z");
   assert.equal(maskOutlinePath(mask), "M2 3h2M2 4h1M3 5h1M2 3v1M3 4v1M4 3v2");
-  assert.equal(maskBox(new Uint8Array(CELLS)), null);
 });
 
 test("band guides start each baseline priority band", () => {

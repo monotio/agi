@@ -845,6 +845,25 @@ test("project archives carry the world map; published games never do", async () 
   assert.equal(publicGame.map, undefined);
 });
 
+test("a project file that claims creative data is refused by name", async () => {
+  const container = createContainer();
+  container.putResource("logic", 0, assembleLogic("return;", { dictionary: new Map() }).payload);
+  const open = (claim: object) =>
+    readGameZip(
+      buildZip([
+        ...[...container.files].map(([name, bytes]) => ({ name, data: bytes })),
+        { name: "WORDS.TOK", data: new Uint8Array(52) },
+        {
+          name: "PROJECT.JSON",
+          data: JSON.stringify({ format: "monotio.agi.project", version: 1, ...claim }),
+        },
+      ]),
+    );
+  assert.ok((await open({})).project);
+  for (const field of ["creative", "creativeWork"])
+    await assert.rejects(open({ [field]: { version: 1 } }), /cannot carry creative data/);
+});
+
 test("an unreadable MAP.JSON is left out with a warning instead of refusing the import", async () => {
   const container = createContainer();
   container.putResource("logic", 0, assembleLogic("return;", { dictionary: new Map() }).payload);

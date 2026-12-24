@@ -291,18 +291,6 @@ function samePixels(a: Uint8Array, b: Uint8Array | readonly number[]): boolean {
   return true;
 }
 
-/** A horizontally flipped copy — the explicit remedy offered when a native
- * mirror loop is not representable.
- * @public */
-export function flipSheetCel(cel: SheetCel): SheetCel {
-  return {
-    width: cel.width,
-    height: cel.height,
-    pixels: mirrorPixels(cel.pixels, cel.width, cel.height),
-    mask: mirrorPixels(cel.mask, cel.width, cel.height),
-  };
-}
-
 interface ResolvedCel {
   readonly spec: ViewRecipeCel;
   readonly raster: SourceRaster;
