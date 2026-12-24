@@ -8,7 +8,12 @@ import {
   waitForRoom,
   workspaceUpdated,
 } from "./engineProbe.ts";
-import { clickContextAction, focusWorkspaceGame } from "./workspaceShared.ts";
+import {
+  addWorkspaceAction,
+  clickContextAction,
+  focusWorkspaceGame,
+  openWorkspaceLogic,
+} from "./workspaceShared.ts";
 
 async function lying(page: Page): Promise<{ x: number; y: number }[]> {
   return page.evaluate(async () => {
@@ -127,4 +132,32 @@ test("a refused name is forgotten as soon as the name changes", async ({ page })
   await expect(refused).toBeHidden();
   await form.getByRole("button", { name: "Add", exact: true }).click();
   await expect(form).toBeHidden();
+});
+
+test("the drawing of a new thing belongs to its room before the update", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/");
+  await page.getByTestId("create-adventure-toggle").click();
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByTestId("local-create-submit").click();
+  await waitForRoom(page, 1);
+  await workspaceUpdated(page);
+  await addWorkspaceAction(page, "Add a room", { "Room name": "Garden" }, "world");
+  await openWorkspaceLogic(page, 2);
+  await addWorkspaceAction(page, "Place hero", { VIEW: "0", X: "60", Y: "120" }, "logic:2");
+  await waitForRoom(page, 2);
+
+  // The game stands in the Garden while the thing goes to the Meadow.
+  await page.getByTestId("part-room:1").click();
+  await clickContextAction(page, "room-action-add-item");
+  const form = page.getByTestId("workspace-guided-form");
+  await form.getByLabel("What is it called?", { exact: true }).fill("lamp");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("tab", { selected: true })).toContainText("lamp_view");
+  await expect(page.getByTestId("workspace-update")).toContainText("Meadow");
+  await expect(page.getByText(/^Not used by/)).toBeHidden();
+  await reviewShot(page, "item-other-room");
+  await workspaceUpdated(page);
+  await expect(page.getByTestId("workspace-update")).toContainText("Meadow");
 });

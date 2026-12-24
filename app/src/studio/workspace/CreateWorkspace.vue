@@ -282,6 +282,7 @@ const {
   livePreview,
   pictureWalks,
   viewContexts,
+  viewUsages,
   selectedRoom,
   unusedArt,
   contextRow,
@@ -1143,7 +1144,7 @@ onBeforeUnmount(() => {
         v-show="imagePanel !== key"
         :active="creating && key === editor.selected.value && imagePanel !== key"
         embedded
-        :usage="viewContexts[key]?.usage ?? { rooms: [], logics: [], dynamic: false }"
+        :usage="viewUsages[key] ?? { rooms: [], logics: [], dynamic: false }"
         :rooms="viewContexts[key]?.rooms ?? []"
         :speed="livePreview.state?.vars[10] ?? 2"
         :cyclers="previewCyclers"

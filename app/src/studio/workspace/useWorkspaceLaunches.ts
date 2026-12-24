@@ -159,6 +159,20 @@ export function useWorkspaceLaunches(input: {
         ]),
     ),
   );
+  /** What uses each open VIEW: the running game knows the last update, Parts the edits since. */
+  const viewUsages = computed(() =>
+    Object.fromEntries(
+      Object.entries(viewContexts.value).map(([key, context]) => {
+        const edited = groups.value
+          .flatMap((group) => group.entries)
+          .flatMap((row) => (row.key === key ? (row.usedIn ?? []) : []));
+        const all = (nums: readonly number[] = []) =>
+          [...new Set([...nums, ...edited])].sort((a, b) => a - b);
+        const { rooms, logics, dynamic = false } = context?.usage ?? {};
+        return [key, { rooms: all(rooms), logics: all(logics), dynamic }];
+      }),
+    ),
+  );
   const selectedRoom = computed(() => {
     const key = editor.selected.value;
     if (!key) return undefined;
@@ -167,7 +181,7 @@ export function useWorkspaceLaunches(input: {
       return Number.isFinite(room) ? room : undefined;
     }
     const uses = key.startsWith("view:")
-      ? (viewContexts.value[key]?.usage.rooms ?? [])
+      ? (viewUsages.value[key]?.rooms ?? [])
       : groups.value
           .flatMap((group) => group.entries)
           .filter((row) => row.key === key && row.room !== undefined)
@@ -178,7 +192,7 @@ export function useWorkspaceLaunches(input: {
     if (
       key.startsWith("view:") &&
       current !== null &&
-      (viewContexts.value[key]?.usage.logics.includes(0) ||
+      (viewUsages.value[key]?.logics.includes(0) ||
         (livePreview.value.state?.vars[0] === current &&
           livePreview.value.objects.some((object) => object.view === Number(key.slice(5)))))
     )
@@ -688,6 +702,7 @@ export function useWorkspaceLaunches(input: {
     livePreview,
     pictureWalks,
     viewContexts,
+    viewUsages,
     selectedRoom,
     rememberedLaunches,
     runSelectedLaunch,

@@ -11,6 +11,8 @@ interface WorkspacePart {
   readonly title?: string;
   readonly secondary?: string;
   readonly secondaryTitle?: string;
+  /** The rooms that use this resource, pending edits included. */
+  readonly usedIn?: readonly number[];
 }
 export interface WorkspacePartGroup {
   readonly label: string;
@@ -96,23 +98,25 @@ export function workspaceParts(input: {
       .map((key) => {
         const num = Number(key.split(":")[1]);
         const name = input.names?.[key];
-        const usedBy = [...input.rooms]
+        const users = [...input.rooms]
           .sort((a, b) => a.room - b.room)
           .filter(
             (room) =>
               rooms.has(room.room) &&
               (kind === "picture" ? room.pictures.includes(num) : room.resources?.includes(key)),
           )
-          .map((room) => numberedLabel("room", room.room, { rooms: input.rooms }, "row"));
-        return row(
-          key,
-          numberedLabel(kind, num, { name: name ?? "" }, "row"),
-          usedBy.length > 1
+          .map(({ room }) => room);
+        const usedBy = users.map((room) =>
+          numberedLabel("room", room, { rooms: input.rooms }, "row"),
+        );
+        return row(key, numberedLabel(kind, num, { name: name ?? "" }, "row"), {
+          usedIn: users,
+          ...(usedBy.length > 1
             ? { secondary: `${usedBy.length} rooms`, secondaryTitle: usedBy.join(", ") }
             : usedBy.length === 1
               ? { secondary: usedBy[0]! }
-              : {},
-        );
+              : {}),
+        });
       });
   return [
     group("ROOMS", roomRows),
