@@ -4,6 +4,7 @@ import { projectLabelContext, pictureRoomTitle } from "../../shell/projectLabelC
 import type { AuthoringState } from "../../../../src/authoring/authoringState.ts";
 import { gameRoomMenu } from "../../play/roomActionMenu.ts";
 import type { PlacementLine } from "../../../../src/authoring/roomPlacements.ts";
+import { namesItem } from "../../../../src/authoring/guidedProject.ts";
 import { lineOf } from "../../../../src/authoring/guidedSource.ts";
 import { computed, onScopeDispose, onWatcherCleanup, ref, shallowRef, watch } from "vue";
 import { readBindingsDocument } from "../../../../src/authoring/projectDocuments.ts";
@@ -623,6 +624,25 @@ export function useWorkspaceParts(input: {
       };
     openPart(key);
   }
+  /** Objects that lie in a room whose own LOGIC never names them: the game shows nothing there. */
+  const unseenObjects = computed(() => {
+    const bindings = readBindingsDocument(text("bindings") ?? "{}");
+    const rows = JSON.parse(text("inventory") ?? "[]") as { name: string; startingRoom: number }[];
+    return rows.flatMap(({ name, startingRoom }, item) => {
+      const source = project.workingDocuments.value[`logic:${startingRoom}`];
+      const inRoom = startingRoom > 0 && startingRoom < 255;
+      return inRoom && typeof source === "string" && !namesItem(source, bindings, item)
+        ? [{ item, name, room: startingRoom }]
+        : [];
+    });
+  });
+  function showObject(item: number): void {
+    const object = unseenObjects.value.find((entry) => entry.item === item);
+    if (!object) return;
+    openPart(`logic:${object.room}`);
+    guidedCommand.value = object.name;
+    guidedKind.value = "add-item";
+  }
   function wordResponse(room: number, command: string): void {
     openPart(`logic:${room}`);
     guidedCommand.value = command;
@@ -987,6 +1007,8 @@ export function useWorkspaceParts(input: {
     revealProblem,
     openWordLogic,
     revealFigure,
+    unseenObjects,
+    showObject,
     wordResponse,
     wordChange,
     guidedAction,

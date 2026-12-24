@@ -188,3 +188,38 @@ for (const editor of ["Objects", "Launch"] as const) {
     await expect(location.locator("option:checked")).toHaveText("Room 12");
   });
 }
+
+for (const width of [1280, 390] as const)
+  test(`an object put in a room can be shown there at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 720 });
+    await start(page);
+    const objects = () => open(page, "part-inventory");
+    await objects();
+    const table = page.getByTestId("workspace-table-editor");
+    await page.getByRole("button", { name: "Add object" }).click();
+    const name = table.getByRole("textbox").first();
+    await name.fill("lamp");
+    await name.press("Tab");
+    const show = table.getByRole("button", { name: "Show it in the room…", exact: true });
+    await expect(show, "an object that lies nowhere has no room to be shown in").toHaveCount(0);
+    await table.getByRole("combobox").first().selectOption("255");
+    await expect(show, "nor has one that the player carries").toHaveCount(0);
+    await table.getByRole("combobox").first().selectOption("8");
+    await expect(show).toBeVisible();
+    await reviewShot(page, `object-unseen-${width}`);
+    await show.click();
+    const form = page.getByTestId("workspace-guided-form");
+    await expect(form).toContainText("Thing to pick up");
+    await expect(form.getByLabel("What is it called?", { exact: true })).toHaveValue("lamp");
+    await reviewShot(page, `object-show-${width}`);
+    await form.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(form).toBeHidden();
+    await workspaceSaved(page);
+    expect(await workingDocument(page, "logic:8")).toContain("get(i0);");
+    expect(JSON.parse(await workingDocument(page, "inventory"))).toEqual([
+      { name: "lamp", startingRoom: 8 },
+    ]);
+    await objects();
+    await expect(table.getByRole("combobox")).toHaveCount(1);
+    await expect(show).toHaveCount(0);
+  });

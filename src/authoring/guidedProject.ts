@@ -2929,6 +2929,17 @@ function animatedObjects(stmts: readonly Stmt[]): number[] {
  * An object that lies in a room until the player takes it: its row in OBJECTS, the lines that
  * draw it and the answer to "get" and its name, as the LOGIC cookbook writes them.
  */
+/** Whether a LOGIC names an object, by its slot or by its own name. */
+export function namesItem(source: string, bindings: Bindings, item: number): boolean {
+  const words = new Set(source.match(/\w+/g));
+  return (
+    words.has(`i${item}`) ||
+    Object.entries(bindings).some(
+      ([name, binding]) => binding.kind === "inventory" && binding.num === item && words.has(name),
+    )
+  );
+}
+
 export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): GuidedOutcome {
   const kind: GuidedOperationKind = "add-item";
   const label = "Thing to pick up";
@@ -2955,7 +2966,10 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
     name: string;
     startingRoom: number;
   }[];
-  if (items.some((item) => item.name.toLowerCase() === name))
+  const same = items.findIndex((item) => item.name.toLowerCase() === name);
+  // An object that lies here already, and that the room never names, is the one meant.
+  const lying = items[same]?.startingRoom === input.room && !namesItem(source, env.bindings, same);
+  if (same >= 0 && !lying)
     return refuse(
       kind,
       label,
@@ -2963,7 +2977,7 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
       `OBJECTS already has a ${name}. Choose another name.`,
       "inventory",
     );
-  if (items.length > 255)
+  if (!lying && items.length > 255)
     return refuse(kind, label, "occupied", "OBJECTS is full. Edit an existing object.");
 
   const entries: WordEntry[] = env.words.map((entry) => ({ ...entry }));
@@ -3031,7 +3045,7 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
   let screen = 1;
   while (taken.has(screen)) screen++;
   const object = `o${screen}`;
-  const item = `i${items.length}`;
+  const item = `i${lying ? same : items.length}`;
   const lies = `obj.in.room(${item}, current_room)`;
   const high = !entry.ok || entry.setup.horizon === "dynamic" || y <= entry.setup.horizon;
   const inserted = insertBeforeFinalReturn(room, [
@@ -3064,11 +3078,12 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
       key,
     );
   const result = spliceText(source, [inserted]);
-  items.push({ name, startingRoom: input.room });
-  const changes: GuidedChange[] = [
-    { key, content: result.text },
-    { key: "inventory", content: JSON.stringify(items) },
-  ];
+  const changes: GuidedChange[] = [{ key, content: result.text }];
+  if (!lying)
+    changes.push({
+      key: "inventory",
+      content: JSON.stringify([...items, { name, startingRoom: input.room }]),
+    });
   if (entries.length > env.words.length)
     changes.push({ key: "words", content: wordsDocument(entries) });
   return finish(ctx, env, changes, new Map([[key, result.spans]]), new Map([[key, result.text]]));

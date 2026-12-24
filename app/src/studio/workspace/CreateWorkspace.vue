@@ -259,6 +259,8 @@ const {
   revealProblem,
   openWordLogic,
   revealFigure,
+  unseenObjects,
+  showObject,
   wordResponse,
   wordChange,
   guidedAction,
@@ -1192,9 +1194,11 @@ onBeforeUnmount(() => {
         :read-only="editingPaused || actionBusy"
         v-else-if="key === 'inventory' && !textTables.includes(key) && text(key) !== undefined"
         :kind="key"
+        :unseen="unseenObjects"
         :location="documentLocation?.key === key ? documentLocation : undefined"
         :source="text(key)!"
         @edit="edit(key, $event)"
+        @show="showObject"
       />
       <SoundPanel
         :read-only="editingPaused || actionBusy"

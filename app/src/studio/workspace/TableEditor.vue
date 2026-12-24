@@ -12,8 +12,10 @@ const props = defineProps<{
   source: string;
   readOnly?: boolean;
   location?: { row?: number; serial: number } | undefined;
+  /** Objects that lie in a room where nothing shows them. */
+  unseen?: readonly { item: number }[];
 }>();
-const emit = defineEmits<{ edit: [source: string] }>();
+const emit = defineEmits<{ edit: [source: string]; show: [item: number] }>();
 const root = useTemplateRef("root");
 watch(
   () => props.location,
@@ -122,6 +124,13 @@ function add(): void {
               :value="row[1]"
               @change="update(index, 1, String($event))"
             />
+            <UiButton
+              v-if="!readOnly && unseen?.some(({ item }) => item === index)"
+              size="sm"
+              variant="ghost"
+              @click="emit('show', index)"
+              >Show it in the room…</UiButton
+            >
           </td>
           <td class="table-remove">
             <UiIconButton

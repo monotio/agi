@@ -329,6 +329,7 @@ function open(next: WorkspaceAction["kind"]): void {
   boxPicked.value = false;
   arrival.value = undefined;
   itemSpot.value = undefined;
+  if (next === "add-item" && props.initialCommand) itemName.value = props.initialCommand;
   alsoCommands.value = [];
   // A door starts on the game: drag the box where the hero leaves.
   if (next === "door") place("box");
