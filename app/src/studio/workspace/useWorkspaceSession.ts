@@ -960,6 +960,8 @@ export function useWorkspaceSession(input: {
     }
     const active = connection.value;
     if (hasMountedWriteConflict(active)) return;
+    // Another tab opened the game: this one saved everything then.
+    if (isMountedConnection(active) && active.owner.closed) return;
     requireConnection(active);
     try {
       await flushWriteBuffers(active);

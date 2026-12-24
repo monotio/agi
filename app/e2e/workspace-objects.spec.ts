@@ -106,11 +106,15 @@ for (const [width, height] of [
   });
 }
 
-for (const width of [1280, 390] as const)
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+  [844, 390],
+] as const)
   test(`moving an object says that the game shows it From the beginning at ${width}`, async ({
     page,
   }) => {
-    await page.setViewportSize({ width, height: width === 390 ? 844 : 720 });
+    await page.setViewportSize({ width, height });
     await start(page);
     const parts = page.getByTestId("parts-list");
     if (!(await parts.isVisible())) await page.getByTestId("workspace-parts").click();
@@ -129,7 +133,7 @@ for (const width of [1280, 390] as const)
     expect(await lies()).toBe(0);
 
     // A phone shows the game after an update.
-    if (width === 390) await page.getByRole("button", { name: "Edit", exact: true }).click();
+    if (width !== 1280) await page.getByRole("button", { name: "Edit", exact: true }).click();
     await room.selectOption("8");
     await page.getByTestId("workspace-update").click();
     await expect(updated).toContainText("Restart from the beginning to see it");

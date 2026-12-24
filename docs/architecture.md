@@ -72,6 +72,13 @@ live owners, and acknowledges only exact observed entries. Browsers without
 `navigator.locks` open projects read-only with Download. Conditional IndexedDB
 commits fence project lifetimes and generations.
 
+One tab at a time has a project open: it holds the Web Lock `monotio_agi.edit.<projectId>`, and
+a tab that opens the project posts on the `BroadcastChannel` of the same name, so that the holder
+stores its place in Play, its unsaved edits and its unfinished Agent tasks, then closes its
+session and lets the lock go. The opening tab waits three seconds at most, so a tab that hangs
+keeps no project shut, and the conditional commits still guard every save
+(`app/src/project/projectOwner.ts`).
+
 Installed games store only their conversation. Each page journals its newest
 unacknowledged chats in browser storage before the IndexedDB write, under a key it
 owns through the same Web Lock, and removes the journal when the write commits.
@@ -416,7 +423,7 @@ hover documentation.
 | agent changes        | changes, Review, Apply, Reject               | proposal, candidate          | proposal, candidate                       |
 | project history      | History, version, Name this version, Restore | commit                       | history, commit                           |
 | engine checkpoint    | Earlier                                      | checkpoint                   | checkpoint                                |
-| resource commit      | Saved                                        | commit                       | commit, resourceCommit                    |
+| resource commit      | Saved                                        | commit                       | commit                                    |
 | plan                 | plan                                         | plan                         | plan                                      |
 | game tests           | game tests                                   | game tests                   | gameTests                                 |
 | Test walk            | Test walk                                    | Test walk                    | walk                                      |

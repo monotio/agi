@@ -1533,7 +1533,7 @@ export const GLOSSARY: Readonly<Record<string, GlossaryEntry>> = {
     concept: "resource commit",
     plain: "Saved",
     technical: "commit",
-    code: "commit, resourceCommit",
+    code: "commit",
     avoid: ["Keep", "Keeping", "Kept"],
     avoidPattern:
       "^(?:Keep(?: (?:it(?: and apply)?|changes|edits|this tab open changes))?|Keeping\u2026|Kept)$",

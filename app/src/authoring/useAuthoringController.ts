@@ -179,6 +179,8 @@ export interface AuthoringControllerOptions {
   readonly getConversationMode?: () => "play" | "create";
   readonly getBootedGame: () => BootedGame | null;
   readonly setBootedGame: (game: BootedGame | null) => void;
+  /** Another tab has the game, and this one stored all it had: Take back is its only offer. */
+  readonly gaveProjectUp?: () => boolean;
   readonly flushAutosave: (timeoutMs?: number) => Promise<unknown>;
   readonly getAutosaveWrite: () => Promise<boolean>;
   readonly clearAutosave: (targetKey: string) => void;
@@ -307,6 +309,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     resumeEngine,
     getBootedGame,
     setBootedGame,
+    gaveProjectUp,
     flushAutosave,
     getAutosaveWrite,
     onRemixCreated,
@@ -794,7 +797,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     state.powerUp.reply = "";
     // A game behind a newer save keeps saying so until it reloads.
     const current = getBootedGame();
-    const behind = current !== null && needsReload(current);
+    const behind = current !== null && !gaveProjectUp?.() && needsReload(current);
     state.powerUp.error = behind ? STALE_SAVE_MESSAGE : "";
     state.powerUp.offerReload = behind;
     // Whether a model is connected is known before the engine answers: the

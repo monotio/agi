@@ -240,7 +240,9 @@ export type ConversationSession = Pick<
   | "undo"
   | "workingSnapshot"
 > &
-  Partial<Pick<ProjectSession, "draftClashes" | "projectId" | "lifetime" | "ready">>;
+  Partial<
+    Pick<ProjectSession, "beforeHandOver" | "draftClashes" | "projectId" | "lifetime" | "ready">
+  >;
 interface Options {
   readonly session: ConversationSession;
   /** Where unfinished tasks are stored; without it they last as long as the page. */
@@ -269,12 +271,23 @@ function conversation(
   if (config.provider === "stub") return stubConversation(transcript);
   return createLlmConversation({ config, transcript, run, catalog, sessionId });
 }
-/** Offline authoring uses real validation and admission, with a deterministic resource edit. */
+/** The numbers read_project_context names for one kind of document, as in "logic:0-3,7; words". */
+function namedNumbers(message: string, kind: "logic" | "picture"): number[] {
+  const ranges = new RegExp(`\\b${kind}:([\\d,-]+)`).exec(message)?.[1]?.split(",") ?? [];
+  return ranges.flatMap((range) => {
+    const [first = 0, last = first] = range.split("-").map(Number);
+    return Array.from({ length: last - first + 1 }, (_, index) => first + index);
+  });
+}
+/**
+ * Offline authoring uses real validation and admission, with a deterministic resource edit. It
+ * reads the messages of its tools, as a model does: a long field in the details is only counted.
+ */
 function stubConversation(initial: unknown[]): UnifiedConversation {
   const transcript = [...initial];
   let step = 0;
   let prompt = "";
-  let context: Record<string, unknown> = {};
+  let projectContext = "";
   let selected: UnifiedConversation | undefined;
   return {
     setAvailableTools() {},
@@ -304,7 +317,7 @@ function stubConversation(initial: unknown[]): UnifiedConversation {
       if (selected) return selected.appendToolResults(results);
       for (const entry of results) {
         transcript.push({ role: "assistant", text: JSON.stringify(entry) });
-        if (entry.result.details?.["documents"]) context = entry.result.details;
+        if (entry.result.details?.["documents"]) projectContext = entry.result.message ?? "";
       }
     },
     async complete() {
@@ -336,24 +349,23 @@ function stubConversation(initial: unknown[]): UnifiedConversation {
         return { text, toolCalls: [] };
       }
       if (step++ === 0) {
-        const docs = context["documents"] as { key: string }[] | undefined;
-        const picture = docs?.find((d) => d.key.startsWith("picture:"))?.key;
-        const room = /Current room (\d+)/.exec(prompt)?.[1];
-        const logic =
-          docs?.find((d) => d.key === `logic:${room}`)?.key ??
-          docs?.find((d) => d.key.startsWith("logic:") && d.key !== "logic:0")?.key;
-        if (!picture || !logic) return { text: "The project is ready for a task.", toolCalls: [] };
+        const [picture] = namedNumbers(projectContext, "picture");
+        const logics = namedNumbers(projectContext, "logic");
+        const room = Number(/Current room (\d+)/.exec(prompt)?.[1]);
+        const logic = logics.includes(room) ? room : logics.find((num) => num !== 0);
+        if (picture === undefined || logic === undefined)
+          return { text: "The project is ready for a task.", toolCalls: [] };
         return {
           toolCalls: [
             {
               id: "logic",
               name: "read_document",
-              input: { key: logic, offset: null, limit: null },
+              input: { key: `logic:${logic}`, offset: null, limit: null },
             },
             {
               id: "picture",
               name: "read_document",
-              input: { key: picture, offset: null, limit: null },
+              input: { key: `picture:${picture}`, offset: null, limit: null },
             },
             ...(prompt.includes("look at sign")
               ? [
@@ -384,7 +396,9 @@ function stubConversation(initial: unknown[]): UnifiedConversation {
           const key = String(r.details!["key"]);
           const bytes =
             r.details!["kind"] === "bytes"
-              ? Uint8Array.from(atob(String(r.details!["base64"])), (char) => char.charCodeAt(0))
+              ? Uint8Array.from(atob(/\): ([\w+/=]*)/.exec(r.message ?? "")![1]!), (char) =>
+                  char.charCodeAt(0),
+                )
               : undefined;
           const text =
             bytes && key.startsWith("logic:")
@@ -677,15 +691,19 @@ export function createWorkspaceAgent(options: Options) {
       notify();
     }
   }
+  /** Leaving the game ends the task here and keeps its record for the next visit. */
+  function leaveGame(keep = false): Promise<boolean> | undefined {
+    activeRun?.setAside();
+    return tasks?.close(driving, keep);
+  }
+  session.beforeHandOver?.(() => leaveGame(true));
   let closing = false;
   session.subscribe(() => {
     undone = undefined;
     if (session.closed) {
       if (closing) return;
       closing = true;
-      // Leaving the game ends the task here and keeps its record for the next visit.
-      activeRun?.setAside();
-      tasks?.close(driving);
+      void leaveGame();
     } else {
       syncTasks();
       tasks?.follow();

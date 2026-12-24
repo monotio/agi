@@ -188,6 +188,7 @@ test("Genesis shows live slowly-drawn room art, planned rooms, animated VIEWs an
   const dialog = page.getByRole("dialog", { name: "Make a new game" });
   await dialog.getByRole("textbox", { name: "Name" }).fill("Neon Demo");
   await dialog.getByRole("radio", { name: /Create with AI/i }).click();
+  await page.getByTestId("template-knights-trial").click();
   await dialog.getByRole("button", { name: "Create with AI", exact: true }).click();
 
   const showreel = page.getByTestId("genesis-showreel");

@@ -4,7 +4,7 @@ import { exportMidi } from "../../src/sound/midi.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
 import { isolateStorage, workspaceSaved, workspaceUpdated } from "./engineProbe.ts";
-import { openStoredWorkspace } from "./workspaceShared.ts";
+import { heardFrom, openStoredWorkspace } from "./workspaceShared.ts";
 
 async function documents(page: Page): Promise<unknown> {
   return page.evaluate(() => {
@@ -20,7 +20,7 @@ for (const size of [
   { width: 390, height: 844 },
 ]) {
   for (const kind of ["picture", "view", "sound", "words"] as const) {
-    test(`stale ${kind} stays inspectable at ${size.width}${size.width === 390 && (kind === "picture" || kind === "sound") ? " @phone" : ""}`, async ({
+    test(`a ${kind} can still be looked at in the older tab, which offers only Take back ${size.width}${size.width === 390 && (kind === "picture" || kind === "sound") ? " @phone" : ""}`, async ({
       page,
       context,
     }) => {
@@ -59,9 +59,11 @@ for (const size of [
       await other.getByTestId("part-notes").click();
       await other.getByLabel("Game notes", { exact: true }).fill("Other tab's version");
       await workspaceUpdated(other);
+      await heardFrom(page, other);
       await page.bringToFront();
-      const note = page.getByTestId("stale-tab-note");
-      await expect(note).toBeVisible();
+      const notice = page.getByTestId("other-tab-notice");
+      await expect(notice).toBeVisible();
+      await expect(page.getByTestId("stale-tab-note")).toHaveCount(0);
       const before = await documents(page);
       if (kind === "picture" || kind === "view") {
         const editor = page.locator(kind === "picture" ? ".studio" : ".view-studio");
@@ -153,17 +155,10 @@ for (const size of [
       }
       expect(await documents(page)).toEqual(before);
       await page.keyboard.press("Escape");
-      await expect(note.getByRole("button", { name: "Close", exact: true })).toHaveCount(0);
-      for (const name of ["Download unsaved edits", "Download game", "Reload", "Exit"]) {
-        const button = note.getByRole("button", { name, exact: true });
-        await expect(button).toBeVisible();
-        const box = (await button.boundingBox())!;
-        expect(box.x).toBeGreaterThanOrEqual(0);
-        expect(box.x + box.width).toBeLessThanOrEqual(size.width);
-        expect(box.y + box.height).toBeLessThanOrEqual(size.height);
-      }
+      await expect(notice.getByRole("button")).toHaveText(["Take back"]);
+      await expect(notice).toBeInViewport({ ratio: 1 });
       await page.screenshot({
-        path: test.info().outputPath(`stale-${kind}-${size.width}.png`),
+        path: test.info().outputPath(`older-tab-${kind}-${size.width}.png`),
         animations: "disabled",
       });
     });

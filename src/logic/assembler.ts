@@ -486,8 +486,7 @@ function emitCondition(
   lit.cond.args.forEach((arg, i) => e.byte(refByte(arg, spec.operands[i]!, lit.cond.tok)));
 }
 
-const ZERO_DIVISOR =
-  "Dividing by zero gives 0 here. The original interpreters have no defined answer.";
+const ZERO_DIVISOR = "Dividing by zero gives 0 here. Original interpreters may do something else.";
 
 /** said() answers a line once, and have.key() takes the key. The other tests only look. */
 const CONSUMING: Record<string, true> = { said: true, "have.key": true };

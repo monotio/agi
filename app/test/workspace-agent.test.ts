@@ -477,7 +477,7 @@ for (const cause of [
       )
         assert.match(
           text,
-          /^The agent stopped after this error: .*sparkle.*[.…] Ask again, or describe the change differently\.$/,
+          /^The agent stopped after this error: .*sparkle.*\. Ask again, or describe the change differently\.$/,
         );
       else if (cause === "a test run with bad arguments")
         assert.match(
@@ -492,7 +492,7 @@ for (const cause of [
       else if (cause === "withdrawn after an error")
         assert.match(
           text,
-          /^The agent withdrew its changes after this error: .*sparkle.*[.…] Ask again, or describe the change differently\.$/,
+          /^The agent withdrew its changes after this error: .*sparkle.*\. Ask again, or describe the change differently\.$/,
         );
       else
         assert.equal(
@@ -607,6 +607,40 @@ test("offline editing reads native vocabulary and changes the attached room", as
       ([word]: [string, number]) => word === "sign",
     ),
   );
+  session.dispose();
+});
+test("offline editing changes a game with too many parts and too long a room for one answer", async () => {
+  const { session } = fixture();
+  const lines = Array.from(
+    { length: 100 },
+    (_, line) => `if (isset(${line})) { print("Line ${line} ${"x".repeat(60)}"); }`,
+  );
+  await session.submit({
+    proposal: session.model.propose(session.model.capture(), "Many rooms", [
+      {
+        key: "logic:1",
+        content: assembleLogic([...lines, "return;"].join("\n"), { dictionary: new Map() }).payload,
+      },
+      ...Array.from({ length: 150 }, (_, room) => ({
+        key: `logic:${room + 100}`,
+        content: "return;",
+      })),
+    ]),
+    label: "Many rooms",
+    origin: "logic",
+    author: "creator",
+  });
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+  });
+  await agent.send("Add a sign that answers look at sign", "Current room 1");
+  const changes = agent.pending()!.changes();
+  assert.deepEqual(changes.map(({ key }) => key).sort(), ["logic:1", "picture:1", "words"]);
+  const room = String(changes.find(({ key }) => key === "logic:1")?.content);
+  assert.match(room, /said\("look", "sign"\)/);
+  assert.match(room, /Line 99 x{60}/);
   session.dispose();
 });
 function fixture(

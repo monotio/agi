@@ -117,10 +117,14 @@ for (const [width, height, focus] of [
     await page.keyboard.press("Enter");
     // The line stays selected, and the next colour is not for it.
     await colour("Colour 14: yellow").click();
-    await expect(notice).toHaveText("Your next line is yellow. Press Select to change this one.");
+    await expect(notice).toHaveText(
+      "Your next line is yellow. Press Select to change the one you drew.",
+    );
     expect(await box(studio)).toEqual(still);
     await colour("Colour 0: black").click();
-    await expect(notice).toHaveText("Your next line is black. Press Select to change this one.");
+    await expect(notice).toHaveText(
+      "Your next line is black. Press Select to change the one you drew.",
+    );
     // Beside the game this one takes two lines, and grows over the row above it.
     await colour("Colour 13: light magenta").click();
     await expect(notice).toContainText("Your next line is light magenta.");

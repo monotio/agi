@@ -21,7 +21,7 @@ import {
 
 const browser = installBrowser();
 const LOOK = 'if (said("look")) { print("A bright room."); }\nreturn;';
-const CLOSED = "The page closed before this finished.";
+const CLOSED = "This stopped before it finished. Your work is kept.";
 const ELSEWHERE = "The Agent is working on this game in another tab.";
 
 type Agent = ReturnType<typeof borrowWorkspaceAgent>;
@@ -200,6 +200,70 @@ test("a second tab leaves a running task alone, and shows it once the first tab 
   await third.agent.continue();
   assert.deepEqual(changed(third.agent), ["logic:1"]);
   third.session.dispose();
+});
+
+test("a game that another tab opens takes a running task along, and Continue finishes it there", async (t) => {
+  const { projectId, session: first, agent } = await newGame();
+  scriptProvider(t, "anthropic", [write(1, LOOK), "WAIT", finish]);
+  void agent.send("Describe the room").catch(() => {});
+  await waitUntil(() => record()?.changes.length === 1, "the step was not stored");
+  // The other tab reads the game once this answers, so nothing may still be on its way.
+  assert.equal(await first.handOver(), true);
+  assert.equal(first.closed, true);
+  assert.equal(agent.busy, false);
+  const session = await browser.openTab(projectId);
+  const second = { session, agent: agentOf(session) };
+  await waiting(second.agent);
+  assert.deepEqual([...second.agent.notice], []);
+  await second.agent.continue();
+  assert.deepEqual(changed(second.agent), ["logic:1"]);
+  // The tab that gave the game up saves nothing more of it.
+  await assert.rejects(first.saveChats(first.chats()));
+  assert.equal(session.saveStatus().state, "saved");
+  session.dispose();
+});
+
+/** The browser refuses to store a running task, and another tab asks for the game. */
+async function refusedTask(t: TestContext) {
+  const page = await newGame();
+  const set = browser.records.set.bind(browser.records);
+  const refusal = t.mock.method(browser.records, "set", (key: string, value: unknown) => {
+    if (key.startsWith("agent-task/")) throw new DOMException("Full.", "QuotaExceededError");
+    return set(key, value);
+  });
+  const script = scriptProvider(t, "anthropic", [write(1, LOOK), "WAIT", finish]);
+  void page.agent.send("Describe the room").catch(() => {});
+  await waitUntil(() => script.requests.length === 2, "the second request never left");
+  await page.session.drafts().ready;
+  page.session.drafts().stage([{ key: "logic:2", content: "return; // Typed last" }]);
+  assert.equal(await page.session.handOver(), false);
+  assert.equal(page.agent.task?.status, "paused");
+  return { ...page, refusal };
+}
+
+test("a task the browser cannot store stays in its tab when another tab opens the game", async (t) => {
+  const { projectId, session: first, agent } = await refusedTask(t);
+  assert.match(agent.notice.join(), /could not store the unfinished task/);
+  // The other tab opens the game all the same, with every word that was typed here.
+  const other = await browser.openTab(projectId);
+  await other.drafts().ready;
+  assert.equal(other.drafts().changes()[0]?.content, "return; // Typed last");
+  other.dispose();
+  await agent.continue();
+  assert.deepEqual(changed(agent), ["logic:1"]);
+  first.dispose();
+});
+
+test("a task the browser refused moves to the next tab once there is room for it", async (t) => {
+  const { projectId, session: first, refusal } = await refusedTask(t);
+  refusal.mock.restore();
+  assert.equal(await first.handOver(), true);
+  const session = await browser.openTab(projectId);
+  const agent = agentOf(session);
+  await waiting(agent);
+  await agent.continue();
+  assert.deepEqual(changed(agent), ["logic:1"]);
+  session.dispose();
 });
 
 for (const refused of [false, true])

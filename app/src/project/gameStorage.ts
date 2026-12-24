@@ -74,6 +74,7 @@ import {
  * Prevents loss of generated worlds across HMR, page refreshes, and browser sessions.
  */
 
+import { whileClosedElsewhere } from "./projectOwner.ts";
 import type { CachedGameMeta, CachedGameData, ProjectId, ResourceRevision } from "./gameTypes.ts";
 import {
   classifyLegacyProgressRecord,
@@ -2073,13 +2074,17 @@ export function updateGameConversation(
   });
 }
 
+/** Home changes a game that no other tab has open, so the tab that edits it can go on saving. */
+const writeFromHome = <T>(projectId: ProjectId, write: () => Promise<T>): Promise<T> =>
+  whileClosedElsewhere(projectId, () => serializeWrite(projectId, write));
+
 /** Update one project's room-generation setting behind the storage generation fence. */
 export function setStoredRoomGeneration(
   projectId: ProjectId,
   enabled: boolean,
   expectedGeneration?: number,
 ): Promise<void> {
-  return serializeWrite(projectId, async () => {
+  return writeFromHome(projectId, async () => {
     const data = await readBody(projectId);
     if (!data) throw new Error("This game was removed. Open another game.");
     data.roomGeneration = enabled;
@@ -2092,7 +2097,7 @@ export function renameAuthoredGame(
   title: string,
   expectedGeneration?: number,
 ): Promise<boolean> {
-  return serializeWrite(projectId, async () => {
+  return writeFromHome(projectId, async () => {
     const name = title.trim();
     if (!name || name.length > 100) return false;
     try {
@@ -2114,7 +2119,7 @@ export function setLibraryGameProfile(
   profile: ProfileId | undefined,
   expectedGeneration?: number,
 ): Promise<boolean> {
-  return serializeWrite(projectId, async () => {
+  return writeFromHome(projectId, async () => {
     if (profile !== undefined && !Object.hasOwn(PROFILES, profile)) return false;
     try {
       const data = await readBody(projectId, undefined, false);

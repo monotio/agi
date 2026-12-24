@@ -13,8 +13,8 @@ CSP, HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` and
 `https://generativelanguage.googleapis.com` in
 CSP `connect-src` so browser provider requests can reach them. The CSP permits
 local workers, blob media and image previews, and restricts scripts to the app's
-origin. Configure the immutable cache rule for `/assets/*` and `/fonts/*`
-alongside the default `no-store` policy.
+origin. Configure the immutable cache rule for `/assets/*` and `/fonts/*` alongside
+the default `no-store` policy.
 
 `node --experimental-strip-types scripts/serve-production.ts` serves `app/dist`
 with those headers for local production checks (`AGI_E2E_PORT`, default 5299).

@@ -410,7 +410,7 @@ describe("rule edits", () => {
     assert.equal(result.ok, false);
     assert.match(
       result.ok ? "" : result.error,
-      /^The room's logic would not assemble\. Line \d+: This LOGIC has 255 messages, the most it can hold\. Move some of them to another LOGIC\.$/,
+      /^The room's LOGIC has a mistake\. Line \d+: This LOGIC has 255 messages, the most it can hold\. Move some of them to another LOGIC\.$/,
     );
   });
 

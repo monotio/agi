@@ -232,6 +232,8 @@ export interface AutosaveControllerContext {
       resumeCarrier?: ResumeBootCarrier;
     },
   ) => Promise<void>;
+  /** Another tab that has the project saves and closes it before this one reads it. */
+  readonly takeProject?: (projectId: ProjectId) => Promise<void>;
   readonly configForGame: (projectId: ProjectId, config: LlmConfig) => LlmConfig;
   /**
    * A resume's armed worker answered `restored:false` — or its ack timed
@@ -1332,6 +1334,9 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
       // delete-and-recreate under the same id mints a new epoch the old
       // address can never satisfy.
       if (locator?.kind !== "project" || locator.project !== project) return false;
+      await ctx.takeProject?.(project);
+      // The tab that had the game open saved its place in it just now.
+      record = readAutosave(resumeLocator) ?? record;
       const bound = await bindSavedProgressTarget(project);
       if (operation !== resumeGeneration || (isCurrent !== undefined && !isCurrent())) return false;
       if (
@@ -1732,6 +1737,7 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
     const game = ctx.getBootedGame();
     const id = game?.installed ? undefined : game?.projectId;
     if (!game || !id) return false;
+    await ctx.takeProject?.(id);
     // Body and lifetime in one snapshot: the incarnation this answers is
     // the one the checkpoint probe and the fresh boot both see.
     const stored = getCachedGameMeta(id) ? await loadAuthoredGameWithHistoryLifetime(id) : null;

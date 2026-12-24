@@ -7,6 +7,7 @@
 import { shallowRef } from "vue";
 import { emptyProject } from "./emptyProjectRoute.ts";
 import { loadAuthoredGameWithHistoryLifetime } from "../project/gameStorage.ts";
+import { createProjectOwner } from "../project/projectOwner.ts";
 import { openProjectSession, type ProjectSession } from "../project/projectSession.ts";
 import type { CachedGameData } from "../project/gameTypes.ts";
 import type { EngineApi } from "../engine/engineContext.ts";
@@ -18,11 +19,16 @@ import type { ProjectId } from "../../../src/gameIdentity.ts";
 export const emptyStageBootFailure = shallowRef<CachedGameData | null>(null);
 
 let held: { projectId: ProjectId; session: ProjectSession } | null = null;
+/** Another tab opens the project: the stage stays, and its closed session refuses more changes. */
+const projectOwner = createProjectOwner(async () => {
+  await held?.session.handOver();
+});
 
 export async function emptyStageSession(project: CachedGameData): Promise<ProjectSession | null> {
   if (held?.projectId === project.projectId) return held.session;
   held?.session.dispose();
   held = null;
+  await projectOwner.take(project.projectId);
   const loaded = await loadAuthoredGameWithHistoryLifetime(project.projectId);
   if (!loaded?.lifetime) return null;
   const session = openProjectSession({
@@ -49,6 +55,7 @@ export function closeEmptyStageSession(): void {
   emptyStageBootFailure.value = null;
   held?.session.dispose();
   held = null;
+  projectOwner.keepOnly();
 }
 
 let opening = false;

@@ -76,7 +76,7 @@ export function useStudioPalette(options: {
             : `has priority ${value}`;
     nextShape = {
       tone: "ok",
-      text: `Your next ${SHAPE_WORDS[options.tool.value] ?? "shape"} ${takes}. Press Select to change this one.`,
+      text: `Your next ${SHAPE_WORDS[options.tool.value] ?? "shape"} ${takes}. Press Select to change the one you drew.`,
     };
     options.editing.say(nextShape);
   }

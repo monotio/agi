@@ -23,7 +23,10 @@ const staleVersion = createStaleVersion({
   save: saveBeforeReload,
 });
 // Vite reports every part the built app fails to load on demand.
-window.addEventListener("vite:preloadError", () => void staleVersion.partFailed());
+window.addEventListener(
+  "vite:preloadError",
+  (event) => void staleVersion.partFailed(event.payload),
+);
 
 if (window.isSecureContext) {
   createApp(App).mount("#app");

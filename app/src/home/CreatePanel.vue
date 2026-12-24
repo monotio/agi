@@ -20,7 +20,7 @@ import { useGameLibrary } from "../library/useGameLibrary.ts";
 import { useShellBridge } from "../shell/shellBridge.ts";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { useShell } from "../shell/useShell.ts";
-import { gameHash } from "../shell/shellRoute.ts";
+import { clearRoute, gameHash, pushRoute } from "../shell/shellRoute.ts";
 import type { NewGameChoice } from "./newGameChoice.ts";
 import type { StarterKind } from "../../../src/authoring/starterProject.ts";
 import { askToKeepFirstGame } from "../library/keepGames.ts";
@@ -124,7 +124,7 @@ async function openCreateSection(updateHash = true): Promise<void> {
   if (!open.value)
     returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   open.value = true;
-  if (updateHash && location.hash !== HASH) history.pushState(null, "", HASH);
+  if (updateHash && location.hash !== HASH) pushRoute(HASH);
   await nextTick();
   if (selectedTemplateId.value) form.value?.select("ai");
   if (form.value) form.value.focus();
@@ -137,8 +137,7 @@ async function openCreateSection(updateHash = true): Promise<void> {
 
 async function closeCreateSection(): Promise<void> {
   open.value = false;
-  if (location.hash === HASH)
-    history.replaceState(null, "", `${location.pathname}${location.search}`);
+  if (location.hash === HASH) clearRoute();
   await nextTick();
   returnFocus?.focus({ preventScroll: true });
   returnFocus = null;

@@ -64,6 +64,7 @@ import {
   PROJECT_REMOVED_MESSAGE,
   watchProjectWrites,
 } from "../project/projectTransaction.ts";
+import { createProjectOwner, PROJECT_GIVEN_UP } from "../project/projectOwner.ts";
 import { createProgressOwnership } from "../saves/progressOwnership.ts";
 import { withCheckpointLock } from "../saves/gameProgress.ts";
 import { clearGameSaves } from "../saves/gameSaves.ts";
@@ -433,6 +434,29 @@ export function useEngine(
       else resumeEngine("otherTab");
     },
   });
+  let openedProject: ProjectId | undefined;
+  /** The project this tab closed, or never got to open, because another tab opened it. */
+  let openElsewhere: ProjectId | undefined;
+  const projectOwner = createProjectOwner(async (projectId) => {
+    if (lifecycle.getBootedGame()?.projectId === projectId) {
+      // The other tab goes on from here. A game that does not answer must not hold it up.
+      await autosaveController.flushAutosave();
+      progressOwnership.giveUp();
+      authoringLoader.peek()?.resetSession();
+      const opening = currentSessionState();
+      if (opening.phase === "opening") await opening.task;
+      const session = activeProjectSession(sessionMode);
+      if (session && !(await session.handOver(flushProject))) return;
+    }
+    openElsewhere = projectId;
+  });
+  /** The first change of a built-in game made a copy, which this tab has open from then on. */
+  function copyOpened(projectId: ProjectId): void {
+    openedProject = projectId;
+    void projectOwner.take(projectId);
+  }
+  const gaveProjectUp = () =>
+    openElsewhere !== undefined && lifecycle.getBootedGame()?.projectId === openElsewhere;
   const observeOwner = (event: StorageEvent) => progressOwnership.observe(event.key);
   window.addEventListener("storage", observeOwner);
   if (getCurrentScope())
@@ -552,6 +576,8 @@ export function useEngine(
    * refused turn does, and the stage's note says it while it is closed.
    */
   function tellBehindStorage(): void {
+    // The tab that has the game now changed it. This one has no edits left, only Take back.
+    if (gaveProjectUp()) return;
     state.checkpointProblem = "";
     activeProjectSession(sessionMode)?.stopWrites();
     autosaveController.handleRecoveryError(STALE_SAVE_MESSAGE);
@@ -578,6 +604,16 @@ export function useEngine(
     state.staleTab = false;
     state.projectRemoved = true;
     historyController?.forgetRemovedGame();
+  }
+
+  async function flushProject(includePartDrafts = true): Promise<void> {
+    if (gaveProjectUp() || activeProjectSession(sessionMode)?.saveStatus().state === "conflict")
+      return;
+    if (includePartDrafts) await engineOptions?.flushWorkspace?.();
+    const session = activeProjectSession(sessionMode);
+    if (session === null) return;
+    await session.flush();
+    if (session.saveStatus().state !== "saved") throw new Error(session.saveStatus().message);
   }
 
   const autosaveController = useAutosaveController({
@@ -619,6 +655,7 @@ export function useEngine(
     bootInstalledFresh: (selected, admission) => lifecycle.bootInstalledFresh(selected, admission),
     bootAuthoredGame: (template, config, bootOptions) =>
       lifecycle.bootAuthoredGame(template, config, bootOptions),
+    takeProject: projectOwner.take,
     configForGame: (projectId, config) => lifecycle.configForGame(projectId, config),
     // A refused or unanswered restore retires the armed worker through the
     // lifecycle's own seam: terminate, drain, error surface — the slot's
@@ -630,6 +667,7 @@ export function useEngine(
     playRoom = undefined;
     applySessionMode(stepSessionMode(sessionMode, { type: "closeProject" }));
     if (!preservePlayOwnership) progressOwnership.close();
+    projectOwner.keepOnly(preservePlayOwnership ? openedProject : undefined);
     executionDebugLoader.peek()?.reset();
     pendingProjectRestart.value = null;
     repeatingLogic.value = null;
@@ -728,6 +766,10 @@ export function useEngine(
         applySessionMode(stepSessionMode(sessionMode, { type: "resetSession" }));
       return { status: "noop" };
     }
+    if (gaveProjectUp()) {
+      progressOwnership.giveUp();
+      return { status: "noop" };
+    }
     let game: BootedGame = openedGame;
     const settled = Promise.withResolvers<void>();
     applySessionMode(
@@ -805,6 +847,7 @@ export function useEngine(
           setGame(next) {
             game = next;
             lifecycle.setBootedGame(game);
+            if (!game.installed && game.projectId) copyOpened(game.projectId);
           },
           state,
           current,
@@ -1039,6 +1082,7 @@ export function useEngine(
     const game = lifecycle.getBootedGame();
     const worker = link.getWorker();
     if (!game || game.installed) return null;
+    if (gaveProjectUp()) throw new Error(PROJECT_GIVEN_UP);
     const existingOpening = matchConversationProjectOpening(sessionMode, game, worker);
     if (existingOpening) return existingOpening;
     const currentState = currentSessionState();
@@ -1287,6 +1331,7 @@ export function useEngine(
       pauseEngine,
       resumeEngine,
       getBootedGame: () => lifecycle.getBootedGame(),
+      gaveProjectUp,
       setBootedGame: (next) => {
         const previous = lifecycle.getBootedGame();
         lifecycle.setBootedGame(next);
@@ -1315,6 +1360,7 @@ export function useEngine(
             ? resolveProgressTarget(booted)
             : null;
         if (target?.kind !== "project" || target.project !== remixProjectId) return;
+        copyOpened(remixProjectId);
         writeResumePointer(localStorage, target.locator);
         autosaveController.reset();
         hook.autosave = -1;
@@ -1381,18 +1427,15 @@ export function useEngine(
       (engineOptions?.pendingEditorChanges?.() ?? false) ||
       (activeProjectSession(sessionMode)?.pendingChanges ?? false),
     getDraftSession: () => activeProjectSession(sessionMode),
-    flushProject: async (includePartDrafts = true) => {
-      if (activeProjectSession(sessionMode)?.saveStatus().state === "conflict") return;
-      if (includePartDrafts) await engineOptions?.flushWorkspace?.();
-      const session = activeProjectSession(sessionMode);
-      if (session === null) return;
-      await session.flush();
-      if (session.saveStatus().state !== "saved") throw new Error(session.saveStatus().message);
-    },
+    flushProject,
     getProjectMode: () => sessionMode.mode,
     getSessionId: () => activeWalkthroughSession,
     nextSessionId: () => ++activeWalkthroughSession,
+    takeProject: projectOwner.take,
     acquirePlayOwnership: async (game) => {
+      openElsewhere = undefined;
+      openedProject = game.installed ? undefined : game.projectId;
+      if (openedProject) await projectOwner.take(openedProject);
       const target = resolveProgressTarget(game);
       if (target) await progressOwnership.acquire(target);
     },
@@ -2041,6 +2084,10 @@ export function useEngine(
       }
     }
     if (mode !== "create" || !game?.authoredGame || state.phase !== "running") return true;
+    if (gaveProjectUp()) {
+      rollbackMode();
+      return false;
+    }
     const acquisition = matchConversationProjectOpening(sessionMode, game, worker);
     if (acquisition) {
       let openingFailure: unknown;
@@ -2217,13 +2264,16 @@ export function useEngine(
       state.takeBack = "busy";
       let held: EngineState["takeBack"] = "";
       try {
-        try {
-          // A tab behind storage can save no more of its game. Its unsaved edits are stored apart.
-          if (!state.staleTab) await engineOptions?.flushWorkspace?.();
-        } catch {
-          held = "unsaved";
+        // A tab that gave its project up stored everything then.
+        if (!gaveProjectUp()) {
+          try {
+            // A tab behind storage can save no more of its game. Its unsaved edits are stored apart.
+            if (!state.staleTab) await engineOptions?.flushWorkspace?.();
+          } catch {
+            held = "unsaved";
+          }
+          if ((await activeProjectSession(sessionMode)?.storeDrafts()) === false) held = "unsaved";
         }
-        if ((await activeProjectSession(sessionMode)?.storeDrafts()) === false) held = "unsaved";
         if (held) return;
         if (!(await autosaveController.reloadFromStorage(activeLlmConfig)))
           await progressOwnership.takeBack();

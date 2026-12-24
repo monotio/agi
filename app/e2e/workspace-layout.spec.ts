@@ -7,6 +7,7 @@ import {
   workspaceUpdated,
   textHook,
   openGameOptions,
+  refuseDraftWrites,
   waitForRoom,
   canvasColors,
   cacheGame,
@@ -206,10 +207,10 @@ for (const size of sizes) {
       expect((await textHook(page)).room).toBe(1);
     });
     for (const removed of [false, true]) {
-      test(`read-only actions fit ${removed ? "removed" : "stale"} ${size.width}${suites(size.width)}`, async ({
-        page,
-        context,
-      }) => {
+      const tab = removed
+        ? "a tab whose game was removed shows actions that fit"
+        : "a tab whose text could not be saved still offers Download, Reload and Exit";
+      test(`${tab} ${size.width}${suites(size.width)}`, async ({ page, context }) => {
         await page.setViewportSize(size);
         await start(page);
         if (size.width === 390) await page.getByTestId("workspace-parts").click();
@@ -222,6 +223,11 @@ for (const size of sizes) {
           await page.getByTestId("workspace-focus").click();
         await shot(page, `notes-${size.width}`);
         await expect.soft(page.getByTestId("project-tab-notes")).not.toContainText("Missing");
+        if (!removed) {
+          await refuseDraftWrites(page, "Storage refused the draft");
+          await page.getByLabel("Game notes", { exact: true }).fill("Only in this tab");
+          await expect(page.getByTestId("workspace-saved")).toContainText("Could not save");
+        }
         const other = await context.newPage();
         await other.goto("/");
         if (removed)

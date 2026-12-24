@@ -125,9 +125,12 @@ it("a colour chosen with the drawn shape still selected says it is for the next 
     const before = s.draft.source.value;
     s.palette.choose({ visual: 14 });
     assert.equal(s.draft.source.value, before);
-    assert.equal(said(), "Your next line is yellow. Press Select to change this one.");
+    assert.equal(said(), "Your next line is yellow. Press Select to change the one you drew.");
     s.palette.choose({ visual: null });
-    assert.equal(said(), "Your next line draws no colour. Press Select to change this one.");
+    assert.equal(
+      said(),
+      "Your next line draws no colour. Press Select to change the one you drew.",
+    );
     // Once the next line begins, its tool's hint is due, and the line takes the colour itself.
     s.busy.value = true;
     await nextTick();

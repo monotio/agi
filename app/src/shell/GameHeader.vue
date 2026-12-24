@@ -266,6 +266,7 @@ async function onEjectGame(
     ejectBusy.value = false;
   }
 }
+bridge.leaveGame = () => void onEjectGame();
 const ejectRefusal = ref<string>("");
 watch(ejectRefusal, (message) => {
   workspaceEditor.exitRefusal.value = message.length > 0;
@@ -492,16 +493,31 @@ async function onRecordSave(): Promise<void> {
     @trigger-key="triggerKey"
     @start-walkthrough="onStartWalkthrough"
   />
-  <div v-if="state.copyCreated" class="copy-created-anchor">
-    <UiToast
-      dismissible
-      timed
-      class="copy-created-note"
-      data-testid="copy-created-note"
-      @dismiss="state.copyCreated = null"
-    >
-      Saved as your own copy of {{ state.copyCreated.originalTitle }}. The original stays unchanged.
-    </UiToast>
+  <!-- Short notes stand over the workspace and take no room from it. -->
+  <div v-if="state.copyCreated || recordResult" class="short-notes-anchor">
+    <div class="short-notes">
+      <UiToast
+        v-if="state.copyCreated"
+        dismissible
+        timed
+        class="short-note"
+        data-testid="copy-created-note"
+        @dismiss="state.copyCreated = null"
+      >
+        Saved as your own copy of {{ state.copyCreated.originalTitle }}. The original stays
+        unchanged.
+      </UiToast>
+      <UiToast
+        v-if="recordResult"
+        :key="recordResult"
+        dismissible
+        timed
+        class="short-note"
+        data-testid="record-result"
+        @dismiss="recordResult = ''"
+        >{{ recordResult }}</UiToast
+      >
+    </div>
   </div>
   <div class="shell-notices" :class="{ 'shell-notices--asking': state.powerUp.open }">
     <StaleTabNote />
@@ -683,15 +699,6 @@ async function onRecordSave(): Promise<void> {
     <p v-if="state.recording.error" class="export-refusal" data-testid="record-error" role="alert">
       {{ state.recording.error }}
     </p>
-    <UiToast
-      v-if="recordResult"
-      :key="recordResult"
-      timed
-      dismissible
-      data-testid="record-result"
-      @dismiss="recordResult = ''"
-      >{{ recordResult }}</UiToast
-    >
   </div>
   <SettingsSheet
     ref="settingsSheet"
@@ -914,7 +921,7 @@ a.publisher:hover > span {
 .shell-notices:has(> :not(dialog)) {
   padding: var(--space-2) var(--space-4);
 }
-.copy-created-anchor {
+.short-notes-anchor {
   position: relative;
   z-index: calc(var(--z-dock) + 1);
   flex: none;
@@ -922,12 +929,16 @@ a.publisher:hover > span {
   pointer-events: none;
 }
 /* Desktop notices fit over Parts to leave the editor controls clear. */
-.copy-created-note {
+.short-notes {
   position: absolute;
   top: var(--space-2);
   left: var(--space-2);
+  display: grid;
+  gap: var(--space-2);
   width: 236px;
   max-width: calc(100% - var(--space-4));
+}
+.short-note {
   box-sizing: border-box;
   margin: 0;
   align-items: flex-start;
@@ -935,13 +946,13 @@ a.publisher:hover > span {
   pointer-events: auto;
 }
 @media (max-width: 1280px) {
-  .copy-created-note {
+  .short-notes {
     width: 164px;
   }
 }
 /* Phones keep the toolbar and Edit/Game toggle clear: the note sits at the bottom. */
 @media (max-width: 600px) {
-  .copy-created-note {
+  .short-notes {
     position: fixed;
     top: auto;
     /* The workspace's thin status bar owns the bottom edge in Create. */
@@ -951,7 +962,7 @@ a.publisher:hover > span {
     width: calc(100% - var(--space-4));
   }
   /* The Agent ends in its message box and Send: there the note sits under the Agent's own bar. */
-  :global(.shell:has(.agent-open) .copy-created-note) {
+  :global(.shell:has(.agent-open) .short-notes) {
     top: calc(var(--shell-bar-h) + var(--control-h-touch) + var(--space-4));
     bottom: auto;
   }
