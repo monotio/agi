@@ -668,6 +668,49 @@ test("a key is checked when it is saved, and a wrong one is not kept @webkit-des
   expect(checks).toEqual(["Bearer banana", "Bearer a-good-key"]);
 });
 
+test("a wrong key for one provider does not stop the right key for another", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.route("**/api/openai/v1/models?*", (route) =>
+    route.fulfill({ status: 401, json: { error: { code: "invalid_api_key", message: "No." } } }),
+  );
+  await page.route("**/api/gemini/v1beta/models?*", (route) => route.fulfill({ json: {} }));
+  await page.goto("/");
+  await openAiSettings(page);
+  const dialog = page.getByTestId("ai-settings-dialog");
+  const provider = dialog.getByTestId("provider-select");
+  const key = dialog.getByTestId("api-key-input");
+  await provider.selectOption("openai");
+  await key.fill("a-google-key");
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "OpenAI did not accept this key. Copy it again and save.",
+  );
+
+  await provider.selectOption("gemini");
+  await key.fill("a-google-key");
+  await dialog.getByTestId("ai-settings-save").click();
+  const note = dialog.getByTestId("ai-settings-note");
+  await expect(note).toHaveText("Saved. OpenAI did not accept its key, so that key was left out.");
+  await expect(note).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: testInfo.outputPath("other-key-refused.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(note).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: testInfo.outputPath("other-key-refused-390.png") });
+
+  // What was typed stays in its field until the dialog closes.
+  await provider.selectOption("openai");
+  await expect(key).toHaveValue("a-google-key");
+  await dialog.getByTestId("ai-settings-cancel").click();
+  await openAiSettings(page);
+  await expect(provider).toHaveValue("gemini");
+  await expect(key).toHaveValue("a-google-key");
+  await provider.selectOption("openai");
+  await expect(key).toHaveValue("");
+});
+
 test("a key that cannot be checked is saved, and the dialog says so until Done @webkit-desktop @phone", async ({
   page,
 }, testInfo) => {
