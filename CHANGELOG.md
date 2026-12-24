@@ -13,8 +13,8 @@ on a phone.
 - **Thing to pick up** adds an object to a room from one form: its picture, its
   words and what the game says. An object that nothing shows in its room offers
   **Show it in the room…**.
-- LOGIC written for AGI Studio and WinAGI opens as it is, with `#define` names for
-  actors, objects, messages and strings.
+- LOGIC reads more of the spellings of AGI Studio and WinAGI, such as `v30 += 5;`
+  and `#define` names for actors, objects, messages and strings.
 - LOGIC says what to do about a mistake, on the line where it is, and warns when a
   number is divided by zero.
 - **Source files** is a third download: your game with its LOGIC, words and
@@ -30,8 +30,9 @@ on a phone.
 
 - With a part open, the game and the parts list stand on one side and the editor
   has the rest of the window, also on a tablet held sideways.
-- On a phone, Create has one row for the game and one for the tabs, with the tools
-  at the bottom. A PICTURE takes the whole width, upright and sideways.
+- On a phone, Create has one row for the game and one for the tabs. Upright, a
+  PICTURE takes the whole width with the tools below it. Sideways, it stands
+  between its tools and its colours.
 - The PICTURE editor has one bar and one colour row with every colour and
   priority. The picture stays still while you change tool, colour or item, and
   Focus is remembered from one PICTURE to the next.

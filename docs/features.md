@@ -49,7 +49,7 @@ workspace and an AI co-author, running in the browser.
 
 - **PICTURE:** Visual and Priority planes as an editable list of vector commands. Lines, fills, brushes, groups and draw order, with a stand-in that shows who stands in front of what. Trace an uploaded or AI-generated reference image behind the art.
 - **VIEW:** Pixel tools, loops and cels, mirrored loops and live previews. Cut cels from a cel sheet and preview them on the running hero.
-- **LOGIC:** Completion, hover documentation, go to definition, a Problems panel, and guided actions for rooms, doors, sentences, things to pick up and sounds. The spellings of AGI Studio and WinAGI work too.
+- **LOGIC:** Completion, hover documentation, go to definition, a Problems panel, and guided actions for rooms, doors, sentences, things to pick up and sounds. Many spellings of AGI Studio and WinAGI work too.
 - **SOUND:** Three voices and noise in a grid or tracker, with native ticks, divisors and attenuation in view. Import MIDI and SN76489 VGM; export MIDI with per-note pitch bends that play each chip divisor's exact frequency.
 - **WORDS and OBJECT:** Test sentences with the game's parser, see commands that missed during playtests, and edit the inventory.
 
