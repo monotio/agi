@@ -1,0 +1,217 @@
+#!/usr/bin/env node
+// `npm run gate`: everything a commit needs before it is pushed. The stages run side by
+// side, each into its own log, and the performance suites run alone at the end. The result
+// goes into .local/gate/<commit>.json, and the last line says passed or names the first
+// failing test and its log. Every run starts afresh. docs/testing.md explains the options.
+import { execFileSync, spawn } from "node:child_process";
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { availableParallelism, loadavg } from "node:os";
+import { fileURLToPath } from "node:url";
+import { parseArgs, stripVTControlCharacters } from "node:util";
+import { describeRework } from "./rework.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+process.chdir(root);
+const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
+const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
+
+/** A Playwright run in the app folder, on its own port so that suites can overlap. */
+const browser = (script, port, workers, args = "") => ({
+  command: `npm --prefix app run ${script} -- --workers=${workers} ${args}`,
+  env: { AGI_E2E_PORT: String(Number(process.env["AGI_E2E_PORT"] ?? 5201) + port) },
+});
+
+/**
+ * The stages in starting order. `size` is how many of the run's workers a stage keeps busy;
+ * it starts once that many are free and the stages in `after` have passed. The shares let the
+ * two long browser suites end together. A stage that takes every worker runs alone.
+ */
+export function gateStages(workers) {
+  const share = (part) => Math.max(1, Math.round(workers * part));
+  const suite = share(1 / 4);
+  const stages = [];
+  const add = (name, size, stage) => stages.push({ name, size, after: [], ...stage });
+  const checks = scripts.check.split(" ").filter((word) => word in scripts);
+  const addCheck = (name) => {
+    // Node reads its options only before the test files.
+    const limited = scripts[name].replace("--test ", `--test --test-concurrency=${suite} `);
+    if (/^test(:walkthroughs|:app)?$/.test(name)) add(name, suite, { command: limited });
+    else add(name, 1, { command: `npm run --silent ${name}` });
+  };
+  const chromium = share(3 / 8);
+  addCheck("test:walkthroughs");
+  add("webkit", suite, { command: `npm run e2e:webkit:linux -- --workers=${suite}` });
+  add(
+    "chromium",
+    chromium,
+    browser("e2e", 0, chromium, "--grep '^(?!.*history-bench[.]spec[.]ts)'"),
+  );
+  for (const name of checks) if (name !== "test:walkthroughs") addCheck(name);
+  add("build", 1, { command: "npm --prefix app run build && npm run check:bundle" });
+  add("production", 1, {
+    ...browser("e2e:production", 1, 1, "--browser=all --project=chromium --project=webkit"),
+    after: ["build"],
+  });
+  const tapes = share(1 / 8);
+  add("walkthroughs-browser", tapes, browser("e2e:walkthrough-full", 2, tapes));
+  add("performance", workers, { ...browser("e2e:perf", 0, 1) });
+  add("performance-production", workers, {
+    ...browser("e2e:production:perf", 0, 1),
+    after: ["build"],
+  });
+  add("storage", workers, { ...browser("e2e", 0, 1, "e2e/history-bench.spec.ts") });
+  return stages;
+}
+
+/** The line that says best what went wrong: the first failing test, or else the first error. */
+export function firstFailure(log) {
+  const lines = stripVTControlCharacters(log)
+    .split("\n")
+    .filter((line) => line.trim() && !line.startsWith("[WebServer]"));
+  const at = [/^\s+\d+:\d+\s+error\s/, /^✖ /, /^\s+1\) /, /error TS\d+/, /\berror\b/i, /^\[warn\] /]
+    .map((pattern) => lines.findIndex((line) => pattern.test(line)))
+    .find((index) => index >= 0);
+  const line = lines[at ?? lines.length - 1]?.trim() ?? "no output";
+  // A unit test names its place on the next line, and ESLint names the file above.
+  const place = line.startsWith("✖ ")
+    ? /^\s+location: (.+)/.exec(lines[at + 1] ?? "")?.[1]
+    : /^\d+:\d+\s+error/.test(line) && lines.slice(0, at).findLast((above) => /^\S/.test(above));
+  return (place ? `${line} (${place})` : line).slice(0, 300);
+}
+
+/**
+ * Runs every stage in order as room allows, and gives each one's outcome. `start` runs a
+ * stage and settles with whether it passed. A stage whose `after` failed is not run.
+ */
+export async function runStages(stages, workers, start) {
+  const waiting = [...stages];
+  const passed = new Map();
+  const running = new Map();
+  let free = workers;
+  while (waiting.length || running.size) {
+    for (const stage of [...waiting]) {
+      if (stage.after.some((name) => passed.get(name) === false)) {
+        passed.set(stage.name, false);
+      } else {
+        const size = Math.min(stage.size, workers);
+        if (size > free || !stage.after.every((name) => passed.get(name))) continue;
+        free -= size;
+        const run = start(stage).then((ok) => {
+          free += size;
+          passed.set(stage.name, ok);
+          running.delete(stage.name);
+        });
+        running.set(stage.name, run);
+      }
+      waiting.splice(waiting.indexOf(stage), 1);
+    }
+    if (running.size) await Promise.race(running.values());
+    else if (waiting.length) throw new Error(`Stage ${waiting[0].name} waits for a missing one.`);
+  }
+  return passed;
+}
+
+/** What the run is about. A change to it during the run would make the result meaningless. */
+const inputs = () => ({ commit: git("rev-parse", "HEAD"), changes: git("status", "--porcelain") });
+
+async function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: { workers: { type: "string" } },
+  });
+  // Leave a busy computer its other work, and keep enough for the largest shares.
+  const spare = availableParallelism() - Math.floor(loadavg()[0]);
+  const workers = Number(values.workers ?? Math.max(4, spare));
+  if (!Number.isInteger(workers) || workers < 1) throw new Error("--workers takes a whole number.");
+  const all = gateStages(workers);
+  const unknown = positionals.filter((name) => !all.some((stage) => stage.name === name));
+  if (unknown.length)
+    throw new Error(
+      `No stage ${unknown.join(", ")}. Stages: ${all.map(({ name }) => name).join(", ")}.`,
+    );
+  const stages = positionals.length
+    ? all
+        .filter(({ name }) => positionals.includes(name))
+        .map((stage) => ({
+          ...stage,
+          after: stage.after.filter((name) => positionals.includes(name)),
+        }))
+    : all;
+
+  const before = inputs();
+  const id = before.commit.slice(0, 12);
+  const folder = `.local/gate/${id}`;
+  rmSync(folder, { recursive: true, force: true });
+  rmSync(`${folder}.json`, { force: true });
+  mkdirSync(folder, { recursive: true });
+  console.log(`Gate for ${id} with ${workers} workers. Logs: ${folder}/`);
+  if (before.changes)
+    console.log("Not everything here is committed. The result covers the files as they are.");
+
+  const groups = new Set();
+  const stop = (signal) => {
+    for (const pid of groups) process.kill(-pid, "SIGTERM");
+    process.exit(signal === "SIGINT" ? 130 : 143);
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+
+  const began = performance.now();
+  const minutes = (since) => `${((performance.now() - since) / 60_000).toFixed(1)} min`;
+  const results = [];
+  const outcomes = await runStages(stages, workers, (stage) => {
+    const log = `${folder}/${stage.name.replaceAll(":", "-")}.log`;
+    const output = openSync(log, "w");
+    const started = performance.now();
+    return new Promise((done) => {
+      const child = spawn(stage.command, {
+        shell: true,
+        detached: true,
+        stdio: ["ignore", output, output],
+        env: { ...process.env, ...stage.env },
+      });
+      groups.add(child.pid);
+      child.once("exit", (code) => {
+        groups.delete(child.pid);
+        closeSync(output);
+        const failure = code === 0 ? undefined : firstFailure(readFileSync(log, "utf8"));
+        results.push({
+          stage: stage.name,
+          passed: code === 0,
+          time: minutes(started),
+          failure,
+          log,
+        });
+        console.log(`${code === 0 ? "passed" : "FAILED"} ${stage.name} (${minutes(started)})`);
+        if (failure) console.log(`  ${failure}`);
+        done(code === 0);
+      });
+    });
+  });
+
+  const changed = JSON.stringify(inputs()) !== JSON.stringify(before);
+  const notRun = [...outcomes.keys()].filter((name) => !results.some((r) => r.stage === name));
+  const failed = results.find((result) => !result.passed);
+  const verdict = failed || changed ? "failed" : positionals.length ? "partial" : "passed";
+  writeFileSync(
+    `${folder}.json`,
+    `${JSON.stringify({ ...before, verdict, changed, workers, time: minutes(began), results, notRun }, null, 2)}\n`,
+  );
+  const rework = describeRework();
+  if (rework) console.log(rework);
+  const last = failed
+    ? `Gate failed for ${id}: ${failed.stage}: ${failed.failure} Log: ${failed.log}`
+    : changed
+      ? `Gate failed for ${id}: files changed during the run. Run it again.`
+      : positionals.length
+        ? `Passed for ${id}: ${positionals.join(", ")}. The rest of the gate was not run.`
+        : `Gate passed for ${id} in ${minutes(began)}. Result: ${folder}.json`;
+  console.log(last);
+  process.exitCode = verdict === "failed" ? 1 : 0;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url))
+  await main().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 2;
+  });

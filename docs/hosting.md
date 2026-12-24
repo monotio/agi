@@ -158,9 +158,8 @@ Before opening the final `release/X.Y` → `main` pull request:
 - [ ] Update [CHANGELOG.md](../CHANGELOG.md) with the release date (`YYYY-MM-DD`)
       and contributor credits.
 - [ ] Bump `version` in both `package.json` and `app/package.json` to `X.Y.0`.
-- [ ] Run the full Linux WebKit suite (`npm run e2e:webkit:linux`),
-      `npm --prefix app run e2e:walkthrough-full`, and an original/fan game
-      playtest audit.
+- [ ] Run [the gate](testing.md#the-gate) (`npm run gate`) with your game
+      fixtures installed, and an original/fan game playtest audit.
 - [ ] Open and merge the release pull request into `main`, verify the deployed
       site (`scripts/verify-deploy.ts` and `e2e:production`), tag `vX.Y.0`,
       publish the GitHub Release, and delete `release/X.Y`.

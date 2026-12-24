@@ -57,6 +57,8 @@
     "typecheck:app": "npm --prefix app run typecheck",
     "check:dependencies": "npm ls --depth=0 && node --experimental-strip-types scripts/check-engine-dependencies.ts",
     "check": "run-p -c --aggregate-output check:dependencies skills:check typecheck typecheck:app lint lint:ast lint:dead lint:deps lint:tokens format:check test:walkthroughs test test:skills test:app eval:replay",
+    "gate": "node scripts/gate.mjs",
+    "rework": "node scripts/rework.mjs",
     "eval:genesis": "node --experimental-strip-types evals/genesis-cli.ts",
     "eval:image-style": "node --experimental-strip-types evals/image-style.ts",
     "eval:picture": "node --experimental-strip-types evals/picture-fidelity.ts",

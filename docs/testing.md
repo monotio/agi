@@ -301,7 +301,7 @@ regression assertions belong in the test suite, gated by fixture availability.
 Keep captured saves, game resources, disassemblies, screenshots and transcripts
 with local fixtures.
 
-### Focused checks and a release run
+### Focused checks
 
 After `npm ci`, start with the row for the behavior you changed. Run commands at the
 repository root. The browser checks use the local app and stub provider.
@@ -317,31 +317,33 @@ repository root. The browser checks use the local app and stub provider.
 | Keyboard, touch, contrast and focus                        | `npm --prefix app run e2e -- e2e/accessibility.spec.ts`                                                                                                    |
 | Covered, cut and unreachable editor controls               | `npm --prefix app run e2e -- e2e/editor-reach.spec.ts`                                                                                                     |
 
-For a release, use one clean revision and the same optional fixtures throughout. Run the
-following groups in separate terminals. Wait for the build before production checks.
-Leave `AGI_DEPLOY_URL` unset for a local build. The ports keep the servers and test results
-separate.
+### The gate
+
+`npm run gate` runs everything a commit needs before it is pushed: the steps of
+`npm run check`, the build with its bundle and production checks, both browser suites
+and the full walkthroughs. The stages run side by side, longest first, and the
+performance suites run alone at the end. Linux WebKit needs Docker. Install your
+optional game fixtures first, commit, and leave the files alone while it runs.
 
 ```bash
-npm run check
-npm --prefix app run build && npm run check:bundle
-AGI_E2E_PORT=5201 npm run test:e2e -- --grep '^(?!.*history-bench[.]spec[.]ts)' --retries=0
-npm run e2e:webkit:linux -- --workers=2 --retries=0
-AGI_E2E_PORT=5202 npm --prefix app run e2e:walkthrough-full -- --retries=0
-AGI_E2E_PORT=5203 npm --prefix app run e2e:production -- --browser=all --project=chromium --project=webkit --workers=1 --retries=0
+npm run gate                              # everything
+npm run gate -- --workers=6               # leave the rest of the computer free
+npm run gate -- test:app chromium         # only these stages, while you fix something
 ```
 
-Run new and changed browser cases ten times alongside the full suite. For example,
-`AGI_E2E_PORT=5204 npm --prefix app run e2e -- e2e/creator-project.spec.ts --repeat-each=10 --retries=0`.
-Keep serial scenarios together. Check the Linux WebKit cases selected by the tags below
-and read every failure and fixture skip. Once all parallel jobs finish, run these alone
-in order.
+- `--workers` says how many processes may be busy at once. Without it the gate counts
+  the processors that are idle when it starts, and takes at least four.
+- Each stage writes `.local/gate/<commit>/<stage>.log`, and the result goes to
+  `.local/gate/<commit>.json`. The last line says that the gate passed, or names the first
+  failing test and its log.
+- Every run starts afresh. A run of chosen stages is recorded as partial.
+- Port 5201 and the next two serve the browser suites; `AGI_E2E_PORT` moves all three.
+- Before the last line the gate names product files that were fixed again and again on the
+  branch: three or more commits rewrote lines that the same branch had written. That is a
+  sign to question the design. `npm run rework` prints the list by itself.
 
-```bash
-npm --prefix app run e2e:perf
-npm --prefix app run e2e:production:perf
-npm --prefix app run e2e -- e2e/history-bench.spec.ts --workers=1
-```
+Run each new or changed browser spec ten times beside the gate, and read every failure:
+`AGI_E2E_PORT=5210 npm --prefix app run e2e -- e2e/creator-project.spec.ts --repeat-each=10`.
 
 Keep the bundle totals, performance samples, test counts and elapsed times with the commit
 they measure. To compare against main, repeat on the exact base commit with its own clean

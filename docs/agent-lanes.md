@@ -315,16 +315,14 @@ plain technical reason rather than layering speculative machinery; reproducible 
 or lost work stays open until fixed.
 
 Merge a lane's reviewed local branch into the shared
-integration branch, in the main checkout, resolve conflicts, and run the affected checks and the full
-gate (`npm run check`, build and bundle, the full browser suite) against the
-combined result; this is the only place the full gate runs locally, once per head. Run no more
+integration branch, in the main checkout, resolve conflicts, and run the affected checks and
+[the gate](testing.md#the-gate) (`npm run gate`) against the
+combined result; this is the only place it runs locally, once per head. Run no more
 lanes at once than the machine can test without slowing them down; on a laptop
 that is about four. Spend the gate once per combined head, as
 [Done](../AGENTS.md#done) describes, including the ten repeats of each lane's
-new or changed browser specs. After merging several lanes, also run the
-complete browser suite, including Linux WebKit through the container, on the
-combined head before pushing; CI on that push is the final Linux verdict: lanes that pass on
-their own can collide, and the specs each lane touched will not show it. Review the whole change for failure paths,
+new or changed browser specs. Lanes that pass on their own can collide, and the
+specs each lane touched will not show it. CI on the push is the final Linux verdict. Review the whole change for failure paths,
 a second page sharing storage, and closing before a write commits where those
 behaviors apply. Verify browser changes in the real app and inspect screenshots.
 Run the deciding gate on a quiet machine, with lane and reviewer tests stopped,
@@ -335,7 +333,7 @@ required owner acceptance.
 
 At each release's end, measure main-thread steps from the session transcript, CI
 runs and post-merge failures with `gh run list` and failed-run logs, and local
-gate wall time from gate summary files. Keep the comparison in the private
+gate wall time from the results in `.local/gate/`. Keep the comparison in the private
 release report. Targets are under 200 main-thread steps, about two CI runs per
 release and zero post-merge failures; compare gate wall time under similar load
 to find workflow regressions.
