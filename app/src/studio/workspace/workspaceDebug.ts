@@ -227,6 +227,8 @@ export function createWorkspaceDebug(input: {
       state.stepping = wasStepping;
       throw error;
     }
+    // The last breakpoint may have gone while the game was paused.
+    if (action === "continue") await arm();
   }
   async function stop(): Promise<void> {
     if (state.epoch) await input.link.query("debugDetach", { epoch: state.epoch });

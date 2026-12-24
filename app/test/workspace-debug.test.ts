@@ -215,6 +215,32 @@ test("a new breakpoint works in the running game, and removing the last one lets
   h.debug.dispose();
 });
 
+for (const [how, leaves, lastRequest] of [
+  ["removing the last breakpoint", (debug) => debug.toggle(0, 2), "debugDetach"],
+  ["turning breakpoints off", (debug) => debug.setDisabled(true), "debugDetach"],
+  ["setting another breakpoint", (debug) => debug.toggle(0, 3), "debugResume"],
+] as [string, (debug: ReturnType<typeof setup>["debug"]) => Promise<void>, WorkerQueryType][])
+  test(`Continue after ${how} ${lastRequest === "debugDetach" ? "records play in History again" : "keeps the breakpoints"}`, async () => {
+    const h = setup();
+    await h.debug.run(() => h.debug.toggle(0, 2));
+    await h.debug.start();
+    h.link.handle({
+      type: "debugStopped",
+      epoch: 1,
+      stopId: 1,
+      buildId: h.compiled.build.identity.buildId,
+      reasons: [{ kind: "breakpoint", id: "0:2", hitCount: 1 }],
+      location: { logic: 0, pc: 0, kind: "action" },
+    } as unknown as Extract<WorkerControl, { type: "debugStopped" }>);
+    await h.debug.run(() => leaves(h.debug));
+    assert.equal(h.requests.at(-1)?.type, "debugConfigure", "the game stays paused");
+    await h.debug.run(() => h.debug.resume("continue"));
+    // The worker records no play while the debugger holds the game.
+    assert.equal(h.requests.at(-1)?.type, lastRequest);
+    assert.equal(h.debug.state.error, "");
+    h.debug.dispose();
+  });
+
 test("a breakpoint in a LOGIC with a waiting edit waits for the Update that brings its lines", async () => {
   let waiting = true;
   const h = setup({ waits: () => waiting });
