@@ -14,23 +14,33 @@
  * nothing is sent unless the first one finished its game.
  * --effort overrides the production model default.
  * --max-turns N (default 100) guards a paid run against a loop that never
- * finishes; --trace and --out choose where the trace and game files go.
+ * finishes; --trace and --out choose where the trace and game files go. Both are written after
+ * every reply, so a run that ends early, also by Ctrl-C, keeps all that was paid for.
+ * The budget counts every reply at the price of the model that wrote it. The reply that crosses it
+ * is used, and no request follows. A reply that breaks off is asked for once more. The run stops
+ * when another model takes over after a refusal.
  */
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { setTimeout } from "node:timers/promises";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  createAnthropicConversation,
-  createGeminiConversation,
-  createOpenAiConversation,
+  createLlmConversation,
   LlmResponseError,
   type LlmTurnResult,
-  type LlmUsage,
 } from "../app/src/agent/llmClient.ts";
+import { ProviderRequestError } from "../app/src/agent/providerFailure.ts";
 import { createAgentSessionState, type AgentToolResult } from "../src/agent/agentState.ts";
-import { executeAgentTool, AGENT_TOOLS } from "../src/agent/tools.ts";
-import { serializeAgentLog } from "../src/agent/toolTransport.ts";
+import {
+  executeAgentTool,
+  executeAgentToolAsync,
+  finishAfterFailures,
+  GENESIS_TOOLS,
+  withImageGen,
+  withReferences,
+} from "../src/agent/tools.ts";
+import { projectToolResult, serializeAgentLog } from "../src/agent/toolTransport.ts";
 import { validateGenesis } from "../src/agent/playtest.ts";
 import { createGenesisPrompt } from "../src/agent/prompt.ts";
 import { installBoilerplateSeed } from "../src/agent/baseTemplate.ts";
@@ -41,7 +51,8 @@ import {
   type ModelEffort,
 } from "../src/agent/modelEffort.ts";
 import { assertLiveRun, LiveRunRefused } from "./lib/live-guard.ts";
-import { requestCost, spentBefore } from "./lib/usage.ts";
+import { measuredCommit } from "./lib/agent-snapshot.ts";
+import { PaidReplies, spentBefore } from "./lib/usage.ts";
 
 const ANSI = {
   reset: "\x1b[0m",
@@ -103,9 +114,17 @@ function metrics(trace: TraceEntry[], elapsedMs: number, boot: AgentToolResult) 
   };
 }
 
-// Genesis has no live game; the full catalog stays advertised anyway since
-// read_room's live sections degrade cleanly without an attached game.
-const GENESIS_TOOLS = AGENT_TOOLS;
+/** What the app lets a new game use without reference art or a picture model. */
+const NEW_GAME_TOOLS = withImageGen(withReferences(GENESIS_TOOLS, undefined), false);
+
+/** Failures that pass by themselves, so that asking again can help. */
+const PASSING: Record<string, true> = {
+  "cut-off": true,
+  offline: true,
+  "rate-limit": true,
+  timeout: true,
+  unavailable: true,
+};
 
 interface CliArgs {
   template: string;
@@ -121,6 +140,8 @@ interface CliArgs {
   budgetUsd?: number;
   /** What the run before this one (--after) already took of that cap. */
   spentUsd?: number;
+  /** How long to wait before a reply that broke off is asked for again. */
+  retryWaitMs?: number;
 }
 
 function parseCliArgs(): CliArgs {
@@ -182,6 +203,12 @@ function parseCliArgs(): CliArgs {
       throw new LiveRunRefused(
         `Refusing to start: $${spentUsd.toFixed(2)} of $${budgetUsd} is already spent.`,
       );
+    // The first reply already writes over what is there.
+    const paidFor = [options["trace"], outDir].find((path) => path && existsSync(path));
+    if (paidFor)
+      throw new LiveRunRefused(
+        `Refusing to start: ${paidFor} holds an earlier run. Choose another name.`,
+      );
   }
 
   return {
@@ -199,14 +226,6 @@ function parseCliArgs(): CliArgs {
     maxTurns,
     ...(budgetUsd === undefined ? {} : { budgetUsd, spentUsd }),
   };
-}
-
-/** Stop a paid run once its requests have cost the cap. */
-function chargeBudget(args: CliArgs, spent: number, usage: LlmUsage) {
-  const total = spent + (requestCost(args.model, usage) ?? 0);
-  if (args.budgetUsd !== undefined && total >= args.budgetUsd)
-    throw new Error(`Budget reached: $${total.toFixed(4)} of $${args.budgetUsd} spent.`);
-  return total;
 }
 
 function loadTemplateText(nameOrPath: string): string {
@@ -230,7 +249,34 @@ async function runCliGenesis(): Promise<void> {
   const session = createAgentSessionState();
   const trace: TraceEntry[] = [];
   const started = performance.now();
+  const commit = measuredCommit();
   let runError: string | undefined;
+  let spentUsd = 0;
+  /** Write the trace and the game as they stand. */
+  const save = () => {
+    const boot = validateGenesis(session);
+    const summary = metrics(trace, performance.now() - started, boot);
+    const run = {
+      timestamp: new Date().toISOString(),
+      commit,
+      template: args.template,
+      provider: args.provider,
+      model: args.model,
+      genesisComplete: session.genesisComplete,
+      ...(runError ? { error: runError } : {}),
+      spentUsd,
+      metrics: summary,
+      trace,
+    };
+    mkdirSync(resolve(args.tracePath, ".."), { recursive: true });
+    writeFileSync(args.tracePath, JSON.stringify(run, null, 2));
+    if (args.outDir) {
+      mkdirSync(args.outDir, { recursive: true });
+      for (const [filename, content] of session.getFiles())
+        writeFileSync(join(args.outDir, filename), content);
+    }
+    return { boot, summary };
+  };
 
   if (args.provider === "stub") {
     console.log(`\n${ANSI.yellow}Running with offline deterministic stub...${ANSI.reset}`);
@@ -314,51 +360,27 @@ async function runCliGenesis(): Promise<void> {
       // stub above keeps its own intentional direct-authoring fixture.
       const seed = installBoilerplateSeed(session);
       const genesisPrompt = createGenesisPrompt(templateText, seed);
-      await runProviderGenesis(args, genesisPrompt, session, trace);
+      // Handled between two steps of the run, so no file is left half written.
+      process.once("SIGINT", () => {
+        runError = "Stopped with Ctrl-C.";
+        save();
+        console.error(`\n${runError} $${spentUsd.toFixed(4)} counted.`);
+        process.exit(130);
+      });
+      await runProviderGenesis(args, genesisPrompt, session, trace, (spent) => {
+        spentUsd = spent;
+        save();
+      });
     } catch (error) {
       runError = error instanceof Error ? error.message : String(error);
       trace.push({ turn: 0, type: "run_error", payload: { error: runError } });
       console.error(`${ANSI.red}${runError}${ANSI.reset}`);
     }
   }
-  const boot = validateGenesis(session);
-  const summary = metrics(trace, performance.now() - started, boot);
-
-  // Save trace
-  try {
-    const traceDir = resolve(args.tracePath, "..");
-    if (!existsSync(traceDir)) mkdirSync(traceDir, { recursive: true });
-    writeFileSync(
-      args.tracePath,
-      JSON.stringify(
-        {
-          timestamp: new Date().toISOString(),
-          template: args.template,
-          provider: args.provider,
-          model: args.model,
-          genesisComplete: session.genesisComplete,
-          ...(runError ? { error: runError } : {}),
-          metrics: summary,
-          trace,
-        },
-        null,
-        2,
-      ),
-      "utf-8",
-    );
-    console.log(`${ANSI.gray}Trace written to: ${args.tracePath}${ANSI.reset}`);
-  } catch (err) {
-    console.error(`Failed to write trace: ${String(err)}`);
-  }
-
-  if (args.outDir) {
-    const files = session.getFiles();
-    mkdirSync(args.outDir, { recursive: true });
-    for (const [filename, content] of files.entries()) {
-      writeFileSync(join(args.outDir, filename), content);
-    }
-    console.log(`${ANSI.green}Saved ${files.size} game files to: ${args.outDir}${ANSI.reset}`);
-  }
+  const { boot, summary } = save();
+  console.log(`${ANSI.gray}Trace written to: ${args.tracePath}${ANSI.reset}`);
+  if (args.outDir) console.log(`${ANSI.gray}Game written to: ${args.outDir}${ANSI.reset}`);
+  if (args.provider !== "stub") console.log(`This run cost $${spentUsd.toFixed(4)}.`);
 
   console.log(`${ANSI.gray}Metrics: ${JSON.stringify(summary)}${ANSI.reset}`);
   if (!session.genesisComplete || runError || !boot.success) {
@@ -371,35 +393,54 @@ async function runCliGenesis(): Promise<void> {
   }
 }
 
-/** Run the CLI's authoring loop through the same conversation transport as the app. */
+/**
+ * Run the CLI's authoring loop through the same conversation transport as the app. `keep` gets what
+ * the run has cost so far, after every reply and again after its tools.
+ */
 export async function runProviderGenesis(
   args: CliArgs,
   prompt: string,
   session: ReturnType<typeof createAgentSessionState>,
   trace: TraceEntry[],
+  keep: (spentUsd: number) => void = () => {},
 ): Promise<void> {
-  const config = {
-    provider: args.provider,
-    apiKey: args.apiKey,
-    model: args.model,
-    ...(args.effort === undefined ? {} : { effort: args.effort }),
-  };
-  const conversation =
-    args.provider === "anthropic"
-      ? createAnthropicConversation(config)
-      : args.provider === "gemini"
-        ? createGeminiConversation(config)
-        : createOpenAiConversation(config);
+  const replies = new PaidReplies(args.model);
+  const conversation = createLlmConversation({
+    config: {
+      provider: args.provider,
+      apiKey: args.apiKey,
+      model: args.model,
+      ...(args.effort === undefined ? {} : { effort: args.effort }),
+    },
+    run: replies,
+  });
+  conversation.setAvailableTools(NEW_GAME_TOOLS);
   let message: string | undefined = prompt;
-  let spent = args.spentUsd ?? 0;
-  let turn = 0;
-  while (turn < args.maxTurns && !session.genesisComplete) {
-    turn++;
+  /** A lost reply may be billed in full without a word about it, so it counts as the dearest one. */
+  let lostUsd = 0;
+  let dearestUsd = 0;
+  let again = false;
+  const spent = () => replies.spentUsd + lostUsd;
+  for (let turn = 1; turn <= args.maxTurns && !session.genesisComplete; turn++) {
+    const total = (args.spentUsd ?? 0) + spent();
+    if (args.budgetUsd !== undefined && total >= args.budgetUsd)
+      throw new Error(`Budget reached: $${total.toFixed(4)} of $${args.budgetUsd} spent.`);
     console.log(
       `\n${ANSI.bold}--- Turn ${turn} (${args.provider}: ${args.model}) ---${ANSI.reset}`,
     );
     const requestedAt = performance.now();
     const before = conversation.getTranscript().length;
+    const paid = spent();
+    const note = (payload: object) => {
+      const transcript = conversation.getTranscript().slice(before);
+      trace.push({
+        turn,
+        type: "model_output",
+        payload: { ...payload, costUsd: spent() - paid, transcript },
+        durationMs: performance.now() - requestedAt,
+      });
+      keep(spent());
+    };
     let response: LlmTurnResult;
     try {
       response =
@@ -407,39 +448,29 @@ export async function runProviderGenesis(
           ? await conversation.complete()
           : await conversation.sendUserMessage(message);
     } catch (error) {
-      if (error instanceof LlmResponseError) {
-        trace.push({
-          turn,
-          type: "model_output",
-          payload: {
-            usage: error.usage,
-            telemetry: error.telemetry,
-            error: error.message,
-            transcript: conversation.getTranscript().slice(before),
-          },
-          durationMs: performance.now() - requestedAt,
-        });
-        chargeBudget(args, spent, error.usage);
-      }
-      throw error;
+      const broken = error instanceof ProviderRequestError ? error : null;
+      // An answer with a status of its own was never written, so nothing of it is billed.
+      if (broken && broken.status === undefined)
+        lostUsd += Math.max(0, dearestUsd - (spent() - paid));
+      const { usage, telemetry } = error instanceof LlmResponseError ? error : {};
+      note({ usage, telemetry, error: error instanceof Error ? error.message : String(error) });
+      if (again || turn === args.maxTurns || !broken || !PASSING[broken.kind]) throw error;
+      again = true;
+      // The conversation holds the message already.
+      message = undefined;
+      console.log(`${ANSI.yellow}${broken.message} Asking once more...${ANSI.reset}`);
+      await setTimeout(args.retryWaitMs ?? 30_000);
+      continue;
     }
+    again = false;
     message = undefined;
-    trace.push({
-      turn,
-      type: "model_output",
-      payload: { ...response, transcript: conversation.getTranscript().slice(before) },
-      durationMs: performance.now() - requestedAt,
-    });
-    spent = chargeBudget(
-      args,
-      spent,
-      response.usage ?? {
-        input: 0,
-        output: 0,
-        cachedInput: 0,
-        cacheWriteInput: 0,
-      },
-    );
+    dearestUsd = Math.max(dearestUsd, spent() - paid);
+    note(response);
+    const other = [...replies.models].find((model) => model !== args.model);
+    if (other)
+      throw new Error(
+        `${other} took over from ${args.model} after a refusal. The run stops, because the game would no longer measure ${args.model}.`,
+      );
     if (response.text) console.log(`${ANSI.gray}${response.text}${ANSI.reset}`);
     if (response.toolCalls.length === 0) {
       console.log(`${ANSI.yellow}Model provided text without tool calls. Nudging...${ANSI.reset}`);
@@ -448,19 +479,24 @@ export async function runProviderGenesis(
       continue;
     }
     const results = [];
+    const failed: string[] = [];
     for (const tc of response.toolCalls) {
       console.log(`${ANSI.cyan}▶ [Tool Call] ${ANSI.bold}${tc.name}${ANSI.reset}`);
       const toolStarted = performance.now();
+      const waiting = tc.name === "finish" ? finishAfterFailures(failed) : undefined;
       const toolRes: AgentToolResult = session.genesisComplete
         ? { success: false, error: "Not executed: genesis was completed earlier in this response." }
-        : GENESIS_TOOLS.some((tool) => tool.name === tc.name)
-          ? executeAgentTool(session, tc.name, tc.input)
-          : { success: false, error: `Tool ${tc.name} is unavailable during genesis.` };
+        : waiting
+          ? { success: false, error: waiting }
+          : await executeAgentToolAsync(session, tc.name, tc.input, {
+              allowedTools: NEW_GAME_TOOLS,
+            });
       if (toolRes.success) {
         console.log(
           `  ${ANSI.green}✔ ${tc.name} succeeded${ANSI.reset} ${ANSI.gray}${JSON.stringify(toolRes.details || {})}${ANSI.reset}`,
         );
       } else {
+        if (!toolRes.details?.["gameTestsFailed"]) failed.push(tc.name);
         console.log(`  ${ANSI.red}✖ ${tc.name} failed: ${toolRes.error}${ANSI.reset}`);
         console.log(`  ${ANSI.gray}Args: ${JSON.stringify(tc.input, null, 2)}${ANSI.reset}`);
       }
@@ -470,9 +506,13 @@ export async function runProviderGenesis(
         durationMs: performance.now() - toolStarted,
         payload: JSON.parse(serializeAgentLog({ tool: tc.name, args: tc.input, result: toolRes })),
       });
-      results.push({ toolCallId: tc.id, result: toolRes });
+      results.push({
+        toolCallId: tc.id,
+        result: projectToolResult(toolRes, session.diagnostics),
+      });
     }
     conversation.appendToolResults(results);
+    keep(spent());
   }
 }
 

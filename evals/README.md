@@ -51,8 +51,10 @@ set and a local server in the provider's place to prove nothing is sent. The cap
 is charged from provider usage at the model's list price and stops the run once
 spent. It is checked after each reply, so the last one can pass it. To put two new games
 on one cap, give the second `npm run eval:genesis` run `--after <trace>` of the first: it
-starts only when that run finished its game, and with what that run left. The runner headers document their options: [genesis](genesis-cli.ts) and
-[picture fidelity](picture-fidelity.ts).
+starts only when that run finished its game, and with what that run left. A new-game run writes its
+trace and its game after every reply, so one that ends early keeps what was paid for. It stops when
+another model takes over after a refusal, and its trace names the commit it measured. The runner
+headers document their options: [genesis](genesis-cli.ts) and [picture fidelity](picture-fidelity.ts).
 
 The Agent, reference art and prompt-cache benchmarks open the app's own Agent on a
 game held in memory (`lib/app-agent.ts`), and the app's room builder for missing rooms.
@@ -94,7 +96,8 @@ clients, including caching, thinking, compaction and model token limits. Their
 `--effort` option overrides the production model default. Genesis traces carry
 normalized usage, request telemetry and the added provider transcript items.
 `tests/runner-clients.test.ts` checks their request settings, conversation prefixes
-and per-request budget charging with mocked providers.
+and per-request budget charging with mocked providers. `tests/paid-genesis.test.ts` checks that a
+new-game run asks as the app does, counts every reply and loses none.
 Picture evaluation reads a local reference, asks for an art-direction brief,
 recreates the scene through the picture tool, and compares the results. The edit
 benchmark measures a requested change against the original scene. `--provider fake`
