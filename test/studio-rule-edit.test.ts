@@ -616,9 +616,10 @@ describe("rule edits on the tutorial", () => {
     const shipped = TUTORIAL_LOGIC_SOURCES[2]!;
     assert.ok(shipped.includes(EXITS));
     const source = shipped.replace(EXITS, ANNOTATED);
-    // Annotations are comments: the annotated text assembles to the shipped bytes.
+    // Annotations are comments: the annotated text assembles to the shipped bytes,
+    // in the form of conditions the tutorial was released with.
     assert.deepEqual(
-      assembleLogic(source, { dictionary: session.sources.words }).payload,
+      assembleLogic(source, { dictionary: session.sources.words, repeatTests: true }).payload,
       session.container.getResource("logic", 2),
     );
     assert.deepEqual(
