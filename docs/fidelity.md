@@ -4683,9 +4683,19 @@ read byte-exact from the hash-pinned data segments.
   when col ≥ width the last space is overwritten with '\n' (space consumed,
   excluded from maxLength) and all leading spaces of the continuation are
   stripped; no space on the line → '\n' inserted at the width (hard split).
-  Escape char is a global (e.g. kq3 DS:0xD0D, default '\\'; show.obj sets '@').
   Engine: wrapLines consumes the break space and strips continuation spaces the
   same way across all twenty profiles.
+- **F-text-12 (fact on PC; engine diverges).** The formatter copies the character after an escape
+  character as it stands, so `100\%` prints as `100%` and `\|` as `|`. The test comes before the
+  one for `%`: `mov al,[si] / cmp al,[escape] / jnz / inc si / mov al,[si] / mov [di],al` at
+  2.089 `0x1e44`, 2.230 `0x1d86`, 2.272 `0x1e22`, 2.411 `0x1f76`, 2.439 `0x1f84`, 2.440
+  `0x1f8c`, 2.903 `0x1fc2`, 2.915 `0x1fc7`, 2.917 and 2.936 `0x1fc9`, 3.002.086 `0x2282`,
+  3.002.102/3.002.107 `0x2298` and 3.002.149 `0x2237`. The byte ships as a backslash (2.936
+  `DS:0x0d15`). Three routines set it to `@` while they show a message that holds a file path:
+  restore, save and the "Can't find" prompt (2.936 `0x252f`, `0x2769`, `0x314c`). Engine: it
+  prints the backslash and reads the `%` after it as a code. 63 messages of Police Quest 1 hold
+  the escape, and a few of Gold Rush, Space Quest 1 and Space Quest 2. Amiga and IIgs were not
+  read for this.
 - **F-text-02 (fact; engine matches).** Status line (PC WriteStatus: 2.001
   0x2e2e, 2.089 0x2dee, 2.230 0x3169, 2.272 0x31f7, 2.411 0x33dd, 2.440 0x33eb,
   2.903 0x34b6, 2.917/2.936 0x34bd, 3.002.086 0x385a, 3.002.102/3.002.107
@@ -8233,6 +8243,41 @@ rerun as new discoveries.
 | Follow retries and older profiles      | The movement audit executes signed retry edges and stationary RNG rejection/call counts across the listed v2/v3 builds. Earlier profiles absent from that matrix remain unverified; no new profile distinction was inferred.                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Chip and device semantics              | [Original sound execution](#signed-adjustment-and-device-2-edges) covers byte arithmetic and device-2 edges in four builds. TI documentation establishes programming formats, but zero-divisor and undocumented continuation behavior across chip variants still require independent hardware evidence.                                                                                                                                                                                                                                                                                                                                                                               |
 | Rare edge behaviors on unusual input   | Documented divergences in `F-motion-07` (`direction > 8` table overread), `F-motion-12` (`FindPosn` spiral exhaustion), `F-motion-16` (`Error(errNum, errVal)` `longjmp` recovery and `loop == loopCnt` overread) and `F-Parser-09` (`word.to.string` index `>= 10` `DS` overread): opcode `0x74` (`word.to.string`) is absent from all 2,425 decoded `LOGIC` resources across the 25 unpacked AGI fixtures, while runtime reachability of the three motion/view edges is not established by static scan (with unreadable `LOGIC` entries and `// !!` decoding warnings listed in `F-motion-07`); safe fallbacks are kept and raw overreads / `longjmp` / hang behavior are deferred. |
+
+#### Open differences on unusual scripts and files
+
+These differences were found by reading the PC code. Each instruction was read
+again at the address given, in the builds named: 2.936 (KQ3), 2.917 (KQ1),
+3.002.086 (KQ4) or the 2.001 booter. Other builds, the Amiga and the IIgs were
+not read again, no original routine was run, and the engine column comes from
+its source. A correct script rarely meets one. Check the other builds before
+changing the engine.
+
+| Subject                                                     | Original                                                                                                                                                | Engine                                                  |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `set.view`, `add.to.pic` with a view that is not loaded     | Error 3, and nothing is loaded (2.936 `0x3aef..0x3b08`)                                                                                                 | Loads the view and adds it to the discard order         |
+| `draw.pic`, `overlay.pic` with a picture that is not loaded | Error 18 (2.936 `0x4adb..0x4aed`, `0x4b43..0x4b55`)                                                                                                     | Draws it from the game's files                          |
+| `discard.pic` with a picture that is not loaded             | Error 21 (2.936 `0x4bd6..0x4be8`)                                                                                                                       | Does nothing                                            |
+| `last.cel` before any `set.view`                            | Reads through an empty pointer (2.936 `0x3dc4..0x3dd1`)                                                                                                 | Stores 0, or view 0's last cel when that view is loaded |
+| `number.of.loops` after `discard.view`                      | Keeps the count of the discarded view (2.936 `0x3eb1`)                                                                                                  | Stores 0                                                |
+| Object numbers past the table                               | The table holds the OBJECT header's third byte plus one records; only `draw` (error 19) and `erase` (error 12) check (2.936 `0x0fe2..0x1040`, `0x0a1e`) | 256 records, all valid                                  |
+| `goto` past the end of a LOGIC                              | Runs the bytes that follow in memory (2.936 `0x2957`)                                                                                                   | Returns                                                 |
+| Controllers 50 to 255                                       | The array has 50 bytes and the test reads past it (2.936 `0x0931`, `0x4c2b`)                                                                            | 256 controllers                                         |
+| Controllers after `save.game` or a cancelled restore        | Kept; only a successful restore clears them (2.936 `0x267d`)                                                                                            | Cleared                                                 |
+| Rows cleared by `prevent.input` and `status.line.off`       | Black spaces, through BIOS interrupt 10h function 6 (2.936 `0x3884`, `0x3567`, `0x2bf5`)                                                                | Empty cells that let the picture through                |
+| `clear.lines`, `clear.text.rect`                            | In graphics mode any color but 0 fills white, and 0 fills black; the text color plays no part (2.936 `0x7739`, `0x778e`, `0x78b5..0x78c5`)              | Fills with the color given                              |
+| `show.pic` in text mode                                     | Draws the picture over the text (2.936 `0x4b87..0x4b9d`, `0x557e`)                                                                                      | Leaves the text                                         |
+| Text rows before the first `configure.screen`               | Picture at row 0, input at 23, status at 21 (2.936 `DS:0x05dd`, `0x05d5`, `0x05db`)                                                                     | 1, 22 and 0                                             |
+| `get.string` with a row of 25 or more                       | Leaves the cursor where it was (2.917 `0x0ca7`)                                                                                                         | Uses the input row, column 0                            |
+| `get.num`                                                   | Takes three digits and shows them as typed (2.917 `0x717c`, `0x0e3e`)                                                                                   | The app takes four, and shows the stored byte           |
+| Restoring an object whose view was not reloaded             | Skips it, so it keeps the pointers from the save (2.936 `0x6945..0x6975`)                                                                               | Loads the view                                          |
+| A save with a short object block                            | The remaining objects keep their state (2.936 `0x26d2..0x2713`)                                                                                         | They are reset                                          |
+| Two `set.key` mappings of one key                           | Each takes a slot (2.936 `0x4c6f..0x4c97`)                                                                                                              | The second replaces the first                           |
+| The tick count in a save                                    | Counts timer interrupts, about 20 a second, also while paused (2.936 `0x7f01`)                                                                          | Counts logic cycles, except on 2.001                    |
+| An OBJECT file stored the other way (plain or encoded)      | Always decoded (2.917 `0x0fd3`, 3.002.086 `0x1212`)                                                                                                     | Reads it whichever way its table fits                   |
+| No OBJECT file                                              | Asks for the disk again or quits (2.917 `0x312e..0x315f`)                                                                                               | Starts with 21 object records                           |
+| A damaged compressed resource                               | Unpacked unchecked; only a wrong length asks for the disk again (3.002.086 `0x0864..0x094b`, `0x32f4`, `0x3342`)                                        | Refused with an error                                   |
+| Conditions `0x10` to `0x12` on 2.001                        | Error 15 (2.001 `0x0a0e`)                                                                                                                               | Runs them                                               |
 
 The shared object parameter bank at `0x27..0x2a` is already evidenced; it does
 not prove the remaining flags or full-machine save reconstruction across arbitrary games.
