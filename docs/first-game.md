@@ -1,36 +1,172 @@
 # Build your first game
 
-Open [AGI IS HERE](https://agi.monotio.com/) and choose **Make a new game**.
-Enter a name, select **Starter**, then choose **Start building**. Your hero starts
-in the Meadow, with the game running beside the parts list.
+You will build a small adventure called The Red Door. A cottage is locked. The key lies under a
+flower pot in the garden next door. Find it, open the red door, and you have won.
 
-1. Open **Meadow → PICTURE** in the parts list. Select the first item (the sun),
-   give the canvas keyboard focus, and press the down arrow to move it.
-   **Draft saved** confirms browser storage; the game keeps its last update. Click the top-bar room action:
-   it shows a filled update icon, with the tooltip **Update and restart Meadow**. The game now shows your edit. **Undo** reverses it; update again to
-   apply the reversal.
-2. Open **Meadow → LOGIC**. Find the reply beginning “You stand in a sunny
-   clearing” and replace that message with “Welcome to my first game.” Click
-   **Update and restart Meadow**, then focus the game and type `look`. Your new
-   reply appears. Press Enter to dismiss it. A source error appears in
-   **Problems** and leaves the last working build running.
-3. Open the hero under **VIEWS**. Use **Pencil** to change a pixel in a cel,
-   then **Update and restart Meadow**. Move the hero in the game to see its
-   animation. **Focus** expands the editor; toggle it again or press Escape
-   twice to return to the workspace.
-4. Open **WORDS** and enter `look at the tree` in the sentence tester to see
-   its meanings. Return to Meadow's LOGIC and choose **Add → Answer a
-   sentence**. Enter `hello` and a reply, then choose **Add**. Update,
-   focus the game and type `hello` to see the reply.
-5. Click **Saved** to open **History**. Enter a **Version name** and choose
-   **Name this version** to name a checkpoint. Naming waits for the visible
-   edits to save, including source with errors. Undo and Redo work across editors.
-6. Switch to **Play** for the game at full size. Open **Settings → This game →
-   Download…**. Drafts stay in this browser. Update the game first to include
-   those edits. Choose **Project file** for a private backup with your last update and
-   available chats, images and progress, or **Playable game** for AGI resources
-   to share. Either ZIP opens again with **Add game**.
+You build it by hand, with the mouse and a little typing. It is free, there is no account to make,
+and a computer with a keyboard works best. Every part ends with something to try, and the game saves
+as you go, so you can stop after any part. The game stays in this browser: on a shared computer,
+[keep a copy](#7-play-it-keep-it-and-share-it) before you leave.
 
-Continue with the [Create workspace guide](create.md) or the
-[LOGIC language reference](logic-language.md). **Agent** can help when you connect
-a provider; **Review** lets you inspect and approve its proposed changes.
+1. [Start the game](#1-start-the-game)
+2. [Change the picture](#2-change-the-picture)
+3. [Draw a second room](#3-draw-a-second-room)
+4. [Join the two rooms](#4-join-the-two-rooms)
+5. [Hide a key](#5-hide-a-key)
+6. [Open the red door](#6-open-the-red-door)
+7. [Play it, keep it and share it](#7-play-it-keep-it-and-share-it)
+
+## 1. Start the game
+
+Open [AGI IS HERE](https://agi.monotio.com/) and choose **Make a new game**. Type the name
+`The Red Door`, pick **Starter** and choose **Start building**.
+
+You are now in **Create**. The list on the left holds the parts of the game, and the game itself
+runs beside it.
+
+- **ROOMS** are the places. Your game has one, called Meadow. Each room has a **PICTURE**, which is
+  how it looks, and a **LOGIC**, which is what happens there.
+- **VIEWS** are things that move, like your hero.
+- **OBJECTS** are things to carry. **WORDS** are the words the game understands.
+
+**Try it:** click the game, press an arrow key to walk, and press it again to stop. Type `look` and
+press Enter. Press Enter again to close the message.
+
+## 2. Change the picture
+
+1. Under Meadow, click **clearing_pic · PICTURE 1**.
+2. The picture opens on the right. Click the sun in it, and drag it to another place in the sky.
+
+The running game still shows the old sun. The button in the top bar, called **Meadow**, is lit
+because your change is waiting. Click it. It puts your change in the game and starts the room again.
+
+![The Meadow picture open beside the running game, with the sun selected](media/first-game-sun-1.3.png)
+
+You will use that button a lot. It has the name of the room you are working on, so the name changes
+when you open another room. **Undo**, the arrow to the right of it, takes back a change.
+
+## 3. Draw a second room
+
+1. Point at **ROOMS** and click **+**. Type `Garden` and press Enter. A white picture opens.
+2. Choose the **Line** tool. Click the left edge of the picture and then the right edge, a bit above
+   the middle. Click **Done**. This is where the sky meets the grass.
+3. Choose the **Fill** tool, the paint bucket. Pick light blue and click above the line. Pick light
+   green and click below it.
+4. Choose the **Rectangle** tool and tick **Filled**. Pick brown and drag a small flower pot on the
+   grass.
+5. Open the **Add** menu above the picture and choose **Place hero**. A small box opens. Click
+   **Place hero** in it.
+6. Click the lit button in the top bar. It now says **Garden**.
+
+![The Garden picture with sky, grass and a brown flower pot](media/first-game-garden-1.3.png)
+
+**Try it:** your hero stands in the Garden. Click the game and walk around.
+
+## 4. Join the two rooms
+
+A door is a box on the screen. When the hero walks into the box, the other room opens.
+
+1. Under Meadow, click **first_room · LOGIC 1**. Open the **Add** menu above it and choose
+   **Door**.
+2. In the running game, drag a tall, thin box down the right edge, over the grass. Click **Done**.
+3. A box opens and asks where the door goes. Click **Garden** in it, then **Add**.
+4. Under Garden, click **LOGIC 2**. Choose **Add → Door** again. This time, drag the box down the
+   left edge. Click **Done**, and in the box that opens **Meadow** and **Add**.
+5. Click the lit button in the top bar.
+
+**Try it:** walk out on one side and back on the other.
+
+## 5. Hide a key
+
+First, make the key.
+
+1. Find **OBJECTS** further down the list of parts, point at it and click **+**.
+2. A row called **Object** opens. Type `key` over that name. Under **Room**, choose
+   **Garden · Room 2**.
+
+Next, let the player find it. You decide what the game answers.
+
+3. Go back to Garden's **LOGIC 2**. Choose **Add → Answer a sentence**. When the player types
+   `look`, answer `A quiet garden. A brown flower pot stands in the grass.` Choose **Add**.
+4. Do it again for `look pot`: `Something shiny is under the pot. It is a key!`
+5. And again for `get key`: `You lift the pot and take the key.`
+
+The last answer only talks about the key. One line of LOGIC gives it to the player.
+
+6. In **LOGIC 2**, find the answer you just made. Click at the end of the line that starts with
+   `if (said("get", "key"))`, press Enter, and type `get(i0);`. It should look like this:
+
+   ```agi
+   if (said("get", "key")) {
+     get(i0);
+     print("You lift the pot and take the key.");
+   }
+   ```
+
+   `i0` means Object 0, the first object in the list. That is your key.
+
+7. Click the lit button in the top bar.
+
+![The three answers in the Garden's LOGIC, and the game saying that the hero takes the key](media/first-game-key-1.3.png)
+
+**Try it:** click the game and type `look`, then `look pot`, then `get key`. Remember to press Enter
+to close each message.
+
+If a word gets a red line under it, something is missing there, often a `;` or a `"`. Compare it
+with the code above. Until you have fixed it, the game keeps running the last version that worked.
+
+## 6. Open the red door
+
+The last room is the inside of the cottage, and the end of the game.
+
+1. Point at **ROOMS**, click **+** and name the room `Cottage`. Choose the **Fill** tool, pick brown
+   and click the picture. Draw more if you like: a table, a window, a cat.
+2. Under Cottage, click **LOGIC 3**. Click at the end of the line `show.pic();`, press Enter and
+   type:
+
+   ```agi
+   print("You are home. The end.");
+   ```
+
+3. Under Meadow, click **first_room · LOGIC 1**. Find the line that starts with
+   `if (said("open", "door"))` and select all of that line, which takes up two rows.
+   Copy this, and paste it in its place:
+
+   ```agi
+   if (said("open", "door")) {
+     if (has(i0)) {
+       print("The key turns and the red door opens.");
+       new.room(3);
+     } else {
+       print("The cottage door is locked.");
+     }
+   }
+   ```
+
+   `has(i0)` asks whether the player carries the key. If so, `new.room(3)` goes to Room 3, your
+   Cottage. If not, the part after `else` runs.
+
+4. Click the lit button in the top bar.
+
+## 7. Play it, keep it and share it
+
+Click **Play** in the top bar. The game fills the screen and starts the way a player will see it.
+Type `open door`: it is locked. Walk to the Garden, get the key, walk back and open the door again.
+You are home.
+
+Now let someone else try. Watch, and keep quiet: whatever they type that your game cannot answer is
+your next idea. Go back to **Create** to add it.
+
+Your game is stored in this browser, on this computer. Open **Settings → This game → Download…** to
+keep a copy or give one away. **Project file** is your backup, with everything you need to go on
+building. **Playable game** is for a friend to play. **Add game** on the first page opens both.
+
+## What to do next
+
+- Your hero marches on the spot in the Garden.
+  [Stand still when the hero stops](logic-cookbook.md#stand-still-when-the-hero-stops) fixes that,
+  and the rest of the [LOGIC cookbook](logic-cookbook.md) has points, timers, traps and more.
+- Open **hero_view** under **VIEWS** and use the **Pencil** to give your hero a hat.
+- Click **Saved** in the top bar to open **History**, which has every earlier version of your game.
+- The [Create guide](create.md) describes every editor, and the
+  [LOGIC reference](logic-language.md) lists every command.
