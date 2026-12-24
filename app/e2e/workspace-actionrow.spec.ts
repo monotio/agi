@@ -7,7 +7,7 @@ import {
   workspaceDocument,
 } from "./workspaceShared.ts";
 
-const helpers = ["Place hero", "Answer a sentence", "Door", "Sound when…"];
+const helpers = ["Place hero", "Answer a sentence", "Door", "Thing to pick up", "Sound when…"];
 test.describe.configure({ mode: "parallel" });
 
 for (const [width, height] of [
