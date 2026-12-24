@@ -284,13 +284,6 @@ const shareFile = computed(() => shareFileBase(shareGame.value, shareRoom.value)
 const lesson = useStudioLesson(() => lessonSession);
 watch(
   () => lessonSession,
-  (session) => {
-    if (session && window.innerWidth <= 600) side.value = "inspector";
-  },
-  { immediate: true },
-);
-watch(
-  () => lessonSession,
   () =>
     lesson.check({
       kind: "picture",
@@ -570,9 +563,13 @@ const standIn = useStandInProbe({
   profile: () => profile,
   priorityBase: () => priorityBase,
 });
+/** The stand-in reads out in Views: placing it opens the tab, putting it away returns. */
+let sideBefore = "items";
 watch(standIn.active, (on) => {
-  if (on && (side.value === "views" || window.innerWidth <= 600)) side.value = "inspector";
+  if (on) sideBefore = side.value;
+  if (on || side.value === "views") side.value = on ? "views" : sideBefore;
 });
+const showsViews = computed(() => figures.length > 0 || standIn.active.value);
 /** The priority-plane item under a cell, named for the probe's verdict. */
 const describeCell = (x: number, y: number): string | undefined => {
   const id = doc.rowAt(x, y, "priority");
@@ -667,7 +664,6 @@ watch(
     fillAdvice.value?.notice.summary,
     lens.value,
     tools.insertion.value.index,
-    figures.length,
   ],
   () => void optionsFold.refit(),
   { flush: "post" },
@@ -997,17 +993,6 @@ function onKeyup(event: KeyboardEvent): void {
           />
         </Teleport>
         <span class="studio__spacer"></span>
-        <label v-if="figures.length > 0" class="studio__views-slider"
-          >Views
-          <input
-            v-model.number="viewOverlayOpacity"
-            type="range"
-            min="0"
-            max="100"
-            aria-label="Views"
-          />
-          <output>{{ viewOverlayOpacity }}%</output>
-        </label>
         <UiSegmented
           v-model="lens"
           size="sm"
@@ -1162,11 +1147,18 @@ function onKeyup(event: KeyboardEvent): void {
         :options="[
           { value: 'items', label: 'Items' },
           { value: 'inspector', label: 'Inspector' },
-          ...(figures.length > 0 ? [{ value: 'views', label: 'Views' }] : []),
+          ...(showsViews ? [{ value: 'views', label: 'Views' }] : []),
         ]"
       />
+      <!-- A lesson's card stays in sight in every tab, off the stage. -->
+      <LessonCard
+        v-if="lesson.session.value"
+        class="studio__lesson"
+        :session="lesson.session.value"
+        :outcome="lesson.outcome.value"
+      />
       <StudioViewsPanel
-        v-if="figures.length > 0"
+        v-if="showsViews"
         v-show="side === 'views'"
         class="studio__views"
         :figures
@@ -1176,7 +1168,15 @@ function onKeyup(event: KeyboardEvent): void {
         @reset="resetFigure"
         @copy="copyFigureSpot"
         @reveal="(line) => emit('reveal-figure', line)"
-      />
+      >
+        <!-- On the art, only the stand-in and its handle. -->
+        <StandInReadout
+          v-if="standIn.active.value"
+          :probe="standIn"
+          :describe-cell="describeCell"
+          :labels="probeLabels"
+        />
+      </StudioViewsPanel>
       <ItemList
         v-show="side === 'items'"
         v-model:filter="filter"
@@ -1205,10 +1205,7 @@ function onKeyup(event: KeyboardEvent): void {
       />
       <PixelInspector
         class="studio__inspector"
-        :class="{
-          'is-compact':
-            !selectedRow && lens !== 'priority' && !lesson.session.value && !standIn.active.value,
-        }"
+        :class="{ 'is-compact': !selectedRow && lens !== 'priority' }"
         :row="selectedRow"
         :commands="readout.commands.value"
         :colours="drawn('visual')"
@@ -1228,21 +1225,6 @@ function onKeyup(event: KeyboardEvent): void {
         @seek="seek"
         @select="selectedId = $event"
       >
-        <template #lead>
-          <!-- The lesson's card docks at the top of the inspector, off the stage. -->
-          <LessonCard
-            v-if="lesson.session.value"
-            :session="lesson.session.value"
-            :outcome="lesson.outcome.value"
-          />
-          <!-- The probe's readout docks here too: on the art, only the standIn and its handle. -->
-          <StandInReadout
-            v-if="standIn.active.value"
-            :probe="standIn"
-            :describe-cell="describeCell"
-            :labels="probeLabels"
-          />
-        </template>
         <template #editor>
           <StudioGroupEditor
             v-if="editing.several.value && editing.editableItems.value.length > 1"
@@ -1578,6 +1560,10 @@ function onKeyup(event: KeyboardEvent): void {
   flex-shrink: 0;
   margin: var(--space-2);
 }
+.studio__lesson {
+  max-height: 60%;
+  overflow: auto;
+}
 .studio__side > .item-list,
 .studio__side > .inspector {
   flex: 1;
@@ -1640,7 +1626,7 @@ function onKeyup(event: KeyboardEvent): void {
     display: grid;
     min-height: auto;
     grid-template-rows: repeat(2, var(--bar-control));
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: auto minmax(0, 1fr);
     gap: var(--space-1) var(--space-3);
   }
   .studio .studio__options > :first-child {
@@ -1700,19 +1686,6 @@ function onKeyup(event: KeyboardEvent): void {
   }
 }
 
-.studio__views-slider {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--ink-2);
-  font-size: var(--text-xs);
-}
-.studio__views-slider input {
-  width: 76px;
-}
-.studio__views-slider output {
-  min-width: 3ch;
-}
 @media (max-height: 800px) {
   .studio :deep(.tool-rail__tool .ui-icon-btn) {
     width: var(--control-h-sm);
