@@ -71,14 +71,15 @@ describe("palette context", () => {
   for (const lens of ["visual", "priority"] as const) {
     for (const selected of [false, true]) {
       it(`${lens}, selection ${selected}: each tool exposes its usable values`, () => {
-        for (const tool of ["line", "rect", "polygon", "fill", "brush"] as const)
+        // Drawing, and picking up a colour to draw with, are about the next shape.
+        for (const tool of ["line", "rect", "polygon", "fill", "brush", "pipette"] as const)
           assert.deepEqual(paletteContext(tool, lens, selected), { action: "draw", lens });
-        assert.deepEqual(paletteContext("select", lens, selected), {
-          action: selected ? "recolour" : "hint",
-          lens,
-        });
-        for (const tool of ["point", "pipette", "hand", "walk", "door", "edge"] as const)
-          assert.deepEqual(paletteContext(tool, lens, selected), { action: "hint", lens });
+        // Every other tool works on the selection while there is one.
+        for (const tool of ["select", "point", "hand", "walk", "door", "edge"] as const)
+          assert.deepEqual(paletteContext(tool, lens, selected), {
+            action: selected ? "recolour" : "draw",
+            lens,
+          });
       });
     }
   }
@@ -157,14 +158,14 @@ for (const [lens, ids, patch, message] of [
     }
   });
 }
-it("a drawing tool changes future drawing, while an idle tool leaves it alone", () => {
+it("with nothing selected a colour is the next shape's, whichever tool is held", () => {
   const s = setup("visual", []);
   try {
     s.palette.choose({ visual: 4 });
-    assert.equal(s.current.value.visual, 0);
-    s.tool.value = "brush";
-    s.palette.choose({ visual: 4 });
     assert.equal(s.current.value.visual, 4);
+    s.tool.value = "brush";
+    s.palette.choose({ visual: 2 });
+    assert.equal(s.current.value.visual, 2);
     assert.equal(s.draft.history.value.past.length, 0);
   } finally {
     s.stop();

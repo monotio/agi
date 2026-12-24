@@ -38,14 +38,15 @@ for (const width of [1063, 390]) {
     }) => {
       const studio = await picture(page);
       const strip = studio.locator(".workspace-palette");
-      // With nothing to paint or recolour, the strip collapses so the canvas keeps the space.
-      await expect(strip).toHaveText("");
-      await expect(strip.getByRole("radio")).toHaveCount(0);
-      await expect(studio.getByTestId("studio-value-visual")).toBeDisabled();
-      expect((await strip.boundingBox())!.height).toBe(0);
-      await studio.locator('button[data-tool="brush"]').click();
+      // The colours stay in one place: with nothing selected they are the next shape's.
       await expect(strip.getByRole("radiogroup", { name: "Palette", exact: true })).toBeVisible();
-      expect((await strip.boundingBox())!.height).toBeGreaterThan(0);
+      const place = await strip.boundingBox();
+      const next = studio.getByTestId("studio-value-visual");
+      await strip.getByRole("radio", { name: "Colour 6: brown", exact: true }).click();
+      await expect(next).toHaveAttribute("data-value", "6");
+      await studio.locator('button[data-tool="brush"]').click();
+      await expect(next).toHaveAttribute("data-value", "6");
+      expect(await strip.boundingBox()).toEqual(place);
       const scrubber = studio.getByTestId("studio-scrubber");
       await expect(scrubber).toBeVisible();
       const box = (await strip.boundingBox())!;

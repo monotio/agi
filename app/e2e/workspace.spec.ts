@@ -1208,7 +1208,7 @@ for (const size of [{ width: 1440, height: 900 }]) {
     expect(footer.y + 1).toBeGreaterThanOrEqual(paletteBox.y + paletteBox.height);
     await expect(studio.getByTestId("studio-value-priority")).toBeVisible();
     await expect(studio.getByTestId("studio-value-priority")).toHaveText("None");
-    await expect(studio.getByTestId("studio-value-priority")).toBeDisabled();
+    await expect(studio.getByTestId("studio-value-priority")).toBeEnabled();
     await studio.getByTestId("explain-drawing-priority").click();
     await expect(page.getByTestId("explain-pop")).toContainText("drawing tools");
     await page.keyboard.press("Escape");
