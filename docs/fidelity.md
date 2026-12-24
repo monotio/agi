@@ -910,10 +910,13 @@ has changed, the next tick starts a fresh pass in the same room with the same
 variables. After five seconds without a sound to wait for, the page names the
 outermost LOGIC that repeats. A healthy pass can be named too: polled slowly, one
 that plays many short sounds starts the next before each poll ends. So the name
-changes nothing in the game. Create opens from Play and runs that same game on, and
-Play takes it back, inside the pass or where the pass returned. If an edit has ended
-the pass, Play goes on from the moment Create opened, without the pass. A text screen
-or a window left up keeps no such moment, so after that edit Play asks for a restart.
+changes nothing in the game. Create opens on the game as it stands, and Play returns
+to the moment Create opened, whatever happened in Create: the player's variables are
+kept and a fresh pass starts in the same room. What the first pass did before it
+repeated can therefore happen twice. The return saves no progress until the game
+reaches its next boundary, so a reload of a game that is stuck again opens the
+progress from before the first pass. A text screen or a window left up keeps no
+such moment, so Play asks for a restart.
 
 **Tests:** [unending-pass.test.ts](../test/unending-pass.test.ts) (the pause, the
 sound wait and edits),

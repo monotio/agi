@@ -6,6 +6,7 @@
  * context and returns fresh numbers; nothing here mutates the container or
  * the bindings record, and a failed call reserves nothing.
  */
+import { readableResources } from "../container/container.ts";
 import { inspectLogicResource } from "../logic/disassembler.ts";
 import { actionSpec, conditionSpec } from "../logic/opcodes.ts";
 import { parseView } from "../view/view.ts";
@@ -64,9 +65,7 @@ function occupiedIds(
       );
     return used;
   }
-  for (let num = 0; num < 256; num++) {
-    const payload = context.container.getResource("logic", num);
-    if (!payload) continue;
+  for (const [num, payload] of readableResources(context.container, "logic")) {
     const decoded = inspectLogicResource(payload, {
       profile: context.profile,
       dictionary: context.dictionary,
@@ -111,15 +110,12 @@ function occupiedIds(
         reserveFormattedVariables(message ?? "", used, warnings);
   }
   if (kind === "variable") {
-    for (let num = 0; num < 256; num++) {
-      const payload = context.container.getResource("view", num);
-      if (payload)
-        reserveFormattedVariables(
-          parseView(payload, context.profile).description ?? "",
-          used,
-          warnings,
-        );
-    }
+    for (const payload of readableResources(context.container, "view").values())
+      reserveFormattedVariables(
+        parseView(payload, context.profile).description ?? "",
+        used,
+        warnings,
+      );
     for (const item of readInventoryObjects(context.container.files.get("OBJECT"), context.profile))
       reserveFormattedVariables(item.name, used, warnings);
   }

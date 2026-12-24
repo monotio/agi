@@ -54,6 +54,7 @@ export function newRunSession(now: number): RunSession {
       lastAutosaveCycle: -1,
       lastPatchGeneration: 0,
       checkpointDue: false,
+      heldCycle: -1,
     },
     presentation: {
       recentRing: new FrameRing(100),

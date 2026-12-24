@@ -1,5 +1,4 @@
 import { observeSentence } from "./missedSentences.ts";
-import { followStuckGame } from "./resumePoint.ts";
 import { interpreterFailed } from "./unbuiltRoom.ts";
 /**
  * The worker's timers: the 60 Hz host-poll interval and the sound clock
@@ -311,7 +310,6 @@ export function createCycle(ctx: WorkerContext) {
     // arrived between two polls.
     ctx.fns.releaseTyping();
     reportRepeatingLogic(now, ctx.run.engine);
-    followStuckGame(ctx);
     if (now - ctx.run.cycle.lastCycleReportAt >= CYCLE_REPORT_MS) {
       ctx.run.cycle.lastCycleReportAt = now;
       const scalars = ctx.run.engine.readState();
@@ -331,10 +329,14 @@ export function createCycle(ctx: WorkerContext) {
       ctx.fns.autosave(false);
   }
 
-  /** The timers outlive an unbuilt room, so a Launch out of it runs. */
+  /**
+   * The game cannot go on from here, so the autosave from before it stays the one to resume.
+   * The timers outlive an unbuilt room, so a Launch out of it runs.
+   */
   function stopOnError(error: unknown): void {
     const report = interpreterFailed(ctx, error);
     if (report.unbuiltRoom === undefined) stopTimers();
+    ctx.run.autosave.heldCycle = ctx.run.cycle.cycleCount;
     ctx.ports.control(report);
   }
 
