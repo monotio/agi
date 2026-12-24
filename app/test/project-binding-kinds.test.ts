@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 import { testProjectId } from "./identity.ts";
+import { openSavedGame } from "./savedGameSession.ts";
 import {
   createContainer,
   containerFromResources,
@@ -11,7 +12,6 @@ import {
 } from "../../src/container/container.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { compileProjectLogic } from "../../src/authoring/projectLogic.ts";
-import { compileProjectSelection } from "../../src/authoring/projectSelection.ts";
 import { ProjectDraft } from "../../src/authoring/projectDraft.ts";
 import { ProjectHistory } from "../../src/authoring/projectHistory.ts";
 import { writeProjectHistory } from "../../src/authoring/projectHistoryCodec.ts";
@@ -28,7 +28,6 @@ import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
 import { sha256Hex } from "../../src/crypto.ts";
 import { createWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
 import { commitProject, loadAuthoredGameWithHistoryLifetime } from "../src/project/gameStorage.ts";
-import { openEditableProject } from "../src/project/editableProject.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
 import { inspectPartDraftRemovals } from "../src/project/projectPartDrafts.ts";
 import { compileWorkingProjectImage } from "../src/project/projectWorkingImage.ts";
@@ -86,7 +85,7 @@ function makeCandidate(
   };
 }
 
-test("editableProject, debugController, projectAdmission, and compileProjectDocuments agree on buildId with named flags and variables", async (t) => {
+test("the saved game, the worker, the debugger and the compiler agree on a build's identity with named flags and variables", async (t) => {
   records.clear();
   storageValues.clear();
 
@@ -119,7 +118,7 @@ test("editableProject, debugController, projectAdmission, and compileProjectDocu
   const expectedEditedBuildId = compiledEdited.build.identity.buildId;
   assert.notEqual(expectedEditedBuildId, expectedInitialBuildId);
 
-  // 1. editableProject.ts: baseBuildId on open and buildSelected after edit.
+  // 1. The project session: the build it opens on, and the build it saves after an edit.
   const projectId = testProjectId("binding-kinds-callers");
   await commitProject({
     projectId,
@@ -137,17 +136,15 @@ test("editableProject, debugController, projectAdmission, and compileProjectDocu
     },
   });
 
-  const editable = await openEditableProject(projectId);
-  assert.equal(editable.inspection.diagnostics.length, 0);
-  assert.equal(editable.savedIdentity().buildId, expectedInitialBuildId);
-
-  editable.draft.edit("logic:0", editedSource, editable.draft.capture().version("logic:0"));
-  const editableCandidate = editable.buildSelected(["logic:0"]);
-  assert.equal(editableCandidate.buildId, expectedEditedBuildId);
-  const committed = await editable.commitCandidate(editableCandidate);
-  assert.equal(committed.saved.buildId, expectedEditedBuildId);
-  const reopenedEditable = await openEditableProject(projectId);
-  assert.equal(reopenedEditable.savedIdentity().buildId, expectedEditedBuildId);
+  const session = await openSavedGame(t, projectId);
+  const savedBuildId = (opened: typeof session) =>
+    opened.model.capture().lastAdmissibleBuild!.identity.buildId;
+  assert.equal(savedBuildId(session), expectedInitialBuildId);
+  const outcome = await session.update([{ key: "logic:0", content: editedSource }]);
+  assert.equal(outcome.status, "committed", JSON.stringify(outcome));
+  await session.flush();
+  session.dispose();
+  assert.equal(savedBuildId(await openSavedGame(t, projectId)), expectedEditedBuildId);
 
   // 2. projectAdmission.ts + debugController.ts on a real worker Engine.
   const control: WorkerControl[] = [];
@@ -464,62 +461,6 @@ test("an unrelated PICTURE edit preserves untouched v1.2.x LOGIC bytes across wo
     ),
     JSON.stringify(bindingsEdit.diagnostics),
   );
-});
-
-test("selective buildSelected on picture:1 preserves unselected v1.2.x LOGIC bytes across commit and reopen", async () => {
-  records.clear();
-  storageValues.clear();
-
-  const sample = JSON.parse(
-    readFileSync(new URL("./formats/compact-journal-v1.2.6.json", import.meta.url), "utf8"),
-  ) as { projectId: CachedGameData["projectId"]; lifetime: string; base: unknown };
-  const baseData = decodeJournalValue(sample.base) as CachedGameData;
-  const originalLogic1 = openContainer(new Map(Object.entries(baseData.files))).getResource(
-    "logic",
-    1,
-  )!;
-  assert.equal(originalLogic1[2], 0x03, "v1.2.6 fixture LOGIC 1 uses assignn (opcode 0x03)");
-
-  records.set(sample.projectId, {
-    ...structuredClone(baseData),
-    format: "monotio.agi.stored-project",
-    version: 1,
-  });
-  records.set(`lifetime/${sample.projectId}`, {
-    projectId: `lifetime/${sample.projectId}`,
-    epoch: sample.lifetime,
-    deleted: false,
-  });
-
-  const editable = await openEditableProject(sample.projectId);
-  const editedPic = Uint8Array.of(240, 3, 255);
-  editable.draft.edit("picture:1", editedPic, editable.draft.capture().version("picture:1"));
-  const picCandidate = editable.buildSelected(["picture:1"]);
-  assert.deepEqual(
-    [...openContainer(new Map(Object.entries(picCandidate.files()))).getResource("logic", 1)!],
-    [...originalLogic1],
-    "selective picture build must not recompile unselected LOGIC 1",
-  );
-  await editable.commitCandidate(picCandidate);
-
-  const reopened = await openEditableProject(sample.projectId);
-  const savedLogic1 = openContainer(
-    new Map(Object.entries(reopened.storedData().files)),
-  ).getResource("logic", 1)!;
-  assert.deepEqual([...savedLogic1], [...originalLogic1]);
-
-  // Editing LOGIC 1 directly must still compile freshly with typed variable semantics (assignv).
-  reopened.draft.edit(
-    "logic:1",
-    "v10 = score_var; // touched\nreturn;",
-    reopened.draft.capture().version("logic:1"),
-  );
-  const logicCandidate = reopened.buildSelected(["logic:1"]);
-  const rebuiltLogic1 = openContainer(new Map(Object.entries(logicCandidate.files()))).getResource(
-    "logic",
-    1,
-  )!;
-  assert.equal(rebuiltLogic1[2], 0x04, "edited LOGIC 1 must compile to assignv (opcode 0x04)");
 });
 
 test("reopening a session after a rejected flag assignment keeps the diagnostic and refuses to promote the draft", async (t) => {
@@ -912,123 +853,6 @@ test("reopening retains a comment-only v1.2.6 edit so a later picture-only save 
     session.model.capture().lastAdmissibleBuild!.files(),
   ).getResource("logic", 1)!;
   assert.deepEqual([...afterLogic1], [...originalLogic1]);
-});
-
-test("selective buildSelected on picture:1 never promotes a previously rejected flag-assignment draft", async (t) => {
-  records.clear();
-  storageValues.clear();
-
-  const bindings = { game_won: { kind: "flag" as const, num: 50 } };
-  const initialLogic0 = "v50 = 1;\nreturn;";
-  const rejectedLogic0 = "game_won = 1;\nreturn;";
-  const baseDocuments = {
-    bindings: JSON.stringify(bindings),
-    "logic:0": initialLogic0,
-    "picture:1": Uint8Array.of(255),
-    words: buildWordsTok([]),
-  };
-  const compiled = compileProjectDocuments({
-    files: Object.fromEntries(createContainer().files),
-    profileId: "2.936",
-    documents: baseDocuments,
-  });
-  const projectId = testProjectId("selective-no-promote-rejected");
-  await commitProject({
-    projectId,
-    workspaceId: "seed",
-    commitId: "seed",
-    expected: null,
-    buildId: compiled.build.identity.buildId,
-    documents: [],
-    data: {
-      title: "Selective No Promote",
-      files: Object.fromEntries(compiled.files()),
-      words: [],
-      workspace: writeProjectWorkspace(baseDocuments),
-      authoringConventions: { version: 1 },
-    },
-  });
-
-  const opened = (await loadAuthoredGameWithHistoryLifetime(projectId))!;
-  const session = openProjectSession({
-    data: opened.data,
-    lifetime: opened.lifetime!,
-    admission: {
-      runToken: "reject-before-selective",
-      admit: async () => ({
-        status: "committed",
-        expected: null,
-        current: null,
-        patchGeneration: 1,
-      }),
-    },
-  });
-  t.after(() => session.dispose());
-  await session.ready;
-
-  const rejected = await session.submit({
-    proposal: session.model.propose(session.model.capture(), "Assign flag", [
-      { key: "logic:0", content: rejectedLogic0 },
-    ]),
-    label: "Assign flag",
-    origin: "logic",
-    author: "creator",
-  });
-  assert.equal(rejected.status, "diagnostics");
-  await session.flush();
-  session.dispose();
-
-  // Reopen through openEditableProject and commit only picture:1.
-  const editable = await openEditableProject(projectId);
-  const editedPic = Uint8Array.of(240, 3, 255);
-  editable.draft.edit("picture:1", editedPic, editable.draft.capture().version("picture:1"));
-  const candidate = editable.buildSelected(["picture:1"]);
-  assert.equal(
-    candidate.documents()["logic:0"],
-    initialLogic0,
-    "selective save must build over the verified runnable baseline, never the rejected draft",
-  );
-  await editable.commitCandidate(candidate);
-
-  const reloaded = (await loadAuthoredGameWithHistoryLifetime(projectId))!;
-  const nextSession = openProjectSession({
-    data: reloaded.data,
-    lifetime: reloaded.lifetime!,
-    admission: {
-      runToken: "after-selective",
-      admit: async () => ({
-        status: "committed",
-        expected: null,
-        current: null,
-        patchGeneration: 1,
-      }),
-    },
-  });
-  t.after(() => nextSession.dispose());
-  await nextSession.ready;
-
-  assert.equal(
-    nextSession.model.capture().lastAdmissibleBuild!.documents()["logic:0"],
-    initialLogic0,
-    "reopened session must never list the rejected flag assignment as runnable",
-  );
-  assert.notEqual(nextSession.model.capture().documents()["logic:0"], rejectedLogic0);
-
-  // Direct compileProjectSelection with explicit verified baseDocuments also refuses
-  // to preserve a rejected flag-assignment draft sitting in the draft's saved slot.
-  const taintedDraft = new ProjectDraft({ ...baseDocuments, "logic:0": rejectedLogic0 });
-  taintedDraft.edit("picture:1", editedPic, taintedDraft.capture().version("picture:1"));
-  assert.throws(
-    () =>
-      compileProjectSelection({
-        draft: taintedDraft,
-        files: Object.fromEntries(compiled.files()),
-        profileId: "2.936",
-        keys: ["picture:1"],
-        baseDocuments,
-      }),
-    /cannot assign to 'game_won'/,
-  );
 });
 
 test("workspaceAgent approval reports the committed opcode-4 revision when changing v10 = 51 to v10 = score_var", async (t) => {
