@@ -147,7 +147,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         title: "Start an adventure",
         body: [
           "Starter includes a hero, original art, menus and saving. Boilerplate includes start-up LOGIC, menus and death handling. Blank starts an empty project.",
-          "Create with AI starts from a template or your own premise. Connect an OpenAI, Anthropic or Google Gemini key in AI settings; the agent records a plan and builds the opening room.",
+          "Create with AI starts from your own idea or a ready-made one. Connect an OpenAI, Anthropic or Google Gemini key in AI settings; the agent records a plan and builds the opening room.",
         ],
         action: { kind: "create", label: "Make a new game" },
       },

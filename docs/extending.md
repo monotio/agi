@@ -29,7 +29,7 @@ to the session allowlists that need it. For Create, inspect
 [workspaceAgentTools.ts](../app/src/agent/workspaceAgentTools.ts):
 `WORKSPACE_AGENT_TOOLS` combines project assistance, Notes and image operations.
 Proposed resource edits go through coordinated candidate validation and the
-shared ProjectSession submit path. Review and Auto-approve use that same path.
+shared ProjectSession submit path. **Apply** and **Apply changes automatically** use that same path.
 
 Name the action in `VOCABULARY_ACTIONS` in
 [vocabulary.ts](../src/vocabulary.ts). The model reads the description you write

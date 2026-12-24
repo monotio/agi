@@ -1009,8 +1009,8 @@ Stored tests travel only in project archives.
 reasons and review. The check runs tests as Apply would leave them, including
 proposed test changes; a turn that hands over no documents gets no test check.
 Review lists changed tests with their old and new room, steps and checks. Those
-edits need the creator's Apply even with Auto-approve on; new tests may apply
-automatically.
+edits need the creator's Apply even with **Apply changes automatically** on; new
+tests may apply automatically.
 
 `read_game_tests` lists compact summaries or pages of editable JSON definitions;
 opaque snapshots and replay tapes stay out of model responses. Merge edits

@@ -64,7 +64,7 @@ game's part, and Undo brings your edit back. Every other part stays editable whi
 
 When an Agent change clashes with a pending edit, **Apply** asks first. **Apply and choose** applies
 the change and shows both versions; **Cancel** leaves the review and your edit as they were.
-Auto-approve waits for the same answer.
+With **Apply changes automatically** on, the change waits for the same answer.
 
 To keep working in another browser, download a private **Project file** and open it with
 **Add game**. AI rooms start off in every imported game; turn on **AI makes new rooms when the hero

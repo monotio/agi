@@ -766,7 +766,7 @@ export function createWorkspaceAgent(options: Options) {
       const changes = approving
         .changes()
         .filter((change) => keys === undefined || keys.includes(change.key));
-      if (changes.length === 0) throw new Error("Select a change to approve.");
+      if (changes.length === 0) throw new Error("Select a change to apply.");
       // An unsaved edit that cannot be combined with a change would have to wait for a choice.
       // Apply asks first, and an automatic Apply leaves the review pending with the reason.
       const clashing = approval.chooseAfterwards ? [] : (session.draftClashes?.(changes) ?? []);
@@ -918,7 +918,7 @@ export function createWorkspaceAgent(options: Options) {
           );
         break;
       }
-      if (!result) throw new Error("The project changed again. Retry approval.");
+      if (!result) throw new Error("The project changed again. Choose Apply again.");
       const commit = ownedCommit;
       const chat = store.chats.find((chat) => chat.id === approving.chatId)!;
       chat.messages = chat.messages.map((message) =>

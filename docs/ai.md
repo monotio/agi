@@ -77,10 +77,12 @@ The same conversation follows you between Play and Create.
 - For a VIEW, choose a loop and play both versions together. Pause to step through the
   cels or pick one pose on each side and overlay them. Both versions use the same scale,
   left edge and baseline, so a jump between poses stays visible.
-- Previews of pictures, animation frames, sounds and source appear beside the conversation. A
-  coordinated change applies as one History commit, or turn on **Auto-approve** for the current game
-  session. **Undo this** takes an applied change back and marks it **Undone**, and **Redo** brings it
-  again. If a change cannot be undone, the message says why and points to Project history.
+- Previews of pictures, animation frames, sounds and source appear beside the conversation.
+  **Apply** puts a coordinated change in the game as one History commit. **Apply changes
+  automatically** lets changes in without asking for the current game session. Some still wait for
+  **Apply**, such as changes to your own tests. **Undo this** takes an applied change back and marks
+  it **Undone**, and **Redo** brings it again. If a change cannot be undone, the message says why
+  and points to Project history.
 - Start task chats, or resume earlier ones. The game's **Notes** give every chat its style and
   rules. Private project backups keep the chats. When you open a Project file, its chats are in the
   list and the agent starts a new one. A conversation that is too long for the model offers
