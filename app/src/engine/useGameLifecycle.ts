@@ -694,7 +694,8 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
    * Leave the game: save it, then wait until this session's timeline is
    * durable. `abandonUnsaved` leaves without the latest progress checkpoint,
    * `abandonHistory` without the timeline. A timeline storage can never
-   * take (`state.historyBlocked`) never holds Exit — the game itself saved.
+   * take (`state.historyBlocked`) holds Exit only at a moment whose position
+   * cannot be saved either.
    */
   async function ejectGame(ejectOptions?: {
     abandonUnsaved?: boolean;
@@ -706,6 +707,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     // Departure owns both clocks before persistence/history can suspend.
     retireGenesisStarter();
     const ejectEpoch = lifecycleEpoch;
+    let unsavedPosition = false;
     autosave.beginResumeBoot();
     try {
       if (!ejectOptions?.abandonProject) await options.flushProject?.();
@@ -747,6 +749,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
         !(game !== null && (storageMovedPast(game) || needsReload(game)))
       ) {
         const flushResult = await autosave.flushAutosaveDetailed(2000);
+        unsavedPosition = flushResult.status === "not_checkpointable";
         if (flushResult.status === "storage_failure") {
           throw new Error(
             "Browser storage could not save latest progress. Use Settings → This game → Download… for a development backup, or leave with previously saved progress.",
@@ -764,7 +767,11 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     }
     try {
       if (ejectOptions?.abandonHistory) await options.drainHistoryCommits();
-      else await sealHistory();
+      else {
+        await sealHistory();
+        // As Reload asks: neither a position nor the timeline holds this moment.
+        if (unsavedPosition && state.historyBlocked) throw new HistoryUnsavedError();
+      }
       // Create stays open during the waits above, so an edit may have come after the first save.
       if (!ejectOptions?.abandonProject) await options.flushProject?.();
     } catch (error) {
