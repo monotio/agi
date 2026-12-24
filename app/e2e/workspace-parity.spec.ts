@@ -463,15 +463,22 @@ test("item inspector saves name, colour, Lock and points and seeks a pixel's ste
   await expect(name).toBeVisible();
   await name.fill("Ridge");
   await name.press("Enter");
+  // With Line in hand the colours are the next line's; Select makes them this item's.
+  await studio.locator('button[data-tool="select"]').click();
   const colour = studio
-    .getByRole("radiogroup", { name: "Visual colour", exact: true })
-    .getByRole("radio", { name: /^Colour 12,/ });
+    .getByRole("radiogroup", { name: "Palette", exact: true })
+    .getByRole("radio", { name: /^Colour 12:/ });
   await expect(colour).toBeVisible();
   await colour.click();
   await expect(colour).toHaveAttribute("aria-checked", "true");
   await studio.getByTestId("item-lock").click();
   await expect(studio.getByTestId("item-lock")).toHaveAttribute("aria-pressed", "true");
-  await expect(colour).toBeDisabled();
+  // A locked item keeps its colour, and the status line says why.
+  await studio.locator('.workspace-palette [data-colour="4"]').click();
+  await expect(page.locator(".workspace-status").getByTestId("studio-notice")).toContainText(
+    "locked. Unlock it first.",
+  );
+  await expect(colour).toHaveAttribute("aria-checked", "true");
   await studio.getByTestId("item-lock").click();
   await studio.getByTestId("inspector-details").click();
   const x = studio.getByRole("spinbutton", { name: /^Point 1 of line .* x$/ });
