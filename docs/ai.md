@@ -16,8 +16,10 @@ waiting keeps its work until you add another key. The key itself stays valid unt
 the provider. [Security](../SECURITY.md) covers storage and data flow.
 
 You can change the model or the key while a chat is open. With a new key the same conversation goes
-on; a new model starts from a summary of it, and the earlier chat stays in the list. Claude Opus 5.6
-and Claude Fable 5.2 are available only to accounts where Anthropic keeps requests for 30 days.
+on; a new model starts from a summary of it, and the earlier chat stays in the list. When a newer
+model takes the place of the one you chose, yours stays in the menu until you choose another.
+Claude Opus 5.6 and Claude Fable 5.2 are available only to accounts where Anthropic keeps requests
+for 30 days.
 
 A message that Claude declines stays in your chat and is left out of what Claude reads next. Ask
 again with the whole request in other words, or choose another model.

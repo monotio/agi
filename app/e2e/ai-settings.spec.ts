@@ -598,6 +598,36 @@ test("Google Gemini settings persist and stream an agent reply via x-goog-api-ke
   expect(capturedThinking).toEqual({ thinkingLevel: "XHIGH" });
 });
 
+test("a model that a newer one replaced stays with the player who chose it", async ({ page }) => {
+  await isolateStorage(page);
+  await page.goto("/");
+  await openAiSettings(page);
+  const dialog = page.getByTestId("ai-settings-dialog");
+  await dialog.getByTestId("provider-select").selectOption("openai");
+  const models = dialog.getByTestId("model-select");
+  const labels = () => models.locator("option").allInnerTexts();
+  expect(await labels()).toEqual(["GPT-6.2 Sol", "GPT-6.3 Astra", "GPT-6.1 Terra", "GPT-6 Luna"]);
+  await models.selectOption("gpt-6.3-astra");
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+
+  // The choice an earlier release saved.
+  await page.evaluate(() => {
+    const key = "monotio_agi.aiSettings";
+    localStorage.setItem(key, localStorage.getItem(key)!.replace("gpt-6.3-astra", "gpt-6.2-astra"));
+  });
+  await page.reload();
+  await openAiSettings(page);
+  await expect(models).toHaveValue("gpt-6.2-astra");
+  await models.selectOption("gpt-6.3-astra");
+  expect(await labels()).toContain("GPT-6.2 Astra");
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  await openAiSettings(page);
+  await expect(models).toHaveValue("gpt-6.3-astra");
+  expect(await labels()).not.toContain("GPT-6.2 Astra");
+});
+
 test("AI settings lets you choose an image provider and model separately from the agent", async ({
   page,
 }) => {

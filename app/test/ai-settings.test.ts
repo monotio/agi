@@ -8,6 +8,7 @@ import {
   MODEL_CAPABILITIES,
   MODEL_OPTIONS,
   modelEffortOptions,
+  offeredModels,
 } from "../../src/agent/modelEffort.ts";
 import {
   AI_SETTINGS_KEY,
@@ -104,6 +105,19 @@ test("a stored model outside the allowed list falls back to the default model an
   assert.equal(catalog.profiles.anthropic.effort, defaultModelEffort(DEFAULT_MODELS.anthropic));
 });
 
+test("somebody who chose GPT-6.2 Astra keeps it, and nobody else is offered it", () => {
+  const storage = new MemoryStorage();
+  const settings = loadAiSettings(storage, DEFAULT_MODELS, true);
+  settings.profiles.openai = { model: "gpt-6.2-astra", apiKey: "openai-secret", effort: "high" };
+  saveAiSettings(storage, settings);
+  const chosen = loadAiSettings(storage, DEFAULT_MODELS, true).profiles.openai;
+  assert.deepEqual(chosen, settings.profiles.openai);
+  const offered = (model: string) => offeredModels(MODEL_OPTIONS.openai, model).map(({ id }) => id);
+  assert.ok(offered(chosen.model).includes("gpt-6.2-astra"));
+  assert.ok(offered(chosen.model).includes("gpt-6.3-astra"));
+  assert.ok(!offered("gpt-6.3-astra").includes("gpt-6.2-astra"));
+});
+
 test("future AI settings are not interpreted or overwritten by an older app", () => {
   const storage = new MemoryStorage();
   const current = loadAiSettings(storage, defaults, true);
@@ -159,8 +173,8 @@ test("the app offers the current models, each with its published price and effor
     ],
   );
   assert.deepEqual(
-    MODEL_OPTIONS.openai.map((option) => option.id),
-    ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"],
+    offeredModels(MODEL_OPTIONS.openai, DEFAULT_MODELS.openai).map((option) => option.id),
+    ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"],
   );
   assert.deepEqual(
     MODEL_OPTIONS.gemini.map((option) => option.id),
@@ -192,12 +206,13 @@ test("the app offers the current models, each with its published price and effor
     longContext: { above: 272000, inputFactor: 2, outputFactor: 1.5 },
     cacheRead: 0.1,
   });
-  assert.deepEqual(MODEL_CAPABILITIES["gpt-6.2-astra"]?.price, {
-    input: 8,
-    output: 40,
-    longContext: { above: 272000, inputFactor: 2, outputFactor: 1.5 },
-    cacheRead: 0.4,
-  });
+  for (const model of ["gpt-6.3-astra", "gpt-6.2-astra"])
+    assert.deepEqual(MODEL_CAPABILITIES[model]?.price, {
+      input: 8,
+      output: 40,
+      longContext: { above: 272000, inputFactor: 2, outputFactor: 1.5 },
+      cacheRead: 0.4,
+    });
   assert.deepEqual(MODEL_CAPABILITIES["gpt-6.1-terra"]?.price, {
     input: 1,
     output: 5,
@@ -214,8 +229,8 @@ test("the app offers the current models, each with its published price and effor
     assert.deepEqual(modelEffortOptions(id), ["none", "low", "medium", "high", "xhigh", "max"]);
     assert.equal(defaultModelEffort(id), "medium");
   }
-  // GPT-6.2 Sol and Astra require reasoning: none is not offered.
-  for (const id of ["gpt-6.2-sol", "gpt-6.2-astra"]) {
+  // GPT-6.2 Sol and the Astras require reasoning: none is not offered.
+  for (const id of ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra"]) {
     assert.deepEqual(modelEffortOptions(id), ["low", "medium", "high", "xhigh", "max"]);
     assert.equal(defaultModelEffort(id), "medium");
   }

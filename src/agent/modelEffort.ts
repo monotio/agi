@@ -19,12 +19,19 @@ export const DEFAULT_IMAGE_MODELS: Record<ImageModelProvider, string> = {
   gemini: "gemini-nano-banana-3",
 };
 
+export interface ModelOption {
+  id: string;
+  label: string;
+  /** A newer model took its place: only somebody who chose it still sees it. */
+  replaced?: true;
+}
+
 /**
  * The models the AI settings dialog offers, by provider. It lives beside the
  * defaults, not in the LLM client, so the settings UI can list them without
  * loading the provider SDKs on the Play boot path.
  */
-export const MODEL_OPTIONS: Record<ModelProvider, { id: string; label: string }[]> = {
+export const MODEL_OPTIONS: Record<ModelProvider, ModelOption[]> = {
   anthropic: [
     { id: "claude-opus-5-6", label: "Claude Opus 5.6" },
     { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
@@ -35,7 +42,8 @@ export const MODEL_OPTIONS: Record<ModelProvider, { id: string; label: string }[
   ],
   openai: [
     { id: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
-    { id: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
+    { id: "gpt-6.3-astra", label: "GPT-6.3 Astra" },
+    { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", replaced: true },
     { id: "gpt-6.1-terra", label: "GPT-6.1 Terra" },
     { id: "gpt-6-luna", label: "GPT-6 Luna" },
   ],
@@ -46,6 +54,11 @@ export const MODEL_OPTIONS: Record<ModelProvider, { id: string; label: string }[
   ],
   stub: [{ id: "offline-stub", label: "Demo" }],
 };
+
+/** The models to offer somebody whose saved choice is `chosen`. */
+export function offeredModels(options: readonly ModelOption[], chosen: string): ModelOption[] {
+  return options.filter(({ id, replaced }) => !replaced || id === chosen);
+}
 
 /**
  * Image models the AI settings dialog offers, by provider. Lives beside
@@ -144,6 +157,7 @@ export interface ModelCapability {
  * The tested capability table. Prices are the providers' standard API list
  * prices in USD per million tokens at the time of this release.
  * https://developers.openai.com/api/docs/models/gpt-6.2-sol
+ * https://developers.openai.com/api/docs/models/gpt-6.3-astra
  * https://developers.openai.com/api/docs/models/gpt-6.2-astra
  * https://developers.openai.com/api/docs/models/gpt-6.1-terra
  * https://developers.openai.com/api/docs/models/gpt-6-luna
@@ -269,6 +283,17 @@ export const MODEL_CAPABILITIES: Record<string, ModelCapability> = {
     strictSchema: true,
     price: { input: 2, output: 10, longContext: OPENAI_LONG_CONTEXT, cacheRead: 0.1 },
   },
+  "gpt-6.3-astra": {
+    provider: "openai",
+    maxOutputTokens: 128000,
+    maxInputTokens: 922000,
+    effort: REASONING_LEVELS,
+    defaultEffort: "medium",
+    caching: "implicit",
+    strictSchema: true,
+    price: { input: 8, output: 40, longContext: OPENAI_LONG_CONTEXT, cacheRead: 0.4 },
+  },
+  // Superseded in the picker by 6.3 Astra; kept for the people who chose it.
   "gpt-6.2-astra": {
     provider: "openai",
     maxOutputTokens: 128000,
@@ -289,7 +314,7 @@ export const MODEL_CAPABILITIES: Record<string, ModelCapability> = {
     strictSchema: true,
     price: { input: 1, output: 5, longContext: OPENAI_LONG_CONTEXT, cacheRead: 0.05 },
   },
-  // Superseded in the picker by 6.2 Sol / 6.2 Astra; kept for historical transcripts and evals.
+  // Superseded in the picker by 6.2 Sol and the newer Astras; kept for historical transcripts and evals.
   "gpt-6.1-sol": {
     provider: "openai",
     maxOutputTokens: 128000,
