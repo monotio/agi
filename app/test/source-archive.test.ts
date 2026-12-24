@@ -199,6 +199,45 @@ test("words, objects and room names are plain lists", async () => {
   assert.equal(src.get("src/rooms.txt"), "1: The clearing\n");
 });
 
+test("the names of rooms and resources nobody has built stay out", async () => {
+  const bindings: AuthoringState["bindings"] = {
+    secret_lab: { kind: "logic", num: 9 },
+    secret_lab_pic: { kind: "picture", num: 9 },
+    secret_lab_note: { kind: "message", num: 1, logic: 9 },
+    clearing: { kind: "logic", num: 1 },
+    greeting: { kind: "message", num: 1, logic: 1 },
+    clearing_pic: { kind: "picture", num: 1 },
+    lamp_lit: { kind: "flag", num: 60 },
+    // The game already leads here, so its LOGIC needs the name to compile.
+    next_room: { kind: "logic", num: 3 },
+  };
+  const source = "if (new_room) { new.room(next_room); }\n";
+  const container = createContainer();
+  container.putResource("picture", 1, new Uint8Array([0xff]));
+  container.putFile("WORDS.TOK", buildWordsTok([]));
+  for (const num of [0, 1])
+    container.putResource(
+      "logic",
+      num,
+      compileProjectLogic(source, { profile, dictionary: new Map(), bindings }).assembly.payload,
+    );
+  const src = await assertCompiles(
+    stored({
+      files: Object.fromEntries(container.files),
+      workspace: writeProjectWorkspace({
+        bindings: JSON.stringify(bindings),
+        "logic:0": source,
+        "logic:1": source,
+      }),
+    }),
+  );
+  assert.deepEqual(
+    [...src.get("src/globals.txt")!.matchAll(/^#define (\w+)/gm)].map((match) => match[1]).sort(),
+    ["clearing", "clearing_pic", "greeting", "lamp_lit", "new_room", "next_room"],
+  );
+  assert.doesNotMatch([...src.values()].join("\n"), /secret/);
+});
+
 test("a LOGIC in a game without names includes no other file", async () => {
   const container = createContainer();
   const source = "// Nothing here yet.\nreturn;\n";

@@ -51,7 +51,6 @@ export function buildSourceZip(data: CachedGameData): {
   const words = read("WORDS.TOK", () => parseWordsTok(data.files["WORDS.TOK"]!)) ?? [];
   const objects = read("OBJECT", () => readInventoryObjects(data.files["OBJECT"], profile)) ?? [];
   const { rooms = [] } = projectLabelContext(documents, profile);
-  const bindings = readBindingsDocument(String(documents["bindings"]));
   const dictionary = new Map(words.map(({ word, id }) => [word, id]));
 
   // The built-in names are this editor's own, so the ones the LOGIC uses are defined too.
@@ -60,6 +59,20 @@ export function buildSourceZip(data: CachedGameData): {
       key.startsWith("logic:") && typeof source === "string"
         ? scanLogicTokens(source).map((token) => token.text)
         : [],
+    ),
+  );
+  // A name for a room or resource the game does not have is a note to the creator, unless the
+  // LOGIC already uses it. Names of what is there stay, used or not: they explain the numbers.
+  const bindings = Object.fromEntries(
+    Object.entries(readBindingsDocument(String(documents["bindings"]))).filter(
+      ([name, { kind, num, logic }]) => {
+        const resource = kind === "message" ? `logic:${logic}` : `${kind}:${num}`;
+        return (
+          used.has(name) ||
+          !/^(logic|picture|view|sound):/.test(resource) ||
+          documents[resource] !== undefined
+        );
+      },
     ),
   );
   const available = systemBindings(bindings);
