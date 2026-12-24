@@ -102,6 +102,27 @@ test("AI choice reveals full editable sources and creates with the stub provider
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
 });
 
+for (const size of [
+  { width: 1280, height: 720 },
+  { width: 390, height: 844 },
+]) {
+  const tag = size.width === 390 ? " @phone" : "";
+  test(`Create with AI shows a room that AI drew, and needs a key before anybody chooses it, at ${size.width}${tag}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await isolateStorage(page);
+    await page.goto("/#create-adventure");
+    const card = page.getByTestId("local-create-kind-ai");
+    await expect(card).toContainText("Needs an AI key");
+    await expect
+      .poll(() => card.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
+      .toBe(320);
+    await configureAi(page, { provider: "openai", key: "test-placeholder" });
+    await expect(card).not.toContainText("Needs an AI key");
+  });
+}
+
 for (const size of [{ width: 1440, height: 900 }]) {
   test(`new game page screenshots at ${size.width}×${size.height}`, async ({ page }) => {
     await isolateStorage(page);

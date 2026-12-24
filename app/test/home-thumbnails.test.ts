@@ -16,3 +16,18 @@ for (const kind of ["starter", "boilerplate"] as const) {
     );
   });
 }
+
+test("the Create with AI card shows the opening room of a stored AI-made game", () => {
+  const frame = decodePng(
+    readFileSync(
+      new URL(
+        "../../evals/benchmarks/genesis/1.0.0/runs/anthropic-claude-opus-5-5-lean-high--knights-trial--r1.first-frame.png",
+        import.meta.url,
+      ),
+    ),
+  );
+  const card = decodePng(readFileSync(new URL("../src/home/ai-thumbnail.png", import.meta.url)));
+  assert.deepEqual([card.width, card.height], [320, 168]);
+  // The picture alone: the frame's status line above it and its text rows below are left out.
+  assert.deepEqual(card.rgba, frame.rgba.slice(8 * 320 * 4, 176 * 320 * 4));
+});
