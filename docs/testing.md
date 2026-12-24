@@ -335,9 +335,11 @@ npm run gate -- test:app chromium         # only these stages, while you fix som
   the processors that are idle when it starts, and takes at least four.
 - Each stage writes `.local/gate/<commit>/<stage>.log`, and the result goes to
   `.local/gate/<commit>.json`. The last line says that the gate passed, or names the first
-  failing test and its log.
+  failing test and its log. It also says when files were not committed, because the result then
+  belongs to your folder and not to the commit. An edit during the run fails it.
 - Every run starts afresh. A run of chosen stages is recorded as partial.
-- Port 5201 and the next two serve the browser suites; `AGI_E2E_PORT` moves all three.
+- Each browser suite has its own port, 5201 to 5207, and keeps its screenshots and traces in
+  `app/test-results/<port>`. `AGI_E2E_PORT` moves the first and the others with it.
 - Before the last line the gate names product files that were fixed again and again on the
   branch: three or more commits rewrote lines that the same branch had written. That is a
   sign to question the design. `npm run rework` prints the list by itself.

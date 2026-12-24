@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { firstFailure, gateStages, runStages } from "../scripts/gate.mjs";
 import { reworkedFiles } from "../scripts/rework.mjs";
+import { DEADLINES } from "./deadlines.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -62,6 +63,54 @@ test("every stage fits a gate with a single worker, and waits only for an earlie
       assert.ok(after.every((earlier: string) => seen.has(earlier)));
       seen.add(name);
     }
+  }
+});
+
+test("no two browser suites share a port, and so a folder for screenshots and traces", () => {
+  const ports = gateStages(4)
+    .filter(({ command }) => command.includes("e2e"))
+    .map(({ env }) => env?.AGI_E2E_PORT);
+  assert.equal(ports.length, 7);
+  assert.equal(new Set(ports).size, 7, ports.join());
+});
+
+test("the last line says when files were not committed, and an edit during the run fails it", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "agi-gate-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd });
+  const gate = (stage: string) => {
+    const run = spawnSync(process.execPath, ["scripts/gate.mjs", stage], {
+      cwd,
+      encoding: "utf8",
+      timeout: DEADLINES.childProcess,
+    });
+    return { status: run.status, last: run.stdout.trim().split("\n").at(-1) };
+  };
+  try {
+    cpSync(join(root, "scripts/gate.mjs"), join(cwd, "scripts/gate.mjs"));
+    cpSync(join(root, "scripts/rework.mjs"), join(cwd, "scripts/rework.mjs"));
+    writeFileSync(join(cwd, ".gitignore"), ".local\n");
+    writeFileSync(join(cwd, "note.txt"), "committed\n");
+    const edit = `node -e "require('fs').appendFileSync('note.txt', 'more')"`;
+    const scripts = { check: "npm run lint && npm run edit", lint: "node -v", edit };
+    writeFileSync(
+      join(cwd, "package.json"),
+      JSON.stringify({ scripts: { ...scripts, "test:walkthroughs": "node -v" } }),
+    );
+    git("init", "-q");
+    git("add", ".");
+    git("commit", "-q", "-m", "start");
+    const clean = gate("lint");
+    assert.match(clean.last!, /^Passed for [0-9a-f]{12}: lint\./);
+    writeFileSync(join(cwd, "note.txt"), "edited\n");
+    const dirty = gate("lint");
+    assert.equal(dirty.status, 0);
+    assert.match(dirty.last!, /^Passed for [0-9a-f]{12} with files that are not committed: lint\./);
+    const editedAgain = gate("edit");
+    assert.equal(editedAgain.status, 1);
+    assert.match(editedAgain.last!, /files changed during the run/);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
   }
 });
 

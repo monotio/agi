@@ -4,7 +4,15 @@
 // goes into .local/gate/<commit>.json, and the last line says passed or names the first
 // failing test and its log. Every run starts afresh. docs/testing.md explains the options.
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs, stripVTControlCharacters } from "node:util";
@@ -15,13 +23,19 @@ process.chdir(root);
 const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 
-/** A Playwright run against this checkout, on its own port so that suites can overlap. */
-const browser = (script, port, workers, args = "") => ({
+/**
+ * The surroundings of a browser stage. The port also names the folder for its screenshots and
+ * traces, which every Playwright run empties first, so each stage has its own.
+ */
+const browserEnv = (offset) => ({
+  AGI_E2E_PORT: String(Number(process.env["AGI_E2E_PORT"] ?? 5201) + offset),
+  AGI_DEPLOY_URL: undefined,
+});
+
+/** A Playwright run against this checkout. */
+const browser = (script, offset, workers, args = "") => ({
   command: `npm --prefix app run ${script} -- --workers=${workers} ${args}`,
-  env: {
-    AGI_E2E_PORT: String(Number(process.env["AGI_E2E_PORT"] ?? 5201) + port),
-    AGI_DEPLOY_URL: undefined,
-  },
+  env: browserEnv(offset),
 });
 
 /**
@@ -43,7 +57,10 @@ export function gateStages(workers) {
   };
   const chromium = share(3 / 8);
   addCheck("test:walkthroughs");
-  add("webkit", suite, { command: `npm run e2e:webkit:linux -- --workers=${suite}` });
+  add("webkit", suite, {
+    command: `npm run e2e:webkit:linux -- --workers=${suite}`,
+    env: browserEnv(3),
+  });
   add(
     "chromium",
     chromium,
@@ -57,12 +74,12 @@ export function gateStages(workers) {
   });
   const tapes = share(1 / 8);
   add("walkthroughs-browser", tapes, browser("e2e:walkthrough-full", 2, tapes));
-  add("performance", workers, browser("e2e:perf", 0, 1));
+  add("performance", workers, browser("e2e:perf", 4, 1));
   add("performance-production", workers, {
-    ...browser("e2e:production:perf", 0, 1),
+    ...browser("e2e:production:perf", 5, 1),
     after: ["build"],
   });
-  add("storage", workers, browser("e2e", 0, 1, "e2e/history-bench.spec.ts"));
+  add("storage", workers, browser("e2e", 6, 1, "e2e/history-bench.spec.ts"));
   return stages;
 }
 
@@ -120,8 +137,24 @@ export async function runStages(stages, workers, start) {
   return passed;
 }
 
-/** What the run is about. A change to it during the run would make the result meaningless. */
-const inputs = () => ({ commit: git("rev-parse", "HEAD"), changes: git("status", "--porcelain") });
+/**
+ * What the run is about: the commit, and when each file that differs from it was last written.
+ * A change to either during the run would make the result meaningless.
+ */
+function inputs() {
+  const files = [
+    ["diff", "--name-only", "HEAD", "-z"],
+    ["ls-files", "--others", "--exclude-standard", "-z"],
+  ].flatMap((args) => git(...args).split("\0"));
+  return {
+    commit: git("rev-parse", "HEAD"),
+    uncommitted: Object.fromEntries(
+      files
+        .filter(Boolean)
+        .map((file) => [file, lstatSync(file, { throwIfNoEntry: false })?.mtime ?? "deleted"]),
+    ),
+  };
+}
 
 async function main() {
   const { values, positionals } = parseArgs({
@@ -154,8 +187,9 @@ async function main() {
   rmSync(`${folder}.json`, { force: true });
   mkdirSync(folder, { recursive: true });
   console.log(`Gate for ${id} with ${workers} workers. Logs: ${folder}/`);
-  if (before.changes)
-    console.log("Not everything here is committed. The result covers the files as they are.");
+  const tested = Object.keys(before.uncommitted).length
+    ? `${id} with files that are not committed`
+    : id;
 
   const groups = new Set();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
@@ -209,12 +243,12 @@ async function main() {
   const rework = describeRework();
   if (rework) console.log(rework);
   const last = failed
-    ? `Gate failed for ${id}: ${failed.stage}: ${failed.failure} Log: ${failed.log}`
+    ? `Gate failed for ${tested}: ${failed.stage}: ${failed.failure} Log: ${failed.log}`
     : changed
-      ? `Gate failed for ${id}: files changed during the run. Run it again.`
+      ? `Gate failed for ${tested}: files changed during the run. Run it again.`
       : positionals.length
-        ? `Passed for ${id}: ${positionals.join(", ")}. The rest of the gate was not run.`
-        : `Gate passed for ${id} in ${minutes(began)}. Result: ${folder}.json`;
+        ? `Passed for ${tested}: ${positionals.join(", ")}. The rest of the gate was not run.`
+        : `Gate passed in ${minutes(began)} for ${tested}. Result: ${folder}.json`;
   console.log(last);
   process.exitCode = verdict === "failed" ? 1 : 0;
 }
