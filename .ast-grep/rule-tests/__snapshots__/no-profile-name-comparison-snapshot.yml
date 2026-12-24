@@ -1,0 +1,14 @@
+id: no-profile-name-comparison
+snapshots:
+  const stop = profileId !== "2.001";:
+    labels:
+    - source: profileId !== "2.001"
+      style: primary
+      start: 13
+      end: 34
+  if (this.profile.id === "2.272") prompt();:
+    labels:
+    - source: this.profile.id === "2.272"
+      style: primary
+      start: 4
+      end: 31

@@ -1,0 +1,25 @@
+id: no-profile-name-comparison
+language: ts
+severity: error
+message: >-
+  Behaviour chosen by an interpreter profile's name: read a field of AgiProfile
+  instead, and add one when no field says it
+note: |
+  src/runtime/profile.ts is the one place that says how builds differ. A list
+  of names somewhere else leaves a new profile with the default behaviour, and
+  nothing points at the omission.
+  BAD:  if (profile.id === "2.272") promptForFireButton();
+  GOOD: if (profile.joystickCalibration === "fire-button") promptForFireButton();
+files:
+  - src/**
+ignores:
+  - src/runtime/profile.ts
+rule:
+  any:
+    - pattern: $A === $NAME
+    - pattern: $A !== $NAME
+constraints:
+  A:
+    regex: \.id$|^profileId$
+  NAME:
+    regex: ^["'](2\.\d{3}|3\.\d{3}\.\d{3}|amiga-|iigs-)
