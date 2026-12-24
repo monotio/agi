@@ -34,11 +34,6 @@ const KNOWN_REACH: readonly { finding: RegExp; reason: string }[] = [
     finding: /^button\.timeline__more "Loop \d+ actions" is covered by button\.timeline__cel/,
     reason: "A mirrored loop's heading is wider than its column, so its menu runs under cel 0.",
   },
-  {
-    finding:
-      /^button\.\S+ "(Preview|Onion skin|More)" is cut off [23] px at the top by div\.view-studio/,
-    reason: "The VIEW options bar is 40 px high and a touch button 44, so its edges are cut.",
-  },
 ];
 const KNOWN_AUDIT: readonly { finding: RegExp; reason: string }[] = [
   {

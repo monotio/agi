@@ -300,4 +300,33 @@ watch(scroller, (el) => {
   margin: var(--space-1) 0;
   background: var(--hairline);
 }
+/* On a phone every tool is in sight, as large as a fingertip: under the picture, or in two columns
+   beside it when the phone lies on its side. */
+@media (max-width: 600px), (max-width: 959px) and (max-height: 440px) {
+  .tool-rail {
+    padding: 0;
+  }
+  .tool-rail__tools {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0;
+    padding: 0;
+  }
+  .tool-rail__sep {
+    display: none;
+  }
+  .tool-rail__tool .ui-icon-btn {
+    width: 100%;
+    height: var(--control-h-touch);
+  }
+}
+@media (max-width: 600px) {
+  .tool-rail {
+    border-right: 0;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .tool-rail__tools {
+    grid-template-columns: repeat(8, 1fr);
+  }
+}
 </style>

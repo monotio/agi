@@ -419,11 +419,13 @@ const undoOrder = useUndoOrder([
 
 const stage = useTemplateRef("stage");
 const panes = computed(() => panesFor(lens.value, mode.value));
+/** Enough to start a selection box beside the picture; on a phone the picture takes it all. */
+const pictureInset = computed(() => (workspaceEditor?.phoneFrame.value ? 0 : 12));
 const { viewport, zoom, dpr, fitted, stageWidth, zoomBy, zoomToFit } = useStudioViewport(
   stage,
   () => panes.value.length,
   undefined,
-  true,
+  pictureInset,
 );
 
 /** The planes on screen: the drag's preview while one runs, else the scrubbed draft. */
@@ -1443,12 +1445,12 @@ function onKeyup(event: KeyboardEvent): void {
 .studio__stage.is-panning :deep(.studio-pane) {
   cursor: grab;
 }
-/* Gap and inset match PANE_GAP and PICTURE_INSET in useStudioViewport.ts. */
+/* The gap matches PANE_GAP in useStudioViewport.ts. */
 .studio__panes {
   display: flex;
   gap: var(--space-5);
   margin: auto;
-  padding: var(--space-4);
+  padding: v-bind("`${pictureInset}px`");
 }
 .studio__scrubber {
   grid-row: 3;
@@ -1617,45 +1619,97 @@ function onKeyup(event: KeyboardEvent): void {
     }
   }
 }
-@media (max-width: 600px) {
-  .studio {
-    grid-template-columns: 0 44px minmax(0, 1fr) 0;
-    grid-template-rows: auto minmax(194px, 1fr) auto minmax(240px, 0.8fr);
+/* On a phone the picture takes the screen's width and stays in sight while the rest scrolls:
+   the tool's options, the tools, the colours, the draw order, then the lists. */
+@media (max-width: 600px), (max-width: 959px) and (max-height: 440px) {
+  .studio .studio__frame {
+    position: sticky;
+    top: 0;
+    z-index: calc(var(--z-dock) + 1);
   }
-  /* A phone's bar holds two rows for every tool: its options, then the view. */
   .studio .studio__options {
-    display: grid;
-    min-height: auto;
-    grid-template-rows: repeat(2, var(--bar-control));
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: var(--space-1) var(--space-3);
+    gap: var(--space-2);
+    padding-inline: var(--space-2);
   }
-  .studio .studio__options > :first-child {
-    grid-column: 1 / -1;
+  .studio .studio__side {
+    border-left: 0;
+    border-top: 1px solid var(--hairline);
   }
-  .studio .studio__options > .studio__spacer {
+  .studio .studio__side:has(.item-list:not([style*="display: none"])) > .inspector {
     display: none;
   }
-  .studio .studio__palette-row {
-    grid-column: 1 / 4;
+}
+@media (max-width: 600px) {
+  .studio {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: calc(100vw * 168 / 320) repeat(3, max-content) minmax(240px, 1fr);
+    scroll-padding-top: calc(100vw * 168 / 320);
+  }
+  .studio > * {
+    grid-area: auto / 1;
+  }
+  .studio > .studio__frame {
+    order: -3;
+  }
+  .studio > .studio__options {
+    order: -2;
+  }
+  .studio > .studio__rail {
+    order: -1;
+  }
+  /* Visual and Priority stand in the tools' second row, where eight to a row leave room. */
+  .studio .studio__options > .ui-seg {
+    position: absolute;
+    top: calc(100% + var(--control-h-touch) + var(--space-2));
+    right: var(--space-2);
   }
   .studio .studio__palette-row :deep(.scrubber) {
     grid-template-columns: auto minmax(0, 1fr) minmax(64px, 100px);
     gap: var(--space-2);
     padding-inline: var(--space-2);
   }
-  .studio .studio__side {
-    grid-column: 2 / 4;
-    grid-row: 4;
-    border-top: 1px solid var(--hairline);
+}
+/* Sideways the tools stand left of the picture, everything else right of it. */
+@media (min-width: 601px) and (max-width: 959px) and (max-height: 440px) {
+  .studio {
+    grid-template-columns: 0 89px minmax(0, 1fr) 300px;
+    grid-template-rows: auto auto minmax(240px, 1fr);
   }
-  .studio .studio__side > .item-list {
-    flex: 1;
-    height: 0;
-    min-height: 0;
+  .studio > :is(.studio__frame, .studio__rail) {
+    grid-row: 1 / 4;
+    align-self: start;
+    height: 100cqb;
   }
-  .studio .studio__side:has(.item-list:not([style*="display: none"])) > .inspector {
-    display: none;
+  .studio > .studio__rail {
+    position: sticky;
+    top: 0;
+  }
+  .studio > :is(.studio__options, .studio__palette-row, .studio__side) {
+    grid-area: 1 / 4;
+    border-left: 1px solid var(--hairline);
+  }
+  /* Two rows for every tool: its options, then the view. */
+  .studio > .studio__options {
+    flex-wrap: wrap;
+    align-content: start;
+    height: calc(2 * var(--control-h-touch) + var(--space-2));
+  }
+  .studio .studio__options > :first-child {
+    flex: 0 0 100%;
+    height: var(--control-h-touch);
+  }
+  .studio > .studio__palette-row {
+    grid-row: 2;
+  }
+  .studio > .studio__side {
+    grid-row: 3;
+  }
+  .studio .studio__palette-row :deep(.scrubber) {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding-inline: var(--space-2);
+  }
+  .studio .studio__palette-row :deep(.scrubber__track) {
+    grid-area: 2 / 1 / 3 / 3;
   }
 }
 @container (max-width: 232px) {
@@ -1687,7 +1741,7 @@ function onKeyup(event: KeyboardEvent): void {
   }
 }
 
-@media (max-height: 800px) {
+@media (min-height: 441px) and (max-height: 800px) and (min-width: 601px) {
   .studio :deep(.tool-rail__tool .ui-icon-btn) {
     width: var(--control-h-sm);
     height: var(--control-h-sm);

@@ -223,4 +223,12 @@ button:disabled {
     grid-column: 9 / 11;
   }
 }
+@media (max-width: 600px), (max-width: 959px) and (max-height: 440px) {
+  .is-full {
+    align-self: start;
+  }
+  .is-full button {
+    height: var(--control-h-touch);
+  }
+}
 </style>

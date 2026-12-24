@@ -34,8 +34,6 @@ for (const viewport of [
       path: test.info().outputPath(`trace-${viewport.width}.png`),
     });
     await trace.locator("header button").click();
-    const focus = page.getByTestId("workspace-focus");
-    if ((await focus.getAttribute("aria-pressed")) === "true") await focus.click();
     const flag = page.getByRole("button", { name: "chime_done Flag 204", exact: true });
     if (viewport.width === 390 && !(await flag.isVisible()))
       await page.getByTestId("workspace-parts").click();

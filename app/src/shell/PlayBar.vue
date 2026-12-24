@@ -105,6 +105,17 @@ const modes = computed(() => [
   },
 ]);
 
+const saveOk = computed(
+  () => blank !== undefined || ["Saved", "Draft saved"].includes(editor.save.value),
+);
+const saveText = computed(() => {
+  if (blank !== undefined) return "Saved";
+  const said = (text: string): boolean => editor.save.value.startsWith(text);
+  if (state.projectRemoved || said("This project was removed")) return "Project removed";
+  if (state.staleTab || said("Changed in another tab")) return "Changed in another tab";
+  return editor.readOnly.value ? "Read-only" : editor.save.value;
+});
+
 /** The game's own save and restore, as it registered them (menu items or keys). */
 const saveShortcuts = computed(() =>
   gameShortcuts(state.controls).filter((shortcut) => /\b(save|restore)\b/i.test(shortcut.label)),
@@ -121,7 +132,7 @@ const shortcutsBlocked = computed(
 </script>
 
 <template>
-  <header class="play-bar" data-shell-keys>
+  <header class="play-bar" :class="{ 'play-bar--create': mode === 'create' }" data-shell-keys>
     <nav class="play-bar__nav" aria-label="App options">
       <UiIconButton
         icon="chevron-left"
@@ -147,14 +158,13 @@ const shortcutsBlocked = computed(
         size="sm"
         variant="ghost"
         data-testid="workspace-saved"
+        :class="{ 'is-trouble': !/^(Saved|Draft saved|.*…)$/.test(saveText) }"
         :title="
           blank !== undefined
             ? 'Saved'
-            : editor.readOnly.value
-              ? editor.save.value
-              : editor.save.value === 'Saved' || editor.save.value === 'Draft saved'
-                ? `${editor.save.value} · View history`
-                : editor.save.value
+            : saveOk && !editor.readOnly.value
+              ? `${editor.save.value} · View history`
+              : editor.save.value
         "
         @click="
           blank !== undefined
@@ -163,27 +173,7 @@ const shortcutsBlocked = computed(
               ? editor.retry.value?.().catch(() => {})
               : (editor.history.value = !editor.history.value)
         "
-        ><UiChip
-          :tone="
-            blank !== undefined ||
-            editor.save.value === 'Saved' ||
-            editor.save.value === 'Draft saved'
-              ? 'ok'
-              : 'warn'
-          "
-          dot
-          >{{
-            blank !== undefined
-              ? "Saved"
-              : state.projectRemoved || editor.save.value.startsWith("This project was removed")
-                ? "Project removed"
-                : state.staleTab || editor.save.value.startsWith("Changed in another tab")
-                  ? "Changed in another tab"
-                  : editor.readOnly.value
-                    ? "Read-only"
-                    : editor.save.value
-          }}</UiChip
-        ></UiButton
+        ><UiChip :tone="saveOk ? 'ok' : 'warn'" dot>{{ saveText }}</UiChip></UiButton
       >
       <span
         v-if="editor.changeCount.value"
@@ -360,18 +350,6 @@ const shortcutsBlocked = computed(
   align-items: center;
   gap: var(--space-1);
 }
-@media (max-width: 600px) {
-  .play-bar__pending {
-    grid-column: 1 / -1;
-    grid-row: 3;
-    justify-self: end;
-    max-width: 65%;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-}
-
 .play-bar {
   flex: none;
   height: var(--shell-bar-h);
@@ -432,47 +410,93 @@ const shortcutsBlocked = computed(
   justify-content: flex-end;
   gap: var(--space-1);
 }
-/* Identity and Update, tools, then draft status. */
+/* A phone in Play has two rows: identity and Update, then the tools. */
 @media (max-width: 600px) {
-  .play-bar {
+  .play-bar:not(.play-bar--create) {
     height: auto;
     padding: var(--space-1) var(--space-2);
   }
-  .play-bar__nav {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  .play-bar:not(.play-bar--create) .play-bar__nav {
+    flex-wrap: wrap;
     gap: var(--space-1);
   }
-  .play-bar__title {
-    grid-column: 2;
-  }
-  .play-bar__nav:has([data-testid="workspace-saved"]) {
-    grid-template-rows: auto auto minmax(var(--control-h-touch), auto);
-  }
-  .play-bar__modes {
-    grid-column: 4;
-    grid-row: 1;
-  }
-  [data-testid="workspace-saved"] {
-    grid-column: 1 / -1;
-    grid-row: 3;
-    justify-self: start;
-    max-width: 35%;
-    overflow: hidden;
-  }
-  .play-bar__update {
-    grid-column: 3;
-    grid-row: 1;
-  }
-  .play-bar__actions {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    flex-wrap: wrap;
-    justify-content: flex-end;
+  .play-bar:not(.play-bar--create) .play-bar__actions {
+    flex-basis: 100%;
     gap: 0;
   }
 }
-@media (max-width: 420px) {
+/* A phone in Create has one row. The save state stands under the game's name: a dot while a note
+   shares the line, and always its words when something is wrong. */
+@media (max-width: 600px), (max-width: 959px) and (max-height: 440px) {
+  .play-bar--create {
+    padding: 0 var(--space-1);
+  }
+  .play-bar--create .play-bar__nav {
+    display: grid;
+    grid-template: 1fr 1fr / auto auto minmax(0, 1fr) auto auto auto;
+    gap: 0 var(--space-1);
+  }
+  .play-bar--create .play-bar__nav > * {
+    grid-row: 1 / 3;
+  }
+  .play-bar--create .play-bar__title {
+    display: contents;
+  }
+  .play-bar--create .play-bar__game {
+    grid-area: 1 / 2 / 2 / 4;
+    align-self: end;
+  }
+  .play-bar--create .play-bar__subtitle,
+  .play-bar--create .play-bar__pending {
+    grid-area: 2 / 3;
+  }
+  .play-bar--create [data-testid="play-room"],
+  .play-bar--create .play-bar__sep,
+  .play-bar--create .play-bar__nav:has([data-testid="workspace-pending"]) .play-bar__subtitle {
+    display: none;
+  }
+  /* The name above it is part of the target. */
+  .play-bar--create [data-testid="workspace-saved"] {
+    position: relative;
+    grid-area: 2 / 2;
+    justify-content: start;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
+  }
+  .play-bar--create [data-testid="workspace-saved"]:not(.is-trouble)::after {
+    content: "";
+    position: absolute;
+    inset: -24px 0 0;
+  }
+  .play-bar--create [data-testid="workspace-saved"] :deep(.ui-chip) {
+    padding: 0;
+    border: 0;
+  }
+  .play-bar--create
+    .play-bar__nav:has([data-testid="workspace-pending"], [data-testid="play-origin"])
+    :deep(.ui-chip--ok) {
+    width: 11px;
+    overflow: hidden;
+  }
+  /* Something wrong takes a row of its own. */
+  .play-bar--create:has(.is-trouble) {
+    height: auto;
+  }
+  .play-bar--create .play-bar__nav:has(.is-trouble) {
+    grid-template-rows: 26px 25px auto;
+  }
+  .play-bar--create [data-testid="workspace-saved"].is-trouble {
+    grid-area: 3 / 1 / 4 / -1;
+    min-height: var(--control-h-touch);
+    padding-inline: var(--space-4);
+  }
+  .play-bar--create .play-bar__actions {
+    gap: 0;
+  }
+  .play-bar--create .play-bar__modes :deep(.ui-seg__item) {
+    padding-inline: var(--space-3);
+  }
   [data-testid="workspace-agent"] {
     width: var(--control-h-touch);
     padding: 0;
@@ -481,19 +505,18 @@ const shortcutsBlocked = computed(
     display: none;
   }
 }
-@media (max-width: 380px) {
-  .play-bar__title {
-    grid-column: 2 / 4;
-  }
-  .play-bar__update {
-    grid-column: 1 / -1;
-    grid-row: 3;
-    justify-self: end;
-    max-width: 65%;
-  }
-  .play-bar__pending {
-    grid-row: 4;
-    max-width: 100%;
+/* Upright, the tools stand at the bottom under a thumb, just above an open keyboard. */
+@media (max-width: 600px) {
+  .play-bar--create .play-bar__actions {
+    position: absolute;
+    inset: auto 0 0;
+    align-items: center;
+    justify-content: space-around;
+    box-sizing: border-box;
+    height: var(--phone-bar-h);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-top: 1px solid var(--hairline);
+    background: var(--surface-0);
   }
 }
 </style>

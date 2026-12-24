@@ -308,13 +308,10 @@ const {
   changeNumber,
   applyNumber,
 } = numbering;
-const phoneQuery = window.matchMedia("(max-width: 600px)");
-const phoneWidth = ref(phoneQuery.matches);
-function phoneLayout(event: MediaQueryListEvent): void {
-  phoneWidth.value = event.matches;
-  if (event.matches) editor.partsOpen.value = false;
-}
-phoneQuery.addEventListener("change", phoneLayout);
+const { phoneFrame } = editor;
+watch(phoneFrame, (phone) => {
+  if (phone) editor.partsOpen.value = false;
+});
 // A temporary fold never writes the saved dock setting. Opening Parts beside the Agent lasts only while the Agent is open.
 /**
  * The waiting parts to name in the notice. An open choice speaks for itself, so they are named
@@ -349,7 +346,7 @@ function undoCombined(key: string): void {
 /** Show the choice. A part the game deleted has no editor to load, so only the tab opens. */
 function openChoice(key: string): void {
   editor.open(key);
-  if (phoneWidth.value) editor.partsOpen.value = false;
+  if (phoneFrame.value) editor.partsOpen.value = false;
 }
 // When a part starts to wait and no part is open, its choice opens. A tab the creator closes
 // stays closed: the part keeps its mark in the parts list.
@@ -384,7 +381,7 @@ const gameHidden = computed(
   () =>
     props.creating &&
     editor.selected.value !== undefined &&
-    (phoneWidth.value ? !editor.phonePlaytest.value : editor.focus.value),
+    (phoneFrame.value ? !editor.phonePlaytest.value : editor.focus.value),
 );
 const autoFoldParts = computed(
   () => props.creating && workspace.compactAgent.value && !editor.partsOpen.value,
@@ -396,7 +393,7 @@ const partsVisible = computed(
     !autoFoldParts.value &&
     (!workspace.collapsed.left || editor.partsOpen.value),
 );
-const stacked = computed(() => phoneWidth.value || editor.stackedLayout.value);
+const stacked = computed(() => phoneFrame.value || editor.stackedLayout.value);
 /** The ⋯ menu's rare actions for the open tab, plus the frame's own. */
 const gameDetailsOpen = ref(false);
 const openGameDetails = (): void => {
@@ -430,6 +427,16 @@ const frameMenuItems = computed(() => {
       run: () => commands?.execute(id),
     });
   }
+  // A phone's row of tabs has no room for the buttons.
+  if (phoneFrame.value)
+    items.push({
+      id: "keys",
+      label: "Keyboard shortcuts",
+      testId: "workspace-keys",
+      disabled: undefined,
+      title: undefined,
+      run: () => (editor.keysOpen.value = true),
+    });
   items.push(
     {
       id: "details",
@@ -586,7 +593,6 @@ onBeforeUnmount(() => {
   studioUndoSteps.clear();
   document.removeEventListener("focusin", trackGameFocus);
   document.removeEventListener("focusout", trackGameFocus);
-  phoneQuery.removeEventListener("change", phoneLayout);
   endResize?.();
   window.removeEventListener("keydown", escape, true);
 });
@@ -662,7 +668,7 @@ onBeforeUnmount(() => {
     </template>
   </UiDialog>
   <div
-    v-if="creating && phoneWidth && editor.selected.value"
+    v-if="creating && phoneFrame && editor.selected.value"
     class="workspace-phone-toggle"
     role="group"
     aria-label="Workspace view"
@@ -720,7 +726,7 @@ onBeforeUnmount(() => {
     "
   />
   <div
-    v-show="creating && editor.selected.value && !editor.focus.value && !phoneWidth"
+    v-show="creating && editor.selected.value && !editor.focus.value && !phoneFrame"
     class="workspace-splitter"
     role="separator"
     :aria-label="stacked ? 'Editor height' : 'Editor width'"
@@ -788,7 +794,7 @@ onBeforeUnmount(() => {
     />
   </UiDialog>
   <section
-    v-show="creating && editor.selected.value && (!phoneWidth || !editor.phonePlaytest.value)"
+    v-show="creating && editor.selected.value && (!phoneFrame || !editor.phonePlaytest.value)"
     class="workspace-editor"
     :class="{ 'workspace-editor--focus': editor.focus.value }"
     data-testid="workspace-editor"
@@ -804,7 +810,7 @@ onBeforeUnmount(() => {
       />
       <div class="workspace-frame-controls">
         <button
-          v-if="editor.focus.value && !phoneWidth"
+          v-if="editor.focus.value && !phoneFrame"
           type="button"
           class="workspace-game-chip"
           data-testid="workspace-show-game"
@@ -813,7 +819,7 @@ onBeforeUnmount(() => {
           Game · {{ numberedSlot("room", engine.roomMap.currentRoom.value ?? 0) }} · Show
         </button>
         <UiIconButton
-          v-if="!phoneWidth"
+          v-if="!phoneFrame"
           icon="columns"
           size="sm"
           label="Side by side"
@@ -826,6 +832,7 @@ onBeforeUnmount(() => {
           "
         />
         <UiIconButton
+          v-if="!phoneFrame"
           icon="keyboard"
           size="sm"
           label="Keyboard shortcuts"
@@ -835,6 +842,7 @@ onBeforeUnmount(() => {
           @click="editor.keysOpen.value = true"
         />
         <UiIconButton
+          v-if="!phoneFrame"
           icon="expand"
           size="sm"
           label="Focus"
@@ -993,7 +1001,7 @@ onBeforeUnmount(() => {
     </p>
     <div
       v-if="
-        visitingRoom !== undefined && returnRoom !== undefined && (editor.focus.value || phoneWidth)
+        visitingRoom !== undefined && returnRoom !== undefined && (editor.focus.value || phoneFrame)
       "
       class="workspace-stage-note"
       data-testid="workspace-visit"
@@ -1128,7 +1136,6 @@ onBeforeUnmount(() => {
         :read-only="editingPaused || actionBusy"
         v-else-if="key.startsWith('view:') && (native(key) || stagedRequest(key)) && profile"
         v-show="imagePanel !== key"
-        :workspace-focus="editor.focus.value || phoneWidth"
         :active="creating && key === editor.selected.value && imagePanel !== key"
         embedded
         :usage="viewContexts[key]?.usage ?? { rooms: [], logics: [], dynamic: false }"

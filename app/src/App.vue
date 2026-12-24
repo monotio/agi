@@ -75,17 +75,17 @@ const touchControls = ref(
     (localStorage.getItem("monotio_agi.touchControls") !== "off" &&
       matchMedia("(any-pointer: coarse)").matches),
 );
-const viewport = ref(
-  nextViewportLayout(null, window.innerWidth, window.visualViewport?.height ?? window.innerHeight),
-);
+/** The height a keyboard leaves. Two fingers that zoom the page leave it as it is. */
+function visibleHeight(): number {
+  const visual = window.visualViewport;
+  return visual ? Math.round(visual.height * visual.scale) : window.innerHeight;
+}
+const viewport = ref(nextViewportLayout(null, window.innerWidth, visibleHeight()));
 watch(touchControls, (enabled) => {
   localStorage.setItem("monotio_agi.touchControls", enabled ? "on" : "off");
-  viewport.value = nextViewportLayout(
-    null,
-    window.innerWidth,
-    window.visualViewport?.height ?? window.innerHeight,
-    { virtualKeyboard: enabled },
-  );
+  viewport.value = nextViewportLayout(null, window.innerWidth, visibleHeight(), {
+    virtualKeyboard: enabled,
+  });
 });
 // Display fixtures start crisp; an explicit preference also exercises CRT.
 const crtAmount = ref(readCrtAmount(localStorage, testMode ? 0 : 1));
@@ -209,7 +209,6 @@ const { exportBusy, exportRefusal } = lib;
 
 /** A phone held upright: Create is one view-only sheet instead of two docks. */
 const phone = computed(() => touchControls.value && viewport.value.height >= viewport.value.width);
-const workspacePhone = computed(() => viewport.value.width <= 600);
 const workspaceEditor = createWorkspaceEditor(engine);
 provideWorkspaceEditor(workspaceEditor);
 /** The Create docks' tabs and folds (shell/useCreateWorkspace.ts). */
@@ -222,7 +221,7 @@ const workspace = createCreateWorkspace({
   parts: {
     open: workspaceEditor.partsOpen,
     focus: workspaceEditor.focus,
-    phone: () => workspacePhone.value,
+    phone: () => workspaceEditor.phoneFrame.value,
   },
 });
 provideCreateWorkspace(workspace);
@@ -257,12 +256,7 @@ const fullscreen = createFullscreenController({
         ? beforeFullscreen
         : viewport.value;
     beforeFullscreen = null;
-    viewport.value = fullscreenViewportLayout(
-      base,
-      active,
-      window.innerWidth,
-      window.visualViewport?.height ?? window.innerHeight,
-    );
+    viewport.value = fullscreenViewportLayout(base, active, window.innerWidth, visibleHeight());
   },
 });
 shellBridge.fullscreenSupported = fullscreen.supported;
@@ -283,7 +277,9 @@ const playAreaShown = computed(
   () =>
     !creating.value ||
     !workspaceEditor.selected.value ||
-    (workspacePhone.value ? workspaceEditor.phonePlaytest.value : !workspaceEditor.focus.value),
+    (workspaceEditor.phoneFrame.value
+      ? workspaceEditor.phonePlaytest.value
+      : !workspaceEditor.focus.value),
 );
 watch(
   () => state.phase,
@@ -415,7 +411,8 @@ const repeating = computed(() => {
     : { key: `logic:${logic}`, name: numberedSlot("logic", logic) };
 });
 const repeatingOpen = computed(
-  () => !workspacePhone.value && workspaceEditor.selected.value === repeating.value?.key,
+  () =>
+    !workspaceEditor.phoneFrame.value && workspaceEditor.selected.value === repeating.value?.key,
 );
 async function restartRepeatingGame(): Promise<void> {
   try {
@@ -628,8 +625,12 @@ function resizeViewport(): void {
   viewport.value = nextViewportLayout(
     viewport.value,
     window.innerWidth,
-    window.visualViewport?.height ?? window.innerHeight,
-    { virtualKeyboard: touchControls.value },
+    visibleHeight(),
+    // An editor on a phone fits above the keyboard; the game keeps its size.
+    {
+      virtualKeyboard:
+        touchControls.value && (playAreaShown.value || !workspaceEditor.phoneFrame.value),
+    },
   );
   // Typing on a phone: bring the whole game screen, with the command line it
   // draws, to the top of what the keyboard leaves visible.

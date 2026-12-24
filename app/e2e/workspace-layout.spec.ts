@@ -194,11 +194,6 @@ for (const size of sizes) {
         (await page.getByTestId("workspace-focus").getAttribute("aria-pressed")) === "true"
       )
         await page.getByTestId("workspace-focus").click();
-      if (
-        size.width === 390 &&
-        (await page.getByTestId("workspace-focus").getAttribute("aria-pressed")) !== "true"
-      )
-        await page.getByTestId("workspace-focus").click();
       await shot(page, `editor-${size.width}`);
       if (size.width > 600) {
         await fit(page);
@@ -219,7 +214,11 @@ for (const size of sizes) {
         await start(page);
         if (size.width === 390) await page.getByTestId("workspace-parts").click();
         await page.getByTestId("part-notes").click();
-        if ((await page.getByTestId("workspace-focus").getAttribute("aria-pressed")) !== "true")
+        // A phone shows the editor alone, so it has no Focus.
+        if (
+          size.width > 600 &&
+          (await page.getByTestId("workspace-focus").getAttribute("aria-pressed")) !== "true"
+        )
           await page.getByTestId("workspace-focus").click();
         await shot(page, `notes-${size.width}`);
         await expect.soft(page.getByTestId("project-tab-notes")).not.toContainText("Missing");
@@ -242,7 +241,10 @@ for (const size of sizes) {
         await expect(note.getByRole("button", { name: "Close", exact: true })).toHaveCount(0);
         await page.keyboard.press("Escape");
         await expect(note).toHaveCount(1);
-        if ((await page.getByTestId("workspace-focus").getAttribute("aria-pressed")) !== "true")
+        if (
+          size.width > 600 &&
+          (await page.getByTestId("workspace-focus").getAttribute("aria-pressed")) !== "true"
+        )
           await page.getByTestId("workspace-focus").click();
         await shot(page, `${removed ? "removed" : "stale"}-focus-${size.width}`);
         await header(page);

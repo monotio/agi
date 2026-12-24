@@ -318,7 +318,7 @@ test("a polygon finishes with Done in the context row and its point menu names D
 test.describe("phone drawing", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
   for (const tool of ["line", "polygon"] as const)
-    test(`a ${tool} drawn on a phone keeps the picture clear and finishes with Done above it @phone`, async ({
+    test(`a ${tool} drawn on a phone keeps the picture clear and finishes with Done under it @phone`, async ({
       page,
     }) => {
       const studio = await picture(page);

@@ -93,9 +93,7 @@ export function useWorkspaceParts(input: {
     roomHint.value = room === undefined ? undefined : { key, room };
     if ((key === "words" || key === "inventory") && text(key) === undefined) edit(key, "[]\n");
     editor.open(key, intent);
-    if (window.innerWidth <= 600) {
-      editor.partsOpen.value = false;
-    }
+    if (editor.phoneFrame.value) editor.partsOpen.value = false;
   }
   /** Stage a new state name against the current project's complete working bindings. */
   async function nameState(input: StateBindingInput): Promise<StateBindingError | undefined> {
