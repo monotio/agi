@@ -804,7 +804,7 @@ function executeLegacyTool(
         ];
         return {
           success: false,
-          error: `Assembler error in logic ${room}. ${problems.join("\n")}`,
+          error: `Assembler error in logic ${room}. ${problems.join("\n")}\n${nextSteps.join(" ")}`,
           details: {
             profile: session.profile.id,
             nextSteps,

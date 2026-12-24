@@ -89,6 +89,7 @@ describe("agent tools", () => {
     const lines = (res.error ?? "")
       .replace("Assembler error in logic 2. ", "")
       .split("\n")
+      .slice(0, -1)
       .map((line) => line.replace(/ \((?:known|check).*/, ""));
     return { res, lines };
   }
@@ -116,9 +117,8 @@ describe("agent tools", () => {
       "7:14: byte value out of range 0..255 in action 'position'",
     ]);
     // Both kinds of repair are named, once each.
-    const advice = (res.details?.["nextSteps"] as string[]).join("\n");
-    assert.equal(advice.match(/Use read_words/g)?.length, 1);
-    assert.equal(advice.match(/Use read_command_reference/g)?.length, 1);
+    assert.equal(res.error?.match(/Use read_words/g)?.length, 1);
+    assert.equal(res.error?.match(/Use read_command_reference/g)?.length, 1);
     assert.match(JSON.stringify(res.details), /"ignore\.objs"/);
   });
 
