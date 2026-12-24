@@ -971,7 +971,9 @@ class Parser {
         fix: { start: nextTok.start, end: nextTok.end, text: "==" },
       });
     if (tok.type !== "ident") throw new AssemblerError(CONDITION_NEEDED, this.gap().place);
-    if (conditionSpec(tok.text) || (nextTok && this.is("(", nextTok))) {
+    // A name the author gave to a flag comes before a condition with that name.
+    const command = conditionSpec(tok.text) && !this.defines.has(tok.text);
+    if (command || (nextTok && this.is("(", nextTok))) {
       this.requireCommand("condition", tok);
       this.next();
       return { type: "cond", name: tok.text, args: this.parseArgs(tok), tok };

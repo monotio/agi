@@ -173,6 +173,17 @@ for (const [source, marked, message, repaired] of MISTAKES)
   });
 const CONSTANT = "Define as a constant in this file…";
 
+test("a flag may share its name with a condition and still stand alone in an if", () => {
+  const { payload } = assembleLogic("if (f30) { set(f1); }", { profile, dictionary });
+  for (const name of ["has", "said", "controller", "posn", "isset", "false"])
+    assert.deepEqual(
+      assembleLogic(`#define ${name} f30\nif (${name}) { set(f1); }`, { profile, dictionary })
+        .payload,
+      payload,
+      name,
+    );
+});
+
 test("the agent reads the same line and advice as the editor", () => {
   const result = executeAgentTool(createAgentSessionState(), "write_logic", {
     room: 2,
