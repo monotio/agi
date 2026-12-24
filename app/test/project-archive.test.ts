@@ -211,6 +211,28 @@ test("Game and Project downloads enforce the reader's exact encoded GAME.JSON li
   await assert.rejects(buildProjectZip(partial), /GAME.JSON is too large/);
 });
 
+test("a Project download is packed, and opens the same where a browser cannot pack it", async (t) => {
+  const data = {
+    projectId: testProjectId("packed"),
+    title: "Packed",
+    authoredAt: "",
+    files: { ...Object.fromEntries(createContainer().files), "WORDS.TOK": new Uint8Array(52) },
+    words: [] as [string, number][],
+    provider: "stub",
+    model: "stub",
+    transcript: [{ role: "user", content: "Add a lighthouse by the sea. ".repeat(4000) }],
+  };
+  const packed = await buildProjectZip(data);
+  t.mock.method(globalThis, "CompressionStream", function unsupported() {
+    throw new TypeError("Unsupported compression format: 'deflate-raw'");
+  });
+  const stored = await buildProjectZip(data);
+  const entries = await readZipEntries(packed);
+  assert.deepEqual(entries, await readZipEntries(stored));
+  assert.match(new TextDecoder().decode(entries.get("PROJECT.JSON")), /lighthouse/);
+  assert.ok(packed.length < stored.length / 10, `${packed.length} of ${stored.length} bytes`);
+});
+
 test("a Project backup reopens a pending review with a native picture in both workspaces", async () => {
   const { data, chat, review } = reviewArchiveFixture();
   const withoutReview = await readGameZip(await buildProjectZip(data));

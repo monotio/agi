@@ -3,7 +3,7 @@ import { PROFILES } from "../../src/runtime/profile.ts";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./test.ts";
 import { readFile } from "node:fs/promises";
-import { readGameZip } from "../src/archive/gameZip.ts";
+import { readGameZip, readZipEntries } from "../src/archive/gameZip.ts";
 import { promptGame } from "./promptGame.ts";
 import {
   downloadFromSettings,
@@ -14,23 +14,6 @@ import {
   textHook,
   waitForCycles,
 } from "./engineProbe.ts";
-
-function entries(bytes: Uint8Array): Map<string, Uint8Array> {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const result = new Map<string, Uint8Array>();
-  for (let offset = 0; view.getUint32(offset, true) === 0x04034b50;) {
-    const size = view.getUint32(offset + 18, true);
-    const nameLength = view.getUint16(offset + 26, true);
-    const extraLength = view.getUint16(offset + 28, true);
-    const dataStart = offset + 30 + nameLength + extraLength;
-    result.set(
-      new TextDecoder().decode(bytes.subarray(offset + 30, offset + 30 + nameLength)),
-      bytes.slice(dataStart, dataStart + size),
-    );
-    offset = dataStart + size;
-  }
-  return result;
-}
 
 async function boot(page: Page): Promise<void> {
   await isolateStorage(page);
@@ -74,7 +57,7 @@ async function download(page: Page) {
   await downloadFromSettings(page, true);
   const path = (await (await pending).path())!;
   const bytes = new Uint8Array(await readFile(path));
-  return { path, opened: await readGameZip(bytes), files: entries(bytes) };
+  return { path, opened: await readGameZip(bytes), files: await readZipEntries(bytes) };
 }
 
 test("healthy development backup contains replay history and a complete report", async ({
