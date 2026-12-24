@@ -154,7 +154,7 @@ async function discardChanges(): Promise<void> {
   font-weight: var(--weight-medium);
 }
 /* On a phone a long name gives way to the game's own. */
-@media (max-width: 600px) {
+@media (max-width: 600px), (max-width: 959px) and (max-height: 440px) {
   .workspace-action > button {
     padding-inline: var(--space-3);
   }

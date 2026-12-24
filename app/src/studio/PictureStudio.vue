@@ -1620,7 +1620,7 @@ function onKeyup(event: KeyboardEvent): void {
 }
 /* On a phone the picture takes the screen's width and stays in sight while the rest scrolls:
    the tool's options, the tools, the colours, the draw order, then the lists. */
-@media (max-width: 600px) {
+@media (max-width: 600px), (max-width: 959px) and (max-height: 440px) {
   .studio .studio__frame {
     position: sticky;
     top: 0;
@@ -1668,6 +1668,49 @@ function onKeyup(event: KeyboardEvent): void {
     padding-inline: var(--space-2);
   }
 }
+/* Sideways the tools stand left of the picture, everything else right of it. */
+@media (min-width: 601px) and (max-width: 959px) and (max-height: 440px) {
+  .studio {
+    grid-template-columns: 0 89px minmax(0, 1fr) 300px;
+    grid-template-rows: auto auto minmax(240px, 1fr);
+  }
+  .studio > :is(.studio__frame, .studio__rail) {
+    grid-row: 1 / 4;
+    align-self: start;
+    height: 100cqb;
+  }
+  .studio > .studio__rail {
+    position: sticky;
+    top: 0;
+  }
+  .studio > :is(.studio__options, .studio__palette-row, .studio__side) {
+    grid-area: 1 / 4;
+    border-left: 1px solid var(--hairline);
+  }
+  /* Two rows for every tool: its options, then the view. */
+  .studio > .studio__options {
+    flex-wrap: wrap;
+    align-content: start;
+    height: calc(2 * var(--control-h-touch) + var(--space-2));
+  }
+  .studio .studio__options > :first-child {
+    flex: 0 0 100%;
+    height: var(--control-h-touch);
+  }
+  .studio > .studio__palette-row {
+    grid-row: 2;
+  }
+  .studio > .studio__side {
+    grid-row: 3;
+  }
+  .studio .studio__palette-row :deep(.scrubber) {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding-inline: var(--space-2);
+  }
+  .studio .studio__palette-row :deep(.scrubber__track) {
+    grid-area: 2 / 1 / 3 / 3;
+  }
+}
 @container (max-width: 232px) {
   .studio .studio__side :deep(.walk-panel__sec h3),
   .studio .studio__side :deep(.walk-panel__check) {
@@ -1697,7 +1740,7 @@ function onKeyup(event: KeyboardEvent): void {
   }
 }
 
-@media (max-height: 800px) and (min-width: 601px) {
+@media (min-height: 441px) and (max-height: 800px) and (min-width: 601px) {
   .studio :deep(.tool-rail__tool .ui-icon-btn) {
     width: var(--control-h-sm);
     height: var(--control-h-sm);

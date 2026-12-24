@@ -427,7 +427,7 @@ const shortcutsBlocked = computed(
 }
 /* A phone in Create has one row. The save state stands under the game's name: a dot while a note
    shares the line, and always its words when something is wrong. */
-@media (max-width: 600px) {
+@media (max-width: 600px), (max-width: 959px) and (max-height: 440px) {
   .play-bar--create {
     padding: 0 var(--space-1);
   }

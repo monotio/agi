@@ -206,7 +206,7 @@ const priorityText = computed(() => {
   }
 }
 /* On a phone the two pens stand over each other, so the colours are as large as a key to type on. */
-@media (max-width: 600px) {
+@media (max-width: 600px), (max-width: 959px) and (max-height: 440px) {
   .values {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);

@@ -324,7 +324,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
   const phoneUpright = matching("(max-width: 600px)");
   /** A phone, upright or held sideways, shows the editor or the game, one at a time. The width
       keeps a tablet out whose keyboard shortens its window. workspace.css has the same query. */
-  const phoneFrame = matching("(max-width: 600px)");
+  const phoneFrame = matching("(max-width: 600px), ((max-width: 959px) and (max-height: 440px))");
   /** Too narrow for Side by side: the frame stacks instead of squeezing. */
   const narrowFrame = matching("(max-width: 1023px)");
   /** The arrangement the frame actually shows. */

@@ -302,7 +302,7 @@ watch(scroller, (el) => {
 }
 /* On a phone every tool is in sight, as large as a fingertip: under the picture, or in two columns
    beside it when the phone lies on its side. */
-@media (max-width: 600px) {
+@media (max-width: 600px), (max-width: 959px) and (max-height: 440px) {
   .tool-rail {
     padding: 0;
   }

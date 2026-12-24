@@ -981,7 +981,7 @@ p {
   margin-top: var(--space-3);
 }
 /* On a phone the notes come first, then the voices, then what is set once. */
-@media (max-width: 600px) {
+@media (max-width: 600px), (max-width: 959px) and (max-height: 440px) {
   .workspace-sound {
     padding: var(--space-2);
   }

@@ -191,7 +191,7 @@ button:disabled {
     align-self: stretch;
   }
 }
-@media (max-width: 600px) {
+@media (max-width: 600px), (max-width: 959px) and (max-height: 440px) {
   .is-full {
     align-self: start;
   }

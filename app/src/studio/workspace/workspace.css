@@ -500,7 +500,7 @@ p.workspace-error,
 }
 
 /* A phone, upright or held sideways, shows the editor or the game, under one row of tabs. */
-@media (max-width: 600px) {
+@media (max-width: 600px), (max-width: 959px) and (max-height: 440px) {
   .shell-body--workspace {
     --phone-views-w: 112px;
   }
@@ -607,6 +607,32 @@ p.workspace-error,
     bottom: calc(100% + var(--space-1));
   }
 }
+/* Sideways there is width to spare: the part's actions stand beside the tabs. */
+@media (min-width: 601px) and (max-width: 959px) and (max-height: 440px) {
+  .workspace-editor__header .project-tabs {
+    flex: 0 1 38%;
+    margin-right: auto;
+  }
+  .shell-body .workspace-editor > .workspace-context:not(:has(.workspace-debug-controls)) {
+    position: absolute;
+    top: 0;
+    left: 38%;
+    right: calc(var(--phone-views-w) + var(--control-h-touch));
+    z-index: 2;
+    justify-content: flex-end;
+    height: calc(var(--control-h-touch) - 1px);
+    box-sizing: border-box;
+    border: 0;
+  }
+  .workspace-guided__form {
+    max-height: calc(100dvh - 130px);
+  }
+  /* PICTURE measures this height: its picture stands still while the rest scrolls. */
+  .workspace-editor__surface:has(> .studio) {
+    container-type: size;
+  }
+}
+
 /* A desktop touch game fits beside its controls and above the game bar. */
 @media (min-width: 601px) {
   .shell-body--workspace > .play-area.with-touch {
