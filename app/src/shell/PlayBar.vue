@@ -116,8 +116,8 @@ const saveText = computed(() => {
   return editor.readOnly.value ? "Read-only" : editor.save.value;
 });
 
-/** Upright, a phone says it over the game, which an update shows: a row over the editor would move the work. */
-const updateShown = computed(() => !editor.phoneUpright.value || editor.phonePlaytest.value);
+/** A phone says it over the game, which an update shows: a row over the editor would move the work. */
+const updateShown = computed(() => !editor.phoneFrame.value || editor.phonePlaytest.value);
 
 /** The game's own save and restore, as it registered them (menu items or keys). */
 const saveShortcuts = computed(() =>
@@ -482,12 +482,17 @@ const shortcutsBlocked = computed(
     width: 11px;
     overflow: hidden;
   }
-  /* Something wrong takes a row of its own. */
-  .play-bar--create:has(.is-trouble) {
+  /* Something wrong takes a row of its own, and so does what an update did, with its Undo. */
+  .play-bar--create:has(.is-trouble, [data-testid="workspace-updated"]) {
     height: auto;
   }
-  .play-bar--create .play-bar__nav:has(.is-trouble) {
-    grid-template-rows: 26px 25px auto;
+  .play-bar--create .play-bar__nav:has(.is-trouble, [data-testid="workspace-updated"]) {
+    grid-template-rows: 26px 25px auto auto;
+  }
+  .play-bar--create [data-testid="workspace-updated"] {
+    grid-area: 4 / 1 / 5 / -1;
+    padding-inline: var(--space-4);
+    line-height: 28px;
   }
   .play-bar--create [data-testid="workspace-saved"].is-trouble {
     grid-area: 3 / 1 / 4 / -1;
@@ -508,20 +513,8 @@ const shortcutsBlocked = computed(
     display: none;
   }
 }
-/* Upright, the tools stand at the bottom under a thumb, just above an open keyboard, and what an
-   update did has a row of its own, with its Undo. */
+/* Upright, the tools stand at the bottom under a thumb, just above an open keyboard. */
 @media (max-width: 600px) {
-  .play-bar--create:has([data-testid="workspace-updated"]) {
-    height: auto;
-  }
-  .play-bar--create .play-bar__nav:has([data-testid="workspace-updated"]) {
-    grid-template-rows: 26px 25px auto auto;
-  }
-  .play-bar--create [data-testid="workspace-updated"] {
-    grid-area: 4 / 1 / 5 / -1;
-    padding-inline: var(--space-4);
-    line-height: 28px;
-  }
   .play-bar--create .play-bar__actions {
     position: absolute;
     inset: auto 0 0;
