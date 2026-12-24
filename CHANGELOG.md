@@ -41,7 +41,8 @@ on a phone.
   for **Apply**, and says what to do when a task stops.
 - A reply that crosses the budget is used before the Agent pauses.
 - With a game open in two tabs, the newest tab gets everything the older tab had,
-  also an Agent task. The older tab offers **Take back**.
+  also a task in the Agent chat. The older tab offers **Take back**. While AI
+  makes a room, the tab it is made in keeps the game.
 - Home’s main button continues a new game you have not played yet, and your own
   games offer **Edit**.
 - The browser’s Back button leaves a game for Home and saves first.

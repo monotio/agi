@@ -19,6 +19,8 @@ async function reload(): Promise<void> {
   state.staleTab = false;
   state.powerUp.offerReload = false;
   await engine.reloadFromStorage();
+  // The other tab keeps the game, so this one still has its edits to download.
+  if (state.takeBack === "kept") state.staleTab = true;
 }
 </script>
 

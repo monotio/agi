@@ -384,11 +384,12 @@ function openDeveloperActivity(): void {
 shellBridge.openDeveloperActivity = openDeveloperActivity;
 // Reload after a release (shell/staleVersion.ts) stores the work first.
 registerSaveBeforeReload(async () => {
-  if (state.roomGeneration?.error || (state.roomGeneration && state.agentTask?.status === "paused"))
+  const room = engine.unsavedRoom();
+  if (room === "waiting")
     throw new Error(
       "The next room is waiting for you. Finish or discard it, then try Reload again.",
     );
-  if (state.powerUp.busy || state.roomGeneration)
+  if (state.powerUp.busy || room)
     throw new Error("The agent is still working. Try Reload when it finishes.");
   await workspaceEditor.flush.value?.();
   if (state.phase !== "running") return;

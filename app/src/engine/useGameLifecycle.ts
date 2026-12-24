@@ -41,6 +41,7 @@ import {
   type useAutosaveController,
 } from "../saves/useAutosaveController.ts";
 import { bindProgressTarget } from "../project/progressBinding.ts";
+import { ProjectKeptError } from "../project/projectOwner.ts";
 import type { ProgressTarget } from "../project/progressTarget.ts";
 import {
   advanceAuthoring,
@@ -1360,7 +1361,10 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
         return;
       state.phase = "error";
       state.genesisShowreel = null;
-      state.error = String(e).replace(/^ProviderRequestError: /, "");
+      state.error =
+        e instanceof ProjectKeptError
+          ? e.message
+          : String(e).replace(/^ProviderRequestError: /, "");
       if (resumeCarrier?.isCurrent()) throw e;
       if (genesisRun !== null) {
         const offer = genesisRun.recovery.fail(genesisRun.run);

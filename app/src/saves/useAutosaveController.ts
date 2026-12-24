@@ -183,6 +183,8 @@ export interface AutosaveControllerContext {
     resumed: boolean;
     checkpointProblem?: string;
     leaving?: boolean;
+    phase?: "idle" | "loading" | "running" | "error";
+    error?: string;
   };
   readonly getBootedGame: () => BootedGame | null;
   readonly getWorker: () => Worker | null;
@@ -1334,7 +1336,16 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
       // delete-and-recreate under the same id mints a new epoch the old
       // address can never satisfy.
       if (locator?.kind !== "project" || locator.project !== project) return false;
-      await ctx.takeProject?.(project);
+      try {
+        await ctx.takeProject?.(project);
+      } catch (cause) {
+        // Home says why, as after any opening that failed.
+        if (operation === resumeGeneration && (isCurrent === undefined || isCurrent())) {
+          ctx.state.phase = "error";
+          ctx.state.error = cause instanceof Error ? cause.message : String(cause);
+        }
+        return false;
+      }
       // The tab that had the game open saved its place in it just now.
       record = readAutosave(resumeLocator) ?? record;
       const bound = await bindSavedProgressTarget(project);

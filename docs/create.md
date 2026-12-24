@@ -117,12 +117,16 @@ applying drafts. Restart runs a Launch again, so a death can be tuned over and o
 changed LOGIC runs. Create uses temporary progress and save slots.
 
 One tab at a time has a game open. When you open it in another tab, the first tab saves its unsaved
-edits and closes the game, and the new tab opens it with all of them. A task the Agent was working
-on pauses, and **Continue** goes on with it in the new tab. The first tab still shows its text and
+edits and closes the game, and the new tab opens it with all of them. A task in the Agent chat
+pauses, and **Continue** goes on with it in the new tab. The first tab still shows its text and
 cannot change it. **Take back** opens the game in that tab again, as it was last saved. If the first
 tab cannot save an edit, it keeps showing it. **Take back** then offers **Download unsaved edits**
 and **Retry**. Home can rename a game, or change its computer profile or room setting, once no
 other tab has it open.
+
+A game stays open in its tab while AI makes a room there, also when the room waits for
+**Continue**. Another tab that opens the game asks you to close that tab, then try again. It can
+also open the game once the room is finished or discarded.
 
 When two tabs changed the same part and the tab whose edit was refused has closed, the project opens
 read-only and says so. **Download unsaved edits** holds both versions, and **Discard changes**

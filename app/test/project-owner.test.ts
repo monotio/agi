@@ -20,9 +20,11 @@ async function page() {
   )) as typeof ProjectOwner;
   const events: string[] = [];
   let save = Promise.resolve();
+  let keeps = false;
   const owner = createProjectOwner(async () => {
     events.push("saving");
     await save;
+    if (keeps) return "kept";
     events.push("closed");
   });
   pages.push(owner);
@@ -30,6 +32,10 @@ async function page() {
     ...owner,
     whileClosedElsewhere,
     events,
+    /** Work that lives in this page only, such as a room being built, starts or ends. */
+    keep(on: boolean) {
+      keeps = on;
+    },
     /** Keep the save at a handover going until the returned function runs. */
     holdSave() {
       const held = Promise.withResolvers<void>();
@@ -109,6 +115,53 @@ test("a page that does not answer keeps a project from opening for three seconds
     },
   );
   assert.deepEqual(second.events, []);
+});
+
+test("a page that keeps its project says so to every page that asks, until it is done", async () => {
+  const [first, second, third] = [await page(), await page(), await page()];
+  await first.take(PROJECT);
+  first.keep(true);
+  const refusal = {
+    message: "This game is open in another tab. Close that tab, then try again.",
+  };
+  for (const other of [second, third, second]) await assert.rejects(other.take(PROJECT), refusal);
+  assert.ok(!first.events.includes("closed"));
+  // Nobody waits in line, so the project comes to no page unasked.
+  assert.deepEqual((await navigator.locks.query()).pending, []);
+  await assert.rejects(
+    third.whileClosedElsewhere(PROJECT, async () => "renamed"),
+    refusal,
+  );
+  first.keep(false);
+  await second.take(PROJECT);
+  assert.equal(first.events.at(-1), "closed");
+});
+
+test("a page that kept its project and closed leaves it to the next page that asks", async () => {
+  const [first, second] = [await page(), await page()];
+  await first.take(PROJECT);
+  first.keep(true);
+  await assert.rejects(second.take(PROJECT));
+  first.keepOnly();
+  await second.take(PROJECT);
+  assert.deepEqual(first.events, ["saving"]);
+  assert.deepEqual(second.events, []);
+});
+
+test("a page that opened a project without an answer keeps it when the answer comes late", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const [hung, second] = [await page(), await page()];
+  await hung.take(PROJECT);
+  hung.keep(true);
+  const answer = hung.holdSave();
+  const opening = watch(second.take(PROJECT));
+  t.mock.timers.tick(3_000);
+  await new Promise(setImmediate);
+  assert.equal(opening.open, true);
+  t.mock.timers.reset();
+  answer();
+  await settled();
+  assert.equal(await second.whileClosedElsewhere(PROJECT, async () => "renamed"), "renamed");
 });
 
 test("a page that opened a project without an answer still hands it on", async (t) => {
