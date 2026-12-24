@@ -228,7 +228,7 @@ The worker's `boot` message carries an optional `profile` override, and its
 resources cannot run under surfaces as the usual boot error. The app persists
 the override in the library entry (storage keys for saves and autosaves are
 unchanged), asks for it at import when the kind is `"default"`, and offers it
-from **Game actions → Interpreter profile**, rebooting a running game on change.
+from **Details… → Change…** in the menu on the game's card, rebooting a running game on change.
 Browser tests read the active profile and kind from the text hook's `profile`
 and `profileKind` fields.
 
@@ -1022,7 +1022,7 @@ its setup.
 
 ## World map
 
-The world map (**Help → Map**) merges three provenances that must stay distinct:
+The world map (the map button in the top bar) merges three provenances that must stay distinct:
 **observed** transitions the live worker reported, **planned** rooms and exits
 from the authoring world, and **static** literal `new.room` targets found in
 logic resources. Restore, restart, re-entry and debug jumps are recorded in the
