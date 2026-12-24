@@ -211,3 +211,26 @@ test("message completion uses the project LOGIC owner with a custom editor URI",
   });
   assert.match(JSON.stringify(response?.result), /"newText":"greeting"/);
 });
+
+test("the first suggestion after a few letters is the command to write", () => {
+  const first = (source: string) => complete(source).map((entry) => entry.label);
+  // prev_room starts with the same letters as print.
+  assert.deepEqual(first("pr").slice(0, 1), ["print"]);
+  assert.ok(first("pr").includes("prev_room"));
+  assert.deepEqual(first("if (").slice(0, 3), ["said", "isset", "has"]);
+  assert.deepEqual(first("if (sa"), ["said"]);
+});
+
+test("the hint beside a command being typed is one plain line, and hover has the rest", () => {
+  const typing = snapshot('if (said("look", ').signatureAt(17);
+  assert.equal(
+    typing?.documentation,
+    'True when the player typed these words, such as said("open", "door").',
+  );
+  assert.match(snapshot('if (said("look")) { }').hoverAt(5)?.text ?? "", /Success sets f4/);
+  assert.equal(snapshot("position(").signatureAt(9)?.label, "position(object, number, number)");
+  assert.equal(
+    complete("position").find((entry) => entry.label === "position")?.detail,
+    "position(object, number, number)",
+  );
+});

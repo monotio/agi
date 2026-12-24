@@ -6,6 +6,7 @@
  */
 import { assembleLogic, AssemblerError, logicMistakes } from "./assembler.ts";
 import { commandReference } from "./commandReference.ts";
+import { readableSignature } from "./opcodes.ts";
 import { quoteLogicString } from "./quote.ts";
 import { analyzeLogicSyntax, mistake, scanLogicTokens, type Token } from "./syntax.ts";
 import { collectLogicResourceUses } from "./resourceUses.ts";
@@ -273,20 +274,23 @@ export function createLogicLanguageSnapshot(input: {
     for (const definition of syntax.definitions)
       if (definition.kind === "define" && definition.start < offset)
         names.set(definition.name, "Local definition");
+    // Commands lead, so Enter after "pr" writes print; the everyday conditions head the rest.
+    const everyday = ["has", "isset", "said"];
     return [
-      ...[...names]
-        .filter(([name]) => name.startsWith(prefix))
-        .map(([name, detail]) => ({ label: name, detail, start, end, text: name })),
       ...keywords,
       ...commands
         .filter((command) => command.kind === kind && command.name.startsWith(prefix))
+        .sort((a, b) => everyday.indexOf(b.name) - everyday.indexOf(a.name))
         .map((command) => ({
           label: command.name,
-          detail: command.signature,
+          detail: readableSignature(command),
           start,
           end,
           text: command.name,
         })),
+      ...[...names]
+        .filter(([name]) => name.startsWith(prefix))
+        .map(([name, detail]) => ({ label: name, detail, start, end, text: name })),
     ];
   }
 
@@ -296,9 +300,10 @@ export function createLogicLanguageSnapshot(input: {
     if (!call) return null;
     const command = byName.get(call.name)!;
     return {
-      label: command.signature,
+      label: readableSignature(command),
       activeParameter: call.parameter,
-      documentation: command.help ?? "",
+      // One sentence beside the text being typed; hover shows all of it.
+      documentation: /^.*?\.(?=\s|$)/.exec(command.help ?? "")?.[0] ?? "",
     };
   }
 
@@ -354,7 +359,7 @@ export function createLogicLanguageSnapshot(input: {
       ? {
           start: token.start,
           end: token.end,
-          text: `${command.signature}\n\n${command.help ?? ""}`,
+          text: `${readableSignature(command)}\n\n${command.help ?? ""}`,
         }
       : null;
   }
