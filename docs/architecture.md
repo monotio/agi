@@ -75,10 +75,11 @@ commits fence project lifetimes and generations.
 One tab at a time has a project open: it holds the Web Lock `monotio_agi.edit.<projectId>`, and
 a tab that opens the project posts on the `BroadcastChannel` of the same name, so that the holder
 stores its place in Play, its unsaved edits and its unfinished Agent tasks, then closes its
-session and lets the lock go. A room that AI makes lives in its tab only until it is saved, so
-until then the holder answers that it keeps the project, and the other tab opens nothing. The
-opening tab waits three seconds at most, so a tab that hangs keeps no project shut, and the
-conditional commits still guard every save (`app/src/project/projectOwner.ts`).
+session and lets the lock go. A room that AI makes lives in its tab only until it is saved, and so
+does a place that the browser refuses to store. Then the holder answers that it keeps the project,
+and the other tab opens nothing. The opening tab waits three seconds at most, so a tab that hangs
+keeps no project shut, and the conditional commits still guard every save
+(`app/src/project/projectOwner.ts`).
 
 Installed games store only their conversation. Each page journals its newest
 unacknowledged chats in browser storage before the IndexedDB write, under a key it
