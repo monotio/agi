@@ -11,6 +11,9 @@ Choose a guide for the task you want to do.
 ## Guides
 
 - [The Create workspace](create.md): editors, Launches, debugging and keys.
+- [LOGIC cookbook](logic-cookbook.md): recipes to paste, from picking up an object to a timer.
+- [Existing games and troubleshooting](existing-games.md): look inside a game, and fix sound, storage
+  or a refused key.
 - [Building with AI](ai.md): providers, budgets, Create with AI and the agent.
 
 ## How-to
@@ -25,7 +28,6 @@ Choose a guide for the task you want to do.
 
 ## Reference
 
-- [Feature list](features.md): what's built, on one page.
 - [LOGIC language and commands](logic-language.md).
 - [Keyboard shortcuts](create.md#keyboard-shortcuts); **Help → Keyboard
   shortcuts** in the app lists the registered keys.

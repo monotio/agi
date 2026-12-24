@@ -19,14 +19,15 @@ co-author, see [Building with AI](ai.md).
 Choose **Start building** to open the project in Create. **Add a room** can supply its first room.
 Every part of these starting games is editable.
 
-In a new Starter or Boilerplate game, press **Esc** for the menu, **Tab** for Inventory
-and **F2** for sound. **F3** brings back the last command and **Ctrl+X** clears the line.
+In a new Starter or Boilerplate game, press **Esc** for the menu and **F2** for sound. **F3**
+brings back the last command and **Ctrl+X** clears the line. **Tab** opens the inventory in Play. In
+Create it moves on to the next control, so choose **Action → Inventory** in the game's menu there.
 When a room calls the shared game-over code, the room freezes. Press **F7** to restore,
 **F9** to restart or **Esc** to open the menu. You can also type `restore`, `restart` or
 `quit`. Saving becomes available again when you return to play.
 
-To edit a saved game, open its library card's **Game actions → Create**. Games from the shared
-catalog need a personal copy before editing.
+To edit a saved game, choose **Edit in Create** in the ⋯ menu on its card.
+[Open an existing game](existing-games.md) shows how to work with a game that somebody else made.
 
 ## The workspace
 
@@ -42,7 +43,7 @@ the stage.
   press Escape twice, to return. Focus is remembered for each editor type.
 - **Play** enters the room using its selected Launch. An unused PICTURE opens with **Make it a room**.
 - **Game state** in the parts list names the game's flags and variables, with Rename.
-- **Explainers** sit beside resource headings and editor terms. Hover, focus or click a **?** for
+- **Explainers** sit beside resource headings and editor terms. Hover, focus or click the ⓘ for
   its help line; editor explainers link to their Help topic.
 
 Create works best on a larger screen. Games play on phones too.
@@ -234,7 +235,8 @@ the room exists again.
 The debugger has Variables, Watch, Call stack and Breakpoints panels. The top action runs the
 selected room and Launch; **F5** runs the same action, or continues while paused.
 
-- **F9**, or a click in the LOGIC gutter, toggles a breakpoint.
+- **F9**, or a click in the LOGIC gutter, toggles a breakpoint. If the game runs past it, press
+  **F5** to start the room again.
 - **F10**, **F11** and **Shift+F11** step over, into and out.
 - **Shift+F5** stops debugging and leaves the game running.
 - **Disable breakpoints**, in the Breakpoints panel or the Launch menu, lets runs pass them. Both
