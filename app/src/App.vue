@@ -386,6 +386,8 @@ registerSaveBeforeReload(async () => {
     if (status === "timeout") throw new Error("Saving took too long. Try Reload again.");
     await engine.sealHistory();
     if (status === "not_checkpointable" && state.historyBlocked) throw new HistoryUnsavedError();
+    // Create stays open during the waits above, so an edit may have come after the first save.
+    await workspaceEditor.flush.value?.();
   } catch (error) {
     engine.resumeEngine("reload");
     if (!(error instanceof HistoryUnsavedError)) throw error;
