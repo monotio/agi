@@ -10,7 +10,12 @@ import {
   readProjectWorkspace,
   writeProjectWorkspace,
 } from "../../../src/authoring/projectWorkspace.ts";
-import { historyLifetimeGuard, readBodyRecords, updateBodyRecords } from "./gameBodyStorage.ts";
+import {
+  historyLifetimeGuard,
+  readBodyRecords,
+  StorageFullError,
+  updateBodyRecords,
+} from "./gameBodyStorage.ts";
 import { claimProjectSaveJournal, withUnownedJournal } from "./projectSaveJournal.ts";
 import {
   partDraftManifest,
@@ -1395,8 +1400,7 @@ export function openProjectDrafts(input: {
           try {
             await finishRecoveredRenumber();
           } catch (cause) {
-            error = cause instanceof Error ? cause.message : String(cause);
-            refused = cause instanceof PartDraftConflict;
+            fail(cause);
           }
         };
         // Hold the original lock and any copied journal's lock through cleanup.
@@ -1658,6 +1662,19 @@ export function openProjectDrafts(input: {
     if (pendingRetirement === currentRetirement) pendingRetirement = undefined;
     currentRetirement.previous.dispose();
   }
+  /** The editor shows a failed save while `error` has text, and a browser's own error may have none. */
+  function fail(cause: unknown): unknown {
+    // Leaving Create would discard the edit, so the advice leads to a new tab and back.
+    const refusal =
+      cause instanceof StorageFullError
+        ? new StorageFullError(
+            "Your browser has no space left. Open this site in a new tab and remove a game you are done with. Then press Retry here.",
+          )
+        : cause;
+    error = (refusal instanceof Error && refusal.message) || String(refusal);
+    refused = refusal instanceof PartDraftConflict;
+    return refusal;
+  }
   function flush(): Promise<void> {
     clearTimeout(timer);
     const result = tail.then(async () => {
@@ -1678,9 +1695,7 @@ export function openProjectDrafts(input: {
         error = "";
         refused = false;
       } catch (cause) {
-        error = cause instanceof Error ? cause.message : String(cause);
-        refused = cause instanceof PartDraftConflict;
-        throw cause;
+        throw fail(cause);
       } finally {
         busy = false;
         notify();
@@ -2227,7 +2242,10 @@ export function openProjectDrafts(input: {
       await ready;
       await clearDrafts();
     });
-    tail = result.catch(() => {});
+    // Refused, it leaves the edits as they were, and those not stored yet still have to be.
+    tail = result.catch(() => {
+      if (!disposed && pending.size > 0) scheduleFlush();
+    });
     return result;
   }
   const shown = () => Object.values(drafts).filter(({ key }) => !held.has(key));
