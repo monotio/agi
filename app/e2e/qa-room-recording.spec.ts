@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
-import { test, expect } from "./test.ts";
+import { test, expect, reviewShot } from "./test.ts";
 import {
   isolateStorage,
   textHook,
@@ -185,6 +185,30 @@ test("game test save confirmations use plain copy and clear after eight seconds"
   await page.mouse.move(0, 0);
   await expect(notice).toBeHidden({ timeout: 10_000 });
 });
+
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+] as const) {
+  test(`the note about a saved game test takes no room from the workspace at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await starter(page);
+    const workspace = page.locator(".shell-body");
+    const before = await workspace.boundingBox();
+    await record(page);
+    await stop(page);
+    await page.getByTestId("record-name").fill("Meadow visit");
+    await page.getByTestId("record-save").click();
+    const notice = page.getByTestId("record-result");
+    await expect(notice).toBeInViewport({ ratio: 1 });
+    await reviewShot(page, `game-test-saved-${width}`);
+    expect(await workspace.boundingBox()).toEqual(before);
+    await notice.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(notice).toBeHidden();
+  });
+}
 
 test("a fresh-room notice uses the room's name", async ({ page }) => {
   await starter(page);

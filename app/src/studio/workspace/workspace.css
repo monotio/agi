@@ -767,7 +767,7 @@ p.workspace-build-error {
 }
 /* Keep the remix notice wide and clear of Parts, the picture canvas, and Inspector controls. */
 @media (min-width: 601px) {
-  .shell:has(.shell-body--workspace) .copy-created-note {
+  .shell:has(.shell-body--workspace) .short-notes {
     position: fixed;
     top: calc(var(--shell-bar-h) + var(--space-2));
     left: calc(var(--workspace-parts, 0px) + var(--space-3));

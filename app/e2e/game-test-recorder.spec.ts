@@ -174,6 +174,15 @@ test("Tests never block edits: record a playthrough, Apply a failing game edit, 
   // The seven tutorial tests plus the recording; saving converted the catalog
   // game into its writable remix project, exactly like a remix does.
   await expect(page.getByTestId("record-result")).toContainText("8 game tests saved");
+  // The first save also made the copy: its note and this one stand clear of each other.
+  const copied = (await page.getByTestId("copy-created-note").boundingBox())!;
+  const saved = (await page.getByTestId("record-result").boundingBox())!;
+  expect(
+    copied.y + copied.height <= saved.y ||
+      saved.y + saved.height <= copied.y ||
+      copied.x + copied.width <= saved.x ||
+      saved.x + saved.width <= copied.x,
+  ).toBe(true);
 
   // Tests never block game edits: Apply the Agent's candidate even though its
   // recorded observation will fail against the changed lesson text.
