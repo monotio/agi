@@ -1,6 +1,7 @@
 import { gameTestsNeedCreatorReview } from "../../../src/agent/gameTestReview.ts";
 import { sameGameTestDefinition } from "../../../src/agent/gameTestComparison.ts";
 import { finishReport, withFinishReport } from "../../../src/agent/finishReport.ts";
+import { IMAGE_GEN_TOOL_NAMES } from "../../../src/agent/imageGenTools.ts";
 import {
   agentTestReview,
   mergeAgentTestChanges,
@@ -1082,6 +1083,13 @@ export function createWorkspaceAgent(options: Options) {
     // the agent withdrew its changes after that failure.
     let stopFailure: string | undefined;
     let withdrew = false;
+    // Why a picture or view has no generated image, until a message has said it.
+    const imageNotices = new Map<string, string>();
+    function takeImageNotices(): string[] {
+      const lines = [...new Set(imageNotices.values())];
+      imageNotices.clear();
+      return lines;
+    }
     let scene: Awaited<ReturnType<typeof selectionScene>> = {};
     let selection = readOnly
       ? undefined
@@ -1535,6 +1543,7 @@ export function createWorkspaceAgent(options: Options) {
         },
         text: [
           withFinishReport(finishStatus, finishLines, text || proposal.label, "\n\n"),
+          ...takeImageNotices(),
           selectionReview,
         ]
           .filter(Boolean)
@@ -2078,6 +2087,12 @@ export function createWorkspaceAgent(options: Options) {
               if (followupPhase === "reading") followupPhase = "editing";
               if (!result.success) hadFollowupFailure = true;
             }
+            if (IMAGE_GEN_TOOL_NAMES.includes(call.name)) {
+              const target = `${call.name}:${String(input["room"] ?? input["num"])}`;
+              const notice = result.details?.["imageNotice"];
+              if (typeof notice === "string") imageNotices.set(target, notice);
+              else if (result.success) imageNotices.delete(target);
+            }
             if (!result.success) {
               // A red test run is evidence for the model, not why the turn stopped.
               const redTests =
@@ -2285,7 +2300,10 @@ export function createWorkspaceAgent(options: Options) {
                 }
               : {}),
             ...reply,
-            text: withFinishReport(finishStatus, finishLines, reply.text, "\n"),
+            text: [
+              withFinishReport(finishStatus, finishLines, reply.text, "\n"),
+              ...takeImageNotices(),
+            ].join("\n\n"),
           });
         }
       }, from?.spend);

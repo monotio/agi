@@ -91,7 +91,16 @@ export interface AgentImageGenerateRequest {
 
 export type AgentImageGenerateOutcome =
   | { readonly ok: true; readonly image: GeneratedImageBitmap }
-  | { readonly ok: false; readonly error: string };
+  /** `error` is for the model; `notice` tells the creator why there is no picture. */
+  | { readonly ok: false; readonly error: string; readonly notice?: string };
+
+function imageFailure(outcome: AgentImageGenerateOutcome & { ok: false }): AgentToolResult {
+  return {
+    success: false,
+    error: outcome.error,
+    ...(outcome.notice ? { details: { imageNotice: outcome.notice } } : {}),
+  };
+}
 
 /** Platform-injected image generator used by autonomous authoring tools. */
 export interface AgentImageGenerator {
@@ -302,7 +311,7 @@ async function executeGeneratePictureArt(
     quality,
     transparent: false,
   });
-  if (!visualOutcome.ok) return { success: false, error: visualOutcome.error };
+  if (!visualOutcome.ok) return imageFailure(visualOutcome);
   const visualImage = visualOutcome.image;
 
   const palette = colourTableForProfile(session.profile);
@@ -481,7 +490,7 @@ async function executeGenerateViewArt(
     quality,
     transparent: requestTransparent,
   });
-  if (!outcome.ok) return { success: false, error: outcome.error };
+  if (!outcome.ok) return imageFailure(outcome);
   const sheet = outcome.image;
   if (
     !Number.isInteger(sheet.width) ||

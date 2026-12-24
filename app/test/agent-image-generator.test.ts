@@ -157,7 +157,46 @@ test("createAgentImageGenerator sends Gemini Nano Banana 3 requests, tracks spen
   if (!errOutcome.ok) {
     assert.ok(!errOutcome.error.includes(secret), "API key must never leak into tool errors");
     assert.match(errOutcome.error, /\[key\]/);
+    assert.equal(
+      errOutcome.notice,
+      "Gemini Nano Banana 3 made no image. Google Gemini did not accept your API key. Check it in AI settings.",
+    );
   }
+});
+
+test("an image the provider refuses has a line for the creator", async () => {
+  const empty = makeSettings();
+  const generator = createAgentImageGenerator({
+    settings: () =>
+      makeSettings({
+        image: { provider: "gemini", model: "gemini-nano-banana-3" },
+        profiles: {
+          ...empty.profiles,
+          gemini: { ...empty.profiles.gemini, apiKey: "test-placeholder" },
+        },
+      }),
+    fetch: async () =>
+      new Response(
+        JSON.stringify({
+          error: { status: "INVALID_ARGUMENT", message: "blocked" },
+        }),
+        {
+          status: 400,
+          headers: { "content-type": "application/json" },
+        },
+      ),
+  });
+  const outcome = await generator.generate({
+    toolName: "generate_picture_art",
+    kind: "generate",
+    role: "room",
+    prompt: "A room",
+    size: "1536x1024",
+    quality: "medium",
+    transparent: false,
+  });
+  assert.ok(!outcome.ok);
+  assert.equal(outcome.notice, "Gemini Nano Banana 3 refused to draw an image.");
 });
 
 test("cancelling AgentRun aborts in-flight image fetch and throws AgentCancelledError", async () => {
