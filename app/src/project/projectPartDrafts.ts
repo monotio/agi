@@ -2227,7 +2227,10 @@ export function openProjectDrafts(input: {
       await ready;
       await clearDrafts();
     });
-    tail = result.catch(() => {});
+    // Refused, it leaves the edits as they were, and those not stored yet still have to be.
+    tail = result.catch(() => {
+      if (!disposed && pending.size > 0) scheduleFlush();
+    });
     return result;
   }
   const shown = () => Object.values(drafts).filter(({ key }) => !held.has(key));
