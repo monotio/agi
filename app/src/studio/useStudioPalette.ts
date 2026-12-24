@@ -1,14 +1,23 @@
 import { computed, ref, watch, type Ref } from "vue";
+import { EGA_COLOUR_NAMES } from "../../../src/studio/itemGroups.ts";
 import type { PicturePlane, TimelineEntry } from "../../../src/studio/pictureQuery.ts";
 import type { StudioEditing } from "./useStudioEditing.ts";
 import { isDrawingTool, type CurrentValues, type StudioTool } from "./studioTools.ts";
 import { tickFor, type StudioLens } from "./studioView.ts";
+import type { StudioNotice } from "./useStudioNotice.ts";
 
 export type PaletteAction = "draw" | "recolour";
 export interface PaletteValues {
   readonly visual: number | null | undefined;
   readonly priority: number | null | "band" | undefined;
 }
+
+const SHAPE_WORDS: Partial<Record<StudioTool, string>> = {
+  line: "line",
+  rect: "rectangle",
+  polygon: "polygon",
+  fill: "fill",
+};
 
 /** A colour recolours the selection. Without one, or while drawing or picking, new shapes take it. */
 export function paletteContext(tool: StudioTool, lens: StudioLens, selected: boolean) {
@@ -24,6 +33,8 @@ export function useStudioPalette(options: {
   editing: StudioEditing;
   current: Ref<CurrentValues>;
   setValues: (patch: Partial<CurrentValues>) => void;
+  /** A shape is being drawn right now, and takes the colour picked. */
+  busy: () => boolean;
   frozen: () => boolean;
 }) {
   /** The plane the colour row offers: the lens's own until the other swatch is pressed. */
@@ -48,10 +59,37 @@ export function useStudioPalette(options: {
       ? { visual: single("visual"), priority: single("priority") }
       : options.current.value,
   );
+  /**
+   * The shape just drawn stays selected with its tool in hand, and a colour is
+   * then for the next one. Say so until that one begins, or another tool or
+   * lens is chosen; the tool's own hint returns then.
+   */
+  let nextShape: StudioNotice | undefined;
+  function sayNextShape(value: Exclude<PaletteValues["visual" | "priority"], undefined>): void {
+    const takes =
+      value === null
+        ? `draws no ${plane.value === "visual" ? "colour" : "priority"}`
+        : value === "band"
+          ? "gets its priority by height"
+          : plane.value === "visual"
+            ? `is ${EGA_COLOUR_NAMES[value]}`
+            : `has priority ${value}`;
+    nextShape = {
+      tone: "ok",
+      text: `Your next ${SHAPE_WORDS[options.tool.value] ?? "shape"} ${takes}. Press Select to change this one.`,
+    };
+    options.editing.say(nextShape);
+  }
+  watch([options.busy, options.tool, options.lens], () => {
+    if (nextShape && options.editing.notice.value === nextShape) options.editing.say(null);
+  });
+  const drawsNext = () => isDrawingTool(options.tool.value) && !options.busy();
   function choose(patch: Partial<CurrentValues>): void {
     if (options.frozen()) return;
     if (context.value.action === "draw") {
       options.setValues(patch);
+      const value = patch[plane.value];
+      if (value !== undefined && options.selected() && drawsNext()) sayNextShape(value);
       return;
     }
     if (options.editing.targets.value.length === 0) {

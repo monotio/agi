@@ -680,6 +680,7 @@ const palette = useStudioPalette({
   editing,
   current: tools.current,
   setValues: tools.setValues,
+  busy: () => tools.busy.value,
   frozen,
 });
 

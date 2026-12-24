@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { effectScope, ref } from "vue";
+import { effectScope, nextTick, ref } from "vue";
 import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
 import { commandTimeline } from "../../src/studio/pictureQuery.ts";
 import { defaultValues, type StudioTool } from "../src/studio/studioTools.ts";
@@ -51,6 +51,7 @@ function setup(lens: StudioLens, ids: string[]) {
       },
     });
     const current = ref(defaultValues(lens));
+    const busy = ref(false);
     const palette = useStudioPalette({
       tool,
       lens: view,
@@ -61,9 +62,10 @@ function setup(lens: StudioLens, ids: string[]) {
       setValues: (patch) => {
         current.value = { ...current.value, ...patch };
       },
+      busy: () => busy.value,
       frozen: () => false,
     });
-    return { palette, draft, editing, current, tool };
+    return { palette, draft, editing, current, tool, busy };
   })!;
   return { ...result, stop: () => scope.stop() };
 }
@@ -115,6 +117,41 @@ for (const [lens, ids, patch] of [
     }
   });
 }
+it("a colour chosen with the drawn shape still selected says it is for the next one", async () => {
+  const s = setup("visual", ["a"]);
+  const said = () => s.editing.notice.value?.text;
+  try {
+    s.tool.value = "line";
+    const before = s.draft.source.value;
+    s.palette.choose({ visual: 14 });
+    assert.equal(s.draft.source.value, before);
+    assert.equal(said(), "Your next line is yellow. Press Select to change this one.");
+    s.palette.choose({ visual: null });
+    assert.equal(said(), "Your next line draws no colour. Press Select to change this one.");
+    // Once the next line begins, its tool's hint is due, and the line takes the colour itself.
+    s.busy.value = true;
+    await nextTick();
+    assert.equal(said(), undefined);
+    s.palette.choose({ visual: 4 });
+    assert.equal(said(), undefined);
+    s.busy.value = false;
+    s.palette.choose({ visual: 2 });
+    assert.match(said() ?? "", /^Your next line is green\./);
+    s.tool.value = "select";
+    await nextTick();
+    assert.equal(said(), undefined);
+  } finally {
+    s.stop();
+  }
+  const alone = setup("priority", []);
+  try {
+    alone.tool.value = "rect";
+    alone.palette.choose({ priority: 10 });
+    assert.equal(alone.editing.notice.value, null, "nothing is selected to change");
+  } finally {
+    alone.stop();
+  }
+});
 it("recolours a combined group as one step", () => {
   const s = setup("visual", ["a", "b"]);
   try {
