@@ -11,7 +11,6 @@ test("VIEW context is reachable in Focus with room preview and game pacing", asy
   await waitForRoom(page, 1, { coldBoot: true });
   const studio = await openWorkspaceView(page, 0, false);
   await expect(studio.getByTestId("view-usage")).toBeVisible();
-  await studio.getByRole("button", { name: "Preview", exact: true }).click();
   const preview = studio.getByTestId("view-preview");
   await expect(preview).toBeVisible();
   await preview.scrollIntoViewIfNeeded();
