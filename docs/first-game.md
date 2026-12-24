@@ -35,7 +35,8 @@ press Enter. Press Enter again to close the message.
 ## 2. Change the picture
 
 1. Under Meadow, click **clearing_pic · PICTURE 1**.
-2. The picture opens on the right. Click the sun in it, and drag it to another place in the sky.
+2. The picture opens on the right. Click the sun once to select it. Then drag it to the left, above
+   the cottage.
 
 The running game still shows the old sun. The button in the top bar, called **Meadow**, is lit
 because your change is waiting. Click it. It puts your change in the game and starts the room again.
@@ -129,7 +130,7 @@ The last room is the inside of the cottage, and the end of the game.
    ```
 
 3. Under Meadow, click **first_room · LOGIC 1**. Find the line that starts with
-   `if (said("open", "door"))` and select all of that line, which takes up two rows.
+   `if (said("open", "door"))` and select all of that line. It may take up two rows.
    Copy this, and paste it in its place:
 
    ```agi
