@@ -19,6 +19,9 @@ You can change the model or the key while a chat is open. With a new key the sam
 on; a new model starts from a summary of it, and the earlier chat stays in the list. Claude Opus 5.6
 and Claude Fable 5.2 are available only to accounts where Anthropic keeps requests for 30 days.
 
+A message that Claude declines stays in your chat and is left out of what Claude reads next. Ask
+again with the whole request in other words, or choose another model.
+
 Requests are billed to your account. Each task starts with a $5 budget that you can change, and one
 budget covers agent requests and generated images. The app shows actual spending as your provider
 reports it, for example **$0.14 / $5 spent**.
