@@ -167,6 +167,11 @@ while removing repeated instructions, following the current
 [GPT-6 guidance](https://developers.openai.com/api/docs/guides/prompt-guidance)
 and [Claude effort guidance](https://platform.claude.com/docs/en/build-with-claude/effort).
 
+Each report names the prompt and tools it measured by hash, and their text is kept beside
+it in `agent-*.json`. `npm --prefix evals run status` asks today's app for the same request,
+offline and free, and lists the results it no longer matches. Run those again before quoting
+them: the 1.0.0 benchmark describes the Agent of that release.
+
 For comparisons, record the model, prompt and tool versions, input assets,
 settings, repeat count, usage and elapsed time. Compare those same conditions
 across runs. Offline checks establish harness behavior; live evaluations establish

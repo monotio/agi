@@ -74,6 +74,7 @@ import { createPictureSurface, type GameContainer } from "../src/types.ts";
 import { parseView } from "../src/view/view.ts";
 import { compileEditDocument, footprintMask } from "../src/studio/editValidation.ts";
 import { parsePictureDocument } from "../src/studio/pictureDocument.ts";
+import { keepAgentSnapshot } from "./lib/agent-snapshot.ts";
 import { lightTranscript, openAppAgent, openRoomBuilder } from "./lib/app-agent.ts";
 import { decodePng } from "./lib/decode-png.ts";
 import { assertLiveRun } from "./lib/live-guard.ts";
@@ -669,6 +670,12 @@ async function main(): Promise<void> {
     `${new Date().toISOString().replace(/[:.]/g, "-")}-${args.dryRun ? "dry-run" : `${args.provider}-${model}`}`,
   );
   mkdirSync(dir, { recursive: true });
+  const agents = [];
+  if (args.provider !== "stub")
+    for (const surface of new Set(
+      args.cases.map((id) => (CASES[id]!.build ? ("room" as const) : ("create" as const))),
+    ))
+      agents.push(await keepAgentSnapshot(dir, surface, args.provider, model));
   const runs: RunReport[] = [];
   const skipped: { case: string; repeat: number; reason: string }[] = [];
   let spent = 0;
@@ -706,6 +713,7 @@ async function main(): Promise<void> {
   const summary = {
     provider: args.provider,
     model,
+    agents,
     dryRun: args.dryRun,
     budgetUsd: Number.isFinite(cap) ? cap : null,
     cases: perCase(runs),

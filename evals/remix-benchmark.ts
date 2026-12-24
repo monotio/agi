@@ -29,6 +29,7 @@ import { DEFAULT_MODELS, MODEL_CAPABILITIES } from "../src/agent/modelEffort.ts"
 import type { AgentFrame } from "../src/agent/frames.ts";
 import type { LlmConfig } from "../app/src/agent/llmClient.ts";
 import { lightTranscript, openAppAgent } from "./lib/app-agent.ts";
+import { keepAgentSnapshot } from "./lib/agent-snapshot.ts";
 import { assertLiveRun } from "./lib/live-guard.ts";
 
 /** Below this remaining allowance no further run starts. */
@@ -310,6 +311,10 @@ async function main(): Promise<void> {
   );
   mkdirSync(dir, { recursive: true });
   const { provider, model } = configFor(args);
+  const agents = [];
+  if (provider !== "stub")
+    for (const surface of new Set(args.cases.map((id) => CASES[id]!.mode)))
+      agents.push(await keepAgentSnapshot(dir, surface, provider, model));
   for (const id of args.cases) {
     for (let r = 0; r < args.repeats; r++) {
       const remaining = cap - spent;
@@ -345,6 +350,7 @@ async function main(): Promise<void> {
     game: basename(args.game),
     provider,
     model,
+    agents,
     warm: args.warm,
     budgetUsd: Number.isFinite(cap) ? cap : null,
     runs: reports,
