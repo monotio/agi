@@ -546,6 +546,11 @@ const review = computed(() => {
   void tick.value;
   return agent.value?.autoApprove && agent.value.busy ? null : agent.value?.pending();
 });
+/** The message that says its change waits, unless the open review says so itself. */
+const waitingMessageId = computed(() => {
+  const id = review.value?.messageId;
+  return id === resultMessageId.value ? undefined : id;
+});
 watch(review, (value) => {
   selected.value = value?.changes().map((change) => change.key) ?? [];
   if (value) {
@@ -1211,7 +1216,7 @@ onBeforeUnmount(() => {
           <div
             v-if="
               agent?.reviewOutcome(message.id) ||
-              message.id === review?.messageId ||
+              message.id === waitingMessageId ||
               (message.spend &&
                 (!taskControlsVisible || !message.taskId || message.taskId !== taskRequestId))
             "
@@ -1226,7 +1231,7 @@ onBeforeUnmount(() => {
               >{{ agent.reviewOutcome(message.id) }}</UiChip
             >
             <UiChip
-              v-else-if="message.id === review?.messageId"
+              v-else-if="message.id === waitingMessageId"
               tone="warn"
               data-testid="agent-review-waiting"
               >Not applied yet</UiChip
@@ -1286,6 +1291,12 @@ onBeforeUnmount(() => {
           >Back to chat</UiButton
         >
         <UiChip v-if="resultEarlier" data-testid="agent-earlier-version">Earlier version</UiChip>
+        <UiChip
+          v-if="review?.messageId === resultMessage.id"
+          tone="warn"
+          data-testid="agent-review-waiting"
+          >Not applied yet</UiChip
+        >
         <AgentReviewActions
           v-if="review?.messageId === resultMessage.id"
           :creating

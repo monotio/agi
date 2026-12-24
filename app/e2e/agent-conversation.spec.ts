@@ -254,6 +254,49 @@ test("an empty chat offers requests that fit the open game, and a finished one s
   await expect(page.getByTestId("agent-review-waiting")).toHaveCount(0);
 });
 
+test("a review says that its change waits, and the keyboard passes over the chat it covers", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await starter(page);
+  const composer = page.getByTestId("agent-message");
+  const result = page.getByTestId("agent-result-preview");
+  const conversation = page.getByTestId("agent-conversation");
+  await composer.fill("Add a welcome sign");
+  await page.getByTestId("agent-send").click();
+  await expect(result.getByTestId("agent-review-waiting")).toHaveText("Not applied yet", {
+    timeout: DEADLINES.agent,
+  });
+  await page.getByTestId("agent-approve").click();
+  const undo = conversation.getByRole("button", { name: "Undo this", exact: true });
+  await expect(undo).toBeVisible();
+  await composer.fill("Answer look at sign");
+  await page.getByTestId("agent-send").click();
+  await expect(result).toBeVisible({ timeout: DEADLINES.agent });
+  // The first change has its Undo this behind the review, where nobody can see it.
+  const back = result.getByRole("button", { name: "Back to chat", exact: true });
+  await back.focus();
+  for (let press = 0; press < 6; press++) {
+    await page.keyboard.press("Shift+Tab");
+    await expect(conversation.locator(":focus")).toHaveCount(0);
+  }
+  await expect(undo).toHaveCount(0);
+  // The words stay readable for a screen reader.
+  await expect(conversation.getByRole("article")).toHaveText([
+    /Add a welcome sign/,
+    /Added a welcome sign/,
+    /Answer look at sign/,
+    /Added a welcome sign/,
+  ]);
+  await page.screenshot({
+    path: test.info().outputPath("review-waits-1280.png"),
+    animations: "disabled",
+  });
+  await back.click();
+  await expect(undo).toBeVisible();
+  await expect(conversation.getByTestId("agent-review-waiting")).toHaveText("Not applied yet");
+});
+
 test("a prepared proposal remains inspectable in Play and requires returning to Create to apply @webkit-desktop", async ({
   page,
 }) => {

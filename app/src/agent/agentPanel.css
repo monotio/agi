@@ -526,8 +526,13 @@
   .agent-panel:has(.agent-panel__result) > .agent-panel__feed {
     position: absolute;
     inset: 0;
+    overflow: hidden;
     opacity: 0;
     pointer-events: none;
+  }
+  /* Nobody presses a button that the review covers. */
+  .agent-panel:has(.agent-panel__result) > .agent-panel__feed :is(a, button, summary, [tabindex]) {
+    visibility: hidden;
   }
   .agent-panel__result {
     position: relative;
