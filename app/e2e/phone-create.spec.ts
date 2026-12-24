@@ -235,6 +235,26 @@ test.describe("every action", () => {
     await expect(page.getByRole("complementary", { name: "History" })).toBeVisible();
   });
 
+  test("in Play the game keeps its name beside changes that wait, in the same two rows", async ({
+    page,
+  }) => {
+    await openStarter(page);
+    const play = page.getByRole("radio", { name: "Play", exact: true });
+    await play.tap();
+    const height = (await page.locator(".play-bar").boundingBox())!.height;
+    await page.getByRole("radio", { name: "Create", exact: true }).tap();
+    await page.getByTestId("workspace-parts").tap();
+    await page.getByRole("button", { name: "Add an object", exact: true }).tap();
+    const waiting = page.getByTestId("workspace-pending");
+    await expect(waiting).toBeVisible();
+    await play.tap();
+    await expect(waiting).toBeVisible();
+    await expect(page.getByTestId("workspace-update")).toBeVisible();
+    const title = bar(page).getByRole("heading", { name: "My adventure" });
+    expect((await title.boundingBox())!.width).toBeGreaterThanOrEqual(72);
+    expect((await page.locator(".play-bar").boundingBox())!.height).toBe(height);
+  });
+
   test("a long launch name leaves the game its own name", async ({ page }) => {
     await openStarter(page);
     await openPart(page, "room:1:logic", ".monaco-editor");
