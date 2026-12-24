@@ -152,6 +152,8 @@ export function useEngine(
   const pendingProjectRestart = shallowRef<PendingProjectRestart | null>(null);
   /** The LOGIC whose pass never returns, so the game stands still; null while it plays. */
   const repeatingLogic = shallowRef<number | null>(null);
+  /** The room without LOGIC the game walked into and stopped at; null while it plays. */
+  const unbuiltRoom = shallowRef<number | null>(null);
   let audio: AgiAudio | null = null;
   let detachAudioGesture: (() => void) | null = null;
   let engineDisposed = false;
@@ -630,9 +632,13 @@ export function useEngine(
     executionDebugLoader.peek()?.reset();
     pendingProjectRestart.value = null;
     repeatingLogic.value = null;
+    unbuiltRoom.value = null;
   };
   link.deps.repeatingLogic = (logic) => {
     repeatingLogic.value = logic;
+  };
+  link.deps.unbuiltRoom = (room) => {
+    unbuiltRoom.value = room;
   };
   link.deps.playOwnershipRetained = () => {
     const active = progressOwnership.generation() !== undefined;
@@ -2238,6 +2244,7 @@ export function useEngine(
     },
     pendingProjectRestart,
     repeatingLogic,
+    unbuiltRoom,
     restartWithChanges() {
       return mountedProjectSession(sessionMode)?.restartWithChanges();
     },

@@ -18,6 +18,7 @@ import { readHostRngState } from "../../../src/runtime/rng.ts";
 import { controllerDemand, ensureDebugController } from "./debugLoader.ts";
 import type { BootMessage, WorkerControl, WorkerInbound } from "./workerProtocol.ts";
 import { prepareCreateProgress, returnToPlay } from "./resumePoint.ts";
+import { interpreterFailed } from "./unbuiltRoom.ts";
 
 /**
  * Replay the messages the gate held while the controller module loaded —
@@ -798,6 +799,6 @@ export function onWorkerMessage(ctx: WorkerContext, msg: WorkerInbound): void {
     const unhandled: never = msg;
     void unhandled;
   } catch (e) {
-    control({ type: "error", message: String(e) });
+    control(interpreterFailed(ctx, e));
   }
 }
