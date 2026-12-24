@@ -1461,7 +1461,7 @@ defineExpose({
             id="game-command"
             :disabled="inputDisabled"
             aria-label="Game command"
-            aria-describedby="game-input-help"
+            aria-description="Shift+Tab leaves the game"
             ref="inputEl"
             v-model="nativeInput"
             :inputmode="state.prompt?.kind === 'getnum' ? 'numeric' : 'text'"

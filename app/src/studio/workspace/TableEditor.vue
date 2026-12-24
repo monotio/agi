@@ -13,8 +13,10 @@ const props = defineProps<{
   source: string;
   readOnly?: boolean;
   location?: { row?: number; serial: number } | undefined;
+  /** Objects that lie in a room where nothing shows them. */
+  unseen?: readonly { item: number }[];
 }>();
-const emit = defineEmits<{ edit: [source: string] }>();
+const emit = defineEmits<{ edit: [source: string]; show: [item: number] }>();
 const table = useTemplateRef("table");
 watch(
   () => props.location,
@@ -76,7 +78,7 @@ function add(): void {
   pendingFocusRow = rows.value.length;
   write([
     ...rows.value.map((row) => [...row] as [string, number]),
-    [VOCABULARY.objectColumn.label, 255],
+    [VOCABULARY.objectColumn.label, 0],
   ]);
 }
 </script>
@@ -127,6 +129,13 @@ function add(): void {
               :value="row[1]"
               @change="update(index, 1, String($event))"
             />
+            <UiButton
+              v-if="!readOnly && unseen?.some(({ item }) => item === index)"
+              size="sm"
+              variant="ghost"
+              @click="emit('show', index)"
+              >Show it in the room…</UiButton
+            >
           </td>
           <td class="table-remove">
             <UiIconButton
