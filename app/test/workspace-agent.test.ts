@@ -2605,11 +2605,12 @@ function scriptedAgent(
     | { name: string; input: Record<string, unknown> }
     | ((last: AgentToolResult) => { name: string; input: Record<string, unknown> })
   )[],
+  closing = "Done.",
 ) {
   const results: AgentToolResult[] = [];
   const next = (): LlmTurnResult => {
     const step = steps[results.length];
-    if (!step) return { text: "Done.", toolCalls: [] };
+    if (!step) return { text: closing, toolCalls: [] };
     const call = typeof step === "function" ? step(results.at(-1)!) : step;
     return { toolCalls: [{ id: `call-${results.length}`, ...call }] };
   };
@@ -2654,6 +2655,29 @@ test("the chat agent repairs the arguments that the game builder repairs", async
   );
   session.dispose();
 });
+
+for (const [part, call, mistake] of [
+  [
+    "picture",
+    { name: "write_picture", input: { room: 1, source: "vis 99\nfill 0,0\nend" } },
+    /^The agent stopped after this error: Picture 1 was not updated: line 1: vis: expected colour .*got '99'/,
+  ],
+  [
+    "LOGIC",
+    {
+      name: "write_logic",
+      input: { room: 1, source: 'if (said("pick")) { sparkle(1); }\nreturn;' },
+    },
+    /^The agent stopped after this error: Assembler error in logic 1\. 1:10: word 'pick' is not in the dictionary\. Ask again, /,
+  ],
+] as const)
+  test(`a task that ends on a refused ${part} tells the creator the mistake`, async () => {
+    const { session } = fixture();
+    const { agent } = scriptedAgent(session, [call], "");
+    await agent.send("Change the garden");
+    assert.match(agent.current().messages.at(-1)!.text, mistake);
+    session.dispose();
+  });
 
 for (const mode of ["Create", "Ask"] as const)
   test(`${mode} sends the model a short answer and keeps the full one for read_diagnostic`, async () => {

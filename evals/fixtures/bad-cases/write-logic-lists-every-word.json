@@ -7,5 +7,5 @@
     "source": "if (said(\"pick\")) { print(\"You take the apple.\"); }\nif (said(\"swim\")) { print(\"The moat is cold.\"); }\nreturn;"
   },
   "expectedSuccess": false,
-  "expectedErrorSnippet": "1:10: word 'pick' is not in the dictionary\nAssemblerError: 2:10: word 'swim' is not in the dictionary"
+  "expectedErrorSnippet": "1:10: word 'pick' is not in the dictionary\n2:10: word 'swim' is not in the dictionary"
 }

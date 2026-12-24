@@ -779,10 +779,12 @@ function executeLegacyTool(
           },
         };
       } catch (err) {
+        const errorText = (error: unknown) =>
+          error instanceof Error ? error.message : String(error);
         const problems = logicProblems(normalized.source, (text) =>
           assembleAuthoredLogic(session, text),
-        ).map(String);
-        if (!problems.length) problems.push(String(err));
+        ).map(errorText);
+        if (!problems.length) problems.push(errorText(err));
         const commands = problems.flatMap((text) => {
           const match = /(?:unknown )?(action|condition) '([^']+)'/.exec(text);
           return match ? [{ kind: match[1] as "action" | "condition", name: match[2]! }] : [];
@@ -802,7 +804,7 @@ function executeLegacyTool(
         ];
         return {
           success: false,
-          error: `Assembler error in logic ${room}: ${problems.join("\n")}\n${nextSteps.join(" ")}`,
+          error: `Assembler error in logic ${room}. ${problems.join("\n")}`,
           details: {
             profile: session.profile.id,
             nextSteps,
@@ -841,7 +843,7 @@ function executeLegacyTool(
         const message = err instanceof PictureSourceSyntaxError ? err.message : String(err);
         return {
           success: false,
-          error: `Picture ${room} was NOT updated; the source did not compile. Fix these and resend the complete source:\n${message}`,
+          error: `Picture ${room} was not updated: ${message}\nFix every mistake and resend the complete source.`,
         };
       }
 

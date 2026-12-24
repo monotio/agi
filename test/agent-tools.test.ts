@@ -86,9 +86,10 @@ describe("agent tools", () => {
     const res = executeAgentTool(session, "write_logic", { room: 2, source });
     assert.equal(res.success, false);
     assert.equal(session.container.getResource("logic", 2), null);
-    const lines = [...(res.error ?? "").matchAll(/AssemblerError: (.*)/g)].map(([, line]) =>
-      line!.replace(/ \((?:known|check).*/, ""),
-    );
+    const lines = (res.error ?? "")
+      .replace("Assembler error in logic 2. ", "")
+      .split("\n")
+      .map((line) => line.replace(/ \((?:known|check).*/, ""));
     return { res, lines };
   }
 
@@ -115,8 +116,9 @@ describe("agent tools", () => {
       "7:14: byte value out of range 0..255 in action 'position'",
     ]);
     // Both kinds of repair are named, once each.
-    assert.equal(res.error?.match(/Use read_words/g)?.length, 1);
-    assert.equal(res.error?.match(/Use read_command_reference/g)?.length, 1);
+    const advice = (res.details?.["nextSteps"] as string[]).join("\n");
+    assert.equal(advice.match(/Use read_words/g)?.length, 1);
+    assert.equal(advice.match(/Use read_command_reference/g)?.length, 1);
     assert.match(JSON.stringify(res.details), /"ignore\.objs"/);
   });
 
