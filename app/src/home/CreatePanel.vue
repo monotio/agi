@@ -160,7 +160,13 @@ bridge.createButtonEl = () =>
   panel.value?.querySelector<HTMLButtonElement>('[data-testid="boot-game"]');
 
 function chooseAi(): void {
-  if (!selectedTemplateId.value) selectedTemplateId.value = BUILTIN_TEMPLATES[0]!.id;
+  selectedTemplateId.value ||= "custom";
+}
+/** On a phone the cursor would open the keyboard over the ideas, so it waits for a tap there. */
+async function onPicked(value: NewGameChoice): Promise<void> {
+  if (value !== "ai" || matchMedia("(pointer: coarse)").matches) return;
+  await nextTick();
+  if (selectedTemplateId.value === "custom") outlineInput.value?.focus();
 }
 watch(selectedTemplateId, (id) => {
   if (id) form.value?.select("ai");
@@ -250,6 +256,7 @@ async function onAiCreated(title: string): Promise<void> {
       @created="onLocalCreated"
       @ai="onAiCreated"
       @choice="onChoice"
+      @picked="onPicked"
       @connect="openAiSettings($event, 'create')"
     >
       <template #ai>

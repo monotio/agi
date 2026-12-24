@@ -144,6 +144,47 @@ for (const size of [
   });
 }
 
+for (const phone of [false, true])
+  test.describe(() => {
+    test.use({
+      hasTouch: phone,
+      viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 720 },
+    });
+    test(`Create with AI opens on an empty box for one's own idea, ${phone ? "and a phone waits for a tap before its keyboard opens @phone" : "with the cursor in it"}`, async ({
+      page,
+    }) => {
+      await isolateStorage(page);
+      await page.goto("/");
+      await configureAi(page, { provider: "openai", key: "test-placeholder" });
+      await page.goto("/#create-adventure");
+      const card = page.getByTestId("local-create-kind-ai");
+      await (phone ? card.tap() : card.click());
+      const own = page.getByRole("listbox", { name: "Adventure" }).getByRole("option").first();
+      await expect(own).toContainText("Your own idea");
+      await expect(own).toHaveAttribute("aria-selected", "true");
+      const idea = page.getByRole("textbox", { name: "Your idea" });
+      await expect(idea).toHaveValue("");
+      const start = page.getByTestId("boot-game");
+      await expect(start).toBeDisabled();
+      if (phone) {
+        // The cursor would come with the box, so two frames later it is not coming.
+        await page.evaluate(
+          () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+        );
+        await expect(idea).not.toBeFocused();
+        await page.screenshot({ path: test.info().outputPath("own-idea-first-390.png") });
+        await own.tap();
+      }
+      await expect(idea).toBeFocused();
+      if (!phone)
+        await page.screenshot({ path: test.info().outputPath("own-idea-first-1280.png") });
+      await page.keyboard.type("   ");
+      await expect(start).toBeDisabled();
+      await page.keyboard.type("A lamp goes missing.");
+      await expect(start).toBeEnabled();
+    });
+  });
+
 for (const note of [false, true])
   test(`one's own idea stays in sight on a phone while somebody writes it, ${note ? "with" : "without"} the image key note @phone`, async ({
     page,
@@ -241,6 +282,7 @@ test("Create with AI says who draws the art when no image key is set", async ({ 
     /^Claude .+ draws the pictures\. For AI-painted pictures, add an image key\.$/,
   );
   await expect(note).toBeInViewport({ ratio: 1 });
+  await page.getByRole("textbox", { name: "Your idea" }).fill("A lamp goes missing.");
   await expect(page.getByTestId("boot-game")).toBeEnabled();
   await page.screenshot({ path: test.info().outputPath("ai-images-1280.png") });
   // The button beside it leads to the key, and the note goes once the key is there.
@@ -268,7 +310,7 @@ for (const size of [{ width: 1440, height: 900 }]) {
       fullPage: true,
     });
     await page.getByTestId("local-create-kind-ai").click();
-    await expect(page.getByTestId("adventure-outline-preview")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Your idea" })).toBeVisible();
     await page.screenshot({
       path: test.info().outputPath(`ai-${size.width}x${size.height}.png`),
       animations: "disabled",

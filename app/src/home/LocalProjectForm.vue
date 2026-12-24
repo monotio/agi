@@ -38,6 +38,8 @@ const emit = defineEmits<{
   created: [projectId: ProjectId, kind: StarterKind];
   ai: [title: string];
   choice: [value: NewGameChoice];
+  /** A click or tap on a card. The arrow keys choose too, and keep the focus on the cards. */
+  picked: [value: NewGameChoice];
   connect: [event: MouseEvent];
 }>();
 const TemplatePicture = defineAsyncComponent(() => import("./TemplatePicture.vue"));
@@ -181,7 +183,10 @@ defineExpose({ focus, select: choice.select });
         :disabled="saving"
         :data-choice="option.value"
         :data-testid="`local-create-kind-${option.value}`"
-        @click="choice.select(option.value)"
+        @click="
+          choice.select(option.value);
+          emit('picked', option.value);
+        "
         @keydown="onChoiceKey($event, option.value)"
       >
         <TemplatePicture v-if="option.value !== 'ai'" :kind="option.value" />
