@@ -3105,6 +3105,14 @@ export class Engine {
   }
 
   /**
+   * Whether the screen may hold text that releases up to 1.3.4 showed otherwise: they printed
+   * the backslash of an escaped character (docs/fidelity.md, F-text-12).
+   */
+  get showsEscapedText(): boolean {
+    return this.text.escaped;
+  }
+
+  /**
    * Read the engine as releases up to 1.3.4 showed it while an item window is open: two rows
    * below the picture's top row (docs/fidelity.md, F-VIEWS-13). Their recordings hold that text.
    */
@@ -8353,6 +8361,11 @@ export class Engine {
         continue;
       }
       const ch = frame.text.charAt(frame.offset++);
+      if (ch === "\\" && this.profile.messageEscape && frame.offset < frame.text.length) {
+        output += frame.text.charAt(frame.offset++);
+        this.text.escaped = true;
+        continue;
+      }
       if (ch !== "%") {
         output += ch;
         continue;

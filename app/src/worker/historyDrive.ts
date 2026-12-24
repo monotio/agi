@@ -537,7 +537,7 @@ export function openHistoryDrive(
       const detail =
         actual.state !== mark.state
           ? "state digest"
-          : actual.text !== mark.text
+          : actual.text !== mark.text && !engine!.showsEscapedText
             ? "text digest"
             : null;
       if (

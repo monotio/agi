@@ -518,6 +518,11 @@ export interface AgiProfile {
    */
   readonly windowFrameGeometry: WindowFrameGeometry;
   /**
+   * A message shows the character after a backslash as it stands, so `100\%` reads `100%`.
+   * Read in every PC build from 2.089 (docs/fidelity.md, F-text-12).
+   */
+  readonly messageEscape: boolean;
+  /**
    * Which original presentation the frame reproduces: the font, the status
    * line's placement and the pointer (docs/fidelity.md "Amiga screen, font
    * and pointer"). `"pc"` is the EGA text-mode look every PC build shares.
@@ -750,6 +755,7 @@ const BASE_2936: AgiProfile = {
   timedPrintClearsV21: true,
   statusLineFormat: "common",
   windowFrameGeometry: "pc",
+  messageEscape: true,
   presentation: "pc",
   palette: "ega",
   inputLineOrder: "cursor-first",
@@ -889,6 +895,7 @@ const BASE_AMIGA_31X: AgiProfile = {
   directionLoops: "exact-four",
   directionLoopTiming: "cadence-due",
   windowFrameGeometry: "amiga",
+  messageEscape: false,
   presentation: "amiga",
   palette: "amiga-2.31x",
   inputLineOrder: "prompt-edit-cursor",
@@ -940,6 +947,7 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
     celMirrorLoopMask: 0,
     statusLineFormat: "booter-2.001",
     windowFrameGeometry: "pc-2.001",
+    messageEscape: false,
     sound: "booter-2.001",
   },
   // version_profiles.md "AGI 2.089 profile"; conformance matrix "2.089 variant selection".
@@ -1097,6 +1105,7 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
     // (docs/fidelity.md "Amiga interpreter profiles").
     movementClear: "later",
     windowFrameGeometry: "amiga",
+    messageEscape: false,
     presentation: "amiga",
     showPictureReveal: "amiga-2.082",
     palette: "amiga-2.082",
@@ -1151,6 +1160,7 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
     inventorySelector: true,
     timedPrintClearsV21: true,
     windowFrameGeometry: "amiga",
+    messageEscape: false,
     presentation: "amiga",
     palette: "amiga",
     inputLineOrder: "prompt-edit-cursor",
@@ -1193,6 +1203,7 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
     directionLoops: "exact-four",
     celMirrorLoopMask: 3,
     windowFrameGeometry: "amiga",
+    messageEscape: false,
     presentation: "amiga",
     palette: "amiga",
     inputLineOrder: "prompt-edit-cursor",
@@ -1257,6 +1268,7 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
     priorityBaseAction: "noop",
     objectDistanceCap: 255,
     windowFrameGeometry: "iigs",
+    messageEscape: false,
     patternProfile: "center-row-320",
     restoreRewritesMachineState: false,
     heapDiagnosticExtraLine: false,

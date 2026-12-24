@@ -374,6 +374,22 @@ test("an older recording whose Enter sent the letters typed after it replays as 
   assert.equal(replayed.ctx.run.engine!.inputEdit, "");
 });
 
+/** The text value a recording stores for these 25 rows. */
+const textMark = (rows: string[]): string =>
+  computeSyncMark(
+    {
+      vars: [],
+      flags: [],
+      readObjects: () => [],
+      textRow: (row) => rows[row]!,
+      patchGeneration: 0,
+      modalKind: null,
+    },
+    0,
+    0,
+    0,
+  ).text;
+
 /** Text on the rows an item's window covers now and covered in released versions. */
 const itemRoom = () =>
   gameContainer(
@@ -419,20 +435,7 @@ function itemRecording(
   assert.ok(segment.sync.at(-1)!.modal === null, "play went on after the window closed");
   const room = Array.from({ length: 25 }, (_, row) => engine.textRow(row));
   const textWithWindowOn = (row: number): string => {
-    const rows = room.with(row, `${room[row]!.slice(0, 14)}A small key${room[row]!.slice(25)}`);
-    return computeSyncMark(
-      {
-        vars: [],
-        flags: [],
-        readObjects: () => [],
-        textRow: (r) => rows[r]!,
-        patchGeneration: 0,
-        modalKind: null,
-      },
-      0,
-      0,
-      0,
-    ).text;
+    return textMark(room.with(row, `${room[row]!.slice(0, 14)}A small key${room[row]!.slice(25)}`));
   };
   return { segment, textWithWindowOn };
 }
@@ -479,6 +482,50 @@ test("other text beside an open item window is still a divergence", () => {
     const replayed = replayHistorySegment(withItemWindowText(segment, textWithWindowOn(row)));
     assert.match(replayed.diverged?.detail ?? "", /text digest/, `the window on row ${row}`);
   }
+});
+
+test("a recording from a release that printed a message's backslash replays to its end", () => {
+  // The message holds one backslash. Releases up to 1.3.4 showed it (docs/fidelity.md, F-text-12).
+  const h = historyHarness(
+    gameContainer(
+      [
+        `if (isset(f5)) { load.pic(v50); draw.pic(v50); show.pic(); }
+         if (isset(f200)) { reset(f200); display(5, 0, "CITY \\\\| PRESIDENT"); }
+         if (isset(f201)) { reset(f201); text.screen(); graphics(); }
+         return;`,
+      ],
+      (c) => c.putResource("picture", 0, PICTURE_1),
+    ),
+  );
+  const engine = h.ctx.run.engine!;
+  const act = (flag: number): string[] => {
+    h.send({ type: "debugWrite", id: 1, flags: [[flag, 1]] });
+    h.tick(8);
+    h.send({ type: "pause", paused: true });
+    h.send({ type: "pause", paused: false });
+    h.ctx.fns.stopTimers();
+    return Array.from({ length: 25 }, (_, row) => engine.textRow(row));
+  };
+  h.tick(8);
+  const shown = act(200);
+  assert.equal(shown[5], "CITY | PRESIDENT".padEnd(40));
+  const cleared = act(201);
+  assert.equal(cleared[5], " ".repeat(40));
+  h.send({ type: "pause", paused: true });
+  const segment = collectSegments(h.control)[0]!;
+  assert.equal(replayHistorySegment(segment).diverged, null, "a recording made now");
+
+  const released = shown.with(5, String.raw`CITY \| PRESIDENT`.padEnd(40));
+  const retext = (from: string[], to: string): HistorySegment => ({
+    ...segment,
+    sync: segment.sync.map((mark) => (mark.text === textMark(from) ? { ...mark, text: to } : mark)),
+  });
+  const replayed = replayHistorySegment(retext(shown, textMark(released)));
+  assert.equal(replayed.error, null);
+  assert.equal(replayed.diverged, null);
+
+  const late = replayHistorySegment(retext(cleared, textMark(released)));
+  assert.match(late.diverged?.detail ?? "", /text digest/, "text counts again on a cleared screen");
 });
 
 test("released combined-digest sync marks replay unverified, however their fields drift", () => {

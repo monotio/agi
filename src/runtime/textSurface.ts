@@ -204,6 +204,8 @@ export class TextSurface {
    */
   readonly titleFill = new Uint32Array(TITLE_FILL_PIXELS);
   hasTitleFill = false;
+  /** Whether a message with an escaped character may still be on the screen. */
+  escaped = false;
 
   constructor(trackReleasedTextErasure = false) {
     if (trackReleasedTextErasure) this.releasedErased = new Uint8Array(TEXT_COLS * TEXT_ROWS);
@@ -214,6 +216,7 @@ export class TextSurface {
     this.written.fill(0);
     this.pixelCover.fill(0);
     this.coveredCells = 0;
+    this.escaped = false;
     this.releasedErased?.fill(0);
     if (this.hasTitleFill) {
       this.titleFill.fill(0);

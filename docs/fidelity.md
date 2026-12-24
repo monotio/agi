@@ -4688,17 +4688,20 @@ read byte-exact from the hash-pinned data segments.
   stripped; no space on the line → '\n' inserted at the width (hard split).
   Engine: wrapLines consumes the break space and strips continuation spaces the
   same way across all twenty profiles.
-- **F-text-12 (fact on PC; engine diverges).** The formatter copies the character after an escape
-  character as it stands, so `100\%` prints as `100%` and `\|` as `|`. The test comes before the
-  one for `%`: `mov al,[si] / cmp al,[escape] / jnz / inc si / mov al,[si] / mov [di],al` at
-  2.089 `0x1e44`, 2.230 `0x1d86`, 2.272 `0x1e22`, 2.411 `0x1f76`, 2.439 `0x1f84`, 2.440
-  `0x1f8c`, 2.903 `0x1fc2`, 2.915 `0x1fc7`, 2.917 and 2.936 `0x1fc9`, 3.002.086 `0x2282`,
-  3.002.102/3.002.107 `0x2298` and 3.002.149 `0x2237`. The byte ships as a backslash (2.936
-  `DS:0x0d15`). Three routines set it to `@` while they show a message that holds a file path:
-  restore, save and the "Can't find" prompt (2.936 `0x252f`, `0x2769`, `0x314c`). Engine: it
-  prints the backslash and reads the `%` after it as a code. 63 messages of Police Quest 1 hold
-  the escape, and a few of Gold Rush, Space Quest 1 and Space Quest 2. Amiga and IIgs were not
-  read for this.
+- **F-text-12 (fact on PC from 2.089; engine matches there).** The formatter copies the
+  character after an escape character as it stands, so `100\%` prints as `100%` and `\|` as `|`.
+  The test comes before the one for `%`: `mov al,[si] / cmp al,[escape] / jnz / inc si / mov
+al,[si] / mov [di],al` at 2.089 `0x1e44`, 2.230 `0x1d86`, 2.272 `0x1e22`, 2.411 `0x1f76`,
+  2.439 `0x1f84`, 2.440 `0x1f8c`, 2.903 `0x1fc2`, 2.915 `0x1fc7`, 2.917 and 2.936 `0x1fc9`,
+  3.002.086 `0x2282`, 3.002.102/3.002.107 `0x2298` and 3.002.149 `0x2237`. The byte ships as a
+  backslash (2.936 `DS:0x0d15`). Three routines set it to `@` while they show a message that
+  holds a file path: restore, save and the "Can't find" prompt (2.936 `0x252f`, `0x2769`,
+  `0x314c`). 63 messages of Police Quest 1 hold the escape, and a few of Gold Rush, Space Quest
+  1 and Space Quest 2. The evidence covers the PC builds above only. The pattern was not found
+  in 2.001, and the Amiga and the IIgs were not read, so those profiles print the backslash
+  (`messageEscape`). A message that ends in a backslash is not probed; the engine prints it.
+  Releases up to 1.3.4 printed every backslash, so replaying a recording leaves the text out of
+  its check while such a message may be on the screen.
 - **F-text-02 (fact; engine matches).** Status line (PC WriteStatus: 2.001
   0x2e2e, 2.089 0x2dee, 2.230 0x3169, 2.272 0x31f7, 2.411 0x33dd, 2.440 0x33eb,
   2.903 0x34b6, 2.917/2.936 0x34bd, 3.002.086 0x385a, 3.002.102/3.002.107
