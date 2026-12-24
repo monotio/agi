@@ -651,19 +651,9 @@ const fillAdvice = computed(() => {
 
 /** The options bar folds what it cannot fit: see StudioSelectionBar and StudioToolOptions. */
 const optionsBar = useTemplateRef("optionsBar");
-const optionsFold = useFold(optionsBar, 4, (bar) => {
-  const boxes = [...bar.children]
-    .map((child) => child.getBoundingClientRect())
-    .filter((box) => box.width > 0 && box.height > 0);
-  const singleRow =
-    boxes.length <= 1 ||
-    Math.max(...boxes.map((box) => box.top)) < Math.min(...boxes.map((box) => box.bottom));
-  return (
-    singleRow &&
-    bar.scrollHeight <= bar.clientHeight + 1 &&
-    [bar, ...bar.children].every((element) => element.scrollWidth <= element.clientWidth + 1)
-  );
-});
+const optionsFold = useFold(optionsBar, 4, (bar) =>
+  [bar, ...bar.children].every((element) => element.scrollWidth <= element.clientWidth + 1),
+);
 watch(
   () => [
     tools.tool.value,
@@ -1396,20 +1386,31 @@ function onKeyup(event: KeyboardEvent): void {
   grid-row: 2;
   grid-column: 2;
 }
-/* The options bar docks over the rail and the canvas: nothing floats on the picture. */
+/* The options bar docks over the rail and the canvas: nothing floats on the picture.
+   One height for every tool and selection, so the picture stays where it is. */
 .studio__options {
+  --bar-control: var(--control-h-sm);
   position: relative;
   z-index: var(--z-dock);
   grid-row: 1;
   grid-column: 2 / 5;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
+  box-sizing: border-box;
   min-width: 0;
+  min-height: calc(var(--bar-control) + 2 * var(--space-1) + 1px);
   padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--hairline);
   background: var(--surface-1);
+}
+.studio__options > :is(.ui-seg, .view-bar) {
+  flex: none;
+}
+@media (pointer: coarse) {
+  .studio__options {
+    --bar-control: var(--control-h-touch);
+  }
 }
 .studio__frame {
   position: relative;
@@ -1437,12 +1438,12 @@ function onKeyup(event: KeyboardEvent): void {
 .studio__stage.is-panning :deep(.studio-pane) {
   cursor: grab;
 }
-/* Gap and inset match PANE_GAP and STAGE_INSET in useStudioViewport.ts. */
+/* Gap and inset match PANE_GAP and PICTURE_INSET in useStudioViewport.ts. */
 .studio__panes {
   display: flex;
   gap: var(--space-5);
   margin: auto;
-  padding: var(--space-7);
+  padding: var(--space-4);
 }
 .studio__scrubber {
   grid-row: 3;
@@ -1594,7 +1595,21 @@ function onKeyup(event: KeyboardEvent): void {
 @media (max-width: 600px) {
   .studio {
     grid-template-columns: 0 44px minmax(0, 1fr) 0;
-    grid-template-rows: auto minmax(180px, 1fr) auto minmax(240px, 0.8fr);
+    grid-template-rows: auto minmax(194px, 1fr) auto minmax(240px, 0.8fr);
+  }
+  /* A phone's bar holds two rows for every tool: its options, then the view. */
+  .studio .studio__options {
+    display: grid;
+    min-height: auto;
+    grid-template-rows: repeat(2, var(--bar-control));
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: var(--space-1) var(--space-3);
+  }
+  .studio .studio__options > :first-child {
+    grid-column: 1 / -1;
+  }
+  .studio .studio__options > .studio__spacer {
+    display: none;
   }
   .studio .studio__palette-row {
     grid-column: 1 / 4;
@@ -1616,9 +1631,6 @@ function onKeyup(event: KeyboardEvent): void {
   }
   .studio .studio__side:has(.item-list:not([style*="display: none"])) > .inspector {
     display: none;
-  }
-  .studio .studio__panes {
-    padding: var(--space-1);
   }
 }
 @container (max-width: 232px) {

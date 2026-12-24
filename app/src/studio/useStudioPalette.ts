@@ -4,18 +4,16 @@ import type { StudioEditing } from "./useStudioEditing.ts";
 import { isDrawingTool, type CurrentValues, type StudioTool } from "./studioTools.ts";
 import { tickFor, type StudioLens } from "./studioView.ts";
 
-export type PaletteAction = "draw" | "recolour" | "hint";
+export type PaletteAction = "draw" | "recolour";
 export interface PaletteValues {
   readonly visual: number | null | undefined;
   readonly priority: number | null | "band" | undefined;
 }
 
+/** A colour recolours the selection. Without one, or while drawing or picking, new shapes take it. */
 export function paletteContext(tool: StudioTool, lens: StudioLens, selected: boolean) {
-  const action: PaletteAction = isDrawingTool(tool)
-    ? "draw"
-    : tool === "select" && selected
-      ? "recolour"
-      : "hint";
+  const action: PaletteAction =
+    selected && !isDrawingTool(tool) && tool !== "pipette" ? "recolour" : "draw";
   return { action, lens };
 }
 export function useStudioPalette(options: {
@@ -48,7 +46,7 @@ export function useStudioPalette(options: {
       : options.current.value,
   );
   function choose(patch: Partial<CurrentValues>): void {
-    if (options.frozen() || context.value.action === "hint") return;
+    if (options.frozen()) return;
     if (context.value.action === "draw") {
       options.setValues(patch);
       return;

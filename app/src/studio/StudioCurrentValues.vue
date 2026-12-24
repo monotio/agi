@@ -55,7 +55,6 @@ const target = computed(() => (paletteAction === "recolour" ? "selection" : "new
 function unavailable(plane: "visual" | "priority"): boolean {
   return (
     frozen ||
-    paletteAction === "hint" ||
     (paletteAction === "recolour" && (plane === "visual" ? lens !== "visual" : lens === "visual"))
   );
 }

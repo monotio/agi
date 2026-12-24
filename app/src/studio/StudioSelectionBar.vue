@@ -187,7 +187,7 @@ function pick(value: number | null): void {
         />
       </template>
     </template>
-    <ActionMenu v-else label="More" test-id="selection-more">
+    <ActionMenu v-else label="More" test-id="selection-more" button-size="sm">
       <button
         v-for="action in [...actions.before, ...actions.after]"
         :key="action.id"
