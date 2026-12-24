@@ -56,7 +56,7 @@ export const PROJECT_AGENT_TOOLS: readonly ToolDefinition[] = [
     name: "read_document",
     description: toolDescription(
       "read_document",
-      "Read one captured document exactly as authored. current draft text including comments and invalid syntax, never a decompiled substitute. Text pages by zero-based UTF-16 offset and limit (default and maximum 131072 code units). A byte document reports its length and SHA-256 plus a base64 window (default and maximum 65536 bytes).",
+      "Read one captured document exactly as authored: current draft text including comments and invalid syntax, never a decompiled substitute. Text pages by zero-based UTF-16 offset and limit (default and maximum 131072 code units). A byte document reports its length and SHA-256 plus a base64 window (default and maximum 65536 bytes).",
     ),
     parameters: parameterDescriptions("read_document", {
       type: "object",
@@ -73,7 +73,7 @@ export const PROJECT_AGENT_TOOLS: readonly ToolDefinition[] = [
     name: "propose_changes",
     description: toolDescription(
       "propose_changes",
-      "Offer one complete replacement change set over the captured documents: each change writes one document's whole text (ordinary AGI source or JSON) or deletes it (content null). The host overlays the set onto the captured base and validates the ENTIRE resulting project. real compiler plus reference checks. before issuing a reviewable draft proposal. A refused set returns document-scoped diagnostics and keeps the previously issued proposal. A successful call replaces this request's pending proposal, so gather every coordinated change (logic, words, bindings, inventory, world) into one call. Nothing is applied, saved or installed.",
+      "Offer one complete replacement change set over the captured documents: each change writes one document's whole text (ordinary AGI source or JSON) or deletes it (content null). The host overlays the set onto the captured base and validates the ENTIRE resulting project with the real compiler and reference checks before issuing a reviewable draft proposal. A refused set returns document-scoped diagnostics and keeps the previously issued proposal. A successful call replaces this request's pending proposal, so gather every coordinated change (logic, words, bindings, inventory, world) into one call. Nothing is applied, saved or installed.",
     ),
     parameters: parameterDescriptions("propose_changes", {
       type: "object",
