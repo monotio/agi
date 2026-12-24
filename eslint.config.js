@@ -88,6 +88,17 @@ export default defineConfig([
   },
 
   {
+    // A browser check without `await` tests nothing. The rule reads types, which makes
+    // linting slower, so it covers only the specs.
+    name: "monotio_agi/browser-specs",
+    files: ["app/e2e/**/*.ts", "app/production/**/*.ts"],
+    languageOptions: {
+      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+    },
+    rules: { "@typescript-eslint/no-floating-promises": "error" },
+  },
+
+  {
     // Engine core: zero runtime deps, no platform APIs. Platform access goes
     // through injected adapters.
     name: "monotio_agi/engine-isolation",

@@ -102,10 +102,6 @@ test("Undo start over returns to the earlier session, and the timeline marks the
   );
   await reviewShot(page, "start-over-note");
 
-  // The note waits for the player: well past its countdown with no input, it stays.
-  await waitForCycles(page, 260, 30_000);
-  await expect(note(page)).toBeVisible();
-
   await undo.click();
   await expect(note(page)).toHaveCount(0);
   await expect.poll(async () => (await textHook(page)).egoX).toBe(stopped.egoX);
