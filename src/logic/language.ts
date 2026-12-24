@@ -16,7 +16,12 @@ import {
   type Token,
 } from "./syntax.ts";
 import { collectLogicResourceUses } from "./resourceUses.ts";
-import { collectLogicOperands, numberedOperandKind, BINDING_KINDS } from "./languageOperands.ts";
+import {
+  collectLogicOperands,
+  numberedOperandKind,
+  BINDING_KINDS,
+  type NumberedKind,
+} from "./languageOperands.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
 import { numberedLabel, numberedSlot, type NumberedLabelContext } from "./numberedLabels.ts";
 import { systemBindings, type SystemBinding } from "./systemNames.ts";
@@ -165,11 +170,10 @@ export function createLogicLanguageSnapshot(input: {
         if (entry.kind !== "define" || entry.start >= offset) return [];
         const index = syntax.tokens.findIndex((token) => token.start === entry.start);
         const value = syntax.tokens[index + 1]?.text ?? "";
-        const match = /^([vf]?)(\d+)$/.exec(value);
+        const match = /^([vfomsic]?)(\d+)$/.exec(value);
         if (!match) return [];
         const binding = input.bindings?.[entry.name];
-        const declaredKind =
-          match[1] === "f" ? "flag" : match[1] === "v" ? "variable" : binding?.kind;
+        const declaredKind = match[1] ? BINDING_KINDS[match[1] as NumberedKind] : binding?.kind;
         if (declaredKind && declaredKind !== canonical) return [];
         if (binding?.logic !== undefined && binding.logic !== input.logic) return [];
         return [{ name: entry.name, num: Number(match[2]), kind: declaredKind }];

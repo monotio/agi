@@ -33,6 +33,22 @@ const SPELLINGS: readonly (readonly [string, string, string])[] = [
     "#define score v30\nscore++;\nscore += 2;",
     "increment(v30); addn(v30, 2);",
   ],
+  [
+    "a name for an actor",
+    "#define ego o0\nmove.obj(ego, 5, 90, 1, f30);",
+    "move.obj(o0, 5, 90, 1, f30);",
+  ],
+  [
+    "a name for an object",
+    "#define key i3\nif (has(key)) { drop(key); }",
+    "if (has(i3)) { drop(i3); }",
+  ],
+  [
+    "a name for a message",
+    '#message 7 "Hi."\n#define hello m7\nprint(hello);',
+    '#message 7 "Hi."\nprint(m7);',
+  ],
+  ["a name for a string", '#define answer s2\nset.string(answer, "x");', 'set.string(s2, "x");'],
   ["block comment", "/* reset(f1);\n   { */ set(f30); /**/", "set(f30);"],
   ["nested block comment", "/* a /* b */ reset(f1); */ set(f30);", "set(f30);"],
   ["bracket comment", "[ Room 1 {\nset(f30); [ lit", "set(f30);"],
@@ -49,7 +65,29 @@ for (const [name, spelling, plain] of SPELLINGS)
     assert.deepEqual(bytes(spelling), bytes(plain));
   });
 
-// 0b 1e inc | 05 1e 02 addn | 07 1e 02 subn | a5 1e 02 muln | a7 1e 02 divn
+/** The table of spellings that docs/logic-language.md says are not read, and what it says to write. */
+const UNREAD: readonly (readonly [string, string])[] = [
+  ['#define hero "Bob"\nprint(hero);', 'print("Bob");'],
+  ['print("One "\n  "two");', 'print("One two");'],
+  ["*v30 = 5;", "lindirectn(v30, 5);"],
+  ["*v30 = v31;", "lindirectv(v30, v31);"],
+  ["v30 = *v31;", "rindirect(v30, v31);"],
+  ["v30 = v30 + 5;", "v30 += 5;"],
+  ["++v30;", "v30++;"],
+  ["--v30;", "v30--;"],
+  ["if (v30) { return; }", "if (v30 > 0) { return; }"],
+  ["f30 = true;", "set(f30);"],
+  ["s5 = m20;", "set.string(s5, m20);"],
+  [":done\ngoto done;", "done:\ngoto done;"],
+];
+
+for (const [spelling, instead] of UNREAD)
+  test(`${JSON.stringify(spelling)} is a mistake, and the guide's replacement compiles`, () => {
+    assert.throws(() => bytes(spelling), AssemblerError);
+    bytes(instead);
+  });
+
+// 01 1e inc | 05 1e 02 addn | 07 1e 02 subn | a5 1e 02 muln | a7 1e 02 divn
 test("a shorthand writes the original interpreter's own actions", () => {
   assert.deepEqual(
     [
@@ -147,6 +185,29 @@ test("the editor offers nothing inside a comment and commands after one", () => 
   for (const comment of ["/* pri^ */", "/* one\n pri^ */\nreturn;", "[ pri^", "// pri^", "/* pri^"])
     assert.deepEqual(labels(comment), [], comment);
   assert.ok(labels("/* one */ pri^").includes("print"));
+});
+
+test("the editor offers a defined name only where its kind fits, and finds its uses", () => {
+  const source = "#define ego o0\n#define key i3\ndraw(";
+  const snapshot = createProjectLogicLanguageSnapshot({
+    source,
+    profile,
+    dictionary,
+    bindings: {},
+  });
+  const names = snapshot.completeAt(source.length).map((entry) => entry.label);
+  assert.ok(names.some((name) => name.includes("ego")));
+  assert.ok(!names.some((name) => name.includes("key")));
+  const used = "#define ego o0\ndraw(ego);";
+  assert.deepEqual(
+    createProjectLogicLanguageSnapshot({ source: used, profile, dictionary, bindings: {} })
+      .operands.filter((entry) => entry.name === "ego")
+      .map((entry) => [entry.kind, entry.num]),
+    [
+      ["o", 0],
+      ["o", 0],
+    ],
+  );
 });
 
 test("Find references marks a shorthand change as Changed", () => {

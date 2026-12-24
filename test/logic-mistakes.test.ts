@@ -153,10 +153,9 @@ const MISTAKES: readonly (readonly [string, string, string, string?])[] = [
     "Line 1: LOGIC has no while. It runs again every cycle, so use if.",
   ],
   [
-    "#define ego o0\ndraw(ego);",
-    "o0",
-    "Line 1: Write the number alone: #define ego 0.",
-    "#define ego 0\ndraw(ego);",
+    "#define ego look\ndraw(ego);",
+    "look",
+    "Line 1: #define gives a name to a number, a variable such as v30 or a flag such as f30.",
   ],
 ];
 

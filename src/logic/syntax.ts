@@ -648,24 +648,18 @@ class Parser {
       "#define needs a name and a number, such as #define lamp_lit 30.",
     );
     const value = this.next();
-    const register = /^([vfomsiwc])(\d+)$/.exec(value.type === "ident" ? value.text : "");
-    const typed = register && "vf".includes(register[1]!) ? register : null;
+    const typed = /^([vfomsic])(\d+)$/.exec(value.type === "ident" ? value.text : "");
     if (value.type !== "number" && !typed) {
       // Later uses of the name are no mistakes of their own.
       this.defines.set(
         name.text,
-        value.type === "string"
-          ? { kind: "str", text: value.text }
-          : { kind: "num", value: Number(register?.[2] ?? 0) },
+        value.type === "string" ? { kind: "str", text: value.text } : { kind: "num", value: 0 },
       );
       throw new AssemblerError(
-        register
-          ? `Write the number alone: #define ${name.text} ${register[2]}.`
-          : value.type === "string"
-            ? "#define gives a name to a number. Write this text inside the command that uses it."
-            : "#define gives a name to a number, a variable such as v30 or a flag such as f30.",
+        value.type === "string"
+          ? "#define gives a name to a number. Write this text inside the command that uses it."
+          : "#define gives a name to a number, a variable such as v30 or a flag such as f30.",
         value,
-        register ? rewrite(value, register[2]!) : {},
       );
     }
     const n = Number(typed?.[2] ?? value.text);
@@ -677,7 +671,9 @@ class Parser {
       );
     this.defines.set(
       name.text,
-      typed ? { kind: typed[1] as "v" | "f", index: n } : { kind: "num", value: n },
+      typed
+        ? { kind: typed[1] as "v" | "f" | "o" | "m" | "s" | "i" | "c", index: n }
+        : { kind: "num", value: n },
     );
     this.addDefinition("define", name);
   }

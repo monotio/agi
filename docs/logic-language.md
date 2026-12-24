@@ -37,9 +37,9 @@ Format document (Shift+Alt+F) applies two-space indentation and spacing; Setting
 and hold other `/* */` comments. Identifiers and command names are
 case-sensitive; use the spellings in the tables below. Numbers are decimal.
 
-LOGIC written for AGI Studio or WinAGI can also use these spellings. Each
-compiles to the bytes of the command beside it, and a LOGIC read back from a game
-shows the command.
+LOGIC written for AGI Studio or WinAGI can also use these spellings, and later
+versions keep reading them. Each compiles to the bytes of the command beside it,
+and a LOGIC read back from a game shows the command.
 
 | Spelling                                        | Command                                        |
 | ----------------------------------------------- | ---------------------------------------------- |
@@ -50,13 +50,33 @@ shows the command.
 | `v30++;` `v30--;`                               | `increment(v30);` `decrement(v30);`            |
 | `v30 += 5;` `v30 -= 5;` `v30 *= 5;` `v30 /= 5;` | `addn`, `subn`, `muln`, `divn` with a number   |
 | `v30 += v31;` and the other three               | `addv`, `subv`, `mulv`, `divv` with a variable |
+| `#define ego o0` then `draw(ego);`              | `draw(o0);`                                    |
 
 `v30++;` stops at 255 and `v30--;` stops at 0. `v30 += 1;` goes from 255 to 0.
 
+These spellings from the same tools are not read. The compiler skips an
+`#include` line with a warning. The others are mistakes, and most messages say
+what to write.
+
+| Spelling                                | Write instead                                                        |
+| --------------------------------------- | -------------------------------------------------------------------- |
+| `#include "defines.txt"`                | The lines of that file                                               |
+| `#define hero "Bob"`                    | The text inside each command that uses it                            |
+| `print("One " "two");`, also over lines | `print("One two");`                                                  |
+| `*v30 = 5;` `*v30 = v31;` `v30 = *v31;` | `lindirectn(v30, 5);` `lindirectv(v30, v31);` `rindirect(v30, v31);` |
+| `v30 = v30 + 5;`                        | `v30 += 5;`                                                          |
+| `++v30;` `--v30;`                       | `v30++;` `v30--;`                                                    |
+| `if (v30)`                              | `if (v30 > 0)`                                                       |
+| `f30 = true;`                           | `set(f30);`                                                          |
+| `s5 = m20;`                             | `set.string(s5, m20);`                                               |
+| `:done`                                 | `done:`                                                              |
+
 Variables, flags, screen objects, messages and strings use `v5`, `f5`, `o5`,
 `m5` and `s5`, or numeric operands. `#define name number` gives a numeric value
-an alias. Byte operands range from 0 to 255; messages are numbered 1 to 255.
-Commands validate operands against their declared kinds and the active profile.
+an alias. The value is a number from 0 to 255 or one operand: `v5`, `f5`, `o5`,
+`i5`, `m5`, `s5` or `c5`. Byte operands range from 0 to 255; messages are
+numbered 1 to 255. Commands validate operands against their declared kinds and
+the active profile.
 
 Built-in flags and variables have source names. Use `current_room`, `prev_room`,
 `ego_edge`, `score`, `ego_direction`, `cycle_speed` and `new_room` directly:
@@ -80,8 +100,8 @@ variable on the same slot replaces the built-in identifier; use the project
 name or the raw operand. If a project name shadows a built-in on a different
 slot or of a different kind, a warning identifies both. Local `#define`s take
 precedence over project and built-in names. Numeric definitions remain numeric
-aliases; `#define name vN` or `#define name fN` preserves the operand kind.
-Project flags and variables also preserve their kind in shorthand.
+aliases; a definition such as `#define lamp f40` or `#define ego o0` preserves
+the operand kind. Project flags and variables also preserve their kind in shorthand.
 Message substitutions such as `%v3` keep the AGI format's numbered spelling.
 
 New Starter and Boilerplate projects put printed text beside its rule with
