@@ -196,12 +196,12 @@ npm run turn                                     # who runs and who waits
 
 - Who comes first goes first, and the queue decides the number of workers, so leave out
   `--workers`. One core is kept for static checks. The orchestrator's release work (`--release`)
-  and `npm run gate` start at once, and the performance suite (or `--alone`) runs by itself.
+  and `npm run gate` start at once. The performance suite (or `--alone`) runs by itself, and says
+  at its end when others may have joined it.
 - A command that outlasts its kind's usual time, or your `--minutes=30`, runs on, but others stop
   waiting for it and see it named. End a browser session before you stop to think.
-- `typecheck`, `typecheck:app`, `lint` and `lint:dead` recheck what an edit can reach, from the
-  primary checkout's results in a new lane. The gate checks everything afresh.
-- Format the files you changed. `format:check` reads the whole repository the first time.
+- `typecheck`, `typecheck:app`, `lint` and `lint:dead` recheck what an edit can reach; the gate
+  rechecks everything. Format only your files: `format:check` first reads the whole repository.
 
 ## Run and wait
 

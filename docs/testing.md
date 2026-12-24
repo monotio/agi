@@ -322,8 +322,9 @@ repository root. The browser checks use the local app and stub provider.
 `npm run gate` runs everything a commit needs before it is pushed: the steps of
 `npm run check`, the build with its bundle and production checks, both browser suites
 and the full walkthroughs. The stages run side by side, longest first, and the
-performance suites run alone at the end. Linux WebKit needs Docker. Install your
-optional game fixtures first, commit, and leave the files alone while it runs.
+performance suites run last, one at a time. Commands of other checkouts may still run
+beside them. Linux WebKit needs Docker. Install your optional game fixtures first,
+commit, and leave the files alone while it runs.
 
 ```bash
 npm run gate                              # everything
@@ -331,9 +332,9 @@ npm run gate -- --workers=6               # leave the rest of the computer free
 npm run gate -- test:app chromium         # only these stages, while you fix something
 ```
 
-- `--workers` says how many processes may be busy at once. Without it the gate takes three
-  quarters of the processors, and leaves the rest to other checkouts' commands in
-  [the queue](agent-lanes.md#share-the-computer).
+- `--workers` says how many processes may be busy at once. Without it the gate takes every
+  processor, or three quarters of them if other commands are in
+  [the queue](agent-lanes.md#share-the-computer) when it starts.
 - Each stage writes `.local/gate/<commit>/<stage>.log`, and the result goes to
   `.local/gate/<commit>.json`. The last line says that the gate passed, or names the first
   failing test and its log. It also says when files were not committed, because the result then

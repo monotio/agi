@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,8 +10,9 @@ import { DEADLINES } from "./deadlines.ts";
 
 const NOW = 100 * 60_000;
 const minutesAgo = (minutes: number) => NOW - minutes * 60_000;
-const large = { cores: 16, tight: false };
-const small = { cores: 4, tight: false };
+/** The cores of two computers. */
+const large = 16;
+const small = 4;
 
 type Ticket = Parameters<typeof nextTurns>[0][number];
 
@@ -51,6 +52,10 @@ test("release work starts at once, and lanes keep a quarter of the cores", () =>
     suite: 3,
     lint: 1,
   });
+  // Somebody who works alone has all of them, also beside a command that is long overdue.
+  assert.deepEqual(nextTurns([gate], large, NOW), { gate: 16 });
+  const late = running("late", "long", 4, { minutes: 0.5 });
+  assert.deepEqual(nextTurns([gate, late], large, NOW), { gate: 16 });
 });
 
 test("who came first goes first, and a short check passes only on the core that suites never get", () => {
@@ -103,14 +108,24 @@ test("a command that takes longer than it said runs on, and keeps nobody waiting
   });
 });
 
-test("a command's cost follows from what it does, whatever its test files are called", () => {
-  const unit = costOf(
-    "node --test --experimental-strip-types test/gate.test.ts test/format.test.ts",
-  );
-  assert.deepEqual(unit, costOf("npm test"));
-  assert.equal(costOf("npm run typecheck:app")?.kind, "short");
-  assert.equal(costOf("npm --prefix app run e2e:perf")?.kind, "alone");
-  assert.equal(costOf("npm --prefix app run e2e -- e2e/lint.spec.ts")?.kind, "long");
+test("a command's cost follows from its script or program, whatever its arguments are called", () => {
+  const cost = (command: string) => costOf(command.split(" "));
+  const suite = cost("npm test");
+  for (const command of [
+    "node --import ./test/no-network.ts --test test/gate.test.ts test/format.test.ts",
+    "npm run test:changed -- lane/gate",
+    "npm run --silent test:changed -- fix/perf",
+  ])
+    assert.deepEqual(cost(command), suite, command);
+  const short = cost("npm run typecheck:app");
+  assert.equal(short.kind, "short");
+  assert.deepEqual(cost("npx eslint scripts/gate.mjs"), short);
+  assert.deepEqual(cost("./node_modules/.bin/prettier --check app/e2e"), short);
+  assert.deepEqual(cost("npm run check"), cost("node scripts/gate.mjs"));
+  assert.notDeepEqual(cost("npm run check"), cost("npm run check:dependencies"));
+  assert.equal(cost("npm --prefix app run e2e:perf").kind, "alone");
+  const browser = cost("npx playwright test");
+  assert.deepEqual(cost("npm --prefix app run e2e -- e2e/lint.spec.ts"), browser);
 });
 
 test("together the commands use as many cores as the computer has", () => {
@@ -152,11 +167,40 @@ test("a suite waits for half of its workers, and others leave it the cores it wa
   });
 });
 
-test("with little memory left, one command runs at a time", () => {
-  const tight = { ...large, tight: true };
-  const waiting = [ticket("a", "short"), ticket("b", "short")];
-  assert.deepEqual(nextTurns(waiting, tight, NOW), { a: 1 });
-  assert.deepEqual(nextTurns([running("r", "long", 1), ...waiting], tight, NOW), {});
+/** What a command that runs alone says when others may have joined it. */
+const COMPANY = /^Other commands may have run beside this one\. Do not trust its times\.$/m;
+
+test("a unit suite gets its arguments as they were written", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "agi-turns-"));
+  try {
+    // The script prints what it gets, in the place of a suite.
+    const scripts = { test: "node show.mjs --test files" };
+    writeFileSync(join(folder, "package.json"), JSON.stringify({ scripts }));
+    writeFileSync(join(folder, "show.mjs"), "console.log(JSON.stringify(process.argv.slice(2)));");
+    const { CI: _ci, AGI_TURN: _turn, ...env } = process.env;
+    const pattern = ["--test-name-pattern", "the door | it's a $KEY", "run", ""];
+    const child = spawn(
+      process.execPath,
+      [
+        fileURLToPath(new URL("../scripts/turn.mjs", import.meta.url)),
+        ...["npm", "run", "--silent", "test", "--", ...pattern],
+      ],
+      {
+        cwd: folder,
+        env: { ...env, AGI_TURNS_DIR: join(folder, "turns") },
+        timeout: DEADLINES.childProcess,
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    );
+    let printed = "";
+    child.stdout.on("data", (data) => (printed += data));
+    assert.equal(await new Promise((resolve) => child.once("close", resolve)), 0);
+    const [, limit, files, ...rest] = JSON.parse(printed) as string[];
+    assert.match(limit!, /^--test-concurrency=\d$/);
+    assert.deepEqual([files, ...rest], ["files", ...pattern]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test("a killed command leaves the queue, and the next one runs", async () => {
@@ -192,6 +236,12 @@ test("a killed command leaves the queue, and the next one runs", async () => {
       ...node("console.log('up', process.pid); setInterval(() => {}, 1000)"),
     );
     await first.says("up ");
+    // A laptop that slept: a command that runs keeps its ticket, one that waited has left.
+    const long = new Date(Date.now() - 60 * 60_000);
+    utimesSync(join(folder, readdirSync(folder)[0]!), long, long);
+    const gone = { ...ticket("gone", "long"), pid: process.pid, where: "", command: "" };
+    writeFileSync(join(folder, "gone.json"), JSON.stringify(gone));
+    utimesSync(join(folder, "gone.json"), long, long);
     const list = turn();
     assert.equal(await list.ended, 0);
     assert.match(list.printed(), /^Running: 1\n.*expected: 0.001 min.*setInterval.*\nWaiting: 0$/m);
@@ -199,6 +249,10 @@ test("a killed command leaves the queue, and the next one runs", async () => {
     assert.equal(await beside.ended, 0);
     assert.match(beside.printed(), /^Started after.*\nStill running:.*setInterval/m);
     assert.match(beside.printed(), / alone, workers: 1 /);
+    assert.doesNotMatch(beside.printed(), COMPANY);
+    const slow = turn("--alone", "--minutes=0.001", ...node("setTimeout(() => {}, 200)"));
+    assert.equal(await slow.ended, 0);
+    assert.match(slow.printed(), COMPANY);
     // Not even its own clean-up runs, and the command it started goes too.
     first.child.kill("SIGKILL");
     process.kill(Number(/up (\d+)/.exec(first.printed())![1]), "SIGKILL");
@@ -211,11 +265,20 @@ test("a killed command leaves the queue, and the next one runs", async () => {
     assert.equal(second.printed().split("Started after").length, 2, "one turn for both");
     assert.deepEqual(readdirSync(folder), []);
 
-    // A folder that cannot be made holds up nobody.
+    const clear = "fs.rmSync(process.env.AGI_TURNS_DIR, { recursive: true })";
+    const cleared = turn("--alone", ...node(clear));
+    assert.equal(await cleared.ended, 0);
+    assert.match(cleared.printed(), COMPANY);
+
+    // A folder that cannot be made holds up nobody, and takes no workers away.
     turns = join(process.execPath, "turns");
-    const third = turn(...node("process.exit(4)"));
+    const third = turn(...node("console.log(process.env.AGI_WORKERS); process.exit(4)"));
     assert.equal(await third.ended, 4);
-    assert.match(third.printed(), /^No queue here/);
+    assert.match(third.printed(), /^No queue here.*\nundefined$/m);
+
+    const misspelled = turn("--alnoe", ...node("console.log('ran')"));
+    assert.equal(await misspelled.ended, 2);
+    assert.match(misspelled.printed(), /^Unknown option --alnoe\./);
   } finally {
     for (const child of started) child.kill();
     rmSync(folder, { recursive: true, force: true });

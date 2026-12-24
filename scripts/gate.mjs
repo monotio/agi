@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // `npm run gate`: everything a commit needs before it is pushed. The stages run side by
-// side, each into its own log, and the performance suites run alone at the end. The result
+// side, each into its own log, and the performance suites run last, one at a time. The result
 // goes into .local/gate/<commit>.json, and the last line says passed or names the first
 // failing test and its log. Every run starts afresh. docs/testing.md explains the options.
 import { execFileSync, spawn } from "node:child_process";
