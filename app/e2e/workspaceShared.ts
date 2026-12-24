@@ -105,7 +105,7 @@ export async function heardFrom(page: Page, other: Page): Promise<void> {
   await page.evaluate((name) => {
     const heard = new Promise<void>((resolve) =>
       new BroadcastChannel(name).addEventListener("message", ({ data }) => {
-        if (data === "all told") setTimeout(resolve);
+        if (data === "all told") resolve();
       }),
     );
     Object.assign(window, { heard });
