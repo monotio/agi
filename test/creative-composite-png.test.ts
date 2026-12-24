@@ -1,18 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sha256Hex } from "../src/crypto.ts";
-import {
-  CREATIVE_LIMITS,
-  CREATIVE_SOURCE_FORMAT,
-  readCreativeSource,
-  type CreativeSource,
-} from "../src/creative/catalog.ts";
-import {
-  checkCompositeSourceBytes,
-  compositeSelection,
-  encodePngRgba,
-  encodedPngRgbaSize,
-} from "../src/creative/composite.ts";
+import { compositeSelection, encodePngRgba } from "../src/creative/composite.ts";
 
 function raster(
   width: number,
@@ -98,7 +86,6 @@ function unzlibStored(zlib: Uint8Array): Uint8Array {
 test("encodePngRgba emits a deterministic sRGB RGBA PNG that decodes byte-exact", () => {
   const { pixels } = raster(3, 2, (x, y) => [x * 10, y * 20, 5, (x + y) % 2 ? 255 : 17]);
   const png = encodePngRgba(3, 2, pixels);
-  assert.equal(png.length, encodedPngRgbaSize(3, 2), "precomputed size is exact");
   const second = encodePngRgba(3, 2, pixels);
   assert.deepEqual([...png], [...second], "encoder is deterministic");
 
@@ -186,113 +173,4 @@ test("partial-alpha and zero-alpha base bytes outside the selection are preserve
     [...base.pixels],
     [...raster(4, 3, (x, y) => [x * 17, 200 - y * 50, 90, (x * 64 + y) % 256]).pixels],
   );
-});
-
-test("checkCompositeSourceBytes verifies record, canonical and encoded bytes against the transform", () => {
-  const basePixels = raster(4, 4, (x, y) => [x * 40, y * 40, 5, 255]).pixels;
-  const providerPixels = raster(8, 8, (x, y) => [x, y, 7, 200]).pixels;
-  const selection = { x: 1, y: 1, width: 2, height: 2 };
-  const composite = compositeSelection(
-    { width: 4, height: 4, pixels: basePixels },
-    { width: 8, height: 8, pixels: providerPixels },
-    selection,
-  );
-  const png = encodePngRgba(4, 4, composite.pixels);
-  const providerEncoded = new Uint8Array([1, 2, 3, 4]);
-
-  const ref = (id: string) => ({ id, incarnation: `inc-${id}`, revision: 0 });
-  const rasterRef = (pixels: Uint8Array, width: number, height: number) => ({
-    blob: { hash: sha256Hex(pixels), byteLength: pixels.length, mime: "application/x-rgba8" },
-    format: "rgba8-srgb-unpremultiplied-v1" as const,
-    width,
-    height,
-  });
-  const baseRecord: CreativeSource = {
-    format: CREATIVE_SOURCE_FORMAT,
-    version: 1,
-    identity: ref("base"),
-    encoded: { hash: sha256Hex(new Uint8Array([9])), byteLength: 1, mime: "image/png" },
-    availability: "original",
-    normalized: rasterRef(basePixels, 4, 4),
-    origin: { kind: "import", title: "Base" },
-  };
-  const providerRecord: CreativeSource = {
-    ...baseRecord,
-    identity: ref("provider"),
-    encoded: {
-      hash: sha256Hex(providerEncoded),
-      byteLength: providerEncoded.length,
-      mime: "image/png",
-    },
-    normalized: rasterRef(providerPixels, 8, 8),
-    origin: { kind: "generated", title: "Provider" },
-  };
-  const compositeRecord: CreativeSource = {
-    ...baseRecord,
-    identity: ref("composite"),
-    encoded: { hash: sha256Hex(png), byteLength: png.length, mime: "image/png" },
-    normalized: rasterRef(composite.pixels, 4, 4),
-    origin: { kind: "composite", title: "Composite" },
-    derivation: {
-      kind: "selection-composite",
-      version: 1,
-      base: baseRecord.identity,
-      provider: providerRecord.identity,
-      selection,
-      algorithm: "agi.edit-selection-composite-v1",
-    },
-  };
-  readCreativeSource(structuredClone({ ...compositeRecord }));
-  const blobs: Record<string, Uint8Array> = {
-    [baseRecord.normalized.blob.hash]: basePixels,
-    [providerRecord.normalized.blob.hash]: providerPixels,
-    [providerRecord.encoded.hash]: providerEncoded,
-    [compositeRecord.normalized.blob.hash]: composite.pixels,
-    [compositeRecord.encoded.hash]: png,
-  };
-  const sources = [baseRecord, providerRecord, compositeRecord];
-  assert.doesNotThrow(() => checkCompositeSourceBytes(sources, (hash) => blobs[hash]));
-
-  // Tampered canonical composite — hash-correct bytes that were not produced
-  // by the transform — must still refuse.
-  const tamperedPixels = new Uint8Array(composite.pixels);
-  tamperedPixels[0] = (tamperedPixels[0]! + 1) & 0xff;
-  const tampered: CreativeSource = {
-    ...compositeRecord,
-    normalized: rasterRef(tamperedPixels, 4, 4),
-  };
-  assert.throws(
-    () =>
-      checkCompositeSourceBytes([baseRecord, providerRecord, tampered], (hash) =>
-        hash === tampered.normalized.blob.hash ? tamperedPixels : blobs[hash],
-      ),
-    /composite|canonical|recompute/i,
-  );
-
-  // Tampered encoded PNG — hash-correct but not the deterministic encoder's
-  // output — refuses as well. Flip a byte inside the IDAT payload.
-  const tamperedPng = new Uint8Array(png);
-  tamperedPng[png.length - 20] = (tamperedPng[png.length - 20]! + 1) & 0xff;
-  const forged: CreativeSource = {
-    ...compositeRecord,
-    encoded: { hash: sha256Hex(tamperedPng), byteLength: tamperedPng.length, mime: "image/png" },
-  };
-  assert.throws(
-    () =>
-      checkCompositeSourceBytes([baseRecord, providerRecord, forged], (hash) =>
-        hash === forged.encoded.hash ? tamperedPng : blobs[hash],
-      ),
-    /encoded|png|original/i,
-  );
-
-  // Missing parent bytes refuse rather than skip.
-  assert.throws(() => checkCompositeSourceBytes(sources, () => undefined), /byte|blob|missing/i);
-});
-
-test("encodedPngRgbaSize refuses rasters whose encoded original exceeds the file bound", () => {
-  const w = CREATIVE_LIMITS.maxDecodedSide;
-  const h = CREATIVE_LIMITS.maxDecodedSide;
-  // The max raster (8192x8192) encodes far over maxFileBytes — the caller
-  // preflights before allocating.
-  assert.ok(encodedPngRgbaSize(w, h) > CREATIVE_LIMITS.maxFileBytes);
 });

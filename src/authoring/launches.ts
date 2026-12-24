@@ -242,22 +242,6 @@ export function removeLaunch(world: World, room: number, id: string): World {
   return withRoomLaunches(world, key, next);
 }
 
-/** Moves a launch inside its room's stable order. */
-export function moveLaunch(world: World, room: number, id: string, index: number): World {
-  const key = checkedRoom(room, "move launch");
-  const current = world.launches?.[key];
-  const from = current?.entries.findIndex((entry) => entry.id === id) ?? -1;
-  if (!current || from < 0) {
-    throw new Error(`Refused to move launch '${id}' in room ${key}: no such launch.`);
-  }
-  if (!Number.isInteger(index) || index < 0 || index >= current.entries.length) {
-    throw new Error(`Refused to move launch '${id}' in room ${key} to index ${index}.`);
-  }
-  const entries = [...current.entries];
-  entries.splice(index, 0, ...entries.splice(from, 1));
-  return withRoomLaunches(world, key, { ...current, entries });
-}
-
 /**
  * Selects which launch a room opens with: "carry" (the default, so the record
  * stays absent), "beginning", "my-game" or an entry id.
