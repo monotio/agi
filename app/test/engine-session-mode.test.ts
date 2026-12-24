@@ -186,16 +186,11 @@ registerHooks({
               continueAgent: () => {},
               discardAgent: () => {},
               getAgentRuntime: async () => null,
-              retryAskSave: async () => {},
               listReferences: async () => [],
               attachRoomReference: async () => {},
               attachCharacterReference: async () => {},
               attachStudioReference: async () => {},
               detachReference: async () => {},
-              commitStagedView: async () => {},
-              commitPictureEdit: async () => {},
-              commitRoomEdit: async () => {},
-              commitViewEdit: async () => {},
             };
           }
         `,

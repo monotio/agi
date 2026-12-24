@@ -15,20 +15,16 @@ import { AgentCancelledError, AgentRun } from "./agentRun.ts";
 import {
   createAgentSessionState,
   type AgentSessionState,
-  type AgentSourceStore,
   type AgentToolImage,
   type AgentToolResult,
 } from "../../../src/agent/agentState.ts";
 import {
-  ASK_TOOLS,
   finishAfterFailures,
-  validateAgentHandover,
   buildSound,
   type SoundTrackInput,
   type executeAgentTool,
   executeAgentToolAsync,
   GENESIS_TOOLS,
-  REMIX_TOOLS,
   ROOM_AUTHORING_TOOLS,
   withImageGen,
   withReferences,
@@ -54,11 +50,7 @@ import {
   isSoundDocumentEnvelopeClaim,
   readSoundDocumentSource,
 } from "../../../src/sound/source.ts";
-import {
-  resourceSetHint,
-  validateAuthoringState,
-  type AuthoringState,
-} from "../../../src/agent/authoringState.ts";
+import { resourceSetHint, validateAuthoringState } from "../../../src/agent/authoringState.ts";
 import {
   adoptTurnState,
   forkAgentState,
@@ -73,12 +65,8 @@ import { buildWordsTok } from "../../../src/logic/words.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import {
   createGenesisPrompt,
-  createOrientationPrompt,
   createRuntimeRoomPrompt,
   gameNotesBlock,
-  createRoomBrief,
-  imageGenerationPromptNote,
-  type OrientationInput,
 } from "../../../src/agent/prompt.ts";
 import {
   commitWorld,
@@ -97,45 +85,15 @@ import {
 } from "./llmClient.ts";
 import { GAME_DICTIONARY, StubAgent } from "./stubAgent.ts";
 import type { GenesisShowreelEvent } from "../authoring/genesisShowreel.ts";
-import { createReferenceStub } from "./referenceStub.ts";
 import { projectToolResult } from "../../../src/agent/toolTransport.ts";
 import type { AgentEventSink, AgentHandler, LlmRequest } from "./hostRequests.ts";
 import { continuationTranscript } from "../archive/projectArchive.ts";
-
-/** Resource the remix turn wrote and the host must patch into the live game. */
-interface PatchedResource {
-  kind: "logic" | "picture" | "view" | "sound";
-  num: number;
-  payload: Uint8Array;
-}
-
-/** Outcome of one remix turn. */
-export interface PowerUpResult {
-  /** The agent's final text turn — what the bubble shows before it closes. */
-  text: string;
-  /** Everything it patched, in call order. */
-  patched: PatchedResource[];
-  /** Updated auxiliary files; these must reach the live parser, inventory and export. */
-  files?: Partial<Record<"WORDS.TOK" | "OBJECT" | "TESTS.JSON", Uint8Array>>;
-}
 
 export interface BootResources {
   files: Record<string, Uint8Array>;
   words: [string, number][];
   transcript?: unknown[] | undefined;
   sessionId?: string | undefined;
-}
-
-/** What a player turn carries besides its text. */
-export interface TurnReferences {
-  /** Stored reference records the player attached to this request. */
-  readonly referenceIds?: readonly string[] | undefined;
-  /**
-   * Full images in the request, the way references travelled before
-   * handles. Only the reference eval's comparison arm passes them
-   * (evals/reference-benchmark.ts).
-   */
-  readonly legacyImages?: readonly AgentToolImage[] | undefined;
 }
 
 /** A turn's reference art: what its tools may view and what its request carries. */
@@ -149,33 +107,6 @@ interface ReferenceTurn {
 export interface AgentChatMessage {
   role: "user" | "assistant";
   text: string;
-}
-
-/**
- * The remix user turn. A tail appended to the transcript, never an edit of
- * the cached system prefix.
- */
-function createPowerUpPrompt(instruction: string, room: number): string {
-  return `### LIVE PATCH REQUEST
-
-The world is frozen at a cycle boundary in room ${room}, and the player has asked for a change:
-
-"${instruction.trim()}"
-
-Look before you write: read_room carries the room's live state, object table and resources — pass its 'frames' arg for the paused screen and 'state' for the full tables; read_logic / read_picture only when the request touches that resource. Patch the smallest thing that achieves what was asked — a color remap is edit_cels with 'recolor', no pixel rows needed — in the room the player is standing in unless they said otherwise. finish runs the full test suite; its testReasons give each red test a reason it stays red. Never weaken or delete a test on your own to make it pass: fix the game, or leave it red and say why. Changes to existing tests are reviewed in Create. Begin the reply with the test status; with no tests say nothing about tests. Playtest only when behavior is uncertain. When you are done, reply with one short sentence telling the player what changed — that sentence closes the bubble and the game resumes.`;
-}
-
-/**
- * The host verdict for a staged remix candidate — the executable half of
- * finish. Every stored game test replays against the staged resources
- * and every declared plan exit needs a reachable compiled transition. The
- * genesis boot check is absent on purpose: the running game already proves
- * it boots, and an imported game has no genesis to re-litigate. Returns the
- * rejection text, or null when the candidate may commit.
- */
-function remixVerdict(staged: AgentSessionState): string | null {
-  const verdict = validateAgentHandover(staged, null, false);
-  return verdict.success ? null : (verdict.error ?? "Handover rejected.");
 }
 
 /** A checkpoint off the tape is untrusted input: it must be an object before stateFromAuthoredData validates its fields. */
@@ -306,11 +237,6 @@ export class AgentSession implements AgentHandler {
   private diagnosticSeq = 0;
   /** Tool batches this room or new game has finished; the work a failure must not lose. */
   private finishedBatches = 0;
-  /** Context is attached to the first submitted request, never sent on panel open. */
-  private oriented = false;
-  private orientation: Pick<OrientationInput, "game" | "profile"> | undefined;
-  /** The reference ids the last manifest this session sent listed. */
-  private manifestKey = "";
 
   constructor(
     config: LlmConfig,
@@ -332,9 +258,6 @@ export class AgentSession implements AgentHandler {
 
     this.conversation = this.createProviderConversation(this.retainedTranscript, sessionId);
     if (this.conversation) {
-      this.stubFallback = null;
-    } else if (config.provider === "stub" && config.stubScript) {
-      this.conversation = createReferenceStub(config.stubScript);
       this.stubFallback = null;
     } else if (config.provider === "stub") {
       this.stubFallback = new StubAgent(onEvent);
@@ -410,100 +333,6 @@ export class AgentSession implements AgentHandler {
     this.runtime = deps;
   }
 
-  runAsk(question: string, room: number, attachments?: TurnReferences): Promise<string> {
-    if (this.task.snapshot().status === "idle") beginProviderTask(this.task.snapshot().allowance);
-    return this.task.run(() => this.ask(question, room, attachments));
-  }
-  private async ask(question: string, room: number, attachments?: TurnReferences): Promise<string> {
-    this.assertAdoptable();
-    if (!this.conversation && !this.stubFallback)
-      throw new Error("Connect an API key in AI settings before using the agent.");
-    this.messages.push({ role: "user", text: question });
-    this.onEvent("request", `[Agent] ${question}`, { instruction: question, room });
-    const context = await this.orientationContext(room, ASK_TOOLS, true);
-    if (!this.conversation) {
-      const result = await this.executeTool(
-        this.state,
-        "read_room",
-        {
-          room,
-          state: { compact: true, variables: null, flags: null },
-          frames: null,
-        },
-        { ...this.runtime, readOnly: true, allowedTools: ASK_TOOLS },
-      );
-      const text = result.success
-        ? `You are in room ${room}. This test provider can inspect the game; connect a model for hints and debugging.`
-        : result.error!;
-      this.onEvent("response", `[Agent] ${text}`, { text });
-      this.messages.push({ role: "assistant", text });
-      return text;
-    }
-    const art = await this.referenceTurn(attachments);
-    const tools = withReferences(ASK_TOOLS, art.references);
-    this.offerTools(tools);
-    const inspected = forkAgentState(this.state);
-    const watch = createReferenceWatch(art.references);
-    try {
-      let turn = await this.observeTurn(
-        this.conversation.sendUserMessage(
-          `${context}${art.text}### ASK REQUEST
-The game is paused in room ${room}. This turn is a read-only conversation, not a request to edit.
-${question.trim()}
-
-Answer the player's question using evidence from inspection when needed. For hints, avoid spoilers beyond what was requested. Distinguish game logic from suspected engine faults and explain what you observed and what remains uncertain. playtest_room starts from boot, not the live checkpoint. Do not claim to have replayed earlier events or inspected a call stack unless a tool actually supplies it. If a content fix would help, describe it for the player to apply in Create. Engine implementation changes belong in the development workflow. Keep the reply concise and useful; this conversation stays open.`,
-          art.images,
-        ),
-        "ask",
-      );
-      while (turn.toolCalls.length) {
-        const results: { toolCallId: string; result: AgentToolResult }[] = [];
-        for (const call of turn.toolCalls) {
-          await this.task.checkpoint(false);
-          this.onEvent("request", `[Agent] ${call.name}`, { tool: call.name });
-          this.task.assertActive();
-          this.assertAdoptable();
-          const toolStart = performance.now();
-          const result = watch.record(
-            call.name,
-            call.input,
-            await this.executeTool(inspected, call.name, call.input, {
-              ...this.runtime,
-              readOnly: true,
-              allowedTools: tools,
-              references: art.references,
-            }),
-          );
-          this.pendingToolMs += performance.now() - toolStart;
-          this.onEvent(
-            result.success ? "response" : "error",
-            `[Agent] ${call.name} → ${result.success ? (result.message ?? "Done") : result.error}`,
-            { tool: call.name, result: { ...result, images: undefined } },
-          );
-          this.task.recordTool(
-            call.name,
-            call.input,
-            result,
-            computeResourceRevision(Object.fromEntries(this.state.getFiles())),
-          );
-          results.push({ toolCallId: call.id, result: this.projectForModel(result) });
-        }
-        this.conversation.appendToolResults(results);
-        turn = await this.observeTurn(this.conversation.complete(), "ask");
-      }
-      const text = turn.text || "What would you like to explore next?";
-      this.noteUnviewed("Agent", watch.unviewed(text));
-      this.onEvent("response", `[Agent] ${text}`, { text });
-      this.messages.push({ role: "assistant", text });
-      return text;
-    } catch (error) {
-      this.conversation.recordInterruption?.(
-        `The agent turn was interrupted. No game changes were applied. ${error instanceof Error ? error.message : String(error)}`,
-      );
-      throw error;
-    }
-  }
-
   private activeImageModelLabel(imageGenerator: AgentImageGenerator | undefined): string | null {
     if (!imageGenerator) return null;
     return configuredImageModelLabel(readStoredAiSettings()) ?? "configured image model";
@@ -562,330 +391,20 @@ Answer the player's question using evidence from inspection when needed. For hin
     return result;
   }
 
-  /** Register local context; opening or connecting the panel never calls the provider. */
-  setOrientation(input: Pick<OrientationInput, "game" | "profile">): void {
-    if (!this.oriented) this.orientation = input;
-  }
-
   /**
-   * The first request's scene brief, read under the task's own list. Ask
-   * (`readOnly`) reads the room as its read_room calls do, so the
-   * plan entry that tool withholds from the player's surface stays out of
-   * the brief too.
+   * The project's reference art for one room build: what the tools may view and the manifest that
+   * lists it in the request. `attached` marks the art the build is about.
    */
-  private async orientationContext(
-    room: number,
-    allowedTools: readonly string[],
-    readOnly = false,
-  ): Promise<string> {
-    if (!this.orientation || this.oriented) return "";
-    const input = { ...this.orientation, room };
-    // The compact scene brief reads through the same tools the model uses —
-    // read_room, read_picture — so the brief and the
-    // on-demand deep dive can never disagree about what the session holds.
-    const [roomContext, picture] = [
-      await this.executeTool(
-        this.state,
-        "read_room",
-        { room, state: null, frames: null },
-        { ...this.runtime, allowedTools, readOnly },
+  private async referenceTurn(attached: (art: ReferenceArt) => boolean): Promise<ReferenceTurn> {
+    const loaded = await this.runtime.referenceArt?.([]);
+    if (!loaded?.art.length) return { references: undefined, text: "", images: undefined };
+    const references: ReferenceSource = {
+      art: loaded.art.map((art) =>
+        !art.attached && attached(art) ? { ...art, attached: true } : art,
       ),
-      await this.executeTool(this.state, "read_picture", { num: room }, { allowedTools, readOnly }),
-    ];
-    const objects =
-      roomContext.success && Array.isArray(roomContext.details?.["liveObjects"])
-        ? {
-            success: true,
-            details: { objects: roomContext.details["liveObjects"] as unknown[] },
-          }
-        : null;
-    const prompt = createOrientationPrompt({
-      ...input,
-      roomBrief: createRoomBrief(roomContext, picture, objects),
-    });
-    this.onEvent(
-      "request",
-      `[Orientation] ${input.game} room ${input.room} (profile ${input.profile})`,
-      {
-        prompt,
-      },
-    );
-    this.oriented = true;
-    this.orientation = undefined;
-    return `${prompt}\n\n`;
-  }
-
-  /**
-   * One remix turn: the player asked for a change while the world is
-   * frozen. The agent inspects the live game with the runtime tools, patches
-   * resources, and finishes with a text turn; every tool call streams into
-   * the bubble through onEvent. Returns what to patch into the interpreter.
-   * `beforeAdopt` is the host's commit gate, awaited once the turn's work is
-   * done but before its staged changes is adopted — a refusal discards the
-   * turn exactly like a failed one: nothing reaches the session's resources.
-   */
-  runPowerUp(
-    instruction: string,
-    room: number,
-    attachments?: TurnReferences,
-    beforeAdopt?: () => Promise<void>,
-  ): Promise<PowerUpResult> {
-    if (this.task.snapshot().status === "idle") beginProviderTask(this.task.snapshot().allowance);
-    return this.task.run(() => this.remix(instruction, room, attachments, beforeAdopt));
-  }
-  private async remix(
-    instruction: string,
-    room: number,
-    attachments: TurnReferences | undefined,
-    beforeAdopt: (() => Promise<void>) | undefined,
-  ): Promise<PowerUpResult> {
-    this.assertAdoptable();
-    if (!this.conversation && !this.stubFallback)
-      throw new Error("Connect an API key in AI settings before using the agent.");
-    this.messages.push({ role: "user", text: instruction });
-    this.onEvent("request", `[Remix] "${instruction}" (room ${room})`, { instruction, room });
-    const orientation = await this.orientationContext(room, REMIX_TOOLS);
-    if (this.stubFallback) {
-      // The stub looks at the running game before it patches, exactly as the
-      // model path does. That keeps the offline e2e a proof of the whole
-      // perception chain: worker frame ring -> transfer -> composited PNG.
-      const frames = await this.executeTool(
-        this.state,
-        "read_room",
-        {
-          room,
-          state: null,
-          frames: { count: 4, stride: 1, sheet: true, plane: null },
-        },
-        { ...this.runtime, allowedTools: REMIX_TOOLS },
-      );
-      this.onEvent(
-        frames.success ? "response" : "error",
-        `[Remix] read_room -> ${frames.success ? (frames.message ?? "").split("\n")[0] : frames.error}`,
-        { images: frames.images?.map((i) => i.caption) },
-      );
-      this.task.assertActive();
-      const result = await this.stubFallback.powerUp(instruction, room);
-      // The commit gate runs before anything staged lands: a refusal leaves
-      // the session's resources as the turn found them.
-      await beforeAdopt?.();
-      this.task.assertActive();
-      this.assertAdoptable();
-      this.messages.push({ role: "assistant", text: result.text });
-      for (const resource of result.patched)
-        this.state.container.putResource(resource.kind, resource.num, resource.payload);
-      return result;
-    }
-    if (!this.conversation) throw new Error("No conversation provider configured");
-
-    const art = await this.referenceTurn(attachments);
-    const imageGenerator = this.resolveImageGenerator();
-    const tools = withImageGen(
-      withReferences(REMIX_TOOLS, art.references),
-      Boolean(imageGenerator),
-    );
-    this.offerTools(tools);
-    const watch = createReferenceWatch(art.references);
-    const imageNote = imageGenerationPromptNote(this.activeImageModelLabel(imageGenerator));
-    const prompt =
-      orientation +
-      art.text +
-      (imageNote ? `${imageNote}\n\n` : "") +
-      createPowerUpPrompt(instruction, room);
-
-    const staged = forkAgentState(this.state);
-    if (staged.finishTestsBase === undefined)
-      staged.finishTestsBase = this.state.testsPayload ?? null;
-    const forkRevision = worldRevision(this.state.authoring.world);
-    try {
-      let turn = await this.observeTurn(
-        this.conversation.sendUserMessage(prompt, art.images),
-        "remix",
-      );
-
-      // Nothing staged may reach the game on the provider's word alone. A
-      // text turn closes the remix in one of two ways: no write succeeded,
-      // or the host's own verdict — every stored game test and every
-      // declared plan exit checked against this exact staged changes —
-      // passes. The genesis leg of finish is skipped here: the running
-      // game already proves it boots, and imported games have no genesis
-      // to re-litigate. A failing verdict goes back to the model for repair
-      // until completion or a visible task pause. A text reply may be a
-      // progress note while the staged changes still needs repair.
-      let stagedChanges = false;
-      let finishStatus = "";
-      let finishNotes: readonly string[] = [];
-      for (;;) {
-        if (turn.toolCalls.length === 0) {
-          if (!stagedChanges) break;
-          const verdict = remixVerdict(staged);
-          if (verdict === null) {
-            finishStatus = staged.finishTestsStatus ?? "";
-            finishNotes = staged.finishTestsNotes ?? [];
-            break;
-          }
-          this.task.recordTool(
-            "remix_verdict",
-            {},
-            { success: false, error: verdict },
-            computeResourceRevision(Object.fromEntries(staged.getFiles())),
-          );
-          await this.task.checkpoint(false);
-          turn = await this.observeTurn(
-            this.conversation.sendUserMessage(
-              `The staged changes cannot be committed: ${verdict} ` +
-                "Repair them and call finish. If something blocks the repair, say what blocks it.",
-            ),
-            "remix",
-          );
-          continue;
-        }
-        let handedOver = false;
-        const results: { toolCallId: string; result: AgentToolResult }[] = [];
-        const failed: string[] = [];
-        for (const tc of turn.toolCalls) {
-          await this.task.checkpoint(false);
-          this.onEvent("request", `[Remix] ${tc.name}`, { tool: tc.name, args: tc.input });
-          this.task.assertActive();
-          this.assertAdoptable();
-          const toolStart = performance.now();
-          const candidate = forkAgentState(staged);
-          let res: AgentToolResult;
-          const waiting = tc.name === "finish" ? finishAfterFailures(failed) : undefined;
-          if (handedOver) {
-            // Terminal barrier: the call is recorded with an explicit
-            // rejection — never silently dropped — but does not execute.
-            res = {
-              success: false,
-              error:
-                "Not executed: this turn ended at a successful finish. Ask for this change in the next Remix request.",
-            };
-          } else if (waiting) {
-            res = { success: false, error: waiting };
-          } else {
-            res = watch.record(
-              tc.name,
-              tc.input,
-              await this.executeTool(candidate, tc.name, tc.input, {
-                ...this.runtime,
-                allowedTools: tools,
-                references: art.references,
-                imageGenerator,
-              }),
-            );
-          }
-          if (!res.success && !res.details?.["gameTestsFailed"]) failed.push(tc.name);
-          if (res.success || res.details?.["gameTestsFailed"]) {
-            Object.assign(staged, candidate);
-            if (tc.name === "finish") {
-              handedOver = true;
-              finishStatus = String(res.details?.["testsVerdict"] ?? "");
-              finishNotes = staged.finishTestsNotes ?? [];
-            } else if (
-              res.details?.["writtenResources"] ||
-              res.details?.["updatedFiles"] ||
-              res.details?.["authoringChanged"]
-            ) {
-              stagedChanges = true;
-              res = {
-                ...res,
-                message: `${res.message ?? "Change prepared."}\nStaged until this remix finishes; live state still describes the running game.`,
-                details: { ...res.details, application: "staged" },
-              };
-            }
-          }
-          this.onEvent(
-            res.success ? "response" : "error",
-            `[Remix] ${tc.name} -> ${res.success ? (res.message ?? "ok").slice(0, 160) : res.error}`,
-            { tool: tc.name, args: tc.input, result: { ...res, images: undefined } },
-          );
-          this.pendingToolMs += performance.now() - toolStart;
-          this.task.recordTool(
-            tc.name,
-            tc.input,
-            res,
-            computeResourceRevision(Object.fromEntries(staged.getFiles())),
-          );
-          results.push({ toolCallId: tc.id, result: this.projectForModel(res) });
-        }
-        this.conversation.appendToolResults(results);
-        // A passing finish is the host's own verdict: append the results,
-        // commit below and resume without another provider request.
-        if (handedOver) break;
-        turn = await this.observeTurn(this.conversation.complete(), "remix");
-      }
-
-      // The host's commit gate: a refusal throws into the turn's failure
-      // path, which discards the staged changes untouched.
-      await beforeAdopt?.();
-      this.task.assertActive();
-      this.assertAdoptable();
-      const patched = changedResources(this.state, staged);
-      const files: Partial<Record<"WORDS.TOK" | "OBJECT" | "TESTS.JSON", Uint8Array>> = {};
-      for (const name of ["WORDS.TOK", "OBJECT", "TESTS.JSON"] as const) {
-        const before = this.state.getFiles().get(name);
-        const after = staged.getFiles().get(name);
-        if (
-          after &&
-          (!before ||
-            before.length !== after.length ||
-            after.some((byte, index) => byte !== before[index]))
-        )
-          files[name] = after.slice();
-      }
-      if (adoptTurnState(this.state, staged, forkRevision))
-        this.onEvent(
-          "response",
-          "[Remix] A map edit landed mid-remix; the turn's plan change was superseded.",
-        );
-      const reply = turn.text || "Changes are ready.";
-      const text = withFinishReport(finishStatus, finishNotes, reply, "\n");
-      this.noteUnviewed("Remix", watch.unviewed(text));
-      this.messages.push({ role: "assistant", text });
-      this.onEvent("response", `[Remix] ${text.slice(0, 300)}`, {
-        text,
-        patched: patched.map((p) => `${p.kind} ${p.num}`),
-      });
-      return { text, patched, files };
-    } catch (error) {
-      this.conversation.recordInterruption?.(
-        `The remix turn did not finish. Its staged changes were discarded; the game resources remain as before this turn. ${error instanceof Error ? error.message : String(error)}`,
-      );
-      throw error;
-    }
-  }
-
-  /**
-   * The turn's reference art. The manifest rides the request when the player
-   * attached art to it or the project's art changed since the last manifest
-   * this session sent; otherwise the earlier manifest is still in the
-   * conversation. `alsoAttached` marks art the task itself is about, such as
-   * the room a room build writes.
-   */
-  private async referenceTurn(
-    attachments: TurnReferences | undefined,
-    alsoAttached?: (art: ReferenceArt) => boolean,
-  ): Promise<ReferenceTurn> {
-    const loaded = await this.runtime.referenceArt?.(attachments?.referenceIds ?? []);
-    const references: ReferenceSource | undefined = loaded?.art.length
-      ? {
-          art: loaded.art.map((art) =>
-            !art.attached && alsoAttached?.(art) ? { ...art, attached: true } : art,
-          ),
-        }
-      : undefined;
-    const images = [...(attachments?.legacyImages ?? [])];
-    let text = "";
-    if (references) {
-      const key = references.art.map((art) => art.id).join(",");
-      if (key !== this.manifestKey || references.art.some((art) => art.attached)) {
-        const manifest = await referenceManifest(references);
-        text = `${manifest.text}\n\n`;
-        images.unshift(manifest.image);
-        this.manifestKey = key;
-      }
-    }
-    return { references, text, images: images.length ? images : undefined };
+    };
+    const manifest = await referenceManifest(references);
+    return { references, text: `${manifest.text}\n\n`, images: [manifest.image] };
   }
 
   /** Log attached art a turn wrote from, or said it matched, without viewing it. */
@@ -909,7 +428,7 @@ Answer the player's question using evidence from inspection when needed. For hin
 
   private async observeTurn(
     pending: Promise<LlmTurnResult>,
-    phase: "ask" | "remix" | "genesis" | "room",
+    phase: "genesis" | "room",
   ): Promise<LlmTurnResult> {
     try {
       const turn = await pending;
@@ -940,7 +459,7 @@ Answer the player's question using evidence from inspection when needed. For hin
       });
       // A room or a new game exists only in this turn, so once some of it is made any failure
       // waits here for Continue. Before that there is nothing to keep.
-      const madeSomething = (phase === "room" || phase === "genesis") && this.finishedBatches > 0;
+      const madeSomething = this.finishedBatches > 0;
       if (this.conversation && (madeSomething || reachedLengthLimit(error))) {
         const pause = pauseAfter(error, this.config.provider, false);
         if (!reachedLengthLimit(error))
@@ -1006,59 +525,8 @@ Answer the player's question using evidence from inspection when needed. For hin
    * installs state belonging to them.
    */
   private adoptionHold: string | null = null;
-  private mutationHold: string | null = null;
-
-  /** Reserve an idle session across a durable resource transaction. */
-  reserveMutation(reason: string): () => void {
-    this.assertAdoptable();
-    if (this.task.snapshot().status !== "idle")
-      throw new Error("Wait for the current agent turn before keeping an edit.");
-    this.mutationHold = reason;
-    return () => {
-      this.mutationHold = null;
-    };
-  }
-
-  /**
-   * Validate a resource edit's candidate state — the edited files plus the
-   * source (and bindings) `stage` records for them — without changing this session before
-   * storage succeeds. `changed` is what `stage` reported: whether the
-   * recorded source differs from the one this session holds.
-   */
-  prepareSourcePatch(
-    files: Record<string, Uint8Array>,
-    stage: (sources: AgentSourceStore, authoring: AuthoringState) => boolean,
-  ): {
-    authoringState: Record<string, unknown>;
-    changed: boolean;
-    adopt: () => void;
-  } {
-    const candidate = forkAgentState(this.state);
-    const changed = stage(candidate.sources, candidate.authoring);
-    const snapshot = this.getAuthoringState(candidate);
-    const next = stateFromAuthoredData(
-      files,
-      [...candidate.sources.words],
-      snapshot,
-      this.profileOverride,
-    );
-    next.genesisComplete = this.state.genesisComplete;
-    return {
-      authoringState: snapshot,
-      changed,
-      adopt: () => {
-        Object.assign(this.state, next);
-      },
-    };
-  }
-
-  /** Non-null while a history adoption owns this session's state. */
-  get adoptionHeld(): string | null {
-    return this.adoptionHold;
-  }
 
   holdAdoption(reason: string): void {
-    if (this.mutationHold !== null) throw new Error(this.mutationHold);
     this.adoptionHold = reason;
   }
 
@@ -1067,7 +535,6 @@ Answer the player's question using evidence from inspection when needed. For hin
   }
 
   private assertAdoptable(): void {
-    if (this.mutationHold !== null) throw new Error(this.mutationHold);
     if (this.adoptionHold !== null) throw new Error(this.adoptionHold);
   }
 
@@ -1086,7 +553,6 @@ Answer the player's question using evidence from inspection when needed. For hin
     snapshot?: unknown,
     expectedRevision?: string,
   ): void {
-    if (this.mutationHold !== null) throw new Error(this.mutationHold);
     const adoptedRevision = resourceSetHint({
       getFiles: () => new Map(Object.entries(files)),
     });
@@ -1127,7 +593,6 @@ Answer the player's question using evidence from inspection when needed. For hin
    * the exact provider/model that produced them.
    */
   reconfigure(config: LlmConfig): AgentSession {
-    if (this.mutationHold !== null) throw new Error(this.mutationHold);
     if (this.task.snapshot().status !== "idle")
       throw new Error("Wait for the current agent task to finish before changing AI settings.");
     const context = this.getProviderContext();
@@ -1150,8 +615,6 @@ Answer the player's question using evidence from inspection when needed. For hin
     // A mid-swap credential change must not unlock authoring against bytes
     // the session has not adopted — the hold belongs to the shared state.
     replacement.adoptionHold = this.adoptionHold;
-    replacement.oriented = this.oriented;
-    replacement.orientation = this.orientation ? { ...this.orientation } : undefined;
     replacement.profileOverride = this.profileOverride;
     return replacement;
   }
@@ -1215,7 +678,6 @@ Answer the player's question using evidence from inspection when needed. For hin
    * committed mid-turn would be silently overwritten.
    */
   commitPlanDraft(draft: WorldDraft): WorldCommit {
-    if (this.mutationHold !== null) return { status: "invalid", error: this.mutationHold };
     if (this.adoptionHold !== null) return { status: "invalid", error: this.adoptionHold };
     if (this.task.snapshot().status !== "idle") return { status: "busy" };
     const result = commitWorldDraft(this.state.authoring, draft);
@@ -1483,11 +945,7 @@ Answer the player's question using evidence from inspection when needed. For hin
     return { files, words, transcript, sessionId };
   }
 
-  handle(
-    req: LlmRequest,
-    beforeAdopt?: () => Promise<void>,
-    attachments?: TurnReferences,
-  ): Promise<string> {
+  handle(req: LlmRequest, beforeAdopt?: () => Promise<void>): Promise<string> {
     return this.task.run(async () => {
       this.finishedBatches = 0;
       this.outerConversation = this.conversation;
@@ -1500,7 +958,7 @@ Answer the player's question using evidence from inspection when needed. For hin
           run: this.task,
         });
       try {
-        return await this.prepareRoom(req, beforeAdopt, attachments);
+        return await this.prepareRoom(req, beforeAdopt);
       } finally {
         const id = `room-task-${Date.now()}-${this.backgroundChats.length}`;
         this.backgroundChats.push({
@@ -1520,11 +978,7 @@ Answer the player's question using evidence from inspection when needed. For hin
       }
     });
   }
-  private async prepareRoom(
-    req: LlmRequest,
-    beforeAdopt?: () => Promise<void>,
-    attachments?: TurnReferences,
-  ): Promise<string> {
+  private async prepareRoom(req: LlmRequest, beforeAdopt?: () => Promise<void>): Promise<string> {
     this.task.assertActive();
     this.assertAdoptable();
     if (!this.conversation && !this.stubFallback)
@@ -1532,8 +986,8 @@ Answer the player's question using evidence from inspection when needed. For hin
     if (this.stubFallback) {
       const response = await this.stubFallback.handle(req);
       if (req.op === "room" && response) {
-        // Same commit gate as a remix turn: refuse before the staged room
-        // lands in the session's container.
+        // The commit gate: refuse before the staged room lands in the
+        // session's container.
         await beforeAdopt?.();
         this.task.assertActive();
         this.assertAdoptable();
@@ -1565,7 +1019,6 @@ Answer the player's question using evidence from inspection when needed. For hin
     staged.sources.objects = readInventoryObjects(staged.getFiles().get("OBJECT"), staged.profile);
     // Art aimed at the room being written counts as attached to the request.
     const art = await this.referenceTurn(
-      attachments,
       (candidate) => candidate.target.kind === "room" && candidate.target.num === room,
     );
     const imageGenerator = this.resolveImageGenerator();

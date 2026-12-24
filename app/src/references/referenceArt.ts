@@ -13,7 +13,6 @@
  * from the pixels.
  */
 import { type GameIdentity, gameIdentity } from "../../../src/gameIdentity.ts";
-import type { AgentToolImage } from "../../../src/agent/agentState.ts";
 import { buildView, type BuildViewInput, type ViewCapabilities } from "../../../src/view/view.ts";
 import {
   convertCharacterSheet,
@@ -21,7 +20,7 @@ import {
   type SheetBitmap,
   type SheetFacing,
 } from "../../../src/view/characterSheet.ts";
-import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
+import { bytesToBase64 } from "../project/bytes.ts";
 
 /** Uploaded file bytes; a pose sheet or room plate beyond this is refused. */
 export const REFERENCE_BYTE_LIMIT = 8 * 1024 * 1024;
@@ -205,24 +204,6 @@ export function viewReference(
     images: [referenceImage(decoded)],
     attachedAt,
   };
-}
-
-/** The reference as provider image blocks — the upload's own bytes per image. */
-export function referenceAgentImages(reference: StoredReference): AgentToolImage[] {
-  return reference.images.map((image) => {
-    if (image.mime !== "image/png" && image.mime !== "image/jpeg" && image.mime !== "image/webp")
-      throw new Error("References must be PNG, JPEG or WebP images.");
-    return {
-      png: base64ToBytes(image.png),
-      mime: image.mime,
-      caption:
-        `Player-supplied reference for ` +
-        (reference.kind === "room" ? `room ${reference.target}` : `view ${reference.target}`) +
-        (image.facing !== undefined ? `, ${image.facing}-facing pose row` : "") +
-        (reference.brief ? ` — ${reference.brief}` : "") +
-        ". Encode it into native resources with the authoring tools; the reference sets look and composition, and you decide walkable space and exits.",
-    };
-  });
 }
 
 /** Why a staged commit is refused, or null when the reference is current. */

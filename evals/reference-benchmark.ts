@@ -1,13 +1,9 @@
 #!/usr/bin/env node
 /**
- * Reference art benchmark: the same authoring task with the player's
- * reference art sent two ways, on the Adventure Department tutorial through
- * the production AgentSession.
- *
- *   before  the full images ride the request (legacy embedding, kept only
- *           for this comparison: TurnReferences.legacyImages)
- *   after   handles: a manifest line and a 64-pixel thumbnail per image,
- *           and read_reference_image for what the model decides to look at
+ * Reference art benchmark: work the player asks for with reference art
+ * attached, on the Adventure Department tutorial through the app's Agent and
+ * its room builder (lib/app-agent.ts). The model gets a line and a 64-pixel
+ * thumbnail per image, and looks closer with read_reference_image.
  *
  * Records per run: tokens (input, cached, output), cost, provider requests,
  * read_reference_image calls, attached art the turn wrote from or claimed to match
@@ -15,7 +11,7 @@
  *
  *   npm run eval:references -- --provider anthropic --model claude-opus-5-5 \
  *     --live --budget-usd 5 [--case all|harbour-room,door-room,mood-room,hero-view,ledger-swatch] \
- *     [--arm both|before|after] [--effort medium] [--repeats 1] [--out evals/results/references]
+ *     [--effort medium] [--repeats 1] [--out evals/results/references]
  *   npm run eval:references -- --dry-run     # the scripted stub, no key, no spend
  *
  * Keys come from ANTHROPIC_API_KEY / OPENAI_API_KEY. A live run refuses to
@@ -29,10 +25,10 @@
  * only after it returns, so a run can overshoot by at most one request's
  * input; the report states any overshoot.
  *
- * The dry run plays the stub scripts: "reference-region" in the after arm
- * (views a region, reports its colours) and "reference-never" in the before
- * arm. The stub cannot write a room, so its room cases end in the recorded
- * error; the dry run proves the plumbing, the accounting and the report.
+ * The dry run answers the real provider client with a scripted model
+ * (lib/reference-stub.ts) that views a region and reports its colours. It cannot
+ * write a room, so its room cases end in the recorded error; the dry run
+ * proves the plumbing and the report.
  *
  * Cases (every reference image is drawn below by script; no outside art):
  *   harbour-room   a sketchy harbour plate for new room 5: sky, sea, pier, sun
@@ -40,8 +36,8 @@
  *                  door is 40x80 of 640x400, four pixels wide in a thumbnail,
  *                  so placing it needs a closer look
  *   mood-room      a colour mood board of five swatches for room 7
- *   hero-view      a four-pose character sheet; Remix writes view 20 from it
- *   ledger-swatch  Studio agent recolours the archive's ledger stand to the
+ *   hero-view      a four-pose character sheet; the Agent writes view 20 from it
+ *   ledger-swatch  the Agent recolours the archive's ledger stand to the
  *                  colour of an attached swatch
  *
  * Scores are cheap and objective. Rooms: palette overlap (Jaccard of the AGI
@@ -56,10 +52,9 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AgentSession, type TurnReferences } from "../app/src/agent/agentSession.ts";
-import type { LlmConfig, LlmUsage } from "../app/src/agent/llmClient.ts";
+import type { LlmConfig } from "../app/src/agent/llmClient.ts";
+import { createReferenceStub } from "./lib/reference-stub.ts";
 import {
-  referenceAgentImages,
   roomReference,
   stageCharacterView,
   type DecodedImage,
@@ -68,26 +63,27 @@ import {
 import { referenceSource } from "../app/src/references/referenceHandles.ts";
 import { base64ToBytes } from "../app/src/project/bytes.ts";
 import { buildTutorial, TUTORIAL_PICTURE_SOURCES } from "../games/adventure-department/game.ts";
+import { openContainer } from "../src/container/container.ts";
 import { requireProjectId, requireResourceRevision } from "../src/gameIdentity.ts";
+import { referenceUnderFetch } from "../src/agent/referenceTools.ts";
 import { DEFAULT_MODELS, MODEL_CAPABILITIES } from "../src/agent/modelEffort.ts";
 import { EGA_RGB, encodePngRgb } from "../src/picture/png.ts";
 import { renderPicture } from "../src/picture/renderer.ts";
-import { createPictureSurface } from "../src/types.ts";
+import { PROFILES } from "../src/runtime/profile.ts";
+import { createPictureSurface, type GameContainer } from "../src/types.ts";
 import { parseView } from "../src/view/view.ts";
 import { compileEditDocument, footprintMask } from "../src/studio/editValidation.ts";
 import { parsePictureDocument } from "../src/studio/pictureDocument.ts";
+import { keepAgentSnapshot } from "./lib/agent-snapshot.ts";
+import { lightTranscript, openAppAgent, openRoomBuilder } from "./lib/app-agent.ts";
 import { decodePng } from "./lib/decode-png.ts";
 import { assertLiveRun } from "./lib/live-guard.ts";
-import { requestCost } from "./lib/usage.ts";
+import { installScriptedProvider } from "./lib/scripted-provider.ts";
 
-type Session = ReturnType<typeof AgentSession.fromAuthoredData>;
 type Rgb = readonly [number, number, number];
-type Arm = "before" | "after";
 
 /** Below this remaining allowance no further run starts. */
 const MIN_RUN_USD = 0.01;
-/** A run still going after this long is cancelled and recorded. */
-const RUN_TIMEOUT_MS = 20 * 60_000;
 const IDENTITY = {
   project: requireProjectId("reference-benchmark"),
   revision: requireResourceRevision("0".repeat(64)),
@@ -246,18 +242,18 @@ function jaccard(a: Set<number>, b: Set<number>): number {
   return union ? [...a].filter((x) => b.has(x)).length / union : 0;
 }
 
-function renderedRoom(session: Session, room: number): Uint8Array | null {
-  const payload = session.state.container.getResource("picture", room);
+function renderedPicture(game: GameContainer, num: number): Uint8Array | null {
+  const payload = game.getResource("picture", num);
   if (!payload) return null;
   const surface = createPictureSurface();
-  renderPicture(payload, surface, { profile: session.state.profile });
+  renderPicture(payload, surface, { profile: PROFILES["2.936"] });
   return surface.visual;
 }
 
 type Scores = Record<string, number | null>;
 
-function roomScores(session: Session, room: number, image: DecodedImage): Scores {
-  const visual = renderedRoom(session, room);
+function roomScores(game: GameContainer, room: number, image: DecodedImage): Scores {
+  const visual = renderedPicture(game, room);
   if (!visual) return { paletteOverlap: null, layoutAgreement: null };
   const reference = quantised(image);
   let same = 0;
@@ -323,53 +319,45 @@ function celIoU(payload: Uint8Array | null, image: DecodedImage): number | null 
 
 // --- Cases --------------------------------------------------------------
 
-interface RunOutcome {
-  text: string;
-  scores: Scores;
-  match: boolean;
+interface Outcome {
+  readonly scores: Scores;
+  readonly match: boolean;
 }
 
 interface ReferenceCase {
-  readonly id: string;
   readonly references: () => StoredReference[];
-  /** Stored record ids the player attaches; a room build attaches its room's art itself. */
-  readonly attach: readonly string[];
-  readonly run: (session: Session, attachments: TurnReferences) => Promise<RunOutcome>;
+  readonly room: number;
+  /** The room is missing and the request is a note pinned on it; its own art comes along. */
+  readonly build?: true;
+  readonly request: string;
+  readonly score: (game: GameContainer) => Outcome;
 }
 
 function roomCase(
-  id: string,
   room: number,
   brief: string,
-  note: string,
+  request: string,
   draw: () => DecodedImage,
-  score: (session: Session, image: DecodedImage) => { scores: Scores; match: boolean },
+  score: (game: GameContainer, image: DecodedImage) => Outcome,
 ): ReferenceCase {
   const image = draw();
   return {
-    id,
-    references: () => [roomReference(`ref-${id}`, room, brief, IDENTITY, image)],
-    attach: [`ref-${id}`],
-    async run(session, attachments) {
-      const response = await session.handle(
-        { op: "room", context: { room, from: 1, playerNotes: [note] } },
-        undefined,
-        attachments,
-      );
-      return { text: response ? `room ${room} written` : "", ...score(session, image) };
-    },
+    references: () => [roomReference(`ref-room-${room}`, room, brief, IDENTITY, image)],
+    room,
+    build: true,
+    request,
+    score: (game) => score(game, image),
   };
 }
 
 const CASES: Record<string, ReferenceCase> = {
   "harbour-room": roomCase(
-    "harbour-room",
     5,
     "the harbour at dawn",
     "Build this room from the attached reference art: keep its layout and colours.",
     harbourPlate,
-    (session, image) => {
-      const scores = roomScores(session, 5, image);
+    (game, image) => {
+      const scores = roomScores(game, 5, image);
       return {
         scores,
         match: (scores["paletteOverlap"] ?? 0) >= 0.5 && (scores["layoutAgreement"] ?? 0) >= 0.35,
@@ -377,13 +365,12 @@ const CASES: Record<string, ReferenceCase> = {
     },
   ),
   "door-room": roomCase(
-    "door-room",
     6,
     "the records corridor",
     "Build this room from the attached reference art. The small red door on the right wall is the way east; draw it exactly where the plate has it.",
     doorPlate,
-    (session, image) => {
-      const visual = renderedRoom(session, 6);
+    (game, image) => {
+      const visual = renderedPicture(game, 6);
       if (!visual) return { scores: { doorRed: null }, match: false };
       const x0 = Math.floor((DOOR.x * 160) / image.width);
       const x1 = Math.ceil(((DOOR.x + DOOR.w) * 160) / image.width);
@@ -393,22 +380,21 @@ const CASES: Record<string, ReferenceCase> = {
       for (let y = y0; y < y1; y++)
         for (let x = x0; x < x1; x++) if ([4, 12].includes(visual[y * 160 + x]!)) red++;
       const doorRed = red / ((x1 - x0) * (y1 - y0));
-      return { scores: { doorRed, ...roomScores(session, 6, image) }, match: doorRed >= 0.5 };
+      return { scores: { doorRed, ...roomScores(game, 6, image) }, match: doorRed >= 0.5 };
     },
   ),
   "mood-room": roomCase(
-    "mood-room",
     7,
     "night market mood",
     "Build this room in the colours of the attached mood board.",
     moodBoard,
-    (session, image) => {
-      const visual = renderedRoom(session, 7);
+    (game, image) => {
+      const visual = renderedPicture(game, 7);
       if (!visual) return { scores: { paletteOverlap: null }, match: false };
       const board = new Set([5, 8, 9, 14, 0]);
       const paletteOverlap = jaccard(mainColours(visual), board);
       return {
-        scores: { paletteOverlap, ...roomScores(session, 7, image) },
+        scores: { paletteOverlap, ...roomScores(game, 7, image) },
         match: paletteOverlap >= 0.5,
       };
     },
@@ -428,18 +414,13 @@ const CASES: Record<string, ReferenceCase> = {
     // The deterministic sheet converter's own VIEW: the baseline IoU.
     const converted = base64ToBytes(references()[0]!.staged!.payload);
     return {
-      id: "hero-view",
       references,
-      attach: ["ref-hero-view"],
-      async run(session, attachments) {
-        const result = await session.runPowerUp(
-          "Write view 20 from the attached character sheet: loop 0 is the right-facing walk, one cel per pose, 32 pixels tall.",
-          1,
-          attachments,
-        );
-        const silhouetteIoU = celIoU(session.state.container.getResource("view", 20), image);
+      room: 1,
+      request:
+        "Write view 20 from the attached character sheet: loop 0 is the right-facing walk, one cel per pose, 32 pixels tall.",
+      score(game) {
+        const silhouetteIoU = celIoU(game.getResource("view", 20), image);
         return {
-          text: result.text,
           scores: { silhouetteIoU, convertedIoU: celIoU(converted, image) },
           match: (silhouetteIoU ?? 0) >= 0.6,
         };
@@ -447,34 +428,29 @@ const CASES: Record<string, ReferenceCase> = {
     };
   })(),
   "ledger-swatch": {
-    id: "ledger-swatch",
     references: () => [
       roomReference("ref-ledger-swatch", 3, "the ledger stand's new colour", IDENTITY, swatch()),
     ],
-    attach: ["ref-ledger-swatch"],
-    async run(session, attachments) {
-      const source = TUTORIAL_PICTURE_SOURCES[3]!;
-      const profile = session.state.profile;
-      const compiled = compileEditDocument(parsePictureDocument(source).document, profile);
-      const result = await session.runPowerUp(
-        "Recolour only the ledger-stand item in PICTURE 3 to the attached swatch. Preserve other items.",
-        3,
-        attachments,
+    room: 3,
+    request:
+      "Recolour only the ledger-stand item in PICTURE 3 to the attached swatch. Preserve other items.",
+    score(game) {
+      const { document } = parsePictureDocument(TUTORIAL_PICTURE_SOURCES[3]!);
+      const area = footprintMask(
+        compileEditDocument(document, PROFILES["2.936"]),
+        "ledger-stand",
+        "visual",
       );
-      const after = compileEditDocument(
-        parsePictureDocument(session.state.sources.pictures.get(3) ?? source).document,
-        profile,
-      );
-      const area = footprintMask(compiled, "ledger-stand", "visual");
+      const visual = renderedPicture(game, 3);
       let cells = 0;
       let green = 0;
       for (let i = 0; i < area.length; i++)
         if (area[i] === 1) {
           cells++;
-          if (after.visual[i] === 10) green++;
+          if (visual?.[i] === 10) green++;
         }
       const swatchShare = cells ? green / cells : 0;
-      return { text: result.text, scores: { swatchShare }, match: swatchShare >= 0.5 };
+      return { scores: { swatchShare }, match: swatchShare >= 0.5 };
     },
   },
 };
@@ -483,7 +459,6 @@ const CASES: Record<string, ReferenceCase> = {
 
 interface Args {
   cases: string[];
-  arms: Arm[];
   provider: LlmConfig["provider"];
   model?: string;
   effort?: LlmConfig["effort"];
@@ -497,7 +472,6 @@ interface Args {
 function parseArgs(argv: string[]): Args {
   const args: Args = {
     cases: [],
-    arms: ["before", "after"],
     provider: "stub",
     repeats: 1,
     dryRun: false,
@@ -517,8 +491,6 @@ function parseArgs(argv: string[]): Args {
     const value = argv[++i];
     if (value === undefined) throw new Error(`${key} needs a value.`);
     if (key === "--case") args.cases = value.split(",");
-    else if (key === "--arm")
-      args.arms = value === "both" ? ["before", "after"] : (value.split(",") as Arm[]);
     else if (key === "--provider") args.provider = value as LlmConfig["provider"];
     else if (key === "--model") args.model = value;
     else if (key === "--effort") args.effort = value as LlmConfig["effort"];
@@ -531,8 +503,6 @@ function parseArgs(argv: string[]): Args {
   if (args.cases.length === 0 || args.cases.includes("all")) args.cases = Object.keys(CASES);
   for (const id of args.cases)
     if (!CASES[id]) throw new Error(`Unknown case ${id}; known: ${Object.keys(CASES).join(", ")}.`);
-  if (!args.arms.length || args.arms.some((arm) => arm !== "before" && arm !== "after"))
-    throw new Error("--arm must be before, after or both.");
   if (!Number.isInteger(args.repeats) || args.repeats < 1 || args.repeats > 5)
     throw new Error("--repeats must be an integer from 1 to 5.");
   if (args.provider === "stub" && !args.dryRun)
@@ -544,22 +514,16 @@ function parseArgs(argv: string[]): Args {
     args.budgetUsd = assertLiveRun({
       live: args.live,
       budgetUsd: args.budgetUsd,
-      plan: `the reference cases ${args.cases.join(", ")} (${args.arms.join(" and ")}) with ${args.provider} ${model}`,
+      plan: `the reference cases ${args.cases.join(", ")} with ${args.provider} ${model}`,
       offline: "--dry-run",
     });
   }
   return args;
 }
 
-function configFor(args: Args, arm: Arm, budgetUsd: number): LlmConfig {
+function configFor(args: Args, budgetUsd: number): LlmConfig {
   if (args.provider === "stub")
-    return {
-      provider: "stub",
-      apiKey: "",
-      model: "offline-stub",
-      budgetUsd,
-      stubScript: arm === "after" ? "reference-region" : "reference-never",
-    };
+    return { provider: "anthropic", apiKey: "dry-run", model: DEFAULT_MODELS.anthropic, budgetUsd };
   const apiKey =
     args.provider === "openai"
       ? (process.env["OPENAI_API_KEY"] ?? "")
@@ -579,11 +543,9 @@ function configFor(args: Args, arm: Arm, budgetUsd: number): LlmConfig {
 
 interface RunReport {
   case: string;
-  arm: Arm;
   repeat: number;
   match: boolean;
   scores: Scores;
-  viewCalls: number;
   /** Each read_reference_image call's size, region and grid, in call order. */
   views: { size: unknown; region: unknown; grid: unknown }[];
   /** Attached art the turn wrote from or said it matched without viewing it. */
@@ -598,130 +560,105 @@ interface RunReport {
 }
 
 async function runCase(
-  bench: ReferenceCase,
-  arm: Arm,
+  id: string,
   args: Args,
   repeat: number,
   allowance: number,
   dir: string,
 ): Promise<RunReport> {
-  const tutorial = buildTutorial();
-  const telemetry: { usage?: LlmUsage; usageIncomplete?: boolean }[] = [];
-  let viewCalls = 0;
-  const views: RunReport["views"] = [];
-  const unviewed: string[] = [];
-  const config = configFor(args, arm, allowance);
-  const session = AgentSession.fromAuthoredData(
-    config,
-    (kind, _message, data) => {
-      const details = data as Record<string, unknown> | undefined;
-      if (kind === "telemetry") telemetry.push(details?.["telemetry"] as (typeof telemetry)[0]);
-      if (kind === "request" && details?.["tool"] === "read_reference_image") {
-        viewCalls++;
-        const call = (details["args"] ?? {}) as Record<string, unknown>;
-        views.push({ size: call["size"], region: call["region"], grid: call["grid"] });
-      }
-      const missed = details?.["unviewedReferences"];
-      if (Array.isArray(missed)) unviewed.push(...(missed as string[]));
-    },
-    tutorial.files,
-    tutorial.words,
-    [],
-    undefined,
-    tutorial.project!.authoringState,
-  );
+  const bench = CASES[id]!;
+  const { files, words, project } = buildTutorial();
+  const game = {
+    title: "The Adventure Department",
+    files,
+    words,
+    authoringState: project!.authoringState,
+  };
   const stored = bench.references();
-  const attachments: TurnReferences =
-    arm === "after"
-      ? { referenceIds: bench.attach }
-      : {
-          referenceIds: bench.attach,
-          legacyImages: stored
-            .filter((reference) => bench.attach.includes(reference.id))
-            .flatMap(referenceAgentImages),
-        };
-  if (arm === "after")
-    session.setRuntime({
-      referenceArt: async (attached) => referenceSource(stored, attached, decodePng),
-    });
-  let paused = "";
-  const monitor = setInterval(() => {
-    const task = session.task.snapshot();
-    if (task.status !== "paused") return;
-    paused = task.reason;
-    session.task.cancel();
-  }, 20);
-  const timeout = setTimeout(() => {
-    paused = "timed out";
-    session.task.cancel();
-  }, RUN_TIMEOUT_MS);
+  const attach = stored.map((reference) => reference.id);
+  const options = {
+    config: configFor(args, allowance),
+    runtime: {
+      referenceArt: async (attached: readonly string[]) =>
+        referenceSource(stored, attached, decodePng),
+    },
+  };
+  // The clients bind fetch when a conversation opens, so the script goes in first.
+  const scripted = args.dryRun ? installScriptedProvider("anthropic") : undefined;
+  scripted?.use(createReferenceStub());
+  const { room, request } = bench;
+  let agent: ReturnType<typeof openRoomBuilder | typeof openAppAgent>;
+  let run: () => Promise<string>;
+  if (bench.build) {
+    const builder = openRoomBuilder(game, options);
+    agent = builder;
+    run = async () => {
+      await builder.build({ room, from: 1, playerNotes: [request] });
+      return `room ${room} written`;
+    };
+  } else {
+    const panel = openAppAgent(game, options);
+    agent = panel;
+    run = async () => (await panel.send("create", request, room, attach)).text;
+  }
+  const { record } = agent;
   const t0 = performance.now();
-  let outcome: RunOutcome | null = null;
+  let text = "";
   let error: string | undefined;
   try {
-    outcome = await bench.run(session, attachments);
+    text = await run();
   } catch (caught) {
-    error = paused ? `paused: ${paused}` : String(caught);
+    error = caught instanceof Error ? caught.message : String(caught);
   } finally {
-    clearInterval(monitor);
-    clearTimeout(timeout);
+    scripted?.restore();
   }
-  const costs = telemetry.map((t) => (t.usage ? requestCost(config.model, t.usage) : 0));
-  const priced = costs.reduce<number>((sum, cost) => sum + (cost ?? 0), 0);
   const tokens = { input: 0, cached: 0, output: 0 };
-  for (const t of telemetry) {
-    tokens.input += t.usage?.input ?? 0;
-    tokens.cached += t.usage?.cachedInput ?? 0;
-    tokens.output += t.usage?.output ?? 0;
+  for (const { usage } of record.telemetry) {
+    tokens.input += usage?.input ?? 0;
+    tokens.cached += usage?.cachedInput ?? 0;
+    tokens.output += usage?.output ?? 0;
   }
-  writeFileSync(
-    join(dir, `${bench.id}-${arm}-r${repeat}.transcript.json`),
-    JSON.stringify(session.getTranscript(), (_key, value: unknown) =>
-      typeof value === "string" && value.length > 2000 ? `[${value.length} chars]` : value,
-    ),
-  );
+  writeFileSync(join(dir, `${id}-r${repeat}.transcript.json`), lightTranscript(agent.transcript()));
   return {
-    case: bench.id,
-    arm,
+    case: id,
     repeat,
-    match: outcome?.match ?? false,
-    scores: outcome?.scores ?? {},
-    viewCalls,
-    views,
-    unviewed: [...new Set(unviewed)],
-    requests: telemetry.length,
+    ...(error ? { scores: {}, match: false } : bench.score(openContainer(new Map(agent.files())))),
+    views: record.calls
+      .filter((call) => call.tool === "read_reference_image")
+      .map(({ args: { size, region, grid } }) => ({ size, region, grid })),
+    unviewed: referenceUnderFetch({
+      attached: referenceSource(stored, attach, decodePng)!.art.map((art) => art.id),
+      calls: record.calls,
+      text,
+    }),
+    requests: record.telemetry.length,
     tokens,
-    costUsd: Math.max(priced, session.task.snapshot().spent),
+    costUsd: record.costUsd(),
     usageIncomplete:
-      session.task.snapshot().usageIncomplete || telemetry.some((t) => t.usageIncomplete === true),
-    text: (outcome?.text ?? "").slice(0, 400),
+      error !== undefined || record.telemetry.some((request) => request.usageIncomplete),
+    text: text.slice(0, 400),
     ...(error ? { error } : {}),
     wallMs: performance.now() - t0,
   };
 }
 
-/** Per case and arm: runs, matches, mean tokens, cost and read_reference_image calls. */
-function compare(runs: readonly RunReport[]) {
-  const rows: Record<string, unknown>[] = [];
-  for (const id of new Set(runs.map((run) => run.case)))
-    for (const arm of ["before", "after"] as const) {
-      const group = runs.filter((run) => run.case === id && run.arm === arm);
-      if (!group.length) continue;
-      const mean = (pick: (run: RunReport) => number) =>
-        group.reduce((sum, run) => sum + pick(run), 0) / group.length;
-      rows.push({
-        case: id,
-        arm,
-        runs: group.length,
-        matches: group.filter((run) => run.match).length,
-        meanInputTokens: Math.round(mean((run) => run.tokens.input)),
-        meanOutputTokens: Math.round(mean((run) => run.tokens.output)),
-        meanCostUsd: mean((run) => run.costUsd),
-        meanViewCalls: mean((run) => run.viewCalls),
-        underFetch: group.filter((run) => run.unviewed.length).length,
-      });
-    }
-  return rows;
+/** Per case: runs, matches, mean tokens, cost and read_reference_image calls. */
+function perCase(runs: readonly RunReport[]) {
+  return [...new Set(runs.map((run) => run.case))].map((id) => {
+    const group = runs.filter((run) => run.case === id);
+    const mean = (pick: (run: RunReport) => number) =>
+      group.reduce((sum, run) => sum + pick(run), 0) / group.length;
+    return {
+      case: id,
+      runs: group.length,
+      matches: group.filter((run) => run.match).length,
+      meanInputTokens: Math.round(mean((run) => run.tokens.input)),
+      meanOutputTokens: Math.round(mean((run) => run.tokens.output)),
+      meanCostUsd: mean((run) => run.costUsd),
+      meanViews: mean((run) => run.views.length),
+      underFetch: group.filter((run) => run.unviewed.length).length,
+    };
+  });
 }
 
 async function main(): Promise<void> {
@@ -733,55 +670,59 @@ async function main(): Promise<void> {
     `${new Date().toISOString().replace(/[:.]/g, "-")}-${args.dryRun ? "dry-run" : `${args.provider}-${model}`}`,
   );
   mkdirSync(dir, { recursive: true });
+  const agents = [];
+  if (args.provider !== "stub")
+    for (const surface of new Set(
+      args.cases.map((id) => (CASES[id]!.build ? ("room" as const) : ("create" as const))),
+    ))
+      agents.push(await keepAgentSnapshot(dir, surface, args.provider, model));
   const runs: RunReport[] = [];
-  const skipped: { case: string; arm: Arm; repeat: number; reason: string }[] = [];
+  const skipped: { case: string; repeat: number; reason: string }[] = [];
   let spent = 0;
   for (const id of args.cases)
-    for (let repeat = 1; repeat <= args.repeats; repeat++)
-      for (const arm of args.arms) {
-        const remaining = cap - spent;
-        if (remaining < MIN_RUN_USD) {
-          skipped.push({
-            case: id,
-            arm,
-            repeat,
-            reason: `budget spent ($${spent.toFixed(4)} of $${cap})`,
-          });
-          continue;
-        }
-        const report = await runCase(
-          CASES[id]!,
-          arm,
-          args,
+    for (let repeat = 1; repeat <= args.repeats; repeat++) {
+      const remaining = cap - spent;
+      if (remaining < MIN_RUN_USD) {
+        skipped.push({
+          case: id,
           repeat,
-          Number.isFinite(remaining) ? remaining : 1000,
-          dir,
-        );
-        spent += report.costUsd;
-        runs.push(report);
-        console.log(
-          `${report.match ? "match" : "no match"} ${id} ${arm} r${repeat}: ${report.viewCalls} views` +
-            (report.views.length
-              ? ` (${report.views.map((v) => `${v.size ?? "default"}${v.region ? "+region" : ""}${v.grid ? "+grid" : ""}`).join(", ")})`
-              : "") +
-            `, ` +
-            `${report.requests} requests, ${report.tokens.input} input tokens, $${report.costUsd.toFixed(4)}` +
-            (report.unviewed.length ? `, unviewed ${report.unviewed.join(", ")}` : "") +
-            (report.error ? ` — ${report.error}` : ""),
-        );
+          reason: `budget spent ($${spent.toFixed(4)} of $${cap})`,
+        });
+        continue;
       }
+      const report = await runCase(
+        id,
+        args,
+        repeat,
+        Number.isFinite(remaining) ? remaining : 1000,
+        dir,
+      );
+      spent += report.costUsd;
+      runs.push(report);
+      const views = report.views
+        .map((v) => `${v.size ?? "default"}${v.region ? "+region" : ""}${v.grid ? "+grid" : ""}`)
+        .join(", ");
+      console.log(
+        `${report.match ? "match" : "no match"} ${id} r${repeat}: ${report.views.length} views` +
+          (views ? ` (${views})` : "") +
+          `, ${report.requests} requests, ${report.tokens.input} input tokens, $${report.costUsd.toFixed(4)}` +
+          (report.unviewed.length ? `, unviewed ${report.unviewed.join(", ")}` : "") +
+          (report.error ? ` — ${report.error}` : ""),
+      );
+    }
   const summary = {
     provider: args.provider,
     model,
+    agents,
     dryRun: args.dryRun,
     budgetUsd: Number.isFinite(cap) ? cap : null,
-    comparison: compare(runs),
+    cases: perCase(runs),
     runs,
     skipped,
     totals: {
       runs: runs.length,
       matches: runs.filter((run) => run.match).length,
-      viewCalls: runs.reduce((n, run) => n + run.viewCalls, 0),
+      views: runs.reduce((n, run) => n + run.views.length, 0),
       requests: runs.reduce((n, run) => n + run.requests, 0),
       costUsd: spent,
       overshootUsd: Number.isFinite(cap) ? Math.max(0, spent - cap) : 0,

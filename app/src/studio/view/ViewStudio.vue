@@ -18,10 +18,6 @@ import UiExplain from "../../ui/UiExplain.vue";
 import type { LessonSession } from "../../lessons/lessonCheck.ts";
 import LessonCard from "../../lessons/LessonCard.vue";
 import { useStudioLesson } from "../../lessons/useStudioLesson.ts";
-import type {
-  ResourceCommitResult,
-  ViewEdit as ViewResourceEdit,
-} from "../../project/resourceCommit.ts";
 import type { ViewRoom } from "../../world/studioSource.ts";
 import { VIEW_TOOL_HINTS, VIEW_TOOL_NAMES, viewKeySheet } from "../studioHelp.ts";
 import { readViewerPref, useStudioCalm, writeViewerPref } from "../useStudioCalm.ts";
@@ -59,12 +55,6 @@ import {
 } from "./viewStudioView.ts";
 import { exposeViewDraft, useViewDraft, type ViewOutcome } from "./useViewDraft.ts";
 import { VIEW_TOOL_KEYS, useViewTools } from "./useViewTools.ts";
-
-/** A VIEW commit transaction: the edit, and the staged reference it spends, if any. */
-export type ViewCommitFn = (
-  edit: ViewResourceEdit,
-  stagedReference: string | undefined,
-) => Promise<ResourceCommitResult>;
 
 /**
  * The VIEW editor: one VIEW's loops and cels, edited as a draft
@@ -725,7 +715,7 @@ const status = computed(() => {
           >{{ PEN_DOWN }}</span
         >
         <!-- A notice takes the hint's place, off the cel. -->
-        <StudioStatusNotice v-else-if="notice" :banner="null" :notice @dismiss="dismissNotice" />
+        <StudioStatusNotice v-else-if="notice" :notice @dismiss="dismissNotice" />
         <span
           v-else-if="VIEW_TOOL_HINTS[tools.tool.value]"
           class="view-studio__hint"

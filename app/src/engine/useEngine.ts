@@ -2371,7 +2371,6 @@ export function useEngine(
     },
     closePowerUp,
     submitPowerUp,
-    retryAskSave: async () => (await loadAuthoringController()).retryAskSave(),
     listReferences: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["listReferences"]>
     ) => (await loadAuthoringController()).listReferences(...args),
@@ -2387,18 +2386,6 @@ export function useEngine(
     detachReference: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["detachReference"]>
     ) => (await loadAuthoringController()).detachReference(...args),
-    commitStagedView: async (
-      ...args: Parameters<ReturnType<typeof useAuthoringController>["commitStagedView"]>
-    ) => (await loadAuthoringController()).commitStagedView(...args),
-    commitPictureEdit: async (
-      ...args: Parameters<ReturnType<typeof useAuthoringController>["commitPictureEdit"]>
-    ) => (await loadAuthoringController()).commitPictureEdit(...args),
-    commitRoomEdit: async (
-      ...args: Parameters<ReturnType<typeof useAuthoringController>["commitRoomEdit"]>
-    ) => (await loadAuthoringController()).commitRoomEdit(...args),
-    commitViewEdit: async (
-      ...args: Parameters<ReturnType<typeof useAuthoringController>["commitViewEdit"]>
-    ) => (await loadAuthoringController()).commitViewEdit(...args),
     isInstalledGame: lifecycle.isInstalledGame,
     currentGame: lifecycle.currentGame,
     getBootedGame: lifecycle.getBootedGame,

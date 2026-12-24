@@ -16,7 +16,6 @@ export type {
   LlmTurnResult,
   LlmUsage,
   ProviderType,
-  ReferenceStubScript,
   UnifiedConversation,
 } from "./llmTypes.ts";
 export { LlmRefusalError, LlmResponseError } from "./llmShared.ts";

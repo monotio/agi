@@ -238,7 +238,7 @@ function recoverGameConversation(storageKey: string, entry: ConversationJournalE
 }
 
 /** A write refused because the stored authoring content is not the one it was made from. */
-export class StaleAuthoringError extends Error {
+class StaleAuthoringError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "StaleAuthoringError";

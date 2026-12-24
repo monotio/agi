@@ -25,7 +25,8 @@ import {
 } from "../../src/authoring/projectWorkspace.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
-import { buildWordsTok } from "../../src/logic/words.ts";
+import { readInventoryObjects } from "../../src/authoring/inventory.ts";
+import { buildWordsTok, parseWordsTok } from "../../src/logic/words.ts";
 import { requireProjectId } from "../../src/gameIdentity.ts";
 import type { UnifiedConversation, LlmTurnResult } from "../src/agent/llmClient.ts";
 import { LlmRefusalError } from "../src/agent/llmClient.ts";
@@ -2550,6 +2551,53 @@ test("native resource tools and document proposals share one coordinated review"
   session.dispose();
 });
 
+test("new words and inventory objects come with the Agent's change and reach the game", async () => {
+  const { session } = fixture();
+  const turns: LlmTurnResult[] = [
+    {
+      toolCalls: [
+        { id: "words", name: "write_words", input: { words: ["sparkle"], groups: null } },
+        {
+          id: "objects",
+          name: "write_objects",
+          input: { objects: [{ name: "Crystal", startingRoom: 255 }] },
+        },
+      ],
+    },
+    { text: "You have a crystal.", toolCalls: [] },
+  ];
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+    conversation: () => ({
+      setAvailableTools() {},
+      getTranscript: () => [],
+      appendToolResults(results) {
+        assert.ok(
+          results.every(({ result }) => result.success),
+          JSON.stringify(results),
+        );
+      },
+      sendUserMessage: async () => turns.shift()!,
+      complete: async () => turns.shift()!,
+    }),
+  });
+  try {
+    await agent.send("Give me a crystal and the word sparkle");
+    await agent.approve();
+    const files = session.model.capture().lastAdmissibleBuild!.files();
+    assert.ok(parseWordsTok(files.get("WORDS.TOK")!).some(({ word }) => word === "sparkle"));
+    assert.ok(
+      readInventoryObjects(files.get("OBJECT"), PROFILES["2.936"]!).some(
+        ({ name }) => name === "Crystal",
+      ),
+    );
+  } finally {
+    session.dispose();
+  }
+});
+
 test("background authoring hydrates current project documents before staging a room", async () => {
   const { session } = fixture();
   const { AgentSession } = await import("../src/agent/agentSession.ts");
@@ -4063,6 +4111,41 @@ test("selected art carries reference handles and thumbnails once, then reuses th
   session.dispose();
 });
 
+test("the Agent can look at reference art only while the game has some", async () => {
+  const { session } = fixture();
+  const art = {
+    id: "art-0123456789",
+    label: "Room plate",
+    target: { kind: "room" as const, num: 1 },
+    note: "",
+    attached: true,
+    pixels: () => ({ width: 1, height: 1, rgba: new Uint8Array([0, 0, 170, 255]) }),
+  };
+  const collection: (typeof art)[] = [];
+  const offered: boolean[] = [];
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+    runtime: () => ({ referenceArt: async () => ({ art: collection }) }),
+    conversation: () => ({
+      setAvailableTools: (names) => void offered.push(names.includes("read_reference_image")),
+      getTranscript: () => [],
+      appendToolResults() {},
+      sendUserMessage: async () => ({ text: "Done.", toolCalls: [] }),
+      complete: async () => ({ toolCalls: [] }),
+    }),
+  });
+  try {
+    await agent.send("Describe the room");
+    collection.push(art);
+    await agent.send("Describe the room again");
+    assert.deepEqual(offered, [false, true]);
+  } finally {
+    session.dispose();
+  }
+});
+
 test("the agent creates a Launch from a request, proposed for review with one Undo", async () => {
   const { session } = fixture();
   const capture = session.model.capture();
@@ -4785,6 +4868,55 @@ for (const stored of [true, false])
       session.dispose();
     }
   });
+
+test("The reason for a red test is told with the turn that gave it, not with the next answer", async () => {
+  const { session } = fixture();
+  await creatorSavesTests(session, [{ name: "Future", room: 5, steps: [] }]);
+  const turns: LlmTurnResult[] = [
+    {
+      text: "Recolored.",
+      toolCalls: [
+        {
+          id: "proposal",
+          name: "propose_changes",
+          input: {
+            label: "Recolor",
+            changes: [{ key: "picture:1", content: "vis 2\nfill 0,0\nend\n" }],
+          },
+        },
+        {
+          id: "finish",
+          name: "finish",
+          input: { testReasons: [{ test: "Future", reason: "needs room 5." }] },
+        },
+      ],
+    },
+    { text: "The door is on the left.", toolCalls: [] },
+  ];
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+    conversation: () => ({
+      setAvailableTools() {},
+      getTranscript: () => [],
+      appendToolResults() {},
+      sendUserMessage: async () => turns.shift()!,
+      async complete() {
+        throw new Error("Neither turn needs a further request");
+      },
+    }),
+  });
+  agent.autoApprove = true;
+  try {
+    await agent.send("Recolor the room");
+    assert.match(agent.current().messages.at(-1)!.text, /- Future: needs room 5\./);
+    await agent.send("Where is the door?");
+    assert.equal(agent.current().messages.at(-1)!.text, "The door is on the left.");
+  } finally {
+    session.dispose();
+  }
+});
 
 for (const explained of [false, true])
   test(`An implicit finish with a red proposed test asks for finish testReasons (${explained ? "reason in the reply" : "no reason"})`, async () => {

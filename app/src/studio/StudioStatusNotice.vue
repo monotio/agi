@@ -3,56 +3,19 @@ import UiBanner from "../ui/UiBanner.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 import type { StudioNotice } from "./useStudioNotice.ts";
-import type { CommitBanner, CommitRecovery } from "./useDraftCommit.ts";
 
 /**
- * Studio's messages, in the status line where they never cover the
- * picture: a failed commit with the one recovery it allows, else the last
- * edit's notice (why it was refused, or what it did) with the step it
- * offers and its technical detail behind a disclosure that opens above the
- * line. Each has its own close button.
+ * Studio's messages, in the status line where they never cover the picture:
+ * the last edit's notice (why it was refused, or what it did) with the step
+ * it offers and its technical detail behind a disclosure that opens above
+ * the line.
  */
-const { banner = null, notice } = defineProps<{
-  banner?: CommitBanner | null;
-  notice: StudioNotice | null;
-}>();
-const emit = defineEmits<{
-  recover: [recovery: CommitRecovery];
-  /** Close the notice. */
-  dismiss: [];
-  /** Close the failed commit's message. */
-  close: [];
-}>();
-
-const RECOVERY_LABELS: Record<CommitRecovery, string> = {
-  reopen: "Reopen",
-  reload: "Reload game",
-  retry: "Retry",
-};
+const { notice } = defineProps<{ notice: StudioNotice }>();
+const emit = defineEmits<{ dismiss: [] }>();
 </script>
 
 <template>
-  <UiBanner v-if="banner" tone="danger" class="status-notice" data-testid="studio-commit-error">
-    <span class="status-notice__text">{{ banner.message }}</span>
-    <template #action>
-      <UiButton
-        size="sm"
-        :data-recovery="banner.recovery"
-        data-testid="studio-recover"
-        @click="emit('recover', banner.recovery)"
-      >
-        {{ RECOVERY_LABELS[banner.recovery] }}
-      </UiButton>
-      <UiIconButton
-        icon="x"
-        label="Close"
-        size="sm"
-        data-testid="studio-commit-error-close"
-        @click="emit('close')"
-      />
-    </template>
-  </UiBanner>
-  <UiBanner v-else-if="notice" :tone="notice.tone" class="status-notice">
+  <UiBanner :tone="notice.tone" class="status-notice">
     <span class="status-notice__content">
       <span class="status-notice__text" data-testid="studio-notice">{{ notice.text }}</span>
       <details

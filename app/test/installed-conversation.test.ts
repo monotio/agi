@@ -27,7 +27,7 @@ import { computeResourceRevision } from "../../src/authoring/resourceRevision.ts
 import { loadGameConversation } from "../src/project/gameStorage.ts";
 import type { AgentToolResult } from "../../src/agent/agentState.ts";
 
-function fixture(locator: string) {
+function fixture<Locator extends string | null>(locator: Locator) {
   const files = Object.fromEntries(createStarterProject("starter").files());
   const directory = new Uint8Array(256 * 3).fill(255);
   directory.set(files["SNDDIR"]!);
@@ -168,6 +168,27 @@ test("installed save rejection retains the reply and retry does not repeat the p
     );
   } finally {
     records.set = set;
+    owner.dispose();
+  }
+});
+
+test("a chat with no place of its own to be saved says so and writes no record", async () => {
+  const stored = [...records.keys()];
+  const owner = await createInstalledConversation({
+    ...fixture(null),
+    conversation: () => ({
+      setAvailableTools() {},
+      sendUserMessage: async () => ({ text: "Go north.", toolCalls: [] }),
+      appendToolResults() {},
+      complete: async () => ({ toolCalls: [] }),
+      getTranscript: () => [],
+    }),
+  });
+  try {
+    assert.equal(await owner.agent.submit({ instruction: "Explain", mode: "play" }), "Go north.");
+    assert.match(owner.agent.chatSaveError, /Saving the conversation failed/);
+    assert.deepEqual([...records.keys()], stored);
+  } finally {
     owner.dispose();
   }
 });
