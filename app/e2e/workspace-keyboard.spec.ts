@@ -170,6 +170,12 @@ test("focus zones isolate game input and Help lists registered shortcuts @webkit
   await page.keyboard.press("Enter");
   await expect(page.getByRole("region", { name: "Keyboard shortcuts" })).toBeVisible();
   await expect(page.getByRole("row", { name: /Quick open/ })).toContainText("P");
+  const listed = await page
+    .getByRole("region", { name: "Keyboard shortcuts" })
+    .getByRole("rowheader")
+    .allTextContents();
+  expect(listed.map((name) => name.trim())).toContain("Run room");
+  expect(listed.join()).not.toContain("=>");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "Help", exact: true })).toBeHidden();
   await page.getByTestId("help-menu").focus();

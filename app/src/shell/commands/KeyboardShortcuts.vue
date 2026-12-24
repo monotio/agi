@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import UiKbd from "../../ui/UiKbd.vue";
 import { keyLabel } from "../../ui/keyLabel.ts";
+import { commandItems } from "./chooserItems.ts";
+import { emptyCommandContext } from "./commandContext.ts";
 import type { CommandRegistry } from "./commandRegistry.ts";
 defineProps<{ registry: CommandRegistry }>();
 </script>
@@ -15,15 +17,10 @@ defineProps<{ registry: CommandRegistry }>();
         </tr>
       </thead>
       <tbody>
-        <tr v-for="command in registry.commands.value" :key="command.id">
-          <th scope="row">
-            {{ command.category ? `${command.category}: ` : "" }}{{ command.title
-            }}<span v-if="!command.run"> · Unavailable</span>
-          </th>
+        <tr v-for="command in commandItems(registry, emptyCommandContext())" :key="command.id">
+          <th scope="row">{{ command.title }}<span v-if="!command.run"> · Unavailable</span></th>
           <td>
-            <UiKbd v-for="binding in command.keys" :key="binding.key">{{
-              keyLabel(binding.key)
-            }}</UiKbd>
+            <UiKbd v-for="key in command.keys" :key="key">{{ keyLabel(key) }}</UiKbd>
           </td>
         </tr>
       </tbody>
