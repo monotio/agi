@@ -10,6 +10,8 @@ interface ProjectLogicContext {
     Record<string, { readonly num: number; readonly kind?: string; readonly logic?: number }>
   >;
   readonly sourceMap?: boolean;
+  /** The LOGIC as it is stored. A text that an earlier release turned into these bytes keeps them. */
+  readonly stored?: Uint8Array | undefined;
 }
 
 interface ProjectLogicBuild {
@@ -57,12 +59,22 @@ export function compileProjectLogic(
   const expansion = expandProjectLogic(source, context.bindings);
   const { prelude, generated } = expansion;
   try {
-    const assembly = assembleLogic(prelude + source, {
-      builtins: systemBindings(context.bindings),
-      dictionary: context.dictionary,
-      profile: context.profile,
-      sourceMap: context.sourceMap === true,
-    });
+    const { stored } = context;
+    const assemble = (repeatTests: boolean) =>
+      assembleLogic(prelude + source, {
+        builtins: systemBindings(context.bindings),
+        dictionary: context.dictionary,
+        profile: context.profile,
+        sourceMap: context.sourceMap === true,
+        repeatTests,
+      });
+    const isStored = ({ payload }: AssembleResult) =>
+      payload.length === stored?.length && payload.every((byte, at) => byte === stored[at]);
+    let assembly = assemble(false);
+    if (stored && !isStored(assembly)) {
+      const earlier = assemble(true);
+      if (isStored(earlier)) assembly = earlier;
+    }
     return {
       assembly: {
         ...assembly,

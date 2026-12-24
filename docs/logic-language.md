@@ -132,6 +132,13 @@ boolean expressions into AGI's AND of OR groups. A parenthesized single conditio
 also preserves an explicit one-term OR group: `if ((isset(f1)))` emits the group
 markers, while `if (isset(f1))` emits the predicate directly.
 
+Two conditions use up what they answer: a typed line that one `said()` matched
+answers no other `said()`, and `have.key()` takes the key. The game asks each of
+them at most once, in the order you wrote them. Where one AND of OR groups would
+ask twice or too early, the compiler writes an `if` for each part and joins them
+with `goto`. A LOGIC that an earlier release compiled the other way keeps its
+bytes until you change what it does.
+
 `said("open", "door")` resolves words through WORDS. Numeric group IDs are
 accepted too. `"*"` means any one word (group 1) and `"..."` means the rest of
 the line (group 9999), subject to the profile. `"anyword"` and `"rol"` are

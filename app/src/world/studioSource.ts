@@ -172,7 +172,8 @@ export function studioRoomSource(
   let logicSource: string | undefined;
   if (text !== undefined && logicBytes) {
     try {
-      const compiled = assembleAuthoredLogic({ profile, authoring, sources: { words } }, text);
+      const context = { profile, authoring, sources: { words } };
+      const compiled = assembleAuthoredLogic(context, text, logicBytes);
       if (sameBytes(compiled.payload, logicBytes)) logicSource = text;
     } catch {
       logicSource = undefined;

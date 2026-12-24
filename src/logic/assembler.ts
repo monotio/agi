@@ -25,6 +25,10 @@
  * the compiler normalizes to CNF (AND of OR-clauses), which is what the AGI
  * condition-list bytecode encodes (0xfc OR-groups, 0xfd NOT per predicate).
  *
+ * That form can ask one written test twice, or before its turn. said() and
+ * have.key() consume the input they answer, so a condition where it would do so
+ * to them becomes one `if` per part, joined by jumps, and asks left to right.
+ *
  * ONE-TERM OR GROUPS. Parentheses around a *single* literal are not redundant:
  * they ask for the 0xfc markers around that one predicate, which real Sierra
  * logics contain and which must survive a disassemble/re-assemble round trip.
@@ -116,7 +120,7 @@ export interface LogicSourceMap {
 }
 
 export interface AssembleDiagnostic {
-  readonly code: "condition-effects" | "builtin-shadow" | "include";
+  readonly code: "builtin-shadow" | "include";
   readonly message: string;
   readonly start: number;
   readonly end: number;
@@ -137,6 +141,8 @@ export interface AssembleOptions {
   readonly profile?: AgiProfile;
   /** Lowercase word -> dictionary id, for said() resolution. */
   readonly dictionary: ReadonlyMap<string, number>;
+  /** Compile as earlier releases did, which could ask one said() twice. For stored bytes only. */
+  readonly repeatTests?: boolean;
 }
 
 export interface AssembleResult {
@@ -238,9 +244,9 @@ function literalOf(expr: TestExpr): Literal {
   throw new Error("internal: non-literal in CNF clause");
 }
 
+/** `test` is in negation normal form. */
 function toClauses(test: TestExpr, tok: Token, budget: LoweringBudget): Clause[] {
-  budget.locate(tok);
-  const normalized = distribute(nnf(test, false, budget), budget);
+  const normalized = distribute(test, budget);
   const clauses: Clause[] = [];
   let units = 0;
   const append = (part: TestExpr): void => {
@@ -276,8 +282,8 @@ function toClauses(test: TestExpr, tok: Token, budget: LoweringBudget): Clause[]
 class Emitter {
   private buf: number[] = [];
   readonly entries: LogicSourceEntry[] = [];
-  readonly diagnostics: AssembleDiagnostic[] = [];
   readonly lowering: LoweringBudget;
+  repeatTests = false;
   private readonly mapping: boolean;
   private location: Token;
   /** Present only when every mistake is wanted; the bytes are then discarded. */
@@ -362,6 +368,20 @@ class Emitter {
     }
     this.buf[at] = value & 0xff;
     this.buf[at + 1] = (value >> 8) & 0xff;
+  }
+
+  /** Emit a jump the author did not write; `land` gives it its target. */
+  jump(stmt: Stmt): number {
+    const pc = this.position;
+    this.byte(GOTO);
+    this.s16(0);
+    this.record("generated-jump", stmt, pc, this.position);
+    return pc + 1;
+  }
+
+  /** Make the displacement at `at` lead here. It counts from the byte after it. */
+  land(at: number): void {
+    this.patchS16(at, this.position - (at + 2));
   }
 
   markLabel(name: string): void {
@@ -465,47 +485,68 @@ function emitCondition(
   lit.cond.args.forEach((arg, i) => e.byte(refByte(arg, spec.operands[i]!, lit.cond.tok)));
 }
 
+/** said() answers a line once, and have.key() takes the key. The other tests only look. */
+const CONSUMING: Record<string, true> = { said: true, "have.key": true };
+
+/**
+ * `said(A) || (equaln(v9, 0) && said(B))` may ask v9 first: a line that A matches to its end has
+ * no unknown word, so v9 is 0. The released tutorial uses this rule, and its bytes stay the same.
+ */
+function asksUnknownWordFirst({ type, parts }: Extract<TestExpr, { parts: unknown }>): boolean {
+  const [whole, guarded] = parts;
+  if (type !== "or" || parts.length !== 2 || guarded?.type !== "and") return false;
+  const [known, said] = guarded.parts;
+  const is = (ref: Ref | undefined, value: number): boolean =>
+    ref !== undefined &&
+    ref.kind !== "str" &&
+    (ref.kind === "num" ? ref.value : ref.index) === value;
+  return (
+    guarded.parts.length === 2 &&
+    said?.type === "cond" &&
+    known?.type === "cond" &&
+    known.name === "equaln" &&
+    is(known.args[0], 9) &&
+    is(known.args[1], 0) &&
+    whole?.type === "cond" &&
+    whole.name === "said" &&
+    !whole.args.some(
+      (word) => is(word, SAID_REST) || (word.kind === "str" && /^(\.\.\.|rol)$/i.test(word.text)),
+    )
+  );
+}
+
+/** Falls through when the test holds. `no` collects the jumps to take when it fails. */
 function emitTest(
   e: Emitter,
   stmt: Extract<Stmt, { type: "if" }>,
+  test: TestExpr,
+  no: number[],
   dictionary: ReadonlyMap<string, number>,
   profile: AgiProfile,
+  start = e.position,
 ): void {
-  const clauses = toClauses(stmt.test, stmt.tok, e.lowering);
-  const literals = clauses.flatMap((clause) => clause.lits);
-  const minimumAfter: number[] = [];
-  let minimum = Infinity;
-  for (let i = literals.length - 1; i >= 0; i--) {
-    minimumAfter[i] = minimum;
-    minimum = Math.min(minimum, literals[i]!.cond.tok.start);
+  const clauses = toClauses(test, stmt.tok, e.lowering);
+  const asked = clauses.flatMap(({ lits }) => lits.map(({ cond }) => cond));
+  if (
+    (test.type === "and" || test.type === "or") &&
+    !e.repeatTests &&
+    asked.some(({ name }) => CONSUMING[name]) &&
+    asked.some(({ tok }, i) => i > 0 && tok.start <= asked[i - 1]!.tok.start) &&
+    !asksUnknownWordFirst(test)
+  ) {
+    const yes: number[] = [];
+    test.parts.forEach((part, i) => {
+      const settles = test.type === "or" && i < test.parts.length - 1;
+      const next = settles ? [] : no;
+      emitTest(e, stmt, part, next, dictionary, profile, start);
+      if (!settles) return;
+      yes.push(e.jump(stmt));
+      for (const at of next) e.land(at);
+    });
+    for (const at of yes) e.land(at);
+    return;
   }
-  const counts = new Map<number, number>();
-  for (const { cond } of literals)
-    counts.set(cond.tok.start, (counts.get(cond.tok.start) ?? 0) + 1);
-  const warned = new Set<number>();
-  let maximumBefore = -1;
-  for (let i = 0; i < literals.length; i++) {
-    const { cond } = literals[i]!;
-    const at = cond.tok.start;
-    if (
-      (cond.name === "said" || cond.name === "have.key") &&
-      ((counts.get(at) ?? 0) > 1 || maximumBefore > at || minimumAfter[i]! < at) &&
-      !warned.has(at) &&
-      e.diagnostics.length < 200
-    ) {
-      warned.add(at);
-      e.diagnostics.push({
-        code: "condition-effects",
-        start: at,
-        end: cond.end ?? cond.tok.end,
-        line: cond.tok.line,
-        col: cond.tok.col,
-        message:
-          "Condition lowering repeats or reorders this stateful test; emitted AGI order is preserved.",
-      });
-    }
-    maximumBefore = Math.max(maximumBefore, at);
-  }
+  const at = e.position;
   e.byte(IF);
   for (const clause of clauses) {
     if (clause.group) e.byte(OR);
@@ -519,6 +560,10 @@ function emitTest(
   }
   e.locate(stmt.tok);
   e.byte(IF);
+  no.push(e.position);
+  e.s16(0);
+  // A written `if` is one place to stop, however many the game needs for it.
+  e.record(at === start ? "if" : "generated-jump", stmt, at, e.position);
 }
 
 // ---------- Messages ----------
@@ -595,24 +640,19 @@ function emitStmt(
       e.record("goto", stmt, pc, e.position);
       return;
     case "if": {
-      e.attempt(() => emitTest(e, stmt, dictionary, profile));
-      const falseDeltaAt = e.position;
-      e.s16(0);
-      e.record("if", stmt, pc, e.position);
+      const no: number[] = [];
+      e.attempt(() => {
+        e.lowering.locate(stmt.tok);
+        emitTest(e, stmt, nnf(stmt.test, false, e.lowering), no, dictionary, profile);
+      });
       for (const s of stmt.then) e.attempt(() => emitStmt(e, s, messages, dictionary, profile));
       if (stmt.else_ !== null) {
-        const endGotoFixup = e.position;
         e.locate(stmt.tok);
-        e.byte(GOTO);
-        e.s16(0);
-        e.record("generated-jump", stmt, endGotoFixup, e.position);
-        // False path: skip the 2-byte goto+delta... i.e. land after the goto's delta.
-        e.patchS16(falseDeltaAt, e.position - (falseDeltaAt + 2));
+        const end = e.jump(stmt);
+        for (const at of no) e.land(at);
         for (const s of stmt.else_) e.attempt(() => emitStmt(e, s, messages, dictionary, profile));
-        e.patchS16(endGotoFixup + 1, e.position - (endGotoFixup + 3));
-      } else {
-        e.patchS16(falseDeltaAt, e.position - (falseDeltaAt + 2));
-      }
+        e.land(end);
+      } else for (const at of no) e.land(at);
       return;
     }
     case "action": {
@@ -683,6 +723,7 @@ function compile(
 
   const messages = new MessageTable(explicitMessages);
   const e = new Emitter(opts.sourceMap === true, tokens[0]!);
+  e.repeatTests = opts.repeatTests === true;
   for (const stmt of program) emitStmt(e, stmt, messages, opts.dictionary, profile);
   // A final label names the implicit return, even after an explicit early exit.
   if (program.at(-1)?.type !== "return") e.byte(RETURN);
@@ -702,7 +743,7 @@ function compile(
     payload,
     code,
     messages: messageList,
-    diagnostics: e.diagnostics,
+    diagnostics: [],
   };
   if (!opts.sourceMap) return result;
   return {

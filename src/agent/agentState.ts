@@ -178,8 +178,10 @@ export function assembleAuthoredLogic(
     readonly sources: Pick<AgentSourceStore, "words">;
   },
   source: string,
+  stored?: Uint8Array,
 ) {
   return compileProjectLogic(source, {
+    stored,
     profile: session.profile,
     bindings: session.authoring.bindings,
     dictionary: session.sources.words,
@@ -195,7 +197,7 @@ export function authoredLogicSource(session: AgentSessionState, num: number): st
   const payload = session.container.getResource("logic", num);
   if (authored === undefined || !payload) return undefined;
   try {
-    const compiled = assembleAuthoredLogic(session, authored).payload;
+    const compiled = assembleAuthoredLogic(session, authored, payload).payload;
     if (compiled.length !== payload.length) return undefined;
     for (let index = 0; index < compiled.length; index++)
       if (compiled[index] !== payload[index]) return undefined;
