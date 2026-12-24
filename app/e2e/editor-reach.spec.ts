@@ -37,17 +37,8 @@ const KNOWN_REACH: readonly { finding: RegExp; reason: string }[] = [
 ];
 const KNOWN_AUDIT: readonly { finding: RegExp; reason: string }[] = [
   {
-    finding:
-      /^landmark-(main-is-top-level|no-duplicate-main): (main|\.shell-body|\.(view-)?studio__frame)$/,
-    reason: "PICTURE and VIEW call their own frame the main area, inside the page's.",
-  },
-  {
     finding: /^aria-required-children: .*\.walk-panel__legend$/,
     reason: "The legend's explain button sits directly in its list.",
-  },
-  {
-    finding: /^label-content-name-mismatch: .*\.values__swatch--priority$/,
-    reason: "The swatch shows None and is named by its Priority value.",
   },
 ];
 

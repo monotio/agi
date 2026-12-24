@@ -2,6 +2,7 @@
 // the built app loads by hashed file name, so this runs against it.
 import { test, expect, type Page } from "@playwright/test";
 import { DEADLINES } from "../e2e/deadlines.ts";
+import { downloadFromSettings } from "../e2e/engineProbe.ts";
 
 /** Play the tutorial, then make the Create workspace's file missing and open Create. */
 async function openCreateWithAMissingPart(page: Page): Promise<void> {
@@ -61,6 +62,27 @@ test("a part that fails on the same release never claims a new version", async (
   await notice.getByRole("button", { name: "Close", exact: true }).click();
   await expect(notice).toBeHidden();
 });
+
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+] as const)
+  test(`the line about what failed never shows a file's address at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await page.getByTestId("catalog-play-adventure-department").click();
+    await expect(page.getByTestId("input-line")).toBeVisible({ timeout: DEADLINES.project });
+    await page.route("**/assets/projectArchive-*.js", (route) => route.fulfill({ status: 404 }));
+    await downloadFromSettings(page);
+    await expect(page.getByTestId("stale-version-notice")).toBeVisible();
+    const failed = page.getByTestId("export-refusal");
+    await expect(failed).toBeVisible();
+    await page.screenshot({
+      path: test.info().outputPath(`download-failed-${width}.png`),
+      animations: "disabled",
+    });
+    await expect(failed).toHaveText("Download failed: Part of the app did not load.");
+  });
 
 test("Reload stays on the page while the site cannot be reached", async ({ page }) => {
   await openCreateWithAMissingPart(page);

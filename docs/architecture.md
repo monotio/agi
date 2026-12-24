@@ -153,7 +153,7 @@ flowchart LR
   subgraph shell["Main thread: Vue shell (app/src)"]
     link["engine/useWorkerLink.ts"]
     present["play/usePresentation.ts → three/AgiStage.ts"]
-    commit["project/resourceCommit.ts"]
+    commit["project/projectTransaction.ts"]
     authoring["authoring/useAuthoringController.ts"]
     loader["agent/authoringLoader.ts"]
   end
@@ -288,7 +288,6 @@ Update and keep playing at a message or completed cycle boundary. Every editor s
 - `src/agent/projectInspection.ts` reads a detached native image for agent inspection, with resource-local failures and no candidate or admission capability. Exact document reads carry draft identity; native reads retain resource evidence origins and add the selected profile and resource revision. Admitted metadata accompanies live bytes only when their resource identities match. Agent inspection withholds authored world intent, retains pending reviews on interruption, and saves conversations through the ordinary ownership and storage checks.
 - `project/projectTransaction.ts` owns saved, installed and current: the base an edit was made from, what storage holds, and what the running game confirmed it installed. Every project write (an editor change, an AI turn, a room written mid-play, an autosave) is refused as stale unless storage still holds its base, and only an acknowledged install moves the booted game forward.
 - `project/projectSession.ts` owns Create’s current documents, diagnostics, live admission, autosave and History. Workspace editors store per-part drafts. Update and restart submits their complete change set; approved agent changes submit through the same admission pipeline. Apply takes a validated coordinated change set; when changes apply automatically, each valid proposal is recorded immediately unless it needs the creator's Apply. Chat checkpoints identify the change and its preceding History commit.
-- `project/resourceCommit.ts` and `project/editableProject.ts` retain the compatibility and detached authoring services exercised by their unit tests.
 - The logic assembler and the container writer are the validators of last resort.
 
 Two words carry more than one meaning. `prepareRoom` is the engine's host hook,
@@ -417,7 +416,7 @@ hover documentation.
 | agent changes        | changes, Review, Apply, Reject               | proposal, candidate          | proposal, candidate                       |
 | project history      | History, version, Name this version, Restore | commit                       | history, commit                           |
 | engine checkpoint    | Earlier                                      | checkpoint                   | checkpoint                                |
-| resource commit      | Saved                                        | commit                       | commit, resourceCommit                    |
+| resource commit      | Saved                                        | commit                       | commit                                    |
 | plan                 | plan                                         | plan                         | plan                                      |
 | game tests           | game tests                                   | game tests                   | gameTests                                 |
 | Test walk            | Test walk                                    | Test walk                    | walk                                      |

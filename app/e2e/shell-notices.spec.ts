@@ -1,5 +1,5 @@
-import { expect, test } from "./test.ts";
-import { isolateStorage, waitForRoom } from "./engineProbe.ts";
+import { expect, reviewShot, test } from "./test.ts";
+import { enterCreateMode, isolateStorage, waitForRoom, workspaceUpdated } from "./engineProbe.ts";
 
 test("recovery dialogs leave the game its space when the last notice disappears @webkit-desktop @phone", async ({
   page,
@@ -70,3 +70,43 @@ test("recovery dialogs leave the game its space when the last notice disappears 
   await expect.poll(bandHeight).toBe(0);
   expect(await page.evaluate((key) => localStorage.getItem(key), pending.key)).toBeNull();
 });
+
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+] as const)
+  test(`the note about a new copy covers neither the game nor the tabs at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await isolateStorage(page);
+    await page.goto("/");
+    await page.getByTestId("catalog-play-adventure-department").click();
+    await waitForRoom(page, 1, { coldBoot: true });
+    await enterCreateMode(page);
+    // The button knows before the list is drawn, while Create still opens.
+    const parts = page.getByTestId("workspace-parts");
+    if ((await parts.getAttribute("aria-pressed")) !== "true") await parts.click();
+    await page.getByTestId("part-notes").click();
+    await page.getByLabel("Game notes", { exact: true }).fill("my own copy");
+    await workspaceUpdated(page);
+    const note = page.getByTestId("copy-created-note");
+    await expect(note).toBeInViewport({ ratio: 1 });
+    await reviewShot(page, `copy-note-${width}`);
+    if (width === 1280) await expect(page.locator(".screen")).toBeVisible();
+    const box = (await note.boundingBox())!;
+    for (const [name, covered] of [
+      ["the game", page.locator(".screen")],
+      ["the tabs", page.getByTestId("workspace-editor").getByRole("tab")],
+    ] as const)
+      for (const shown of await covered.filter({ visible: true }).all()) {
+        const other = (await shown.boundingBox())!;
+        const across =
+          Math.min(box.x + box.width, other.x + other.width) - Math.max(box.x, other.x);
+        const down =
+          Math.min(box.y + box.height, other.y + other.height) - Math.max(box.y, other.y);
+        expect
+          .soft(Math.min(across, down), `${name}: pixels under the note`)
+          .toBeLessThanOrEqual(0);
+      }
+  });
