@@ -10,7 +10,12 @@
  * Amiga or IIgs font. `appearanceForProfile` answers synchronously with whatever is
  * loaded and the PC look until then.
  */
-import { PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
+import {
+  DEFAULT_V2_PROFILE,
+  PROFILES,
+  profileById,
+  type ProfileId,
+} from "../../../src/runtime/profile.ts";
 import { FONT, HAS_GLYPH } from "./font8x8.ts";
 import { EGA_PALETTE } from "./palette.ts";
 import { colourIdForProfile } from "../../../src/runtime/colourTables.ts";
@@ -60,8 +65,7 @@ export const PC_APPEARANCE: Appearance = {
  * profile's palette id ("ega", "amiga", ...), or "iigs" for the Apple IIgs table.
  */
 export function gamePaletteId(id?: string | null): string {
-  if (id === null || id === undefined || !Object.hasOwn(PROFILES, id)) return "ega";
-  return colourIdForProfile(PROFILES[id as ProfileId]);
+  return colourIdForProfile(profileById(id) ?? DEFAULT_V2_PROFILE);
 }
 
 const loaded = new Map<string, Appearance>();
@@ -71,9 +75,8 @@ let iigsLoading: Promise<Appearance> | undefined;
 const loading = new Map<string, Promise<Appearance>>();
 
 function lookKey(id: string | null | undefined): string {
-  if (id === null || id === undefined || !Object.hasOwn(PROFILES, id)) return "pc";
-  const profile = PROFILES[id as ProfileId];
-  return profile.presentation === "amiga" ? `amiga:${profile.palette}` : "pc";
+  const profile = profileById(id);
+  return profile?.presentation === "amiga" ? `amiga:${profile.palette}` : "pc";
 }
 
 /** The look of the profile with this id as far as it is loaded; the PC look otherwise. */
@@ -82,7 +85,7 @@ export function appearanceForProfile(
   files?: ReadonlyMap<string, Uint8Array> | null,
   display: PcDriver = "ega",
 ): Appearance {
-  if (id === "iigs-1.014") return iigsLook?.(files) ?? PC_APPEARANCE;
+  if (profileById(id)?.presentation === "iigs") return iigsLook?.(files) ?? PC_APPEARANCE;
   if (display === "cga-rgb" && pcDisplayChoices(id).includes(display))
     return loaded.get("pc:cga-rgb") ?? PC_APPEARANCE;
   return loaded.get(lookKey(id)) ?? PC_APPEARANCE;
@@ -94,7 +97,7 @@ export function loadAppearance(
   files?: ReadonlyMap<string, Uint8Array> | null,
   display: PcDriver = "ega",
 ): Promise<Appearance> {
-  if (id === "iigs-1.014") {
+  if (profileById(id)?.presentation === "iigs") {
     if (iigsLook) return Promise.resolve(iigsLook(files));
     iigsLoading ??= import("./iigsAppearance.ts")
       .then(({ iigsAppearanceForFiles }) => {

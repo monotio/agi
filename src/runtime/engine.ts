@@ -53,7 +53,7 @@ import { TraceWindow } from "./trace.ts";
 import { footprintAccepted, scanFootprint } from "./controlCheck.ts";
 import { priorityForY } from "./priority.ts";
 import { InputQueue } from "./inputQueue.ts";
-import { AGI_KEY, NAV_KEYS, NAV_KEY_CODES, hasKeypadStop, normalizeKeyWord } from "./keys.ts";
+import { AGI_KEY, NAV_KEYS, NAV_KEY_CODES, normalizeKeyWord } from "./keys.ts";
 import { fnv1a32 } from "./hash.ts";
 import { rngDraw } from "./rng.ts";
 import { migrateRecordedReplayState } from "./recordingState.ts";
@@ -852,8 +852,7 @@ export class Engine {
    */
   defaultVersionBanner(): string {
     const version = (this.profileBuild ?? this.profile.id).replace(/^(amiga|iigs)-/, "");
-    const suffix = this.profile.id === "2.001" ? "\n" : "";
-    return `Adventure Game Interpreter\n      Version ${version}${suffix}`;
+    return `Adventure Game Interpreter\n      Version ${version}${this.profile.versionEndsLine ? "\n" : ""}`;
   }
   readonly controllers = new Uint8Array(256);
   readonly surface: PictureSurface = createPictureSurface();
@@ -3318,7 +3317,7 @@ export class Engine {
   private queueHostKeys(modal: boolean): void {
     for (const key of this.host.takeKeys()) {
       if (this.consumePlatformKey(key)) continue;
-      if (key === 0xf500 && !hasKeypadStop(this.profile.id)) continue;
+      if (key === 0xf500 && !this.profile.keypadStop) continue;
       if (modal) this.inputQueue.enqueueModalKey(key);
       else this.inputQueue.enqueueKey(key);
     }
@@ -3488,10 +3487,9 @@ export class Engine {
     if (
       m.kind === "print" &&
       m.remainingMs !== null &&
-      (this.replayBehavior === "1.2.5"
-        ? !["2.001", "2.089", "2.230", "2.272"].includes(this.profile.id) &&
-          this.profile.timedPrintClearsV21
-        : this.profile.timedPrintClearsV21)
+      this.profile.timedPrintClearsV21 &&
+      // Release 1.2.5 kept v21 on these builds, and its recordings replay that way.
+      !(this.replayBehavior === "1.2.5" && ["2.089", "2.230", "2.272"].includes(this.profile.id))
     )
       this.vars[21] = 0;
     if (m.kind === "print" || m.kind === "showObj") this.text.clearWindowOverlay();
@@ -3789,12 +3787,7 @@ export class Engine {
       }
       return null;
     }
-    if (this.textMode) {
-      if (this.profile.id === "amiga-2.082" || this.profile.id === "iigs-1.014") {
-        return AGI_KEY.ENTER;
-      }
-      return null;
-    }
+    if (this.textMode) return this.profile.textScreenClickIsEnter ? AGI_KEY.ENTER : null;
     if (this.persistentWindow !== null && this.windowHitAt(this.persistentWindow.window, x, y)) {
       return AGI_KEY.ENTER;
     }
@@ -3938,7 +3931,7 @@ export class Engine {
     this.lastJoyDir = 0;
     this.joyButtons[0] = { state: 0, deadline: 0 };
     this.joyButtons[1] = { state: 0, deadline: 0 };
-    if (this.profile.presentation === "amiga") {
+    if (this.profile.joystickCalibration === "none") {
       this.joyEnabled = true;
       return;
     }
@@ -3953,9 +3946,7 @@ export class Engine {
       return;
     }
     const prompt =
-      this.profile.presentation === "iigs" ||
-      this.profile.inputLineEditCap === "early-35" ||
-      this.profile.id === "2.272"
+      this.profile.joystickCalibration === "fire-button"
         ? "If you have a joystick, please center it\nand press one of the buttons.\n\nOtherwise, press any key to continue."
         : "Please center your joystick.\n\nPress ENTER when it is\ncentered.\n\nPress ESC if you do not wish\nto use the joystick.";
     this.emitPrint(prompt, undefined, true);
@@ -3976,9 +3967,9 @@ export class Engine {
       this.inputQueue.clear();
       return;
     }
-    const earlyPC = this.profile.inputLineEditCap === "early-35" || this.profile.id === "2.272";
+    const byFireButton = this.profile.joystickCalibration === "fire-button";
     const fireWord = rawKey >= 0x0101 && rawKey <= 0x0401 && (rawKey & 0xff) === 1;
-    if (earlyPC ? fireWord : byte === AGI_KEY.ENTER) {
+    if (byFireButton ? fireWord : byte === AGI_KEY.ENTER) {
       const sample = this.host.sampleJoystick?.();
       this.calibrateJoystick(
         sample && sample.x !== 0 ? sample.x : 100,
@@ -3987,7 +3978,7 @@ export class Engine {
       this.joyCalibratingModalSerial = null;
       this.closeModal();
       this.inputQueue.clear();
-    } else if (earlyPC || byte === AGI_KEY.ESCAPE) {
+    } else if (byFireButton || byte === AGI_KEY.ESCAPE) {
       this.joyEnabled = false;
       this.joyCalibratingModalSerial = null;
       this.closeModal();
@@ -4019,11 +4010,7 @@ export class Engine {
     }
     this.joyObserved = true;
     if (this.modal !== null && this.modal.serial === this.joyCalibratingModalSerial) {
-      if (
-        this.profile.presentation === "iigs" ||
-        this.profile.inputLineEditCap === "early-35" ||
-        this.profile.id === "2.272"
-      ) {
+      if (this.profile.joystickCalibration === "fire-button") {
         if (sample.button1 || sample.button2) this.inputQueue.enqueueModalKey(0x0101);
       } else {
         if (this.joyButtons[0].state === 1 && !sample.button1)
@@ -10102,7 +10089,6 @@ export class Engine {
    * verdicts", F-OPCORE-04-adjacent).
    */
   private applyResetAllDefaults(cold: boolean): void {
-    const id = this.profile.id;
     const isAmiga = this.profile.windowFrameGeometry === "amiga";
     const isIIgs = this.profile.windowFrameGeometry === "iigs";
     if (cold || (this.replayBehavior === "1.2.5" && !this.restartPending)) {
@@ -10123,31 +10109,12 @@ export class Engine {
     this.lastJoyDir = 0;
     this.vars[V_FREE_PAGES] = AMPLE_FREE_PAGES;
     this.vars[20] = isAmiga ? 5 : isIIgs ? 7 : 0;
-    if (id === "2.001") {
-      this.vars[22] = 0;
-      this.flags[11] = 0;
-    } else if (id === "2.230" || id === "2.272" || id === "2.411" || isAmiga || isIIgs) {
-      this.vars[22] = 3;
-      this.flags[11] = 1;
-    } else {
-      const soundOn = (this.host.soundDevice?.() ?? 1) !== 0;
-      this.vars[22] = soundOn ? 3 : 1;
-      this.flags[11] = soundOn ? 1 : 0;
-    }
+    const voices = this.profile.startupSoundVoices;
+    this.vars[22] = voices === "device" ? ((this.host.soundDevice?.() ?? 1) !== 0 ? 3 : 1) : voices;
+    this.flags[11] = this.vars[22] === 3 ? 1 : 0;
     this.vars[24] = this.profile.inputLineEditCap === "early-35" ? 0 : isIIgs ? 40 : 41;
-    // PC 2.411+ copies the monitor type; 2.001..2.272 leave v26 at 0
-    // (docs/fidelity.md "PC fonts and display adapters").
-    this.vars[26] =
-      id === "2.001" ||
-      id === "2.089" ||
-      id === "2.230" ||
-      id === "2.272" ||
-      id === "amiga-2.082" ||
-      isIIgs
-        ? 0
-        : this.profile.presentation === "pc"
-          ? this.monitorType
-          : 3;
+    const monitor = this.profile.startupMonitorType;
+    this.vars[26] = monitor === "display" ? this.monitorType : monitor;
     this.flags[F_NEW_ROOM] = 1;
   }
 

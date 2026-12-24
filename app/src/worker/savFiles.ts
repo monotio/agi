@@ -17,7 +17,7 @@ export const MAX_ORIGINAL_SAV_BYTES = 256 * 1024;
 function checkSavPreconditions(ctx: WorkerContext, mode: "export" | "import"): string | null {
   const engine = ctx.run.engine;
   if (!engine) return "Start a game before using save files.";
-  if (engine.profile.id === "2.001")
+  if (engine.profile.originalSave === null)
     return "PC booter 2.001 saves to floppy disk sectors; it has no standalone .SAV file.";
   if (ctx.replay.replay !== null || ctx.view.recording !== null || ctx.view.drive !== null)
     return "Return to live play before using save files.";

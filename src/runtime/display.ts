@@ -13,24 +13,10 @@ export const MONITOR_TYPE: Record<PcDisplay, number> = { ega: 3, "cga-rgb": 1 };
 const EGA_ONLY: readonly PcDisplay[] = ["ega"];
 const EGA_AND_CGA: readonly PcDisplay[] = ["ega", "cga-rgb"];
 
-/**
- * Displays a session of this profile can start on, each checked in the
- * build's own binaries. PC 2.411 and later accept `-r` and start CGA in RGB
- * mode. 2.089..2.272 start a CGA card in composite mode, reaching RGB only
- * through toggle.monitor, and 2.001 is unverified, so those offer EGA alone.
- * Amiga and IIgs have no PC display.
- */
+/** Displays a session of this profile can start on. Amiga and IIgs have no PC display. */
 export function pcDisplaysFor(profile: AgiProfile): readonly PcDisplay[] {
   if (profile.presentation !== "pc") return [];
-  switch (profile.id) {
-    case "2.001":
-    case "2.089":
-    case "2.230":
-    case "2.272":
-      return EGA_ONLY;
-    default:
-      return EGA_AND_CGA;
-  }
+  return profile.cgaRgbStart ? EGA_AND_CGA : EGA_ONLY;
 }
 
 /** The display a session of this profile actually runs on when `requested` is asked for. */

@@ -4449,7 +4449,7 @@ ax,[si+2]`; `A2 1C 00 mov [0x1c],al`; `83 3E D3 05 00 cmp word [0x5d3],0`;
     (one byte) on `2.917`, `2.936`, `3.002.086` and IIgs, `set` on
     `3.002.102` and later, and `noop` on `amiga-2.310..2.333`. While the gate is
     nonzero, the host posts the release when a direction key or touch direction
-    is released. `hasKeypadStop` ignores Keypad 5 on `2.001`, `2.089` and
+    is released. `keypadStop` ignores Keypad 5 on `2.001`, `2.089` and
     `2.230`.
 - **F-IN-08 (fact; engine matches).** Modal acknowledgement keys (PC ChkAcAb:
   2.001 0x41ec, 2.089 0x44b7, 2.230 0x443f, 2.272 0x44ab, 2.411 0x44ca, 2.440

@@ -369,6 +369,23 @@ export interface AgiProfile {
    */
   readonly keypadWordsNormalized: boolean;
   /**
+   * Unmodified Keypad 5 stops ego (0xf500, direction 0). The INT 9 hooks of
+   * 2.272 and later post it, as do the Amiga and IIgs builds; 2.001, 2.089
+   * and 2.230 have neither the hook check nor a keypad-5 table entry
+   * (docs/fidelity.md F-IN-07).
+   */
+  readonly keypadStop: boolean;
+  /** Ctrl+X posts Ctrl+C's 0x03: Amiga 2.176 and later (docs/fidelity.md F-IN-16). */
+  readonly ctrlXPostsCtrlC: boolean;
+  /**
+   * What accepts the centre in the window `init.joy` opens (docs/fidelity.md
+   * F-IN-17). "fire-button": PC 2.001..2.272, where any key cancels, and the
+   * IIgs, where any key accepts. "enter": PC 2.411 and later, on Enter or a
+   * released button, with Escape to cancel. "none": the Amiga builds open no
+   * window and poll from boot.
+   */
+  readonly joystickCalibration: "none" | "fire-button" | "enter";
+  /**
    * Keys that acknowledge a print/showObj/showPri modal. "enter-escape":
    * ChkAcAb accepts CR or ESC only across every shipped PC, Amiga, and IIgs
    * interpreter (docs/fidelity.md "Original input, menu and modal handling").
@@ -438,6 +455,8 @@ export interface AgiProfile {
   readonly mousePosnAction: MousePosnAction;
   /** Left-click handling: none on PC; Amiga and IIgs start ego's click-move. */
   readonly clickMove: ClickMoveRule;
+  /** A click on a text screen posts Enter: Amiga 2.082 and the IIgs (docs/fidelity.md F-IN-11). */
+  readonly textScreenClickIsEnter: boolean;
   /** Wander and follow counter width: PC bytes, Amiga and IIgs words. */
   readonly motionCounters: MotionCounters;
   /**
@@ -660,6 +679,27 @@ export interface AgiProfile {
   readonly patternProfile: PatternProfile;
 
   // ---- session, diagnostics, persistence ----
+  /**
+   * What startup and an accepted restart write to v22, the sound voices, and
+   * f11 (docs/fidelity.md F-OPCORE-04-adjacent). Three voices set f11 and none
+   * clears it; "device" writes 3 or 1 by the sound device in use.
+   */
+  readonly startupSoundVoices: 0 | 3 | "device";
+  /**
+   * What startup and an accepted restart write to v26, the monitor type:
+   * PC 2.411 and later copy the display's, Amiga 2.176 and later write 3, and
+   * the others leave 0 (docs/fidelity.md "PC fonts and display adapters").
+   */
+  readonly startupMonitorType: 0 | 3 | "display";
+  /**
+   * The build takes the `-r` start option, which starts a CGA card in RGB
+   * mode: PC 2.411 and later. 2.089..2.272 start one in composite mode and
+   * reach RGB only through toggle.monitor, and 2.001 is unverified
+   * (docs/fidelity.md "PC fonts and display adapters").
+   */
+  readonly cgaRgbStart: boolean;
+  /** The `version` message ends in a line break: 2.001 only (docs/fidelity.md F-OPCORE-07). */
+  readonly versionEndsLine: boolean;
   /** Action 0x80 accepts restart without confirmation while f16 is set (false in 2.001..2.411 and Amiga 2.082). */
   readonly restartPromptBypassedByF16: boolean;
   /**
@@ -721,6 +761,13 @@ export interface AgiProfile {
   readonly saveBlocks: 4 | 5 | 6;
   /** Save block 3 is XOR-transformed with the repeating key (v3 profiles). */
   readonly saveBlock3Xor: boolean;
+  /**
+   * The save file the original interpreter itself writes, where it differs
+   * from the released host image `saveBlocks` and `saveBlock3Xor` describe
+   * (docs/fidelity.md "Original save-file interoperability"). Null on 2.001,
+   * which saves disk sectors.
+   */
+  readonly originalSave: Partial<Pick<AgiProfile, "saveBlocks" | "saveBlock3Xor">> | null;
 
   // ---- sound ----
   /** Sound scheduling/output family. */
@@ -765,6 +812,9 @@ const BASE_2936: AgiProfile = {
   inputWidthActions: "effect",
   keyByteStoredBeforeEdit: true,
   keypadWordsNormalized: true,
+  keypadStop: true,
+  ctrlXPostsCtrlC: false,
+  joystickCalibration: "enter",
   modalDismissalKeys: "enter-escape",
   inventoryListEndsOnAnyEvent: true,
   parserStopsAtTenthWord: true,
@@ -776,6 +826,7 @@ const BASE_2936: AgiProfile = {
   priorityBaseAction: "effect",
   mousePosnAction: "noop",
   clickMove: "none",
+  textScreenClickIsEnter: false,
   motionCounters: "byte",
   playerControlMotionClear: "always",
   roomAliases: null,
@@ -815,6 +866,10 @@ const BASE_2936: AgiProfile = {
   showObjUncheckedDescOffset: true,
   pictureMaxCommand: 0xfa,
   patternProfile: "shaped-v2",
+  startupSoundVoices: "device",
+  startupMonitorType: "display",
+  cgaRgbStart: true,
+  versionEndsLine: false,
   restartPromptBypassedByF16: true,
   originalRestartRestore: true,
   restartCancelsLine: true,
@@ -826,6 +881,7 @@ const BASE_2936: AgiProfile = {
   heapDiagnosticExtraLine: true,
   saveBlocks: 5,
   saveBlock3Xor: false,
+  originalSave: {},
   frameTiming: "fixed",
   pacingAdmission: "reaches-v10",
   sound: "common",
@@ -844,6 +900,8 @@ const BASE_EARLY: AgiProfile = {
   menuActions: "none",
   stringSlots: 6,
   releaseGateAction: "unavailable",
+  keypadStop: false,
+  joystickCalibration: "fire-button",
   inputLineEditCap: "early-35",
   directionLoops: "exact-four",
   preLogicDirectionMirror: false,
@@ -860,6 +918,8 @@ const BASE_EARLY: AgiProfile = {
   timedPrintClearsV21: true,
   pictureMaxCommand: 0xf8,
   patternProfile: "none",
+  startupMonitorType: 0,
+  cgaRgbStart: false,
   restartPromptBypassedByF16: false,
   confirmPromptModes: "timed",
   restoreRewritesMachineState: false,
@@ -920,6 +980,8 @@ const BASE_AMIGA_31X: AgiProfile = {
   releaseGateClearAction: false,
   inputWidthActions: "noop",
   keypadWordsNormalized: false,
+  ctrlXPostsCtrlC: true,
+  joystickCalibration: "none",
   inputLineEditCap: "prompt-40",
   closeWindowClearsInputWidth: false,
   menuInputAction: "noop",
@@ -940,13 +1002,17 @@ const BASE_AMIGA_31X: AgiProfile = {
   confirmCursor: "erased",
   statusLineGate: "pic-top-and-enabled",
   showPictureReveal: "amiga-pic-top-and-status",
-  // The Amiga save writes the inventory region raw; the v3 XOR transform is
-  // a PC v3 behavior only (docs/fidelity.md "Amiga interpreter profiles").
+  // The released host image carries the inventory region raw; the original
+  // file XORs it (docs/fidelity.md "Original save-file interoperability").
   // Fields not listed here were checked against the handlers and match the
   // base; docs/fidelity.md "Amiga profile fields verified from the handlers".
+  startupSoundVoices: 3,
+  startupMonitorType: 3,
+  cgaRgbStart: false,
   restoreRewritesMachineState: false,
   restartKeepsMaxScore: true,
   saveBlock3Xor: false,
+  originalSave: { saveBlock3Xor: true },
   patternProfile: "center-row-320",
   heapDiagnosticExtraLine: false,
   frameTiming: "amiga-vblank",
@@ -963,6 +1029,9 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
     ...BASE_EARLY,
     id: "2.001",
     frameTiming: "booter-int1c",
+    startupSoundVoices: 0,
+    versionEndsLine: true,
+    originalSave: null,
     restartCancelsLine: false,
     confirmPromptModes: "none",
     timedPrintClearsV21: false,
@@ -995,7 +1064,9 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
   "2.230": {
     ...BASE_EARLY,
     id: "2.230",
+    startupSoundVoices: 3,
     packedViewLoopHeader: true,
+    originalSave: { saveBlocks: 4 },
   },
   // version_profiles.md "AGI 2.272 profile"; conformance matrix "2.272 variant selection".
   "2.272": {
@@ -1005,6 +1076,8 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
     exitOperandBytes: 1,
     exitAlwaysImmediate: false,
     menuActions: "stub",
+    startupSoundVoices: 3,
+    keypadStop: true,
     inputLineEditCap: "prompt-40",
     movementClear: "later",
     sound: "early-2.272",
@@ -1018,6 +1091,7 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
     directionLoops: "exact-four",
     celMirrorLoopMask: 3,
     patternProfile: "point-2.411",
+    startupSoundVoices: 3,
     restartPromptBypassedByF16: false,
     restoreRewritesMachineState: false,
     heapDiagnosticExtraLine: false,
@@ -1111,6 +1185,7 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
     maxCondition: 0x13,
     condition0x13: "wild-dispatch",
     clickMove: "amiga",
+    textScreenClickIsEnter: true,
     motionCounters: "word",
     // restart.game prompts without testing f16; the timed print clears v21
     // on either exit; show.mem has no "rm.0" line (docs/fidelity.md
@@ -1125,6 +1200,9 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
     nativeMenu: "intuition",
     nativeMenuF14Gate: false,
     keypadWordsNormalized: false,
+    keypadStop: true,
+    joystickCalibration: "none",
+    startupSoundVoices: 3,
     inputLineEditCap: "prompt-40",
     keyMapCapacity: 40,
     // Sierra's stop.motion clears the motion word like the later builds
@@ -1162,6 +1240,11 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
     nativeMenuF14Gate: true,
     inputWidthActions: "noop",
     keypadWordsNormalized: false,
+    keypadStop: true,
+    ctrlXPostsCtrlC: true,
+    joystickCalibration: "none",
+    startupSoundVoices: 3,
+    startupMonitorType: 3,
     inputLineEditCap: "prompt-40",
     inventoryMetadataEncrypted: true,
     stringSlots: 13,
@@ -1212,6 +1295,11 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
     nativeMenuF14Gate: true,
     inputWidthActions: "noop",
     keypadWordsNormalized: false,
+    ctrlXPostsCtrlC: true,
+    joystickCalibration: "none",
+    startupSoundVoices: 3,
+    startupMonitorType: 3,
+    cgaRgbStart: false,
     inputLineEditCap: "prompt-40",
     stringSlots: 13,
     directionLoops: "exact-four",
@@ -1263,6 +1351,7 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
     maxCondition: 0x13,
     condition0x13: "wild-dispatch",
     clickMove: "iigs",
+    textScreenClickIsEnter: true,
     motionCounters: "word",
     playerControlMotionClear: "on-control-transition",
     // menu.input and the input-width pair are stubs; slot 0xae is the sound
@@ -1272,6 +1361,10 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
     menuInputAction: "noop",
     inputWidthActions: "noop",
     keypadWordsNormalized: false,
+    joystickCalibration: "fire-button",
+    startupSoundVoices: 3,
+    startupMonitorType: 0,
+    cgaRgbStart: false,
     inputLineEditCap: "iigs-39",
     priorityBaseAction: "noop",
     objectDistanceCap: 255,
@@ -1288,8 +1381,10 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
   },
 };
 
-/** String-keyed lookup used by detection (an arbitrary string may name no profile). */
-const BY_ID: Readonly<Record<string, AgiProfile | undefined>> = PROFILES;
+/** The profile a stored or reported id names; undefined for no id or one this build lacks. */
+export function profileById(id: string | null | undefined): AgiProfile | undefined {
+  return id && Object.hasOwn(PROFILES, id) ? PROFILES[id as ProfileId] : undefined;
+}
 
 /** Fallback when no interpreter version string is available. */
 export const DEFAULT_V2_PROFILE = PROFILES["2.936"];
@@ -1460,14 +1555,14 @@ export interface ProfileDecision {
 
 function resolveProfile(override: ProfileId | AgiProfile): AgiProfile {
   if (typeof override !== "string") return override;
-  const chosen = BY_ID[override];
+  const chosen = profileById(override);
   if (!chosen) throw new RangeError(`unknown interpreter profile ${override}`);
   return chosen;
 }
 
 /** The promoted profile a build name selects, directly or through a documented equivalent. */
 function promotedProfile(build: string): AgiProfile | null {
-  const direct = BY_ID[build];
+  const direct = profileById(build);
   if (direct) return direct;
   const equivalent = EQUIVALENT_BUILDS[build];
   return equivalent ? PROFILES[equivalent] : null;
