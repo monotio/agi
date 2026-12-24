@@ -342,6 +342,52 @@ describe("rule edits", () => {
     assert.equal(serializeLogicDocument(document), source);
   });
 
+  it("never writes a new rule into a block comment, where it would do nothing", () => {
+    const region: RuleModel = {
+      kind: "region",
+      box: { x1: 60, y1: 150, x2: 90, y2: 160 },
+      flag: 60,
+      when: [],
+      message: "You step on the mat.",
+    };
+    const door = [
+      '// @rule west "West gate" exit',
+      "if (equaln(v2, 4)) { new.room(3); }",
+      "// @end",
+    ];
+    for (const [name, lines, model, before] of [
+      ["after a door that a comment hides", ["/*", ...door, "*/", "return;"], EAST, "return;"],
+      [
+        "before a first command that follows a comment",
+        ["/* Room 1", "   by me */ set(f40);", "return;"],
+        region,
+        "/* Room 1",
+      ],
+      [
+        "after a region that a comment hides",
+        [
+          "[ Room 1",
+          "/* a /* b */",
+          ...door.map((line) => line.replace("exit", "region")),
+          "*/ set(f40);",
+        ],
+        region,
+        "/* a /* b */",
+      ],
+    ] as const) {
+      const { session, document } = yard(lines.join("\n"));
+      const result = applyRuleEdit(
+        document,
+        { op: "addRule", id: "added", label: "Added", model },
+        session,
+      );
+      assert.ok(result.ok, name);
+      assert.equal(result.document.lines[result.document.rules[0]!.closeLine], before, name);
+      const old = session.container.getResource("logic", 1)!;
+      assert.ok(result.bytes.length > old.length, `${name}: the rule runs`);
+    }
+  });
+
   it("refuses an edit that would not assemble, in plain words", () => {
     const full = ROOM.replace('#message 1 "A quiet yard."', '#message 255 "Full."');
     const { session, document } = yard(full.replace("print(1)", "print(255)"));

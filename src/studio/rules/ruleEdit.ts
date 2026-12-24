@@ -27,6 +27,7 @@ import { normalizeAuthoredLogic } from "../../agent/logicText.ts";
 import { analyzeLogicSyntax } from "../../logic/syntax.ts";
 import { PICTURE_ITEM_ID } from "../pictureDocument.ts";
 import {
+  commentedLines,
   LOGIC_RULE_ID,
   parseLogicDocument,
   RULE_EDIT_BLOCKERS,
@@ -169,7 +170,13 @@ function placeRule(
     return { at: final.line, split: final.col };
   }
   const close = structure.initClose;
-  if (close === null) return { at: structure.firstStatement ?? end };
+  if (close === null) {
+    let at = structure.firstStatement ?? end;
+    // A comment may end on the first statement's line; the rule goes above all of it.
+    const commented = commentedLines(lines.join("\n"));
+    while (commented.has(at)) at--;
+    return { at };
+  }
   if (lines[close]!.trim() !== "}")
     return "The init block's closing brace shares a line with other code; put it on its own line first.";
   return { at: close + 1 };
