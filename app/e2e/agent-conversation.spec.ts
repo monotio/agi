@@ -212,7 +212,9 @@ for (const size of [
   });
 }
 
-test("an empty chat offers requests that fit the open game", async ({ page }) => {
+test("an empty chat offers requests that fit the open game, and a finished one says that it waits for Apply", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await starter(page);
   const examples = page.getByTestId("agent-examples").getByRole("button");
@@ -244,6 +246,12 @@ test("an empty chat offers requests that fit the open game", async ({ page }) =>
   await page.getByTestId("agent-send").click();
   await expect(page.getByTestId("agent-result-preview")).toBeVisible({ timeout: DEADLINES.agent });
   await expect(examples).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+  await expect(page.getByTestId("agent-review-waiting")).toHaveText("Not applied yet");
+  await page.screenshot({ path: test.info().outputPath("waiting-1280.png") });
+  await page.getByTestId("agent-approve").click();
+  await expect(page.getByTestId("agent-review-outcome")).toHaveText("Applied");
+  await expect(page.getByTestId("agent-review-waiting")).toHaveCount(0);
 });
 
 test("a prepared proposal remains inspectable in Play and requires returning to Create to apply @webkit-desktop", async ({

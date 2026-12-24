@@ -1202,8 +1202,7 @@ onBeforeUnmount(() => {
           <div v-if="message.id === unanswered" class="agent-panel__checkpoints">
             <UiButton
               size="sm"
-              variant="ghost"
-              class="agent-panel__checkpoint-btn"
+              variant="secondary"
               data-testid="agent-ask-again"
               @click="action(async () => agent?.askAgain(await openTurn()))"
               >Ask again</UiButton
@@ -1212,6 +1211,7 @@ onBeforeUnmount(() => {
           <div
             v-if="
               agent?.reviewOutcome(message.id) ||
+              message.id === review?.messageId ||
               (message.spend &&
                 (!taskControlsVisible || !message.taskId || message.taskId !== taskRequestId))
             "
@@ -1224,6 +1224,12 @@ onBeforeUnmount(() => {
               "
               data-testid="agent-review-outcome"
               >{{ agent.reviewOutcome(message.id) }}</UiChip
+            >
+            <UiChip
+              v-else-if="message.id === review?.messageId"
+              tone="warn"
+              data-testid="agent-review-waiting"
+              >Not applied yet</UiChip
             >
             <span
               v-if="
@@ -1251,8 +1257,7 @@ onBeforeUnmount(() => {
             <UiButton
               v-if="agent?.reviewOutcome(message.id) !== 'Undone'"
               size="sm"
-              variant="ghost"
-              class="agent-panel__checkpoint-btn"
+              variant="secondary"
               :disabled="busy || editor.readOnly.value"
               @click="action(() => agent?.undoMessage(message.id))"
               >Undo this</UiButton
@@ -1260,8 +1265,7 @@ onBeforeUnmount(() => {
             <UiButton
               v-else-if="agent.canRedo(message.id)"
               size="sm"
-              variant="ghost"
-              class="agent-panel__checkpoint-btn"
+              variant="secondary"
               data-testid="agent-redo"
               :disabled="busy || editor.readOnly.value"
               @click="action(() => agent?.redoMessage(message.id))"
