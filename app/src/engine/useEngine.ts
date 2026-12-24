@@ -3,6 +3,7 @@ import { requireProjectId } from "../../../src/gameIdentity.ts";
 import type { createExecutionDebugLink } from "./executionDebugLink.ts";
 import type { PlayerSentence } from "../project/playerSentences.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
+import { openContainer } from "../../../src/container/container.ts";
 import { diffProjectDocuments, type ProjectChange } from "../../../src/authoring/projectContent.ts";
 import { readProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts";
 import type { ProjectCommitMetadata } from "../../../src/authoring/projectHistoryData.ts";
@@ -1579,11 +1580,15 @@ export function useEngine(
   // An Agent that opens or closes on its own, as a finished map build closes
   // it, follows the same rule; only the Agent's own hold changes.
   watch(() => state.powerUp.open, holdAgentPause);
-  // The change may have built the room, so choosing Play asks again.
+  // Once the room is built, choosing Play asks again. The counter also moves when nothing was
+  // built, as when the project opens just after Create was chosen.
   watch(
     () => state.patchTick,
     () => {
-      if (state.returnRoom === null) return;
+      const files = lifecycle.getBootedGame()?.files;
+      if (state.returnRoom === null || !files) return;
+      const container = openContainer(new Map(Object.entries(files)));
+      if (container.getResource("logic", state.returnRoom) === null) return;
       state.returnRoom = null;
       state.returnProblem = "";
     },
