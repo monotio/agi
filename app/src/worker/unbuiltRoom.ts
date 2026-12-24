@@ -1,6 +1,15 @@
 import type { WorkerContext } from "./context.ts";
 import type { WorkerControl } from "./workerProtocol.ts";
 
+/** Play's own game stands in a room without LOGIC, so Create cannot hand it back. */
+export class UnbuiltRoomError extends Error {
+  readonly room: number;
+  constructor(room: number) {
+    super(`Room ${room} needs a LOGIC.`);
+    this.room = room;
+  }
+}
+
 /**
  * The room the game moved to, when its missing LOGIC is what the interpreter threw about. An
  * exit may lead to a room nobody has made yet, and the interpreter cannot go on from there.

@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { onWorkerMessage } from "../src/worker/dispatch.ts";
+import { enterCreateRun } from "../src/worker/resumePoint.ts";
 import { gameContainer, workerHarness } from "./worker-ctx.ts";
 
 const PICTURE = Uint8Array.of(0xf0, 0x01, 0xf6, 10, 10, 60, 10, 0xff);
@@ -60,6 +62,37 @@ test("walking into a room that was never built names the room and keeps the last
   assert.equal(ctx.run.engine!.vars[0], 1);
   ctx.fns.onFlush({ type: "flush", id: 3 });
   assert.ok(saves().length > before);
+});
+
+test("Play names the unbuilt room its own game still stands in after a visit to Create", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { ctx, control } = workerHarness(unfinishedGame());
+  t.after(() => ctx.fns.stopTimers());
+  let now = 0;
+  ctx.ports.now = () => now;
+  const run = (): void => {
+    now += 500;
+    t.mock.timers.tick(500);
+  };
+  ctx.fns.startTimers();
+  run();
+  ctx.run.engine!.flags[200] = 1;
+  run();
+  enterCreateRun(ctx);
+  // Create's own game goes on elsewhere; the player's still waits at the missing room.
+  ctx.fns.onPlayHere({
+    type: "playHere",
+    id: 1,
+    room: 1,
+    x: 0,
+    y: 0,
+    launch: { state: { flags: { "200": false } } },
+  });
+  assert.equal(ctx.run.engine!.vars[0], 1);
+  onWorkerMessage(ctx, { type: "projectPlay", id: 2 });
+  const played = control.findLast((message) => message.type === "projectPlayed");
+  assert.ok(played?.type === "projectPlayed");
+  assert.deepEqual([played.ok, played.unbuiltRoom], [false, 2]);
 });
 
 test("another fault is not blamed on an unbuilt room", (t) => {

@@ -18,6 +18,7 @@ import { configureSessionTiming } from "./session.ts";
 import { createHistory } from "./history.ts";
 import { commitRoomReentry } from "./hostRequests.ts";
 import { roomResourcesChanged } from "./roomChange.ts";
+import { UnbuiltRoomError } from "./unbuiltRoom.ts";
 import type { CreateProgress, WorkerContext } from "./context.ts";
 
 /** A Create boot owns its return point before any callback can execute the candidate. */
@@ -165,8 +166,7 @@ export function adoptResumePoint(
   if (options.currentFiles && boot.image !== undefined) {
     const state = decodeSave(decodeHostImage(base64ToBytes(boot.image)).image, candidate.profile);
     const after = openContainer(files, { profile: candidate.profile });
-    if (!after.getResource("logic", state.vars[0]!))
-      throw new Error(`Room ${state.vars[0]} needs a LOGIC.`);
+    if (!after.getResource("logic", state.vars[0]!)) throw new UnbuiltRoomError(state.vars[0]!);
     // Native replay loads are required even when a later pair discards the resource.
     for (const pair of state.replay) {
       const kind = pair.kind === 1 ? "view" : pair.kind === 3 ? "sound" : null;

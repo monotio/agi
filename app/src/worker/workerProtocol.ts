@@ -937,6 +937,8 @@ export type WorkerControl =
       reason?: string;
       /** The room Play re-entered because a change touched what it had in use. */
       restartedRoom?: number;
+      /** The refusal's cause: Play's game stands in this room, which has no LOGIC. */
+      unbuiltRoom?: number;
     }
   | {
       type: "projectCreated";

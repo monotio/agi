@@ -1,25 +1,36 @@
 <script setup lang="ts">
 /**
  * The game walked into a room nobody has made yet and stands still. In Play
- * the way back is the last save point; in Create it is the room's Launch, as
- * the top bar runs it.
+ * the ways out are the last save point and, where that leads here again, a
+ * fresh start. In Create it is the room's Launch, as the top bar runs it, until
+ * the person chooses Play: then Play's own two ways out lead there.
  */
 import { computed, ref } from "vue";
 import UiButton from "../ui/UiButton.vue";
 import UiToast from "../ui/UiToast.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
+import { useGameLibrary } from "../library/useGameLibrary.ts";
 import { useShell } from "../shell/useShell.ts";
 import { useWorkspaceEditor } from "../shell/workspaceEditor.ts";
 
 const engine = useEngineApi();
+const { state } = engine;
+const { onStartOver } = useGameLibrary();
 const shell = useShell();
 const editor = useWorkspaceEditor();
-const room = computed(() => (engine.state.historyView.active ? null : engine.unbuiltRoom.value));
+const room = computed(() =>
+  state.historyView.active ? null : (state.returnRoom ?? engine.unbuiltRoom.value),
+);
+const creating = computed(() => shell.mode.value === "create");
 const leaving = ref(false);
-async function goBack(): Promise<void> {
+async function leave(way: () => Promise<unknown>): Promise<void> {
   leaving.value = true;
   try {
-    await engine.reloadFromStorage();
+    await editor.flush.value?.();
+    await way();
+    shell.setMode("play");
+  } catch (error) {
+    state.entryProblem = error instanceof Error ? error.message : String(error);
   } finally {
     leaving.value = false;
   }
@@ -28,19 +39,19 @@ async function goBack(): Promise<void> {
 
 <template>
   <UiToast v-if="room !== null" tone="warn" data-testid="unbuilt-room-note">
-    <template v-if="shell.mode.value === 'create'">
-      <span>Room {{ room }} isn't built yet.</span>
-      <UiButton
-        v-if="!editor.readOnly.value && editor.actionRoom.value !== undefined"
-        size="sm"
-        :disabled="editor.busy.value"
-        @click="editor.update.value?.()"
-        >{{ editor.changeCount.value > 0 ? "Update and restart" : "Restart" }}</UiButton
+    <span>{{ creating ? `Room ${room}` : "This room" }} isn't built yet.</span>
+    <template v-if="!creating || state.returnRoom !== null">
+      <UiButton size="sm" :disabled="leaving" @click="leave(engine.reloadFromStorage)"
+        >Go back</UiButton
       >
+      <UiButton size="sm" :disabled="leaving" @click="leave(onStartOver)">Start over</UiButton>
     </template>
-    <template v-else>
-      <span>This room isn't built yet.</span>
-      <UiButton size="sm" :disabled="leaving" @click="goBack">Go back</UiButton>
-    </template>
+    <UiButton
+      v-else-if="!editor.readOnly.value && editor.actionRoom.value !== undefined"
+      size="sm"
+      :disabled="editor.busy.value"
+      @click="editor.update.value?.()"
+      >{{ editor.changeCount.value > 0 ? "Update and restart" : "Restart" }}</UiButton
+    >
   </UiToast>
 </template>

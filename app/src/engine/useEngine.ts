@@ -215,6 +215,7 @@ export function useEngine(
     otherTab: false,
     takeBack: "",
     returnProblem: "",
+    returnRoom: null,
     returnNote: null,
     entryProblem: "",
     conversationTransitioning: false,
@@ -1530,6 +1531,15 @@ export function useEngine(
   // An Agent that opens or closes on its own, as a finished map build closes
   // it, follows the same rule; only the Agent's own hold changes.
   watch(() => state.powerUp.open, holdAgentPause);
+  // The change may have built the room, so choosing Play asks again.
+  watch(
+    () => state.patchTick,
+    () => {
+      if (state.returnRoom === null) return;
+      state.returnRoom = null;
+      state.returnProblem = "";
+    },
+  );
 
   let powerUpVisibilityGeneration = 0;
   const openPowerUp: ReturnType<typeof useAuthoringController>["openPowerUp"] = async (...args) => {
@@ -1893,12 +1903,14 @@ export function useEngine(
         return false;
       if (!reply.ok) {
         state.returnProblem = reply.reason ?? "Your game needs a restart.";
+        state.returnRoom = reply.unbuiltRoom ?? null;
         return false;
       }
       state.returnNote = reply.restartedRoom ?? null;
     }
     if (mode === "play") {
       state.returnProblem = "";
+      state.returnRoom = null;
       if (state.status === CONVERSATION_TRANSFER_STATUS) state.status = "";
     }
     applySessionMode(stepSessionMode(sessionMode, { type: "commitMode", modeEpoch: change, mode }));
