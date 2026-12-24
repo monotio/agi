@@ -481,6 +481,64 @@ function emitCondition(
   }
 }
 
+type Condition = Extract<TestExpr, { type: "cond" }>;
+
+/** With more tests than this in one condition, the note stays without trying the answers. */
+const MAX_TRIED_TESTS = 10;
+
+function holds(test: TestExpr, ask: (cond: Condition) => boolean): boolean {
+  if (test.type === "cond") return ask(test);
+  if (test.type === "and") return test.parts.every((part) => holds(part, ask));
+  if (test.type === "or") return test.parts.some((part) => holds(part, ask));
+  return holds(test.inner, ask) !== (test.type === "not");
+}
+
+/**
+ * Whether the emitted clauses can answer differently from the source, by trying every
+ * combination of answers. said() matches a sentence once, so asking it again fails.
+ */
+function orderMatters(test: TestExpr, clauses: readonly Clause[]): boolean {
+  const conditions = [...new Set(clauses.flatMap((clause) => clause.lits.map((lit) => lit.cond)))];
+  if (conditions.length > MAX_TRIED_TESTS) return true;
+  const is = (ref: Ref | undefined, value: number): boolean =>
+    ref !== undefined &&
+    ref.kind !== "str" &&
+    (ref.kind === "num" ? ref.value : ref.index) === value;
+  // A sentence that said() matched to its end has no unknown word, so v9 is 0.
+  const whole = ({ name, args }: Condition): boolean =>
+    name === "said" &&
+    !args.some(
+      (arg) => is(arg, SAID_REST) || (arg.kind === "str" && /^(\.\.\.|rol)$/i.test(arg.text)),
+    );
+  const known = ({ name, args }: Condition): boolean =>
+    name === "equaln" && is(args[0], 9) && is(args[1], 0);
+  for (let answers = 0; answers < 1 << conditions.length; answers++) {
+    const yes = (cond: Condition): boolean => ((answers >> conditions.indexOf(cond)) & 1) === 1;
+    if (
+      conditions.some((cond) => whole(cond) && yes(cond)) &&
+      conditions.some((cond) => known(cond) && !yes(cond))
+    )
+      continue;
+    const run = (answer: (ask: (cond: Condition) => boolean) => boolean): string => {
+      let matched = false;
+      let key = false;
+      const result = answer((cond) => {
+        const on = yes(cond) && !(cond.name === "said" && matched);
+        if (cond.name === "said") matched ||= on;
+        if (cond.name === "have.key") key ||= on;
+        return on;
+      });
+      return `${result} ${matched} ${key}`;
+    };
+    const source = run((ask) => holds(test, ask));
+    const emitted = run((ask) =>
+      clauses.every(({ lits }) => lits.some((lit) => ask(lit.cond) !== lit.negated)),
+    );
+    if (source !== emitted) return true;
+  }
+  return false;
+}
+
 function emitTest(
   e: Emitter,
   stmt: Extract<Stmt, { type: "if" }>,
@@ -498,7 +556,8 @@ function emitTest(
   const counts = new Map<number, number>();
   for (const { cond } of literals)
     counts.set(cond.tok.start, (counts.get(cond.tok.start) ?? 0) + 1);
-  const warned = new Set<number>();
+  let warned = false;
+  let matters: boolean | undefined;
   let maximumBefore = -1;
   for (let i = 0; i < literals.length; i++) {
     const { cond } = literals[i]!;
@@ -506,18 +565,18 @@ function emitTest(
     if (
       (cond.name === "said" || cond.name === "have.key") &&
       ((counts.get(at) ?? 0) > 1 || maximumBefore > at || minimumAfter[i]! < at) &&
-      !warned.has(at) &&
-      e.diagnostics.length < 200
+      !warned &&
+      e.diagnostics.length < 200 &&
+      (matters ??= orderMatters(stmt.test, clauses))
     ) {
-      warned.add(at);
+      warned = true;
       e.diagnostics.push({
         code: "condition-effects",
         start: at,
         end: cond.end ?? cond.tok.end,
         line: cond.tok.line,
         col: cond.tok.col,
-        message:
-          "Condition lowering repeats or reorders this stateful test; emitted AGI order is preserved.",
+        message: `The game repeats or reorders this ${cond.name}(), so its answer can change. Give it an if of its own.`,
       });
     }
     maximumBefore = Math.max(maximumBefore, at);
