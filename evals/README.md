@@ -49,12 +49,14 @@ comparison: `EVAL_EFFORT_RUN_BUDGET_USD`). Without them a runner says what it wo
 have run and exits non-zero; `tests/live-guard.test.ts` spawns each one with keys
 set and a local server in the provider's place to prove nothing is sent. The cap
 is charged from provider usage at the model's list price and stops the run once
-spent. It is checked after each reply, so the last one can pass it. To put two new games
-on one cap, give the second `npm run eval:genesis` run `--after <trace>` of the first: it
-starts only when that run finished its game, and with what that run left. A new-game run writes its
-trace and its game after every reply, so one that ends early keeps what was paid for. It stops when
-another model takes over after a refusal, and its trace names the commit it measured. The runner
-headers document their options: [genesis](genesis-cli.ts) and [picture fidelity](picture-fidelity.ts).
+spent. It is checked after each reply, so the last one can pass it. To put several new games on one
+cap, give each `npm run eval:genesis` run `--after <trace>` of the one before it: it starts only when
+that run finished its game, and with what the runs so far have left. `--game-usd <cap>` is a lower
+cap for one of the games. No reply of a new-game run may be longer than the rest of its budget pays
+for. Such a run writes its trace and its game after every reply, so one that ends early keeps what
+was paid for. It stops when another model takes over after a refusal, and its trace names the commit
+it measured. The runner headers document their options: [genesis](genesis-cli.ts) and
+[picture fidelity](picture-fidelity.ts).
 
 The Agent, reference art and prompt-cache benchmarks open the app's own Agent on a
 game held in memory (`lib/app-agent.ts`), and the app's room builder for missing rooms.

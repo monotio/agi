@@ -25,12 +25,35 @@ export function requestCost(model: string, usage: LlmUsage): number | null {
 export class PaidReplies extends AgentRun {
   /** Every model that wrote or declined a reply. */
   readonly models = new Set<string>();
+  /** The longest reply to ask for next, in tokens. */
+  private readonly longest: () => number;
+  private lostUsd = 0;
+  private dearestUsd = 0;
 
-  constructor(model: string) {
+  constructor(model: string, longest = () => Infinity) {
     super(model, () => {});
+    this.longest = longest;
   }
   get spentUsd(): number {
-    return this.snapshot().spent;
+    return this.snapshot().spent + this.lostUsd;
+  }
+  override async request<T>(
+    send: (signal: AbortSignal, maxTokens: number) => Promise<T>,
+  ): Promise<T> {
+    const before = this.spentUsd;
+    try {
+      const reply = await super.request((signal, most) =>
+        send(signal, Math.min(most, this.longest())),
+      );
+      this.dearestUsd = Math.max(this.dearestUsd, this.spentUsd - before);
+      return reply;
+    } catch (error) {
+      // A provider's refusal has a status and is free. A reply that breaks off may be billed in
+      // full without a word about it, so it counts as the dearest one so far.
+      if ((error as { status?: number }).status === undefined)
+        this.lostUsd += Math.max(0, this.dearestUsd - (this.spentUsd - before));
+      throw error;
+    }
   }
   override recordStreamUsage(usage: LlmUsage, model?: string): void {
     if (model) this.models.add(model);
@@ -39,7 +62,7 @@ export class PaidReplies extends AgentRun {
 }
 
 /**
- * What an earlier new-game run cost, from its trace, for a second run on the same budget. Throws
+ * What the earlier new-game runs on a budget cost together, from the trace of the last one. Throws
  * unless that run finished a game that starts and says what it cost.
  */
 export function spentBefore(tracePath: string): number {
@@ -47,6 +70,7 @@ export function spentBefore(tracePath: string): number {
     genesisComplete: boolean;
     error?: string;
     spentUsd?: number;
+    spentBeforeUsd?: number;
     metrics: { boots: { success: boolean } };
   };
   const refuse = (why: string) =>
@@ -54,5 +78,5 @@ export function spentBefore(tracePath: string): number {
   if (run.error) throw refuse(`stopped with "${run.error}"`);
   if (!run.genesisComplete || !run.metrics.boots.success) throw refuse("did not finish its game");
   if (typeof run.spentUsd !== "number") throw refuse("does not say what it cost");
-  return run.spentUsd;
+  return run.spentUsd + (run.spentBeforeUsd ?? 0);
 }

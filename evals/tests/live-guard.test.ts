@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertLiveEnv, assertLiveRun, LiveRunRefused } from "../lib/live-guard.ts";
@@ -160,9 +160,12 @@ test("a run after another shares its budget, and never starts when that one fail
   const [first, trace] = [join(dir, "first.json"), join(dir, "second.json")];
   writeTrace(first);
   assert.equal(spentBefore(first), 2);
+  writeTrace(first, { spentBeforeUsd: 1.5 });
+  assert.equal(spentBefore(first), 3.5, "a third run counts the first one too");
+  writeTrace(first);
 
-  const second = (budget: string) => {
-    const paid = ["--provider", "anthropic", "--live", "--budget-usd", budget];
+  const second = (budget: string, ...more: string[]) => {
+    const paid = ["--provider", "anthropic", "--live", "--budget-usd", budget, ...more];
     const args = [...paid, "--after", first, "--trace", trace, "--max-turns", "1"];
     const { status, stderr } = spawnSync(
       process.execPath,
@@ -192,6 +195,12 @@ test("a run after another shares its budget, and never starts when that one fail
     assert.match(stderr, /Refusing to start/);
   }
   writeTrace(first);
-  assert.equal(second("4").started, true);
+  assert.equal(second("8", "--game-usd", "0").started, false);
+  assert.equal(second("8", "--game-usd", "3").started, true);
+  const { budgetUsd, spentBeforeUsd } = JSON.parse(readFileSync(trace, "utf8")) as {
+    budgetUsd: number;
+    spentBeforeUsd: number;
+  };
+  assert.deepEqual([budgetUsd, spentBeforeUsd], [5, 2], "this game may take $3 of the $8");
   assert.match(second("4").stderr, /second\.json holds an earlier run/);
 });

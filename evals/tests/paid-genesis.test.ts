@@ -26,7 +26,12 @@ interface Call {
   input: Record<string, unknown>;
 }
 
-const MODEL = { anthropic: "claude-opus-5-5", openai: "gpt-6.2-sol" } as const;
+const MODEL = {
+  anthropic: "claude-opus-5-5",
+  openai: "gpt-6.2-sol",
+  gemini: "gemini-4-neon",
+} as const;
+const KEY = "test-key-placeholder";
 const FINISH: Call = { name: "finish", input: { testReasons: null } };
 const WORDS: Call = { name: "write_words", input: { words: ["lamp"] } };
 
@@ -45,6 +50,32 @@ function claude(n: number, calls: readonly Call[], output: number, usage = {}): 
   });
 }
 
+/** One reply of Gemini, with its count growing on the way: $0.672 on Neon in all. */
+function gemini(calls: readonly Call[], end: Record<string, unknown> = {}): string {
+  const usage = { promptTokenCount: 100_000, cachedContentTokenCount: 80_000 };
+  return providerSse("gemini", [
+    {
+      candidates: [{ content: { role: "model", parts: [{ text: "Hm.", thought: true }] } }],
+      usageMetadata: { ...usage, thoughtsTokenCount: 10_000 },
+    },
+    {
+      candidates: [
+        {
+          content: {
+            role: "model",
+            parts: calls.map(({ name, input }) => ({
+              functionCall: { name, args: input },
+            })),
+          },
+          finishReason: "STOP",
+          ...end,
+        },
+      ],
+      usageMetadata: { ...usage, thoughtsTokenCount: 30_000, candidatesTokenCount: 10_000 },
+    },
+  ]);
+}
+
 /** Play `replies` to one run on the untouched seed, as the command does. */
 async function play(
   t: TestContext,
@@ -52,7 +83,13 @@ async function play(
   args: Partial<Args> = {},
 ) {
   let requests = 0;
-  const fetchMock = t.mock.method(globalThis, "fetch", async () => {
+  /** The longest answer each request allowed. */
+  const longest: number[] = [];
+  const fetchMock = t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    const asked = String(init.body);
+    longest.push(
+      Number(/"(?:max_tokens|max_output_tokens|maxOutputTokens)":(\d+)/.exec(asked)?.[1]),
+    );
     const body = reply(++requests);
     return body instanceof Response
       ? body
@@ -67,7 +104,10 @@ async function play(
     {
       template: "test",
       provider: "anthropic",
-      model: MODEL[args.provider === "openai" ? "openai" : "anthropic"],
+      model:
+        MODEL[
+          args.provider === "openai" || args.provider === "gemini" ? args.provider : "anthropic"
+        ],
       apiKey: "offline-test-key",
       tracePath: "unused",
       maxTurns: 5,
@@ -88,10 +128,10 @@ async function play(
       ? [payload as { tool: string; result: { success: boolean; error?: string } }]
       : [],
   );
-  return { session, trace, tools, error, requests, spent: kept.at(-1) ?? 0 };
+  return { session, trace, tools, error, requests, longest, spent: kept.at(-1) ?? 0 };
 }
 
-for (const provider of ["anthropic", "openai"] as const)
+for (const provider of ["anthropic", "openai", "gemini"] as const)
   test(`a new game is asked for as the app asks (${provider})`, async (t) => {
     const scripted = installScriptedProvider(provider);
     t.after(() => scripted.restore());
@@ -109,7 +149,7 @@ for (const provider of ["anthropic", "openai"] as const)
     scripted.use(queueScript([{ text: "Done." }]));
     const session = createAgentSessionState();
     const prompt = createGenesisPrompt("A quiet meadow.", installBoilerplateSeed(session));
-    const args = { ...config, template: "test", tracePath: "unused", maxTurns: 1, budgetUsd: 1 };
+    const args = { ...config, template: "test", tracePath: "unused", maxTurns: 1, budgetUsd: 5 };
     await runProviderGenesis(args, prompt, session, []);
     // Each conversation has a name of its own.
     const [asked, sent] = scripted.requests.map(({ body }) => ({
@@ -158,6 +198,56 @@ test("the reply that crosses the budget is used, and no request follows it", asy
   assert.equal(stopped.requests, 2);
   assert.equal(stopped.tools.length, 2);
   assert.match(stopped.error, /Budget reached: \$0\.0400 of \$0\.03/);
+});
+
+test("no reply may be longer than the rest of the budget pays for", async (t) => {
+  // $1 buys 50,000 tokens of Opus 5.5, and each reply takes 10,000.
+  const words = (n: number) =>
+    claude(n, [{ ...WORDS, input: { words: [`lamp${"abcdef"[n]}`] } }], 10_000);
+  const run = await play(t, words, { budgetUsd: 3, spentUsd: 2 });
+  assert.deepEqual(run.longest, [50_000, 40_000, 30_000, 20_000, 10_000]);
+  assert.equal(run.spent.toFixed(2), "1.00");
+  const rich = await play(t, words, { maxTurns: 1 });
+  assert.deepEqual(rich.longest, [128_000], "as the app asks while there is enough");
+});
+
+test("a reply of Gemini is paid once, with its thinking, however it ends", async (t) => {
+  // 20,000 new tokens at $3, 80,000 cached at $0.15 and 40,000 written at $15 a million.
+  const play1 = (reply: (n: number) => string) => play(t, reply, { provider: "gemini" });
+  const done = await play1(() => gemini([FINISH]));
+  assert.deepEqual([done.error, done.session.genesisComplete], ["", true]);
+  assert.equal(done.spent.toFixed(3), "0.672");
+
+  const ends = [
+    [gemini([WORDS], { finishReason: "SAFETY" }), /declined.*SAFETY/],
+    [gemini([WORDS], { finishReason: "MAX_TOKENS" }), /output limit/],
+    [gemini([WORDS], { finishReason: "MALFORMED_FUNCTION_CALL" }), /MALFORMED_FUNCTION_CALL/],
+  ] as const;
+  for (const [reply, why] of ends) {
+    const run = await play1(() => reply);
+    assert.match(run.error, why);
+    assert.equal(run.requests, 1);
+    assert.deepEqual(run.tools, [], "nothing of it reaches the game");
+    assert.equal(run.spent.toFixed(3), "0.672");
+  }
+
+  const blocked = providerSse("gemini", {
+    promptFeedback: { blockReason: "OTHER", blockReasonMessage: "This brief is blocked." },
+    usageMetadata: { promptTokenCount: 100_000 },
+  });
+  const refused = await play1(() => blocked);
+  assert.match(refused.error, /This brief is blocked/);
+  assert.equal(refused.spent.toFixed(2), "0.30");
+
+  const cut = await play1((n) =>
+    n === 1 ? gemini([WORDS], { finishReason: undefined }) : gemini([FINISH]),
+  );
+  assert.deepEqual([cut.requests, cut.error, cut.session.genesisComplete], [2, "", true]);
+  assert.deepEqual(
+    cut.tools.map(({ tool }) => tool),
+    ["finish"],
+  );
+  assert.equal(cut.spent.toFixed(3), "1.344");
 });
 
 test("replies that the client asks for by itself count against the budget", async (t) => {
@@ -225,12 +315,18 @@ test("a reply that was cut off is asked for once more", async (t) => {
   assert.match(twice.error, /cut off/);
 });
 
-/** Run the command itself against a provider on this computer. */
-async function command(t: TestContext, serve: (n: number, res: ServerResponse) => void) {
+/** Run the command itself against a provider on this computer, with that provider's key alone. */
+async function command(
+  t: TestContext,
+  provider: "anthropic" | "gemini",
+  serve: (n: number, res: ServerResponse) => void,
+) {
   const dir = mkdtempSync(join(tmpdir(), "agi-paid-genesis-"));
   let requests = 0;
   const server: Server = createServer((request, response) => {
     request.resume();
+    const key = request.headers["x-goog-api-key"] ?? request.headers.authorization;
+    assert.ok(String(key).endsWith(KEY));
     serve(++requests, response);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -242,19 +338,25 @@ async function command(t: TestContext, serve: (n: number, res: ServerResponse) =
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   const [out, trace] = [join(dir, "game"), join(dir, "trace.json")];
+  const here = `http://127.0.0.1:${address.port}`;
+  // Google's address is fixed in the client, so this child finds the one here in its place.
+  const redirect = `const real = globalThis.fetch; globalThis.fetch = (url, init) =>
+    real(String(url).replace("https://generativelanguage.googleapis.com", "${here}"), init);`;
   const child = spawn(
     process.execPath,
     [
-      ...["--import", "./test/no-network.ts", "--experimental-strip-types", "evals/genesis-cli.ts"],
-      ...["--template", "evals/fixtures/briefs/two-room-game.md", "--provider", "anthropic"],
+      ...["--import", "./test/no-network.ts"],
+      ...["--import", `data:text/javascript,${encodeURIComponent(redirect)}`],
+      ...["--experimental-strip-types", "evals/genesis-cli.ts"],
+      ...["--template", "evals/fixtures/briefs/two-room-game.md", "--provider", provider],
       ...["--live", "--budget-usd", "3", "--out", out, "--trace", trace],
     ],
     {
       env: {
         PATH: process.env["PATH"],
         HOME: dir,
-        ANTHROPIC_API_KEY: "sk-ant-test-placeholder",
-        ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}`,
+        [provider === "gemini" ? "GEMINI_API_KEY" : "ANTHROPIC_API_KEY"]: KEY,
+        ANTHROPIC_BASE_URL: here,
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -268,7 +370,7 @@ async function command(t: TestContext, serve: (n: number, res: ServerResponse) =
       clearTimeout(timer);
       assert.ok(existsSync(trace), `no trace was kept:\n${output}`);
       const text = readFileSync(trace, "utf8");
-      assert.doesNotMatch(output + text, /sk-ant-test-placeholder/);
+      assert.ok(!(output + text).includes(KEY));
       return {
         files: existsSync(out) ? readdirSync(out) : [],
         run: JSON.parse(text) as {
@@ -283,20 +385,24 @@ async function command(t: TestContext, serve: (n: number, res: ServerResponse) =
   };
 }
 
-for (const signal of ["SIGINT", "SIGKILL"] as const)
+for (const [signal, provider, cost] of [
+  ["SIGINT", "gemini", "2.02"],
+  ["SIGKILL", "anthropic", "0.60"],
+] as const)
   test(
-    `a run stopped by ${signal} keeps every reply that was paid for`,
+    `a run stopped by ${signal} keeps every reply that was paid for (${provider})`,
     { timeout: DEADLINES.childProcessTest },
     async (t) => {
-      const { child, ended } = await command(t, (n, response) => {
+      const { child, ended } = await command(t, provider, (n, response) => {
         if (n > 3) return void child.kill(signal);
         response.writeHead(200, { "content-type": "text/event-stream" });
-        response.end(claude(n, [{ ...WORDS, input: { words: [`lamp${"abcd"[n]}`] } }], 10_000));
+        const words = [{ ...WORDS, input: { words: [`lamp${"abcd"[n]}`] } }];
+        response.end(provider === "gemini" ? gemini(words) : claude(n, words, 10_000));
       });
       const { files, run } = await ended;
       const of = (type: string) => run.trace.filter((entry) => entry.type === type).length;
       assert.deepEqual([of("model_output"), of("tool_execution")], [3, 3]);
-      assert.equal(run.spentUsd.toFixed(2), "0.60");
+      assert.equal(run.spentUsd.toFixed(2), cost);
       assert.equal(run.genesisComplete, false);
       assert.ok(files.includes("WORDS.TOK") && files.includes("LOGDIR"), files.join());
       if (signal === "SIGINT") assert.match(run.error!, /Ctrl-C/);

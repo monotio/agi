@@ -3,22 +3,24 @@
  * Standalone CLI Genesis Evaluation Runner.
  *
  * Runs the AGI Genesis world-authoring loop directly from the terminal against
- * OpenAI, Anthropic, or the offline deterministic stub, logging exact tool
+ * OpenAI, Anthropic, Gemini, or the offline deterministic stub, logging exact tool
  * arguments, byte lengths, and compiler diagnostics.
  *
  * Framework-free TypeScript, runs directly with Node >= 22.6:
  *   node --experimental-strip-types evals/genesis-cli.ts --template knights-trial --provider stub
  *   node --experimental-strip-types evals/genesis-cli.ts --template knights-trial --provider openai --model gpt-6-sol --live --budget-usd 5
  *
- * --after <trace> makes this the second run on one budget: --budget-usd then covers both runs, and
- * nothing is sent unless the first one finished its game.
+ * --after <trace> puts this run on the budget of the one before it, and of those before that:
+ * --budget-usd then covers them all, and nothing is sent unless the last one finished its game.
+ * --game-usd N is a lower cap for this game alone.
  * --effort overrides the production model default.
  * --max-turns N (default 100) guards a paid run against a loop that never
  * finishes; --trace and --out choose where the trace and game files go. Both are written after
  * every reply, so a run that ends early, also by Ctrl-C, keeps all that was paid for.
- * The budget counts every reply at the price of the model that wrote it. The reply that crosses it
- * is used, and no request follows. A reply that breaks off is asked for once more. The run stops
- * when another model takes over after a refusal.
+ * The budget counts every reply at the price of the model that wrote it. No reply may be longer than
+ * what is left pays for, the one that crosses the budget is used, and no request follows. A reply
+ * that breaks off is asked for once more. The run stops when another model takes over after a
+ * refusal.
  */
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
@@ -47,6 +49,7 @@ import { installBoilerplateSeed } from "../src/agent/baseTemplate.ts";
 import {
   DEFAULT_MODELS,
   MODEL_CAPABILITIES,
+  modelPrice,
   resolveModelEffort,
   type ModelEffort,
 } from "../src/agent/modelEffort.ts";
@@ -138,7 +141,7 @@ interface CliArgs {
   maxTurns: number;
   /** The paid run's cap, charged per request at the model's rates; absent for the stub. */
   budgetUsd?: number;
-  /** What the run before this one (--after) already took of that cap. */
+  /** What the runs before this one (--after) already took of that cap. */
   spentUsd?: number;
   /** How long to wait before a reply that broke off is asked for again. */
   retryWaitMs?: number;
@@ -203,6 +206,11 @@ function parseCliArgs(): CliArgs {
       throw new LiveRunRefused(
         `Refusing to start: $${spentUsd.toFixed(2)} of $${budgetUsd} is already spent.`,
       );
+    if (options["game-usd"] !== undefined) {
+      const gameUsd = Number(options["game-usd"]);
+      if (!(gameUsd > 0)) throw new LiveRunRefused("Refusing to start: --game-usd is no amount.");
+      budgetUsd = Math.min(budgetUsd, spentUsd + gameUsd);
+    }
     // The first reply already writes over what is there.
     const paidFor = [options["trace"], outDir].find((path) => path && existsSync(path));
     if (paidFor)
@@ -265,6 +273,8 @@ async function runCliGenesis(): Promise<void> {
       genesisComplete: session.genesisComplete,
       ...(runError ? { error: runError } : {}),
       spentUsd,
+      ...(args.budgetUsd === undefined ? {} : { budgetUsd: args.budgetUsd }),
+      ...(args.spentUsd ? { spentBeforeUsd: args.spentUsd } : {}),
       metrics: summary,
       trace,
     };
@@ -404,7 +414,12 @@ export async function runProviderGenesis(
   trace: TraceEntry[],
   keep: (spentUsd: number) => void = () => {},
 ): Promise<void> {
-  const replies = new PaidReplies(args.model);
+  // The longest reply of the dearest models costs more than a whole game may.
+  const affordable = (spentUsd: number) => {
+    const left = (args.budgetUsd ?? Infinity) - (args.spentUsd ?? 0) - spentUsd;
+    return Math.max(1000, Math.round((left / (modelPrice(args.model)?.output ?? 0)) * 1e6));
+  };
+  const replies: PaidReplies = new PaidReplies(args.model, () => affordable(replies.spentUsd));
   const conversation = createLlmConversation({
     config: {
       provider: args.provider,
@@ -416,13 +431,9 @@ export async function runProviderGenesis(
   });
   conversation.setAvailableTools(NEW_GAME_TOOLS);
   let message: string | undefined = prompt;
-  /** A lost reply may be billed in full without a word about it, so it counts as the dearest one. */
-  let lostUsd = 0;
-  let dearestUsd = 0;
   let again = false;
-  const spent = () => replies.spentUsd + lostUsd;
   for (let turn = 1; turn <= args.maxTurns && !session.genesisComplete; turn++) {
-    const total = (args.spentUsd ?? 0) + spent();
+    const total = (args.spentUsd ?? 0) + replies.spentUsd;
     if (args.budgetUsd !== undefined && total >= args.budgetUsd)
       throw new Error(`Budget reached: $${total.toFixed(4)} of $${args.budgetUsd} spent.`);
     console.log(
@@ -430,16 +441,16 @@ export async function runProviderGenesis(
     );
     const requestedAt = performance.now();
     const before = conversation.getTranscript().length;
-    const paid = spent();
+    const paid = replies.spentUsd;
     const note = (payload: object) => {
       const transcript = conversation.getTranscript().slice(before);
       trace.push({
         turn,
         type: "model_output",
-        payload: { ...payload, costUsd: spent() - paid, transcript },
+        payload: { ...payload, costUsd: replies.spentUsd - paid, transcript },
         durationMs: performance.now() - requestedAt,
       });
-      keep(spent());
+      keep(replies.spentUsd);
     };
     let response: LlmTurnResult;
     try {
@@ -449,9 +460,6 @@ export async function runProviderGenesis(
           : await conversation.sendUserMessage(message);
     } catch (error) {
       const broken = error instanceof ProviderRequestError ? error : null;
-      // An answer with a status of its own was never written, so nothing of it is billed.
-      if (broken && broken.status === undefined)
-        lostUsd += Math.max(0, dearestUsd - (spent() - paid));
       const { usage, telemetry } = error instanceof LlmResponseError ? error : {};
       note({ usage, telemetry, error: error instanceof Error ? error.message : String(error) });
       if (again || turn === args.maxTurns || !broken || !PASSING[broken.kind]) throw error;
@@ -464,7 +472,6 @@ export async function runProviderGenesis(
     }
     again = false;
     message = undefined;
-    dearestUsd = Math.max(dearestUsd, spent() - paid);
     note(response);
     const other = [...replies.models].find((model) => model !== args.model);
     if (other)
@@ -512,7 +519,7 @@ export async function runProviderGenesis(
       });
     }
     conversation.appendToolResults(results);
-    keep(spent());
+    keep(replies.spentUsd);
   }
 }
 

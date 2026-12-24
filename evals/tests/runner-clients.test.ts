@@ -123,7 +123,7 @@ for (const shape of ["anthropic", "openai"] as const)
           template: "test",
           tracePath: "unused",
           maxTurns: 3,
-          budgetUsd: 1,
+          budgetUsd: 10,
           ...(effort === undefined ? {} : { effort }),
         },
         "Create an opening.",
