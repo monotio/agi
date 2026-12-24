@@ -45,13 +45,20 @@ export function copyProjectDocuments(
   );
 }
 
+/** A plain loop: a large project compares megabytes for every letter typed. */
+export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 export function sameProjectContent(
   a: ProjectContent | null | undefined,
   b: ProjectContent | null | undefined,
 ): boolean {
   if (a == null || b == null) return a == null && b == null;
   if (typeof a === "string" || typeof b === "string") return a === b;
-  return a.length === b.length && a.every((byte, index) => byte === b[index]);
+  return sameBytes(a, b);
 }
 
 export function diffProjectDocuments(

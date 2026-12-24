@@ -50,6 +50,7 @@ import { buildView, parseView, type BuildViewInput } from "../view/view.ts";
 import { validateAuthoringState, type AuthoringState } from "./authoringState.ts";
 import { buildObjectFile, readInventoryObjects } from "./inventory.ts";
 import { captureProjectBuild } from "./projectBuild.ts";
+import { sameBytes } from "./projectContent.ts";
 import { compileProjectLogic } from "./projectLogic.ts";
 
 type DocumentContent = string | Uint8Array;
@@ -175,10 +176,6 @@ function describeKey(key: DocumentKey): string {
     default:
       return "document";
   }
-}
-
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, index) => byte === b[index]);
 }
 
 function sameDocumentContent(
@@ -972,12 +969,14 @@ export function compileProjectDocuments(
 
   // Resolve every desired payload before touching the container; a rejected
   // document leaves the staged image (and both caller arguments) untouched.
-  const desired = new Map<string, { kind: ResourceKind; num: number; payload: Uint8Array }>();
+  const desired = new Set<string>();
+  const changes: { kind: ResourceKind; num: number; payload: Uint8Array | null }[] = [];
   const sources: Record<string, string> = {};
   for (const [key, content] of documents) {
     const documentKey = classifyDocumentKey(key);
     if (documentKey.type !== "resource") continue;
     const { kind, num } = documentKey;
+    const current = indexedPayload(container, kind, num);
     let payload: Uint8Array;
     try {
       if (typeof content === "string") {
@@ -989,7 +988,6 @@ export function compileProjectDocuments(
         if (kind === "logic") sources[String(num)] = content;
       } else {
         payload = content;
-        const current = indexedPayload(container, kind, num);
         // Unchanged imported bytes stay opaque; a new or changed native payload
         // must pass the family's existing structural validation.
         if (current === undefined || !sameBytes(current, content))
@@ -1001,12 +999,7 @@ export function compileProjectDocuments(
     } catch (error) {
       throw new ProjectDocumentCompileError(key, error);
     }
-    desired.set(key, { kind, num, payload });
-  }
-
-  const changes: { kind: ResourceKind; num: number; payload: Uint8Array | null }[] = [];
-  for (const { kind, num, payload } of desired.values()) {
-    const current = indexedPayload(container, kind, num);
+    desired.add(key);
     if (current === undefined || !sameBytes(current, payload)) changes.push({ kind, num, payload });
   }
   for (const kind of RESOURCE_KINDS) {

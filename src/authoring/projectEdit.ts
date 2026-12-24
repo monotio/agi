@@ -11,13 +11,17 @@ import {
   ProjectDocumentCompileError,
   readBindingsDocument,
   readMusicDocument,
-  readWordsDocument,
   projectDocumentErrorRow,
   untouchedLegacyLogicKeys,
   untypedLogicBindings,
   type ProjectDocumentsCompile,
 } from "./projectDocuments.ts";
-import type { ProjectApplication, ProjectModel, ProjectProposal } from "./projectModel.ts";
+import type {
+  ProjectApplication,
+  ProjectImage,
+  ProjectModel,
+  ProjectProposal,
+} from "./projectModel.ts";
 import { pruneWorldLaunches, readWorldLaunches } from "./launches.ts";
 import { roomEntryProblem } from "../runtime/roomEntry.ts";
 import { readInventoryObjects } from "./inventory.ts";
@@ -27,7 +31,7 @@ import { inspectProjectReferences } from "./projectReferences.ts";
 import { inspectProjectRemoval, PROJECT_RESOURCE_KEY } from "./projectRemoval.ts";
 import { inspectProjectDocumentDependencies } from "./projectSelection.ts";
 import { createProjectLogicLanguageSnapshot } from "./projectLanguage.ts";
-import { parseWordsTok, buildWordsTok } from "../logic/words.ts";
+import { projectDictionary } from "./projectLogicText.ts";
 import { projectDiagnosticRanges } from "./projectDiagnosticRange.ts";
 import { jsonSourceRange } from "./jsonSourceRange.ts";
 
@@ -67,6 +71,34 @@ export interface PreparedProjectEdit {
   readonly diagnostics: readonly ProjectEditDiagnostic[];
   readonly dependencies: Readonly<Record<string, readonly string[]>>;
   readonly removedResources: readonly string[];
+}
+
+type ReferenceDiagnostic = ReturnType<typeof inspectProjectReferences>["diagnostics"][number];
+/**
+ * Matches one broken use before and after an edit, independent of byte offsets
+ * shifted by an otherwise harmless code edit.
+ */
+const referenceMarker = (diagnostic: ReferenceDiagnostic): string =>
+  JSON.stringify([diagnostic.document, diagnostic.code, diagnostic.command, diagnostic.message]);
+
+/** The broken uses an image already had. Every letter typed over one image asks for them again. */
+const existingDamage = new WeakMap<ProjectImage, ReadonlyMap<string, number>>();
+function readExistingDamage(image: ProjectImage): ReadonlyMap<string, number> {
+  let damage = existingDamage.get(image);
+  if (damage) return damage;
+  const profile = PROFILES[image.identity.profileId];
+  const bindings = image.documents()["bindings"];
+  const counts = new Map<string, number>();
+  for (const diagnostic of inspectProjectReferences({
+    container: openContainer(image.files(), { profile }),
+    profile,
+    bindings: readBindingsDocument(typeof bindings === "string" ? bindings : "{}"),
+  }).diagnostics) {
+    const marker = referenceMarker(diagnostic);
+    counts.set(marker, (counts.get(marker) ?? 0) + 1);
+  }
+  existingDamage.set(image, (damage = counts));
+  return damage;
 }
 
 let capturingUntypedReplay = false;
@@ -146,21 +178,14 @@ export function prepareProjectEdit(input: {
     } catch (error) {
       throw new ProjectDocumentCompileError("bindings", error);
     }
-    const words = documents["words"];
-    let dictionary: Map<string, number> = new Map();
+    let dictionary: ReadonlyMap<string, number> = new Map();
     if (
       Object.entries(documents).some(
         ([key, value]) => key.startsWith("logic:") && typeof value === "string",
       )
     ) {
       try {
-        dictionary = new Map<string, number>(
-          words
-            ? parseWordsTok(
-                typeof words === "string" ? buildWordsTok(readWordsDocument(words)) : words,
-              ).map(({ word, id }) => [word, id])
-            : [],
-        );
+        dictionary = projectDictionary(documents);
       } catch (error) {
         throw new ProjectDocumentCompileError("words", error);
       }
@@ -270,39 +295,21 @@ export function prepareProjectEdit(input: {
       }
     }
     dependencies = inspectProjectDocumentDependencies({ documents, profileId: input.profileId });
-    const beforeBindings = before["bindings"];
-    const baseline = inspectProjectReferences({
-      container: openContainer(new Map(Object.entries(files)), { profile }),
-      profile,
-      bindings: readBindingsDocument(typeof beforeBindings === "string" ? beforeBindings : "{}"),
-      allowMissingRooms: input.policy.allowMissingRooms === true,
-    });
     const references = inspectProjectReferences({
       container: openContainer(compiled.files(), { profile }),
       profile,
       bindings,
       allowMissingRooms: input.policy.allowMissingRooms === true,
     });
-    // Match diagnostic multiplicity, independent of byte offsets shifted by an
-    // otherwise harmless code edit. Additional broken uses are new damage.
-    const marker = (diagnostic: (typeof references.diagnostics)[number]): string =>
-      JSON.stringify([
-        diagnostic.document,
-        diagnostic.code,
-        diagnostic.command,
-        diagnostic.message,
-      ]);
-    const existing: Record<string, number> = Object.create(null);
-    for (const diagnostic of baseline.diagnostics) {
-      const key = marker(diagnostic);
-      existing[key] = (existing[key] ?? 0) + 1;
-    }
+    // Match multiplicity: additional broken uses are new damage.
+    const existing = new Map<string, number>(base && readExistingDamage(base));
     for (const diagnostic of references.diagnostics) {
       // Computed dispatch is ordinary AGI; the reference index retains its details.
       if (diagnostic.code === "unresolved-reference") continue;
-      const key = marker(diagnostic);
-      const preExisting = (existing[key] ?? 0) > 0;
-      if (preExisting) existing[key] = existing[key]! - 1;
+      const marker = referenceMarker(diagnostic);
+      const known = existing.get(marker) ?? 0;
+      const preExisting = known > 0;
+      if (preExisting) existing.set(marker, known - 1);
       diagnostics.push({
         ...sourceRange(diagnostic),
         ...(diagnostic.document === "bindings" &&
@@ -380,7 +387,7 @@ export function prepareProjectEdit(input: {
         references: documents["references"],
         drafts: unselectedDrafts,
         savedBindings: readBindingsDocument(
-          typeof beforeBindings === "string" ? beforeBindings : "{}",
+          typeof before["bindings"] === "string" ? before["bindings"] : "{}",
         ),
         profile,
       })) {
