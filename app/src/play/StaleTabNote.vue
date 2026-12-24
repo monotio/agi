@@ -34,7 +34,7 @@ async function reload(): Promise<void> {
       size="sm"
       data-testid="removed-tab-download"
       :disabled="exportBusy"
-      @click="onExportAgiZip(true, true)"
+      @click="onExportAgiZip(true, 'project')"
     >
       Download game
     </UiButton>
@@ -52,7 +52,7 @@ async function reload(): Promise<void> {
       Changed in another tab. Editing is paused. Download your unsaved edits, then reload.
     </span>
     <UiButton size="sm" @click="editor.downloadUnsavedEdits">Download unsaved edits</UiButton>
-    <UiButton size="sm" @click="onExportAgiZip(true, true)">Download game</UiButton>
+    <UiButton size="sm" @click="onExportAgiZip(true, 'project')">Download game</UiButton>
     <UiButton size="sm" @click="reload">Reload</UiButton>
     <UiButton size="sm" @click="engine.ejectGame()">Exit</UiButton>
   </UiToast>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ICONS, type IconName } from "./icons.ts";
 
+/** One icon from icons.ts in the colour of the text around it, silent to screen readers. */
 const { size = 20, strokeWidth = 2 } = defineProps<{
   name: IconName;
   size?: number;

@@ -97,6 +97,8 @@ export interface AgentSessionState {
    * profile + seed content identity. Session-scoped, shared across forks.
    */
   readonly testEvidence: Map<string, { outcome: unknown; result: AgentToolResult }>;
+  /** VIEW sources refused only for mistakes inside cels, by view number, awaiting those cels. */
+  readonly refusedViews: Map<number, string>;
   /**
    * write_picture calls made per picture number this session. The harness
    * reports the revision number for continuity across edits.
@@ -140,6 +142,7 @@ export function createAgentSessionState(
     genesisComplete: false,
     diagnostics: new Map<string, AgentToolResult>(),
     testEvidence: new Map<string, { outcome: unknown; result: AgentToolResult }>(),
+    refusedViews: new Map<number, string>(),
     pictureRounds: new Map<number, number>(),
     getFiles() {
       const files = new Map<string, Uint8Array>(container.files);
@@ -178,8 +181,10 @@ export function assembleAuthoredLogic(
     readonly sources: Pick<AgentSourceStore, "words">;
   },
   source: string,
+  stored?: Uint8Array,
 ) {
   return compileProjectLogic(source, {
+    stored,
     profile: session.profile,
     bindings: session.authoring.bindings,
     dictionary: session.sources.words,
@@ -195,7 +200,7 @@ export function authoredLogicSource(session: AgentSessionState, num: number): st
   const payload = session.container.getResource("logic", num);
   if (authored === undefined || !payload) return undefined;
   try {
-    const compiled = assembleAuthoredLogic(session, authored).payload;
+    const compiled = assembleAuthoredLogic(session, authored, payload).payload;
     if (compiled.length !== payload.length) return undefined;
     for (let index = 0; index < compiled.length; index++)
       if (compiled[index] !== payload[index]) return undefined;

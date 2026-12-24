@@ -21,9 +21,13 @@ export function forkAgentState(source: AgentSessionState): AgentSessionState {
   next.finishTestsBase = source.finishTestsBase;
   next.finishTestsStatus = source.finishTestsStatus;
   next.finishTestsNotes = source.finishTestsNotes;
-  // Diagnostic artifacts are session-scoped and append-only: forks share them
-  // so a projected result stays retrievable no matter which candidate ran.
-  Object.assign(next, { diagnostics: source.diagnostics, testEvidence: source.testEvidence });
+  // Session-scoped memory: forks share it, so a projected result stays retrievable
+  // and a refused view correctable no matter which candidate ran.
+  Object.assign(next, {
+    diagnostics: source.diagnostics,
+    testEvidence: source.testEvidence,
+    refusedViews: source.refusedViews,
+  });
   for (const [num, count] of source.pictureRounds) next.pictureRounds.set(num, count);
   return next;
 }

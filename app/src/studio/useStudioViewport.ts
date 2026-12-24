@@ -55,8 +55,8 @@ export function useStudioViewport(
   panes: MaybeRefOrGetter<number>,
   /** One pane of other content than the picture (VIEW editor's cel), and its largest zoom. */
   content?: { readonly size: MaybeRefOrGetter<PaneContent>; readonly max: number },
-  /** Embedded pictures also fit narrow editor panels at fractional zoom. */
-  fluidPicture?: MaybeRefOrGetter<boolean>,
+  /** Embedded pictures fit at fractional zoom, with this much of the stage free around them. */
+  pictureInset?: MaybeRefOrGetter<number>,
 ) {
   const maxZoom = content?.max ?? MAX_ZOOM;
   const size = ref({ width: 0, height: 0 });
@@ -102,21 +102,22 @@ export function useStudioViewport(
     onWatcherCleanup(() => query.removeEventListener("change", update));
   });
 
-  const fit = computed(() =>
-    toValue(fluidPicture)
+  const fit = computed(() => {
+    const inset = toValue(pictureInset);
+    return inset !== undefined
       ? Math.max(
           0.1,
           Math.min(
             maxZoom,
-            (size.value.width - 2 * STAGE_INSET - PANE_GAP * (toValue(panes) - 1)) /
+            (size.value.width - 2 * inset - PANE_GAP * (toValue(panes) - 1)) /
               (320 * toValue(panes)),
-            (size.value.height - 2 * STAGE_INSET) / 168,
+            (size.value.height - 2 * inset) / 168,
           ),
         )
       : content
         ? contentFitZoom(size.value.width, size.value.height, toValue(content.size), maxZoom)
-        : paneFitZoom(size.value.width, size.value.height, toValue(panes)),
-  );
+        : paneFitZoom(size.value.width, size.value.height, toValue(panes));
+  });
   const zoom = computed(() => override.value ?? fit.value);
   const viewport = computed<Viewport>(() => ({
     zoom: zoom.value,

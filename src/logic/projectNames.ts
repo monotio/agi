@@ -1,7 +1,7 @@
 /** Named resources and game state share authored uses with the LOGIC language server. */
 import { createProjectLogicLanguageSnapshot } from "../authoring/projectLanguage.ts";
 import { PROFILES } from "../runtime/profile.ts";
-import { analyzeLogicSyntax } from "./syntax.ts";
+import { analyzeLogicSyntax, changesVariable } from "./syntax.ts";
 import { rangeAt, type Range } from "./lspTypes.ts";
 import type { LogicLanguageProject } from "./lspServer.ts";
 import { BINDING_KINDS } from "./languageOperands.ts";
@@ -133,7 +133,7 @@ export function projectOperandInfos(project: LogicLanguageProject): BindingInfo[
       );
       const call = frames.at(-1);
       const changed =
-        syntax.tokens[index + 1]?.text === "=" ||
+        changesVariable(syntax.tokens[index + 1]) ||
         (call && Object.hasOwn(WRITES, call.name) && WRITES[call.name]!.includes(call.parameter));
       for (const info of matches)
         info.uses.push({

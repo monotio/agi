@@ -11,6 +11,9 @@ Choose a guide for the task you want to do.
 ## Guides
 
 - [The Create workspace](create.md): editors, Launches, debugging and keys.
+- [LOGIC cookbook](logic-cookbook.md): recipes to paste, from picking up an object to a timer.
+- [Existing games and troubleshooting](existing-games.md): look inside a game, and fix sound, storage
+  or a refused key.
 - [Building with AI](ai.md): providers, budgets, Create with AI and the agent.
 
 ## How-to
@@ -25,20 +28,19 @@ Choose a guide for the task you want to do.
 
 ## Reference
 
-- [Feature list](features.md): what's built, on one page.
 - [LOGIC language and commands](logic-language.md).
 - [Keyboard shortcuts](create.md#keyboard-shortcuts); **Help → Keyboard
   shortcuts** in the app lists the registered keys.
-- [File formats and versioning](../CONTRIBUTING.md#how-it-fits-together), including
+- [File formats and versioning](architecture.md#how-it-fits-together), including
   the [release contract](../AGENTS.md#release-contract).
 - [CLI scripts](scripts.md) and [npm scripts](../CONTRIBUTING.md#commands).
 - [Security and data flow](../SECURITY.md).
 
 ## Explanation
 
-- [Architecture](../CONTRIBUTING.md#how-it-fits-together): engine and worker,
+- [Architecture](architecture.md): engine and worker,
   ProjectModel, ProjectSession, History, workspace and agent review.
-- [Loading by activity](../CONTRIBUTING.md#commands): Home, Play, Create editors,
+- [Loading by activity](architecture.md#loading-by-activity): Home, Play, Create editors,
   agent and debugger.
 - [Fidelity method and findings](fidelity.md).
 - [Authoring evaluations](../evals/README.md) and [media gallery](media/README.md).

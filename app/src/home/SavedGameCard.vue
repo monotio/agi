@@ -184,7 +184,7 @@ function play(): void {
 /** Remove game deletes everything stored for the game: it asks first. */
 const confirmRemove = ref(false);
 
-/** Download… asks which file: the project or the playable game. */
+/** Download… asks which file. */
 const confirmDownload = ref(false);
 const cardUnbuiltExits = ref<UnbuiltRoomExit[]>([]);
 const cardScanStatus = ref<"pending" | "complete" | "incomplete" | "failed">("pending");
@@ -377,14 +377,14 @@ function openDetails(): void {
         :unbuilt-exits="cardUnbuiltExits"
         :scan-status="cardScanStatus"
         :error="libraryActionError"
-        @choose="(project) => onExportLibraryGame(game, project)"
+        @choose="(kind) => onExportLibraryGame(game, kind)"
         @closed="onDialogClosed"
       />
       <RemoveGameDialog
         v-model:open="confirmRemove"
         :title
         :download-disabled="exportBusy"
-        @download="onExportLibraryGame(game, true)"
+        @download="onExportLibraryGame(game, 'project')"
         @remove="remove"
       />
     </template>

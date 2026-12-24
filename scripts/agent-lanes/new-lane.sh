@@ -24,7 +24,8 @@ copy_primary_node_modules() {
   [ -d "$root/node_modules" ] || return 1
   [ ! -L "$root/node_modules" ] || return 1
   [ -f "$root/node_modules/.package-lock.json" ] || return 1
-  [ ! -e "$root/app/node_modules" ] && [ ! -L "$root/app/node_modules" ] || return 1
+  # An app with packages of its own needs an install. `ls` skips the caches that Vite keeps there.
+  [ -z "$(ls "$root/app/node_modules" 2>/dev/null)" ] || return 1
   node - "$root" "$worktree" >/dev/null 2>&1 <<'NODE' || return 1
 const assert = require("node:assert/strict");
 const { existsSync, lstatSync, readdirSync, readFileSync } = require("node:fs");
@@ -32,11 +33,14 @@ const { join } = require("node:path");
 
 try {
   const [sourceRoot, targetRoot] = process.argv.slice(2);
-  for (const manifest of ["package.json", join("app", "package.json"), "package-lock.json"]) {
-    const source = readFileSync(join(sourceRoot, manifest));
-    const target = readFileSync(join(targetRoot, manifest));
-    if (!source.equals(target)) throw new Error(`${manifest} differs`);
-  }
+  // The project's own version and scripts say nothing about the installed packages.
+  const packagesOf = (root, manifest) => {
+    const { version, scripts, ...rest } = JSON.parse(readFileSync(join(root, manifest), "utf8"));
+    for (const own of ["", "app"]) delete rest.packages?.[own]?.version;
+    return rest;
+  };
+  for (const manifest of ["package.json", join("app", "package.json"), "package-lock.json"])
+    assert.deepStrictEqual(packagesOf(sourceRoot, manifest), packagesOf(targetRoot, manifest));
   const lock = JSON.parse(readFileSync(join(targetRoot, "package-lock.json"), "utf8"));
   const hidden = JSON.parse(
     readFileSync(join(sourceRoot, "node_modules/.package-lock.json"), "utf8"),
@@ -92,6 +96,14 @@ NODE
     return 1
   fi
   mv "$tmp" "$worktree/node_modules"
+  # ESLint names the checked files by their full path in the cache that came along.
+  node - "$root" "$worktree" <<'NODE'
+const { existsSync, readFileSync, writeFileSync } = require("node:fs");
+const [from, to] = process.argv.slice(2);
+const file = `${to}/node_modules/.cache/eslint.json`;
+if (existsSync(file))
+  writeFileSync(file, readFileSync(file, "utf8").replaceAll(`"${from}/`, `"${to}/`));
+NODE
 }
 
 [ "$#" -ge 1 ] && [ "$#" -le 2 ] || fail 'Usage: new-lane.sh <name> [base]'

@@ -19,6 +19,7 @@ import {
   useTemplateRef,
 } from "vue";
 import GameDownloadDialog from "../home/GameDownloadDialog.vue";
+import type { DownloadKind } from "../library/downloadName.ts";
 import { useLogicFormatSettings } from "../settings/logicFormat.ts";
 import { useAmigaRegion } from "../settings/amigaRegion.ts";
 import { usePcDisplay } from "../settings/pcDisplay.ts";
@@ -53,7 +54,7 @@ const emit = defineEmits<{
   "update:crtAmount": [value: number];
   "update:originalAspect": [value: boolean];
   "update:debugOpen": [value: boolean];
-  "export-zip": [project: boolean];
+  "export-zip": [kind: DownloadKind];
   "start-over": [];
   /** Open Developer activity, which no screen keeps on the page. */
   "developer-activity": [];
@@ -374,7 +375,7 @@ defineExpose({ toggle, close, open });
           :disabled="state.powerUp.busy"
           @click="openDownload"
         >
-          <span>Download…<small>Project file or the playable game</small></span>
+          <span>Download…<small>Project file, playable game or source files</small></span>
         </button>
         <button
           type="button"
@@ -533,7 +534,7 @@ defineExpose({ toggle, close, open });
     :scan-status="downloadScanStatus"
     :can-seal-exits="currentGame()?.installed === false"
     test-id="settings-download-dialog"
-    @choose="(project) => emit('export-zip', project)"
+    @choose="(kind) => emit('export-zip', kind)"
     @seal-exits="onSealUnbuiltExits"
     @closed="onDownloadClosed"
   />

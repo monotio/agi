@@ -735,6 +735,10 @@ export function useWorkspaceSession(input: {
     /needs a LOGIC to (enter|re-enter)/.test(editor.error.value),
   );
   const buildErrorNotice = computed(() => buildErrorLocation.value?.message === editor.error.value);
+  const restartMessage = ref("");
+  const restartNotice = computed(
+    () => !!editor.error.value && restartMessage.value === editor.error.value,
+  );
   function refuseBuild(problem: ProjectEditDiagnostic): void {
     const document = problem.document;
     const message = `${document.replace(":", " ").toUpperCase()} has errors. Fix them to update the game.`;
@@ -849,19 +853,23 @@ export function useWorkspaceSession(input: {
       const result = await owner.update(changes, restartRoom, restartRoom ? launch : undefined);
       requireConnection(active);
       if (!["committed", "unchanged", "draft"].includes(result.status)) {
-        editor.problemCount.value = Math.max(
-          1,
-          result.diagnostics.filter((entry) => entry.severity === "error").length,
-        );
-        const first = result.diagnostics.find((entry) => entry.severity === "error");
+        // A change that needs a fresh room is no problem in the game: Problems has no row for it.
+        const errors = result.diagnostics.filter((entry) => entry.severity === "error");
+        if (errors.length) editor.problemCount.value = errors.length;
+        const [first] = errors;
+        const reason = "reason" in result && typeof result.reason === "string" ? result.reason : "";
+        // The notice stands above an open part; on a phone the list of parts would cover it.
+        const changed = changes.find(({ content }) => content !== null);
+        if (!first && !editor.selected.value && changed) {
+          editor.open(changed.key);
+          editor.partsOpen.value = false;
+        }
         if (first) refuseBuild(first);
+        else if (result.status === "refused" && reason) editor.error.value = reason;
         else
-          editor.error.value =
-            "reason" in result && typeof result.reason === "string"
-              ? result.status === "refused"
-                ? result.reason
-                : `${result.reason.replace(/[.]+$/, "")}. Choose Update and restart.`
-              : "The game needs a fresh room. Choose Update and restart.";
+          editor.error.value = restartMessage.value = reason
+            ? `${reason.replace(/[.]+$/, "")}. Choose Update and restart.`
+            : "The game needs a fresh room. Choose Update and restart.";
         return;
       }
       await saveUpdate();
@@ -1474,6 +1482,7 @@ export function useWorkspaceSession(input: {
     buildErrorLocation,
     missingRoomNotice,
     buildErrorNotice,
+    restartNotice,
     container,
     revision,
     files,

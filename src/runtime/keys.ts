@@ -4,6 +4,7 @@
  * either an ASCII character in the low byte or an extended BIOS scan code in
  * the high byte with a zero low byte; the two encodings never mix.
  */
+import { DEFAULT_V2_PROFILE, profileById } from "./profile.ts";
 
 /** ASCII characters and extended BIOS key words the input protocol names. */
 export const AGI_KEY = {
@@ -77,15 +78,6 @@ export const KEYPAD_DIRECTION_WORDS: Record<number, number> = {
   0xf400: 7,
   0xf700: 8,
 };
-
-/**
- * Whether unmodified Keypad 5 stops ego (0xf500, direction 0). The INT 9
- * hooks of 2.272 and later post it; 2.001, 2.089 and 2.230 have neither the
- * hook check nor a keypad-5 table entry (docs/fidelity.md F-IN-07).
- */
-export function hasKeypadStop(profileId: string | null | undefined): boolean {
-  return profileId !== "2.001" && profileId !== "2.089" && profileId !== "2.230";
-}
 
 /**
  * The keypad/joystick duplicates of the accept/cancel keys:
@@ -246,7 +238,7 @@ function eventLetter(event: PlatformKeyEvent): string | undefined {
  * Translate a keyboard event into the profile's native 16-bit AGI key word
  * (docs/fidelity.md "Original input, menu and modal handling"):
  * - Unmodified Keypad 5 -> 0xf500 (direction 0 stop) on 2.272+, Amiga and
- *   IIgs; ignored on 2.001, 2.089 and 2.230 (`hasKeypadStop`).
+ *   IIgs; ignored on 2.001, 2.089 and 2.230 (`AgiProfile.keypadStop`).
  * - Amiga (2.082 h78+0x340/h79, 2.176..2.333 h106+0x358/h107): Help -> F1
  *   (0x3b00), Alt+Help -> 0xff00, Delete -> 0x7f, Ctrl+X -> 0x03 on 2.176+,
  *   Alt+letter/digit/F-key scan words, and Amiga (metaKey) bit 8 (| 0x0100).
@@ -259,6 +251,7 @@ export function translatePlatformKey(
   profileId?: string | null,
 ): number | undefined {
   if (event.isComposing) return undefined;
+  const profile = profileById(profileId) ?? DEFAULT_V2_PROFILE;
   // AltGr is native text entry; do not treat Ctrl+Alt as an Alt shortcut.
   if (event.altKey && event.ctrlKey) return undefined;
 
@@ -271,7 +264,7 @@ export function translatePlatformKey(
     !event.shiftKey &&
     (event.code === "Numpad5" || (isKeypad && (event.key === "5" || event.key === "Clear")))
   ) {
-    return hasKeypadStop(profileId) ? 0xf500 : undefined;
+    return profile.keypadStop ? 0xf500 : undefined;
   }
 
   if (
@@ -280,13 +273,13 @@ export function translatePlatformKey(
     !event.ctrlKey &&
     !event.metaKey &&
     !event.shiftKey &&
-    (profileId === "iigs-1.014" || profileId?.startsWith("amiga-"))
+    profile.presentation !== "pc"
   ) {
     const digit = event.code?.match(/^Numpad([1-9])$/)?.[1] ?? event.key;
     if (/^[1-9]$/.test(digit)) return (0xf0 + Number(digit)) << 8;
   }
 
-  if (profileId === "iigs-1.014") {
+  if (profile.presentation === "iigs") {
     if (event.metaKey) return undefined;
     if (event.ctrlKey) {
       const letter = eventLetter(event);
@@ -317,13 +310,13 @@ export function translatePlatformKey(
     );
   }
 
-  if (profileId !== undefined && profileId !== null && profileId.startsWith("amiga-")) {
+  if (profile.presentation === "amiga") {
     const withMeta = (word: number | undefined): number | undefined =>
       word !== undefined && word !== 0 && event.metaKey ? word | 0x0100 : word;
     if (event.ctrlKey) {
       let letter = eventLetter(event);
       if (!letter) return undefined;
-      if (profileId !== "amiga-2.082" && letter === "X") letter = "C";
+      if (profile.ctrlXPostsCtrlC && letter === "X") letter = "C";
       return withMeta(letter.charCodeAt(0) - 0x40);
     }
     if (event.altKey) {

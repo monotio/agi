@@ -1022,7 +1022,10 @@ test("F-VIEWS-11: show.obj on a descriptionless view (vdesc == 0) prints the raw
     const engine = new Engine(container, host, DICT, { profile });
     engine.tick();
     assert.equal(engine.modalKind, "showObj", `${id}: opens showObj modal`);
-    const expectedRow = profile.presentation === "amiga" ? 2 : 3;
+    // One line, centered as print centers it (docs/fidelity.md, F-VIEWS-13): 1 + ((20 - 2) >> 1)
+    // = 10 below the picture's first row, which is row 0 on the Amiga and row 1 elsewhere. 2.001
+    // counts from 19, one row higher.
+    const expectedRow = profile.presentation === "amiga" || id === "2.001" ? 10 : 11;
     assert.equal(
       engine.textRow(expectedRow).trim(),
       "AB#",

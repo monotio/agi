@@ -17,7 +17,6 @@ const RUNTIME_ENGINE = join("src", "runtime", "engine.ts");
 
 const PURE_CODEC_ENTRIES = [
   join("app", "src", "project", "gameStorage.ts"),
-  join("app", "src", "project", "projectDrafts.ts"),
   join("app", "src", "archive", "projectArchive.ts"),
   join("app", "src", "archive", "projectArchiveWriter.ts"),
   join("src", "authoring", "projectRecoveryCodec.ts"),

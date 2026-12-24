@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { providerReply } from "../../test/provider-stream.ts";
 import { expect, test } from "./test.ts";
 import { createContainer } from "../../src/container/container.ts";
@@ -184,7 +185,7 @@ test("unknown spend sends without guessing a price in the real assistant", async
   await enterCreateMode(page);
   await openWorkspaceAgent(page);
   // Simulate a selectable model whose price has not yet been verified.
-  const modelModule = `/@fs${new URL("../../src/agent/modelEffort.ts", import.meta.url).pathname}`;
+  const modelModule = `/@fs${fileURLToPath(new URL("../../src/agent/modelEffort.ts", import.meta.url))}`;
   await page.evaluate(async (path) => {
     const { MODEL_CAPABILITIES } = await import(path);
     delete MODEL_CAPABILITIES["gpt-6.2-sol"].price;

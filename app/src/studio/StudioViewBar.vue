@@ -37,7 +37,7 @@ const SHOWS = [
 
 <template>
   <div v-if="lens !== 'visual'" class="view-bar" role="toolbar" aria-label="View">
-    <ActionMenu v-if="fold >= 3" label="View">
+    <ActionMenu v-if="fold >= 3" label="View" button-size="sm">
       <button
         v-for="choice in MODES"
         :key="choice.value"
@@ -108,10 +108,11 @@ const SHOWS = [
   background: transparent;
 }
 .view-bar :deep(.ui-seg__item) {
-  min-height: calc(var(--control-h) - 8px);
+  min-height: calc(var(--bar-control) - 8px);
   font-weight: var(--weight-bold);
 }
 .view-bar__toggle {
+  min-height: var(--bar-control);
   padding: 0 var(--space-3);
   font-size: var(--text-sm);
 }

@@ -8,7 +8,7 @@ const NOTES_TOOL: ToolDefinition = {
   name: "write_notes",
   description: toolDescription(
     "write_notes",
-    "Replace the game notes with one lesson per line. Update existing lessons rather than duplicating them. Include the notes in the coordinated change set.",
+    "Replace the game notes with `text`, one lesson per line. Update existing lessons rather than duplicating them. Include the notes in the coordinated change set.",
   ),
   parameters: parameterDescriptions("write_notes", {
     type: "object",
@@ -90,7 +90,7 @@ export const WORKSPACE_AGENT_TOOLS: readonly ToolDefinition[] = [
           ...tool,
           description: toolDescription(
             "propose_changes",
-            "Offer one coordinated change set of complete document replacements or deletions. Include all affected references. Native resource tools and game notes are combined with these changes and the whole project is validated. Review keeps the proposal for approval; Auto-approve admits valid game edits and new tests immediately as their own History commits. Edits or deletions of existing tests always require creator review. Later tools read the admitted project.",
+            "Offer one coordinated change set of complete document replacements or deletions. Include all affected references. Native resource tools and game notes are combined with these changes and the whole project is validated. The proposal waits for the creator's Apply; when changes apply automatically, valid game edits and new tests are admitted immediately as their own History commits. Edits or deletions of existing tests always require creator review. Later tools read the admitted project.",
           ),
         }
       : tool,

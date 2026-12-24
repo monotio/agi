@@ -79,6 +79,60 @@ describe("agent tools", () => {
     assert.ok(res.error?.includes("Assembler error in logic 1"));
   });
 
+  /** The problems one refused write_logic lists, as line, column and text. */
+  function logicProblems(source: string, words: string[] = ["look"]) {
+    const session = createAgentSessionState();
+    executeAgentTool(session, "write_words", { words });
+    const res = executeAgentTool(session, "write_logic", { room: 2, source });
+    assert.equal(res.success, false);
+    assert.equal(session.container.getResource("logic", 2), null);
+    const lines = (res.error ?? "")
+      .replace("Assembler error in logic 2. ", "")
+      .split("\n")
+      .slice(0, -1)
+      .map((line) => line.replace(/ \((?:known|check).*/, ""));
+    return { res, lines };
+  }
+
+  it("lists every mistake in a LOGIC, each at its own place", () => {
+    const { res, lines } = logicProblems(
+      [
+        'if (said("pick", "lock")) {',
+        "  ignore.objects(o1);",
+        '  print("Click.");',
+        "}",
+        'if (said("look", "lock") || said("swim")) { set(f5, f6); }',
+        "set(door_open);",
+        "position(o1, 300, 20);",
+        "return;",
+      ].join("\n"),
+    );
+    assert.deepEqual(lines, [
+      "6:5: Nothing is named door_open.",
+      "1:10: word 'pick' is not in the dictionary",
+      "1:18: word 'lock' is not in the dictionary",
+      "2:3: unknown action 'ignore.objects' or action not available in profile 2.936",
+      "5:34: word 'swim' is not in the dictionary",
+      "5:45: action 'set' takes 1 operand(s), got 2",
+      "7:14: byte value out of range 0..255 in action 'position'",
+    ]);
+    // Both kinds of repair are named, once each.
+    assert.equal(res.error?.match(/Use read_words/g)?.length, 1);
+    assert.equal(res.error?.match(/Use read_command_reference/g)?.length, 1);
+    assert.match(JSON.stringify(res.details), /"ignore\.objs"/);
+  });
+
+  it("stops at a mistake in the block structure instead of guessing what follows", () => {
+    assert.deepEqual(
+      logicProblems('if (isset(f5)) {\n  print("a");\n\nbad.command(o1);\nreturn;').lines,
+      ["5:8: unterminated block"],
+    );
+    assert.deepEqual(
+      logicProblems('if (isset(f5)) print("a");\nelse { print("b"); }\nreturn;').lines,
+      ["1:16: expected {, got 'print'"],
+    );
+  });
+
   it("completes full genesis authoring cycle through tool calls", () => {
     const session = createAgentSessionState();
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, useTemplateRef, watch } from "vue";
 import { monaco } from "./monacoLanguage.ts";
+import { CODE_THEME } from "./monacoTheme.ts";
 const props = defineProps<{
   before: string;
   after: string;
@@ -16,7 +17,7 @@ onMounted(() => {
   original = monaco.editor.createModel(props.before, "plaintext");
   modified = monaco.editor.createModel(props.after, "plaintext");
   editor = monaco.editor.createDiffEditor(host.value!, {
-    theme: "vs-dark",
+    theme: CODE_THEME,
     readOnly: true,
     renderSideBySide: props.sideBySide,
     // The caller decides between columns and one column, so the headings always match.

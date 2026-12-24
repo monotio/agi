@@ -358,7 +358,7 @@ for (const [width, height] of [
       animations: "disabled",
       scale: "css",
     });
-    const gameRow = tab.locator(":scope > table tr").filter({ hasText: "chime_done" });
+    const gameRow = tab.locator(".editor-frame__body > table tr").filter({ hasText: "chime_done" });
     await expect(gameRow).toBeVisible();
     await expect(gameRow).toContainText("Flag 204");
     const builtIn = tab.getByTestId("state-builtin");

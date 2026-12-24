@@ -394,9 +394,9 @@ async function cli(args: string[]): Promise<void> {
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   void cli(process.argv.slice(2)).catch((error: unknown) => {
-    process.stderr.write(
-      `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
-    );
+    // Input errors: a missing folder, a folder without a game, an existing target.
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`agi-language-server: ${message}\n`);
     process.exitCode = 1;
   });
 }

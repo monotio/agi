@@ -5,10 +5,10 @@
 AGENTS.md is the shared agreement for every coding agent. Change rules there, and keep this file
 to notes about working in Claude Code.
 
-- `npm run check` and the Playwright suites take minutes. Run them in the background and quote
-  the failing step when you report. Wait for them and for CI with the Bash tool's background mode
-  and its completion notice: a foreground sleep loop holds the session and costs a step each time
-  it returns.
+- `npm run gate`, `npm run check` and the Playwright suites take minutes. Run them in the
+  background and quote the failing step when you report. Wait for them and for CI with the Bash
+  tool's background mode and its completion notice: a foreground sleep loop holds the session and
+  costs a step each time it returns.
 - Background commands stop after two hours. Start long suites and delegated runs detached, save
   the PID, and wait with `while kill -0 "$pid"` or on an exact completion marker. A
   `pgrep -f <pattern>` loop can match its own command line and never end.
@@ -21,20 +21,20 @@ to notes about working in Claude Code.
   `AskUserQuestion`, naming the action and what it touches. Explain the denial and request approval;
   retry only after approval. Never work around it or leave it for the final summary.
 - "Ask expert" means use the `ask-expert` skill to build a consultation document of about 200 KB
-  for the owner to send. Give it a fixed output path and pass `--max-size=200` to its
-  `extract-code.js` calls. Include context, evidence, alternatives and numbered questions; report
-  the output path and size. Wait for the owner to bring back the answer; never predict it.
-- On macOS with zsh, `$name:r` and similar are modifiers, so write `${name}:refs/...`, and there
-  is no `timeout`. Confirm each `git push` succeeded before deleting a ref.
+  for the owner to send. Give it a fixed output path and pass `--budget-bytes 200000` to
+  `npm run skills:extract-context`. Include context, evidence, alternatives and numbered questions;
+  report the output path and size. Wait for the owner to bring back the answer; never predict it.
+- In zsh, `$name:r` and similar are modifiers, so write `${name}:refs/...`. Confirm each `git push`
+  succeeded before deleting a ref.
 - Write prose files with the file tool or a quoted heredoc (`<<'EOF'`); an unquoted heredoc runs
   backticked commands.
 - The main session is the orchestrator that AGENTS.md describes. Every step it takes rereads its
-  whole context, so follow the workflow targets in docs/agent-lanes.md and give detailed work to
-  a subagent or lane matched to the task:
-  - `fable` (Claude Fable 5.1): complex reasoning, deep design and cross-cutting fixes.
-  - `opus` (Claude Opus 5.5): UI design, engine and worker changes, hard diagnosis.
-  - `sonnet` (Claude Sonnet 5.5): well-specified fixes, tests and documentation.
-  - `haiku` (Claude Haiku 5.5): exploration, sweeps, reading long logs, reports and transcripts.
+  whole context, so follow the workflow targets in docs/agent-lanes.md. Do small jobs directly and
+  give large or independent ones to a subagent or lane matched to the task:
+  - `fable`: complex reasoning, deep design and cross-cutting fixes.
+  - `opus`: UI design, engine and worker changes, hard diagnosis.
+  - `sonnet`: well-specified fixes, tests and documentation.
+  - `haiku`: exploration, sweeps, reading long logs, reports and transcripts.
 - Lanes work in their own worktrees (`npm run lane:new -- <name>`) and run only the tests for what
   they touch; the orchestrator runs the full gate once per head, in the main checkout. Use
   `npm run lane:run -- [--read-only] <name> <preset> <brief>` (presets `sol-*`, `astra-*`,

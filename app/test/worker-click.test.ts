@@ -186,12 +186,28 @@ test("a PC canvas activation acknowledges only the modal the player pressed on",
   assert.deepEqual(ctx.run.input.clickQueue, []);
 });
 
-test("PC canvas activation keeps confirmations, calibration, inventory and native windows open", () => {
+test("a PC click closes an Inventory that only lists what the player carries", () => {
+  const { ctx, send, tick, frames } = clickSession(
+    "2.936",
+    `if (!isset(f200)) { set(f200); status(); } return;`,
+  );
+  tick(1);
+  const engine = ctx.run.engine!;
+  assert.equal(engine.modalKind, "inventory");
+  const token = frames.at(-1)?.pcModalClickToken;
+  assert.ok(token, "the Inventory takes a click");
+  send({ type: "pcModalClick", token });
+  assert.equal(engine.modalKind, null);
+  const causes = ctx.history.open.events.map((event) => event.cause.kind);
+  assert.deepEqual(causes, ["dismiss"], "recorded like any window the player closes");
+});
+
+test("PC canvas activation keeps confirmations, calibration, an Inventory that asks for a choice and native windows open", () => {
   for (const [profile, action, kind] of [
     ["2.936", "restart.game();", "print"],
     ["2.936", "quit(0);", "print"],
     ["2.936", "init.joy();", "print"],
-    ["2.936", "status();", "inventory"],
+    ["2.936", "set(f13); status();", "inventory"],
     ["amiga-2.316", 'print("Hello");', "print"],
     ["iigs-1.014", 'print("Hello");', "print"],
   ] as const) {

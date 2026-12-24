@@ -1,3 +1,6 @@
+/** The three files Download… offers. */
+export type DownloadKind = "project" | "game" | "source";
+
 /** File systems allow 255 bytes; this leaves room for the ending and a "(1)". */
 const MAX_TITLE_BYTES = 200;
 
@@ -10,7 +13,7 @@ const DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³])\s*\.[
 const trimmed = (name: string): string => name.replace(/^[ .]+|[ .]+$/g, "");
 
 /** A download's file name: the game's own title, safe on Windows and macOS. */
-export function downloadName(title: string, kind: "project" | "game"): string {
+export function downloadName(title: string, kind: DownloadKind): string {
   const safe = trimmed(title.normalize("NFC").replace(HIDDEN, "").replace(REFUSED, " ")).replace(
     DEVICE,
     "$1 ",

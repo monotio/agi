@@ -86,7 +86,7 @@ for (const source of [
   "if(f1){return;",
   'print("broken);',
   "return",
-  "v1+=2;",
+  "v1+2;",
   "if () { return; }",
 ]) {
   test(`formatter refuses syntax errors: ${source}`, () =>
@@ -210,9 +210,7 @@ test("formatter preserves every locally available decompiled fixture LOGIC", () 
         );
         assert.throws(
           () => assembleLogic(formatted(source), { dictionary: dict, profile }),
-          (after: unknown) =>
-            after instanceof AssemblerError &&
-            after.message.replace(/^\d+:\d+: /, "") === error.message.replace(/^\d+:\d+: /, ""),
+          (after: unknown) => after instanceof AssemblerError && after.detail === error.detail,
         );
         invalid++;
         continue;

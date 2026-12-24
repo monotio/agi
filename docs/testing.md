@@ -31,8 +31,9 @@ excluded from production builds.
 
 Copy the complete game installation: its directory files, `WORDS.TOK`,
 `OBJECT`, every volume file (`VOL.*`, or a v3 game's prefixed `<PREFIX>VOL.*`)
-and the interpreter files. Missing fixtures produce explicit skips that name the
-folder and the missing files, in both engine and browser test output; a fresh
+and the interpreter files. Without a game its tests are skipped: a fresh clone skips
+about 200 unit tests, and the closing line of the run counts them. Run one test file by
+itself with `node --test`, or a browser spec, to read which folder and files it wants. A fresh
 clone's passing synthetic tests do not establish fixture compatibility. See
 [test/fixtures.ts](../test/fixtures.ts) for the shared checks and
 [test/game-fixture.ts](../test/game-fixture.ts) for loading resources.
@@ -300,7 +301,7 @@ regression assertions belong in the test suite, gated by fixture availability.
 Keep captured saves, game resources, disassemblies, screenshots and transcripts
 with local fixtures.
 
-### Focused checks and a release run
+### Focused checks
 
 After `npm ci`, start with the row for the behavior you changed. Run commands at the
 repository root. The browser checks use the local app and stub provider.
@@ -316,36 +317,109 @@ repository root. The browser checks use the local app and stub provider.
 | Keyboard, touch, contrast and focus                        | `npm --prefix app run e2e -- e2e/accessibility.spec.ts`                                                                                                    |
 | Covered, cut and unreachable editor controls               | `npm --prefix app run e2e -- e2e/editor-reach.spec.ts`                                                                                                     |
 
-For a release, use one clean revision and the same optional fixtures throughout. Run the
-following groups in separate terminals. Wait for the build before production checks.
-Leave `AGI_DEPLOY_URL` unset for a local build. The ports keep the servers and test results
-separate.
+### The gate
+
+`npm run gate` runs everything a commit needs before it is pushed: the steps of
+`npm run check`, the build with its bundle and production checks, both browser suites
+and the full walkthroughs. The stages run side by side, longest first, and the
+performance suites run last, one at a time. Commands of other checkouts may still run
+beside them. Linux WebKit needs Docker. Install your optional game fixtures first,
+commit, and leave the files alone while it runs.
 
 ```bash
-npm run check
-npm --prefix app run build && npm run check:bundle
-AGI_E2E_PORT=5201 npm run test:e2e -- --grep '^(?!.*history-bench[.]spec[.]ts)' --retries=0
-npm run e2e:webkit:linux -- --workers=2 --retries=0
-AGI_E2E_PORT=5202 npm --prefix app run e2e:walkthrough-full -- --retries=0
-AGI_E2E_PORT=5203 npm --prefix app run e2e:production -- --browser=all --project=chromium --project=webkit --workers=1 --retries=0
+npm run gate                              # everything
+npm run gate -- --workers=6               # leave the rest of the computer free
+npm run gate -- test:app chromium         # only these stages, while you fix something
 ```
 
-Run new and changed browser cases ten times alongside the full suite. For example,
-`AGI_E2E_PORT=5204 npm --prefix app run e2e -- e2e/creator-project.spec.ts --repeat-each=10 --retries=0`.
-Keep serial scenarios together. Check the Linux WebKit cases selected by the tags below
-and read every failure and fixture skip. Once all parallel jobs finish, run these alone
-in order.
+- `--workers` says how many processes may be busy at once. Without it the gate takes every
+  processor, or three quarters of them if other commands are in
+  [the queue](agent-lanes.md#share-the-computer) when it starts.
+- Each stage writes `.local/gate/<commit>/<stage>.log`, and the result goes to
+  `.local/gate/<commit>.json`. The last line says that the gate passed, or names the first
+  failing test and its log. It also says when files were not committed, because the result then
+  belongs to your folder and not to the commit. An edit during the run fails it.
+- Every run starts afresh. A run of chosen stages is recorded as partial.
+- Each browser suite has its own port, 5201 to 5207, and keeps its screenshots and traces in
+  `app/test-results/<port>`. `AGI_E2E_PORT` moves the first and the others with it.
+- Before the last line the gate names product files that were fixed again and again on the
+  branch: three or more commits rewrote lines that the same branch had written. That is a
+  sign to question the design. `npm run rework` prints the list by itself.
 
-```bash
-npm --prefix app run e2e:perf
-npm --prefix app run e2e:production:perf
-npm --prefix app run e2e -- e2e/history-bench.spec.ts --workers=1
-```
+Run each new or changed browser spec ten times beside the gate, and read every failure:
+`AGI_E2E_PORT=5210 npm --prefix app run e2e -- e2e/creator-project.spec.ts --repeat-each=10`.
 
 Keep the bundle totals, performance samples, test counts and elapsed times with the commit
 they measure. To compare against main, repeat on the exact base commit with its own clean
 install, lockfile, browser version and build, using the same machine and fixtures. Compare
 matching workloads. Added tests and missing fixtures change suite time.
+
+### Flaky tests
+
+A test that fails once and passes on the next run has found something: a fault in the
+product or in the test. Find out which before changing either. To see it again, use
+`--repeat-each=20` beside other work or with `AGI_E2E_LATENCY_MS=70`. These are the causes
+met so far, each with its cure.
+
+| Cause                                                                        | Cure                                                                                                                                                                 |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A late answer to a view that has closed changes the one that opened after it | Fix the product: give each opening its own number and drop answers to an older one. The debugger lost its first events this way when it was closed and opened again. |
+| A key is pressed before the game takes keys                                  | Wait until `input-line` is enabled. The room number on the page comes earlier.                                                                                       |
+| Two inputs race, such as a click that returns focus and also walks the hero  | Do one thing: focus the element without a click.                                                                                                                     |
+| A key pressed to be safe closes the next message too                         | Press it once, after the message it answers is visible.                                                                                                              |
+| A value that still changes is read once                                      | Use `expect.poll`, or stop the game first and then read it.                                                                                                          |
+| A box is measured during an animation or before its font has loaded          | Wait for `getAnimations()` to finish and for `document.fonts.ready`.                                                                                                 |
+| The first load of an editor or a game takes longer on a busy computer        | Use the deadline for that kind of work from `app/e2e/deadlines.ts`. When the steps are fine and only their sum is too long, raise the limit of the whole test.       |
+| "Nothing happens" is checked after a fixed sleep, or before it could happen  | Wait for the event that could cause it, then watch with `observe()`, which counts the page's own frames.                                                             |
+| The server reloads the page during a test                                    | Give each run its own port, and so its own dependency cache. The suites already run without a file watcher.                                                          |
+
+### CI verification
+
+Before pushing application, engine, dependency or unit-test changes, run `npm run check`
+and the affected browser specs. Browser-test-only edits need the affected browser
+runs, app typecheck, lint and formatting; unchanged unit suites retain their prior
+green result. Documentation needs `npm run format:check` and `npm run test:docs`,
+which checks links (`test/docs.test.ts`), citations and terms. CI-only follow-ups after
+a green integration gate need helper tests, workflow validation and formatting; unchanged
+game suites keep their prior result.
+Open a pull request for CI's Linux verdict; local browser results establish
+behavior on your local platform. Release lanes commit locally without pushing;
+the owner or integrator pushes the fully gated integration head. CI runs on
+`main`, `rc/**` and pull requests. A push with an open pull request
+leaves the full run to that pull request. New pushes cancel older runs for the
+same ref.
+
+In a fork, GitHub Actions stay off until you turn them on. With them on, a push to
+your fork's `main` runs every check and browser suite and never deploys. A pull
+request to this repository runs the same checks here, so you can leave them off.
+
+| CI job                       | Coverage                                                                                                                                                                                                         |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Prepare CI                   | Changed-file classification, CI helper tests and one installation of both package roots, cached by lockfiles                                                                                                     |
+| Static checks and unit tests | Full `npm run check` for code; formatting and `npm run test:docs` for docs; formatting for covered CI helpers (helper tests run in Prepare)                                                                      |
+| Build production artifact    | One production build, bundle boundaries and budgets, site and chunk-graph artifacts                                                                                                                              |
+| Playwright                   | Ten Chromium shards and four tagged WebKit desktop shards balanced by measured spec durations, three WebKit phone shards, and separate jobs for performance measurements and the storage benchmark on one worker |
+| Production browser           | Chromium and WebKit against the shared production artifact                                                                                                                                                       |
+| Browser diagnostics          | Manual full browser run, one pass by default; repetitions are selected explicitly when investigating a failure                                                                                                   |
+
+The required contexts stay `Typecheck, lint, unit tests, build`,
+`Playwright (play, remix and export)` and the repository-managed `CodeQL`.
+The first two aggregate their jobs and fail if an applicable job fails. Changes
+confined to root Markdown files or `docs/` prose and images/PDFs use formatting and consistency
+checks. Covered CI Python helpers and duration weights use helper tests and
+formatting. Both skip browsers and development branch builds. Workflows, browser
+images, dependencies, tests, capture code and unknown paths retain full coverage.
+PR suites run once with zero retries; manual diagnostics provide explicit
+repetitions. Main builds and publishes each checked commit. CodeQL keeps its repository-managed policy.
+Browser jobs use the official Playwright Noble container pinned by digest in
+`scripts/ci/playwright-image.txt`. Setup checks its version against the restored
+`node_modules/playwright-core` package and the container metadata. When
+upgrading Playwright, update the image tag and digest together with the lockfile.
+The image supplies browsers, fonts and system packages; setup restores the shared
+Node dependency cache. Browser JSON reports, screenshots and failure traces are
+retained as run artifacts. See
+[CI browser checks](#ci-browser-checks) for worker counts and
+repeat-run commands.
 
 ### CI browser checks
 
@@ -395,7 +469,8 @@ groups first. Together with quality and the two production browsers, this uses
 at most 18 concurrent jobs, leaving capacity for other repository work.
 
 CI runs one root `npm ci` for the root package and app workspace, then restores
-the dependency cache in test and build jobs. The production build and chunk graph are shared
+the dependency cache in test and build jobs. Install scripts stay off except for the package
+that `allowScripts` in `package.json` names. The production build and chunk graph are shared
 with both production browser jobs. Chromium shards, WebKit desktop and phone,
 production browsers, timing, storage, diagnostics and deployed-site verification
 run in the official Playwright Noble image from `scripts/ci/playwright-image.txt`.
@@ -449,7 +524,7 @@ dependencies, tests, documentation capture code and unknown paths use the full
 gate. Classification uses the whole PR diff, so a later documentation push cannot
 hide an earlier code change. Required CI contexts still verify every applicable
 job. Main builds and publishes each checked commit. See
-[CI job coverage](../CONTRIBUTING.md#ci-verification) for the complete gate.
+[CI job coverage](#ci-verification) for the complete gate.
 
 ### Input and phone checks
 
@@ -596,7 +671,7 @@ the app replays under **Watch walkthrough**.
 After supplying any of the fixtures above, run:
 
 ```bash
-node --import ./test/no-network.ts --test --experimental-strip-types 'test/walkthroughs-*.test.ts'
+npm run test:walkthroughs
 npm --prefix app run e2e -- e2e/walkthroughs.spec.ts
 npm --prefix app run e2e:walkthrough-full
 ```
@@ -936,8 +1011,8 @@ Stored tests travel only in project archives.
 reasons and review. The check runs tests as Apply would leave them, including
 proposed test changes; a turn that hands over no documents gets no test check.
 Review lists changed tests with their old and new room, steps and checks. Those
-edits need the creator's Apply even with Auto-approve on; new tests may apply
-automatically.
+edits need the creator's Apply even with **Apply changes automatically** on; new
+tests may apply automatically.
 
 `read_game_tests` lists compact summaries or pages of editable JSON definitions;
 opaque snapshots and replay tapes stay out of model responses. Merge edits

@@ -63,15 +63,6 @@ function dockElement(): HTMLElement | null {
   return exposed?.element ?? null;
 }
 
-/** Closing returns to the visible inspector entry, or to the game in full screen. */
-function inspectorFocusTarget(): HTMLElement | null {
-  for (const selector of ['[data-testid="settings-menu"]', '[data-testid="input-line"]']) {
-    const element = document.querySelector<HTMLElement>(selector);
-    if (element?.isConnected && element.getClientRects().length > 0) return element;
-  }
-  return null;
-}
-
 function onHeadPointerDown(ev: PointerEvent): void {
   if ((ev.target as HTMLElement).closest("button")) return;
   const dock = dockElement();
@@ -145,7 +136,6 @@ onBeforeUnmount(() => {
     header-title="Drag to float · − collapses · ⇥ re-docks"
     header-testid="dbg-head"
     data-testid="debug-dock"
-    :restore-focus="inspectorFocusTarget"
     @closed="emit('close')"
     @header-pointerdown="onHeadPointerDown"
     @header-pointermove="onHeadPointerMove"

@@ -263,6 +263,7 @@ function pickLoop(pick: "copy" | "move" | undefined): void {
     menuEl.value?.querySelector<HTMLElement>("[role=menuitem]:not([disabled])")?.focus();
   });
 }
+/** A press in the menu moves no focus: Safari on a Mac gives a pressed button none. */
 function onMenuFocusOut(event: FocusEvent): void {
   if (switching || menuEl.value?.contains(event.relatedTarget as Node | null)) return;
   menu.value = null;
@@ -525,6 +526,7 @@ function onMenuKey(event: KeyboardEvent): void {
       :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
       data-testid="view-context-menu"
       @keydown="onMenuKey"
+      @mousedown.prevent
       @focusout="onMenuFocusOut"
     >
       <template v-for="(group, g) in menuItems" :key="g">

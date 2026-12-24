@@ -3,19 +3,19 @@
 Source: `evals/benchmarks/genesis/1.0.0/runs`. One row per completed run (report.json + resources). Regenerate with `npm run eval:matrix -- <results-dir> <out-dir>`.
 Measured columns come from report.json, events.json, transcript.json and the AGI files (parsed with the repo's own container/logic/picture/view/sound code). The brief checklist is a keyword heuristic. Judgment lives only in the optional hand-written `reading-<case>.md`.
 
-Definitions: *room code B* = bytecode bytes of room logics (excludes logic 0 and called logics like 255). *said (distinct / groups)* = said() calls in room logics (distinct word-id patterns / distinct word groups). *cmds used* = distinct AGI actions + tests in room logics. *depth-drawn %* = picture cells whose priority is 5..15 (4 is the unpainted default). *ctlN %* = share of the 160x168 plane holding control value N (0 barrier, 1 conditional barrier, 2 trigger, 3 water). *reachable %* = flood fill from the ego start over footprints (ego cel width) that avoid control 0/1, rows at or below the horizon. *authored res.* = resources not byte-identical to the base template.
+Definitions: *room code B* = bytecode bytes of room logics (excludes logic 0 and called logics like 255). *said (distinct / groups)* = said() calls in room logics (distinct word-id patterns / distinct word groups). *cmds used* = distinct AGI actions + tests in room logics. *priority-drawn %* = picture cells whose priority is 5..15 (4 is the unpainted default). *ctlN %* = share of the 160x168 plane holding control value N (0 barrier, 1 conditional barrier, 2 trigger, 3 water). *reachable %* = flood fill from the ego start over footprints (ego cel width) that avoid control 0/1, rows at or below the horizon. *authored res.* = resources not byte-identical to the base template. *boots* = the game starts and shows a room that takes commands; nobody plays it. *own tests* = the tests the model wrote for its own game, played step by step by this version's engine: passed / all, and how many lead into a room the game does not have yet. The score says that a game does what its maker checked. A game with one easy test scores full marks, and no score here says that a game can be finished or is fun.
 
 ## badge-of-millhaven (5 runs)
 
 ### Cost and efficiency (measured, from report.json and events.json)
 
-| lane | cost $ | wall s | turns | tool calls | repair turns | failures (by kind) | input tok (cached %) | output tok | authored res. | $/res. | playtest |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| claude-opus-5-5 high | 1.922 | 594 | 13 | 20 | 0 | 0 () | 0.99M (89.5%) | 61.2k | 6 | 0.32 | passed |
-| claude-opus-5-5 medium | 1.028 | 295 | 15 | 20 | 1 | 1 (playtest-walk 1) | 0.7M (90.9%) | 29k | 8 | 0.129 | passed |
-| gpt-6-astra medium | 1.415 | 312 | 13 | 26 | 1 | 1 (assembler 1) | 0.33M (88.8%) | 13.2k | 7 | 0.202 | passed |
-| gpt-6-luna medium | 0.026 | 257 | 27 | 44 | 6 | 7 (dictionary 3, picture/scene 2, view 1, other 1) | 1.02M (94.5%) | 19.4k | 4 | 0.007 | passed |
-| gpt-6-sol medium | 0.298 | 223 | 17 | 27 | 2 | 2 (view 1, assembler 1) | 0.45M (92%) | 12.4k | 4 | 0.075 | passed |
+| lane | cost $ | wall s | turns | tool calls | repair turns | failures (by kind) | input tok (cached %) | output tok | authored res. | $/res. | boots | own tests |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| claude-opus-5-5 high | 1.922 | 594 | 13 | 20 | 0 | 0 () | 0.99M (89.5%) | 61.2k | 6 | 0.32 | yes | 3/3 |
+| claude-opus-5-5 medium | 1.028 | 295 | 15 | 20 | 1 | 1 (playtest-walk 1) | 0.7M (90.9%) | 29k | 8 | 0.129 | yes | 2/3 (1 need another room) |
+| gpt-6-astra medium | 1.415 | 312 | 13 | 26 | 1 | 1 (assembler 1) | 0.33M (88.8%) | 13.2k | 7 | 0.202 | yes | 4/6 (2 need another room) |
+| gpt-6-luna medium | 0.026 | 257 | 27 | 44 | 6 | 7 (dictionary 3, picture/scene 2, view 1, other 1) | 1.02M (94.5%) | 19.4k | 4 | 0.007 | yes | 1/1 |
+| gpt-6-sol medium | 0.298 | 223 | 17 | 27 | 2 | 2 (view 1, assembler 1) | 0.45M (92%) | 12.4k | 4 | 0.075 | yes | 2/2 |
 
 ### Content richness (measured from the generated resources)
 
@@ -29,7 +29,7 @@ Definitions: *room code B* = bytecode bytes of room logics (excludes logic 0 and
 
 ### Picture fidelity: priority and control (measured from the rendered start-room picture)
 
-| lane | pic bytes (cmds) | colours | visual fill % | bands used | depth-drawn % (pri 5-15) | ctl0 % | ctl1 % | ctl2 % | ctl3 % | horizon | ego start (pri) | reachable % below horizon | reaches edges | ctl3 reachable | stands on (top colours % of reachable) |
+| lane | pic bytes (cmds) | colours | visual fill % | bands used | priority-drawn % (pri 5-15) | ctl0 % | ctl1 % | ctl2 % | ctl3 % | horizon | ego start (pri) | reachable % below horizon | reaches edges | ctl3 reachable | stands on (top colours % of reachable) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | claude-opus-5-5 high | 852 (182) | 12 | 97.6 | 4,12 | 2 | 8.7 | 0 | 0 | 0 | 94 | 94,142 (4) | 78.2 | left,right,bottom,horizon | no | lgray 87.7, dgray 5.6 |
 | claude-opus-5-5 medium | 343 (74) | 9 | 99.6 | 4,9 | 4.8 | 0.5 | 0 | 0 | 0 | 76 | 40,130 (4) | 84.8 | left,right,bottom,horizon | no | lgray 100 |
@@ -90,14 +90,15 @@ Definitions: *room code B* = bytecode bytes of room logics (excludes logic 0 and
 
 - Cost spread: gpt-6-luna medium $0.026 to claude-opus-5-5 high $1.922 (73x).
 - Most distinct said() patterns: claude-opus-5-5 high 92, gpt-6-astra medium 44, claude-opus-5-5 medium 40, gpt-6-sol medium 36, gpt-6-luna medium 8.
-- Depth-drawn priority area (pri 5-15): gpt-6-luna medium 7.9%, gpt-6-sol medium 7.1%, claude-opus-5-5 medium 4.8%, gpt-6-astra medium 4.3%, claude-opus-5-5 high 2%.
-- All runs passed the harness playtest: yes.
+- Priority-drawn area (pri 5-15): gpt-6-luna medium 7.9%, gpt-6-sol medium 7.1%, claude-opus-5-5 medium 4.8%, gpt-6-astra medium 4.3%, claude-opus-5-5 high 2%.
+- Games that start and show a playable room: 5 of 5.
+- Tests the models wrote for their own games, played by this engine: claude-opus-5-5 high 3/3, claude-opus-5-5 medium 2/3 (1 need another room), gpt-6-astra medium 4/6 (2 need another room), gpt-6-luna medium 1/1, gpt-6-sol medium 2/2.
 
 ### Reading (hand-written; JUDGMENT unless a number is quoted from the tables)
 
 Facts:
 
-- Every lane passed its playtest; the five runs cost $4.69 together. Opus at `high` made no failed tool call, Opus at `medium`, Astra and Sol one or two, Luna seven.
+- Every lane's game starts in a playable room; the five runs cost $4.69 together. Opus at `high` made no failed tool call, Opus at `medium`, Astra and Sol one or two, Luna seven.
 - Opus at `high` writes the richest parser (92 distinct said() patterns) and gives Sergeant Prakash an eight-frame idle loop; Astra covers all eight lexicon nouns.
 - Opus, Astra and Sol give Officer Reyes a four-direction walk. Luna's hero walks left and right only, and its sergeant is four one-cel loops with front and back identical.
 
@@ -111,13 +112,13 @@ Judgment (single run per lane):
 
 ### Cost and efficiency (measured, from report.json and events.json)
 
-| lane | cost $ | wall s | turns | tool calls | repair turns | failures (by kind) | input tok (cached %) | output tok | authored res. | $/res. | playtest |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| claude-opus-5-5 high | 2.062 | 647 | 13 | 22 | 0 | 0 () | 1M (89.1%) | 67k | 6 | 0.344 | passed |
-| claude-opus-5-5 medium | 1.426 | 393 | 18 | 23 | 1 | 1 (assembler 1) | 0.97M (91.7%) | 42.2k | 6 | 0.238 | passed |
-| gpt-6-astra medium | 1.65 | 347 | 17 | 31 | 2 | 2 (view 2) | 0.44M (91.1%) | 15.1k | 7 | 0.236 | passed |
-| gpt-6-luna medium | 0.028 | 328 | 21 | 48 | 6 | 11 (view 7, picture/scene 1, assembler 2, playtest-expect 1) | 0.75M (92.5%) | 27.2k | 7 | 0.004 | passed |
-| gpt-6-sol medium | 0.254 | 190 | 14 | 24 | 1 | 1 (view 1) | 0.34M (90.4%) | 11k | 6 | 0.042 | passed |
+| lane | cost $ | wall s | turns | tool calls | repair turns | failures (by kind) | input tok (cached %) | output tok | authored res. | $/res. | boots | own tests |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| claude-opus-5-5 high | 2.062 | 647 | 13 | 22 | 0 | 0 () | 1M (89.1%) | 67k | 6 | 0.344 | yes | 3/3 |
+| claude-opus-5-5 medium | 1.426 | 393 | 18 | 23 | 1 | 1 (assembler 1) | 0.97M (91.7%) | 42.2k | 6 | 0.238 | yes | 3/3 |
+| gpt-6-astra medium | 1.65 | 347 | 17 | 31 | 2 | 2 (view 2) | 0.44M (91.1%) | 15.1k | 7 | 0.236 | yes | 4/6 (2 need another room) |
+| gpt-6-luna medium | 0.028 | 328 | 21 | 48 | 6 | 11 (view 7, picture/scene 1, assembler 2, playtest-expect 1) | 0.75M (92.5%) | 27.2k | 7 | 0.004 | yes | 1/1 |
+| gpt-6-sol medium | 0.254 | 190 | 14 | 24 | 1 | 1 (view 1) | 0.34M (90.4%) | 11k | 6 | 0.042 | yes | 2/2 |
 
 ### Content richness (measured from the generated resources)
 
@@ -131,7 +132,7 @@ Judgment (single run per lane):
 
 ### Picture fidelity: priority and control (measured from the rendered start-room picture)
 
-| lane | pic bytes (cmds) | colours | visual fill % | bands used | depth-drawn % (pri 5-15) | ctl0 % | ctl1 % | ctl2 % | ctl3 % | horizon | ego start (pri) | reachable % below horizon | reaches edges | ctl3 reachable | stands on (top colours % of reachable) |
+| lane | pic bytes (cmds) | colours | visual fill % | bands used | priority-drawn % (pri 5-15) | ctl0 % | ctl1 % | ctl2 % | ctl3 % | horizon | ego start (pri) | reachable % below horizon | reaches edges | ctl3 reachable | stands on (top colours % of reachable) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | claude-opus-5-5 high | 855 (142) | 12 | 99.8 | 4,11 | 2.1 | 2.9 | 0 | 0 | 0 | 72 | 76,140 (4) | 78.7 | left,right,horizon | no | lgreen 48.5, brown 23.1, blue 22.4, dgray 3 |
 | claude-opus-5-5 medium | 3732 (818) | 12 | 100 | 4 | 0 | 1 | 0 | 0 | 0.5 | 40 | 30,140 (4) | 92.7 | left,right,bottom,horizon | yes | lgreen 40.8, blue 16.2, lgray 15.9, brown 11.2, green 7.6, black 3.5 |
@@ -193,14 +194,15 @@ Judgment (single run per lane):
 
 - Cost spread: gpt-6-luna medium $0.028 to claude-opus-5-5 high $2.062 (75x).
 - Most distinct said() patterns: claude-opus-5-5 medium 67, claude-opus-5-5 high 37, gpt-6-astra medium 37, gpt-6-sol medium 27, gpt-6-luna medium 17.
-- Depth-drawn priority area (pri 5-15): gpt-6-luna medium 22.6%, gpt-6-astra medium 4.3%, claude-opus-5-5 high 2.1%, claude-opus-5-5 medium 0%, gpt-6-sol medium 0%.
-- All runs passed the harness playtest: yes.
+- Priority-drawn area (pri 5-15): gpt-6-luna medium 22.6%, gpt-6-astra medium 4.3%, claude-opus-5-5 high 2.1%, claude-opus-5-5 medium 0%, gpt-6-sol medium 0%.
+- Games that start and show a playable room: 5 of 5.
+- Tests the models wrote for their own games, played by this engine: claude-opus-5-5 high 3/3, claude-opus-5-5 medium 3/3, gpt-6-astra medium 4/6 (2 need another room), gpt-6-luna medium 1/1, gpt-6-sol medium 2/2.
 
 ### Reading (hand-written; JUDGMENT unless a number is quoted from the tables)
 
 Facts:
 
-- Every lane passed its playtest; the five runs cost $5.42 together. Opus at `high` made no failed tool call; the other lanes made one or two, except Luna (11, seven of them view rows of the wrong width).
+- Every lane's game starts in a playable room; the five runs cost $5.42 together. Opus at `high` made no failed tool call; the other lanes made one or two, except Luna (11, seven of them view rows of the wrong width).
 - Every lane but Luna gives the hero a four-direction walk: Opus and Astra with four cels per direction, Sol with two. Luna's hero walks left and right but has one cel each for front and back.
 - Opus at `medium`, Astra and Sol cover all eight lexicon nouns in said(); Opus at `high` covers three.
 

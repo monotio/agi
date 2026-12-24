@@ -315,7 +315,6 @@ test("an EGA look and no look build the same view bytes", async () => {
 
 test("a recipe naming a palette needs its table, and one without a name is EGA", async () => {
   const { prepareView } = await import("../src/view/preparation.ts");
-  const { readCreativePreparation } = await import("../src/creative/catalog.ts");
   const { AMIGA_TABLE } = await import("../src/runtime/colourTables.ts");
   const identity = { id: "px", incarnation: "image", revision: 0 };
   const recipe = {
@@ -344,19 +343,16 @@ test("a recipe naming a palette needs its table, and one without a name is EGA",
   };
   const raster = [{ identity, width: 1, height: 1, rgba: Uint8Array.of(221, 0, 255, 255) }];
   const profile = PROFILES["amiga-2.202"];
-  // Stored form: the field is optional, and a recipe without it still reads exactly as before.
-  assert.equal("paletteId" in readCreativePreparation(recipe), false);
-  const named = readCreativePreparation({ ...recipe, paletteId: "amiga" });
-  assert.equal((named as { paletteId?: string }).paletteId, "amiga");
-  assert.throws(() => readCreativePreparation({ ...recipe, paletteId: "" }), /paletteId/);
-  // Replay: the named palette decides the index; without its table the recipe is refused.
-  const replay = prepareView(raster, { ...recipe, paletteId: "amiga" } as never, profile, {
-    amiga: AMIGA_TABLE,
-  });
-  assert.equal(replay.cels[0]!.pixels[0], 13);
+  // The recipe keeps its palette name as text: the name decides the index, and without the table
+  // it names the recipe is refused.
+  const tables = { amiga: AMIGA_TABLE };
+  const named = JSON.parse(JSON.stringify({ ...recipe, paletteId: "amiga" }));
+  assert.equal(prepareView(raster, named, profile, tables).cels[0]!.pixels[0], 13);
+  assert.throws(() => prepareView(raster, named, profile), /paletteId "amiga"/);
   assert.throws(
-    () => prepareView(raster, { ...recipe, paletteId: "amiga" } as never, profile),
-    /paletteId/,
+    () => prepareView(raster, { ...recipe, paletteId: "" }, profile, tables),
+    /paletteId ""/,
   );
-  assert.equal(prepareView(raster, recipe as never, profile).cels[0]!.pixels[0], 5);
+  // The name is optional: a recipe without one is EGA, whatever tables come with it.
+  assert.equal(prepareView(raster, recipe, profile, tables).cels[0]!.pixels[0], 5);
 });

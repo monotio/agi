@@ -183,12 +183,8 @@ test("phone VIEW editing keeps a usable drawing canvas @phone", async ({ page })
     await expect(canvas).toBeVisible();
     expect((await canvas.boundingBox())!.width).toBeGreaterThan(200);
   }
-  // Focus is an icon-only toggle on the tab bar.
-  await page.getByTestId("workspace-focus").click();
-  const done = page.getByTestId("workspace-focus");
-  await expect(done).toBeVisible();
-  await expect(done).toHaveAttribute("aria-pressed", "true");
-  await done.click();
+  // The editor has the phone to itself, so there is no Focus to turn on. The game plays on.
+  await expect(page.getByTestId("workspace-focus")).toHaveCount(0);
   await expect.poll(async () => (await textHook(page)).paused).toBe(false);
 });
 

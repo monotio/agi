@@ -202,7 +202,7 @@ test("the Priority lesson opens the archive and a mid-order edit preserves the b
   // The playhead stands just after the counter's priority: the next shape goes
   // before what draws next, the globe's priority.
   await expect(page.getByTestId("studio-insert-at")).toHaveText("Drawing before Globe depth");
-  await studio.getByTestId("studio-tool-filled").check();
+  await page.getByTestId("studio-tool-filled").check();
   await studio.locator('.workspace-palette [data-colour="11"]').click();
   await page.mouse.move(...(await cell(page, 38, 84)));
   await page.mouse.down();

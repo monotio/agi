@@ -50,6 +50,7 @@ import { buildView, parseView, type BuildViewInput } from "../view/view.ts";
 import { validateAuthoringState, type AuthoringState } from "./authoringState.ts";
 import { buildObjectFile, readInventoryObjects } from "./inventory.ts";
 import { captureProjectBuild } from "./projectBuild.ts";
+import { sameBytes } from "./projectContent.ts";
 import { compileProjectLogic } from "./projectLogic.ts";
 
 type DocumentContent = string | Uint8Array;
@@ -175,10 +176,6 @@ function describeKey(key: DocumentKey): string {
     default:
       return "document";
   }
-}
-
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, index) => byte === b[index]);
 }
 
 function sameDocumentContent(
@@ -537,6 +534,7 @@ function resolveUntouchedLegacyPayloads(input: {
         profile,
         dictionary,
         bindings: typed,
+        stored,
       }).assembly.payload;
       typedMatches = sameBytes(compiled, stored);
     } catch {
@@ -548,6 +546,7 @@ function resolveUntouchedLegacyPayloads(input: {
         profile,
         dictionary,
         bindings: untyped,
+        stored,
       }).assembly.payload;
       if (sameBytes(legacy, stored)) reused.set(key, stored);
     } catch {
@@ -610,6 +609,7 @@ interface CompileContext {
       { readonly kind?: AuthoringState["bindings"][string]["kind"]; readonly num: number }
     >
   >;
+  readonly stored?: Uint8Array | undefined;
 }
 
 /** The one compile path shared by source verification and image building. */
@@ -634,6 +634,7 @@ function compileTextDocument(
             profile: context.profile,
             dictionary: context.dictionary,
             bindings: context.bindings,
+            stored: context.stored,
           }).assembly.payload;
         case "picture":
           return compilePictureSource(text, { profile: context.profile }).bytes;
@@ -792,6 +793,7 @@ export function readProjectDocuments(input: ReadProjectDocumentsInput): ProjectD
         const compiled = compileTextDocument(target, source, {
           ...context,
           dictionary: logicDictionary,
+          stored,
         });
         matched = sameBytes(compiled, stored);
       } catch (error) {
@@ -803,6 +805,7 @@ export function readProjectDocuments(input: ReadProjectDocumentsInput): ProjectD
             profile,
             dictionary: logicDictionary,
             bindings: untypedLogicBindings(bindings),
+            stored,
           }).assembly.payload;
           matched = sameBytes(legacy, stored);
         } catch {
@@ -945,6 +948,19 @@ export function compileProjectDocuments(
     dictionary,
     bindings: buildBindings,
   };
+  // A changed native LOGIC names words even when no authored source does.
+  let nativeWords: ReadonlyMap<string, number> | undefined;
+  function nativeDictionary(): ReadonlyMap<string, number> {
+    if (nativeWords) return nativeWords;
+    nativeWords = dictionary;
+    if (dictionary.size === 0 && wordsBytes)
+      try {
+        nativeWords = new Map(parseWordsTok(wordsBytes).map(({ word, id }) => [word, id]));
+      } catch {
+        // Opaque WORDS leave only the word numbers a LOGIC can spell without them.
+      }
+    return nativeWords;
+  }
   const untouchedLegacyPayloads = untypedExpansion
     ? new Map<string, Uint8Array>()
     : resolveUntouchedLegacyPayloads({
@@ -959,12 +975,14 @@ export function compileProjectDocuments(
 
   // Resolve every desired payload before touching the container; a rejected
   // document leaves the staged image (and both caller arguments) untouched.
-  const desired = new Map<string, { kind: ResourceKind; num: number; payload: Uint8Array }>();
+  const desired = new Set<string>();
+  const changes: { kind: ResourceKind; num: number; payload: Uint8Array | null }[] = [];
   const sources: Record<string, string> = {};
   for (const [key, content] of documents) {
     const documentKey = classifyDocumentKey(key);
     if (documentKey.type !== "resource") continue;
     const { kind, num } = documentKey;
+    const current = indexedPayload(container, kind, num);
     let payload: Uint8Array;
     try {
       if (typeof content === "string") {
@@ -972,25 +990,32 @@ export function compileProjectDocuments(
         payload =
           preserved !== undefined
             ? new Uint8Array(preserved)
-            : compileTextDocument(documentKey, content, context);
+            : compileTextDocument(documentKey, content, {
+                ...context,
+                // An earlier release's bytes stay with the text they were made from. With
+                // base files, `files` holds a finished image to check, not the saved one.
+                stored:
+                  input.base === undefined ||
+                  input.base.files !== undefined ||
+                  input.base.documents[key] === content
+                    ? indexedPayload(container, kind, num)
+                    : undefined,
+              });
         if (kind === "logic") sources[String(num)] = content;
       } else {
         payload = content;
-        const current = indexedPayload(container, kind, num);
         // Unchanged imported bytes stay opaque; a new or changed native payload
         // must pass the family's existing structural validation.
         if (current === undefined || !sameBytes(current, content))
-          validateNativeResource(kind, num, content, context);
+          validateNativeResource(kind, num, content, {
+            ...context,
+            dictionary: kind === "logic" ? nativeDictionary() : dictionary,
+          });
       }
     } catch (error) {
       throw new ProjectDocumentCompileError(key, error);
     }
-    desired.set(key, { kind, num, payload });
-  }
-
-  const changes: { kind: ResourceKind; num: number; payload: Uint8Array | null }[] = [];
-  for (const { kind, num, payload } of desired.values()) {
-    const current = indexedPayload(container, kind, num);
+    desired.add(key);
     if (current === undefined || !sameBytes(current, payload)) changes.push({ kind, num, payload });
   }
   for (const kind of RESOURCE_KINDS) {

@@ -11,7 +11,7 @@
     "effort": "high",
     "promptVariant": "lean",
     "completion": true,
-    "playtest": {
+    "boots": {
      "success": true,
      "simulation": "passed",
      "cycles": 1,
@@ -577,6 +577,11 @@
       ]
      }
     ],
+    "ownTests": {
+     "passed": 3,
+     "total": 3,
+     "needRoom": 0
+    },
     "session": {
      "toolCalls": {
       "read_plan": 1,
@@ -789,7 +794,7 @@
     "effort": "medium",
     "promptVariant": "lean",
     "completion": true,
-    "playtest": {
+    "boots": {
      "success": true,
      "simulation": "passed",
      "cycles": 1,
@@ -1335,6 +1340,11 @@
       ]
      }
     ],
+    "ownTests": {
+     "passed": 2,
+     "total": 3,
+     "needRoom": 1
+    },
     "session": {
      "toolCalls": {
       "read_plan": 1,
@@ -1526,7 +1536,7 @@
     "effort": "medium",
     "promptVariant": "lean",
     "completion": true,
-    "playtest": {
+    "boots": {
      "success": true,
      "simulation": "passed",
      "cycles": 1,
@@ -2133,6 +2143,11 @@
       ]
      }
     ],
+    "ownTests": {
+     "passed": 4,
+     "total": 6,
+     "needRoom": 2
+    },
     "session": {
      "toolCalls": {
       "read_plan": 1,
@@ -2304,7 +2319,7 @@
     "effort": "medium",
     "promptVariant": "lean",
     "completion": true,
-    "playtest": {
+    "boots": {
      "success": true,
      "simulation": "passed",
      "cycles": 1,
@@ -2750,6 +2765,11 @@
       ]
      }
     ],
+    "ownTests": {
+     "passed": 1,
+     "total": 1,
+     "needRoom": 0
+    },
     "session": {
      "toolCalls": {
       "read_plan": 1,
@@ -2962,7 +2982,7 @@
     "effort": "medium",
     "promptVariant": "lean",
     "completion": true,
-    "playtest": {
+    "boots": {
      "success": true,
      "simulation": "passed",
      "cycles": 1,
@@ -3427,6 +3447,11 @@
       ]
      }
     ],
+    "ownTests": {
+     "passed": 2,
+     "total": 2,
+     "needRoom": 0
+    },
     "session": {
      "toolCalls": {
       "read_plan": 1,
@@ -3611,7 +3636,7 @@
     "effort": "high",
     "promptVariant": "lean",
     "completion": true,
-    "playtest": {
+    "boots": {
      "success": true,
      "simulation": "passed",
      "cycles": 1,
@@ -4280,6 +4305,11 @@
       ]
      }
     ],
+    "ownTests": {
+     "passed": 3,
+     "total": 3,
+     "needRoom": 0
+    },
     "session": {
      "toolCalls": {
       "read_plan": 1,
@@ -4450,7 +4480,7 @@
     "effort": "medium",
     "promptVariant": "lean",
     "completion": true,
-    "playtest": {
+    "boots": {
      "success": true,
      "simulation": "passed",
      "cycles": 1,
@@ -5023,6 +5053,11 @@
       ]
      }
     ],
+    "ownTests": {
+     "passed": 3,
+     "total": 3,
+     "needRoom": 0
+    },
     "session": {
      "toolCalls": {
       "read_plan": 1,
@@ -5225,7 +5260,7 @@
     "effort": "medium",
     "promptVariant": "lean",
     "completion": true,
-    "playtest": {
+    "boots": {
      "success": true,
      "simulation": "passed",
      "cycles": 1,
@@ -5835,6 +5870,11 @@
       ]
      }
     ],
+    "ownTests": {
+     "passed": 4,
+     "total": 6,
+     "needRoom": 2
+    },
     "session": {
      "toolCalls": {
       "read_plan": 1,
@@ -6017,7 +6057,7 @@
     "effort": "medium",
     "promptVariant": "lean",
     "completion": true,
-    "playtest": {
+    "boots": {
      "success": true,
      "simulation": "passed",
      "cycles": 1,
@@ -6541,6 +6581,11 @@
       ]
      }
     ],
+    "ownTests": {
+     "passed": 1,
+     "total": 1,
+     "needRoom": 0
+    },
     "session": {
      "toolCalls": {
       "read_plan": 6,
@@ -6777,7 +6822,7 @@
     "effort": "medium",
     "promptVariant": "lean",
     "completion": true,
-    "playtest": {
+    "boots": {
      "success": true,
      "simulation": "passed",
      "cycles": 1,
@@ -7270,6 +7315,11 @@
       ]
      }
     ],
+    "ownTests": {
+     "passed": 2,
+     "total": 2,
+     "needRoom": 0
+    },
     "session": {
      "toolCalls": {
       "read_plan": 1,

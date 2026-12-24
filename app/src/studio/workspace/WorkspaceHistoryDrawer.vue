@@ -57,7 +57,7 @@ async function clearName(name: string): Promise<void> {
     v-model:open="open"
     title="History"
     edge="right"
-    class="workspace-history"
+    class="workspace-drawer workspace-history"
     data-testid="workspace-history"
   >
     <div id="workspace-history-errors"></div>
@@ -126,26 +126,9 @@ async function clearName(name: string): Promise<void> {
 </template>
 
 <style scoped>
-/* Keep the drawer's original flush edge shape over UiSheet's floating-card defaults. */
-.workspace-history.ui-sheet {
-  z-index: 3;
-  width: 360px;
-  max-width: 100%;
-  padding: var(--space-5);
-  border: 0;
-  border-left: 1px solid var(--hairline);
-  border-radius: 0;
-  background: var(--surface-1);
-}
-.workspace-history :deep(.ui-sheet__head) {
-  position: static;
-  padding: 0;
-  border-bottom: 0;
-  background: transparent;
-}
 .workspace-history :deep(.ui-sheet__body) {
   display: block;
-  padding: 0;
+  padding-top: 0;
 }
 .workspace-history__current {
   display: inline-flex;

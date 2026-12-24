@@ -4,12 +4,24 @@
  * to their documents. Browser workers and local protocol adapters share this
  * service; it never writes documents, saves a project or changes a running game.
  */
-import { assembleLogic, AssemblerError } from "./assembler.ts";
+import { assembleLogic, AssemblerError, logicMistakes } from "./assembler.ts";
 import { commandReference } from "./commandReference.ts";
+import { readableSignature } from "./opcodes.ts";
 import { quoteLogicString } from "./quote.ts";
-import { analyzeLogicSyntax, scanLogicTokens, type Token } from "./syntax.ts";
+import {
+  analyzeLogicSyntax,
+  commentsBetween,
+  mistake,
+  scanLogicTokens,
+  type Token,
+} from "./syntax.ts";
 import { collectLogicResourceUses } from "./resourceUses.ts";
-import { collectLogicOperands, numberedOperandKind, BINDING_KINDS } from "./languageOperands.ts";
+import {
+  collectLogicOperands,
+  numberedOperandKind,
+  BINDING_KINDS,
+  type NumberedKind,
+} from "./languageOperands.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
 import { numberedLabel, numberedSlot, type NumberedLabelContext } from "./numberedLabels.ts";
 import { systemBindings, type SystemBinding } from "./systemNames.ts";
@@ -34,54 +46,25 @@ export function createLogicLanguageSnapshot(input: {
   const profile = { ...input.profile };
   const dictionary = new Map(input.dictionary);
   const builtins = input.builtins ?? systemBindings();
-  const syntax = analyzeLogicSyntax(source, builtins);
+  const syntax = analyzeLogicSyntax(source, builtins, profile);
   const commands = commandReference(profile);
   const operands = collectLogicOperands(syntax, commands, profile, builtins);
   const byName = new Map(commands.map((command) => [command.name, command]));
-  const diagnostics = syntax.diagnostics.map((entry) => {
-    const kind = operandKindAt(entry.start);
-    return {
-      ...entry,
-      message: entry.message.replace(
-        "Nothing is named",
-        kind === "f"
-          ? "No flag is named"
-          : kind === "v"
-            ? "No variable is named"
-            : "Nothing is named",
-      ),
-      severity: "error" as "error" | "warning",
-    };
-  });
   let payload: Uint8Array | undefined;
-  if (!diagnostics.length) {
-    try {
-      const compiled = assembleLogic(source, { profile, dictionary, builtins });
-      payload = compiled.payload;
-      diagnostics.push(
-        ...compiled.diagnostics.map((entry) => ({ ...entry, severity: "warning" as const })),
-      );
-    } catch (error) {
-      if (!(error instanceof AssemblerError)) throw error;
-      const token = syntax.tokens.find(
-        (entry) => entry.line === error.line && entry.col === error.col,
-      );
-      let start = token?.start;
-      if (start === undefined) {
-        start = 0;
-        for (let line = 1; line < error.line; line++) start = source.indexOf("\n", start) + 1;
-        start = Math.min(source.length, start + error.col - 1);
-      }
-      diagnostics.push({
-        message: error.message,
-        line: error.line,
-        col: error.col,
-        start,
-        end: token?.end ?? Math.min(source.length, start + 1),
-        severity: "error",
-      });
-    }
+  let mistakes: ReturnType<typeof logicMistakes> = [];
+  let warnings: readonly ReturnType<typeof mistake>[] = [];
+  try {
+    ({ payload, diagnostics: warnings } = assembleLogic(source, { profile, dictionary, builtins }));
+  } catch (error) {
+    if (!(error instanceof AssemblerError)) throw error;
+    mistakes = logicMistakes(syntax, { profile, dictionary });
+    if (!mistakes.length) mistakes = [mistake(error)];
+    if (!mistakes.some((entry) => entry.unknown)) warnings = syntax.includes;
   }
+  const diagnostics: (ReturnType<typeof mistake> & { severity: "error" | "warning" })[] = [
+    ...mistakes.map((entry) => ({ ...entry, severity: "error" as const })),
+    ...warnings.map((entry) => ({ ...entry, severity: "warning" as const })),
+  ];
 
   function checkOffset(offset: number): void {
     if (!Number.isInteger(offset) || offset < 0 || offset > source.length)
@@ -112,17 +95,6 @@ export function createLogicLanguageSnapshot(input: {
     return { frames, call: [...frames].reverse().find((frame) => byName.has(frame.name)) };
   }
 
-  function operandKindAt(offset: number) {
-    checkOffset(offset);
-    const context = contextAt(offset);
-    if (context.call)
-      return numberedOperandKind(byName.get(context.call.name)!, context.call.parameter);
-    const index = syntax.tokens.findIndex((token) => token.start <= offset && token.end > offset);
-    const next = syntax.tokens[index + 1];
-    if (next && ["=", "==", "!=", "<", ">", "<=", ">="].includes(next.text)) return "v";
-    return undefined;
-  }
-
   function completeAt(offset: number) {
     checkOffset(offset);
     const lineStart = source.lastIndexOf("\n", offset - 1) + 1;
@@ -144,15 +116,22 @@ export function createLogicLanguageSnapshot(input: {
         (token.type === "ident" ||
           token.type === "number" ||
           token.type === "string" ||
-          (token.type === "invalid" && source[token.start] === '"')),
+          (token.type === "invalid" && /["/]/.test(source[token.start]!))),
     );
     const at = under !== undefined && under.type !== "punct" ? under : endsAtCaret;
     const previous = syntax.tokens
       .filter((token) => token.end <= offset && token.type !== "eof")
       .at(-1);
-    const gap = source.slice(Math.max(previous?.end ?? 0, lineStart), offset);
-    if ((!at || at.type === "eof") && (gap.includes("//") || gap.trimStart().startsWith("#")))
-      return [];
+    const next = syntax.tokens.find((token) => token.start >= offset);
+    const inComment = commentsBetween(
+      source,
+      previous?.end ?? 0,
+      next?.start ?? source.length,
+    ).some(
+      ({ start, end }) =>
+        start < offset && (offset < end || (offset === end && !source.startsWith("/*", start))),
+    );
+    if ((!at || at.type === "eof") && inComment) return [];
     const context = contextAt(offset);
     if (context.call?.name === "said") {
       if (at && !["string", "invalid", "ident", "eof"].includes(at.type)) return [];
@@ -191,11 +170,10 @@ export function createLogicLanguageSnapshot(input: {
         if (entry.kind !== "define" || entry.start >= offset) return [];
         const index = syntax.tokens.findIndex((token) => token.start === entry.start);
         const value = syntax.tokens[index + 1]?.text ?? "";
-        const match = /^([vf]?)(\d+)$/.exec(value);
+        const match = /^([vfomsic]?)(\d+)$/.exec(value);
         if (!match) return [];
         const binding = input.bindings?.[entry.name];
-        const declaredKind =
-          match[1] === "f" ? "flag" : match[1] === "v" ? "variable" : binding?.kind;
+        const declaredKind = match[1] ? BINDING_KINDS[match[1] as NumberedKind] : binding?.kind;
         if (declaredKind && declaredKind !== canonical) return [];
         if (binding?.logic !== undefined && binding.logic !== input.logic) return [];
         return [{ name: entry.name, num: Number(match[2]), kind: declaredKind }];
@@ -313,20 +291,23 @@ export function createLogicLanguageSnapshot(input: {
     for (const definition of syntax.definitions)
       if (definition.kind === "define" && definition.start < offset)
         names.set(definition.name, "Local definition");
+    // Commands lead, so Enter after "pr" writes print; the everyday conditions head the rest.
+    const everyday = ["has", "isset", "said"];
     return [
-      ...[...names]
-        .filter(([name]) => name.startsWith(prefix))
-        .map(([name, detail]) => ({ label: name, detail, start, end, text: name })),
       ...keywords,
       ...commands
         .filter((command) => command.kind === kind && command.name.startsWith(prefix))
+        .sort((a, b) => everyday.indexOf(b.name) - everyday.indexOf(a.name))
         .map((command) => ({
           label: command.name,
-          detail: command.signature,
+          detail: readableSignature(command),
           start,
           end,
           text: command.name,
         })),
+      ...[...names]
+        .filter(([name]) => name.startsWith(prefix))
+        .map(([name, detail]) => ({ label: name, detail, start, end, text: name })),
     ];
   }
 
@@ -336,9 +317,10 @@ export function createLogicLanguageSnapshot(input: {
     if (!call) return null;
     const command = byName.get(call.name)!;
     return {
-      label: command.signature,
+      label: readableSignature(command),
       activeParameter: call.parameter,
-      documentation: command.help ?? "",
+      // One sentence beside the text being typed; hover shows all of it.
+      documentation: /^.*?\.(?=\s|$)/.exec(command.help ?? "")?.[0] ?? "",
     };
   }
 
@@ -394,7 +376,7 @@ export function createLogicLanguageSnapshot(input: {
       ? {
           start: token.start,
           end: token.end,
-          text: `${command.signature}\n\n${command.help ?? ""}`,
+          text: `${readableSignature(command)}\n\n${command.help ?? ""}`,
         }
       : null;
   }
@@ -506,7 +488,6 @@ export function createLogicLanguageSnapshot(input: {
     operands,
     resourceUses: collectLogicResourceUses(source, profile, syntax),
     operandAt,
-    operandKindAt,
     diagnostics: Object.freeze(diagnostics.map((entry) => Object.freeze(entry))),
     completeAt,
     signatureAt,

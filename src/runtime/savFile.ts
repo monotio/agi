@@ -49,12 +49,11 @@ interface Source {
 const sources = new WeakMap<SaveState, Source>();
 
 function nativeProfile(profile: AgiProfile): AgiProfile {
-  if (profile.id === "2.001")
-    throw new RangeError("Interpreter 2.001 saves disk sectors; it has no standalone .SAV file");
-  if (profile.id === "2.230") return { ...profile, saveBlocks: 4 };
-  if (["amiga-2.310", "amiga-2.316", "amiga-2.333"].includes(profile.id))
-    return { ...profile, saveBlock3Xor: true };
-  return profile;
+  if (profile.originalSave === null)
+    throw new RangeError(
+      `Interpreter ${profile.id} saves disk sectors; it has no standalone .SAV file`,
+    );
+  return { ...profile, ...profile.originalSave };
 }
 
 function word(bytes: Uint8Array, at: number, be = false): number {
@@ -63,7 +62,7 @@ function word(bytes: Uint8Array, at: number, be = false): number {
 
 function blocksOf(bytes: Uint8Array, profile: AgiProfile, released = false): Uint8Array[] {
   if (bytes.length < 31) throw new RangeError("Original save ends inside its description");
-  const be = released && profile.id === "iigs-1.014";
+  const be = released && block1Layout(profile).kind === "iigs";
   const blocks: Uint8Array[] = [];
   let at = 31;
   for (let i = 0; i < profile.saveBlocks; i++) {
@@ -128,7 +127,7 @@ export function decodeOriginalSav(bytes: Uint8Array, profile: AgiProfile): SaveS
   // emits low then high, like PC and Amiga; only the envelope is converted.
   const released = blocks.map((block) => block.slice());
   reverseFlagBytes(released, block1Layout(native));
-  const state = decodeSave(envelope(bytes, released, native.id === "iigs-1.014"), native);
+  const state = decodeSave(envelope(bytes, released, block1Layout(native).kind === "iigs"), native);
   if (block1Layout(native).kind === "pc") {
     for (let i = 0; i < state.objects.length; i++) {
       const object = state.objects[i]!;
@@ -261,7 +260,8 @@ export function originalSavFilename(
   signature: string,
   slot = 1,
 ): string | undefined {
-  if (profile.id === "2.001" || !Number.isInteger(slot) || slot < 1 || slot > 12) return undefined;
+  if (profile.originalSave === null || !Number.isInteger(slot) || slot < 1 || slot > 12)
+    return undefined;
   if (!/^[A-Za-z0-9_-]{0,6}$/.test(signature)) return undefined;
   const kind = block1Layout(profile).kind;
   if (kind === "pc") return `${signature.toUpperCase()}SG.${slot}`;

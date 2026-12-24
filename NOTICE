@@ -15,6 +15,6 @@ Geist Mono is a Latin subset of the upstream variable font.
 
 The complete upstream OFL notices ship in app/public/licenses/geist-OFL.txt,
 inter-OFL.txt, noto-math-OFL.txt and noto-symbols-OFL.txt. Source identities and
-subset generation are documented in CONTRIBUTING.md. The notice also ships as
+subset generation are documented in docs/architecture.md. The notice also ships as
 app/public/fonts/NOTICE.txt. The fonts apply to browser UI and code editors;
 the interpreter's original project 8x8 game font remains separate.

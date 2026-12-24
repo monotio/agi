@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EditorFrame from "./EditorFrame.vue";
 import UiIcon from "../../ui/UiIcon.vue";
 import UiInput from "../../ui/UiInput.vue";
 import UiSwitch from "../../ui/UiSwitch.vue";
@@ -93,14 +94,13 @@ function editValue(kind: "variable" | "flag", slot: number, event: Event): void 
 }
 </script>
 <template>
-  <div
-    class="workspace-debug-panel"
+  <EditorFrame
     :data-testid="view === 'problems' ? 'workspace-problems' : 'workspace-debug-panel'"
+    :empty="view === 'problems' && !problems.length ? 'Everything builds.' : undefined"
   >
     <p v-if="debug?.state.error" role="alert">{{ debug.state.error }}</p>
-    <div :aria-label="view" class="workspace-debug-content">
+    <div class="workspace-debug-content">
       <template v-if="view === 'problems'">
-        <p v-if="problems.length === 0">Everything builds.</p>
         <button
           v-for="(problem, index) in problems"
           :key="index"
@@ -279,17 +279,9 @@ function editValue(kind: "variable" | "flag", slot: number, event: Event): void 
         </div>
       </template>
     </div>
-  </div>
+  </EditorFrame>
 </template>
 <style scoped>
-.workspace-debug-panel {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  padding: var(--space-4) var(--space-5);
-  box-sizing: border-box;
-}
 .workspace-debug-frame,
 .workspace-debug-link {
   color: var(--ink);
@@ -303,11 +295,6 @@ function editValue(kind: "variable" | "flag", slot: number, event: Event): void 
 .workspace-debug-frame:hover,
 .workspace-debug-link:hover {
   color: var(--action);
-}
-.workspace-debug-content {
-  overflow: auto;
-  flex: 1;
-  min-height: 0;
 }
 .workspace-debug-filter,
 .workspace-debug-content form {

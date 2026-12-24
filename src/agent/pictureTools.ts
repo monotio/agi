@@ -62,7 +62,7 @@ export const PICTURE_TOOLS: readonly ToolDefinition[] = [
     name: "draw_picture_items",
     description: toolDescription(
       "draw_picture_items",
-      "Compile a complete picture `room` from ordered `shapes` (rects, polygons and lines in logical coordinates) over a full `backgroundColor` fill. Rects use x1,y1,x2,y2; other shapes use points. Unused coordinates and visual-only priority are null. Later shapes paint over earlier ones. Returns the rendered comparison, spatial metrics and revision; invalid geometry stores nothing. Name shapes so the creator can find and edit them in the PICTURE editor.",
+      "Compile a complete picture `room` from ordered `shapes` (rects, polygons and lines in logical coordinates) over a full `backgroundColor` fill. Rects use x1,y1,x2,y2, polygons use points, and a line uses either. Unused coordinates and visual-only priority are null. Later shapes paint over earlier ones. Returns the rendered comparison, spatial metrics and revision; invalid geometry stores nothing. Name shapes so the creator can find and edit them in the PICTURE editor.",
     ),
     parameters: parameterDescriptions("draw_picture_items", {
       type: "object",
@@ -210,10 +210,17 @@ function parseShape(value: unknown, index: number): SceneShape {
       label: shapeLabel,
     };
   }
-  for (const field of ["x1", "y1", "x2", "y2"]) {
-    if (item[field] !== null) throw new Error(`${label} ${field} must be null for ${kind}.`);
-  }
-  const rawPoints = item["points"];
+  // A line may give its two ends the way a rect gives its corners.
+  const ends = kind === "line" && item["points"] === null;
+  if (!ends)
+    for (const field of ["x1", "y1", "x2", "y2"])
+      if (item[field] !== null) throw new Error(`${label} ${field} must be null for ${kind}.`);
+  const rawPoints = ends
+    ? [
+        { x: item["x1"], y: item["y1"] },
+        { x: item["x2"], y: item["y2"] },
+      ]
+    : item["points"];
   const minimum = kind === "polygon" ? 3 : 2;
   if (
     !Array.isArray(rawPoints) ||

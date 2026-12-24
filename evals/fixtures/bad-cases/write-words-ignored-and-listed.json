@@ -1,0 +1,12 @@
+{
+  "name": "write-words-ignored-and-listed",
+  "description": "One model listed the same small words as words and as ignored, and was refused three times, with one of them named each time. The refusal names them all and says where each belongs.",
+  "tool": "write_words",
+  "args": {
+    "groups": [["look", "examine"]],
+    "words": ["open", "about", "at", "the"],
+    "ignored": ["the", "at", "about"]
+  },
+  "expectedSuccess": false,
+  "expectedErrorSnippet": "'about' is an ignored word, 'at' is an ignored word, 'the' is an ignored word. The parser drops ignored words before matching, so list them only in ignored, not in words or groups."
+}

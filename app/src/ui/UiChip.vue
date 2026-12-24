@@ -42,6 +42,7 @@ const { tone = "neutral", dot = false } = defineProps<{
   border-color: var(--danger-line);
 }
 .ui-chip__dot {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;

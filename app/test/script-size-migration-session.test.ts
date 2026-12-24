@@ -622,7 +622,7 @@ for (const kind of ["public", "private"] as const)
       const logic0 = openContainer(new Map(Object.entries(original.files))).getResource("logic", 0);
       const zip =
         kind === "public" ? buildPublicGameZip(original) : await buildProjectZip(original);
-      const opened = await readGameZip(stamp === "released" ? unstampedArchive(zip) : zip);
+      const opened = await readGameZip(stamp === "released" ? await unstampedArchive(zip) : zip);
       assert.deepEqual(
         opened.authoringConventions,
         stamp === "released" ? undefined : { version: 0, legacyRoomMemory: true },

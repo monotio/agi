@@ -15,7 +15,9 @@ import {
   loadAiSettings,
   saveAiSettings,
   validateAiSettings,
+  withStoredKeys,
   type AiSettings,
+  type AiSettingsProvider,
 } from "./aiSettings.ts";
 import { DEFAULT_TASK_BUDGET_USD } from "./aiSettings.ts";
 
@@ -134,12 +136,13 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
     };
   }
 
-  async function applyAiSettings(settings: AiSettings, budgetUsd: number): Promise<void> {
+  async function applyAiSettings(draft: AiSettings, budgetUsd: number): Promise<void> {
     aiSettingsSaving.value = true;
     aiSettingsError.value = "";
     aiSettingsNote.value = "";
     try {
-      validateAiSettings(localStorage, settings);
+      validateAiSettings(localStorage, draft);
+      const settings = withStoredKeys(localStorage, aiSettings.value, draft);
       const { checkChangedKeys } = await import("./keyCheck.ts");
       const checked = await checkChangedKeys(aiSettings.value, settings);
       if (checked.refusal) aiSettingsError.value = checked.refusal;
@@ -156,7 +159,27 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
     }
   }
 
-  async function storeAiSettings(settings: AiSettings, budgetUsd: number): Promise<void> {
+  /** Forget one provider's key at once, in storage and in the Agent; the rest stays as saved. */
+  async function removeAiKey(name: AiSettingsProvider): Promise<void> {
+    aiSettingsSaving.value = true;
+    aiSettingsError.value = "";
+    aiSettingsNote.value = "";
+    try {
+      const settings = withStoredKeys(localStorage, aiSettings.value, aiSettings.value);
+      settings.profiles[name].apiKey = "";
+      await storeAiSettings(settings, taskBudget.value, true);
+    } catch (error) {
+      aiSettingsError.value = `Could not remove the key: ${String(error).replace(/^Error: /, "")}`;
+    } finally {
+      aiSettingsSaving.value = false;
+    }
+  }
+
+  async function storeAiSettings(
+    settings: AiSettings,
+    budgetUsd: number,
+    keyRemoved = false,
+  ): Promise<void> {
     const profile = settings.profiles[settings.provider];
     const config: LlmConfig = {
       provider: settings.provider,
@@ -165,7 +188,7 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
       effort: profile.effort,
       budgetUsd,
     };
-    await updateAiConfig(config, () => {
+    const commit = () => {
       saveAiSettings(localStorage, settings);
       aiSettings.value = copyAiSettings(settings);
       taskBudget.value = budgetUsd;
@@ -173,7 +196,8 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
       model.value = settings.profiles[settings.provider].model;
       apiKey.value = settings.profiles[settings.provider].apiKey;
       effort.value = settings.profiles[settings.provider].effort;
-    });
+    };
+    await updateAiConfig(config, commit, keyRemoved);
     if (state.powerUp.open) await openPowerUp(llmConfig());
   }
 
@@ -219,6 +243,7 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
     aiSettingsUnavailable,
     openAiSettings,
     applyAiSettings,
+    removeAiKey,
     onAiSettingsClosed,
     llmConfig,
   };

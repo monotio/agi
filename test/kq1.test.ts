@@ -6,7 +6,7 @@ import { loadGame } from "./game-fixture.ts";
 
 /**
  * Optional King's Quest 1 fixture tests for v2 containers, bytecode,
- * vector pictures, views and dictionary handling. See CONTRIBUTING.md
+ * vector pictures, views and dictionary handling. See docs/testing.md
  * for the required edition and setup.
  */
 const TARGET_HASH = KNOWN_GAME_HASH.KQ1;

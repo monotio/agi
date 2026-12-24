@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onWatcherCleanup, ref, shallowRef, useTemplateRef, watch } from "vue";
+import EditorFrame from "./EditorFrame.vue";
 import ActionMenu from "../../ui/ActionMenu.vue";
 import UiButton from "../../ui/UiButton.vue";
 import UiInput from "../../ui/UiInput.vue";
@@ -144,7 +145,9 @@ watch(
     }
     await nextTick();
     if (builtinRows.value.some(selected) && builtin.value) builtin.value.open = true;
-    const entry = root.value?.querySelector<HTMLElement>('[aria-current="true"]');
+    const entry = (root.value?.$el as HTMLElement | undefined)?.querySelector<HTMLElement>(
+      '[aria-current="true"]',
+    );
     entry?.scrollIntoView({ block: "start" });
     entry?.focus({ preventScroll: true });
   },
@@ -273,7 +276,40 @@ function blurRename(): void {
 </script>
 
 <template>
-  <div ref="root" class="workspace-state" data-testid="workspace-state">
+  <EditorFrame
+    ref="root"
+    v-model:filter="filter"
+    class="workspace-state"
+    data-testid="workspace-state"
+    filter-label="Filter flags and variables"
+    :empty="
+      !creatorRows.length
+        ? 'No flags or variables yet.'
+        : filter.trim() && !filteredCreatorRows.length && !filteredBuiltinRows.length
+          ? 'No matching flags or variables.'
+          : undefined
+    "
+  >
+    <template v-if="addingKind === undefined" #actions>
+      <UiButton
+        size="sm"
+        icon="plus"
+        data-testid="state-add-flag"
+        :disabled="readOnly"
+        :title="readOnly ? readOnlyReason : undefined"
+        @click="openAdd('flag')"
+        >Add flag</UiButton
+      >
+      <UiButton
+        size="sm"
+        icon="plus"
+        data-testid="state-add-variable"
+        :disabled="readOnly"
+        :title="readOnly ? readOnlyReason : undefined"
+        @click="openAdd('variable')"
+        >Add variable</UiButton
+      >
+    </template>
     <p class="sr-only" role="status" aria-live="polite">
       {{
         selectedInfo
@@ -281,82 +317,54 @@ function blurRename(): void {
           : ""
       }}
     </p>
-    <div class="workspace-state__actions">
-      <template v-if="addingKind === undefined">
+    <form
+      v-if="addingKind !== undefined"
+      class="workspace-state__add"
+      data-testid="state-add-form"
+      novalidate
+      @submit.prevent="submitAdd"
+      @keydown.esc.stop.prevent="!addBusy && (addingKind = undefined)"
+    >
+      <strong>Add {{ addingKind }}</strong>
+      <label
+        >Number<UiInput
+          ref="addNumInput"
+          size="sm"
+          v-model.number="addNum"
+          type="number"
+          :min="FIRST_STATE_NUMBER[addingKind]"
+          max="255"
+          data-testid="state-add-num"
+          :disabled="readOnly || addBusy"
+      /></label>
+      <label
+        >Name<UiInput
+          ref="addNameInput"
+          size="sm"
+          v-model="addName"
+          data-testid="state-add-name"
+          placeholder="name_it_like_this"
+          :disabled="readOnly || addBusy"
+      /></label>
+      <p v-if="addError" role="alert">{{ addError }}</p>
+      <div>
         <UiButton
           size="sm"
-          data-testid="state-add-flag"
-          :disabled="readOnly"
+          type="submit"
+          :disabled="readOnly || addBusy"
           :title="readOnly ? readOnlyReason : undefined"
-          @click="openAdd('flag')"
-          >Add flag</UiButton
+          >Add {{ addingKind }}</UiButton
         >
         <UiButton
           size="sm"
           variant="ghost"
-          data-testid="state-add-variable"
-          :disabled="readOnly"
-          :title="readOnly ? readOnlyReason : undefined"
-          @click="openAdd('variable')"
-          >Add variable</UiButton
+          :disabled="addBusy"
+          :title="addBusy ? 'Adding the name…' : undefined"
+          @click="addingKind = undefined"
+          >Cancel</UiButton
         >
-        <UiInput
-          size="sm"
-          v-model="filter"
-          class="workspace-state__filter"
-          aria-label="Filter game state"
-          placeholder="Filter flags and variables"
-        />
-      </template>
-      <form
-        v-else
-        class="workspace-state__add"
-        data-testid="state-add-form"
-        novalidate
-        @submit.prevent="submitAdd"
-        @keydown.esc.stop.prevent="!addBusy && (addingKind = undefined)"
-      >
-        <strong>Add {{ addingKind }}</strong>
-        <label
-          >Number<UiInput
-            ref="addNumInput"
-            size="sm"
-            v-model.number="addNum"
-            type="number"
-            :min="FIRST_STATE_NUMBER[addingKind]"
-            max="255"
-            data-testid="state-add-num"
-            :disabled="readOnly || addBusy"
-        /></label>
-        <label
-          >Name<UiInput
-            ref="addNameInput"
-            size="sm"
-            v-model="addName"
-            data-testid="state-add-name"
-            placeholder="name_it_like_this"
-            :disabled="readOnly || addBusy"
-        /></label>
-        <p v-if="addError" role="alert">{{ addError }}</p>
-        <div>
-          <UiButton
-            size="sm"
-            type="submit"
-            :disabled="readOnly || addBusy"
-            :title="readOnly ? readOnlyReason : undefined"
-            >Add {{ addingKind }}</UiButton
-          >
-          <UiButton
-            size="sm"
-            variant="ghost"
-            :disabled="addBusy"
-            :title="addBusy ? 'Adding the name…' : undefined"
-            @click="addingKind = undefined"
-            >Cancel</UiButton
-          >
-        </div>
-      </form>
-    </div>
+      </div>
+    </form>
     <table v-if="filteredCreatorRows.length">
       <thead>
         <tr>
@@ -435,13 +443,6 @@ function blurRename(): void {
         </template>
       </tbody>
     </table>
-    <p v-if="!creatorRows.length" class="workspace-state__empty">No flags or variables yet.</p>
-    <p
-      v-else-if="filter.trim() && !filteredCreatorRows.length && !filteredBuiltinRows.length"
-      class="workspace-state__empty"
-    >
-      No matching flags or variables.
-    </p>
     <details
       ref="builtin"
       v-if="filteredBuiltinRows.length"
@@ -523,7 +524,7 @@ function blurRename(): void {
       </table>
     </details>
     <p v-if="!liveState" class="workspace-state__note">Values show while the game runs.</p>
-  </div>
+  </EditorFrame>
 </template>
 
 <style scoped>
@@ -563,26 +564,6 @@ function blurRename(): void {
   max-height: none;
 }
 
-.workspace-state {
-  overflow: auto;
-  padding: var(--space-4) var(--space-5);
-  font-size: var(--text-sm);
-}
-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-th {
-  text-align: left;
-  font: var(--weight-semibold) var(--text-xs) / var(--leading) var(--font-sans);
-  color: var(--ink-3);
-  letter-spacing: var(--tracking-caps);
-}
-td,
-th {
-  padding: var(--space-1) var(--space-3) var(--space-1) 0;
-  border-bottom: 1px solid var(--hairline);
-}
 .workspace-state__meaning,
 .workspace-state__usage {
   display: block;
@@ -596,22 +577,11 @@ th {
 .workspace-state__value {
   font-family: var(--font-mono);
 }
-.workspace-state__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
-}
-.workspace-state__filter {
-  flex: 1 1 12rem;
-  max-width: 18rem;
-  margin-left: auto;
-}
 .workspace-state__add {
   display: grid;
   gap: var(--space-2);
   max-width: 320px;
+  margin-bottom: var(--space-4);
 }
 .workspace-state__add label {
   display: grid;
@@ -626,7 +596,6 @@ th {
   display: flex;
   gap: var(--space-2);
 }
-.workspace-state__empty,
 .workspace-state__note {
   color: var(--ink-3);
 }

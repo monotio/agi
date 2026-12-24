@@ -204,6 +204,8 @@ export class TextSurface {
    */
   readonly titleFill = new Uint32Array(TITLE_FILL_PIXELS);
   hasTitleFill = false;
+  /** Whether a message with an escaped character may still be on the screen. */
+  escaped = false;
 
   constructor(trackReleasedTextErasure = false) {
     if (trackReleasedTextErasure) this.releasedErased = new Uint8Array(TEXT_COLS * TEXT_ROWS);
@@ -214,6 +216,7 @@ export class TextSurface {
     this.written.fill(0);
     this.pixelCover.fill(0);
     this.coveredCells = 0;
+    this.escaped = false;
     this.releasedErased?.fill(0);
     if (this.hasTitleFill) {
       this.titleFill.fill(0);
@@ -624,6 +627,17 @@ export class TextSurface {
       }
     }
     this.dirty++;
+  }
+
+  /** A copy of the text whose open window, over the cells saved in `under`, starts on row `top`. */
+  withWindowAt(under: SavedRect, top: number): TextSurface {
+    const copy = new TextSurface(this.releasedErased !== undefined);
+    copy.restore(this.save(0, 0, TEXT_ROWS - 1, TEXT_COLS - 1));
+    copy.restore(under);
+    const window = this.save(under.top, under.left, under.bottom, under.right);
+    const bottom = Math.min(TEXT_ROWS - 1, top + window.bottom - window.top);
+    copy.restore({ ...window, top, bottom });
+    return copy;
   }
 
   /** The row as text; transparent cells read as spaces, glyph codes as '#'. */

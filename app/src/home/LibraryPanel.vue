@@ -4,7 +4,7 @@ import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
  * "Your games": the Home screen's one shelf. It holds the tutorial, saved
  * and remixed games (inline rename and a per-game action menu), installed
  * and hosted-catalog games (CatalogPanel), a leftover autosave whose game is
- * gone, then the creation templates and "Your own premise", which open the
+ * gone, then the creation templates and "Your own idea", which open the
  * create panel. The header carries the Add game menu; dropping a ZIP or
  * folder anywhere on Home imports (SetupPanel). Library state is the injected
  * shared controller; several elements here feed App.vue's routing through it.

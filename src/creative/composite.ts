@@ -7,28 +7,9 @@
  * rectangle of the base's canonical raster and leaves every byte outside
  * the rectangle untouched. No browser globals, no canvas: the composite's
  * encoded original is produced by `encodePngRgba`, a deterministic RGBA
- * PNG writer (filter 0, stored deflate blocks, sRGB chunk) so the bytes a
- * record claims can be recomputed and compared exactly at every admission
- * boundary.
- *
- * `checkCompositeSourceBytes` is the strict semantic gate used by the
- * issuer stage and by private archive admission: for every source that
- * declares a selection-composite derivation it resolves the two parent
- * records, reads their canonical bytes, recomputes the transform and
- * requires byte equality — including a byte-equal recomputation of the
- * composite's encoded PNG. A hash-correct record whose pixels were not
- * produced by the transform refuses by name.
+ * PNG writer (filter 0, stored deflate blocks, sRGB chunk).
  */
-import { sha256Hex } from "../crypto.ts";
-import {
-  CREATIVE_LIMITS,
-  CreativeCatalogError,
-  SELECTION_COMPOSITE_ALGORITHM,
-  versionRefKey,
-  type BlobHash,
-  type CreativeSource,
-  type Rect,
-} from "./catalog.ts";
+import { CREATIVE_LIMITS, CreativeCatalogError, type Rect } from "./catalog.ts";
 
 export interface CreativeRaster {
   readonly width: number;
@@ -38,7 +19,7 @@ export interface CreativeRaster {
 }
 
 function invalid(message: string): never {
-  throw new CreativeCatalogError("invalid", `Invalid creative catalog data: ${message}`);
+  throw new CreativeCatalogError(`Invalid creative catalog data: ${message}`);
 }
 
 function checkRaster(raster: CreativeRaster, label: string): void {
@@ -79,7 +60,7 @@ export function checkCompositeSelection(selection: Rect, width: number, height: 
 }
 
 /** The provider rectangle the base selection maps to, floor origin / ceil far edge. */
-export function compositeRegion(
+function compositeRegion(
   selection: Rect,
   baseWidth: number,
   baseHeight: number,
@@ -105,7 +86,6 @@ export interface SelectionCompositeResult {
   readonly pixels: Uint8Array;
   /** The provider-coordinate region that was sampled. */
   readonly region: Rect;
-  readonly algorithm: typeof SELECTION_COMPOSITE_ALGORITHM;
 }
 
 /**
@@ -141,7 +121,6 @@ export function compositeSelection(
     height: base.height,
     pixels,
     region,
-    algorithm: SELECTION_COMPOSITE_ALGORITHM,
   };
 }
 
@@ -217,13 +196,6 @@ function ihdrChunk(width: number, height: number): Uint8Array {
   return chunk("IHDR", ihdr);
 }
 
-/** Exact encoded length — preflight it before allocating a large PNG. */
-export function encodedPngRgbaSize(width: number, height: number): number {
-  const raw = (width * 4 + 1) * height;
-  const blocks = Math.max(1, Math.ceil(raw / STORED_BLOCK_MAX));
-  return 8 + (12 + 13) + (12 + 1) + (12 + 2 + blocks * 5 + raw + 4) + 12;
-}
-
 /**
  * Deterministically encode RGBA8 pixels (row-major, 4 bytes per pixel) as a
  * PNG with an sRGB chunk, filter type 0 and stored deflate blocks. Same
@@ -255,79 +227,4 @@ export function encodePngRgba(width: number, height: number, rgba: Uint8Array): 
     offset += part.length;
   }
   return png;
-}
-
-function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
-  if (left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false;
-  return true;
-}
-
-/**
- * The strict byte-level admission gate for composite sources. For each
- * source carrying a selection-composite derivation in `sources`:
- *
- * - its two parents resolve inside the same source pool;
- * - the parents' canonical raster bytes are available through `readBlob`;
- * - recomputing the transform from those exact bytes equals the
- *   composite's carried canonical bytes;
- * - the deterministic encoder over those pixels equals the composite's
- *   carried encoded bytes, and the descriptor agrees.
- *
- * Any hash-correct record that does not satisfy the transform refuses.
- */
-export function checkCompositeSourceBytes(
-  sources: readonly CreativeSource[],
-  readBlob: (hash: BlobHash) => Uint8Array | undefined,
-  label = "creative sources",
-): void {
-  const pool = new Map<string, CreativeSource>();
-  for (const source of sources) pool.set(versionRefKey(source.identity), source);
-  const canonical = (source: CreativeSource, role: string): CreativeRaster => {
-    const raster = source.normalized;
-    const bytes = readBlob(raster.blob.hash);
-    if (bytes === undefined)
-      invalid(`${label}: the ${role} raster bytes of '${source.identity.id}' are not carried.`);
-    if (bytes.length !== raster.blob.byteLength || sha256Hex(bytes) !== raster.blob.hash)
-      invalid(
-        `${label}: the ${role} raster bytes of '${source.identity.id}' do not match the record.`,
-      );
-    return { width: raster.width, height: raster.height, pixels: bytes };
-  };
-  for (const source of sources) {
-    const derivation = source.derivation;
-    if (derivation === undefined) continue;
-    const base = pool.get(versionRefKey(derivation.base));
-    if (base === undefined)
-      invalid(`${label}: composite '${source.identity.id}' does not carry its base parent.`);
-    const provider = pool.get(versionRefKey(derivation.provider));
-    if (provider === undefined)
-      invalid(`${label}: composite '${source.identity.id}' does not carry its provider parent.`);
-    const expected = compositeSelection(
-      canonical(base, "base parent's"),
-      canonical(provider, "provider parent's"),
-      derivation.selection,
-    );
-    const carried = canonical(source, "composite's");
-    if (!bytesEqual(expected.pixels, carried.pixels))
-      invalid(
-        `${label}: composite '${source.identity.id}' canonical bytes were not produced by '${SELECTION_COMPOSITE_ALGORITHM}' from its parents.`,
-      );
-    const png = encodePngRgba(expected.width, expected.height, expected.pixels);
-    const encoded = readBlob(source.encoded.hash);
-    if (encoded === undefined)
-      invalid(
-        `${label}: composite '${source.identity.id}' encoded original bytes are not carried.`,
-      );
-    if (
-      encoded.length !== source.encoded.byteLength ||
-      source.encoded.mime !== "image/png" ||
-      sha256Hex(encoded) !== source.encoded.hash
-    )
-      invalid(`${label}: composite '${source.identity.id}' encoded bytes do not match the record.`);
-    if (!bytesEqual(encoded, png))
-      invalid(
-        `${label}: composite '${source.identity.id}' encoded original is not the deterministic RGBA PNG of its canonical pixels.`,
-      );
-  }
 }
