@@ -46,6 +46,7 @@
     "skills:sync": "node scripts/sync-skills.mjs",
     "skills:check": "node scripts/sync-skills.mjs --check",
     "skills:extract-context": "node .claude/skills/ask-expert/scripts/extract-context.mjs",
+    "test:docs": "node --import ./test/no-network.ts --test --test-reporter=./scripts/test-reporter.mjs --experimental-strip-types test/docs.test.ts test/doc-citations.test.ts test/public-provenance.test.ts test/repository-policy.test.ts app/test/vocabulary-copy.test.ts",
     "test:skills": "node --import ./test/no-network.ts --test --test-reporter=./scripts/test-reporter.mjs \".claude/skills/**/scripts/*.test.mjs\"",
     "test:app": "node --import ./test/no-network.ts --test --test-reporter=./scripts/test-reporter.mjs --experimental-strip-types \"app/test/*.test.ts\"",
     "test:e2e": "npm --prefix app run e2e",

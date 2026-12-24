@@ -374,9 +374,10 @@ met so far, each with its cure.
 Before pushing application, engine, dependency or unit-test changes, run `npm run check`
 and the affected browser specs. Browser-test-only edits need the affected browser
 runs, app typecheck, lint and formatting; unchanged unit suites retain their prior
-green result. Documentation needs formatting and consistency
-checks. CI-only follow-ups after a green integration gate need helper tests,
-workflow validation and formatting; unchanged game suites keep their prior result.
+green result. Documentation needs `npm run format:check` and `npm run test:docs`,
+which checks links (`test/docs.test.ts`), citations and terms. CI-only follow-ups after
+a green integration gate need helper tests, workflow validation and formatting; unchanged
+game suites keep their prior result.
 Open a pull request for CI's Linux verdict; local browser results establish
 behavior on your local platform. Release lanes commit locally without pushing;
 the owner or integrator pushes the fully gated integration head. CI runs on
@@ -391,7 +392,7 @@ request to this repository runs the same checks here, so you can leave them off.
 | CI job                       | Coverage                                                                                                                                                                                                         |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Prepare CI                   | Changed-file classification, CI helper tests and one installation of both package roots, cached by lockfiles                                                                                                     |
-| Static checks and unit tests | Full `npm run check` for code; formatting for docs and covered CI helpers (helper tests run in Prepare)                                                                                                          |
+| Static checks and unit tests | Full `npm run check` for code; formatting and `npm run test:docs` for docs; formatting for covered CI helpers (helper tests run in Prepare)                                                                      |
 | Build production artifact    | One production build, bundle boundaries and budgets, site and chunk-graph artifacts                                                                                                                              |
 | Playwright                   | Ten Chromium shards and four tagged WebKit desktop shards balanced by measured spec durations, three WebKit phone shards, and separate jobs for performance measurements and the storage benchmark on one worker |
 | Production browser           | Chromium and WebKit against the shared production artifact                                                                                                                                                       |

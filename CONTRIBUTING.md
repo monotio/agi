@@ -76,6 +76,7 @@ server is already running, give the browser tests their own port:
 | `npm test`                                                                                 | Engine unit tests except the walkthroughs                                  |
 | `npm run test:walkthroughs`                                                                | Whole-game walkthroughs of your own games; see docs/testing.md             |
 | `npm run test:app`                                                                         | App adapter, storage, worker and provider tests                            |
+| `npm run test:docs`                                                                        | Links, citations and terms in the documentation; part of the unit tests    |
 | `npm run test:e2e`                                                                         | Browser scenarios on a test server                                         |
 | `npm run e2e:webkit:linux`                                                                 | Linux WebKit suite in the pinned CI Docker image; forwards Playwright args |
 | `npm run prove:walkthrough`                                                                | Run a fixture walkthrough; see docs/testing.md                             |
@@ -165,7 +166,7 @@ and how to extend commands, diagnostics and completion.
 
 A behavior change comes with the cheapest test that proves it: exact bytes,
 pixels or structure first. Watch a new test fail once before making it pass.
-Documentation-only changes need consistency and formatting checks.
+Documentation-only changes need `npm run format:check` and `npm run test:docs`.
 
 - Engine regressions use small, original resources with hand-computed
   expectations, never a snapshot that is trusted because it was recorded.
