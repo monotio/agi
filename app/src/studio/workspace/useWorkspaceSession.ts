@@ -123,7 +123,10 @@ export function useWorkspaceSession(input: {
     () =>
       [...(getConnection()?.pendingWorldEdits ?? [])].findLast((edit) => edit.launches)?.launches,
   );
-  /** Notes render before the project opens; until then they have no stored text to edit. */
+  /**
+   * The project and its unsaved edits have loaded. Text typed sooner would start from the game's
+   * own version and take the place of the unsaved one.
+   */
   const sessionOpen = ref(false);
   const madeRoomArt: Record<string, string> = {};
   const coordinatedChanges = new Map<string, readonly ProjectChange[]>();
@@ -292,7 +295,7 @@ export function useWorkspaceSession(input: {
       connection.value = active;
       busyActions.clear();
       hostingSteps.value = false;
-      sessionOpen.value = session !== null;
+      sessionOpen.value = next?.drafts().isReady() ?? false;
       historySummary.update(undefined);
       optimistic.value = {};
       deletedParts.value = [];
@@ -312,12 +315,16 @@ export function useWorkspaceSession(input: {
         });
         void drafts.ready
           .then(() => {
-            if (ownsConnection(active)) draftChanged(true);
+            if (!ownsConnection(active)) return;
+            sessionOpen.value = true;
+            draftChanged(true);
           })
           .catch((cause: unknown) => {
             if (!ownsConnection(active)) return;
             editor.error.value = cause instanceof Error ? cause.message : String(cause);
             editor.readOnly.value = writeConflict.value = true;
+            // Editing is paused from here. Nothing is left to wait for.
+            sessionOpen.value = true;
           });
       }
     }
@@ -448,7 +455,9 @@ export function useWorkspaceSession(input: {
 
   const imageBusy = ref(false);
   const busyActions = shallowReactive(new Set<symbol>());
-  const actionBusy = computed(() => busyActions.size > 0);
+  const actionBusy = computed(
+    () => busyActions.size > 0 || (connection.value !== undefined && !sessionOpen.value),
+  );
   /** An Update or a history step of this connection is running and takes presses of Undo. */
   const hostingSteps = ref(false);
   /**
@@ -990,6 +999,7 @@ export function useWorkspaceSession(input: {
     const done = (async () => {
       // Each edit can proceed after a refusal. Actions waiting for these writes still see it.
       await previous?.done.catch(() => {});
+      if (!sessionOpen.value) await owner.drafts().ready;
       requireConnection(active);
       if (editingPaused.value)
         throw new Error("Editing is paused. Try again when editing resumes.");
@@ -1086,7 +1096,7 @@ export function useWorkspaceSession(input: {
   }
   function edit(key: string, value: ProjectContent, transaction = false): void {
     const active = getConnection();
-    if (!active || editingPaused.value) return;
+    if (!active || editingPaused.value || !sessionOpen.value) return;
     const { owner } = active;
     const before = content(key);
     if (typeof before === "string" && before === value) return;
@@ -1128,7 +1138,7 @@ export function useWorkspaceSession(input: {
   }
   function editSound(key: string, bytes: Uint8Array, tempo: number): void {
     const active = getConnection();
-    if (!active || editingPaused.value) return;
+    if (!active || editingPaused.value || !sessionOpen.value) return;
     soundTempos.set(bytes, tempo);
     if (soundTempo(key) === tempo) edit(key, bytes);
     else {
