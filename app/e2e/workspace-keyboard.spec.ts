@@ -134,7 +134,9 @@ test("palette and quick open work from the keyboard @webkit-desktop", async ({ p
   await expect(input).toHaveValue("");
 });
 
-test("Tab belongs to the game in Create too, and Shift+Tab leaves it", async ({ page }) => {
+test("Tab belongs to the game in Create too, and Shift+Tab leaves it @webkit-desktop", async ({
+  page,
+}) => {
   await page.goto("/");
   await page.getByTestId("create-adventure-toggle").click();
   await page.getByTestId("local-create-kind-starter").click();
@@ -145,6 +147,7 @@ test("Tab belongs to the game in Create too, and Shift+Tab leaves it", async ({ 
   const input = page.getByTestId("input-line");
   const keys = page.getByTestId("workspace-game-keys");
   await expect(keys).toHaveText("Keys go to the game");
+  await expect(input).toHaveAccessibleDescription("Shift+Tab leaves the game");
   await page.keyboard.press("Tab");
   await expect.poll(async () => (await textHook(page)).modal).toBe("inventory");
   await expect(input).toBeFocused();
@@ -153,11 +156,19 @@ test("Tab belongs to the game in Create too, and Shift+Tab leaves it", async ({ 
   await page.keyboard.press("Shift+Tab");
   await expect(input).not.toBeFocused();
   await expect(keys).toHaveText("Click the game to play");
-  // Outside the game, Tab moves from control to control as on any page.
-  await page.getByRole("button", { name: "Test run", exact: true }).focus();
+  // Outside the game, Tab moves from control to control as on any page. The bar below the game
+  // is the last of them: going back past the first control leads there.
+  const run = page.getByRole("button", { name: "Test run", exact: true });
+  const reached = () => run.evaluate((button) => button === document.activeElement);
+  for (let press = 0; press < 100 && !(await reached()); press++)
+    await page.keyboard.press("Shift+Tab");
+  await expect(run).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(keys).toBeFocused();
   expect((await textHook(page)).modal).toBeNull();
+
+  await page.getByRole("radio", { name: "Play", exact: true }).click();
+  await expect(input).toHaveAccessibleDescription("Shift+Tab leaves the game");
 });
 
 test("focus zones isolate game input and Help lists registered shortcuts @webkit-desktop", async ({
