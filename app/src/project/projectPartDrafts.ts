@@ -184,7 +184,7 @@ export function inspectPartDraftRemovals(
   }
 }
 
-/** Remove a room's own metadata in the same undoable draft; never rewrite code. */
+/** Remove a room's or SOUND's own metadata in the same undoable draft; never rewrite code. */
 export function preparePartDraftRemoval(
   snapshot: ProjectSnapshot,
   key: string,
@@ -210,6 +210,14 @@ export function preparePartDraftRemoval(
       const content = JSON.stringify(next, null, 2);
       documents["world"] = content;
       changes.push({ key: "world", content });
+    }
+  }
+  if (key.startsWith("sound:") && typeof documents["music"] === "string") {
+    const { [key.slice(6)]: removed, ...music } = readMusicDocument(documents["music"]);
+    if (removed) {
+      const content = JSON.stringify(music, null, 2);
+      documents["music"] = content;
+      changes.push({ key: "music", content });
     }
   }
   let testNotice = "";

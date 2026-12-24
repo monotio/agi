@@ -4,7 +4,9 @@ import type { ProjectChange } from "../../src/authoring/projectContent.ts";
 import { readProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { openContainer } from "../../src/container/container.ts";
 import type { ProjectId } from "../../src/gameIdentity.ts";
+import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
 import { createSoundDocument } from "../../src/sound/document.ts";
+import { preparePartDraftRemoval } from "../src/project/projectPartDrafts.ts";
 import { soundProjectChanges } from "../src/studio/sound/soundEdits.ts";
 import {
   installSavedGameStorage,
@@ -120,4 +122,20 @@ test("undoing a new SOUND takes its tempo back too, and both stay gone after reo
   const reopened = await openSavedGame(t, projectId);
   assert.equal(reopened.model.capture().read("sound:42"), undefined);
   assert.equal(reopened.model.capture().read("music"), undefined);
+});
+
+test("a SOUND made in the Sound editor can be deleted; other SOUNDs keep their tempo", async (t) => {
+  const projectId = await gameWith(t, "Two cues", soundProjectChanges("sound:42", sound, 90));
+  const session = await openSavedGame(t, projectId);
+  const music = String(session.model.capture().read("music")!.content);
+  await session.update(soundProjectChanges("sound:43", sound, 150, music));
+  const plan = preparePartDraftRemoval(session.model.capture(), "sound:42", DEFAULT_V2_PROFILE);
+  assert.deepEqual(plan.messages, [], "nothing uses it");
+  const outcome = await session.update(plan.changes);
+  assert.equal(outcome.status, "committed", JSON.stringify(outcome));
+  await session.flush();
+  session.dispose();
+  const reopened = (await openSavedGame(t, projectId)).model.capture();
+  assert.equal(reopened.read("sound:42"), undefined);
+  assert.deepEqual(Object.keys(JSON.parse(String(reopened.read("music")!.content))), ["43"]);
 });
