@@ -61,7 +61,8 @@ on a phone.
 - Timelines recorded while an item window was open play again.
 - King’s Quest IV’s notes fade as slowly as in the original.
 - Breakpoints stop in games with many words and in a LOGIC nobody has edited, and
-  a new breakpoint works without a restart.
+  a new breakpoint works without a restart. They stay when the game is updated or
+  restarted, and an update can add a new word while one is set.
 - A game can be removed when the browser is full, also in Safari.
 - A large project comes back whole from its download.
 - The first letters you type after a command are kept.
