@@ -61,11 +61,16 @@ for (const [width, height] of [
     }
     const studio = page.getByTestId("view-studio").filter({ visible: true });
     const cel = studio.locator(".view-studio__canvas canvas").first();
-    // The hero is 24 pixels high; three screen points each is the least a finger can hit.
+    // The apprentice is 10 by 32 pixels, and large enough to aim at.
+    await expect(cel).toHaveAccessibleName(/10 by 32 pixels/);
     await expect.poll(async () => (await cel.boundingBox())!.height).toBeGreaterThanOrEqual(72);
     const before = (await cel.boundingBox())!;
     expect(before.y + before.height).toBeLessThanOrEqual(height);
-    await page.mouse.click(before.x + before.width / 2, before.y + before.height / 2);
+    // The middle of column 5, row 16: a click on the line between two pixels takes either.
+    await page.mouse.click(
+      before.x + (before.width * 5.5) / 10,
+      before.y + (before.height * 16.5) / 32,
+    );
     const notice = page.getByTestId("studio-notice");
     await expect(notice).toBeVisible();
     expect(await cel.boundingBox()).toEqual(before);
