@@ -91,6 +91,24 @@ test("a line answers the said() that matches it, whatever the other half of the 
   assert.equal(answers(neither, { line: "open", flags: { 50: false } }), true);
 });
 
+test("a rule that also looks for unknown words answers, and leaves no second answer", () => {
+  // "*" stands for an unknown word too, and v9 is then the place of that word.
+  const look = 'said("open", "*") || (equaln(v9, 0) && said("hug"))';
+  for (const line of ["open xyzzy", "open door", "hug"])
+    assert.equal(answers(look, { line }), true, line);
+  assert.equal(answers(look, { line: "hug xyzzy" }), false);
+  // The usual last rule of a LOGIC, for a line that nothing answered.
+  const last = "if (isset(f2) && !isset(f4)) { set(f61); }";
+  for (const [other, turn] of [
+    ["isset(f50)", { flags: { 50: true } }],
+    ["have.key()", { key: 65 }],
+  ] as const) {
+    const source = `if (said("hug", "cat") || (equaln(v9, 0) && ${other})) { set(f60); } ${last}`;
+    const { engine } = play(source, { line: "hug cat", ...turn });
+    assert.deepEqual([engine.flags[60], engine.flags[61]], [1, 0], other);
+  }
+});
+
 test("one of the two blocks runs, with an else as without", () => {
   const source = `if ((said("hug") || (isset(f50) && said("cat"))) && !isset(f51)) { set(f60); } else { set(f61); }`;
   for (const [turn, yes] of [
@@ -125,11 +143,6 @@ test("parts that ask are joined by plain AGI jumps, and every other condition ke
     code('if (isset(f50) && (said("hug") || said("cat"))) { set(f60); }'),
     [0xff, 7, 50, 0xfc, 0x0e, 1, 0xf4, 1, 0x0e, 1, 0xf5, 1, 0xfc, 0xff, 2, 0, 0x0c, 60, 0],
   );
-  // A line matched whole has no unknown word, so v9 may be asked first here.
-  assert.deepEqual(code('if (said("hug") || (equaln(v9, 0) && said("hug", "*"))) { set(f60); }'), [
-    ...[0xff, 0xfc, 1, 9, 0, 0x0e, 1, 0xf4, 1, 0xfc],
-    ...[0xfc, 0x0e, 2, 0xf4, 1, 1, 0, 0x0e, 1, 0xf4, 1, 0xfc, 0xff, 2, 0, 0x0c, 60, 0],
-  ]);
 });
 
 test("every shape of condition asks what a reader would ask, left to right, once", () => {
@@ -140,6 +153,8 @@ test("every shape of condition asks what a reader would ask, left to right, once
     "hug cat": ['"hug", "*"', '"..."'],
     cat: ['"cat"', '"*"', '"..."'],
     door: ['"*"', '"..."'],
+    xyzzy: ['"*"', '"..."'],
+    "hug xyzzy": ['"hug", "*"', '"..."'],
   };
   const ids: Record<string, string> = {
     '"hug"': "500",
@@ -159,9 +174,10 @@ test("every shape of condition asks what a reader would ask, left to right, once
     const not = pick(4) === 0;
     let made: Shape;
     if (depth === 0 || pick(4) === 0) {
-      const flag = `f${50 + pick(3)}`;
+      const flag = `f${50 + pick(4)}`;
       const said = pick(2) === 0 ? left.splice(pick(left.length), 1)[0] : undefined;
-      const text = said === undefined ? `isset(${flag})` : `said(${said})`;
+      const seen = flag === "f53" ? "equaln(v9, 0)" : `isset(${flag})`;
+      const text = said === undefined ? seen : `said(${said})`;
       made = { text, holds: (ask) => ask(said ?? flag) };
     } else {
       const parts = Array.from({ length: 2 + pick(2) }, () => shape(depth - 1, left));
@@ -197,6 +213,7 @@ test("every shape of condition asks what a reader would ask, left to right, once
       const asked: string[] = [];
       let matched = false;
       const expected = holds((name) => {
+        if (name === "f53") return !line.includes("xyzzy");
         if (name.startsWith("f")) return flags[Number(name.slice(1)) as 50 | 51 | 52];
         asked.push(ids[name]!);
         const yes = !matched && lines[line]!.includes(name);
@@ -216,7 +233,7 @@ test("every shape of condition asks what a reader would ask, left to right, once
   assert.ok(jumped > 40, "the shapes include ones that need jumps");
 });
 
-test("a LOGIC stored by an earlier release keeps its bytes until the author changes it", () => {
+test("a LOGIC stored by an earlier release keeps its bytes until its text changes", () => {
   const rule = 'if (said("hug") || (isset(f50) && said("cat"))) { set(f60); }';
   // The one if of earlier releases: (f50 or hug) and (cat or hug).
   const stored = buildLogicResource(
@@ -250,16 +267,34 @@ test("a LOGIC stored by an earlier release keeps its bytes until the author chan
   });
   assert.equal(build.logics[0]!.sourceMap!.codeLength, 25, "breakpoints follow the stored bytes");
 
-  const logicOf = (documents: Readonly<Record<string, string | Uint8Array>>) =>
+  type Documents = Readonly<Record<string, string | Uint8Array>>;
+  const logicOf = (documents: Documents, saved?: Documents) =>
     openContainer(
-      compileProjectDocuments({ files, profileId: "2.936", documents }).files(),
+      compileProjectDocuments({
+        files,
+        profileId: "2.936",
+        documents,
+        ...(saved ? { base: { documents: saved, profileId: "2.936" } } : {}),
+      }).files(),
     ).getResource("logic", 0);
-  assert.deepEqual(logicOf(read.documents), stored);
+  assert.deepEqual(logicOf(read.documents), stored, "when the project opens");
+  assert.deepEqual(logicOf(read.documents, read.documents), stored, "when another part changes");
   const wave = JSON.stringify([...Object.entries(WORDS), ["wave", 504]]);
-  assert.deepEqual(logicOf({ ...read.documents, words: wave }), stored, "after a new word");
-  const changed = rule.replace("f60", "f61");
   assert.deepEqual(
-    logicOf({ ...read.documents, "logic:0": changed }),
-    assembleLogic(changed, { dictionary }).payload,
+    logicOf({ ...read.documents, words: wave }, read.documents),
+    stored,
+    "a new word",
   );
+  // Any change to its text gives the LOGIC the form that asks once.
+  const fresh = (source: string) => assembleLogic(source, { dictionary }).payload;
+  for (const changed of [
+    rule.replace("f60", "f61"),
+    `// Hug or cat\n${rule}`,
+    'if ((isset(f50) && said("cat")) || said("hug")) { set(f60); }',
+  ])
+    assert.deepEqual(
+      logicOf({ ...read.documents, "logic:0": changed }, read.documents),
+      fresh(changed),
+      changed,
+    );
 });

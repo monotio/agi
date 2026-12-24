@@ -980,7 +980,14 @@ export function compileProjectDocuments(
             ? new Uint8Array(preserved)
             : compileTextDocument(documentKey, content, {
                 ...context,
-                stored: indexedPayload(container, kind, num),
+                // An earlier release's bytes stay with the text they were made from. With
+                // base files, `files` holds a finished image to check, not the saved one.
+                stored:
+                  input.base === undefined ||
+                  input.base.files !== undefined ||
+                  input.base.documents[key] === content
+                    ? indexedPayload(container, kind, num)
+                    : undefined,
               });
         if (kind === "logic") sources[String(num)] = content;
       } else {

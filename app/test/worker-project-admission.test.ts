@@ -11,6 +11,7 @@ import {
 import { newProjectAdmissionState } from "../src/worker/projectAdmissionState.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { createContainer, openContainer } from "../../src/container/container.ts";
+import { assembleLogic } from "../../src/logic/assembler.ts";
 import { projectDocumentId } from "../../src/authoring/projectContent.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { sha256Hex } from "../../src/crypto.ts";
@@ -98,16 +99,72 @@ test("an installed game with an unreadable SOUND can enter Create and run an unr
   );
 });
 
+test("the running game takes a rule from an earlier release, as it was and as it is repaired", async (t) => {
+  const rule = "if (have.key() || (isset(f50) && isset(f51))) { set(f60); }";
+  const noted = `// Any key\n${rule}`;
+  const compiled = (repeatTests: boolean) =>
+    assembleLogic(rule, { dictionary: new Map(), repeatTests }).payload;
+  const container = createContainer();
+  container.putResource("logic", 0, compiled(true));
+  const files = Object.fromEntries(container.files);
+  for (const [running, edited, repeats] of [
+    // A project saved with this text and these bytes meets a game that runs something else.
+    [candidate("return;"), candidate(noted, "{}", files), true],
+    // The creator adds a comment to the rule the game runs, which repairs it.
+    [candidate(rule, "{}", files), candidate(noted, "{}", files, rule), false],
+  ] as const) {
+    const control: WorkerControl[] = [];
+    const ctx = createWorkerContext({
+      control: (msg) => control.push(msg),
+      presentation: () => {},
+      now: () => 0,
+    });
+    ctx.host = createEngineHost(ctx);
+    t.after(() => ctx.fns.stopTimers());
+    onWorkerMessage(ctx, {
+      type: "boot",
+      files: running.files,
+      words: [],
+      profile: "2.936",
+      projectMode: "create",
+      projectDocuments: running.documents!,
+    });
+    await ctx.projectLoader.loading;
+    ctx.fns.stopTimers();
+    const { runToken } = ctx.run.projectAdmission!;
+    onWorkerMessage(ctx, {
+      type: "previewUpdate",
+      id: 1,
+      runToken,
+      expected: projectAdmissionIdentity(ctx, ctx.run.projectAdmission!)!,
+      candidate: edited,
+    });
+    const result = control.at(-1);
+    assert.ok(
+      result?.type === "previewUpdateResult" && result.status === "committed",
+      JSON.stringify(result),
+    );
+    assert.deepEqual(
+      openContainer(ctx.run.engine!.containerFiles).getResource("logic", 0),
+      compiled(repeats),
+    );
+  }
+});
+
 function candidate(
   source = "return;",
   world = "{}",
   files = Object.fromEntries(createContainer().files),
+  saved?: string,
 ): PreviewUpdateCandidateMessage {
   const documents = { "logic:0": source, world };
   const compiled = compileProjectDocuments({
     files,
     documents,
     profileId: "2.936",
+    ...(saved === undefined
+      ? {}
+      : { base: { documents: { "logic:0": saved, world }, profileId: "2.936" } }),
   });
   return {
     files: Object.fromEntries(compiled.files()),

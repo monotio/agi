@@ -141,7 +141,7 @@ export interface AssembleOptions {
   readonly profile?: AgiProfile;
   /** Lowercase word -> dictionary id, for said() resolution. */
   readonly dictionary: ReadonlyMap<string, number>;
-  /** Compile as earlier releases did, which could ask one said() twice. For stored bytes only. */
+  /** Ask one said() twice where earlier releases did, for bytes that are already out. */
   readonly repeatTests?: boolean;
 }
 
@@ -488,33 +488,6 @@ function emitCondition(
 /** said() answers a line once, and have.key() takes the key. The other tests only look. */
 const CONSUMING: Record<string, true> = { said: true, "have.key": true };
 
-/**
- * `said(A) || (equaln(v9, 0) && said(B))` may ask v9 first: a line that A matches to its end has
- * no unknown word, so v9 is 0. The released tutorial uses this rule, and its bytes stay the same.
- */
-function asksUnknownWordFirst({ type, parts }: Extract<TestExpr, { parts: unknown }>): boolean {
-  const [whole, guarded] = parts;
-  if (type !== "or" || parts.length !== 2 || guarded?.type !== "and") return false;
-  const [known, said] = guarded.parts;
-  const is = (ref: Ref | undefined, value: number): boolean =>
-    ref !== undefined &&
-    ref.kind !== "str" &&
-    (ref.kind === "num" ? ref.value : ref.index) === value;
-  return (
-    guarded.parts.length === 2 &&
-    said?.type === "cond" &&
-    known?.type === "cond" &&
-    known.name === "equaln" &&
-    is(known.args[0], 9) &&
-    is(known.args[1], 0) &&
-    whole?.type === "cond" &&
-    whole.name === "said" &&
-    !whole.args.some(
-      (word) => is(word, SAID_REST) || (word.kind === "str" && /^(\.\.\.|rol)$/i.test(word.text)),
-    )
-  );
-}
-
 /** Falls through when the test holds. `no` collects the jumps to take when it fails. */
 function emitTest(
   e: Emitter,
@@ -531,8 +504,7 @@ function emitTest(
     (test.type === "and" || test.type === "or") &&
     !e.repeatTests &&
     asked.some(({ name }) => CONSUMING[name]) &&
-    asked.some(({ tok }, i) => i > 0 && tok.start <= asked[i - 1]!.tok.start) &&
-    !asksUnknownWordFirst(test)
+    asked.some(({ tok }, i) => i > 0 && tok.start <= asked[i - 1]!.tok.start)
   ) {
     const yes: number[] = [];
     test.parts.forEach((part, i) => {
