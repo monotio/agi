@@ -207,6 +207,35 @@ test("byte outside the action table throws a descriptive error", () => {
   assert.throws(() => engine.tick(), /unimplemented opcode 0xb0 \(<not an action>\) at logic 0/);
 });
 
+test("damaged LOGIC names the LOGIC and the byte to look at", () => {
+  // A plain sentence reaches the player; before, each of these showed a raw JavaScript error.
+  const damaged: [string, number[], number][] = [
+    ["a jump to before the first byte", [0x0c, 40, 0xfe, 0xf0, 0xff], 2],
+    ["a skipped block that ends before the first byte", [0xff, 0x00, 0xff, 0xf0, 0xff, 0x00], 0],
+    ["a condition list that never ends", [0x0c, 40, 0xff, 0x07, 40], 2],
+    ["a failed condition list that never ends", [0xff, 0x07, 40, 0x07, 41], 0],
+    ["a condition cut short", [0xff, 0x0b, 0], 1],
+    ["a said list cut short", [0xff, 0x0e], 0],
+    ["a call without its LOGIC", [0x0c, 40, 0x16], 2],
+    ["a call.v without its variable", [0x0c, 40, 0x17], 2],
+    ["an object command without its object", [0x0c, 40, 0x21], 2],
+  ];
+  for (const [what, code, byte] of damaged) {
+    const container = createContainer();
+    container.putResource("logic", 0, buildLogicResource(new Uint8Array([0x16, 5, 0x00]), []));
+    container.putResource("logic", 5, buildLogicResource(new Uint8Array(code), []));
+    const engine = new Engine(container, new ScriptedHost(), DICT);
+    assert.throws(
+      () => engine.tick(),
+      {
+        name: "Error",
+        message: `LOGIC 5 is damaged at byte ${byte}. Add a fresh copy of the game.`,
+      },
+      what,
+    );
+  }
+});
+
 test("presentation caching reuses composed frame across repeated queries and invalidates on tick", () => {
   const container = createContainer();
   container.putResource(

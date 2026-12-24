@@ -7499,6 +7499,7 @@ export class Engine {
         }
         if (op === GOTO) {
           const target = pc + 3 + readS16(code, pc + 1);
+          if (target < 0) throw this.damagedLogic(pc);
           frame.pc = target;
           const writes = this.loopClockWrites(frame, target, pc);
           const clockWait =
@@ -7575,6 +7576,7 @@ export class Engine {
             });
           } else frame.clockBranches?.delete(pc);
           frame.pc = result ? body : end;
+          if (frame.pc < 0) throw this.damagedLogic(pc);
           // A pass resumed mid-list never captured the IF's own boundary.
           if (
             this.observeOperation(
@@ -7589,6 +7591,7 @@ export class Engine {
           continue;
         }
         if (op === 0x16 || op === 0x17) {
+          if (pc + 1 >= code.length) throw this.damagedLogic(pc);
           const logic = op === 0x16 ? code[pc + 1]! : this.vars[code[pc + 1]!]!;
           const resource = this.loadLogic(logic);
           frame.pc = pc + 2;
@@ -7940,6 +7943,7 @@ export class Engine {
       const pc = cursor.pc;
       const b = code[pc]!;
       const predicatePc = cursor.or && b === NOT ? pc + 1 : pc;
+      if (code[predicatePc] === undefined) throw this.damagedLogic(frames[frames.length - 1]!.pc);
       const evaluate =
         !cursor.failed && b !== IF && b !== OR && (cursor.or ? !cursor.satisfied : b !== NOT);
       const originPc = cursor.or ? pc : cursor.negate ? pc - 1 : pc;
@@ -8010,6 +8014,13 @@ export class Engine {
     if (!spec || b > this.profile.maxCondition)
       throw new Error(`invalid condition byte 0x${b.toString(16)} in skip`);
     return pc + 1 + spec.operands.length;
+  }
+
+  /** The code jumps outside itself or ends inside a command: nothing the interpreter can run. */
+  private damagedLogic(pc: number): Error {
+    return new Error(
+      `LOGIC ${this.activation?.logic ?? 0} is damaged at byte ${pc}. Add a fresh copy of the game.`,
+    );
   }
 
   private consumeInstructionBudget(): void {
@@ -8110,6 +8121,7 @@ export class Engine {
       case 0x10:
       case 0x11:
       case 0x12: {
+        if (pc + 5 >= code.length) throw this.damagedLogic(pc);
         const obj = this.objects[o(0)]!;
         const [left, top, right, bottom] = [o(1), o(2), o(3), o(4)];
         if (!(top <= obj.y && obj.y <= bottom)) return { result: false, next: pc + 6 };
@@ -8386,6 +8398,7 @@ export class Engine {
     }
     const a = (i: number) => code[pc + 1 + i]!;
     const next = pc + 1 + spec.operands.length;
+    if (next > code.length) throw this.damagedLogic(pc);
     const obj = (i: number) => this.objects[a(i)]!;
 
     switch (op) {
@@ -8461,12 +8474,7 @@ export class Engine {
       case 0x15:
         this.loadLogicRecorded(this.vars[a(0)]!);
         return next;
-      case 0x16:
-        this.runLogic(a(0));
-        return next;
-      case 0x17:
-        this.runLogic(this.vars[a(0)]!);
-        return next;
+      // 0x16 call and 0x17 call.v never arrive here: runLogicStack pushes their frame.
 
       // picture
       case 0x18: {
