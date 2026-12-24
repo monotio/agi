@@ -17,7 +17,7 @@ export const GAME_CATALOG: readonly GameCatalogEntry[] = [
     version: "1.2.0",
     title: "Adventure Department",
     description: "Learn pictures, views and priority in a three-room museum.",
-    author: "Monotio",
+    author: "AGI IS HERE",
     license: "MIT",
     preview: "catalog/adventure-department.png",
     load: async () => (await import("../../../games/adventure-department/game.ts")).buildTutorial(),

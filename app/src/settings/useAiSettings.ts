@@ -141,12 +141,12 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
     try {
       validateAiSettings(localStorage, settings);
       const { checkChangedKeys } = await import("./keyCheck.ts");
-      const { refusal, note } = await checkChangedKeys(aiSettings.value, settings);
-      if (refusal) aiSettingsError.value = refusal;
+      const checked = await checkChangedKeys(aiSettings.value, settings);
+      if (checked.refusal) aiSettingsError.value = checked.refusal;
       else {
-        await storeAiSettings(settings, budgetUsd);
-        // The dialog stays open to say what the check could not settle.
-        if (note) aiSettingsNote.value = note;
+        await storeAiSettings(checked.settings, budgetUsd);
+        // The dialog stays open to say what the check could not settle or left out.
+        if (checked.note) aiSettingsNote.value = checked.note;
         else aiSettingsDialog.value?.close();
       }
     } catch (error) {

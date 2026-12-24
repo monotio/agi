@@ -127,6 +127,28 @@ test("aliased and damaged directory slots stay occupied", () => {
   assert.throws(() => container.getResource("view", 8), /corrupt container/);
 });
 
+test("a LOGIC or VIEW the game lists and does not have leaves flags and variables free", () => {
+  const state = createAgentSessionState();
+  assert.equal(
+    executeAgentTool(state, "write_logic", {
+      room: 0,
+      source: "set(f32); assignn(v32,1); return;",
+    }).success,
+    true,
+  );
+  const files = new Map(state.container.files);
+  for (const name of ["LOGDIR", "VIEWDIR"]) {
+    const directory = new Uint8Array(files.get(name)!);
+    directory.set([0x30, 0, 0], 9 * ENTRY_BYTES); // Entry 9 points to missing VOL.3.
+    files.set(name, directory);
+  }
+  const context = { ...contextOf(state), container: openContainer(files) };
+  assert.throws(() => context.container.getResource("logic", 9), /corrupt container/);
+  assert.throws(() => context.container.getResource("view", 9), /corrupt container/);
+  assert.deepEqual(allocateProjectIds(context, "flag").ids, [33]);
+  assert.deepEqual(allocateProjectIds(context, "variable").ids, [33]);
+});
+
 test("indirect or undecodable state access refuses automatic flag and variable ids", () => {
   const state = createAgentSessionState();
   assert.equal(

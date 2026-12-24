@@ -763,6 +763,8 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     try {
       if (ejectOptions?.abandonHistory) await options.drainHistoryCommits();
       else await sealHistory();
+      // Create stays open during the waits above, so an edit may have come after the first save.
+      if (!ejectOptions?.abandonProject) await options.flushProject?.();
     } catch (error) {
       state.leaving = false;
       options.resumeEngine("eject");

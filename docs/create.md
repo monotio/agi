@@ -242,7 +242,9 @@ Stopped runs show their exact running source. **Update and restart** starts a fr
 
 When a LOGIC repeats forever, the game stands still and a note over it names the LOGIC, with a button
 that opens it. Fix the loop and update the game. The editor, **Undo**, History and the **Project file**
-download keep working meanwhile. In Play the note offers **Restart**.
+download keep working meanwhile. In Play the note offers **Restart**. If you open Create while the
+game is stuck, **Play** returns to the moment you opened it and runs the room's LOGIC again with the
+same variables. If the game was showing a text screen or a window, Play asks for a restart instead.
 
 ## Keyboard shortcuts
 

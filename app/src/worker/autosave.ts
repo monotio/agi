@@ -38,6 +38,8 @@ export function createAutosave(ctx: WorkerContext) {
     // A forced checkpoint this boundary cannot take stays owed: each host poll
     // retries it until the game reaches a boundary that can be saved.
     if (force) ctx.run.autosave.checkpointDue = true;
+    // A reload would find the game stuck or stopped again; the autosave from before that stays.
+    if (ctx.run.cycle.cycleCount === ctx.run.autosave.heldCycle) return false;
     // A debugger-parked or armed mid-pass engine has no resumable boundary:
     // the engine would throw on capture, so the last good image is kept.
     if (ctx.fns.debugCaptureBlocked()) return false;
