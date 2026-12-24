@@ -1,4 +1,4 @@
-import { watch } from "vue";
+import { ref, watch } from "vue";
 import { sameNonTestDocuments } from "../../../src/authoring/projectTestsMerge.ts";
 import { PROFILES, detectProfile, type ProfileId } from "../../../src/runtime/profile.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
@@ -239,6 +239,11 @@ export interface AuthoringController {
    * confirmation proceeds, and the tape's checkpoint follows the answer.
    */
   roomAnswered(): void;
+  /**
+   * A room that AI makes lives in this page only until it is saved, also while it waits for
+   * Continue or Retry. Whatever would end the page's game asks this first and leaves it alone.
+   */
+  unsavedRoom(): "building" | "waiting" | null;
   /** Author one planned room's resources into the running game (map build). */
   buildRoomFromMap(room: number, from: number, notes: string[], exitName?: string): Promise<void>;
   /** Persist the session's authoring state; false when storage refused or
@@ -334,7 +339,8 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
   } | null = null;
   let requestGeneration = 0;
   let openingGeneration = 0;
-  let roomActive = false;
+  const roomActive = ref(false);
+  const mapBuildActive = ref(false);
   let cancelRoomAuthoring: (() => void) | null = null;
   let recoverRoom: ((retry: boolean) => void) | null = null;
   let planSaveTail: Promise<void> = Promise.resolve();
@@ -646,11 +652,21 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     return session;
   }
 
-  // Create with AI and rooms live in this page only, so the browser asks before it leaves them.
+  function unsavedRoom(): "building" | "waiting" | null {
+    if (!roomActive.value && !mapBuildActive.value) return null;
+    return state.roomGeneration?.error || state.agentTask?.status === "paused"
+      ? "waiting"
+      : "building";
+  }
+
+  // Create with AI lives in this page only too, so the browser asks before it leaves either.
   watch(
     () => {
       const status = state.agentTask?.status;
-      return activeAskAgent === null && (status === "running" || status === "paused");
+      return (
+        unsavedRoom() !== null ||
+        (activeAskAgent === null && (status === "running" || status === "paused"))
+      );
     },
     (unfinished) => {
       if (typeof window === "undefined") return;
@@ -1243,7 +1259,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
 
   function cancelAnsweredRoom(): void {
     publishAnsweredRoom = null;
-    if (answeredRoomTurn) roomActive = false;
+    if (answeredRoomTurn) roomActive.value = false;
     answeredRoomTurn = null;
   }
 
@@ -1259,9 +1275,9 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     projectOwner?: RoomProjectOwner,
   ): Promise<string> {
     if (req.signal?.aborted) return "";
-    if (roomActive || state.powerUp.busy)
+    if (roomActive.value || state.powerUp.busy)
       throw new Error("Wait for the current agent task to finish.");
-    roomActive = true;
+    roomActive.value = true;
     const roomTurn = {};
     state.roomGeneration = {
       room: Number(req.context["room"]),
@@ -1287,7 +1303,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       req.signal?.removeEventListener("abort", cancel);
       if (cancelRoomAuthoring === cancel) {
         cancelRoomAuthoring = null;
-        roomActive = false;
+        roomActive.value = false;
         recoverRoom = null;
       }
     }
@@ -1490,7 +1506,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
           turn.finish();
           if (answeredRoomTurn === roomTurn) {
             answeredRoomTurn = null;
-            roomActive = false;
+            roomActive.value = false;
           }
         }
       };
@@ -1577,6 +1593,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     if (!game || game.installed || !game.projectId)
       throw new Error("Building from the map extends a game authored here.");
     if (state.powerUp.busy) throw new Error("Wait for the current agent task to finish.");
+    mapBuildActive.value = true;
     pauseEngine("mapBuild");
     try {
       const config =
@@ -1654,6 +1671,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       bindProgressTarget(owner);
       postSessionSnapshot(author);
     } finally {
+      mapBuildActive.value = false;
       resumeEngine("mapBuild");
     }
   }
@@ -2078,6 +2096,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     stopRoomGeneration,
     retryRoomGeneration,
     roomAnswered,
+    unsavedRoom,
     buildRoomFromMap,
     persistSessionState,
     postSessionSnapshot,

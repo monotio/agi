@@ -4,6 +4,7 @@
  * Create shows it above the open editor while the game is out of sight.
  */
 import { useEngineApi } from "../engine/engineContext.ts";
+import { PROJECT_OPEN_ELSEWHERE } from "../project/projectOwner.ts";
 import UiButton from "../ui/UiButton.vue";
 import UiToast from "../ui/UiToast.vue";
 import { useWorkspaceEditor } from "./workspaceEditor.ts";
@@ -23,6 +24,10 @@ const { downloadUnsavedEdits } = useWorkspaceEditor();
       <UiButton size="sm" @click="takePlayBack">Retry</UiButton>
     </template>
     <span v-else-if="state.takeBack === 'busy'">Opening this game as it was last saved.</span>
+    <template v-else-if="state.takeBack === 'kept'">
+      <span>{{ PROJECT_OPEN_ELSEWHERE }}</span>
+      <UiButton size="sm" @click="takePlayBack">Try again</UiButton>
+    </template>
     <template v-else>
       <span>This game is open in another tab.</span>
       <UiButton size="sm" @click="takePlayBack">Take back</UiButton>

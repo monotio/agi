@@ -1266,6 +1266,88 @@ test("handleRoomAuthoring shows recovery and sets needsConfig when credentials a
   await clearCachedGame(projectId);
 });
 
+test("a room lives in this page only from its first request until it is saved, discarded or refused", async (t) => {
+  installLocalStorageMock(t);
+  const projectId = testProjectId("room-in-this-tab");
+  const files = createTestFiles();
+  await saveAuthoredGame(projectId, {
+    title: "Room in this tab",
+    provider: "stub",
+    model: "offline-stub",
+    files,
+    words: [],
+    roomGeneration: true,
+  });
+  const game: BootedGame = {
+    installed: false,
+    projectId,
+    title: "Room in this tab",
+    revision: await gameRevision(files),
+    files,
+    words: [],
+  };
+  const state = {
+    phase: "running" as const,
+    powerUp: createMockPowerUp(),
+    agentTask: null,
+    agentLog: [],
+    profile: "2.936",
+    worldTick: 0,
+    planDurableRev: "",
+    roomGeneration: null as { room: number; busy: boolean; error: string } | null,
+  };
+  const [replied, answered] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const controller = useAuthoringController({
+    state,
+    getWorker: () => null,
+    async query<T>(): Promise<T> {
+      await answered.promise;
+      throw new Error("The game did not answer.");
+    },
+    logAgent: () => {},
+    readFrames: async () => [],
+    pauseEngine: () => {},
+    resumeEngine: () => {},
+    getBootedGame: () => game,
+    setBootedGame: () => {},
+    flushAutosave: async () => {},
+    getAutosaveWrite: async () => true,
+    clearAutosave: () => {},
+    awaitPatched: ackPatch,
+    configForGame: (_p, config) => config,
+    getLlmConfig: () => ({ provider: "stub", apiKey: "", model: "offline-stub" }),
+  });
+  assert.equal(controller.unsavedRoom(), null);
+
+  // The hero walks into it. The room that failed waits for Retry or Discard.
+  const agent = {
+    async handle(): Promise<string> {
+      await replied.promise;
+      throw new Error("The reply was cut off.");
+    },
+  };
+  const walked = controller.handleRoomAuthoring(
+    { op: "room", context: { room: 2 } },
+    agent,
+    () => {},
+  );
+  assert.equal(controller.unsavedRoom(), "building");
+  replied.resolve();
+  await waitUntil(() => !!state.roomGeneration?.error, "the room never waited for the player");
+  assert.equal(controller.unsavedRoom(), "waiting");
+  controller.stopRoomGeneration();
+  await walked;
+  assert.equal(controller.unsavedRoom(), null);
+
+  // The World map starts it.
+  const built = controller.buildRoomFromMap(2, 1, []);
+  assert.equal(controller.unsavedRoom(), "building");
+  answered.resolve();
+  await assert.rejects(built, /did not answer/);
+  assert.equal(controller.unsavedRoom(), null);
+  await clearCachedGame(projectId);
+});
+
 test("handleRoomAuthoring stops without authoring when roomGeneration is false", async (t) => {
   installLocalStorageMock(t);
   const projectId = testProjectId("imported-public-proj");

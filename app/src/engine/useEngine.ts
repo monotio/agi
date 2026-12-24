@@ -65,7 +65,7 @@ import {
   PROJECT_REMOVED_MESSAGE,
   watchProjectWrites,
 } from "../project/projectTransaction.ts";
-import { createProjectOwner, PROJECT_GIVEN_UP } from "../project/projectOwner.ts";
+import { createProjectOwner, PROJECT_GIVEN_UP, ProjectKeptError } from "../project/projectOwner.ts";
 import { createProgressOwnership } from "../saves/progressOwnership.ts";
 import { withCheckpointLock } from "../saves/gameProgress.ts";
 import { clearGameSaves } from "../saves/gameSaves.ts";
@@ -442,6 +442,10 @@ export function useEngine(
     if (lifecycle.getBootedGame()?.projectId === projectId) {
       // The other tab goes on from here. A game that does not answer must not hold it up.
       await autosaveController.flushAutosave();
+      if (authoringLoader.peek()?.unsavedRoom()) return "kept";
+      // A field stores what was typed as it loses focus.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      roomMap.value?.handOver();
       progressOwnership.giveUp();
       authoringLoader.peek()?.resetSession();
       const opening = currentSessionState();
@@ -2284,6 +2288,9 @@ export function useEngine(
         if (held) return;
         if (!(await autosaveController.reloadFromStorage(activeLlmConfig)))
           await progressOwnership.takeBack();
+      } catch (cause) {
+        if (!(cause instanceof ProjectKeptError)) throw cause;
+        held = "kept";
       } finally {
         state.takeBack = held;
       }
@@ -2349,6 +2356,7 @@ export function useEngine(
         author: edit.author,
       });
     },
+    unsavedRoom: () => authoringLoader.peek()?.unsavedRoom() ?? null,
     stopRoomGeneration: () => authoringLoader.peek()?.stopRoomGeneration(),
     retryRoomGeneration: () => authoringLoader.peek()?.retryRoomGeneration(),
     stopAgent: () => authoringLoader.peek()?.stopAgent(),
@@ -2532,7 +2540,15 @@ export function useEngine(
     undoStartOver,
     dismissStartOverNote: startOverNote.hide,
     /** Boot the running project again from storage under its own AI settings. */
-    reloadFromStorage: () => autosaveController.reloadFromStorage(activeLlmConfig),
+    async reloadFromStorage(): Promise<boolean> {
+      try {
+        return await autosaveController.reloadFromStorage(activeLlmConfig);
+      } catch (cause) {
+        if (!(cause instanceof ProjectKeptError)) throw cause;
+        state.takeBack = "kept";
+        return false;
+      }
+    },
     flushAutosave: async (timeoutMs?: number) => {
       const documents = activeProjectSession(sessionMode)
         ?.flush()

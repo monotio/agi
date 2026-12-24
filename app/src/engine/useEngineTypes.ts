@@ -258,9 +258,9 @@ export interface EngineState {
    * Take back in progress or held: `busy` while this tab saves its unsaved edits and opens the
    * project as storage holds it, `unsaved` when those edits could not be saved and nothing was
    * reopened. The other tab's notice shows both, and editing stays paused as it is for that
-   * notice.
+   * notice. "kept" says that the other tab is building a room and keeps the game.
    */
-  takeBack: "" | "busy" | "unsaved";
+  takeBack: "" | "busy" | "unsaved" | "kept";
   returnProblem: string;
   /** The room without LOGIC that keeps the game from returning to Play; building it clears it. */
   returnRoom: number | null;

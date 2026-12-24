@@ -1,6 +1,7 @@
 /**
  * One page at a time has a project open, so two pages never save over each other. A page that opens
  * a project asks the page that has it to save and close it, then waits for that page's Web Lock.
+ * That page may answer that it keeps the project, and then the project does not open elsewhere.
  * The browser frees the lock when a page closes or crashes. Where the lock or the answer is
  * missing, the project opens anyway and the checks on each save keep the pages apart.
  */
@@ -18,8 +19,18 @@ const lockName = (projectId: ProjectId): string => `monotio_agi.edit.${projectId
 const webLocks = (): LockManager | undefined =>
   typeof navigator === "undefined" ? undefined : navigator.locks;
 
-/** Save the project and close it in this page. The other page waits until this settles. */
-type HandOver = (projectId: ProjectId) => Promise<void>;
+/** The project did not open, because the page that has it keeps it. */
+export class ProjectKeptError extends Error {
+  constructor() {
+    super(PROJECT_OPEN_ELSEWHERE);
+  }
+}
+
+/**
+ * Save the project and close it in this page, or answer "kept" and change nothing. The other page
+ * waits until this settles.
+ */
+type HandOver = (projectId: ProjectId) => Promise<"kept" | void>;
 
 interface Hold {
   handOver: HandOver;
@@ -33,12 +44,14 @@ function hold(locks: LockManager, projectId: ProjectId, handOver: HandOver): Hol
   const name = lockName(projectId);
   let opened = false;
   let open = (): void => {};
+  let refuse = (): void => {};
   let release = (): void => {};
-  const ready = new Promise<void>((resolve) => {
+  const ready = new Promise<void>((resolve, reject) => {
     open = () => {
       opened = true;
       resolve();
     };
+    refuse = () => reject(new ProjectKeptError());
   });
   const released = new Promise<void>((resolve) => (release = resolve));
   const waiting = new AbortController();
@@ -58,14 +71,25 @@ function hold(locks: LockManager, projectId: ProjectId, handOver: HandOver): Hol
   async function giveUp(): Promise<void> {
     if (!opened || holds.get(projectId) !== held) return;
     holds.delete(projectId);
+    let kept = false;
     try {
-      await held.handOver(projectId);
+      kept = (await held.handOver(projectId)) === "kept" && !holds.has(projectId);
     } finally {
-      held.release();
+      if (kept) {
+        holds.set(projectId, held);
+        channel?.postMessage("kept");
+      } else held.release();
     }
   }
   const timer = setTimeout(open, ANSWER_MS);
-  channel?.addEventListener("message", () => void giveUp());
+  channel?.addEventListener("message", ({ data }) => {
+    if (data === "open") void giveUp();
+    else if (!opened) {
+      clearTimeout(timer);
+      refuse();
+      held.release();
+    }
+  });
   void locks
     .request(name, { signal: waiting.signal }, async () => {
       clearTimeout(timer);
@@ -82,7 +106,10 @@ function hold(locks: LockManager, projectId: ProjectId, handOver: HandOver): Hol
 /** The projects one part of the app has open in this page, and how it closes them. */
 export function createProjectOwner(handOver: HandOver) {
   return {
-    /** Have `projectId` before reading it: the page that has it saves and closes it first. */
+    /**
+     * Have `projectId` before reading it: the page that has it saves and closes it first. Rejects
+     * with ProjectKeptError when that page keeps it.
+     */
     async take(projectId: ProjectId): Promise<void> {
       const locks = webLocks();
       if (!locks) return;
