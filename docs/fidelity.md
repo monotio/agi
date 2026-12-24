@@ -4545,7 +4545,8 @@ ax,[si+2]`; `A2 1C 00 mov [0x1c],al`; `83 3E D3 05 00 cmp word [0x5d3],0`;
   the f13-set interactive path normalizes keys and filters CR/ESC/DIR. Engine:
   the acknowledgement-only list closes on any queued event across all twenty
   profiles, while the interactive path
-  keeps the CR/ESC/DIR filter.
+  keeps the CR/ESC/DIR filter. On the PC profiles the app also closes either list with a mouse
+  click, as it does a message window; the interactive one closes as with ESC (v25 = 255).
 - **F-IN-15 (fact; engine matches on verified profile `2.936`).** Menu Home/End (2.936 kq3 DoMenu
   0x9517): value 8 loads menuBase (root heading) and value 6 loads
   menuBase->prev (rightmost) UNCONDITIONALLY — disabled edge headings are
@@ -4690,8 +4691,8 @@ read byte-exact from the hash-pinned data segments.
   same way across all twenty profiles.
 - **F-text-12 (fact on PC from 2.089; engine matches there).** The formatter copies the
   character after an escape character as it stands, so `100\%` prints as `100%` and `\|` as `|`.
-  The test comes before the one for `%`: `mov al,[si] / cmp al,[escape] / jnz / inc si / mov
-al,[si] / mov [di],al` at 2.089 `0x1e44`, 2.230 `0x1d86`, 2.272 `0x1e22`, 2.411 `0x1f76`,
+  The test comes before the one for `%`:
+  `mov al,[si] / cmp al,[escape] / jnz / inc si / mov al,[si] / mov [di],al` at 2.089 `0x1e44`, 2.230 `0x1d86`, 2.272 `0x1e22`, 2.411 `0x1f76`,
   2.439 `0x1f84`, 2.440 `0x1f8c`, 2.903 `0x1fc2`, 2.915 `0x1fc7`, 2.917 and 2.936 `0x1fc9`,
   3.002.086 `0x2282`, 3.002.102/3.002.107 `0x2298` and 3.002.149 `0x2237`. The byte ships as a
   backslash (2.936 `DS:0x0d15`). Three routines set it to `@` while they show a message that

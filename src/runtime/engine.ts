@@ -2199,7 +2199,7 @@ export class Engine {
     return this.modal?.serial ?? 0;
   }
 
-  /** A PC mouse click may acknowledge only the message visible when the press began. */
+  /** A PC mouse click may close only the message or Inventory visible when the press began. */
   get pcDismissibleModalSerial(): number | null {
     const modal = this.modal;
     if (
@@ -2210,7 +2210,7 @@ export class Engine {
       this.executionFault !== null ||
       this.pendingInteraction !== null ||
       !modal ||
-      (modal.kind !== "print" && modal.kind !== "showObj" && modal.kind !== "showPri") ||
+      !["print", "showObj", "showPri", "inventory"].includes(modal.kind) ||
       modal.serial === this.joyCalibratingModalSerial
     )
       return null;

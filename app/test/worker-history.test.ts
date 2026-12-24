@@ -528,6 +528,50 @@ test("a recording from a release that printed a message's backslash replays to i
   assert.match(late.diverged?.detail ?? "", /text digest/, "text counts again on a cleared screen");
 });
 
+test("a recorded click that did nothing to the Inventory leaves it open on replay", () => {
+  const h = historyHarness(
+    gameContainer(
+      [
+        `if (isset(f5)) { load.pic(v50); draw.pic(v50); show.pic(); }
+         if (isset(f200)) { reset(f200); status(); }
+         return;`,
+      ],
+      (c) => c.putResource("picture", 0, PICTURE_1),
+    ),
+  );
+  h.tick(8);
+  h.send({ type: "debugWrite", id: 1, flags: [[200, 1]] });
+  h.tick(8);
+  h.send({ type: "click", x: 160, y: 100 });
+  h.tick(8);
+  h.send({ type: "pause", paused: true });
+  assert.equal(h.ctx.run.engine!.modalKind, "inventory");
+  const segment = collectSegments(h.control)[0]!;
+  const kinds = segment.events.map((event) => event.cause.kind);
+  assert.equal(kinds.includes("click"), false, "a click on the open Inventory is not recorded");
+
+  const mark = segment.sync.at(-1)!;
+  assert.equal(mark.modal, "inventory");
+  const { seq, tick, cycle } = segment.events.at(-1)!;
+  const clicked = {
+    ...segment,
+    events: [
+      ...segment.events.slice(0, -1),
+      { seq, tick: tick - 4, cycle, cause: { kind: "click" as const, x: 160, y: 100 } },
+      { ...segment.events.at(-1)!, seq: seq + 1 },
+    ],
+    sync: segment.sync.map((entry) =>
+      entry.seq >= seq ? { ...entry, seq: entry.seq + 1 } : entry,
+    ),
+  };
+  for (const recording of [segment, clicked]) {
+    const replayed = replayHistorySegment(recording);
+    assert.equal(replayed.error, null);
+    assert.equal(replayed.diverged, null);
+    assert.equal(replayed.ctx.run.engine!.modalKind, "inventory");
+  }
+});
+
 test("released combined-digest sync marks replay unverified, however their fields drift", () => {
   const h = historyHarness(historyGame(), { rngSeed: 0x5eed });
   const { send, tick } = h;
