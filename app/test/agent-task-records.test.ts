@@ -26,6 +26,7 @@ const content = (part: Partial<AgentTaskContent> = {}): AgentTaskContent => ({
   transcript: [{ role: "user", content: "Describe the room" }],
   received: [],
   answers: [],
+  awaitingAnswer: false,
   label: "Room text",
   changes: [
     { key: "logic:1", before: "return;", content: 'print("Hello");\nreturn;' },

@@ -18,7 +18,7 @@ function meta(key: string): string | undefined {
 }
 
 test("the page says what it is, where it lives and how a shared link looks", () => {
-  assert.match(html, /<title>AGI IS HERE — Sierra-style adventure games \| Monotio<\/title>/);
+  assert.match(html, /<title>AGI IS HERE — Sierra-style adventure games<\/title>/);
   assert.match(meta("description") ?? "", /Sierra-style adventure games/);
   assert.match(html, new RegExp(`<link rel="canonical" href="${site}"`));
   assert.equal(meta("og:url"), site);
@@ -27,6 +27,8 @@ test("the page says what it is, where it lives and how a shared link looks", () 
   assert.equal(meta("og:description"), meta("description"));
   assert.equal(meta("twitter:card"), "summary_large_image");
   assert.ok(meta("og:image:alt"));
+  // The page speaks for the project; the publisher has a link in the app's header.
+  assert.doesNotMatch(html, /\bMonotio\b/);
 });
 
 test("the preview card is a 1200 by 630 picture served by the site", () => {
