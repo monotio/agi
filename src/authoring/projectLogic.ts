@@ -1,5 +1,6 @@
 import { assembleLogic, AssemblerError, type AssembleResult } from "../logic/assembler.ts";
 import { systemBindings } from "../logic/systemNames.ts";
+import { fnv1a32 } from "../runtime/hash.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
 import { analyzeLogicSyntax, atLine, scanLogicTokens } from "../logic/syntax.ts";
 
@@ -12,6 +13,8 @@ interface ProjectLogicContext {
   readonly sourceMap?: boolean;
   /** The LOGIC as it is stored. A text that an earlier release turned into these bytes keeps them. */
   readonly stored?: Uint8Array | undefined;
+  /** The same for a caller that has only the hash of the stored bytes. */
+  readonly storedHash?: number | undefined;
 }
 
 interface ProjectLogicBuild {
@@ -59,7 +62,7 @@ export function compileProjectLogic(
   const expansion = expandProjectLogic(source, context.bindings);
   const { prelude, generated } = expansion;
   try {
-    const { stored } = context;
+    const { stored, storedHash } = context;
     const assemble = (repeatTests: boolean) =>
       assembleLogic(prelude + source, {
         builtins: systemBindings(context.bindings),
@@ -69,9 +72,11 @@ export function compileProjectLogic(
         repeatTests,
       });
     const isStored = ({ payload }: AssembleResult) =>
-      payload.length === stored?.length && payload.every((byte, at) => byte === stored[at]);
+      stored
+        ? payload.length === stored.length && payload.every((byte, at) => byte === stored[at])
+        : fnv1a32(payload) === storedHash;
     let assembly = assemble(false);
-    if (stored && !isStored(assembly)) {
+    if ((stored ?? storedHash) !== undefined && !isStored(assembly)) {
       const earlier = assemble(true);
       if (isStored(earlier)) assembly = earlier;
     }

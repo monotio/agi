@@ -12,6 +12,7 @@ import type { ParkedContinuation } from "../runtime/replayState.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
 import type { ResourceKind } from "../types.ts";
 import { fnv1a32 } from "../runtime/hash.ts";
+import type { AssembleResult } from "../logic/assembler.ts";
 import { compileProjectLogic } from "./projectLogic.ts";
 import { readBindingsDocument } from "./projectDocuments.ts";
 import { parseWordsTok } from "../logic/words.ts";
@@ -35,12 +36,34 @@ function base64(bytes: Uint8Array): string {
   }
   return text;
 }
+/**
+ * Where a LOGIC that waits after an action goes on, once the same statements have
+ * other code: a move compiles a LOGIC of an earlier release anew. Undefined for a
+ * wait inside a condition, which may ask in another order then.
+ */
+function movedOffset(
+  before: AssembleResult,
+  after: AssembleResult,
+  pc: number,
+  keyWait: boolean,
+): number | undefined {
+  const was = before.sourceMap!.entries;
+  const now = after.sourceMap!.entries;
+  if (was.length === now.length && was.every((entry, at) => entry.pc === now[at]!.pc)) return pc;
+  if (keyWait) return undefined;
+  const action = was.find(({ kind, endPc }) => kind === "action" && endPc === pc);
+  return now.find(
+    ({ kind, statementId }) => kind === "action" && statementId === action?.statementId,
+  )?.endPc;
+}
 export function renumberTestSetup(input: {
   setup: GameTestSetup;
   kind: ResourceKind;
   from: number;
   to: number;
   profile: AgiProfile;
+  /** The project before the move, whose bytes the recorded hashes name, and after it. */
+  before: Readonly<Record<string, ProjectContent>>;
   documents: Readonly<Record<string, ProjectContent>>;
 }): GameTestSetup {
   const replace = (number: number) => (number === input.from ? input.to : number);
@@ -72,8 +95,6 @@ export function renumberTestSetup(input: {
   if (input.kind === "picture") state.lastPicture = replace(state.lastPicture);
   pairs(state.replay);
   if (host.screen) pairs(host.screen);
-  const bound = input.documents["bindings"];
-  const bindings = readBindingsDocument(typeof bound === "string" ? bound : "{}");
   const words = input.documents["words"];
   const dictionary = new Map(
     words instanceof Uint8Array
@@ -82,18 +103,46 @@ export function renumberTestSetup(input: {
         ? (JSON.parse(words) as [string, number][])
         : [],
   );
+  const compile = (
+    documents: typeof input.documents,
+    source: string,
+    storedHash: number | undefined,
+  ): AssembleResult => {
+    const bound = documents["bindings"];
+    const bindings = readBindingsDocument(typeof bound === "string" ? bound : "{}");
+    return compileProjectLogic(source, {
+      profile: input.profile,
+      dictionary,
+      bindings,
+      sourceMap: true,
+      storedHash,
+    }).assembly;
+  };
   function continuation(continuation: ParkedContinuation | null | undefined): void {
     if (!continuation) return;
     for (const frame of continuation.frames) {
-      if (input.kind === "logic") frame.logic = replace(frame.logic);
-      const document = input.documents[`logic:${frame.logic}`];
-      if (document !== undefined)
-        frame.hash = fnv1a32(
-          typeof document === "string"
-            ? compileProjectLogic(document, { profile: input.profile, dictionary, bindings })
-                .assembly.payload
-            : document,
-        );
+      const was = input.before[`logic:${frame.logic}`];
+      const moved = input.kind === "logic" && frame.logic === input.from;
+      if (moved) frame.logic = input.to;
+      const now = input.documents[`logic:${frame.logic}`];
+      if (now === undefined) continue;
+      if (typeof now !== "string") {
+        frame.hash = fnv1a32(now);
+        continue;
+      }
+      // The project compiles a LOGIC anew at its new number and keeps the bytes of the others.
+      const after = compile(input.documents, now, moved ? undefined : frame.hash);
+      if (typeof was === "string") {
+        const before = compile(input.before, was, frame.hash);
+        if (fnv1a32(before.payload) === frame.hash) {
+          const waitsForKey = continuation.keyWait !== null && frame === continuation.frames.at(-1);
+          const pc = movedOffset(before, after, frame.pc, waitsForKey);
+          // The old hash makes the LOGIC start over, as after any other change to it.
+          if (pc === undefined) continue;
+          frame.pc = pc;
+        }
+      }
+      frame.hash = fnv1a32(after.payload);
     }
     if (input.kind === "view")
       for (const modal of continuation.modals)

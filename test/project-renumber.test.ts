@@ -4,6 +4,7 @@ import { prepareProjectRenumber } from "../src/authoring/projectRenumber.ts";
 import { PROFILES } from "../src/runtime/profile.ts";
 import { compileProjectLogic } from "../src/authoring/projectLogic.ts";
 import { buildWordsTok } from "../src/logic/words.ts";
+import { assembleLogic } from "../src/logic/assembler.ts";
 const profile = PROFILES["2.936"];
 const input = {
   "logic:0": "new.room(2); call(2); load.logics(2); return;\n",
@@ -540,6 +541,114 @@ test("Tests never block game edits: a room move preserves the recorded setup", a
       .image,
     setup.image,
   );
+});
+
+test("a test recorded at an open window keeps it when a part gets another number, also in a LOGIC of an earlier release", async () => {
+  const { compileProjectDocuments } = await import("../src/authoring/projectDocuments.ts");
+  const { containerFromResources, openContainer } = await import("../src/container/container.ts");
+  const { Engine, HostWait } = await import("../src/runtime/engine.ts");
+  const dictionary = new Map([
+    ["hug", 500],
+    ["cat", 501],
+  ]);
+  const room = `if (new_room) { load.pic(v50); draw.pic(v50); show.pic(); }
+if (said("hug") || (isset(f50) && said("cat"))) { set(f60); }
+if (isset(f51)) { reset(f51); print("Hello"); set(f61); }
+if (isset(f52)) { reset(f52); wait: if (!have.key()) { goto wait; } set(f62); }
+if (isset(f53)) { load.view(6); }
+return;`;
+  const first = "if (new_room) { load.view(5); } call(2); return;";
+  const stored = assembleLogic(room, { dictionary, repeatTests: true }).payload;
+  assert.notDeepEqual(stored, assembleLogic(room, { dictionary }).payload);
+  const view = Uint8Array.of(0, 0, 1, 0, 0, 7, 0, 1, 3, 0, 1, 1, 0, 0x51, 0);
+  const container = containerFromResources({
+    logic: new Map([
+      [0, assembleLogic(first, { dictionary }).payload],
+      [2, stored],
+    ]),
+    picture: new Map([[0, Uint8Array.of(0xff)]]),
+    view: new Map([
+      [5, view],
+      [6, view],
+    ]),
+  });
+  container.putFile(
+    "WORDS.TOK",
+    buildWordsTok([...dictionary].map(([word, id]) => ({ word, id }))),
+  );
+  const files = Object.fromEntries(container.files);
+  const start = (game: Parameters<typeof openContainer>[0]) =>
+    new Engine(openContainer(game), {
+      print() {},
+      displayAt() {},
+      statusLine() {},
+      takeKeys: () => [],
+      takeInputLine: () => null,
+      waitKey() {
+        throw new HostWait();
+      },
+    });
+  const waits = (engine: ReturnType<typeof start>) => engine.modalKind ?? engine.awaitingKey;
+
+  const images = ([51, 52] as const).map((flag) => {
+    const recording = start(new Map(Object.entries(files)));
+    recording.flags[5] = 1;
+    recording.tick();
+    recording.flags[flag] = 1;
+    recording.tick();
+    assert.equal(waits(recording), flag === 51 ? "print" : true);
+    return Buffer.from(recording.autosaveImage()!).toString("base64");
+  });
+  const documents = {
+    "logic:0": first,
+    "logic:2": room,
+    "picture:0": container.getResource("picture", 0)!,
+    "view:5": view,
+    "view:6": view,
+    words: JSON.stringify([...dictionary]),
+    tests: JSON.stringify({
+      format: "monotio.agi.tests.v2",
+      tests: images.map((image, index) => ({
+        name: `Moment ${index}`,
+        room: 2,
+        steps: [{ action: "wait", ticks: 1 }],
+        expect: null,
+        setup: { image },
+      })),
+    }),
+  };
+  // LOGIC 2 does not name VIEW 5 and keeps its bytes. It names VIEW 6, and as LOGIC 9 it is
+  // another LOGIC: both ways the project compiles it anew, to code of another length.
+  for (const [key, keeps] of [
+    ["view:5", true],
+    ["view:6", false],
+    ["logic:2", false],
+  ] as const) {
+    const moved = prepareProjectRenumber({ documents, key, number: 9, profile });
+    assert.ok(moved.ok);
+    const built = compileProjectDocuments({
+      files,
+      profileId: "2.936",
+      documents: moved.documents,
+      base: { documents, profileId: "2.936" },
+    });
+    const waiting = openContainer(built.files()).getResource("logic", key === "logic:2" ? 9 : 2)!;
+    assert.equal(waiting.length === stored.length, keeps, key);
+    const [atWindow, atKey] = JSON.parse(String(moved.documents["tests"])).tests.map(
+      ({ setup }: { setup: { image: string } }, index: number) => {
+        if (index === 0) assert.ok(setup.image !== images[0], `${key}: the test was read`);
+        const replayed = start(built.files());
+        replayed.restoreImage(new Uint8Array(Buffer.from(setup.image, "base64")));
+        return replayed;
+      },
+    );
+    assert.equal(waits(atWindow), "print", `${key}: the window is still open`);
+    atWindow.ackPrint();
+    atWindow.tick();
+    assert.equal(atWindow.flags[61], 1, `${key}: the LOGIC goes on after its print()`);
+    // A wait inside a condition has no place in the new code, so the LOGIC starts over.
+    assert.equal(waits(atKey), keeps, `${key}: the game waits for its key`);
+  }
 });
 
 test("recoverable source drafts rewrite typed literal operands in unfinished calls", () => {
