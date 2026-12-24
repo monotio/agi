@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const IMPORT = /(?:\bfrom|\bimport|\bnew URL\()\s*\(?\s*["'](\.[^"'?]+)/g;
 const HIDDEN_INPUT =
-  /\b(?:read(?:File|dir)\w*|createReadStream|spawn\w*|exec(?:File)?Sync|execFile|fork)\b|\bimport\(\s*[^\s"']/;
+  /\b(?:read(?:File|dir)\w*|existsSync|statSync|createReadStream|spawn\w*|exec(?:File)?Sync|execFile|fork)\b|\bimport\(\s*[^\s"']/;
 const isTest = (file) => /^(?:app\/)?test\/(?!walkthroughs-)[^/]+\.test\.ts$/.test(file);
 /** Helpers that read nothing but the games in games/. */
 const READS_GAMES = /^(?:games\/.+|test\/(?:fixtures|game-fixture|speedrun\/\w+)\.ts)$/;

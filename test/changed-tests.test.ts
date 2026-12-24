@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { reachedTests } from "../scripts/changed-tests.mjs";
 
@@ -41,4 +42,10 @@ test("deleting a file runs the tests that still import it", () => {
 test("a change that no test imports runs the tests that read files themselves", () => {
   assertReached(["docs/testing.md"], []);
   assertReached(["games/adventure-department/GAME.JSON"], ["test/kq1.test.ts"]);
+});
+
+test("moving a guide that Help links runs the test that looks for it", () => {
+  const guides = "app/test/help-guides.test.ts";
+  const text = readFileSync(new URL(`../${guides}`, import.meta.url), "utf8");
+  assert.deepEqual(reachedTests({ [guides]: text }, ["docs/create.md"]), [guides]);
 });
