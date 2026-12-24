@@ -41,18 +41,24 @@
 }
 /* The Agent sits beside the game and the editor, never over them. */
 .shell-body--workspace.agent-open:not(.shell-body--sheet) {
-  padding-right: min(var(--agent-drawer-w), 100vw);
+  --workspace-agent: min(var(--agent-drawer-w), 100vw);
+  padding-right: var(--workspace-agent);
 }
 .shell-body--workspace.shell-body--no-editor {
   grid-template-columns: var(--workspace-parts) minmax(0, 1fr) !important;
 }
-/* History and the inspector lie flush over the workspace's right edge. */
+/* History and the inspector lie flush over the workspace's right edge, beside the Agent. */
 .shell-body .workspace-drawer.ui-sheet {
+  right: var(--workspace-agent, 0px);
   z-index: 5;
-  width: min(360px, 100%);
+  width: min(360px, 100% - var(--workspace-agent, 0px));
   border-width: 0 0 0 1px;
   border-radius: 0;
   background: var(--surface-1);
+}
+/* In use, they lie over the Agent's review too. */
+.shell-body .workspace-drawer.ui-sheet:focus-within {
+  z-index: calc(var(--z-dock) + 1);
 }
 .shell-body .workspace-drawer .ui-sheet__title {
   font-size: var(--text-md);

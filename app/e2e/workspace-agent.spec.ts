@@ -251,6 +251,11 @@ for (const size of [{ width: 1440, height: 900 }]) {
       path: test.info().outputPath(`review-${size.width}x${size.height}.png`),
       animations: "disabled",
     });
+    // History opens over the review. A click reaches × only where nothing covers it.
+    await page.getByTestId("workspace-saved").click();
+    const history = page.getByTestId("workspace-history");
+    await history.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(history).toBeHidden();
     await page.getByTestId("agent-message").focus();
     await page.keyboard.press("ControlOrMeta+Enter");
     await expect(page.getByTestId("agent-review")).toHaveCount(0);

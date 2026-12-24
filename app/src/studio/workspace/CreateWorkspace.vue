@@ -545,6 +545,17 @@ function resize(event: PointerEvent): void {
   target.addEventListener("pointercancel", end);
   target.addEventListener("lostpointercapture", end);
 }
+// History and the Inspector share the right edge, so opening one closes the other.
+watch(editor.history, (open) => {
+  if (open) presentation.debugOpen.value = false;
+});
+watch(
+  presentation.debugOpen,
+  (open) => {
+    if (open) editor.history.value = false;
+  },
+  { immediate: true },
+);
 let lastEscape = 0;
 function escape(event: KeyboardEvent): void {
   if (event.key !== "Escape" || !props.creating || !editor.focus.value) return;

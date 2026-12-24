@@ -4,6 +4,7 @@ import {
   enterPlayMode,
   isolateStorage,
   openGameOptions,
+  openWorkspaceAgent,
   screenText,
   waitForRoom,
 } from "./engineProbe.ts";
@@ -200,6 +201,40 @@ for (const mode of ["Create", "Play"] as const) {
     await expect.poll(() => screenText(page)).toMatch(/big\s+leafy\s+tree/);
   });
 }
+
+// They share the right edge, where one would hide the other and keep the keyboard.
+test("History and the Inspector take each other's place, and each takes the keyboard @webkit-desktop", async ({
+  page,
+}) => {
+  await start(page);
+  const history = page.getByRole("complementary", { name: "History", exact: true });
+  await page.getByTestId("workspace-saved").click();
+  await expect(history).toBeFocused();
+  const inspector = await openInspector(page);
+  await expect(history).toBeHidden();
+  await expect(inspector).toBeFocused();
+  await page.getByTestId("workspace-saved").click();
+  await expect(inspector).toBeHidden();
+  await expect(history).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(history).toBeHidden();
+});
+
+test("History and the Inspector open in view beside the Agent @webkit-desktop", async ({
+  page,
+}) => {
+  await start(page);
+  await openWorkspaceAgent(page);
+  await page.getByTestId("workspace-saved").click();
+  const history = page.getByRole("complementary", { name: "History", exact: true });
+  // A click reaches × only where nothing covers it.
+  await history.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(history).toBeHidden();
+  const inspector = await openInspector(page);
+  await inspector.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(inspector).toBeHidden();
+  await expect(page.getByTestId("workspace-agent-panel")).toBeVisible();
+});
 
 test("Share preview offers Cancel beside Download and its menu dismisses outside", async ({
   page,
