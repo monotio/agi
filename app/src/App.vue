@@ -992,6 +992,7 @@ watch(
            takes the right column. -->
       <div
         class="shell-body"
+        :role="state.phase === 'running' ? 'main' : undefined"
         :style="
           creating
             ? {
@@ -1169,11 +1170,13 @@ watch(
       @closed="onAiSettingsClosed"
     />
 
-    <SetupPanel
-      :route-note="routeNote"
-      :route-pending="initialRoutePending"
-      :unsupported-project="unsupportedRouteProject"
-    />
+    <main v-show="state.phase !== 'running'" class="home">
+      <SetupPanel
+        :route-note="routeNote"
+        :route-pending="initialRoutePending"
+        :unsupported-project="unsupportedRouteProject"
+      />
+    </main>
 
     <!-- Below the fold: while Focus holds the page still they wait hidden,
          out of Tab's reach. -->

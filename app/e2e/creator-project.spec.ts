@@ -55,7 +55,7 @@ async function updateGame(page: Page, touch: boolean): Promise<void> {
 async function checkLook(page: Page, reply: string, touch: boolean, shot?: string): Promise<void> {
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
   const pad = page.getByTestId("touch-controls");
-  if (touch) await pad.getByRole("button", { name: "Keyboard", exact: true }).tap();
+  if (touch) await pad.getByRole("button", { name: "Type on the keyboard", exact: true }).tap();
   await waitForGameInput(page);
   const command = page.getByRole("textbox", { name: "Game command", exact: true });
   const enter = pad.getByRole("button", { name: "Enter", exact: true });

@@ -4,7 +4,6 @@ import {
   documentLabel,
   numberedSlot,
 } from "../../../../src/logic/numberedLabels.ts";
-import UiIcon from "../../ui/UiIcon.vue";
 import { gameRoomMenu } from "../../play/roomActionMenu.ts";
 import UiDialog from "../../ui/UiDialog.vue";
 import GuidedAdd from "./GuidedAdd.vue";
@@ -33,6 +32,7 @@ import UiButton from "../../ui/UiButton.vue";
 import RoomGenerationSetting from "../../home/RoomGenerationSetting.vue";
 import UiChip from "../../ui/UiChip.vue";
 import UiIconButton from "../../ui/UiIconButton.vue";
+import UiSheet from "../../ui/UiSheet.vue";
 import ActionMenu from "../../ui/ActionMenu.vue";
 import PartsList from "./PartsList.vue";
 import EditorLoading from "./EditorLoading.vue";
@@ -667,24 +667,16 @@ onBeforeUnmount(() => {
       >Game</UiButton
     >
   </div>
-  <aside
-    v-if="creating && presentation.debugOpen.value"
-    class="workspace-inspector"
+  <UiSheet
+    v-if="creating"
+    v-model:open="presentation.debugOpen.value"
+    title="Inspector"
     aria-label="Game inspector"
-    @keydown.esc.stop.prevent="presentation.debugOpen.value = false"
+    flush
+    class="workspace-drawer"
   >
-    <header>
-      <strong>Inspector</strong
-      ><UiButton
-        size="sm"
-        variant="ghost"
-        aria-label="Close"
-        @click="presentation.debugOpen.value = false"
-        ><UiIcon name="x" :size="16"
-      /></UiButton>
-    </header>
     <InspectPanel />
-  </aside>
+  </UiSheet>
   <PartsList
     :data-analysis="engine.roomMap.analysisStatus.value"
     :active="partsVisible"

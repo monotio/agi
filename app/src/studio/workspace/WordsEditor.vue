@@ -1037,7 +1037,7 @@ p {
   font: inherit;
 }
 .word-chip:has(.chip-remove) {
-  min-width: 44px;
+  min-width: calc(2 * var(--space-7) + 2px);
 }
 .word-chip .chip-remove,
 .word-chip .chip-move {
@@ -1056,7 +1056,7 @@ p {
   right: 0;
 }
 .word-chip .chip-move {
-  right: var(--space-5);
+  right: var(--space-7);
   box-shadow: -6px 0 6px var(--surface-3);
 }
 .word-chip:hover .chip-remove,
@@ -1067,15 +1067,20 @@ p {
   pointer-events: auto;
   padding: 0 var(--space-1);
 }
+/* Without a pointer to hover, both buttons stand beside the word at a finger's size. */
 @media (hover: none) {
+  .word-chip:has(.chip-remove) {
+    height: var(--control-h-sm);
+    padding-right: 0;
+  }
   .word-chip .chip-remove,
   .word-chip .chip-move {
+    position: static;
+    width: var(--control-h-sm);
+    background: transparent;
+    box-shadow: none;
     opacity: 1;
     pointer-events: auto;
-    padding: 0 var(--space-1);
-  }
-  .word-chip:has(.chip-remove) {
-    padding-right: calc(var(--space-3) + var(--space-8));
   }
 }
 .words-link {

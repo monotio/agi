@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, useTemplateRef, watch } from "vue";
+import { returnFocusTarget } from "./returnFocus.ts";
 import UiIconButton from "./UiIconButton.vue";
 
 /**
@@ -41,7 +42,7 @@ watch(
     const element = dialog.value;
     if (!element) return;
     if (value && !element.open) {
-      returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      returnFocus = returnFocusTarget();
       element.showModal();
     } else if (!value && element.open) {
       closeDialog(element);

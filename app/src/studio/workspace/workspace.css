@@ -46,24 +46,21 @@
 .shell-body--workspace.shell-body--no-editor {
   grid-template-columns: var(--workspace-parts) minmax(0, 1fr) !important;
 }
-.workspace-inspector {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
+/* History and the inspector lie flush over the workspace's right edge. */
+.shell-body .workspace-drawer.ui-sheet {
   z-index: 5;
   width: min(360px, 100%);
-  padding: var(--space-5);
-  box-sizing: border-box;
-  overflow: auto;
+  border-width: 0 0 0 1px;
+  border-radius: 0;
   background: var(--surface-1);
-  border-left: 1px solid var(--hairline);
-  box-shadow: var(--shadow-pop);
 }
-.workspace-inspector > header {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: var(--space-5);
+.shell-body .workspace-drawer .ui-sheet__title {
+  font-size: var(--text-md);
+}
+.shell-body .workspace-drawer .ui-sheet__head {
+  padding: var(--space-5) var(--space-5) var(--space-2);
+  border: 0;
+  background: transparent;
 }
 .shell-body.is-resizing .play-area .game-surface {
   max-width: 100%;
@@ -404,30 +401,6 @@ p.workspace-error,
   background: var(--ok);
 }
 
-.workspace-history header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.workspace-history h2 {
-  font: var(--weight-semibold) var(--text-md) / var(--leading) var(--font-sans);
-  margin: 0;
-}
-.workspace-history {
-  position: absolute;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  z-index: 3;
-  width: 360px;
-  max-width: 100%;
-  overflow: auto;
-  padding: var(--space-5);
-  box-sizing: border-box;
-  border-left: 1px solid var(--hairline);
-  background: var(--surface-1);
-  box-shadow: var(--shadow-pop);
-}
 .workspace-history p {
   color: var(--ink-2);
   font-size: var(--text-sm);

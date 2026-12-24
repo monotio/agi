@@ -1,6 +1,7 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { isolateStorage, waitForRoom } from "./engineProbe.ts";
+import { enterCreateMode, enterPlayMode, isolateStorage, waitForRoom } from "./engineProbe.ts";
+import { pageAudit } from "./pageAudit.ts";
 import { expect, test } from "./test.ts";
 
 async function openStarter(page: Page, title?: string): Promise<void> {
@@ -31,6 +32,51 @@ async function auditSound(page: Page, view: string): Promise<void> {
     .analyze();
   expect.soft(violations, view).toEqual([]);
 }
+
+/** What the audit reads as a fault and is meant. */
+const MEANT = [
+  // A pointer picks a mark through the timeline, which is as high as any control.
+  /^target-size: .*\.transport-marker/,
+  // The game's name for a key is a caption under it, which screen readers read as its description.
+  /^label-content-name-mismatch: button\[aria-label="Esc"\]$/,
+];
+
+// editor-reach.spec.ts audits the page with each editor of Create open.
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+] as const)
+  test.describe(`at ${width}×${height}`, () => {
+    test.use({ viewport: { width, height }, hasTouch: width === 390 });
+
+    test("Home, a new game, Play and Create pass the accessibility audit", async ({ page }) => {
+      const audit = async (screen: string) => {
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({ path: test.info().outputPath(`${screen}.png`), scale: "css" });
+        const findings = (await pageAudit(page)).filter(
+          (line) => !MEANT.some((meant) => meant.test(line)),
+        );
+        expect.soft(findings, screen).toEqual([]);
+      };
+      await isolateStorage(page);
+      await page.goto("/");
+      await expect(page.getByTestId("game-zip-drop")).toBeVisible();
+      await audit("Home");
+      await page.goto("/#create-adventure");
+      await expect(page.getByTestId("local-create-kind-starter")).toBeVisible();
+      await audit("New game");
+      await page.getByTestId("local-create-kind-starter").click();
+      await page.getByRole("button", { name: "Start building", exact: true }).click();
+      await waitForRoom(page, 1, { coldBoot: true });
+      await enterCreateMode(page);
+      await audit("Create");
+      await enterPlayMode(page);
+      // The room just entered is a mark on the timeline.
+      const marks = page.getByRole("group", { name: "Marks on the timeline", exact: true });
+      await expect(marks.getByRole("button").first()).toBeAttached();
+      await audit("Play");
+    });
+  });
 
 test.describe("desktop Sound", () => {
   test.use({ viewport: { width: 1063, height: 815 } });
