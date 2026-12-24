@@ -1,6 +1,12 @@
 import { test, expect } from "./test.ts";
 import type { Page } from "@playwright/test";
-import { isolateStorage, waitForRoom, openGameOptions } from "./engineProbe.ts";
+import {
+  enterPlayMode,
+  isolateStorage,
+  openGameOptions,
+  screenText,
+  waitForRoom,
+} from "./engineProbe.ts";
 
 for (const viewport of [
   { width: 1063, height: 815 },
@@ -89,6 +95,7 @@ async function start(page: Page) {
   await page.getByTestId("local-create-kind-starter").click();
   await page.getByTestId("local-create-submit").click();
   await waitForRoom(page, 1);
+  await expect(page.getByTestId("parts-list")).toBeVisible();
 }
 test("name details closes with Escape from its Close control", async ({ page }) => {
   await start(page);
@@ -167,6 +174,32 @@ test("Esc closes History as soon as it opens, and the keyboard goes back to its 
   await expect(page.getByTestId("workspace-game-details")).toBeHidden();
   await expect(more).toBeFocused();
 });
+
+async function openInspector(page: Page) {
+  await openGameOptions(page, "settings-menu");
+  await page.getByTestId("settings-advanced").click();
+  await page.getByTestId("settings-inspect").click();
+  const inspector = page.getByRole("complementary", { name: "Game inspector", exact: true });
+  await expect(inspector).toBeVisible();
+  return inspector;
+}
+for (const mode of ["Create", "Play"] as const) {
+  test(`the sentence typed in ${mode} goes on in the game after the Inspector's × @webkit-desktop`, async ({
+    page,
+  }) => {
+    await start(page);
+    if (mode === "Play") await enterPlayMode(page);
+    const inspector = await openInspector(page);
+    await page.locator("canvas.game-surface:visible").click();
+    await page.keyboard.type("look");
+    await inspector.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(inspector).toBeHidden();
+    await page.keyboard.type(" at tree");
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("settings-menu")).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => screenText(page)).toMatch(/big\s+leafy\s+tree/);
+  });
+}
 
 test("Share preview offers Cancel beside Download and its menu dismisses outside", async ({
   page,
