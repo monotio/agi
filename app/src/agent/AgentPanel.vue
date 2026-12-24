@@ -1164,7 +1164,12 @@ onBeforeUnmount(() => {
           size="sm"
           :disabled="busy"
           :label="`Delete ${chat.title}`"
-          @click="action(() => withoutTask((owner) => owner.deleteChat(chat.id)))"
+          @click="
+            action(() => {
+              assertOpen();
+              return withoutTask((owner) => owner.deleteChat(chat.id));
+            })
+          "
         />
       </div>
     </nav>

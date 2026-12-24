@@ -613,10 +613,19 @@ export function createWorkspaceAgent(options: Options) {
     for (const observer of observers) observer();
   };
   const id = () => `chat-${Date.now()}-${++sequence}`;
+  // A closed session saved its chats first, and a tab that opens the game has them from there.
   const save = async () => {
     syncTasks();
-    await session.saveChats(store);
+    if (!session.closed) await session.saveChats(store);
     notify();
+  };
+  const flush = async () => {
+    if (!session.closed) await session.flush();
+  };
+  const saveFailed = (cause: unknown) => {
+    if (session.closed) return;
+    chatSaveError = "Saving the conversation failed. Retry save.";
+    progress.push(cause instanceof Error ? cause.message : String(cause));
   };
   function syntheticUserEntry(provider: string, text: string) {
     if (provider === "stub") return { role: "user", text };
@@ -663,10 +672,9 @@ export function createWorkspaceAgent(options: Options) {
       notify();
     }
     void save()
-      .then(() => session.flush())
+      .then(flush)
       .catch((cause) => {
-        chatSaveError = "Saving the conversation failed. Retry save.";
-        progress.push(cause instanceof Error ? cause.message : String(cause));
+        saveFailed(cause);
         notify();
       });
     return chat;
@@ -683,11 +691,10 @@ export function createWorkspaceAgent(options: Options) {
   async function saveMessages(): Promise<void> {
     try {
       await save();
-      await session.flush();
+      await flush();
       chatSaveError = "";
     } catch (cause) {
-      chatSaveError = "Saving the conversation failed. Retry save.";
-      progress.push(cause instanceof Error ? cause.message : String(cause));
+      saveFailed(cause);
       notify();
     }
   }
@@ -2425,8 +2432,7 @@ export function createWorkspaceAgent(options: Options) {
         }
       } catch (cause) {
         if (!readOnly) failedSave = { cause };
-        chatSaveError = "Saving the conversation failed. Retry save.";
-        progress.push(cause instanceof Error ? cause.message : String(cause));
+        saveFailed(cause);
       } finally {
         activeRun = null;
         activeRequest = null;
@@ -2593,11 +2599,10 @@ export function createWorkspaceAgent(options: Options) {
         ),
       );
       await save();
-      await session.flush();
+      await flush();
       chatSaveError = "";
     } catch (cause) {
-      chatSaveError = "Saving the conversation failed. Retry save.";
-      progress.push(cause instanceof Error ? cause.message : String(cause));
+      saveFailed(cause);
     } finally {
       applying = false;
       notify();
@@ -2870,11 +2875,10 @@ export function createWorkspaceAgent(options: Options) {
       notify();
       try {
         await save();
-        await session.flush();
+        await flush();
         chatSaveError = "";
       } catch (cause) {
-        chatSaveError = "Saving the conversation failed. Retry save.";
-        progress.push(String(cause));
+        saveFailed(cause);
         throw new Error(chatSaveError, { cause });
       } finally {
         applying = false;
