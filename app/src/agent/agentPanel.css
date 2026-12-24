@@ -1,4 +1,5 @@
 .agent-panel {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -496,14 +497,18 @@
     width: min(560px, 100vw);
   }
   .agent-panel:has(.agent-panel__result)
-    > :is(
-      .agent-panel__header,
-      .agent-panel__mode,
-      .agent-panel__chats,
-      .agent-panel__feed,
-      .agent-panel__jump
-    ) {
+    > :is(.agent-panel__header, .agent-panel__mode, .agent-panel__chats, .agent-panel__jump) {
     display: none;
+  }
+  /* The conversation keeps its scroll position, and a screen reader still hears a reply arrive. */
+  .agent-panel:has(.agent-panel__result) > .agent-panel__feed {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .agent-panel__result {
+    position: relative;
   }
 }
 /* Shortcut keys belong to a keyboard, so a touch screen leaves them out. */
