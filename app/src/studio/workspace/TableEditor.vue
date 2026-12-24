@@ -177,11 +177,13 @@ td {
   tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    border-top: 1px solid var(--hairline);
     padding-block: var(--space-2);
   }
+  tr + tr {
+    border-top: 1px solid var(--hairline);
+  }
   td {
-    border-top: 0;
+    border: 0;
     min-width: 0;
     padding: var(--space-1) var(--space-2) var(--space-1) 0;
   }

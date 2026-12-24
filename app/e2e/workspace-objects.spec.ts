@@ -30,6 +30,20 @@ for (const [width, height] of [
       const name = table.getByRole("textbox").first();
       await name.fill("toothbrush");
       await name.press("Tab");
+      // On a phone an object is a block of fields: a line between objects, none between fields.
+      if (width === 390) {
+        await table.getByRole("button", { name: "Add object", exact: true }).click();
+        await expect(table.locator("tbody tr")).toHaveCount(2);
+        const fields = Array<string>(4).fill("td 0px 0px");
+        expect(
+          await table.locator("tbody tr, tbody td").evaluateAll((boxes) =>
+            boxes.map((box) => {
+              const { borderTopWidth, borderBottomWidth } = getComputedStyle(box);
+              return `${box.localName} ${borderTopWidth} ${borderBottomWidth}`;
+            }),
+          ),
+        ).toEqual(["tr 0px 0px", ...fields, "tr 1px 0px", ...fields]);
+      }
       const room = table.getByRole("combobox").first();
       await expect(room).toHaveValue("255");
       await expect(room.locator("option:checked")).toHaveText("Carried by the player");
