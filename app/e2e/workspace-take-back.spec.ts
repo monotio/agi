@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { PROJECT_CHANNEL } from "../src/project/projectBroadcast.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
 import { isolateStorage, waitForRoom, workspaceSaved, workspaceUpdated } from "./engineProbe.ts";
@@ -91,8 +92,20 @@ for (const updated of [false, true])
     await otherNotes.fill("First tab. Second tab.");
     await workspaceSaved(other);
     if (updated) {
+      // The first tab hears of the update. It handed everything over, so Take back is all it offers.
+      await page.evaluate((name) => {
+        const heard = new Promise((resolve) =>
+          new BroadcastChannel(name).addEventListener("message", () => setTimeout(resolve)),
+        );
+        Object.assign(window, { heard });
+      }, PROJECT_CHANNEL);
       await workspaceUpdated(other);
-      await expect(page.getByTestId("stale-tab-note")).toBeVisible();
+      await page.evaluate(() => (window as unknown as { heard: Promise<void> }).heard);
+      await expect(page.getByTestId("stale-tab-note")).toHaveCount(0);
+      await page.screenshot({
+        path: test.info().outputPath("take-back-after-update.png"),
+        animations: "disabled",
+      });
     }
 
     // The first tab still shows its own text, and cannot type.
