@@ -82,7 +82,7 @@ test("the older tab's Agent cannot stop the tab in use from updating the game @w
   await expect(notice(page)).toBeVisible();
   await page.getByTestId("agent-send").click();
   await expect(page.getByTestId("agent-error")).toHaveText(
-    "This game is open in another tab. Open it here again to continue.",
+    "This game is open in another tab. Press Take back to go on here.",
   );
   await expect(page.getByTestId("agent-message")).toHaveValue("Add a welcome sign");
   await page.screenshot({ path: test.info().outputPath("older-tab-agent.png") });

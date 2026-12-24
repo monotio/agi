@@ -720,8 +720,10 @@ async function action(work: () => unknown) {
   }
 }
 function assertOpen(): void {
-  if (openElsewhere())
-    throw new Error("This game is open in another tab. Open it here again to continue.");
+  if (!openElsewhere()) return;
+  // The blank stage has no Take back.
+  const next = props.session ? "Open it here again to continue." : "Press Take back to go on here.";
+  throw new Error(`This game is open in another tab. ${next}`);
 }
 /** Save the edits in progress and hand the Agent the game as it runs now. */
 async function openTurn(

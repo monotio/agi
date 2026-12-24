@@ -9,7 +9,7 @@ import {
 } from "./engineProbe.ts";
 import { providerReply } from "../../test/provider-stream.ts";
 
-const CLOSED = "The page closed before this finished.";
+const CLOSED = "This stopped before it finished. Your work is kept.";
 
 /** A starter game, and a provider that writes one step and then keeps the next reply back. */
 async function workingAgent(page: Page) {
@@ -95,7 +95,7 @@ test("a second tab that opens the game gets the Agent's unfinished task, and Con
   for (const name of ["Continue", "Discard"]) {
     await page.getByRole("button", { name, exact: true }).click();
     await expect(page.getByTestId("agent-error")).toHaveText(
-      "This game is open in another tab. Open it here again to continue.",
+      "This game is open in another tab. Press Take back to go on here.",
     );
   }
   await page.screenshot({ path: test.info().outputPath("agent-first-tab.png") });

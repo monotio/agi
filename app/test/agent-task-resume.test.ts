@@ -21,7 +21,7 @@ import {
 
 const browser = installBrowser();
 const LOOK = 'if (said("look")) { print("A bright room."); }\nreturn;';
-const CLOSED = "The page closed before this finished.";
+const CLOSED = "This stopped before it finished. Your work is kept.";
 const ELSEWHERE = "The Agent is working on this game in another tab.";
 
 type Agent = ReturnType<typeof borrowWorkspaceAgent>;
