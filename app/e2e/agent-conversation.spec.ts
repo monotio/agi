@@ -158,6 +158,60 @@ for (const width of [1440, 390]) {
   });
 }
 
+for (const size of [
+  { width: 1280, height: 720 },
+  { width: 390, height: 844 },
+]) {
+  const phone = size.width === 390;
+  test.describe(`${size.width}`, () => {
+    test.use({ viewport: size, hasTouch: phone });
+    test(`the message box stays under a change that waits for Apply, and hints name this computer's keys ${phone ? "@phone" : ""}`, async ({
+      page,
+    }) => {
+      // The hints follow the computer, so this page always runs on a Windows one.
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, "platform", { get: () => "Win32" });
+        Object.defineProperty(navigator, "userAgentData", { get: () => undefined });
+      });
+      await starter(page);
+      const composer = page.getByTestId("agent-message");
+      await composer.fill("Add a welcome sign");
+      await page.getByTestId("agent-send").click();
+      const result = page.getByTestId("agent-result-preview");
+      await expect(result.getByTestId("agent-art-review")).toBeVisible({
+        timeout: DEADLINES.agent,
+      });
+      for (const control of [
+        page.getByTestId("agent-approve"),
+        page.getByTestId("agent-reject"),
+        composer,
+        page.getByTestId("agent-send"),
+      ])
+        await expect(control).toBeInViewport({ ratio: 1 });
+      const preview = (await result.boundingBox())!;
+      const box = (await composer.boundingBox())!;
+      expect(preview.y + preview.height).toBeLessThanOrEqual(box.y);
+      const apply = page.getByTestId("agent-approve").locator("kbd");
+      const send = page.locator(".agent-panel__composer kbd");
+      if (phone) {
+        await expect(apply).toBeHidden();
+      } else await expect(apply).toHaveText("Ctrl+Enter");
+      await page.screenshot({
+        path: test.info().outputPath(`review-${size.width}.png`),
+        animations: "disabled",
+      });
+      // A follow-up revises the change without leaving the preview first.
+      await composer.fill("Add a welcome sign that answers look at sign");
+      if (phone) await expect(send).toBeHidden();
+      else await expect(send).toHaveText("Ctrl+Enter");
+      await page.getByTestId("agent-send").click();
+      await expect(page.getByTestId("agent-view-result")).toHaveCount(2, {
+        timeout: DEADLINES.agent,
+      });
+    });
+  });
+}
+
 test("a prepared proposal remains inspectable in Play and requires returning to Create to apply @webkit-desktop", async ({
   page,
 }) => {

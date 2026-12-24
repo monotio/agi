@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import UiButton from "../ui/UiButton.vue";
+import { keyLabel } from "../ui/keyLabel.ts";
 const {
   creating,
   disabled,
@@ -57,7 +58,7 @@ const question = computed(() => {
       v-if="creating"
       size="sm"
       variant="primary"
-      :shortcut="showShortcut && !disabled && !stale ? '⌘↵' : undefined"
+      :shortcut="showShortcut && !disabled && !stale ? keyLabel('Mod+Enter') : undefined"
       :disabled="disabled || stale"
       data-testid="agent-approve"
       @click="$emit('apply')"

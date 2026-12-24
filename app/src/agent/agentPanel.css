@@ -355,9 +355,6 @@
 .agent-drawer--stage {
   top: 0;
 }
-.agent-drawer--stage .agent-panel__result {
-  top: 0;
-}
 @media (min-width: 901px) {
   .agent-drawer--play {
     position: relative;
@@ -368,10 +365,6 @@
     grid-column: 2;
     box-shadow: none;
   }
-}
-.agent-drawer--play .agent-panel__result {
-  right: min(var(--shell-drawer-w), 100vw);
-  width: min(520px, calc(100vw - var(--shell-drawer-w)));
 }
 @media (max-width: 600px) {
   .agent-drawer,
@@ -439,21 +432,15 @@
   font-variant-numeric: tabular-nums;
 }
 .agent-panel__result {
-  position: fixed;
-  z-index: var(--z-sticky);
-  top: var(--shell-bar-h);
-  bottom: 0;
-  right: min(var(--agent-drawer-w), 100vw);
-  width: min(520px, calc(100vw - var(--agent-drawer-w)));
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--surface-1);
-  border-left: 1px solid var(--hairline);
-  border-right: 1px solid var(--hairline);
-  box-shadow: var(--shadow-pop);
 }
 .agent-panel__result > header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3);
@@ -475,26 +462,54 @@
   justify-content: space-between;
   gap: var(--space-3);
 }
-@media (max-width: 1399px) {
-  .agent-panel__result,
+.agent-panel__result .agent-panel__review-actions {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+}
+.agent-panel__result .agent-panel__review-clash {
+  flex: 1 1 100%;
+}
+/* The preview stands beside the conversation where there is room for both. */
+@media (min-width: 1400px) {
+  .agent-panel__result {
+    position: fixed;
+    z-index: var(--z-sticky);
+    top: var(--shell-bar-h);
+    bottom: 0;
+    right: var(--agent-drawer-w);
+    width: 520px;
+    border-left: 1px solid var(--hairline);
+    border-right: 1px solid var(--hairline);
+    box-shadow: var(--shadow-pop);
+  }
+  .agent-drawer--stage .agent-panel__result {
+    top: 0;
+  }
   .agent-drawer--play .agent-panel__result {
-    right: 0;
-    width: min(560px, 100vw);
-    border-right: 0;
-    z-index: var(--z-dock);
+    right: var(--shell-drawer-w);
   }
 }
-@media (max-width: 600px) {
-  .agent-panel__result {
-    top: 0;
-    right: 0;
-    left: 0;
-    width: 100vw;
-    border: 0;
+/* On a smaller screen it takes the conversation's place, above the message box. */
+@media (max-width: 1399px) {
+  .agent-drawer:not(.agent-drawer--play):has(.agent-panel__result) {
+    width: min(560px, 100vw);
   }
-  .agent-drawer--play .agent-panel__result {
-    right: 0;
-    width: 100vw;
+  .agent-panel:has(.agent-panel__result)
+    > :is(
+      .agent-panel__header,
+      .agent-panel__mode,
+      .agent-panel__chats,
+      .agent-panel__feed,
+      .agent-panel__jump
+    ) {
+    display: none;
+  }
+}
+/* Shortcut keys belong to a keyboard, so a touch screen leaves them out. */
+@media (pointer: coarse) {
+  .agent-panel :is(.ui-kbd, .ui-btn__kbd) {
+    display: none;
   }
 }
 

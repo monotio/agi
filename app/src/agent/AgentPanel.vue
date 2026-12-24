@@ -57,6 +57,7 @@ import UiChip from "../ui/UiChip.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 import UiKbd from "../ui/UiKbd.vue";
+import { keyLabel } from "../ui/keyLabel.ts";
 import UiSelect from "../ui/UiSelect.vue";
 import UiSwitch from "../ui/UiSwitch.vue";
 import AgentTaskControls from "../authoring/AgentTaskControls.vue";
@@ -1087,13 +1088,7 @@ onBeforeUnmount(() => {
       >
     </div>
     <nav v-if="chatList" class="agent-panel__chats" aria-label="Chats">
-      <UiButton
-        size="sm"
-        variant="secondary"
-        block
-        :disabled="busy"
-        title="New chat (⌘N)"
-        @click="newChat"
+      <UiButton size="sm" variant="secondary" block :disabled="busy" @click="newChat"
         >New chat</UiButton
       >
       <div
@@ -1245,10 +1240,103 @@ onBeforeUnmount(() => {
         </article>
       </div>
     </div>
+    <section
+      v-if="resultMessage"
+      class="agent-panel__result"
+      data-testid="agent-result-preview"
+      aria-label="Agent result"
+    >
+      <header>
+        <UiButton size="sm" variant="ghost" @click="resultMessageId = undefined"
+          >Back to chat</UiButton
+        >
+        <UiChip v-if="resultEarlier" data-testid="agent-earlier-version">Earlier version</UiChip>
+        <AgentReviewActions
+          v-if="review?.messageId === resultMessage.id"
+          :creating
+          :disabled="editor.readOnly.value || busy || !selected.length"
+          :stale="review.stale()"
+          :show-shortcut="canManualApprove && !input.trim()"
+          :clash="clashNames"
+          :held-back="reviewClash?.automatic ?? false"
+          @apply="approve()"
+          @apply-and-choose="approve(true)"
+          @cancel="cancelClash"
+          @reject="reject"
+          @create="shell.setMode('create')"
+        />
+      </header>
+      <div class="agent-panel__result-content">
+        <h3>{{ resultReview?.label ?? "Result" }}</h3>
+        <AgentReply
+          v-if="resultMessage.testReport"
+          :text="resultMessage.testReport"
+          data-testid="agent-review-tests"
+        />
+        <AgentReply v-if="resultReviewReply" :text="resultReviewReply" />
+        <p
+          v-if="review?.messageId === resultMessage.id && review.stale()"
+          role="alert"
+          data-testid="agent-conflict"
+        >
+          The game changed. Send a follow-up to revise these changes.
+        </p>
+        <div
+          v-if="resultReview || inspection?.snapshot || inspection?.resourceSnapshots"
+          class="agent-panel__review"
+          :data-testid="resultReview ? 'agent-review' : 'agent-resource-preview'"
+        >
+          <article
+            v-for="change in resultChanges.filter(
+              (change) => !resultResource || change.key === resultResource,
+            )"
+            :key="change.key"
+            class="agent-panel__resource"
+          >
+            <header>
+              <h4>{{ documentLabel(change.key, labels) }}</h4>
+              <UiIconButton
+                v-if="change.content !== null && (props.session || engine.getProjectSession())"
+                icon="folder-open"
+                size="sm"
+                :label="`Open ${documentLabel(change.key, labels)}`"
+                @click="openResource(resultMessage, change.key, true)"
+              />
+            </header>
+            <Suspense>
+              <AgentResourceReview
+                :document-key="change.key"
+                :before="resultDocuments.before[change.key]"
+                :before-documents="resultDocuments.before"
+                :after-documents="
+                  inspection
+                    ? capturedResourceDocuments(inspection, change.key)
+                    : resultDocuments.after
+                "
+                :after="change.content"
+                :before-image="resultImages?.before ?? isolatedResultImages[change.key]?.before"
+                :after-image="resultImages?.after ?? isolatedResultImages[change.key]?.after"
+                :profile="resultProfile"
+                :inspection="!!inspection"
+                :navigation="!!(props.session || engine.getProjectSession())"
+                @open="openResource(resultMessage, $event.resource, true, $event)"
+              />
+              <template #fallback
+                ><p role="status" data-testid="agent-review-loading">
+                  Preparing the preview…
+                </p></template
+              >
+            </Suspense>
+          </article>
+        </div>
+        <p v-else>Preview unavailable for this result.</p>
+      </div>
+    </section>
     <UiButton
       v-if="!following"
       size="sm"
       variant="ghost"
+      class="agent-panel__jump"
       data-testid="agent-jump-latest"
       @click="jumpToLatest"
       >Jump to latest</UiButton
@@ -1394,101 +1482,9 @@ onBeforeUnmount(() => {
           data-testid="agent-send"
           >{{ busy ? "Send next step" : "Send" }}</UiButton><UiKbd
           v-if="!canManualApprove || Boolean(input.trim())"
-          >⌘↵</UiKbd
+          >{{ keyLabel("Mod+Enter") }}</UiKbd
         >
       </div>
     </form>
-    <section
-      v-if="resultMessage"
-      class="agent-panel__result"
-      data-testid="agent-result-preview"
-      aria-label="Agent result"
-    >
-      <header>
-        <UiButton size="sm" variant="ghost" @click="resultMessageId = undefined"
-          >Back to chat</UiButton
-        >
-        <UiChip v-if="resultEarlier" data-testid="agent-earlier-version">Earlier version</UiChip>
-      </header>
-      <AgentReviewActions
-        v-if="review?.messageId === resultMessage.id"
-        :creating
-        :disabled="editor.readOnly.value || busy || !selected.length"
-        :stale="review.stale()"
-        :show-shortcut="canManualApprove && !input.trim()"
-        :clash="clashNames"
-        :held-back="reviewClash?.automatic ?? false"
-        @apply="approve()"
-        @apply-and-choose="approve(true)"
-        @cancel="cancelClash"
-        @reject="reject"
-        @create="shell.setMode('create')"
-      />
-      <div class="agent-panel__result-content">
-        <h3>{{ resultReview?.label ?? "Result" }}</h3>
-        <AgentReply
-          v-if="resultMessage.testReport"
-          :text="resultMessage.testReport"
-          data-testid="agent-review-tests"
-        />
-        <AgentReply v-if="resultReviewReply" :text="resultReviewReply" />
-        <p
-          v-if="review?.messageId === resultMessage.id && review.stale()"
-          role="alert"
-          data-testid="agent-conflict"
-        >
-          The game changed. Send a follow-up to revise these changes.
-        </p>
-        <div
-          v-if="resultReview || inspection?.snapshot || inspection?.resourceSnapshots"
-          class="agent-panel__review"
-          :data-testid="resultReview ? 'agent-review' : 'agent-resource-preview'"
-        >
-          <article
-            v-for="change in resultChanges.filter(
-              (change) => !resultResource || change.key === resultResource,
-            )"
-            :key="change.key"
-            class="agent-panel__resource"
-          >
-            <header>
-              <h4>{{ documentLabel(change.key, labels) }}</h4>
-              <UiIconButton
-                v-if="change.content !== null && (props.session || engine.getProjectSession())"
-                icon="folder-open"
-                size="sm"
-                :label="`Open ${documentLabel(change.key, labels)}`"
-                @click="openResource(resultMessage, change.key, true)"
-              />
-            </header>
-            <Suspense>
-              <AgentResourceReview
-                :document-key="change.key"
-                :before="resultDocuments.before[change.key]"
-                :before-documents="resultDocuments.before"
-                :after-documents="
-                  inspection
-                    ? capturedResourceDocuments(inspection, change.key)
-                    : resultDocuments.after
-                "
-                :after="change.content"
-                :before-image="resultImages?.before ?? isolatedResultImages[change.key]?.before"
-                :after-image="resultImages?.after ?? isolatedResultImages[change.key]?.after"
-                :profile="resultProfile"
-                :inspection="!!inspection"
-                :navigation="!!(props.session || engine.getProjectSession())"
-                @open="openResource(resultMessage, $event.resource, true, $event)"
-              />
-              <template #fallback
-                ><p role="status" data-testid="agent-review-loading">
-                  Preparing the preview…
-                </p></template
-              >
-            </Suspense>
-          </article>
-        </div>
-        <p v-else>Preview unavailable for this result.</p>
-      </div>
-    </section>
   </section>
 </template>
