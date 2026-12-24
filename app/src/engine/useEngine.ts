@@ -571,8 +571,6 @@ export function useEngine(
    * refused turn does, and the stage's note says it while it is closed.
    */
   function tellBehindStorage(): void {
-    // The tab that has the game now changed it. This one has no edits left, only Take back.
-    if (gaveProjectUp()) return;
     state.checkpointProblem = "";
     activeProjectSession(sessionMode)?.stopWrites();
     autosaveController.handleRecoveryError(STALE_SAVE_MESSAGE);
