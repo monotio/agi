@@ -128,7 +128,35 @@
   line-height: 1.6;
 }
 .agent-panel__setup {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-4);
+}
+.agent-panel__examples {
+  display: grid;
+  flex: none;
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+.agent-panel__examples h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.agent-panel__examples button {
   padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--ink);
+  font: var(--text-sm) / var(--leading) var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.agent-panel__examples button:hover {
+  border-color: var(--action-line);
+  background: var(--surface-3);
 }
 .agent-panel__message {
   font-size: var(--text-sm);

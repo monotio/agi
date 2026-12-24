@@ -212,6 +212,40 @@ for (const size of [
   });
 }
 
+test("an empty chat offers requests that fit the open game", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await starter(page);
+  const examples = page.getByTestId("agent-examples").getByRole("button");
+  await expect(examples).toHaveText([
+    "Make it night in Meadow.",
+    "Add a key to Meadow that the player can pick up.",
+    "Give the hero a red hat.",
+  ]);
+  await page.screenshot({ path: test.info().outputPath("empty-1280.png") });
+  // Play gives hints and leaves the game alone, so its examples only ask.
+  await page.getByRole("radio", { name: "Play", exact: true }).click();
+  await expect(examples).toHaveText([
+    "What can I do in Meadow?",
+    "Where can I go from here?",
+    "Give me a small hint.",
+  ]);
+  await page.getByRole("radio", { name: "Create", exact: true }).click();
+  // An example waits in the message box: nothing is sent before the creator sends it.
+  await examples.nth(1).click();
+  const composer = page.getByTestId("agent-message");
+  await expect(composer).toHaveValue("Add a key to Meadow that the player can pick up.");
+  await expect(composer).toBeFocused();
+  await expect(page.locator(".agent-panel__message")).toHaveCount(0);
+  await examples.first().click();
+  await expect(composer).toHaveValue("Make it night in Meadow.");
+  // The creator's own words are never replaced by one.
+  await composer.fill("Add a welcome sign");
+  await expect(examples).toHaveCount(0);
+  await page.getByTestId("agent-send").click();
+  await expect(page.getByTestId("agent-result-preview")).toBeVisible({ timeout: DEADLINES.agent });
+  await expect(examples).toHaveCount(0);
+});
+
 test("a prepared proposal remains inspectable in Play and requires returning to Create to apply @webkit-desktop", async ({
   page,
 }) => {

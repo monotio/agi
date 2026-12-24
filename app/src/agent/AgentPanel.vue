@@ -645,6 +645,31 @@ const roomName = computed(() => {
   const room = engine.roomMap.currentRoom.value ?? 0;
   return numberedLabel("room", room, labels.value);
 });
+/** Requests that fit the open game, for a chat that has nothing in it yet. */
+const examples = computed(() => {
+  if (!agent.value || !settings.aiConfigured.value || busy.value || task.value) return [];
+  if (visibleMessages.value?.length) return [];
+  const room = roomName.value;
+  const offered = !room
+    ? [
+        "Build the first room: a beach with a lighthouse.",
+        "Draw a hero with a red hat.",
+        "Plan a small mystery in three rooms.",
+      ]
+    : creating.value && !editor.readOnly.value
+      ? [
+          `Make it night in ${room}.`,
+          `Add a key to ${room} that the player can pick up.`,
+          "Give the hero a red hat.",
+        ]
+      : [`What can I do in ${room}?`, "Where can I go from here?", "Give me a small hint."];
+  // An example takes the place of another one, and never of the creator's own words.
+  return !input.value.trim() || offered.includes(input.value) ? offered : [];
+});
+function useExample(example: string): void {
+  input.value = example;
+  composer.value?.focus();
+}
 /** The selection the agent is looking at; × dismisses it until it changes. */
 const dismissedChip = ref<string>();
 const chip = computed(() => {
@@ -1132,6 +1157,12 @@ onBeforeUnmount(() => {
       @reject="reject"
       @create="shell.setMode('create')"
     />
+    <section v-if="examples.length" class="agent-panel__examples" data-testid="agent-examples">
+      <h3>Try one of these</h3>
+      <button v-for="example in examples" :key="example" type="button" @click="useExample(example)">
+        {{ example }}
+      </button>
+    </section>
     <div
       ref="feed"
       class="agent-panel__feed"
@@ -1351,7 +1382,7 @@ onBeforeUnmount(() => {
       }}
       <UiButton
         size="sm"
-        variant="ghost"
+        variant="primary"
         data-testid="agent-open-ai-settings"
         :disabled="settings.aiSettingsUnavailable.value"
         @click="settings.openAiSettings($event, 'agent')"
