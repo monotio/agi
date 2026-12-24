@@ -51,6 +51,11 @@ promptfoo adds a larger dependency tree with native packages. After switching
 branches or pulling dependency updates, run `npm ci`; `npm run check` verifies
 the installed tree and the engine dependency boundary before it tests anything.
 
+macOS and Linux are the tested development systems. On Windows, use
+[WSL](https://learn.microsoft.com/windows/wsl/install) and clone inside its own file
+system: the lane scripts and some tests need `sh`, and nobody has run the checks
+natively yet. Line endings are LF on every system.
+
 For browser tests, install Chromium once with
 `npm --prefix app exec -- playwright install chromium`, and WebKit too for the
 phone and desktop WebKit suites. If your development
@@ -174,6 +179,10 @@ the owner or integrator pushes the fully gated integration head. CI runs on
 `main`, `rc/**` and pull requests. A push with an open pull request
 leaves the full run to that pull request. New pushes cancel older runs for the
 same ref.
+
+In a fork, GitHub Actions stay off until you turn them on. With them on, a push to
+your fork's `main` runs every check and browser suite and never deploys. A pull
+request to this repository runs the same checks here, so you can leave them off.
 
 | CI job                       | Coverage                                                                                                                                                                                                         |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

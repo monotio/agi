@@ -96,9 +96,10 @@ jobs:
   deploy:
     name: Deploy production
     # Explicit results: optional jobs may be skipped on pushes, and an
-    # implicit success() would skip every job downstream of it.
+    # implicit success() would skip every job downstream of it. A fork has no site to deploy.
     if: >-
-      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      !cancelled() && github.repository == 'monotio/agi' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.check.result == 'success' && needs.browsers.result == 'success'
     needs: [check, browsers]
     runs-on: ubuntu-latest
