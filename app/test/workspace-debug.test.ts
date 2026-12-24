@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createWorkspaceDebug, runningPosition } from "../src/studio/workspace/workspaceDebug.ts";
 import { createExecutionDebugLink } from "../src/engine/executionDebugLink.ts";
-import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
+import {
+  compileProjectDocuments,
+  readProjectDocuments,
+} from "../../src/authoring/projectDocuments.ts";
+import { buildLogicResource } from "../../src/logic/resource.ts";
+import { buildWordsTok } from "../../src/logic/words.ts";
 import { ProjectModel } from "../../src/authoring/projectModel.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { sha256Hex } from "../../src/crypto.ts";
@@ -13,12 +18,19 @@ import type {
   WorkerControl,
 } from "../src/worker/workerProtocol.ts";
 
-function setup(leaveDuringAttach = false) {
+function setup({
+  leaveDuringAttach = false,
+  files = Object.fromEntries(createContainer().files),
+  documents = { "logic:0": "// inspect\nassignn(v40, 1);\nreturn;" },
+}: {
+  leaveDuringAttach?: boolean;
+  files?: Readonly<Record<string, Uint8Array>>;
+  documents?: Readonly<Record<string, string>>;
+} = {}) {
   let creating = true;
-  const source = "// inspect\nassignn(v40, 1);\nreturn;";
   const compiled = compileProjectDocuments({
-    files: Object.fromEntries(createContainer().files),
-    documents: { "logic:0": source },
+    files,
+    documents: { ...readProjectDocuments({ files, profileId: "2.936" }).documents, ...documents },
     profileId: "2.936",
   });
   const model = new ProjectModel({
@@ -74,7 +86,7 @@ test("stopped source positions use only the captured build and its authored offs
 });
 
 test("leaving Create during attach detaches the late MAIN session", async () => {
-  const h = setup(true);
+  const h = setup({ leaveDuringAttach: true });
   await h.debug.start();
   assert.equal(h.debug.state.epoch, 0);
   assert.equal(
@@ -138,5 +150,31 @@ test("disabling breakpoints preserves their locations and disables the worker pl
     )[0]?.enabled,
     true,
   );
+  h.debug.dispose();
+});
+
+test("a breakpoint works in a game with many words and a LOGIC it lists but lacks", async () => {
+  const container = createContainer();
+  // if (said(<word 300>)) { set(f40); } return;
+  const code = Uint8Array.of(0xff, 0x0e, 1, 0x2c, 1, 0xff, 2, 0, 0x0c, 40, 0);
+  container.putResource("logic", 1, buildLogicResource(code, []));
+  container.putFile("WORDS.TOK", buildWordsTok([{ word: "lantern", id: 300 }]));
+  const files = Object.fromEntries(container.files);
+  // LOGIC 141 points past the end of VOL.0.
+  files["LOGDIR"] = files["LOGDIR"]!.slice();
+  files["LOGDIR"].set([0x01, 0xff, 0xff], 141 * 3);
+  const h = setup({ files, documents: { "logic:0": "return;\n" } });
+  await h.debug.run(h.debug.start);
+  assert.equal(h.debug.state.error, "");
+  assert.equal(h.debug.state.epoch, 1);
+  h.link.handle({
+    type: "debugStopped",
+    epoch: 1,
+    stopId: 1,
+    buildId: h.compiled.build.identity.buildId,
+    reasons: [] as readonly DebugStopReason[],
+    location: { logic: 1, pc: 0, kind: "action" },
+  } as Extract<WorkerControl, { type: "debugStopped" }>);
+  assert.deepEqual(h.debug.usedValues.value, [{ kind: "flag", slot: 40, names: "" }]);
   h.debug.dispose();
 });

@@ -1,12 +1,11 @@
 import { numberedLabel } from "../../../../src/logic/numberedLabels.ts";
 /** Source-aware debugging of the existing MAIN run. Loaded by an explicit debug action. */
 import { computed, reactive, shallowRef } from "vue";
-import { openContainer } from "../../../../src/container/container.ts";
-import { disassembleLogic } from "../../../../src/logic/disassembler.ts";
 import { PROFILES } from "../../../../src/runtime/profile.ts";
 import { logicValues, type LogicValue } from "./debugValues.ts";
 import { captureProjectBuild } from "../../../../src/authoring/projectBuild.ts";
 import { readBindingsDocument } from "../../../../src/authoring/projectDocuments.ts";
+import { projectLogicReader } from "../../../../src/authoring/projectLogicText.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
 import type {
   DebugBreakpointSpec,
@@ -63,12 +62,19 @@ export function createWorkspaceDebug(input: {
   const build = shallowRef<Build | null>(null);
   const bindings = shallowRef<ReturnType<typeof readBindingsDocument>>({});
   const sources = shallowRef<Record<string, string>>({});
-  const valuesByLogic = shallowRef<Record<string, LogicValue[]>>({});
-  const usedValues = computed(() => {
+  const logicText = shallowRef<(key: string) => string | undefined>(() => undefined);
+  const usedValues = computed((): LogicValue[] => {
     const stop = input.link.stopped.value;
     if (stop?.buildId !== build.value?.identity.buildId) return [];
     const logic = stop?.location?.logic;
-    return logic === undefined ? [] : (valuesByLogic.value[String(logic)] ?? []);
+    if (logic === undefined) return [];
+    try {
+      const source = sources.value[String(logic)] ?? logicText.value(`logic:${logic}`);
+      return source === undefined ? [] : logicValues(source, bindings.value);
+    } catch {
+      // A LOGIC with unreadable parts still runs and stops; its list stays empty.
+      return [];
+    }
   });
   let revision = 0;
   let watchSerial = 0;
@@ -104,17 +110,7 @@ export function createWorkspaceDebug(input: {
           .filter(([key, text]) => key.startsWith("logic:") && typeof text === "string")
           .map(([key, text]) => [key.slice(6), text as string]),
       );
-    const container = openContainer(image.files(), { profile: PROFILES[input.profile()] });
-    valuesByLogic.value = Object.fromEntries(
-      Array.from({ length: 256 }, (_, num) => {
-        const payload = container.getResource("logic", num);
-        if (!payload) return [];
-        const source =
-          sources.value[String(num)] ??
-          disassembleLogic(payload, { profile: PROFILES[input.profile()] });
-        return [[String(num), logicValues(source, bindings.value)]];
-      }).flat(),
-    );
+    logicText.value = projectLogicReader(documents, PROFILES[input.profile()]).text;
     build.value = captureProjectBuild({
       files: Object.fromEntries(image.files()),
       profileId: input.profile(),
