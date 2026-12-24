@@ -1890,3 +1890,53 @@ test("a page says whether its unsaved edits are stored, and says no while storag
     "Typed before the other page took over",
   );
 });
+
+test("Update, Undo and Update pressed together run in that order, and none is lost", async (t) => {
+  const { openSession } = notesSessions(t, requireProjectId("pressed-together"));
+  const session = openSession("page");
+  t.after(() => session.dispose());
+  const say = (key: string, text: string) =>
+    session.update([{ key, content: `print("${text}"); return;` }]);
+  await say("logic:1", "one");
+  const outcomes = await Promise.all([
+    say("logic:1", "two"),
+    session.undo(),
+    say("logic:2", "other"),
+  ]);
+  assert.deepEqual(
+    outcomes.map((outcome) => outcome?.status),
+    ["committed", "committed", "committed"],
+  );
+  await session.flush();
+  const reopened = openSession("reopened");
+  t.after(() => reopened.dispose());
+  assert.equal(reopened.model.capture().read("logic:1")!.content, 'print("one"); return;');
+  assert.equal(reopened.model.capture().read("logic:2")!.content, 'print("other"); return;');
+});
+
+test("Update refuses a new door to a missing room, unless the game writes its rooms", async (t) => {
+  const { openSession } = notesSessions(t, requireProjectId("missing-room-door"));
+  const session = openSession("page");
+  t.after(() => session.dispose());
+  const door = () => session.update([{ key: "logic:0", content: "new.room(77); return;" }]);
+  const refused = await door();
+  assert.equal(refused.status, "diagnostics");
+  assert.deepEqual(
+    refused.diagnostics.map(({ message }) => message),
+    ["LOGIC 77 is absent."],
+  );
+  assert.equal(session.model.capture().read("logic:0")!.content, "return;");
+  await session.setRoomGeneration(true);
+  assert.equal((await door()).status, "committed");
+});
+
+test("Update with nothing changed adds no version to History", async (t) => {
+  const { openSession } = notesSessions(t, requireProjectId("nothing-changed"));
+  const session = openSession("page");
+  t.after(() => session.dispose());
+  const update = () => session.update([{ key: "logic:1", content: 'print("one"); return;' }]);
+  await update();
+  const versions = session.history.capture().commits.length;
+  assert.equal((await update()).status, "committed");
+  assert.equal(session.history.capture().commits.length, versions);
+});

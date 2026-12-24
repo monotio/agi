@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 import { testProjectId } from "./identity.ts";
-import { openSavedGame } from "./savedGameSession.ts";
+import { newSavedGame, openSavedGame, storedGame } from "./savedGameSession.ts";
 import {
   createContainer,
   containerFromResources,
@@ -206,6 +206,29 @@ test("the saved game, the worker, the debugger and the compiler agree on a build
   );
   assert.equal(updateResult.current?.buildId, expectedEditedBuildId);
   assert.equal(ctx.run.debugger.buildId, expectedEditedBuildId);
+});
+
+test("the saved game carries its named flags and room plan for the Agent", async (t) => {
+  records.clear();
+  storageValues.clear();
+  const projectId = await newSavedGame("Named flags");
+  const session = await openSavedGame(t, projectId);
+  const named = (key: string) => JSON.parse(String(session.model.capture().read(key)!.content));
+  const bindings = { ...named("bindings"), door_open: { kind: "flag", num: 60 } };
+  const world = named("world");
+  world.rooms["2"] = { title: "Cellar" };
+  const outcome = await session.update([
+    { key: "bindings", content: JSON.stringify(bindings) },
+    { key: "world", content: JSON.stringify(world) },
+  ]);
+  assert.equal(outcome.status, "committed", JSON.stringify(outcome));
+  await session.flush();
+  const saved = (await storedGame(projectId)).data.authoringState!["authoring"] as {
+    bindings: Record<string, unknown>;
+    world: { rooms: Record<string, unknown> };
+  };
+  assert.deepEqual(saved.bindings["door_open"], { kind: "flag", num: 60 });
+  assert.deepEqual(saved.world.rooms["2"], { title: "Cellar" });
 });
 
 test("an unrelated PICTURE edit preserves untouched v1.2.x LOGIC bytes across worker admission, save, reopen, and Undo, while editing LOGIC or bindings runs fresh typed validation", async (t) => {

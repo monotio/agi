@@ -147,6 +147,23 @@ test("a summary that fails when the model changed keeps the message for Try agai
   session.dispose();
 });
 
+test("a task that repeats one step without anything new waits, and Continue finishes it", async (t) => {
+  const { session, agent } = open();
+  const look = { name: "read_logic", input: { num: 0, offset: null, limit: null } };
+  const script = scriptProvider(t, "anthropic", [
+    write(1, LOOK),
+    ...Array.from({ length: 8 }, () => look),
+    finish,
+  ]);
+  const work = agent.send("Describe the room");
+  await waitUntil(() => agent.task?.pause === "repeating", "the repeating task never paused");
+  assert.equal(script.requests.length, 9, "nothing more is sent while it waits");
+  agent.continue();
+  await work;
+  assert.deepEqual(changed(agent), ["logic:1"]);
+  session.dispose();
+});
+
 test("a task taken up again counts what it already spent, and only Continue at the budget adds to it", async (t) => {
   // Each reply costs $0.60 of the $1 budget.
   const { session, agent } = open("anthropic", 1);

@@ -32,7 +32,7 @@ import {
   readHistoryLifetime,
   saveAuthoredGame,
 } from "../src/project/gameStorage.ts";
-import type { BootedGame, ProjectId } from "../src/project/gameTypes.ts";
+import type { BootedGame, CachedGameData, ProjectId } from "../src/project/gameTypes.ts";
 import type { AwaitPatchedFn } from "../src/engine/workerQueries.ts";
 import type { LlmConfig } from "../src/agent/llmClient.ts";
 import { compilePictureSource } from "../../src/picture/source.ts";
@@ -403,3 +403,31 @@ test("writeOverSaved retries once when a same-base write bumps storage generatio
       error instanceof ResourceCommitError && error.code === "stale" && error.behindStorage,
   );
 });
+
+/** What another tab saves while this one is writing the room its AI finished. */
+const SAVED_ELSEWHERE: Record<string, (data: CachedGameData) => Partial<CachedGameData>> = {
+  "newer room": () => ({ files: roomFiles("return;") }),
+  "conversation turn": () => ({
+    transcript: [{ role: "user", content: "From the other tab" }],
+  }),
+};
+
+for (const [what, change] of Object.entries(SAVED_ELSEWHERE))
+  test(`a save that lost to another tab's ${what} is refused, not tried again over it`, async (t) => {
+    const { projectId, files } = await storeProject(t, `lost-race-${what.replace(" ", "-")}`);
+    const game = await bootForPlay(projectId, files);
+    let offered = 0;
+    await assert.rejects(
+      writeOverSaved(
+        game,
+        { authoring: true, conversation: true, message: STALE_SAVE_MESSAGE },
+        async ({ data }) => {
+          offered++;
+          await saveAuthoredGame(projectId, { ...data, ...change(data) });
+          return false;
+        },
+      ),
+      staleSave,
+    );
+    assert.equal(offered, 1, "the older work is offered to storage once");
+  });
