@@ -38,7 +38,8 @@ workspace and an AI co-author, running in the browser.
 - **Open an existing game.** LOGIC and PICTURE resources disassemble into editable source. LOGIC re-assembles to the same bytecode.
 - **Four ways to start.** **Starter**, **Boilerplate**, **Blank** or **Create with AI**. The template is ordinary code you can change or replace.
 - **Plain AGI output.** Authored games are standard AGI 2.936 bytecode with no custom opcodes.
-- **Undo across every part.** Drafts autosave, and named **History** checkpoints restore the whole game.
+- **Undo across every part.** Drafts autosave. **History** shows what each version changed, and restores the whole game.
+- **Create on a phone.** The picture or the code gets most of the screen, with the tools under your thumb.
 - **Launches.** Save a room start with chosen flags, variables, item locations and fixed random numbers to replay a scene or puzzle repeatedly.
 - **Debugger.** Breakpoints in LOGIC, step over, into and out, watches, call stack and variables.
 - **Game tests.** Store checks as project documents. Write one before the room exists and it reports what is missing.
@@ -48,7 +49,7 @@ workspace and an AI co-author, running in the browser.
 
 - **PICTURE:** Visual and Priority planes as an editable list of vector commands. Lines, fills, brushes, groups and draw order, with a stand-in that shows who stands in front of what. Trace an uploaded or AI-generated reference image behind the art.
 - **VIEW:** Pixel tools, loops and cels, mirrored loops and live previews. Cut cels from a cel sheet and preview them on the running hero.
-- **LOGIC:** Completion, hover documentation, go to definition, a Problems panel, and guided actions for rooms, doors, sentences and sounds.
+- **LOGIC:** Completion, hover documentation, go to definition, a Problems panel, and guided actions for rooms, doors, sentences, things to pick up and sounds. The spellings of AGI Studio and WinAGI work too.
 - **SOUND:** Three voices and noise in a grid or tracker, with native ticks, divisors and attenuation in view. Import MIDI and SN76489 VGM; export MIDI with per-note pitch bends that play each chip divisor's exact frequency.
 - **WORDS and OBJECT:** Test sentences with the game's parser, see commands that missed during playtests, and edit the inventory.
 
@@ -70,10 +71,10 @@ workspace and an AI co-author, running in the browser.
 
 - **Zero-dependency engine.** Runs in a browser Web Worker or Node, with host access injected.
 - **LOGIC language server.** `agi-language-server` gives any LSP editor the same code intelligence as the app, including project-wide rename. See [Editor setup](editor-setup.md).
-- **Exports.** A private **Project file** can carry unfinished drafts to another browser. A **Playable game** ZIP shares the last update as standard Sierra AGI files. If compiled bytecode exits point to unbuilt rooms, the Download dialog names them and offers **Ask Agent to seal unfinished exits**. Either ZIP opens again in any browser, and exported games play in original Sierra interpreters or modern engines.
+- **Exports.** A private **Project file** can carry unfinished drafts to another browser. A **Playable game** ZIP shares the last update as standard Sierra AGI files. **Source files** adds its LOGIC, words and objects as text, for git and other AGI tools. If compiled bytecode exits point to unbuilt rooms, the Download dialog names them and offers **Ask Agent to seal unfinished exits**. Every ZIP opens again in any browser, and exported games play in original Sierra interpreters or modern engines.
 - **Self-hosting.** Host the static app and publish your own game catalog, with optional cover preview images. See [Hosting](hosting.md).
 - **Probe tools in the repo.** Scripts to inspect original interpreter routines and compare frames and audio under MAME, using game files you supply locally.
-- **Test suite.** Over 700 unit test files, over 270 browser specs in Chromium and WebKit, and 42 stored AI failure cases that replay offline.
+- **Test suite.** Over 700 unit test files, over 300 browser specs in Chromium and WebKit, and 47 stored AI failure cases that replay offline.
 - **MIT, with no commercial game assets.** Bring your own copies of commercial games.
 
 ## Not built yet

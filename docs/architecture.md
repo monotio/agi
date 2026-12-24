@@ -203,8 +203,8 @@ flowchart LR
 **A conversation becomes an answer or edit**
 
 1. `agent/AgentDrawer.vue` places one `AgentPanel.vue` in Play, Create or the blank stage. Closing it or changing modes retains its draft and read position.
-2. `useAuthoringController.getConversationAgent` supplies the game’s shared `WorkspaceAgent`. Saved projects use their `ProjectSession`; installed editions use a detached conversation adapter.
-3. `WorkspaceAgent.submit` captures request authority and identities before calling the provider. Play and prepared inspection requests use `ASK_TOOLS`; ordinary Create requests can read or propose changes with `WORKSPACE_AGENT_TOOLS`.
+2. `useAuthoringController.getConversationAgent` supplies the game’s shared agent (`createWorkspaceAgent`). Saved projects use their `ProjectSession`; installed editions use a detached conversation adapter.
+3. Its `submit` captures request authority and identities before calling the provider. Play and prepared inspection requests use `ASK_TOOLS`; ordinary Create requests can read or propose changes with `WORKSPACE_AGENT_TOOLS`.
 4. Native reads retain captured result payloads. Complete change sets go through `ProjectSession` admission and History; the conversation never writes resources through a second owner.
 5. Conversation storage failures retain the answer and expose Retry save. `agentNavigation.ts` checks identities when a result opens its native editor; older results retain their own preview.
 
@@ -268,7 +268,7 @@ preserving its displayed frames.
 
 **A LOGIC edit becomes a saved project**
 
-Library **Game actions → Create** opens the running workspace on a LOGIC.
+**Edit** on a game's card, or **Edit in Create** in its ⋯ menu, opens the running workspace.
 `studio/workspace/LogicEditor.vue` retains Monaco models and their view state,
 with code intelligence from the analysis worker. `projectPartDrafts.ts` saves only
 the edited part after a short pause and journals pending writes for recovery. Each
@@ -291,7 +291,7 @@ Update and keep playing at a message or completed cycle boundary. Every editor s
 - `WORKSPACE_AGENT_TOOLS` in `app/src/agent/workspaceAgentTools.ts` combines project changes, Notes and image tools for Create. Tool help comes from `VOCABULARY_ACTIONS` through `toolDescription`.
 - `AUTHORING_TOOL_NAMES`, `ASK_TOOLS` and `SELECTION_TASK_TOOLS` in `src/agent/tools.ts` are allowlists for room authoring, inspection and offline selection checks: a tool outside the selected list is refused before dispatch. Create edit requests dispatch only `WORKSPACE_AGENT_TOOLS`.
 - `prepareRoomPatch` accepts a room only if it is whole: it parses every payload under the game's profile, lets the vocabulary only grow, and stages the result on a copy.
-- `editValidation.ts` checks Studio gestures by their decoded pixels. Workspace agent changes use `src/authoring/projectAgentCandidate.ts` to validate complete coordinated documents and native resources; `agentScope.ts` remains in detached Studio compatibility services.
+- `editValidation.ts` checks Studio gestures by their decoded pixels. Workspace agent changes use `src/authoring/projectAgentCandidate.ts` to validate complete coordinated documents and native resources; `src/studio/agentScope.ts` holds a proposal for a selection to that selection.
 - `src/agent/projectInspection.ts` reads a detached native image for agent inspection, with resource-local failures and no candidate or admission capability. Exact document reads carry draft identity; native reads retain resource evidence origins and add the selected profile and resource revision. Admitted metadata accompanies live bytes only when their resource identities match. Agent inspection withholds authored world intent, retains pending reviews on interruption, and saves conversations through the ordinary ownership and storage checks.
 - `project/projectTransaction.ts` owns saved, installed and current: the base an edit was made from, what storage holds, and what the running game confirmed it installed. Every project write (an editor change, an AI turn, a room written mid-play, an autosave) is refused as stale unless storage still holds its base, and only an acknowledged install moves the booted game forward.
 - `project/projectSession.ts` owns Create’s current documents, diagnostics, live admission, autosave and History. Workspace editors store per-part drafts. Update and restart submits their complete change set; approved agent changes submit through the same admission pipeline. Apply takes a validated coordinated change set; when changes apply automatically, each valid proposal is recorded immediately unless it needs the creator's Apply. Chat checkpoints identify the change and its preceding History commit.

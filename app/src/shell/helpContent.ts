@@ -118,7 +118,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         title: "Build a room by hand",
         body: [
           "Click + beside ROOMS in the parts list. The new room opens with an empty PICTURE to draw on.",
-          "Add → Place hero puts your hero in the room. In the room's LOGIC, Add → Door leads to another room, and Add → Answer a sentence replies to what the player types.",
+          "Add → Place hero puts your hero in the room. Door leads to another room, Answer a sentence replies to what the player types, and Thing to pick up makes something the player can take.",
         ],
       },
       {
@@ -126,7 +126,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         title: "Play and Create",
         body: [
           VOCABULARY.playCreate.help,
-          "Choose a part from the list to edit it beside the running game. Focus gives the editor the whole screen. The agent, debugger and History open beside your work.",
+          "Choose a part from the list to edit it beside the running game. On a phone, Edit and Game switch between the two. On a larger screen, Focus gives the editor the whole window. The agent, debugger and History open beside your work.",
           "Your drafts save automatically. Update and restart puts the changed parts in the game together and starts the open room. You can also press ⌘Enter or Ctrl+Enter.",
         ],
         action: { kind: "remix", label: "Switch to Create" },
@@ -147,7 +147,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         title: "Start an adventure",
         body: [
           "Starter includes a hero, original art, menus and saving. Boilerplate includes start-up LOGIC, menus and death handling. Blank starts an empty project.",
-          "Create with AI starts from your own idea or a ready-made one. Connect an OpenAI, Anthropic or Google Gemini key in AI settings; the agent records a plan and builds the opening room.",
+          "Create with AI starts from one or two lines of your own, or from a ready-made idea. Connect an OpenAI, Anthropic or Google Gemini key in AI settings; the agent records a plan and builds the opening room.",
         ],
         action: { kind: "create", label: "Make a new game" },
       },
@@ -224,7 +224,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "studio-tools",
         title: "Drawing tools",
         body: [
-          "Line, Rectangle and Polygon draw with your Visual colour and Priority value. Fill colours an enclosed area. Pipette picks Visual and Priority. Hand pans the canvas.",
+          "Line, Rectangle and Polygon draw with your Visual colour and Priority value. Fill colours an enclosed area. Pipette picks Visual and Priority. Hand pans the canvas. With a finger, Fill, Line, Polygon and Pipette act where you lift it.",
           named(VOCABULARY.brush),
         ],
       },
@@ -240,7 +240,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         title: VOCABULARY.standIn.label,
         body: [
           VOCABULARY.standIn.help,
-          "Press G to place a stand-in, then drag it by its body. Its card reports visibility and contact with Walls, Gates, Triggers and Water.",
+          "Press G to place a stand-in, then drag it by its body. The Views tab says how much of it shows, and names the Walls, Gates, Triggers and Water under its feet.",
         ],
       },
       {
@@ -303,7 +303,8 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         body: [
           VOCABULARY.logic.help,
           "A room's LOGIC runs from top to bottom about ten times a second while the player is there. The part inside if (isset(new_room)) runs once, when the room opens.",
-          "Add writes common pieces for you, such as a door or an answer. Point at a command to read what it does, and press Ctrl+Space for suggestions.",
+          "Add writes common pieces for you, such as a door or an answer. The new lines are green until your next edit. Point at a command to read what it does, and press Ctrl+Space for suggestions.",
+          "When two answers fit what the player types, the game gives the first one.",
           "A red line marks a mistake, and Problems lists them all. The game keeps running its last working version until you fix them.",
         ],
       },
@@ -312,7 +313,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         title: "Words and objects",
         body: [
           `${named(VOCABULARY.words)} Words in one row mean the same, so LOGIC that answers “look” also answers “examine”.`,
-          "OBJECTS: What the player can carry. Room says where each object lies when the game starts. In LOGIC, i0 is Object 0.",
+          "OBJECTS: What the player can carry. Room says where each object lies when the game starts, and a new one starts Nowhere. Show it in the room… gives it a drawing there. In LOGIC, i0 is Object 0.",
         ],
       },
       {
@@ -338,7 +339,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "debugger",
         title: "Breakpoints",
         body: [
-          "Click left of a line number in LOGIC, or press F9, to set a breakpoint. The game pauses when it reaches that line. If it runs past, click the room's button in the top bar to start the room again. Step over goes on one line at a time, and Continue lets the game run.",
+          "Click left of a line number in LOGIC, or press F9, to set a breakpoint. The game pauses the next time it reaches that line. In a LOGIC with unsaved edits, that begins with your next update. Step over goes on one line at a time, and Continue lets the game run.",
           "While it is paused, Variables shows every value and Watch follows the ones you choose.",
         ],
       },
@@ -354,8 +355,8 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "keys",
         title: "Keys and budget",
         body: [
-          "Connect an OpenAI, Anthropic or Google Gemini key (including Gemini 4) for the agent, and OpenAI or Google Gemini image models to generate reference images and cel sheets.",
-          "Your key is saved in this browser and sent to your provider, and only to your provider, with each request. Requests are billed to your provider account. Agent tasks and generated images share the budget you set. A task that stops or fails keeps its work: Continue goes on and Discard drops it.",
+          "Connect an OpenAI, Anthropic or Google Gemini key (including Gemini 4) for the agent, and OpenAI or Google Gemini image models to generate reference images and cel sheets. Without an image key, the agent's own model draws the pictures.",
+          "Your key is saved in this browser and sent to your provider, and only to your provider, with each request. Requests are billed to your provider account. Agent tasks and generated images share the budget you set. At the budget the agent pauses, and only Continue spends more. A task that stops or fails keeps its work: Continue goes on and Discard drops it.",
           "What the agent writes comes from your provider's model. Play through the game to review it before sharing, especially with children.",
         ],
         action: { kind: "ai-settings", label: "AI settings" },
@@ -398,15 +399,15 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "share",
         title: "Download and share",
         body: [
-          "Choose Settings → This game → Download…. Share the Playable game ZIP to give someone your last update; original Sierra interpreters and modern engines run it too. If an exit leads to an unbuilt room, Download names the room and offers to have the agent seal it. The project file adds your editable drafts and available chats, images, notes, tests, history and saves, so keep it as your private backup. The backup report lists any limitations.",
-          "Open either ZIP with Add game. Keep the original project until you see your edits in Create on the other browser. If a save fails, Download unsaved edits keeps a separate copy of the changes in that tab.",
+          "Choose Settings → This game → Download…. Share the Playable game ZIP to give someone your last update; original Sierra interpreters and modern engines run it too. If an exit leads to an unbuilt room, Download names the room and offers to have the agent seal it. Source files is the same game with its LOGIC, words and objects as text, for other AGI tools. The project file adds your editable drafts and available chats, images, notes, tests, history and saves, so keep it as your private backup. The backup report lists any limitations.",
+          "Open any of these ZIPs with Add game. Keep the original project until you see your edits in Create on the other browser. If a save fails, Download unsaved edits keeps a separate copy of the changes in that tab.",
         ],
       },
       {
         id: "profile",
         title: "Interpreter profile",
         body: [
-          "Sierra shipped many interpreter versions, and they behave differently in small ways. A game's card menu shows which profile it runs under and lets you change it.",
+          "Sierra shipped many interpreter versions, and they behave differently in small ways. Details… in the ⋯ menu on a game's card shows which one it runs under, and Change… picks another.",
         ],
       },
     ],

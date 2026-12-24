@@ -51,9 +51,8 @@ The [LOGIC reference](logic-language.md) explains every command, and the
 
 - A **red** line is a mistake. The game cannot be updated until you fix it, and the update offers
   **Go to error**.
-- A **yellow** line is a note. Leave it alone in a game you did not write. The usual one, "Condition
-  lowering repeats or reorders this stateful test", says that an `if` with several parts is written
-  out in more than one step. The game does what the code says.
+- A **yellow** line is a note. Leave it alone in a game you did not write. The game does what the
+  code says.
 
 Whatever Problems shows, the game keeps running its last working version until an update succeeds.
 
@@ -80,15 +79,15 @@ here.
 
 ### Storage is full
 
-The app says that browser storage refused the write, or that saving is retrying. Your browser gives
+The app says that your browser has no space left, or that saving is retrying. Your browser gives
 each site a limited space.
 
 1. Leave the game open. Your latest work is still in that tab. Download its **Project file** as a
    backup: **Settings → This game → Download…**.
-2. Free some space on the computer. A browser with no space left also refuses to remove games.
-3. Open the site in a second tab and stay on its home screen. Remove games you no longer play:
-   **⋯ → Remove game…** on their cards.
-4. Go back to the first tab and choose **Retry**.
+2. Open the site in a second tab and stay on its home screen. Remove games you no longer play:
+   **⋯ → Remove game…** on their cards. If the browser refuses, free some space on the computer
+   first.
+3. Go back to the first tab and choose **Retry**.
 
 ### An AI key is refused
 

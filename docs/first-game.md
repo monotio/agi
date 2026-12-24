@@ -29,14 +29,18 @@ runs beside it.
 - **VIEWS** are things that move, like your hero.
 - **OBJECTS** are things to carry. **WORDS** are the words the game understands.
 
+On a phone, the first button at the bottom opens and closes the list. **Edit** and **Game** at the
+top switch between your work and the running game. Use the arrows under the game to walk, and
+**Type** to write.
+
 **Try it:** click the game, press an arrow key to walk, and press it again to stop. Type `look` and
 press Enter. Press Enter again to close the message.
 
 ## 2. Change the picture
 
 1. Under Meadow, click **clearing_pic · PICTURE 1**.
-2. The picture opens on the right. Click the sun once to select it. Then drag it to the left, above
-   the cottage.
+2. The picture opens on the right, and the list moves under the game. Click the sun once to select
+   it. Then drag it to the left, above the cottage.
 
 The running game still shows the old sun. The button in the top bar, called **Meadow**, is lit
 because your change is waiting. Click it. It puts your change in the game and starts the room again.
@@ -49,14 +53,14 @@ when you open another room. **Undo**, the arrow to the right of it, takes back a
 ## 3. Draw a second room
 
 1. Point at **ROOMS** and click **+**. Type `Garden` and press Enter. A white picture opens.
-2. Choose the **Line** tool. Click the left edge of the picture and then the right edge, a bit above
-   the middle. Click **Done**. This is where the sky meets the grass.
-3. Choose the **Fill** tool, the paint bucket. Pick light blue and click above the line. Pick light
-   green and click below it.
-4. Choose the **Rectangle** tool and tick **Filled**. Pick brown and drag a small flower pot on the
-   grass.
-5. Open the **Add** menu above the picture and choose **Place hero**. A small box opens. Click
-   **Place hero** in it.
+2. The tools stand beside the picture. Point at one to see its name. Choose **Line**, the pencil.
+   Click the left edge of the picture and then the right edge, a bit above the middle. Click
+   **Done**. This is where the sky meets the grass.
+3. Choose **Fill**, the paint bucket. Pick light blue under the picture and click above the line.
+   Pick light green and click below it.
+4. Choose **Rectangle**, the square, and tick **Filled**. Pick brown and drag a small flower pot on
+   the grass.
+5. Open the **Add** menu and choose **Place hero**. A small box opens. Click **Place hero** in it.
 6. Click the lit button in the top bar. It now says **Garden**.
 
 ![The Garden picture with sky, grass and a brown flower pot](media/first-game-garden-1.3.png)
@@ -67,8 +71,7 @@ when you open another room. **Undo**, the arrow to the right of it, takes back a
 
 A door is a box on the screen. When the hero walks into the box, the other room opens.
 
-1. Under Meadow, click **first_room · LOGIC 1**. Open the **Add** menu above it and choose
-   **Door**.
+1. Under Meadow, click **first_room · LOGIC 1**. Open the **Add** menu and choose **Door**.
 2. In the running game, drag a tall, thin box down the right edge, over the grass. Click **Done**.
 3. A box opens and asks where the door goes. Click **Garden** in it, then **Add**.
 4. Under Garden, click **LOGIC 2**. Choose **Add → Door** again. This time, drag the box down the
@@ -82,13 +85,15 @@ A door is a box on the screen. When the hero walks into the box, the other room 
 First, make the key.
 
 1. Find **OBJECTS** further down the list of parts, point at it and click **+**.
-2. A row called **Object** opens. Type `key` over that name. Under **Room**, choose
-   **Garden · Room 2**.
+2. A row called **Object** opens. Double-click that name and type `key`. Under **Room**, choose
+   **Garden · Room 2**. **Show it in the room…** is for things the player can see. This key is
+   hidden, so leave that button.
 
 Next, let the player find it. You decide what the game answers.
 
-3. Go back to Garden's **LOGIC 2**. Choose **Add → Answer a sentence**. When the player types
-   `look`, answer `A quiet garden. A brown flower pot stands in the grass.` Choose **Add**.
+3. Click the **LOGIC 2** tab to go back to the Garden's LOGIC. Choose **Add → Answer a sentence**.
+   When the player types `look`, answer `A quiet garden. A brown flower pot stands in the grass.`
+   Choose **Add**.
 4. Do it again for `look pot`: `Something shiny is under the pot. It is a key!`
 5. And again for `get key`: `You lift the pot and take the key.`
 
@@ -120,8 +125,8 @@ with the code above. Until you have fixed it, the game keeps running the last ve
 
 The last room is the inside of the cottage, and the end of the game.
 
-1. Point at **ROOMS**, click **+** and name the room `Cottage`. Choose the **Fill** tool, pick brown
-   and click the picture. Draw more if you like: a table, a window, a cat.
+1. Scroll up to **ROOMS** in the list, click **+** and name the room `Cottage`. Choose the **Fill**
+   tool, pick brown and click the picture. Draw more if you like: a table, a window, a cat.
 2. Under Cottage, click **LOGIC 3**. Click at the end of the line `show.pic();`, press Enter and
    type:
 
@@ -130,8 +135,7 @@ The last room is the inside of the cottage, and the end of the game.
    ```
 
 3. Under Meadow, click **first_room · LOGIC 1**. Find the line that starts with
-   `if (said("open", "door"))` and select all of that line. It may take up two rows.
-   Copy this, and paste it in its place:
+   `if (said("open", "door"))` and click just before the `if`. Paste this and press Enter:
 
    ```agi
    if (said("open", "door")) {
@@ -145,7 +149,8 @@ The last room is the inside of the cottage, and the end of the game.
    ```
 
    `has(i0)` asks whether the player carries the key. If so, `new.room(3)` goes to Room 3, your
-   Cottage. If not, the part after `else` runs.
+   Cottage. If not, the part after `else` runs. The old line below stays quiet now, because the
+   first answer that fits is the one the player gets.
 
 4. Click the lit button in the top bar.
 
@@ -160,13 +165,14 @@ your next idea. Go back to **Create** to add it.
 
 Your game is stored in this browser, on this computer. Open **Settings → This game → Download…** to
 keep a copy or give one away. **Project file** is your backup, with everything you need to go on
-building. **Playable game** is for a friend to play. **Add game** on the first page opens both.
+building. **Playable game** is for a friend to play. **Source files** is for other AGI tools. **Add
+game** on the first page opens them.
 
 ## What to do next
 
-- Your hero marches on the spot in the Garden.
-  [Stand still when the hero stops](logic-cookbook.md#stand-still-when-the-hero-stops) fixes that,
-  and the rest of the [LOGIC cookbook](logic-cookbook.md) has points, timers, traps and more.
+- Put something in a room for the player to see and take. **Add → Thing to pick up** makes the
+  object and its drawing.
+- The [LOGIC cookbook](logic-cookbook.md) has points, timers, traps and more.
 - Open **hero_view** under **VIEWS** and use the **Pencil** to give your hero a hat.
 - Click **Saved** in the top bar to open **History**, which has every earlier version of your game.
 - The [Create guide](create.md) describes every editor, and the
