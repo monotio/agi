@@ -53,7 +53,7 @@ import { TraceWindow } from "./trace.ts";
 import { footprintAccepted, scanFootprint } from "./controlCheck.ts";
 import { priorityForY } from "./priority.ts";
 import { InputQueue } from "./inputQueue.ts";
-import { AGI_KEY, NAV_KEYS, NAV_KEY_CODES, hasKeypadStop, normalizeKeyWord } from "./keys.ts";
+import { AGI_KEY, NAV_KEYS, NAV_KEY_CODES, normalizeKeyWord } from "./keys.ts";
 import { fnv1a32 } from "./hash.ts";
 import { rngDraw } from "./rng.ts";
 import { migrateRecordedReplayState } from "./recordingState.ts";
@@ -292,6 +292,9 @@ export interface EngineHost {
   /** The interpreter accepted quit; the host may close its playing session. */
   quit?(): void;
 }
+
+/** Script buffer pairs of a game that never calls script.size (docs/fidelity.md F-timing-01). */
+const DEFAULT_SCRIPT_BUFFER_PAIRS = 50;
 
 /** Special variables (2.936 roles used by the engine core). */
 const V_ROOM = 0;
@@ -614,8 +617,8 @@ function amigaConfirmGadgets(
 
 /**
  * Internal control-flow signal: the host cannot answer an interaction
- * synchronously (the worker's request crosses the SAB bridge and its response
- * arrives on a later event-loop pass). runLogicStack catches it exactly like
+ * synchronously (the worker posts a request and its answer arrives as a later
+ * message). runLogicStack catches it exactly like
  * a modal instruction — the active logic stack parks in `pendingLogic` and
  * the outstanding interaction parks in `pendingInteraction` — so the host's
  * event loop keeps serving application commands while the game waits. The
@@ -852,8 +855,7 @@ export class Engine {
    */
   defaultVersionBanner(): string {
     const version = (this.profileBuild ?? this.profile.id).replace(/^(amiga|iigs)-/, "");
-    const suffix = this.profile.id === "2.001" ? "\n" : "";
-    return `Adventure Game Interpreter\n      Version ${version}${suffix}`;
+    return `Adventure Game Interpreter\n      Version ${version}${this.profile.versionEndsLine ? "\n" : ""}`;
   }
   readonly controllers = new Uint8Array(256);
   readonly surface: PictureSurface = createPictureSurface();
@@ -1000,7 +1002,7 @@ export class Engine {
   private inputRow = 22;
   private statusRow = 0;
   /** Engine-owned text surface (spec "Text geometry and surfaces"). */
-  private readonly text: TextSurface;
+  private text: TextSurface;
   private readonly trace = new TraceWindow();
   /**
    * Host-armed structured trace sink. Unlike the authentic on-screen overlay,
@@ -1307,7 +1309,7 @@ export class Engine {
     this.inputQueue = new InputQueue(this.profile.keypadWordsNormalized);
     this.scriptCapacity = this.legacyRoomMemory
       ? AUTHORED_SCRIPT_BUFFER_PAIRS
-      : this.profile.defaultScriptBufferPairs;
+      : DEFAULT_SCRIPT_BUFFER_PAIRS;
     // The table and its reserved records are one contiguous bank; only parse()
     // stops at the slot count (docs/fidelity.md, "Original string slot addressing").
     const bank = block1Layout(this.profile);
@@ -2195,7 +2197,10 @@ export class Engine {
     return this.modal?.serial ?? 0;
   }
 
-  /** A PC mouse click may acknowledge only the message visible when the press began. */
+  /**
+   * A PC mouse click may close only the window visible when the press began, and only one that
+   * shows something: a window that asks, such as an Inventory to choose from, stays open.
+   */
   get pcDismissibleModalSerial(): number | null {
     const modal = this.modal;
     if (
@@ -2206,7 +2211,9 @@ export class Engine {
       this.executionFault !== null ||
       this.pendingInteraction !== null ||
       !modal ||
-      (modal.kind !== "print" && modal.kind !== "showObj" && modal.kind !== "showPri") ||
+      !(modal.kind === "inventory"
+        ? !modal.interactive
+        : ["print", "showObj", "showPri"].includes(modal.kind)) ||
       modal.serial === this.joyCalibratingModalSerial
     )
       return null;
@@ -3096,6 +3103,30 @@ export class Engine {
   }
 
   /**
+   * Whether the screen may hold text that releases up to 1.3.4 showed otherwise: they printed
+   * the backslash of an escaped character (docs/fidelity.md, F-text-12).
+   */
+  get showsEscapedText(): boolean {
+    return this.text.escaped;
+  }
+
+  /**
+   * Read the engine as releases up to 1.3.4 showed it while an item window is open: two rows
+   * below the picture's top row (docs/fidelity.md, F-VIEWS-13). Their recordings hold that text.
+   */
+  withReleasedItemWindow<T>(read: () => T): T {
+    const modal = this.modal;
+    if (modal?.kind !== "showObj") return read();
+    const text = this.text;
+    this.text = text.withWindowAt(modal.saved, this.displayBaseRow + 2);
+    try {
+      return read();
+    } finally {
+      this.text = text;
+    }
+  }
+
+  /**
    * Replace the live edit buffer (a host that edits input in its own widget
    * mirrors it here so the input row shows what the player typed).
    */
@@ -3156,9 +3187,6 @@ export class Engine {
     // Line-editor character-acceptance cap from the binary disassembly
     // (docs/fidelity.md "Original input, menu and modal handling"). Excess keys
     // are silently rejected.
-    if (!this.profile.originalInputCapacity) {
-      return Math.min(this.inputWidthCap ?? TEXT_COLS - 1, TEXT_COLS - 1 - this.inputPrompt.length);
-    }
     switch (this.profile.inputLineEditCap) {
       case "early-35":
         // PC 2.001, 2.089 and 2.230 compare editLen against literal 0x23 (35)
@@ -3215,9 +3243,7 @@ export class Engine {
    * and status-line text").
    */
   private soundText(): string {
-    const paddedSound =
-      this.profile.originalTextWindows && this.profile.statusLineFormat !== "early-2.089";
-    return paddedSound
+    return this.profile.statusLineFormat !== "early-2.089"
       ? `Sound:${this.flags[F_SOUND_ENABLED] !== 0 ? "on " : "off"}`
       : `Sound:${this.flags[F_SOUND_ENABLED] !== 0 ? "on" : "off"}`;
   }
@@ -3257,7 +3283,6 @@ export class Engine {
     // Supplemental variable contract: AGI specs §3.3 identifies v7 as maximum score.
     // https://www.agidev.com/articles/agispec/agispecs-3.html
     // docs/fidelity.md "Original window and status-line text".
-    if (!this.profile.originalTextWindows) return `Score: ${this.vars[V_SCORE]} of ${this.vars[7]}`;
     switch (this.profile.statusLineFormat) {
       case "booter-2.001":
         return `Score:${this.vars[V_SCORE]}  `;
@@ -3311,7 +3336,7 @@ export class Engine {
   private queueHostKeys(modal: boolean): void {
     for (const key of this.host.takeKeys()) {
       if (this.consumePlatformKey(key)) continue;
-      if (key === 0xf500 && !hasKeypadStop(this.profile.id)) continue;
+      if (key === 0xf500 && !this.profile.keypadStop) continue;
       if (modal) this.inputQueue.enqueueModalKey(key);
       else this.inputQueue.enqueueKey(key);
     }
@@ -3346,7 +3371,7 @@ export class Engine {
     // input-acceptance gate and before the line editor consumes Enter,
     // Backspace or printable bytes (docs/fidelity.md "Original input, menu and
     // modal handling").
-    if (this.profile.keyByteStoredBeforeEdit) this.vars[V_KEY] = byte;
+    this.vars[V_KEY] = byte;
     if (this.inputAccepted && !this.textMode) {
       if (byte === AGI_KEY.ENTER && this.editLine.length > 0) {
         this.acceptLine(this.editLine);
@@ -3363,7 +3388,6 @@ export class Engine {
         return;
       }
     }
-    if (!this.profile.keyByteStoredBeforeEdit) this.vars[V_KEY] = byte;
   }
 
   // ---------- modal windows ----------
@@ -3396,19 +3420,14 @@ export class Engine {
         // ChkAcAb accepts CR (1) or ESC (0) only; every other key keeps
         // waiting — Space is not an acknowledgement key (docs/fidelity.md
         // "Original input, menu and modal handling").
-        if (
-          byte === AGI_KEY.ENTER ||
-          byte === AGI_KEY.ESCAPE ||
-          (this.profile.modalDismissalKeys === "enter-escape-space" && byte === AGI_KEY.SPACE)
-        )
-          this.closeModal();
+        if (byte === AGI_KEY.ENTER || byte === AGI_KEY.ESCAPE) this.closeModal();
         return;
       case "inventory":
         if (!m.interactive) {
           // The acknowledgement-only list ends on a bare WaitEvent: ANY event
           // dismisses it, including zero-low-byte extended words
           // (docs/fidelity.md "Original input, menu and modal handling").
-          if (this.profile.inventoryListEndsOnAnyEvent || byte !== 0) this.closeModal();
+          this.closeModal();
           return;
         }
         if (byte === AGI_KEY.ENTER) {
@@ -3453,7 +3472,7 @@ export class Engine {
     // The non-interactive inventory's bare WaitEvent ends on ANY event,
     // navigation included (docs/fidelity.md "Original input, menu and modal
     // handling", F-IN-01).
-    if (this.profile.inventoryListEndsOnAnyEvent && m.kind === "inventory" && !m.interactive) {
+    if (m.kind === "inventory" && !m.interactive) {
       this.closeModal();
       return;
     }
@@ -3481,10 +3500,9 @@ export class Engine {
     if (
       m.kind === "print" &&
       m.remainingMs !== null &&
-      (this.replayBehavior === "1.2.5"
-        ? !["2.001", "2.089", "2.230", "2.272"].includes(this.profile.id) &&
-          this.profile.timedPrintClearsV21
-        : this.profile.timedPrintClearsV21)
+      this.profile.timedPrintClearsV21 &&
+      // Release 1.2.5 kept v21 on these builds, and its recordings replay that way.
+      !(this.replayBehavior === "1.2.5" && ["2.089", "2.230", "2.272"].includes(this.profile.id))
     )
       this.vars[21] = 0;
     if (m.kind === "print" || m.kind === "showObj") this.text.clearWindowOverlay();
@@ -3586,9 +3604,7 @@ export class Engine {
     const maxLines = printWindowLayout(this.profile).maxLines;
     let rawDescription = view.description;
     if (rawDescription === undefined) {
-      const raw = this.profile.showObjUncheckedDescOffset
-        ? this.container.getResource("view", viewNum)
-        : null;
+      const raw = this.container.getResource("view", viewNum);
       if (raw) {
         const nul = raw.indexOf(0);
         const slice = nul < 0 ? raw : raw.subarray(0, nul);
@@ -3598,9 +3614,7 @@ export class Engine {
       }
     }
     const lines = windowLines(this.expandMessage(rawDescription), 30, maxLines);
-    const win = placePrintWindow(lines, this.displayBaseRow, this.profile.windowFrameGeometry, {
-      row: 2,
-    });
+    const win = placePrintWindow(lines, this.displayBaseRow, this.profile.windowFrameGeometry);
     const saved: SavedWindow = this.text.save(
       win.textTop,
       win.textLeft,
@@ -3618,9 +3632,6 @@ export class Engine {
     // priority screen, waits on ChkAcAb, and restores the visual screen without
     // calling CloseWindow (docs/fidelity.md "Original picture drawing and fill",
     // F-picture-04).
-    if (!this.profile.showPriScreenPreservesWindow) {
-      this.closeWindowOnTop();
-    }
     this.text.clearPictureTitleFill(this.displayBaseRow);
     this.modals.push({ serial: ++this.modalSerialCounter, kind: "showPri" });
     this.host.showPriScreen?.();
@@ -3636,7 +3647,6 @@ export class Engine {
     // accepted restart branch, so declining preserves editLine across all
     // profiles (docs/fidelity.md "Persistence verdicts",
     // F-persistence-02, F-persistence-05).
-    const original = this.profile.originalRestartRestore;
     const amiga = this.profile.windowFrameGeometry === "amiga";
     // The Amiga builds call EraseCur before the prompt and WriteCur
     // unconditionally after it closes (F-persistence-02), so the cursor
@@ -3659,16 +3669,12 @@ export class Engine {
     const timed = !persistent && modes !== "none" && this.vars[21] !== 0;
     this.emitPrint(
       action === "restart"
-        ? original
-          ? amiga || iigs
-            ? amigaConfirmText("restart")
-            : "Press ENTER to restart\nthe game.\n\nPress ESC to continue\nthis game."
-          : "Restart the game?\nENTER: yes   ESC: continue"
-        : original
-          ? amiga
-            ? amigaConfirmText("quit")
-            : "Press ENTER to quit.\nPress ESC to keep playing."
-          : "Quit the game?\nENTER: yes   ESC: continue",
+        ? amiga || iigs
+          ? amigaConfirmText("restart")
+          : "Press ENTER to restart\nthe game.\n\nPress ESC to continue\nthis game."
+        : amiga
+          ? amigaConfirmText("quit")
+          : "Press ENTER to quit.\nPress ESC to keep playing.",
       undefined,
       !persistent,
       false,
@@ -3679,7 +3685,7 @@ export class Engine {
       : this.modal?.kind === "print"
         ? this.modal.saved
         : null;
-    if (original && amiga && shown?.window) {
+    if (amiga && shown?.window) {
       // The gadget fills go into the window overlay, which every restamp
       // (restore, replay, checkpoint) redraws; the label cells carry front
       // pen 15 on their gadget's pen (F-persistence-05-gadgets).
@@ -3727,7 +3733,6 @@ export class Engine {
   confirmGadgetAt(x: number, y: number): number | null {
     const pending = this.pendingInteraction;
     if (pending?.kind !== "confirm" || this.profile.windowFrameGeometry !== "amiga") return null;
-    if (!this.profile.originalRestartRestore) return null;
     const modal = this.modal;
     if (modal?.kind !== "print" || modal.serial !== pending.modalSerial) return null;
     const win = modal.saved.window;
@@ -3782,16 +3787,22 @@ export class Engine {
       }
       return null;
     }
-    if (this.textMode) {
-      if (this.profile.id === "amiga-2.082" || this.profile.id === "iigs-1.014") {
-        return AGI_KEY.ENTER;
-      }
-      return null;
-    }
+    if (this.textMode) return this.profile.textScreenClickIsEnter ? AGI_KEY.ENTER : null;
     if (this.persistentWindow !== null && this.windowHitAt(this.persistentWindow.window, x, y)) {
       return AGI_KEY.ENTER;
     }
     return null;
+  }
+
+  /**
+   * Where a recorded click lands now. A click made on the item window of a release up to 1.3.4,
+   * where `withReleasedItemWindow` reads it, moves with the window.
+   */
+  recordedClick(x: number, y: number): [number, number] {
+    const win = this.modal?.kind === "showObj" ? this.modal.saved.window : undefined;
+    if (win === undefined || this.windowHitAt(win, x, y)) return [x, y];
+    const moved = y + 8 * (win.textTop - this.displayBaseRow - 2);
+    return [x, this.windowHitAt(win, x, moved) ? moved : y];
   }
 
   /**
@@ -3931,7 +3942,7 @@ export class Engine {
     this.lastJoyDir = 0;
     this.joyButtons[0] = { state: 0, deadline: 0 };
     this.joyButtons[1] = { state: 0, deadline: 0 };
-    if (this.profile.presentation === "amiga") {
+    if (this.profile.joystickCalibration === "none") {
       this.joyEnabled = true;
       return;
     }
@@ -3946,9 +3957,7 @@ export class Engine {
       return;
     }
     const prompt =
-      this.profile.presentation === "iigs" ||
-      this.profile.inputLineEditCap === "early-35" ||
-      this.profile.id === "2.272"
+      this.profile.joystickCalibration === "fire-button"
         ? "If you have a joystick, please center it\nand press one of the buttons.\n\nOtherwise, press any key to continue."
         : "Please center your joystick.\n\nPress ENTER when it is\ncentered.\n\nPress ESC if you do not wish\nto use the joystick.";
     this.emitPrint(prompt, undefined, true);
@@ -3969,9 +3978,9 @@ export class Engine {
       this.inputQueue.clear();
       return;
     }
-    const earlyPC = this.profile.inputLineEditCap === "early-35" || this.profile.id === "2.272";
+    const byFireButton = this.profile.joystickCalibration === "fire-button";
     const fireWord = rawKey >= 0x0101 && rawKey <= 0x0401 && (rawKey & 0xff) === 1;
-    if (earlyPC ? fireWord : byte === AGI_KEY.ENTER) {
+    if (byFireButton ? fireWord : byte === AGI_KEY.ENTER) {
       const sample = this.host.sampleJoystick?.();
       this.calibrateJoystick(
         sample && sample.x !== 0 ? sample.x : 100,
@@ -3980,7 +3989,7 @@ export class Engine {
       this.joyCalibratingModalSerial = null;
       this.closeModal();
       this.inputQueue.clear();
-    } else if (earlyPC || byte === AGI_KEY.ESCAPE) {
+    } else if (byFireButton || byte === AGI_KEY.ESCAPE) {
       this.joyEnabled = false;
       this.joyCalibratingModalSerial = null;
       this.closeModal();
@@ -4012,11 +4021,7 @@ export class Engine {
     }
     this.joyObserved = true;
     if (this.modal !== null && this.modal.serial === this.joyCalibratingModalSerial) {
-      if (
-        this.profile.presentation === "iigs" ||
-        this.profile.inputLineEditCap === "early-35" ||
-        this.profile.id === "2.272"
-      ) {
+      if (this.profile.joystickCalibration === "fire-button") {
         if (sample.button1 || sample.button2) this.inputQueue.enqueueModalKey(0x0101);
       } else {
         if (this.joyButtons[0].state === 1 && !sample.button1)
@@ -5376,9 +5381,7 @@ export class Engine {
     this.lastPicture = s.lastPicture;
     this.scriptCapacity =
       s.replayCapacity ||
-      (this.legacyRoomMemory
-        ? AUTHORED_SCRIPT_BUFFER_PAIRS
-        : this.profile.defaultScriptBufferPairs);
+      (this.legacyRoomMemory ? AUTHORED_SCRIPT_BUFFER_PAIRS : DEFAULT_SCRIPT_BUFFER_PAIRS);
     this.replayCheckpoint = s.replayCheckpoint;
     // Layouts without the gate words (3.002.086 and earlier, Amiga, IIgs)
     // leave the live gates alone: the original's block 1 does not reach them
@@ -5439,27 +5442,21 @@ export class Engine {
     this.editLine = "";
     if (this.replayBehavior === "1.2.5") this.acceptedLine = "";
     this.controllers.fill(0);
-    if (this.profile.originalRestartRestore) {
-      // The authentic restore tail clears controllers explicitly, rewrites the
-      // machine vars on builds whose RestoreGame does so (PC 2.903..3.002.149),
-      // and sets f12; f2/f4 die at the next cycle top and v19 is never written
-      // (docs/fidelity.md "Persistence verdicts", F-persistence-03). A
-      // host restore — history or autosave replay — reproduces the recorded
-      // state exactly instead.
-      if (screen === null && this.profile.restoreRewritesMachineState) {
-        this.vars[20] = 0;
-        this.vars[26] = this.monitorType;
-        if ((this.host.soundDevice?.() ?? 1) === 0) {
-          this.vars[22] = 1;
-        } else {
-          this.vars[22] = 3;
-          this.flags[11] = 1;
-        }
+    // The authentic restore tail clears controllers explicitly, rewrites the
+    // machine vars on builds whose RestoreGame does so (PC 2.903..3.002.149),
+    // and sets f12; f2/f4 die at the next cycle top and v19 is never written
+    // (docs/fidelity.md "Persistence verdicts", F-persistence-03). A
+    // host restore — history or autosave replay — reproduces the recorded
+    // state exactly instead.
+    if (screen === null && this.profile.restoreRewritesMachineState) {
+      this.vars[20] = 0;
+      this.vars[26] = this.monitorType;
+      if ((this.host.soundDevice?.() ?? 1) === 0) {
+        this.vars[22] = 1;
+      } else {
+        this.vars[22] = 3;
+        this.flags[11] = 1;
       }
-    } else {
-      this.vars[V_KEY] = 0;
-      this.flags[F_INPUT_READY] = 0;
-      this.flags[F_SAID_MATCHED] = 0;
     }
 
     // 2. Reset transient caches and replay the saved sequence.
@@ -5946,21 +5943,13 @@ export class Engine {
     // AddToPic packs (margin << 4) | priority into a byte, auto-derives priority
     // when the low nibble is 0, and gates the control box on packed <= 0x3f
     // (docs/fidelity.md "Original add.to.pic control box", F-VIEWS-04, F-VIEWS-09).
-    if (this.profile.addToPicRelocation) {
-      [x, y] = this.relocateAddToPic(x, y, c.width, c.height);
-    }
-    const usePacking = this.profile.addToPicPacking;
+    [x, y] = this.relocateAddToPic(x, y, c.width, c.height);
     let packed = (priority & 0xff) | ((margin & 0x0f) << 4);
     if ((packed & 0x0f) === 0 && this.profile.addToPicBandForZeroPriority) {
       packed |= priorityForY(y, this.priorityBase) & 0x0f;
     }
-    const drawPriority = usePacking
-      ? packed & 0x0f
-      : (priority & 0x0f) === 0 && this.profile.addToPicBandForZeroPriority
-        ? priorityForY(y, this.priorityBase)
-        : priority;
     drawCel(this.surface, c, x, y, {
-      priority: drawPriority,
+      priority: packed & 0x0f,
       clipInPlaceAndMaskPriority: this.profile.originalCelBlitClippingAndPriorityMask,
       controlScanFallbackPriority: this.profile.presentation === "pc" ? null : 4,
       onPixel: (pixel) => {
@@ -5969,11 +5958,7 @@ export class Engine {
         this.stampMask[pixel] = 1;
       },
     });
-    const boxMargin = usePacking ? (packed >> 4) & 0x0f : margin;
-    const drawBox = usePacking ? packed <= 0x3f : margin < 4;
-    if (drawBox && y >= 0 && y < SCREEN_HEIGHT) {
-      this.stampControlBox(x, y, c, boxMargin);
-    }
+    if (packed <= 0x3f && y >= 0 && y < SCREEN_HEIGHT) this.stampControlBox(x, y, c, packed >> 4);
     this.presentationDirty = true;
   }
 
@@ -6054,7 +6039,7 @@ export class Engine {
       stamp(right, y - up);
     }
     if (rows > 1) {
-      if (this.profile.addToPicPacking && this.profile.presentation === "pc") {
+      if (this.profile.presentation === "pc") {
         const cl = (cel.width - 2) & 0xff;
         const count = cl === 0 ? 0x10000 : cl;
         let di = ((y - rows + 1) * SCREEN_WIDTH + left) & 0xffff;
@@ -6261,11 +6246,7 @@ export class Engine {
       while (this.modal) {
         const event = this.inputQueue.dequeue();
         if (!event) break;
-        if (
-          this.profile.inventoryListEndsOnAnyEvent &&
-          this.modal.kind === "inventory" &&
-          !this.modal.interactive
-        ) {
+        if (this.modal.kind === "inventory" && !this.modal.interactive) {
           // WaitEvent: any queued event dismisses the acknowledgement-only
           // list, controllers included (docs/fidelity.md "Original input,
           // menu and modal handling", F-IN-01).
@@ -7549,6 +7530,7 @@ export class Engine {
         }
         if (op === GOTO) {
           const target = pc + 3 + readS16(code, pc + 1);
+          if (target < 0) throw this.damagedLogic(pc);
           frame.pc = target;
           const writes = this.loopClockWrites(frame, target, pc);
           const clockWait =
@@ -7625,6 +7607,7 @@ export class Engine {
             });
           } else frame.clockBranches?.delete(pc);
           frame.pc = result ? body : end;
+          if (frame.pc < 0) throw this.damagedLogic(pc);
           // A pass resumed mid-list never captured the IF's own boundary.
           if (
             this.observeOperation(
@@ -7639,6 +7622,7 @@ export class Engine {
           continue;
         }
         if (op === 0x16 || op === 0x17) {
+          if (pc + 1 >= code.length) throw this.damagedLogic(pc);
           const logic = op === 0x16 ? code[pc + 1]! : this.vars[code[pc + 1]!]!;
           const resource = this.loadLogic(logic);
           frame.pc = pc + 2;
@@ -7669,7 +7653,14 @@ export class Engine {
             active.clockWrites.set(at, generations);
           }
         }
-        frame.pc = this.dispatchAction(code, pc);
+        try {
+          frame.pc = this.dispatchAction(code, pc);
+        } catch (error) {
+          // A command cut off by the end of the LOGIC runs without the missing bytes, and the
+          // pass ends after it. One that cannot do without them names the damage.
+          if (error instanceof Error && this.cutShort(code, pc)) throw this.damagedLogic(pc);
+          throw error;
+        }
         if (this.observeOperation(frames, boundary, "completed")) {
           this.parkedClockWait = false;
           // The stop parks the pass — record the modal it just opened the
@@ -7990,6 +7981,7 @@ export class Engine {
       const pc = cursor.pc;
       const b = code[pc]!;
       const predicatePc = cursor.or && b === NOT ? pc + 1 : pc;
+      if (code[predicatePc] === undefined) throw this.damagedLogic(frames[frames.length - 1]!.pc);
       const evaluate =
         !cursor.failed && b !== IF && b !== OR && (cursor.or ? !cursor.satisfied : b !== NOT);
       const originPc = cursor.or ? pc : cursor.negate ? pc - 1 : pc;
@@ -8060,6 +8052,18 @@ export class Engine {
     if (!spec || b > this.profile.maxCondition)
       throw new Error(`invalid condition byte 0x${b.toString(16)} in skip`);
     return pc + 1 + spec.operands.length;
+  }
+
+  /** The code ends before the last operand of the action at `pc`. */
+  private cutShort(code: Uint8Array, pc: number): boolean {
+    const op = code[pc]!;
+    const operands = actionSpec(op, this.profile)?.operands.length ?? 0;
+    return op <= this.profile.maxAction && pc + 1 + operands > code.length;
+  }
+
+  /** The code jumps outside itself or ends where the interpreter needs another byte. */
+  private damagedLogic(pc: number): Error {
+    return new Error(`LOGIC ${this.activation?.logic ?? 0} is damaged at byte ${pc}`);
   }
 
   private consumeInstructionBudget(): void {
@@ -8160,6 +8164,7 @@ export class Engine {
       case 0x10:
       case 0x11:
       case 0x12: {
+        if (pc + 5 >= code.length) throw this.damagedLogic(pc);
         const obj = this.objects[o(0)]!;
         const [left, top, right, bottom] = [o(1), o(2), o(3), o(4)];
         if (!(top <= obj.y && obj.y <= bottom)) return { result: false, next: pc + 6 };
@@ -8354,6 +8359,11 @@ export class Engine {
         continue;
       }
       const ch = frame.text.charAt(frame.offset++);
+      if (ch === "\\" && this.profile.messageEscape && frame.offset < frame.text.length) {
+        output += frame.text.charAt(frame.offset++);
+        this.text.escaped = true;
+        continue;
+      }
       if (ch !== "%") {
         output += ch;
         continue;
@@ -8511,12 +8521,7 @@ export class Engine {
       case 0x15:
         this.loadLogicRecorded(this.vars[a(0)]!);
         return next;
-      case 0x16:
-        this.runLogic(a(0));
-        return next;
-      case 0x17:
-        this.runLogic(this.vars[a(0)]!);
-        return next;
+      // 0x16 call and 0x17 call.v never arrive here: runLogicStack pushes their frame.
 
       // picture
       case 0x18: {
@@ -9090,13 +9095,10 @@ export class Engine {
         // then the operands are read, the new done flag resets, and only then
         // can the lookup fault (all 20 shipped profiles: docs/fidelity.md,
         // "Sound verdicts").
-        if (this.profile.soundStopsBeforeFault) {
-          this.stopSound();
-          this.flags[a(1)] = 0;
-        }
+        this.stopSound();
+        this.flags[a(1)] = 0;
         const soundData = this.sounds.get(a(0));
         if (!soundData) throw new Error(`sound ${a(0)} is not loaded`);
-        if (!this.profile.soundStopsBeforeFault) this.stopSound();
         this.soundPlayback = new SoundPlayback(
           this.profile,
           soundData,
@@ -9106,7 +9108,6 @@ export class Engine {
         this.playingSound = a(0);
         this.soundBegan = true;
         this.soundDoneFlag = a(1);
-        if (!this.profile.soundStopsBeforeFault) this.flags[a(1)] = 0;
         this.host.playSound?.(a(0), soundData);
         return next;
       }
@@ -9426,12 +9427,10 @@ export class Engine {
         // profiles: docs/fidelity.md, "Original script capacity and version
         // handlers", F-timing-02).
         this.scriptCapacity = a(0);
-        if (this.profile.scriptSizeResetsSequence) {
-          this.replay.length = 0;
-          this.replayCheckpoint = 0;
-          for (const o of this.objects) if (o.active) this.restoreBehind(o);
-          for (const o of this.objects) if (o.active) this.stampDraw(o);
-        }
+        this.replay.length = 0;
+        this.replayCheckpoint = 0;
+        for (const o of this.objects) if (o.active) this.restoreBehind(o);
+        for (const o of this.objects) if (o.active) this.stampDraw(o);
         return next;
       }
 
@@ -9687,10 +9686,6 @@ export class Engine {
     // sequence", F-motion-10).
     for (const o of this.objects) {
       o.stepSize = o.stepTime = o.stepCount = o.cycleTime = o.cycleCount = 1;
-      if (!this.profile.newRoomPreservesReposAndCycleDelay) {
-        o.newlyPositioned = false;
-        o.cycleDelay = false;
-      }
       o.earlierPartition = false;
     }
     this.unanimateAll();
@@ -9981,7 +9976,7 @@ export class Engine {
       // docs/fidelity.md: Original restart state boundary.
       this.scriptCapacity = this.legacyRoomMemory
         ? AUTHORED_SCRIPT_BUFFER_PAIRS
-        : this.profile.defaultScriptBufferPairs;
+        : DEFAULT_SCRIPT_BUFFER_PAIRS;
       this.menu = [];
       this.menuFinalized = false;
       this.menuHeading = 0;
@@ -10025,7 +10020,6 @@ export class Engine {
     // echo line, horizon, priority base, key-release gate and input width
     // are outside the restart's write set (docs/fidelity.md "Original
     // restart state boundary"); new.room sets the horizon itself.
-    if (!this.profile.originalRestartRestore) this.inputAccepted = false;
     if (this.replayBehavior !== "1.2.5" && this.profile.restartCancelsLine) {
       // CancelLine erases the typed line on screen; WriteCur shows the cursor.
       this.editLine = "";
@@ -10095,7 +10089,6 @@ export class Engine {
    * verdicts", F-OPCORE-04-adjacent).
    */
   private applyResetAllDefaults(cold: boolean): void {
-    const id = this.profile.id;
     const isAmiga = this.profile.windowFrameGeometry === "amiga";
     const isIIgs = this.profile.windowFrameGeometry === "iigs";
     if (cold || (this.replayBehavior === "1.2.5" && !this.restartPending)) {
@@ -10116,31 +10109,12 @@ export class Engine {
     this.lastJoyDir = 0;
     this.vars[V_FREE_PAGES] = AMPLE_FREE_PAGES;
     this.vars[20] = isAmiga ? 5 : isIIgs ? 7 : 0;
-    if (id === "2.001") {
-      this.vars[22] = 0;
-      this.flags[11] = 0;
-    } else if (id === "2.230" || id === "2.272" || id === "2.411" || isAmiga || isIIgs) {
-      this.vars[22] = 3;
-      this.flags[11] = 1;
-    } else {
-      const soundOn = (this.host.soundDevice?.() ?? 1) !== 0;
-      this.vars[22] = soundOn ? 3 : 1;
-      this.flags[11] = soundOn ? 1 : 0;
-    }
+    const voices = this.profile.startupSoundVoices;
+    this.vars[22] = voices === "device" ? ((this.host.soundDevice?.() ?? 1) !== 0 ? 3 : 1) : voices;
+    this.flags[11] = this.vars[22] === 3 ? 1 : 0;
     this.vars[24] = this.profile.inputLineEditCap === "early-35" ? 0 : isIIgs ? 40 : 41;
-    // PC 2.411+ copies the monitor type; 2.001..2.272 leave v26 at 0
-    // (docs/fidelity.md "PC fonts and display adapters").
-    this.vars[26] =
-      id === "2.001" ||
-      id === "2.089" ||
-      id === "2.230" ||
-      id === "2.272" ||
-      id === "amiga-2.082" ||
-      isIIgs
-        ? 0
-        : this.profile.presentation === "pc"
-          ? this.monitorType
-          : 3;
+    const monitor = this.profile.startupMonitorType;
+    this.vars[26] = monitor === "display" ? this.monitorType : monitor;
     this.flags[F_NEW_ROOM] = 1;
   }
 

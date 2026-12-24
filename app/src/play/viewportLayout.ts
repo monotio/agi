@@ -1,3 +1,5 @@
+import { profileById } from "../../../src/runtime/profile.ts";
+
 /**
  * Phone keyboards shrink the visible viewport without changing the page's
  * layout width. The game is sized from the tallest visible height seen at the
@@ -128,7 +130,7 @@ export function displayAspect(
   monitorShape: boolean,
 ): number {
   if (!monitorShape) return 8 / 5;
-  return profile?.startsWith("amiga-") && region === "pal" ? 128 / 75 : 4 / 3;
+  return profileById(profile)?.presentation === "amiga" && region === "pal" ? 128 / 75 : 4 / 3;
 }
 
 /** The `--game-ratio` and `--game-aspect` custom properties for one display aspect. */

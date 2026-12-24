@@ -31,7 +31,6 @@ import { detectProfile, type AgiProfile } from "../../../src/runtime/profile.ts"
 import type { ScannedResources } from "./useRoomMap.ts";
 import { scanContainerExits, type StaticRoomScan } from "../../../src/agent/roomMap.ts";
 import { roomPictureUse } from "../../../src/agent/roomPictures.ts";
-import { openViewDocument, type ViewDocumentCel } from "../../../src/view/viewDocument.ts";
 import {
   scanViewUsage,
   viewUsage,
@@ -230,20 +229,9 @@ interface ViewScan {
   readonly scans: ReadonlyMap<number, StaticRoomScan>;
   readonly shared: ReadonlySet<number>;
   readonly pictures: ReadonlySet<number>;
-  /** Every VIEW in the files, ascending: its description and first cel when it decodes. */
-  readonly views: readonly ViewSummary[];
 }
 
-/** One VIEW as the Resources tab and the World panel list it. */
-interface ViewSummary {
-  readonly view: number;
-  readonly description?: string | undefined;
-  /** Loop 0, cel 0 as displayed; undefined when the view does not decode. */
-  readonly thumb?: ViewDocumentCel | undefined;
-  readonly usage: ViewUsage;
-}
-
-/** One scan per booted files object: the World panel and Resources tab ask often. */
+/** One scan per booted files object: each VIEW editor asks. */
 const viewScans = new WeakMap<object, ViewScan>();
 
 /** Which logics name which VIEWs, and which rooms draw which pictures, in the booted files. */
@@ -254,31 +242,27 @@ function viewScan(resources: Pick<ScannedResources, "files" | "profile">): ViewS
   const profile = resources.profile ?? detectProfile(files);
   const logics = new Map<number, Uint8Array>();
   const pictures = new Set<number>();
-  const payloads = new Map<number, Uint8Array>();
   try {
     const container = openContainer(files, { profile });
+    // One unreadable record costs that record only.
+    const read = (kind: "logic" | "picture", num: number): Uint8Array | null => {
+      try {
+        return container.getResource(kind, num);
+      } catch {
+        return null;
+      }
+    };
     for (let num = 0; num < 256; num++) {
-      const logic = container.getResource("logic", num);
+      const logic = read("logic", num);
       if (logic) logics.set(num, logic);
-      if (container.getResource("picture", num)) pictures.add(num);
-      const view = container.getResource("view", num);
-      if (view) payloads.set(num, view);
+      if (read("picture", num)) pictures.add(num);
     }
   } catch {
-    // A container that cannot enumerate offers no views.
+    // Without a container no room is offered.
   }
   const { scans, shared } = scanContainerExits(logics, profile);
   const index = scanViewUsage(logics, profile);
-  const views = [...payloads].map(([view, payload]): ViewSummary => {
-    const usage = viewUsage(index, view);
-    try {
-      const document = openViewDocument(payload, profile);
-      return { view, description: document.description, thumb: document.loops[0]?.cels[0], usage };
-    } catch {
-      return { view, usage };
-    }
-  });
-  const scan = { index, scans, shared, pictures, views };
+  const scan = { index, scans, shared, pictures };
   viewScans.set(resources.files, scan);
   return scan;
 }
