@@ -4,7 +4,6 @@ import {
   documentLabel,
   numberedSlot,
 } from "../../../../src/logic/numberedLabels.ts";
-import UiIcon from "../../ui/UiIcon.vue";
 import { gameRoomMenu } from "../../play/roomActionMenu.ts";
 import UiDialog from "../../ui/UiDialog.vue";
 import GuidedAdd from "./GuidedAdd.vue";
@@ -33,8 +32,10 @@ import UiButton from "../../ui/UiButton.vue";
 import RoomGenerationSetting from "../../home/RoomGenerationSetting.vue";
 import UiChip from "../../ui/UiChip.vue";
 import UiIconButton from "../../ui/UiIconButton.vue";
+import UiSheet from "../../ui/UiSheet.vue";
 import ActionMenu from "../../ui/ActionMenu.vue";
 import PartsList from "./PartsList.vue";
+import OtherTabNotice from "../../shell/OtherTabNotice.vue";
 import EditorLoading from "./EditorLoading.vue";
 import ProjectTabs from "../host/ProjectTabs.vue";
 import { useWorkspaceDebug, type LogicEditorHandle } from "./useWorkspaceDebug.ts";
@@ -49,11 +50,6 @@ const props = defineProps<{ creating: boolean }>();
 const ChangeNumberDialog = defineAsyncComponent(() => import("./ChangeNumberDialog.vue"));
 const WaitingEditChoice = defineAsyncComponent({
   loader: () => import("./WaitingEditChoice.vue"),
-  loadingComponent: EditorLoading,
-  delay: 0,
-});
-const NotesEditor = defineAsyncComponent({
-  loader: () => import("./NotesEditor.vue"),
   loadingComponent: EditorLoading,
   delay: 0,
 });
@@ -382,6 +378,13 @@ const waitingChoices = computed(() => {
     ]),
   );
 });
+/** The open editor hides the game: in Focus, or on a phone showing Edit. */
+const gameHidden = computed(
+  () =>
+    props.creating &&
+    editor.selected.value !== undefined &&
+    (phoneWidth.value ? !editor.phonePlaytest.value : editor.focus.value),
+);
 const autoFoldParts = computed(
   () => props.creating && workspace.compactAgent.value && !editor.partsOpen.value,
 );
@@ -667,24 +670,16 @@ onBeforeUnmount(() => {
       >Game</UiButton
     >
   </div>
-  <aside
-    v-if="creating && presentation.debugOpen.value"
-    class="workspace-inspector"
+  <UiSheet
+    v-if="creating"
+    v-model:open="presentation.debugOpen.value"
+    title="Inspector"
     aria-label="Game inspector"
-    @keydown.esc.stop.prevent="presentation.debugOpen.value = false"
+    flush
+    class="workspace-drawer"
   >
-    <header>
-      <strong>Inspector</strong
-      ><UiButton
-        size="sm"
-        variant="ghost"
-        aria-label="Close"
-        @click="presentation.debugOpen.value = false"
-        ><UiIcon name="x" :size="16"
-      /></UiButton>
-    </header>
     <InspectPanel />
-  </aside>
+  </UiSheet>
   <PartsList
     :data-analysis="engine.roomMap.analysisStatus.value"
     :active="partsVisible"
@@ -732,7 +727,7 @@ onBeforeUnmount(() => {
     ><UiButton
       v-if="creating && unknownSentence"
       size="sm"
-      variant="ghost"
+      variant="primary"
       class="workspace-teach"
       @click="wordResponse(unknownSentence.room, unknownSentence.text)"
       >Teach this</UiButton
@@ -928,6 +923,7 @@ onBeforeUnmount(() => {
         "
       />
     </div>
+    <OtherTabNotice v-if="engine.state.otherTab && gameHidden" class="workspace-other-tab" />
     <p
       v-if="creating && keptEdits"
       class="workspace-stage-note"
@@ -1001,7 +997,13 @@ onBeforeUnmount(() => {
       >
     </div>
     <Teleport
-      v-if="creating && editor.error.value && !engine.state.leaving && !editor.exitRefusal.value"
+      v-if="
+        creating &&
+        editor.error.value &&
+        !engine.state.leaving &&
+        !editor.exitRefusal.value &&
+        engine.state.takeBack !== 'unsaved'
+      "
       defer
       :to="editor.history.value ? '#workspace-history-errors' : undefined"
       :disabled="!editor.history.value"
@@ -1208,9 +1210,10 @@ onBeforeUnmount(() => {
         @add="addImportedSound"
         @open="openPart(`sound:${$event}`)"
       />
-      <NotesEditor
+      <DocumentEditor
         :read-only="editingPaused || actionBusy || !sessionOpen"
         v-else-if="key === 'notes'"
+        :document-key="key"
         :source="text(key) ?? ''"
         @edit="edit(key, $event)"
         @typing-end="endTyping"

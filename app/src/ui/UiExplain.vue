@@ -269,9 +269,12 @@ onBeforeUnmount(() => {
 /* A heading that explains itself: its own text and type, a quiet dotted
    underline only while pointed at or focused. */
 .ui-explain.ui-explain--label {
-  display: inline;
+  display: inline-block;
   width: auto;
   height: auto;
+  /* A target of 24 px in the line height a heading already has. */
+  min-height: var(--control-h-xs);
+  margin-block: -2px;
   border-radius: var(--radius-sm);
   font: inherit;
   letter-spacing: inherit;

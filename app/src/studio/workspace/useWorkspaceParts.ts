@@ -558,11 +558,10 @@ export function useWorkspaceParts(input: {
     openPart(`logic:${menu.room}`);
     guidedKind.value = kind;
   }
-  const unknownSentence = computed(() =>
-    engine.playerSentences.value.findLast(
-      (entry) => entry.unknown && entry.room === engine.roomMap.currentRoom.value,
-    ),
-  );
+  const unknownSentence = computed(() => {
+    const typed = engine.unknownSentence.value;
+    return typed?.room === engine.roomMap.currentRoom.value ? typed : undefined;
+  });
   const logicLocation = ref<{
     key: string;
     line: number;

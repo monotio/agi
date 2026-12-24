@@ -4,6 +4,10 @@ import UiButton from "./UiButton.vue";
 import UiIconButton from "./UiIconButton.vue";
 import type { IconName } from "./icons.ts";
 
+/**
+ * A button that opens a menu of actions. The items are the slot. Arrow keys move through them, and
+ * Esc or an outside click closes the menu.
+ */
 const {
   testId = undefined,
   iconOnly = false,
@@ -172,20 +176,27 @@ function onFocusOut(event: FocusEvent): void {
   });
 }
 
-function onMenuClick(event: MouseEvent): void {
+function clickedItem(event: MouseEvent): HTMLElement | null {
   const target = event.target;
-  if (!(target instanceof Element)) return;
-  const item = target.closest<HTMLElement>(
+  if (!(target instanceof Element)) return null;
+  return target.closest<HTMLElement>(
     ':is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"])',
   );
-  if (!item) return;
+}
+
+/** Safari leaves a clicked button without focus. What the item opens reads the focus to give it back. */
+function focusClickedItem(event: MouseEvent): void {
+  clickedItem(event)?.focus({ preventScroll: true });
+}
+
+function onMenuClick(event: MouseEvent): void {
+  const item = clickedItem(event);
   if (
+    !item ||
     item.matches('[role="menuitemcheckbox"], [role="menuitemradio"]') ||
     item.hasAttribute("data-keep-open")
-  ) {
-    item.focus({ preventScroll: true });
+  )
     return;
-  }
 
   window.setTimeout(() => {
     if (!open.value) return;
@@ -252,6 +263,7 @@ onBeforeUnmount(removeWindowListeners);
         @keydown="onMenuKeydown"
         @keydown.tab="onTabKeydown"
         @pointerdown.capture="onPopupPointerDown"
+        @click.capture="focusClickedItem"
         @click="onMenuClick"
         @focusout="onFocusOut"
       >

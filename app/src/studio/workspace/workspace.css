@@ -46,24 +46,21 @@
 .shell-body--workspace.shell-body--no-editor {
   grid-template-columns: var(--workspace-parts) minmax(0, 1fr) !important;
 }
-.workspace-inspector {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
+/* History and the inspector lie flush over the workspace's right edge. */
+.shell-body .workspace-drawer.ui-sheet {
   z-index: 5;
   width: min(360px, 100%);
-  padding: var(--space-5);
-  box-sizing: border-box;
-  overflow: auto;
+  border-width: 0 0 0 1px;
+  border-radius: 0;
   background: var(--surface-1);
-  border-left: 1px solid var(--hairline);
-  box-shadow: var(--shadow-pop);
 }
-.workspace-inspector > header {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: var(--space-5);
+.shell-body .workspace-drawer .ui-sheet__title {
+  font-size: var(--text-md);
+}
+.shell-body .workspace-drawer .ui-sheet__head {
+  padding: var(--space-5) var(--space-5) var(--space-2);
+  border: 0;
+  background: transparent;
 }
 .shell-body.is-resizing .play-area .game-surface {
   max-width: 100%;
@@ -164,6 +161,10 @@
   position: absolute;
   inset: 0;
   padding: 0 var(--space-3);
+}
+.ui-toast.workspace-other-tab {
+  max-width: none;
+  margin: var(--space-2) var(--space-3);
 }
 .workspace-stage-note {
   display: flex;
@@ -404,30 +405,6 @@ p.workspace-error,
   background: var(--ok);
 }
 
-.workspace-history header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.workspace-history h2 {
-  font: var(--weight-semibold) var(--text-md) / var(--leading) var(--font-sans);
-  margin: 0;
-}
-.workspace-history {
-  position: absolute;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  z-index: 3;
-  width: 360px;
-  max-width: 100%;
-  overflow: auto;
-  padding: var(--space-5);
-  box-sizing: border-box;
-  border-left: 1px solid var(--hairline);
-  background: var(--surface-1);
-  box-shadow: var(--shadow-pop);
-}
 .workspace-history p {
   color: var(--ink-2);
   font-size: var(--text-sm);
@@ -543,6 +520,10 @@ p.workspace-error,
     justify-content: center;
     border-bottom: 1px solid var(--hairline);
   }
+  .workspace-phone-toggle > [aria-pressed="true"] {
+    color: var(--ink);
+    background: var(--surface-3);
+  }
   .in-game .shell-body--workspace:not(.shell-body--no-editor) > .play-area,
   .in-game .shell-body--workspace > .workspace-editor,
   .in-game .shell-body--workspace.shell-body--focus > .workspace-editor {
@@ -620,7 +601,6 @@ p.workspace-error,
   top: var(--space-2);
   right: var(--space-2);
   z-index: var(--z-dock);
-  background: var(--surface-1);
 }
 .workspace-placement-preview {
   margin: 0;
@@ -652,4 +632,19 @@ p.workspace-error,
   padding: var(--space-3) var(--space-4);
   color: var(--ink-2);
   font-size: var(--text-sm);
+}
+/* Tables in EditorFrame. An editor overrides these with one class or scoped tag of its own. */
+:where(.editor-frame) table {
+  width: 100%;
+  border-collapse: collapse;
+}
+:where(.editor-frame) th {
+  color: var(--ink-3);
+  font: var(--weight-semibold) var(--text-xs) / var(--leading) var(--font-sans);
+  letter-spacing: var(--tracking-caps);
+  text-align: left;
+}
+:where(.editor-frame) :is(td, th) {
+  padding: var(--space-1) var(--space-3) var(--space-1) 0;
+  border-bottom: 1px solid var(--hairline);
 }

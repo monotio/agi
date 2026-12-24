@@ -133,7 +133,6 @@ test("History and Inspector dismiss with × and Escape; Problems closes with its
   await openGameOptions(page, "settings-menu");
   await page.getByTestId("settings-advanced").click();
   await page.getByTestId("settings-inspect").click();
-  await page.keyboard.press("Escape");
   const inspector = page.getByRole("complementary", { name: "Game inspector", exact: true });
   await expect(inspector).toBeVisible();
   const inspectorClose = inspector.locator("header > button");
@@ -143,6 +142,30 @@ test("History and Inspector dismiss with × and Escape; Problems closes with its
   await inspectorClose.focus();
   await page.keyboard.press("Escape");
   await expect(inspector).toBeHidden();
+  await expect(page.getByTestId("settings-menu")).toBeFocused();
+});
+
+test("Esc closes History as soon as it opens, and the keyboard goes back to its menu @webkit-desktop", async ({
+  page,
+}) => {
+  await start(page);
+  await page.getByTestId("part-notes").click();
+  const more = page.getByTestId("workspace-more");
+  await more.click();
+  await page.getByTestId("workspace-more-history").click();
+  const history = page.getByRole("complementary", { name: "History", exact: true });
+  await expect(history).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(history).toBeHidden();
+  await expect(more).toBeFocused();
+
+  // A dialog opened from the same menu gives the keyboard back to the menu's button too.
+  await more.click();
+  await page.getByTestId("workspace-more-details").click();
+  await expect(page.getByTestId("workspace-game-details")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("workspace-game-details")).toBeHidden();
+  await expect(more).toBeFocused();
 });
 
 test("Share preview offers Cancel beside Download and its menu dismisses outside", async ({

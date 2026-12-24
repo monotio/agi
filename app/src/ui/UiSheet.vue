@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { useTemplateRef, watch } from "vue";
+import { nextTick, useTemplateRef, watch } from "vue";
+import { returnFocusTarget } from "./returnFocus.ts";
 import UiIconButton from "./UiIconButton.vue";
 
 /**
  * An edge-docked sheet inside a positioned host. The header stays above the
- * scrolling body, its × reads Close, Escape from inside dismisses the sheet,
- * and dismissal returns focus to the control that opened it. A host can drag
- * the sheet through the header pointer events, and can replace restoration
- * with a function when the opening control itself disappears.
+ * scrolling body, its × reads Close, and focus moves into the sheet as it
+ * opens, so Escape dismisses it at once. Dismissal returns focus to the
+ * control that opened it. A host can drag the sheet through the header pointer
+ * events, and can replace restoration with a function when the opening control
+ * itself disappears.
  */
 const {
   title,
@@ -44,9 +46,13 @@ let returnFocus: HTMLElement | null = null;
 
 watch(
   open,
-  (value, was) => {
+  async (value, was) => {
     if (value) {
-      returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      returnFocus = returnFocusTarget();
+      // A sheet that is open as the page around it appears leaves the keyboard to that page.
+      if (was === undefined) return;
+      await nextTick();
+      sheet.value?.focus({ preventScroll: true });
     } else if (was) {
       restore();
       returnFocus = null;
@@ -90,6 +96,7 @@ defineExpose({
     class="ui-sheet"
     :class="[`ui-sheet--${edge}`, `ui-sheet--${density}`]"
     :aria-label="title"
+    tabindex="-1"
     v-bind="$attrs"
     @keydown="onKeydown"
   >
@@ -134,6 +141,8 @@ defineExpose({
   background: var(--surface-overlay);
   box-shadow: var(--shadow-pop);
   font: var(--text-md) / var(--leading) var(--font-sans);
+  /* Focus rests here only as the sheet opens; its controls draw their own ring. */
+  outline: 0;
 }
 .ui-sheet--left,
 .ui-sheet--right {
@@ -179,6 +188,7 @@ defineExpose({
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+  margin-right: auto;
 }
 .ui-sheet__title {
   margin: 0;

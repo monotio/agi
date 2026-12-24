@@ -28,6 +28,7 @@ import UiIconButton from "../../ui/UiIconButton.vue";
 import UiDialog from "../../ui/UiDialog.vue";
 import UiSwitch from "../../ui/UiSwitch.vue";
 import UiTabs from "../../ui/UiTabs.vue";
+import EditorFrame from "./EditorFrame.vue";
 import ItemRoomPicker from "./ItemRoomPicker.vue";
 
 const props = defineProps<{
@@ -532,13 +533,17 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
 </script>
 
 <template>
-  <div
-    class="launch-editor"
+  <EditorFrame
     role="region"
     :aria-label="`Launches · ${roomName}`"
     data-testid="launch-editor"
+    :empty="
+      activeLaunch
+        ? undefined
+        : 'No launches saved for this room yet. Save a starting position and game state for testing this room.'
+    "
   >
-    <header class="launch-editor__header">
+    <template #actions>
       <nav class="launch-editor__tabs" aria-label="Launches">
         <UiTabs
           v-if="entries.length"
@@ -549,12 +554,12 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
         />
         <UiButton
           size="sm"
-          variant="ghost"
+          icon="plus"
           data-testid="launch-add-button"
           :disabled="readOnly"
           :title="readOnly ? 'Project is read-only' : ''"
           @click="createNewLaunch"
-          >+ New launch</UiButton
+          >New launch</UiButton
         >
       </nav>
       <UiButton
@@ -565,25 +570,10 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
         @click="emit('close')"
         >Done</UiButton
       >
-    </header>
-
-    <div v-if="!activeLaunch" class="launch-editor__empty">
-      <p class="launch-editor__empty-title">No launches saved for this room yet.</p>
-      <p class="launch-editor__empty-hint">
-        Save a starting position and game state for testing this room.
-      </p>
-      <UiButton
-        size="md"
-        data-testid="launch-empty-add"
-        :disabled="readOnly"
-        :title="readOnly ? 'Project is read-only' : ''"
-        @click="createNewLaunch"
-        >+ New launch</UiButton
-      >
-    </div>
+    </template>
 
     <div
-      v-else
+      v-if="activeLaunch"
       :id="`${tabIdPrefix}-panel-${activeLaunch.id}`"
       role="tabpanel"
       :aria-labelledby="`${tabIdPrefix}-tab-${activeLaunch.id}`"
@@ -1035,31 +1025,10 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
         >
       </template>
     </UiDialog>
-  </div>
+  </EditorFrame>
 </template>
 
 <style scoped>
-.launch-editor {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  overflow-y: auto;
-  background: var(--surface-0);
-  color: var(--ink);
-  font: var(--text-sm) / 1.5 var(--font-sans);
-  padding: var(--space-4) var(--space-5);
-  box-sizing: border-box;
-}
-
-.launch-editor__header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--hairline);
-}
-
 .launch-editor__tabs {
   flex: 1;
   min-width: 0;
@@ -1076,33 +1045,10 @@ watch([() => activeLaunch.value?.id, () => props.readOnly], () => egoCancel());
   max-width: 100%;
 }
 
-.launch-editor__empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-8) var(--space-4);
-  text-align: center;
-  gap: var(--space-3);
-}
-
-.launch-editor__empty-title {
-  font: var(--weight-semibold) var(--text-md) var(--font-sans);
-  color: var(--ink);
-  margin: 0;
-}
-
-.launch-editor__empty-hint {
-  max-width: 480px;
-  color: var(--ink-3);
-  margin: 0;
-}
-
 .launch-editor__body {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  padding-top: var(--space-4);
 }
 
 .launch-editor__toolbar {

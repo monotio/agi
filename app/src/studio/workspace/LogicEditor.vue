@@ -16,6 +16,7 @@ import {
 import type { WorkspaceDebug } from "./workspaceDebug.ts";
 import type { LogicDebugValue } from "../../../../src/logic/lspTypes.ts";
 import type { PausedLogicState } from "../logic/monacoLanguage.ts";
+import { CODE_THEME } from "../logic/monacoTheme.ts";
 import type { BindingInfo } from "../../../../src/logic/projectNames.ts";
 import BindingDetails from "../../shell/BindingDetails.vue";
 import { parseWordsTok } from "../../../../src/logic/words.ts";
@@ -528,7 +529,7 @@ onMounted(() => {
     readOnly: props.readOnly,
     domReadOnly: props.readOnly,
     model,
-    theme: "vs-dark",
+    theme: CODE_THEME,
     // Suggestions and hovers draw above the tabs instead of being cut off at the editor's edge.
     fixedOverflowWidgets: true,
     "semanticHighlighting.enabled": true,

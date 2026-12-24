@@ -161,7 +161,9 @@ onBeforeUnmount(() => {
             hold && !navigating && direction.dir ? active === direction.dir : undefined
           "
           :aria-label="
-            direction.dir ? `${navigating ? 'Navigate' : 'Walk'} ${direction.name}` : 'Keyboard'
+            direction.dir
+              ? `${navigating ? 'Navigate' : 'Walk'} ${direction.name}`
+              : 'Type on the keyboard'
           "
           @pointerdown.prevent="direction.dir ? press($event, direction.dir) : undefined"
           @pointerup="release"

@@ -382,7 +382,6 @@ test("Create Inspector opens screen, state and timeline controls @phone", async 
   await openGameOptions(page, "settings-menu");
   await page.getByTestId("settings-advanced").click();
   await page.getByTestId("settings-inspect").click();
-  await page.keyboard.press("Escape");
   await expect(page.getByTestId("inspect-panel")).toBeVisible();
   for (const tab of ["state", "timeline", "screen"]) {
     await expect(page.getByTestId(`dbg-tab-${tab}`)).toBeVisible();

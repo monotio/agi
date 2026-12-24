@@ -949,6 +949,11 @@ a.publisher:hover > span {
     );
     width: calc(100% - var(--space-4));
   }
+  /* The Agent ends in its message box and Send: there the note sits under the Agent's own bar. */
+  :global(.shell:has(.agent-open) .copy-created-note) {
+    top: calc(var(--shell-bar-h) + var(--control-h-touch) + var(--space-4));
+    bottom: auto;
+  }
 }
 .notice-actions {
   display: flex;
