@@ -113,17 +113,28 @@ for (const [width, height] of [
       expect((await pixels.boundingBox())!.y).toBeLessThan(near.y - 20);
       await zoom.getByRole("button", { name: "Zoom to fit", exact: true }).click();
 
-      // Two fingers are the browser's: the page zooms and the open shape is dropped.
+      // Two fingers are the browser's: the page zooms, and no tool leaves anything behind.
       const scale = () => page.evaluate(() => visualViewport!.scale);
-      expect(await scale()).toBe(1);
-      await tool("rect");
-      await touch(
-        page,
-        cdp,
-        [await spot(60, 80), await spot(15, 80)],
-        [await spot(100, 80), await spot(145, 80)],
-      );
-      await expect.poll(scale).toBeGreaterThan(1.2);
-      await expect.poll(() => colour(60, 80)).not.toBe(RED);
+      const art = () => pixels.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+      const before = await art();
+      for (const id of ["rect", "fill", "line", "polygon", "pipette"]) {
+        await tool(id);
+        await touch(
+          page,
+          cdp,
+          [await spot(60, 80), await spot(15, 80)],
+          [await spot(100, 80), await spot(145, 80)],
+        );
+        await expect.poll(scale).toBeGreaterThan(1.2);
+        await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+        await expect.poll(scale).toBe(1);
+        expect(await art(), id).toBe(before);
+        await expect(page.getByTestId("studio-path"), id).toHaveCount(0);
+        await expect(page.getByTestId("studio-notice"), id).toHaveCount(0);
+      }
+      // A tap still pours.
+      await tool("fill");
+      await page.touchscreen.tap(...(await spot(60, 80)));
+      await expect.poll(art).not.toBe(before);
     });
   });
