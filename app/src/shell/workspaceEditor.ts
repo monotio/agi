@@ -276,6 +276,8 @@ export function createWorkspaceEditor(engine: EngineApi) {
   const pendingAdmission = ref(false);
   const retained = ref<string[]>([]);
   const focus = ref(false);
+  /** The creator's last choice of Focus for a PICTURE, while the game is open. */
+  let pictureFocus = false;
   const partsOpen = ref(false);
   const partsScroll = ref(0);
   const history = ref(false);
@@ -377,8 +379,9 @@ export function createWorkspaceEditor(engine: EngineApi) {
   function open(key: string, intent: WorkspaceOpenIntent = "open"): void {
     const selectionChanged = selected.value !== key;
     phonePlaytest.value = false;
-    // Focus is a moment, not a setting: opening another part returns to the full layout.
-    if (selectionChanged) focus.value = false;
+    // Focus is a moment, not a setting: opening another part returns to the full layout. Drawing
+    // takes the room Focus gives, so a PICTURE opens as the creator last chose for one.
+    if (selectionChanged) focus.value = pictureFocus && key.startsWith("picture:");
     studioFocusRequest.value =
       intent !== "select-tab" &&
       (selectionChanged || intent === "quick-open") &&
@@ -414,6 +417,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
   function toggleFocus(): void {
     if (selected.value === undefined) return;
     focus.value = !focus.value;
+    if (kind.value === "picture") pictureFocus = focus.value;
     if (focus.value) history.value = false;
   }
   function resize(value: number): void {
@@ -488,7 +492,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     tabs.value = [];
     pendingAdmission.value = false;
     retained.value = [];
-    focus.value = false;
+    focus.value = pictureFocus = false;
     partsOpen.value = false;
     partsScroll.value = 0;
     keysOpen.value = false;

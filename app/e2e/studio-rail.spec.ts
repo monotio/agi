@@ -9,8 +9,7 @@ import { expect, test } from "./test.ts";
 
 /**
  * PICTURE editor's tool rail fits its column. The Priority lens adds three tools,
- * so the rail's tools scroll inside the column while the values under them
- * stay put. At a laptop's 1280×720 and at the editor's shortest layout (a
+ * so the rail's tools scroll inside the column. At a laptop's 1280×720 and at the editor's shortest layout (a
  * touch screen 601 tall), in every
  * lens, each rail button brought into view (by focus, or by scrolling a
  * disabled one) sits inside the rail column, above the draw-order scrubber,
@@ -66,7 +65,7 @@ for (const viewport of VIEWPORTS) {
       );
       const buttons = rail.getByRole("button");
       const count = await buttons.count();
-      expect(count).toBe(tools + 3);
+      expect(count).toBe(tools);
       for (let k = 0; k < count; k++) {
         const button = buttons.nth(k);
         const name = `${lens}: ${await button.getAttribute("aria-label")}`;

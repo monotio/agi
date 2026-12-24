@@ -4,22 +4,17 @@ import { computed, nextTick, onWatcherCleanup, ref, useTemplateRef, watch } from
 import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 import type { IconName } from "../ui/icons.ts";
-import StudioCurrentValues from "./StudioCurrentValues.vue";
-import type { LensUnlocks } from "./studioLocks.ts";
-import type { PaletteAction, PaletteValues } from "./useStudioPalette.ts";
-import { TOOL_SHORTCUTS, type CurrentValues, type StudioTool } from "./studioTools.ts";
+import { TOOL_SHORTCUTS, type StudioTool } from "./studioTools.ts";
 import type { StudioLens } from "./studioView.ts";
 
 /**
  * The tool rail on the canvas's left edge: select and point, the drawing
  * tools, the pipette, in the Priority lens the test walk and door tools, the
- * Stand-in probe and the hand, and under them the values for new drawing or
- * the current selection. Each tooltip is the tool's name and key ("Line · L").
+ * Stand-in probe and the hand. Each tooltip is the tool's name and key ("Line · L").
  *
  * The tools scroll inside the rail's column when it is shorter than they are
- * (the Priority lens's three extra tools at 1280×720, any lens on a short
- * screen); the values stay pinned under them, so their pickers are never
- * clipped. An edge where more tools lie beyond it fades and carries a
+ * (the Priority lens's three extra tools beside the game at 1280×720, any
+ * lens on a short screen). An edge where more tools lie beyond it fades and carries a
  * chevron button that scrolls the next tools into view (a short screen's
  * rail shows only a few at a time, and a hidden scrollbar says nothing);
  * the pressed tool (picked by its key) or a focused one is scrolled clear
@@ -27,35 +22,23 @@ import type { StudioLens } from "./studioView.ts";
  * the canvas: focus reaches every tool.
  */
 const {
-  active = true,
   frozen,
   probeActive,
   probeAvailable,
   lens,
-  unlocks,
-  values,
-  paletteAction,
-  cursorY = undefined,
   doorsEditable = false,
 } = defineProps<{
-  active?: boolean;
   /** Drawing is blocked: the drawing tools are disabled. */
   frozen: boolean;
   probeActive: boolean;
   /** The game has VIEWs for the probe to stand. */
   probeAvailable: boolean;
   lens: StudioLens;
-  unlocks: LensUnlocks;
-  values: PaletteValues;
-  paletteAction: PaletteAction;
-  cursorY?: number | undefined;
   /** The room tools can add doors: the room's logic is editable. */
   doorsEditable?: boolean;
 }>();
 const emit = defineEmits<{
   probe: [];
-  values: [patch: Partial<CurrentValues>];
-  unlocks: [next: LensUnlocks];
 }>();
 const tool = defineModel<StudioTool>("tool", { required: true });
 interface RailTool {
@@ -223,18 +206,6 @@ watch(scroller, (el) => {
         <UiIcon name="chevron-down" :size="16" />
       </button>
     </div>
-    <span class="tool-rail__spacer"></span>
-    <StudioCurrentValues
-      :active
-      :lens
-      :unlocks
-      :values
-      :palette-action
-      :frozen
-      :cursor-y="cursorY"
-      @values="emit('values', $event)"
-      @unlocks="emit('unlocks', $event)"
-    />
   </aside>
 </template>
 
@@ -247,15 +218,6 @@ watch(scroller, (el) => {
   padding: 0 0 var(--space-2);
   border-right: 1px solid var(--hairline);
   background: var(--surface-1);
-  /* A very short rail scrolls as a whole: the tools keep room for two and the
-     values slide below the fold instead of covering them. */
-  overflow-y: auto;
-  /* Native reveal scrolling rounds offsets to pixels; keep fractional swatches inside. */
-  scroll-padding-block: 1px;
-  scrollbar-width: none;
-}
-.tool-rail::-webkit-scrollbar {
-  display: none;
 }
 /* The tools' column: the scrolling list with its chevrons laid over its edges. */
 .tool-rail__column {
@@ -264,8 +226,7 @@ watch(scroller, (el) => {
   flex: 0 1 auto;
   flex-direction: column;
   align-self: stretch;
-  /* At least two tools stay fully in reach; the rail scrolls for the rest. */
-  min-height: calc(2 * var(--control-h-sm) + var(--space-2));
+  min-height: 0;
 }
 .tool-rail__more {
   position: absolute;
@@ -292,15 +253,13 @@ watch(scroller, (el) => {
   bottom: 0;
   border-top: 1px solid var(--hairline);
 }
-/* The tools take the column's height left over by the values and scroll in
-   it, with no scrollbar (a classic one would narrow the 48 px column below a
+/* The tools scroll in the column with no scrollbar (a classic one would narrow the 48 px column below a
    tool's width): the wheel, a swipe, focus and the keys reach every tool. */
 .tool-rail__scroll {
   --fade: var(--space-5);
   flex: 0 1 auto;
   align-self: stretch;
-  /* At least two tools stay fully in reach; the rail scrolls for the rest. */
-  min-height: calc(2 * var(--control-h-sm) + var(--space-2));
+  min-height: 0;
   overflow: hidden auto;
   overscroll-behavior: contain;
   scroll-padding-block: var(--fade);
@@ -323,9 +282,6 @@ watch(scroller, (el) => {
 }
 .tool-rail__scroll.is-more-below {
   --fade-bottom: transparent;
-}
-.tool-rail__spacer {
-  flex: 1;
 }
 .tool-rail__tools {
   display: flex;

@@ -506,6 +506,68 @@ describe("useStudioTools", () => {
   });
 });
 
+describe("a finger on the canvas (useStudioInput)", () => {
+  function pointers() {
+    const context = setup("visual");
+    const { pointer } = useStudioInput({
+      tools: context.tools,
+      selection: { canvasCell: ref(), announcement: computed(() => "") },
+      fallback: { press() {}, drag() {}, release() {}, abort() {} },
+      stage: () => null,
+      host: null,
+    });
+    const from = (pointerType: string, x: number, y: number): PanePress => ({
+      event: { pointerType, shiftKey: false } as PointerEvent,
+      cell: p(x, y),
+      handle: undefined,
+    });
+    return { ...context, pointer, from };
+  }
+  const drawn = ({ tools, draft }: ReturnType<typeof pointers>) =>
+    (tools.path.value?.points.length ?? 0) + draft.history.value.past.length;
+
+  for (const id of ["line", "polygon", "fill"] as const) {
+    it(`${id}: a pinch leaves nothing, and a tap acts where the finger lifts`, () => {
+      const bench = pointers();
+      const { tools, pointer, from } = bench;
+      tools.setTool(id);
+      tools.setValues({ visual: 4 });
+      // The browser takes the first finger away when a second one makes it a pinch.
+      pointer.press(from("touch", 20, 130));
+      pointer.drag(from("touch", 22, 130));
+      pointer.abort();
+      assert.equal(drawn(bench), 0);
+      pointer.press(from("touch", 20, 130));
+      assert.equal(drawn(bench), 0, "the finger still aims");
+      pointer.drag(from("touch", 30, 140));
+      pointer.release(from("touch", 30, 140));
+      assert.equal(drawn(bench), 1);
+      if (id !== "fill") assert.deepEqual(tools.path.value?.points, [p(30, 140)]);
+      pointer.press(from("touch", 20, 130));
+      pointer.release(from("touch", -4, 130));
+      assert.equal(drawn(bench), 1, "off the picture, the finger changed its mind");
+    });
+  }
+  it("the pipette picks where the finger lifts", () => {
+    const { tools, pointer, from } = pointers();
+    tools.setTool("pipette");
+    const before = tools.current.value;
+    pointer.press(from("touch", 80, 92));
+    pointer.abort();
+    assert.deepEqual(tools.current.value, before);
+    pointer.press(from("touch", 80, 92));
+    pointer.release(from("touch", 80, 92));
+    assert.deepEqual(tools.current.value, { visual: 6, priority: null }, "the bench at 80,92");
+  });
+  for (const type of ["mouse", "pen"])
+    it(`a ${type} acts as it presses`, () => {
+      const bench = pointers();
+      bench.tools.setTool("line");
+      bench.pointer.press(bench.from(type, 20, 130));
+      assert.deepEqual(bench.tools.path.value?.points, [p(20, 130)]);
+    });
+});
+
 describe("the keyboard cursor (useStudioInput)", () => {
   /** A focusable canvas: Space there is the keyboard's click while the keys drive. */
   const stage = { closest: () => null, matches: () => true } as unknown as HTMLElement;
