@@ -126,7 +126,7 @@ test("a refused name is forgotten as soon as the name changes", async ({ page })
   await name.fill("key");
   await form.getByRole("button", { name: "Add", exact: true }).click();
   const refused = form.getByText("OBJECTS already has a key. Choose another name.");
-  await expect(refused).toBeVisible();
+  await expect(refused).toBeInViewport({ ratio: 1 });
   await reviewShot(page, "item-refused");
   await name.fill("red apple");
   await expect(refused).toBeHidden();
@@ -161,3 +161,43 @@ test("the drawing of a new thing belongs to its room before the update", async (
   await workspaceUpdated(page);
   await expect(page.getByTestId("workspace-update")).toContainText("Meadow");
 });
+
+for (const [action, title] of [
+  ["room-action-add-item", "a thing to pick up"],
+  ["room-action-door", "a door"],
+] as const)
+  test(`the form for ${title} keeps Add and Cancel in sight on a phone @phone`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 393, height: 659 });
+    await isolateStorage(page);
+    const form = await openForm(page, action);
+    if (action === "room-action-door") {
+      const overlay = page.getByTestId("guided-placement");
+      await expect(overlay).toBeVisible();
+      const game = (await overlay.boundingBox())!;
+      await page.mouse.move(game.x + game.width * 0.6, game.y + game.height * 0.6);
+      await page.mouse.down();
+      await page.mouse.move(game.x + game.width * 0.8, game.y + game.height * 0.8, { steps: 4 });
+      await page.mouse.up();
+      await overlay.getByRole("button", { name: "Done", exact: true }).click();
+      await form.getByRole("button", { name: "New room", exact: true }).click();
+    } else await form.getByLabel("What is it called?", { exact: true }).fill("lamp");
+    await expect(form).toBeVisible();
+    await reviewShot(page, `phone-${action}`);
+    for (const label of ["Add", "Cancel"])
+      await expect(
+        form.getByRole("button", { name: label, exact: true }),
+        `the whole ${label} button is in sight`,
+      ).toBeInViewport({ ratio: 1 });
+    await form.evaluate((element) => (element.scrollTop = element.scrollHeight));
+    await reviewShot(page, `phone-${action}-end`);
+    const last = form.locator(":scope > :nth-last-child(2)");
+    const [content, submit] = [
+      await last.boundingBox(),
+      await form.getByRole("button", { name: "Add", exact: true }).boundingBox(),
+    ];
+    expect(content!.y + content!.height, "the end of the form is not covered").toBeLessThanOrEqual(
+      submit!.y,
+    );
+  });
