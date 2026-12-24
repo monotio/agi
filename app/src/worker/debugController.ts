@@ -10,6 +10,7 @@
  * Pure functions of the worker context — importable under Node.
  */
 import { captureProjectBuild } from "../../../src/authoring/projectBuild.ts";
+import { readableBuild } from "../../../src/authoring/readableBuild.ts";
 import {
   compileDebugExpression,
   type DebugBindings,
@@ -487,14 +488,16 @@ export function createDebugController(ctx: WorkerContext) {
     const files: Record<string, Uint8Array> = {};
     for (const [name, bytes] of engine.containerFiles) files[name] = bytes.slice();
     if (ctx.boot.authoredWords) files["WORDS.TOK"] = ctx.boot.authoredWords.slice();
-    return captureProjectBuild({
-      files,
-      profileId: engine.profile.id,
-      sources,
-      bindings: Object.fromEntries(
-        Object.entries(identityBindings).map(([name, b]) => [name, { kind: b.kind, num: b.num }]),
-      ),
-    });
+    return readableBuild(
+      captureProjectBuild({
+        files,
+        profileId: engine.profile.id,
+        sources,
+        bindings: Object.fromEntries(
+          Object.entries(identityBindings).map(([name, b]) => [name, { kind: b.kind, num: b.num }]),
+        ),
+      }),
+    );
   }
 
   function refreshRichSnapshot(): void {

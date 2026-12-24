@@ -1,10 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { createWorkspaceDebug, runningPosition } from "../src/studio/workspace/workspaceDebug.ts";
 import { createExecutionDebugLink } from "../src/engine/executionDebugLink.ts";
-import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
+import {
+  compileProjectDocuments,
+  readProjectDocuments,
+} from "../../src/authoring/projectDocuments.ts";
+import { buildLogicResource } from "../../src/logic/resource.ts";
+import { buildWordsTok } from "../../src/logic/words.ts";
 import { ProjectModel } from "../../src/authoring/projectModel.ts";
 import { createContainer } from "../../src/container/container.ts";
+import {
+  createDebugBreakpointPlan,
+  type DebugBreakpointSpec,
+} from "../../src/runtime/debugBreakpoints.ts";
 import { sha256Hex } from "../../src/crypto.ts";
 import type {
   DebugStopReason,
@@ -13,12 +23,21 @@ import type {
   WorkerControl,
 } from "../src/worker/workerProtocol.ts";
 
-function setup(leaveDuringAttach = false) {
+function setup({
+  leaveDuringAttach = false,
+  waits = () => false,
+  files = Object.fromEntries(createContainer().files),
+  documents = { "logic:0": "// inspect\nassignn(v40, 1);\nreturn;" },
+}: {
+  leaveDuringAttach?: boolean;
+  waits?: () => boolean;
+  files?: Readonly<Record<string, Uint8Array>>;
+  documents?: Readonly<Record<string, string>>;
+} = {}) {
   let creating = true;
-  const source = "// inspect\nassignn(v40, 1);\nreturn;";
   const compiled = compileProjectDocuments({
-    files: Object.fromEntries(createContainer().files),
-    documents: { "logic:0": source },
+    files,
+    documents: { ...readProjectDocuments({ files, profileId: "2.936" }).documents, ...documents },
     profileId: "2.936",
   });
   const model = new ProjectModel({
@@ -26,14 +45,22 @@ function setup(leaveDuringAttach = false) {
     digest: sha256Hex,
     build: compiled,
   });
+  let plan = createDebugBreakpointPlan({ build: compiled.build });
   const requests: { type: WorkerQueryType; extra: Record<string, unknown> }[] = [];
   const link = createExecutionDebugLink((async (type, extra) => {
     requests.push({ type, extra: structuredClone(extra ?? {}) });
     if (type === "debugAttach") {
       if (leaveDuringAttach) creating = false;
+      plan = createDebugBreakpointPlan({ build: compiled.build });
       return { epoch: 1, buildId: compiled.build.identity.buildId };
     }
-    if (type === "debugConfigure") return { breakpoints: [] };
+    if (type === "debugConfigure") {
+      plan.configure({
+        revision: extra!["revision"] as number,
+        breakpoints: extra!["breakpoints"] as readonly DebugBreakpointSpec[],
+      });
+      return { breakpoints: plan.status() };
+    }
     return {};
   }) as WorkerQueryFn);
   const debug = createWorkspaceDebug({
@@ -43,6 +70,7 @@ function setup(leaveDuringAttach = false) {
     reveal: () => {},
     stopped: () => {},
     current: () => creating,
+    waits,
   });
   return { debug, requests, compiled, link };
 }
@@ -74,7 +102,7 @@ test("stopped source positions use only the captured build and its authored offs
 });
 
 test("leaving Create during attach detaches the late MAIN session", async () => {
-  const h = setup(true);
+  const h = setup({ leaveDuringAttach: true });
   await h.debug.start();
   assert.equal(h.debug.state.epoch, 0);
   assert.equal(
@@ -139,4 +167,103 @@ test("disabling breakpoints preserves their locations and disables the worker pl
     true,
   );
   h.debug.dispose();
+});
+
+test("a breakpoint works in a game with many words and a LOGIC it lists but lacks", async () => {
+  const container = createContainer();
+  // if (said(<word 300>)) { set(f40); } return;
+  const code = Uint8Array.of(0xff, 0x0e, 1, 0x2c, 1, 0xff, 2, 0, 0x0c, 40, 0);
+  container.putResource("logic", 1, buildLogicResource(code, []));
+  container.putFile("WORDS.TOK", buildWordsTok([{ word: "lantern", id: 300 }]));
+  const files = Object.fromEntries(container.files);
+  // LOGIC 141 points past the end of VOL.0.
+  files["LOGDIR"] = files["LOGDIR"]!.slice();
+  files["LOGDIR"].set([0x01, 0xff, 0xff], 141 * 3);
+  const h = setup({ files, documents: { "logic:0": "return;\n" } });
+  await h.debug.run(h.debug.start);
+  assert.equal(h.debug.state.error, "");
+  assert.equal(h.debug.state.epoch, 1);
+  h.link.handle({
+    type: "debugStopped",
+    epoch: 1,
+    stopId: 1,
+    buildId: h.compiled.build.identity.buildId,
+    reasons: [] as readonly DebugStopReason[],
+    location: { logic: 1, pc: 0, kind: "action" },
+  } as Extract<WorkerControl, { type: "debugStopped" }>);
+  assert.deepEqual(h.debug.usedValues.value, [{ kind: "flag", slot: 40, names: "" }]);
+  assert.match(h.debug.status.value, /^Paused at LOGIC 1, line 1$/);
+  h.debug.dispose();
+});
+
+test("a new breakpoint works in the running game, and removing the last one lets go of it", async () => {
+  const h = setup();
+  const sent = () => h.requests.map((request) => request.type);
+  await h.debug.run(() => h.debug.toggle(0, 2));
+  await h.debug.run(() => h.debug.toggle(0, 3));
+  await h.debug.start();
+  assert.equal(sent().filter((type) => type === "debugAttach").length, 1, "one run is read once");
+  assert.deepEqual(
+    (h.requests.at(-1)!.extra["breakpoints"] as { line: number }[]).map((point) => point.line),
+    [2, 3],
+    "a breakpoint set while the game is read is not lost",
+  );
+  await h.debug.run(() => h.debug.toggle(0, 2));
+  assert.equal(h.debug.state.epoch, 1);
+  await h.debug.run(() => h.debug.toggle(0, 3));
+  assert.equal(sent().at(-1), "debugDetach");
+  h.debug.dispose();
+});
+
+test("a breakpoint in a LOGIC with a waiting edit waits for the Update that brings its lines", async () => {
+  let waiting = true;
+  const h = setup({ waits: () => waiting });
+  await h.debug.run(() => h.debug.toggle(0, 2));
+  assert.equal(h.requests.length, 0);
+  h.debug.refresh();
+  await setImmediate();
+  assert.equal(h.requests.length, 0);
+  // Update and keep playing starts no new run, and still brings the breakpoint.
+  waiting = false;
+  h.debug.refresh();
+  await setImmediate();
+  assert.equal(h.requests.at(-1)?.type, "debugConfigure");
+  h.debug.dispose();
+});
+
+test("a breakpoint stands on a line where the game stops, wherever the cursor was", async () => {
+  const source = [
+    "// inspect", // 1
+    "assignn(v40, 1); increment(v41); // twice", // 2
+    "if (isset(f40) &&", // 3
+    "    isset(f41)) {", // 4
+    "  // both", // 5
+    "", // 6
+    "  increment(v42);", // 7
+    "}", // 8
+    "return;", // 9
+    "// the end", // 10
+  ];
+  const place = async (line: number, column?: number) => {
+    const h = setup({ documents: { "logic:0": source.join("\n") } });
+    await h.debug.start();
+    await h.debug.run(() => h.debug.toggle(0, line, column));
+    assert.equal(h.debug.state.error, "");
+    const { breakpoints, statuses } = h.debug.state;
+    h.debug.dispose();
+    assert.deepEqual(
+      statuses.map(({ id, binding }) => [id, binding.bound]),
+      [[breakpoints[0]!.id, true]],
+    );
+    const { line: at, column: kept } = breakpoints[0]!;
+    return kept === undefined ? at : `${at}:${kept}`;
+  };
+  assert.equal(await place(2, 20), "2:20", "the statement at the cursor");
+  assert.equal(await place(2, source[1]!.length + 1), 2, "the end of the line");
+  assert.equal(await place(2, source[1]!.indexOf("twice") + 1), 2, "a comment behind the code");
+  assert.equal(await place(1), 2, "a comment above the code");
+  assert.equal(await place(4, 6), 3, "the if that a line of its condition belongs to");
+  assert.equal(await place(5, 3), 7, "a comment and an empty line");
+  assert.equal(await place(8), 9, "a closing bracket");
+  assert.equal(await place(10), 9, "after the last instruction");
 });

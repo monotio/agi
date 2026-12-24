@@ -194,6 +194,21 @@ export function inspectProjectReferences(input: {
         target: { kind: binding.kind as ResourceKind, num: binding.num },
       });
 
+  // One part can have hundreds of uses, and each read unpacks it again.
+  const parts = new Map<string, { readonly missing: boolean; readonly error?: unknown }>();
+  function readPart(kind: ResourceKind, num: number) {
+    const key = `${kind}:${num}`;
+    let part = parts.get(key);
+    if (part === undefined) {
+      try {
+        part = { missing: container.getResource(kind, num) === null };
+      } catch (error) {
+        part = { missing: false, error };
+      }
+      parts.set(key, part);
+    }
+    return part;
+  }
   for (const reference of references) {
     const { target, ...origin } = reference;
     if ("variable" in target) {
@@ -222,19 +237,15 @@ export function inspectProjectReferences(input: {
           message: `Inventory item ${target.num} is absent.`,
         });
     } else {
-      try {
-        if (!container.getResource(target.kind, target.num)) {
-          if (input.allowMissingRooms && reference.command === "new.room") continue;
-          diagnostics.push({
-            ...origin,
-            code: "missing-resource",
-            severity: reference.document === "bindings" ? "warning" : "error",
-            message: `${target.kind.toUpperCase()} ${target.num} is absent.`,
-          });
-        }
-      } catch (error) {
-        unreadable(`${target.kind}:${target.num}`, error);
-      }
+      const part = readPart(target.kind, target.num);
+      if (part.error !== undefined) unreadable(`${target.kind}:${target.num}`, part.error);
+      if (!part.missing || (input.allowMissingRooms && reference.command === "new.room")) continue;
+      diagnostics.push({
+        ...origin,
+        code: "missing-resource",
+        severity: reference.document === "bindings" ? "warning" : "error",
+        message: `${target.kind.toUpperCase()} ${target.num} is absent.`,
+      });
     }
   }
   return {

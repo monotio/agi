@@ -231,6 +231,7 @@ const {
   workingSnapshot,
   missingRoomNotice,
   buildErrorNotice,
+  restartNotice,
   restoreVersion,
   nameVersion,
   clearVersionName,
@@ -1029,6 +1030,9 @@ onBeforeUnmount(() => {
         <UiButton v-else-if="missingRoomNotice" @click="editor.startFromBeginning"
           >From the beginning</UiButton
         >
+        <UiButton v-else-if="restartNotice" @click="editor.update.value?.(true)"
+          >Update and restart</UiButton
+        >
         <template v-else-if="closedTabEdits.length">
           <UiButton data-testid="closed-tab-download" @click="editor.downloadUnsavedEdits"
             >Download unsaved edits</UiButton
@@ -1164,7 +1168,7 @@ onBeforeUnmount(() => {
             ? debug.position.value.line
             : undefined
         "
-        :running-source="debug?.state.epoch ? debug.sources.value[key.slice(6)] : undefined"
+        :running-source="debug?.state.epoch ? debug.runningSource(Number(key.slice(6))) : undefined"
         :debug="debug ?? undefined"
         @breakpoint="toggleBreakpoint(key, $event)"
         :location="logicLocation?.key === key ? logicLocation : undefined"

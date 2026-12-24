@@ -27,7 +27,7 @@ import {
   MAX_GAME_ZIP_BYTES,
   MAX_GAME_ZIP_ENTRIES,
 } from "./gameZipLimits.ts";
-import { buildZip, type ZipFileInput } from "./zip.ts";
+import { buildZip, deflateZipFiles, type ZipFileInput } from "./zip.ts";
 import { bytesToBase64 } from "../project/bytes.ts";
 import { validateAuthoringState } from "../../../src/agent/authoringState.ts";
 import { buildView, type BuildViewInput } from "../../../src/view/view.ts";
@@ -115,7 +115,10 @@ export async function buildProjectZip(
   history?: ProjectHistory,
   backup?: BackupReport,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  return finishArchive(await collectProjectArchiveEntries(offered, progress, map, history, backup));
+  const entries = await collectProjectArchiveEntries(offered, progress, map, history, backup);
+  // The limits count the unpacked files, so every release that reads this project can open it.
+  measureStoredArchive(entries);
+  return buildZip(await deflateZipFiles(entries));
 }
 
 /** Validate private project entries on the first download action. */

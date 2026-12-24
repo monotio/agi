@@ -333,15 +333,17 @@ let contextMenu: monaco.IDisposable | undefined;
 function decorate(): void {
   if (!editor || !model) return;
   const exact = props.runningSource === undefined || model.getValue() === props.runningSource;
-  const rows: monaco.editor.IModelDeltaDecoration[] = exact
-    ? (props.breakpoints ?? []).map((line) => ({
-        range: new monaco.Range(line, 1, line, 1),
-        options: {
-          glyphMarginClassName: "workspace-breakpoint",
-          glyphMarginHoverMessage: { value: VOCABULARY.breakpoint.help },
-        },
-      }))
-    : [];
+  // Line numbers of another build mislead only beside the line where the game is paused.
+  const rows: monaco.editor.IModelDeltaDecoration[] =
+    exact || !props.stoppedLine
+      ? (props.breakpoints ?? []).map((line) => ({
+          range: new monaco.Range(line, 1, line, 1),
+          options: {
+            glyphMarginClassName: "workspace-breakpoint",
+            glyphMarginHoverMessage: { value: VOCABULARY.breakpoint.help },
+          },
+        }))
+      : [];
   if (exact && props.stoppedLine)
     rows.push({
       range: new monaco.Range(props.stoppedLine, 1, props.stoppedLine, 1),

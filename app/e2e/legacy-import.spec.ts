@@ -41,7 +41,7 @@ for (const kind of ["public", "private"] as const)
       await page.getByTestId("game-zip-input").setInputFiles({
         name: "busy-legacy.zip",
         mimeType: "application/zip",
-        buffer: Buffer.from(stamp === "released" ? unstampedArchive(zip) : zip),
+        buffer: Buffer.from(stamp === "released" ? await unstampedArchive(zip) : zip),
       });
       const card = savedGameCard(page, data.title);
       await expect(card.getByTestId("btn-resume-cached")).toBeEnabled();
