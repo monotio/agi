@@ -40,7 +40,12 @@ const ACTION_ITEMS = [
 ];
 
 /** A minimal owned game: no walkthrough recording, no catalog identity. */
-async function seedOwnedGame(page: Page, key: string, title: string): Promise<void> {
+async function seedOwnedGame(
+  page: Page,
+  key: string,
+  title: string,
+  imported = true,
+): Promise<void> {
   const game = createContainer();
   game.putResource("picture", 1, new Uint8Array([0xf0, 1, 0xf8, 0, 0, 0xff]));
   game.putResource(
@@ -59,7 +64,7 @@ async function seedOwnedGame(page: Page, key: string, title: string): Promise<vo
     title,
     provider: "stub",
     model: "offline-stub",
-    imported: true,
+    imported,
     files: { ...Object.fromEntries(game.files), "WORDS.TOK": new Uint8Array(52) },
     words: [],
   });
@@ -118,6 +123,57 @@ test("an owned game without progress has one Play button and the flat ⋯ menu",
   if (page.viewportSize()!.width <= 600 && !(await parts.isVisible()))
     await page.getByTestId("workspace-parts").click();
   await expect(parts).toBeVisible();
+});
+
+test("a person's own game shows its first room and Edit, which opens Create", async ({ page }) => {
+  await seedOwnedGame(page, "own-edit", "Own edit", false);
+  const card = savedGameCard(page, "Own edit");
+  await expect(card).toContainText("Yours");
+  const picture = card.getByRole("img", { name: "Own edit, first room", exact: true });
+  await expect(picture).toBeVisible();
+  const colours = await picture.evaluate(async (image: HTMLImageElement) => {
+    await image.decode();
+    const canvas = new OffscreenCanvas(image.naturalWidth, image.naturalHeight);
+    const context = canvas.getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+    const seen = new Set<string>();
+    for (let at = 0; at < data.length; at += 4) seen.add(data.slice(at, at + 3).join());
+    return [...seen];
+  });
+  expect(colours, "blue is the room's own fill").toContain("0,0,170");
+
+  // Saved progress adds the ▾ half; every control still sits inside the card on a phone.
+  await card.getByTestId("btn-resume-cached").click();
+  await expect(page.getByTestId("input-line")).toBeVisible();
+  await waitForAutosaveAfter(page, 0);
+  await page.getByTestId("btn-exit").click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(card.getByTestId("btn-resume-cached")).toHaveText("Resume");
+  await expect(card.getByRole("button", { name: "More ways to play", exact: true })).toBeVisible();
+  const overflow = await card.evaluate((element) => {
+    const edge = element.getBoundingClientRect();
+    return [...element.querySelectorAll("button")]
+      .filter((button) => button.checkVisibility())
+      .filter((button) => {
+        const box = button.getBoundingClientRect();
+        return (
+          box.left < edge.left || box.right > edge.right || button.scrollWidth > button.clientWidth
+        );
+      })
+      .map((button) => button.textContent?.trim());
+  });
+  expect(overflow).toEqual([]);
+
+  await expect(
+    page.getByTestId("catalog-adventure-department").getByTestId("edit-own-game"),
+    "the tutorial is not the person's own game",
+  ).toHaveCount(0);
+  await card.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "Create", exact: true })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
 });
 
 test("a game with saved progress offers Start over under More ways to play", async ({ page }) => {
