@@ -171,12 +171,13 @@ for (const size of [UPRIGHT[0], SIDEWAYS])
       const done = overlay.getByRole("button", { name: "Done", exact: true });
       await inReach(done);
       await inReach(overlay.getByRole("button", { name: "Cancel", exact: true }));
-      // The picture is 160 by 168 cells, one text row down on a screen of 200 lines.
+      // The picture is 160 by 168 cells, one text row down on a screen of 200 lines. WebKit tells
+      // the page whole pixels only, so a press lands on the first whole pixel of its cell.
       const game = (await overlay.boundingBox())!;
       const at = (x: number, y: number) =>
         [
-          game.x + ((x + 0.5) * game.width) / 160,
-          game.y + ((y + 8.5) * game.height) / 200,
+          Math.ceil(game.x + (x * game.width) / 160),
+          Math.ceil(game.y + ((y + 8) * game.height) / 200),
         ] as const;
       await page.mouse.move(...at(60, 167));
       await page.mouse.down();
