@@ -16,7 +16,7 @@ import { testProjectId } from "./identity.ts";
 export interface ProjectSize {
   readonly rooms: number;
   readonly sheets: number;
-  /** Width and height of a sprite sheet. */
+  /** Width and height of an image sheet. */
   readonly side: number;
   /** One question to the Agent, answered after `CALLS` tool calls. */
   readonly tasks: number;
