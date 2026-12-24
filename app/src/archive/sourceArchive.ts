@@ -1,11 +1,11 @@
 /**
  * The source files download: the playable game with a `src` folder of text beside it, the
  * layout AGI Studio's own template has. One `logicN.txt` per LOGIC, `globals.txt` with the
- * names every LOGIC includes, and plain lists of the words, objects and room names. The game
+ * names the LOGICs share, and plain lists of the words, objects and room names. The game
  * files stay the truth: a LOGIC gets its text only where that text compiles to its bytes.
  * This is a way out for other tools and for git, not a saved format; nothing reads it back.
  */
-import { compileProjectLogic, expandProjectLogic } from "../../../src/authoring/projectLogic.ts";
+import { expandProjectLogic } from "../../../src/authoring/projectLogic.ts";
 import { sameProjectContent } from "../../../src/authoring/projectContent.ts";
 import {
   readBindingsDocument,
@@ -13,6 +13,7 @@ import {
 } from "../../../src/authoring/projectDocuments.ts";
 import { readInventoryObjects } from "../../../src/authoring/inventory.ts";
 import { openContainer } from "../../../src/container/container.ts";
+import { assembleLogic } from "../../../src/logic/assembler.ts";
 import { disassembleLogic } from "../../../src/logic/disassembler.ts";
 import { numberedLabel, numberedSlot } from "../../../src/logic/numberedLabels.ts";
 import { scanLogicTokens } from "../../../src/logic/syntax.ts";
@@ -26,6 +27,8 @@ import { finishArchive } from "./projectArchive.ts";
 import { gameEntries } from "./projectArchiveShared.ts";
 
 type Bindings = Parameters<typeof expandProjectLogic>[1];
+
+const INCLUDE = '#include "globals.txt"\n\n';
 
 export function buildSourceZip(data: CachedGameData): {
   zip: Uint8Array<ArrayBuffer>;
@@ -67,12 +70,13 @@ export function buildSourceZip(data: CachedGameData): {
     ...Object.fromEntries(builtins.map(({ name, kind, num }) => [name, { kind, num }])),
     ...bindings,
   };
-  const include = Object.keys(names).length ? '#include "globals.txt"\n\n' : "";
+  const shared = expandProjectLogic("", names).prelude;
 
-  const compiles = (payload: Uint8Array, source: string, known: Bindings): boolean => {
+  /** A file is read as another tool reads it: the names it includes or lists are all it has. */
+  const compiles = (payload: Uint8Array, file: string, included = ""): boolean => {
     try {
-      const { assembly } = compileProjectLogic(source, { profile, dictionary, bindings: known });
-      return sameProjectContent(assembly.payload, payload);
+      const { payload: built } = assembleLogic(included + file, { profile, dictionary });
+      return sameProjectContent(built, payload);
     } catch {
       return false;
     }
@@ -82,14 +86,19 @@ export function buildSourceZip(data: CachedGameData): {
     if (!payload) return undefined;
     const source = documents[`logic:${num}`];
     if (typeof source === "string") {
-      if (compiles(payload, source, names)) return include + source;
-      // Released 1.2 compiled every name as a bare number, so such a LOGIC keeps its own list.
-      const numbers = { ...names, ...untypedLogicBindings(bindings) };
-      return `${expandProjectLogic(source, numbers).prelude}\n${source}`;
+      if (compiles(payload, source, shared)) return `${shared && INCLUDE}${source}`;
+      // A LOGIC that defines a shared name itself, or was compiled by released 1.2 with every
+      // name as a bare number, keeps its own list.
+      for (const own of [names, { ...names, ...untypedLogicBindings(bindings) }]) {
+        const { prelude } = expandProjectLogic(source, own);
+        const text = prelude ? `${prelude}\n${source}` : source;
+        if (compiles(payload, text)) return text;
+      }
+    } else {
+      const text = `// Decompiled from the game files.\n${disassembleLogic(payload, { profile, dictionary })}`;
+      if (compiles(payload, text)) return text;
     }
-    const text = `// Decompiled from the game files.\n${disassembleLogic(payload, { profile, dictionary })}`;
-    if (!compiles(payload, text, {})) throw new Error(`LOGIC ${num} does not decompile.`);
-    return text;
+    throw new Error(`LOGIC ${num} has no text that gives its bytes.`);
   }
 
   const entries = gameEntries(data);

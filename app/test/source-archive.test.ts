@@ -240,6 +240,41 @@ test("a LOGIC saved when names were bare numbers keeps its text and its bytes", 
   assert.equal(src.get("src/logic0.txt"), `#define counter 40\n\n${source}`);
 });
 
+test("a LOGIC that defines a shared name itself brings its own list, so it still compiles", async () => {
+  const bindings: AuthoringState["bindings"] = {
+    lamp: { kind: "flag", num: 60 },
+    door: { kind: "flag", num: 61 },
+  };
+  const sources = [
+    // Its own `lamp` is the number 7; `score` is a built-in name LOGIC 1 uses.
+    "// Brought along.\n#define lamp 7\n#define score 9\nv50 = lamp;\nv51 = score;\nset(door);\n",
+    "// Uses the shared names.\nset(lamp);\nv50 = score;\n",
+    "// Defines them all.\n#define lamp 7\n#define door 8\n#define score 9\nv50 = lamp;\n",
+  ];
+  const container = createContainer();
+  container.putFile("WORDS.TOK", buildWordsTok([]));
+  for (const [num, source] of sources.entries())
+    container.putResource(
+      "logic",
+      num,
+      compileProjectLogic(source, { profile, dictionary: new Map(), bindings }).assembly.payload,
+    );
+  const src = await assertCompiles(
+    stored({
+      files: Object.fromEntries(container.files),
+      workspace: writeProjectWorkspace({
+        bindings: JSON.stringify(bindings),
+        "logic:0": sources[0]!,
+        "logic:1": sources[1]!,
+        "logic:2": sources[2]!,
+      }),
+    }),
+  );
+  assert.equal(src.get("src/logic0.txt"), `#define door f61\n\n${sources[0]}`);
+  assert.equal(src.get("src/logic1.txt"), `#include "globals.txt"\n\n${sources[1]}`);
+  assert.equal(src.get("src/logic2.txt"), sources[2]);
+});
+
 test("a LOGIC that cannot be read gets no text, and the download says which", async () => {
   const starter = createStarterProject("starter");
   const files = Object.fromEntries(starter.files());
