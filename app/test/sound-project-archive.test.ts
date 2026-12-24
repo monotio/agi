@@ -414,7 +414,7 @@ test("payload accounting stays bounded: over-bound and malformed payloads still 
   );
   // The exemption is positional: a giant array anywhere else still spends
   // the generic node budget.
-  const fanned = { ...CUE_ENVELOPE, extra: new Array(30_000).fill(0) };
+  const fanned = { ...CUE_ENVELOPE, extra: new Array(300_000).fill(0) };
   await assert.rejects(
     readGameZip(archiveWithProject({ ...project, ...soundsOnly([[5, fanned]]) })),
     /node count/,

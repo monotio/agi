@@ -14,7 +14,7 @@ import { sha256Hex } from "../../src/crypto.ts";
 import { readGameZip, readZipEntries } from "../src/archive/gameZip.ts";
 import { buildProjectZip } from "../src/archive/projectArchive.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
-import { createLargeProject, projectSize } from "./largeProject.ts";
+import { CALLS, createLargeProject, projectSize } from "./largeProject.ts";
 
 /** What a person has after opening a downloaded Project file. */
 async function reopen(data: CachedGameData, zip: Uint8Array): Promise<CachedGameData> {
@@ -54,4 +54,11 @@ test("a project built with AI for weeks stays whole when downloaded, opened, edi
     projectHistory: writeProjectHistory(history.capture(), sha256Hex),
   };
   assertSame(await reopen(edited, await buildProjectZip(edited)), edited, "after an edit");
+});
+
+test("a project can be downloaded and opened after thousands of steps by the Agent", async () => {
+  const tasks = 200;
+  const data = createLargeProject({ rooms: 1, sheets: 0, side: 0, tasks, edits: 1 });
+  assert.equal(CALLS * tasks, 3000);
+  assertSame(await reopen(data, await buildProjectZip(data)), data, "after a long conversation");
 });
