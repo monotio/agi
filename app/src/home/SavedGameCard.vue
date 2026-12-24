@@ -20,6 +20,7 @@ import RemoveGameDialog from "./RemoveGameDialog.vue";
 import ProjectJournalRecovery from "./ProjectJournalRecovery.vue";
 import StartFresh from "./StartFresh.vue";
 import { libraryDetails, showDetails } from "./cardDetails.ts";
+import { firstRoomPicture, isOwnGame } from "./ownGame.ts";
 import { shelfTitle } from "./shelfIdentity.ts";
 import { useProjectRecovery } from "./projectRecovery.ts";
 import { formatRelativeTime } from "./relativeTime.ts";
@@ -112,25 +113,11 @@ const image = computed<CardImage | undefined>(() => {
   return undefined;
 });
 
-/** Made or remixed here, rather than added or opened from the site. */
-const own = computed(() => {
-  const source = game.library?.source;
-  return !featured && (!source || source === "authored" || source === "remix");
-});
+const own = computed(() => !featured && isOwnGame(game));
 
 /** An own game's first room, drawn when its card has no stored picture. */
 const firstRoom = computed(() =>
-  own.value && !image.value && !isUnreadable(game.projectId)
-    ? {
-        key: `${game.projectId}@${game.library?.revision ?? game.authoredAt}`,
-        async render() {
-          const data = await loadAuthoredGame(game.projectId);
-          if (!data) throw new Error("This game is missing from your library.");
-          const { previewGame } = await import("../library/gamePreview.ts");
-          return (await previewGame(data, data.library?.profile, "stored")).preview;
-        },
-      }
-    : undefined,
+  own.value && !image.value && !isUnreadable(game.projectId) ? firstRoomPicture(game) : undefined,
 );
 
 /**

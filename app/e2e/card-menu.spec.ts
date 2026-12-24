@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, test } from "./test.ts";
+import { expect, reviewShot, test } from "./test.ts";
 import type { Page } from "@playwright/test";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
@@ -410,4 +410,49 @@ test("the in-game Settings sheet has one Download… opening the same dialog", a
   const download = await pending;
   expect(download.suggestedFilename()).toMatch(/\.zip$/);
   await expect(dialog).toBeHidden();
+});
+
+test("Home's main button continues the game used last, also one made but never played", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const button = page.getByTestId("intro-primary");
+  const card = page.getByTestId("home-continue");
+  await expect(button).toHaveText("Play the tutorial");
+
+  // A game somebody gave the player is on the shelf, but nobody has used it here.
+  await seedOwnedGame(page, "given", "Given");
+  await expect(savedGameCard(page, "Given")).toBeVisible();
+  await expect(button).toHaveText("Play the tutorial");
+
+  await seedOwnedGame(page, "first-made", "First made", false);
+  await expect(button).toHaveText("Continue First made");
+  await expect(card).toContainText("Edited just now");
+  await expect(card.getByRole("img", { name: "First made, first room" })).toBeVisible();
+  await expect(card.getByText("Autosaved")).toHaveCount(0);
+  await reviewShot(page, "home-continue-made-1280");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await reviewShot(page, "home-continue-made-390");
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  // It has no saved progress, so it goes on where it was made.
+  await button.click();
+  await expect(page.getByRole("radio", { name: "Create", exact: true })).toBeChecked();
+  await expect(
+    page.getByRole("heading", { name: "First made", exact: true, level: 1 }),
+  ).toBeVisible();
+  await page.getByTestId("btn-exit").click();
+
+  // Playing another game makes that the last one; making one more takes it back.
+  await savedGameCard(page, "Given").getByTestId("btn-resume-cached").click();
+  await expect(page.getByTestId("input-line")).toBeVisible();
+  await waitForAutosaveAfter(page, 0);
+  await page.getByTestId("btn-exit").click();
+  await expect(button).toHaveText("Continue Given");
+  await expect(card.getByText("Autosaved")).toBeVisible();
+  await seedOwnedGame(page, "then-made", "Then made", false);
+  await expect(button).toHaveText("Continue Then made");
+  // A change to the played game is using it, too.
+  await seedOwnedGame(page, "given", "Given");
+  await expect(button).toHaveText("Continue Given");
 });
