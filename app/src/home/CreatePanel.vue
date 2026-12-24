@@ -182,6 +182,13 @@ async function toggleOutline(): Promise<void> {
   else outlinePreview.value?.querySelector<HTMLElement>("article")?.focus();
 }
 
+/** One's own idea starts with writing it, and on a phone the box lies below the other outlines. */
+async function chooseOwnIdea(): Promise<void> {
+  selectedTemplateId.value = "custom";
+  await nextTick();
+  outlineInput.value?.focus();
+}
+
 async function onAiCreated(title: string): Promise<void> {
   const intent = ++opening;
   const templateId = selectedTemplateId.value;
@@ -253,7 +260,7 @@ async function onAiCreated(title: string): Promise<void> {
               role="option"
               :aria-selected="selectedTemplateId === 'custom'"
               data-testid="template-custom"
-              @click="selectedTemplateId = 'custom'"
+              @click="chooseOwnIdea"
             >
               <strong>Your own idea</strong
               ><span>One or two lines are enough. AI plans the rest.</span>
@@ -407,6 +414,10 @@ async function onAiCreated(title: string): Promise<void> {
 @media (max-width: 760px) {
   .ai-pick {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* Scrolled to, the box shows its label and clears the button row, which wraps on a phone. */
+  .ai-brief textarea {
+    scroll-margin: var(--space-7) 0 160px;
   }
 }
 </style>

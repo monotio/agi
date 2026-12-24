@@ -336,6 +336,12 @@ defineExpose({ focus, select: choice.select });
   border-top: 1px solid var(--hairline);
   background: var(--surface-0);
 }
+/* An open keyboard leaves about half a phone's height, and all of it goes to the writing. */
+@media (max-width: 760px) and (max-height: 600px), (max-height: 480px) {
+  .start-row--ai {
+    position: static;
+  }
+}
 .start-row :slotted(.note),
 .note {
   color: var(--ink-2);

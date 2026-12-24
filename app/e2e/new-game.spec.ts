@@ -144,6 +144,59 @@ for (const size of [
   });
 }
 
+for (const note of [false, true])
+  test(`one's own idea stays in sight on a phone while somebody writes it, ${note ? "with" : "without"} the image key note @phone`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await isolateStorage(page);
+    await page.goto("/");
+    await configureAi(page, { provider: note ? "anthropic" : "openai", key: "test-placeholder" });
+    await page.goto("/#create-adventure");
+    await page.getByTestId("local-create-kind-ai").click();
+    await expect(page.getByTestId("create-ai-images")).toHaveCount(note ? 1 : 0);
+    const own = page.getByTestId("template-custom");
+    const idea = page.getByRole("textbox", { name: "Your idea" });
+    /** The middle of each of the first lines in the box, with nothing over them. */
+    const inSight = (lines: number) =>
+      idea.evaluate((box, count) => {
+        const { left, top } = box.getBoundingClientRect();
+        const { lineHeight, paddingTop } = getComputedStyle(box);
+        return Array.from({ length: count }, (_, line) => line + 0.5).every(
+          (line) =>
+            document.elementFromPoint(
+              left + 40,
+              top + parseFloat(paddingTop) + line * parseFloat(lineHeight),
+            ) === box,
+        );
+      }, lines);
+    const picture = (name: string) =>
+      page.screenshot({
+        path: test.info().outputPath(`idea-${name}${note ? "-note" : ""}.png`),
+        animations: "disabled",
+      });
+    await own.click();
+    await expect(idea).toBeFocused();
+    // The example takes three lines.
+    await expect.poll(() => inSight(3)).toBe(true);
+    await expect(page.getByTestId("boot-game")).toBeInViewport({ ratio: 1 });
+    await picture("844");
+    await page.keyboard.type("I am a lighthouse keeper and the lamp is gone.");
+    // An open keyboard leaves about half the height.
+    await page.setViewportSize({ width: 390, height: 460 });
+    await page.keyboard.type(" A gull knows where it went.");
+    await picture("typing-460");
+    await expect.poll(() => inSight(2)).toBe(true);
+    await page.getByTestId("boot-game").scrollIntoViewIfNeeded();
+    await expect(page.getByTestId("boot-game")).toBeInViewport({ ratio: 1 });
+    // The same holds where the screen is that low from the start.
+    await page.getByTestId("template-knights-trial").click();
+    await own.click();
+    await expect(idea).toBeFocused();
+    await expect.poll(() => inSight(3)).toBe(true);
+    await picture("460");
+  });
+
 test("a game that AI could not finish comes back to its filled-in form", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await isolateStorage(page);
