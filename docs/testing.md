@@ -395,7 +395,8 @@ groups first. Together with quality and the two production browsers, this uses
 at most 18 concurrent jobs, leaving capacity for other repository work.
 
 CI runs one root `npm ci` for the root package and app workspace, then restores
-the dependency cache in test and build jobs. The production build and chunk graph are shared
+the dependency cache in test and build jobs. Install scripts stay off except for the package
+that `allowScripts` in `package.json` names. The production build and chunk graph are shared
 with both production browser jobs. Chromium shards, WebKit desktop and phone,
 production browsers, timing, storage, diagnostics and deployed-site verification
 run in the official Playwright Noble image from `scripts/ci/playwright-image.txt`.
