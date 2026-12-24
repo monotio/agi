@@ -29,6 +29,8 @@ export interface LogicRecipe {
   readonly topic: string;
   /** What the game needs before the code works, besides the words it tests. */
   readonly needs?: string;
+  /** Where a person clicks for it, left out of the agent's copy. */
+  readonly inEditor?: string;
   /** Complete LOGIC for the end of a room, with flags and variables no other recipe uses. */
   readonly code: string;
   readonly how: string;
@@ -57,7 +59,9 @@ export const LOGIC_RECIPES: readonly LogicRecipe[] = [
     title: "Show an object until the player takes it",
     topic: "puzzles-and-inventory",
     needs:
-      "The `key` object from the first recipe, and a drawing of it: click **+** beside VIEWS and draw it with the Pencil. In a Starter game that is VIEW 1. Use this in place of the first recipe.",
+      "The `key` object from the first recipe, and a drawing of it. Here it is VIEW 1. Use this in place of the first recipe.",
+    inEditor:
+      "Click **+** beside VIEWS and draw the key with the Pencil. In a Starter game, that is VIEW 1.",
     code: `if (isset(new_room) && obj.in.room(i0, current_room)) {
   load.view(1);
   animate.obj(o1);
@@ -101,13 +105,15 @@ if (said("get", "key")) {
     print("Walk up to the door first.");
   }
 }`,
-    how: "`posn` is true while the hero's feet are inside a box: left, top, right, bottom. The PICTURE editor shows the numbers of any spot under the picture as you point at it.",
+    how: "`posn` is true while the hero's feet are inside a box: left, top, right, bottom.",
+    inEditor: "Point at a spot in the room's PICTURE to see its numbers under the picture.",
   },
   {
     title: "Let something happen only once, and score it",
     topic: "puzzles-and-inventory",
     needs:
-      "The highest score, which is all the points in your game added up. In a Starter or Boilerplate game, open **boot_logic · LOGIC 0** under SHARED LOGIC and add `assignn(max_score, 5);` on a new line after `set(f200);`.",
+      "The highest score, which is all the points in your game added up. In a Starter or Boilerplate game, add `assignn(max_score, 5);` to LOGIC 0, on a new line after `set(f200);`.",
+    inEditor: "LOGIC 0 is **boot_logic** under SHARED LOGIC.",
     code: `if (said("shake", "tree")) {
   if (isset(f40)) {
     print("The tree has nothing left to drop.");
@@ -123,7 +129,9 @@ if (said("get", "key")) {
     title: "Trade one object for another",
     topic: "puzzles-and-inventory",
     needs:
-      "Objects `apple` and `lantern`, second and third in OBJECTS. To try it, set the Room of the apple to Carried by the player and the Room of the lantern to Nowhere.",
+      "Objects `apple` and `lantern`, second and third in OBJECTS. The lantern starts nowhere.",
+    inEditor:
+      "Set the Room of the lantern to **Nowhere**. To try the trade at once, set the Room of the apple to **Carried by the player**.",
     code: `if (said("give", "apple")) {
   if (has(i1)) {
     drop(i1);
@@ -173,7 +181,9 @@ if (isset(new_room) && equaln(prev_room, 2)) {
     title: "End the game at a dangerous place",
     topic: "walking-barriers-and-water",
     needs:
-      "A Trigger on the dangerous spot. In the room's PICTURE, choose **Priority** at the top, pick **2** in the row of numbers under the picture, and draw with the Rectangle tool and **Filled** ticked. It also needs the game-over LOGIC 255 that Starter and Boilerplate games have.",
+      "A Trigger on the dangerous spot in the room's PICTURE, and the game-over LOGIC 255 that Starter and Boilerplate games have.",
+    inEditor:
+      "To draw the Trigger, open the PICTURE and choose **Priority** at the top. Pick **2** in the row of numbers under the picture, and draw with the Rectangle tool and **Filled** ticked.",
     code: `if (isset(ego_on_trigger)) {
   print("The old bridge breaks under your feet.");
   call(255);

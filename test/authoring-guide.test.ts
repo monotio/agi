@@ -100,6 +100,15 @@ test("every code sketch in the guide assembles for the default profile", () => {
   assert.equal(sketches, LOGIC_RECIPES.length, "the agent gets every recipe");
 });
 
+test("the agent's copy of a recipe leaves out where a person clicks", () => {
+  assert.ok(LOGIC_RECIPES.some(({ inEditor }) => inEditor));
+  for (const topic of new Set(LOGIC_RECIPES.map((recipe) => recipe.topic))) {
+    const recipes = readAuthoringGuide({ topic }).message!.split("\n\nRecipes. ")[1]!;
+    // Bold names a button or a part on the screen.
+    assert.doesNotMatch(recipes, /\*\*/, topic);
+  }
+});
+
 test("notes about the agent's own tools stay out of the public cookbook", () => {
   const names = AGENT_TOOLS.map(({ name }) => name).filter((name) => name.includes("_"));
   for (const [key, { body }] of Object.entries(AUTHORING_GUIDE))

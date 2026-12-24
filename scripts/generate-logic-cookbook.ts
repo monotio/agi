@@ -14,6 +14,7 @@ const recipes = LOGIC_RECIPES.map((recipe) => {
   const words = wordsIn(recipe.code).map((word) => `\`${word}\``);
   const setup = [
     ...(recipe.needs ? [`**You need:** ${recipe.needs}`] : []),
+    ...(recipe.inEditor ? [`**In the editor:** ${recipe.inEditor}`] : []),
     ...(words.length ? [`**Words:** ${words.join(", ")}.`] : []),
   ];
   return [`### ${recipe.title}`, ...setup, `\`\`\`agi\n${recipe.code}\n\`\`\``, recipe.how].join(
