@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { roomPictureNumber } from "../src/studio/logic/guided/guidedPreview.ts";
+import { roomPictureNumber } from "../src/shell/roomPictures.ts";
 
 /**
  * The preview helper reads JSON documents while an author is still editing

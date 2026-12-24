@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { roomPictureNumber } from "../src/studio/logic/guided/guidedPreview.ts";
+import { roomPictureNumber } from "../src/shell/roomPictures.ts";
 
 test("guided room preview tolerates an incomplete picture binding", () => {
   assert.equal(

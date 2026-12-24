@@ -21,7 +21,7 @@ import { roomPictureUse } from "../../../../src/agent/roomPictures.ts";
 import { useNodeThumbs } from "../../world/nodeThumbs.ts";
 import type { ScannedResources } from "../../world/useRoomMap.ts";
 import { parseWordsTok } from "../../../../src/logic/words.ts";
-import { roomPictureNumber } from "../logic/guided/guidedPreview.ts";
+import { roomPictureNumber } from "../../shell/roomPictures.ts";
 import type { RoomActionKind } from "./guidedActions.ts";
 import { prepareWorkspaceAction, type WorkspaceAction } from "./workspaceGuided.ts";
 import { nextWordGroup } from "./wordGroups.ts";
