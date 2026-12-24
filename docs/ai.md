@@ -12,6 +12,10 @@ if the provider cannot be reached, the settings are saved and the dialog says th
 checked. The key is saved in browser storage and sent only to the provider you choose, along with
 the game content each request needs. [Security](../SECURITY.md) covers storage and data flow.
 
+You can change the model or the key while a chat is open. With a new key the same conversation goes
+on; a new model starts from a summary of it, and the earlier chat stays in the list. Claude Opus 5.6
+and Claude Fable 5.2 are available only to accounts where Anthropic keeps requests for 30 days.
+
 Requests are billed to your account. Each task starts with a $5 budget that you can change, and one
 budget covers agent requests and generated images. The app shows actual spending as your provider
 reports it, for example **$0.14 / $5 spent**.

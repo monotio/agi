@@ -147,7 +147,14 @@ test("the app offers the current models, each with its published price and effor
   // Provider model pages and list prices at the time of this release.
   assert.deepEqual(
     MODEL_OPTIONS.anthropic.map((option) => option.id),
-    ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-haiku-5-5"],
+    [
+      "claude-opus-5-6",
+      "claude-opus-5-5",
+      "claude-sonnet-5-6",
+      "claude-sonnet-5-5",
+      "claude-fable-5-2",
+      "claude-haiku-5-5",
+    ],
   );
   assert.deepEqual(
     MODEL_OPTIONS.openai.map((option) => option.id),
@@ -160,17 +167,11 @@ test("the app offers the current models, each with its published price and effor
   assert.equal(DEFAULT_MODELS.anthropic, "claude-opus-5-5");
   assert.equal(DEFAULT_MODELS.openai, "gpt-6.2-sol");
   assert.equal(DEFAULT_MODELS.gemini, "gemini-4-neon");
-  assert.deepEqual(MODEL_CAPABILITIES["claude-opus-5-5"]?.price, {
-    input: 4,
-    output: 20,
-    cacheRead: 0.2,
-  });
-  // Sonnet 5.5 lists cache reads at 5% of input ($0.10/M).
-  assert.deepEqual(MODEL_CAPABILITIES["claude-sonnet-5-5"]?.price, {
-    input: 2,
-    output: 10,
-    cacheRead: 0.1,
-  });
+  for (const model of ["claude-opus-5-6", "claude-opus-5-5"])
+    assert.deepEqual(MODEL_CAPABILITIES[model]?.price, { input: 4, output: 20, cacheRead: 0.2 });
+  // Sonnet lists cache reads at 5% of input ($0.10/M).
+  for (const model of ["claude-sonnet-5-6", "claude-sonnet-5-5"])
+    assert.deepEqual(MODEL_CAPABILITIES[model]?.price, { input: 2, output: 10, cacheRead: 0.1 });
   assert.deepEqual(MODEL_CAPABILITIES["claude-fable-5-2"]?.price, {
     input: 8,
     output: 40,

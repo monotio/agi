@@ -51,12 +51,14 @@ import {
  * The part of a reply that goes back on the next turn. When a model declines partway through a
  * stream, another one continues after a `fallback` block, from the first one's text only: the
  * first one's tool calls and reasoning must be left out. The answer's reasoning goes too, since
- * the API accepts it only beside a `fallback` block, which saved chats do not hold.
+ * the API accepts it only beside a `fallback` block, which saved chats do not hold. Reasoning
+ * that a final refusal cut off is incomplete, so it is left out too.
  * https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/server-side-fallback/responses
+ * https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/responses
  */
-function keptReply(content: readonly BetaContentBlock[]): BetaContentBlock[] {
+function keptReply(content: readonly BetaContentBlock[], declined: boolean): BetaContentBlock[] {
   const handover = content.findLastIndex((block) => block.type === "fallback");
-  if (handover < 0) return [...content];
+  if (handover < 0 && !declined) return [...content];
   return content.filter(
     (block, index) =>
       block.type === "text" ||
@@ -235,7 +237,7 @@ export function createAnthropicConversation(
                 thinking: {
                   type: "adaptive" as const,
                   block_binding: { prefix_mismatch_behavior: "drop_block" as const },
-                  // The notes Opus 5.5 and Sonnet 5.5 write between tool calls arrive as
+                  // The notes Opus and Sonnet write between tool calls arrive as
                   // thinking blocks, empty without a display; the agent panel shows them.
                   ...(anthropicCapability.summarizedThinking
                     ? { display: "updates" as const }
@@ -319,7 +321,7 @@ export function createAnthropicConversation(
     };
 
     // Save assistant response to conversation history
-    const content = keptReply(response.content);
+    const content = keptReply(response.content, response.stop_reason === "refusal");
     if (content.some((block) => block.type === "compaction" && block.content !== null))
       contextStart = messages.length;
     // A refusal can arrive without a word, and an empty message would spoil every later request.
