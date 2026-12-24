@@ -176,6 +176,29 @@ test("a game that AI could not finish comes back to its filled-in form", async (
   await page.screenshot({ path: test.info().outputPath("ai-failed-1280.png") });
 });
 
+test("Create with AI says who draws the art when no image key is set", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/");
+  await configureAi(page, { provider: "anthropic", key: "test-placeholder" });
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-ai").click();
+  const note = page.getByTestId("create-ai-images");
+  await expect(note).toHaveText(
+    /^Claude .+ draws the art itself\. Generated images need an image key\.$/,
+  );
+  await expect(note).toBeInViewport({ ratio: 1 });
+  await expect(page.getByTestId("boot-game")).toBeEnabled();
+  await page.screenshot({ path: test.info().outputPath("ai-images-1280.png") });
+  // The button beside it leads to the key, and the note goes once the key is there.
+  await page.getByTestId("local-create-form").getByRole("button", { name: "AI settings" }).click();
+  const dialog = page.getByTestId("ai-settings-dialog");
+  await dialog.getByTestId("image-api-key-input").fill("image-placeholder");
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  await expect(note).toHaveCount(0);
+});
+
 for (const size of [{ width: 1440, height: 900 }]) {
   test(`new game page screenshots at ${size.width}×${size.height}`, async ({ page }) => {
     await isolateStorage(page);

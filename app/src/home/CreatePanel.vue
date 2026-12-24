@@ -15,6 +15,7 @@ import UiButton from "../ui/UiButton.vue";
 import AdventureOutline from "./AdventureOutline.vue";
 import { BUILTIN_TEMPLATES, completeAdventureOutline } from "../library/gameTemplates.ts";
 import { useAiSettings } from "../settings/useAiSettings.ts";
+import { resolveImageSettings } from "../settings/aiSettings.ts";
 import { useGameLibrary } from "../library/useGameLibrary.ts";
 import { useShellBridge } from "../shell/shellBridge.ts";
 import { useEngineApi } from "../engine/engineContext.ts";
@@ -28,7 +29,16 @@ import type { ProjectId } from "../../../src/gameIdentity.ts";
 
 const open = defineModel<boolean>("open", { required: true });
 const LocalProjectForm = defineAsyncComponent(() => import("./LocalProjectForm.vue"));
-const { aiConfigured, aiSettingsUnavailable, openAiSettings } = useAiSettings();
+const { aiConfigured, aiModelLabel, aiSettings, aiSettingsUnavailable, openAiSettings } =
+  useAiSettings();
+/** Without a key for its Images provider, the model draws every picture itself. */
+const imagesReady = computed(() => {
+  const { provider, profiles } = aiSettings.value;
+  return (
+    provider === "stub" ||
+    profiles[resolveImageSettings(aiSettings.value).provider].apiKey.trim().length > 0
+  );
+});
 const {
   selectedTemplateId,
   adventureDraft,
@@ -284,6 +294,17 @@ async function onAiCreated(title: string): Promise<void> {
             />
           </div>
         </div>
+      </template>
+      <template v-if="!imagesReady" #ai-note>
+        <span class="note" data-testid="create-ai-images"
+          >{{ aiModelLabel }} draws the art itself. Generated images need an image key.</span
+        >
+        <UiButton
+          size="sm"
+          :disabled="aiSettingsUnavailable"
+          @click="openAiSettings($event, 'create')"
+          >AI settings</UiButton
+        >
       </template>
     </LocalProjectForm>
     <p v-if="loadFailure" class="create-error" role="alert" data-testid="local-create-open-error">

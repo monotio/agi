@@ -239,6 +239,7 @@ defineExpose({ focus, select: choice.select });
           >Connect</UiButton
         >
       </template>
+      <slot v-else-if="aiVisible" name="ai-note" />
     </div>
   </form>
 </template>
@@ -335,6 +336,7 @@ defineExpose({ focus, select: choice.select });
   border-top: 1px solid var(--hairline);
   background: var(--surface-0);
 }
+.start-row :slotted(.note),
 .note {
   color: var(--ink-2);
   font-size: var(--text-sm);
