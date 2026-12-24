@@ -80,13 +80,15 @@ here.
 
 ### Storage is full
 
-The app says that the browser could not save. Your browser gives each site a limited space.
+The app says that browser storage refused the write, or that saving is retrying. Your browser gives
+each site a limited space.
 
-1. Leave the game open for now. Your latest work is still in that tab.
-2. Download a **Project file** of the games you care about: **Settings → This game → Download…**.
-3. On the home screen, remove games you no longer play: **⋯ → Remove game…** on their cards. Freeing
-   space on the computer can help too.
-4. Try again.
+1. Leave the game open. Your latest work is still in that tab. Download its **Project file** as a
+   backup: **Settings → This game → Download…**.
+2. Free some space on the computer. A browser with no space left also refuses to remove games.
+3. Open the site in a second tab and stay on its home screen. Remove games you no longer play:
+   **⋯ → Remove game…** on their cards.
+4. Go back to the first tab and choose **Retry**.
 
 ### An AI key is refused
 
