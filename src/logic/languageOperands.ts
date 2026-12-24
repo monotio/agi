@@ -1,7 +1,7 @@
 /** Numbered symbols retain the argument kind, including numeric source operands. */
 import { resourceReferenceOperand, type CommandReference } from "./commandReference.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
-import type { analyzeLogicSyntax, Token } from "./syntax.ts";
+import { type analyzeLogicSyntax, changesVariable, type Token } from "./syntax.ts";
 import { systemBindings } from "./systemNames.ts";
 
 export type NumberedKind =
@@ -71,7 +71,7 @@ export function collectLogicOperands(
   const definitions = new Map(syntax.definitions.map((entry) => [entry.start, entry]));
   const references = new Map(syntax.references.map((entry) => [entry.start, entry]));
   const values = new Map<number, number>();
-  const typedKinds = new Map<number, "v" | "f">();
+  const typedKinds = new Map<number, NumberedKind>();
   const operands: NumberedOperand[] = [];
   const frames: { name: string; parameter: number }[] = [];
   const tokens = syntax.tokens;
@@ -105,11 +105,12 @@ export function collectLogicOperands(
       if (
         token.text === "#define" &&
         next?.type === "ident" &&
-        (tokens[index + 2]?.type === "number" || /^[vf]\d+$/.test(tokens[index + 2]?.text ?? ""))
+        (tokens[index + 2]?.type === "number" ||
+          /^[vfomsic]\d+$/.test(tokens[index + 2]?.text ?? ""))
       ) {
         const value = tokens[index + 2]!.text;
-        values.set(next.start, Number(value.replace(/^[vf]/, "")));
-        if (/^[vf]\d+$/.test(value)) typedKinds.set(next.start, value[0] as "v" | "f");
+        values.set(next.start, Number(value.replace(/^[a-z]/, "")));
+        if (/^[vfomsic]\d+$/.test(value)) typedKinds.set(next.start, value[0] as NumberedKind);
       } else if (token.text === "#message" && next?.type === "number") add(next, "m", true);
       continue;
     }
@@ -129,6 +130,7 @@ export function collectLogicOperands(
       previous?.text === "#define" ||
       next?.text === ":" ||
       previous?.text === "goto" ||
+      frames.at(-1)?.name === "goto" ||
       next?.text === "("
     )
       continue;
@@ -140,7 +142,7 @@ export function collectLogicOperands(
       const kind = numberedOperandKind(byName.get(call.name)!, call.parameter);
       if (kind) add(token, kind);
     } else if (
-      next?.text === "=" ||
+      changesVariable(next) ||
       (next && ["==", "!=", "<", ">", "<=", ">="].includes(next.text))
     ) {
       add(

@@ -81,36 +81,49 @@ export function createInput(ctx: WorkerContext) {
   }
 
   /**
-   * Whether a key the line editor may read is still unread. It reads keys once
-   * per cycle, while an edit replaces the line at once, so typing that follows
-   * the key waits: an Enter pressed first must not submit letters typed later.
-   * Movement keys never reach the line.
+   * Whether a submitted command, or a key the line editor may read, is still
+   * unread. The game reads both once per cycle, while an edit replaces the line
+   * at once, so typing that follows waits: the Enter before it must neither
+   * submit it nor clear it. Movement keys never reach the line.
    */
-  function keyUnread(): boolean {
+  function inputUnread(): boolean {
     return (
+      ctx.run.input.inputBuffer.length > 0 ||
       ctx.run.input.keyQueue.some((key) => NAV_KEYS[key] === undefined) ||
       ctx.run.engine?.rawKeyPending === true
     );
   }
 
   /**
-   * Queue typing behind an unread key, or behind typing that already waits.
+   * Whether the game reads no command until a key answers it: an open window or key wait.
+   * A key for it cannot wait behind typing. The clock alone ends a shake or a dissolve.
+   */
+  function awaitsAnswer(): boolean {
+    const engine = ctx.run.engine;
+    return (
+      engine !== null &&
+      (engine.awaitingKey || (engine.modalKind !== null && !engine.clockModalOpen))
+    );
+  }
+
+  /**
+   * Queue typing behind unread input, or behind typing that already waits.
    * A replay never waits: its recording holds each edit where it was entered.
    */
-  function waitsForKey(msg: Inbound<"key" | "edit" | "input">): boolean {
+  function waitsForGame(msg: Inbound<"key" | "edit" | "input">): boolean {
     const { waitingTyping } = ctx.run.input;
     if (ctx.replay.replay !== null) return false;
-    if (waitingTyping.length === 0 && (msg.type !== "edit" || !keyUnread())) return false;
+    if (waitingTyping.length === 0 && (msg.type !== "edit" || !inputUnread())) return false;
     waitingTyping.push(msg);
     return true;
   }
 
-  /** Enter the waiting typing in order, up to an edit that follows an unread key. */
+  /** Enter the waiting typing in order, up to an edit that follows unread input. */
   function releaseTyping(): void {
     while (ctx.run.owner.active && !ctx.fns.debugStoppedHeld()) {
       // Read again each time: a released key can enter a room, which filters the list.
       const { waitingTyping } = ctx.run.input;
-      if (waitingTyping[0]?.type === "edit" && keyUnread()) return;
+      if (waitingTyping[0]?.type === "edit" && inputUnread()) return;
       const msg = waitingTyping.shift();
       if (msg === undefined) return;
       if (msg.type === "edit") enterEdit(msg);
@@ -142,8 +155,7 @@ export function createInput(ctx: WorkerContext) {
       ctx.fns.postFrame();
       return;
     }
-    // The game reads no other key until an open key wait has its answer, so typing cannot come first.
-    if (!ctx.run.engine?.awaitingKey && NAV_KEYS[key] === undefined && waitsForKey(msg)) return;
+    if (!awaitsAnswer() && NAV_KEYS[key] === undefined && waitsForGame(msg)) return;
     enterKey(key);
   }
 
@@ -390,7 +402,7 @@ export function createInput(ctx: WorkerContext) {
 
   function onInput(msg: Inbound<"input">): void {
     if (!ctx.run.owner.active || ctx.fns.debugStoppedHeld()) return;
-    if (!waitsForKey(msg)) enterLine(msg);
+    if (!waitsForGame(msg)) enterLine(msg);
   }
 
   function enterLine(msg: Inbound<"input">): void {
@@ -402,7 +414,7 @@ export function createInput(ctx: WorkerContext) {
 
   function onEdit(msg: Inbound<"edit">): void {
     if (!ctx.run.engine || !ctx.run.owner.active || ctx.fns.debugStoppedHeld()) return;
-    if (!waitsForKey(msg)) enterEdit(msg);
+    if (!waitsForGame(msg)) enterEdit(msg);
   }
 
   function enterEdit(msg: Inbound<"edit">): void {

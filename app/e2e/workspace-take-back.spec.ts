@@ -45,7 +45,7 @@ async function openNotes(page: Page) {
   return notes;
 }
 
-/** A phone shows the editor or the game. The notice about another tab sits on the game. */
+/** A phone shows the editor or the game. */
 async function show(page: Page, view: "Edit" | "Game"): Promise<void> {
   if (page.viewportSize()!.width > 600) return;
   await page
@@ -159,12 +159,23 @@ for (const size of [
           (window as unknown as { sameProject: ProjectSession }).sameProject,
       );
 
+    // The notice shows beside whichever of the two a phone shows, because it says why typing stops.
     const notice = page.getByTestId("other-tab-notice");
+    for (const view of ["Edit", "Game"] as const) {
+      await show(page, view);
+      await expect(notice).toContainText("This game is open in another tab.");
+      await expect(notice).toBeInViewport({ ratio: 1 });
+      await page.screenshot({
+        path: test.info().outputPath(`other-tab-${view}-${size.width}.png`),
+        animations: "disabled",
+      });
+    }
     await notice.getByRole("button", { name: "Take back", exact: true }).click();
     await expect(notice).toContainText(
       "This tab could not save its unsaved edits, so it still shows its own version. Download them, or retry.",
     );
     await expect(notice.getByRole("button", { name: "Take back", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(1);
     expect(await sameProject()).toBe(true);
     await expect(notice).toBeInViewport({ ratio: 1 });
     await page.screenshot({

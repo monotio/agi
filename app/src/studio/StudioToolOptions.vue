@@ -13,7 +13,8 @@ import type { StudioTool } from "./studioTools.ts";
  * tool is used by pointer and keys is the status bar's line and the `?`
  * sheet, and where new shapes draw is the context row's (StudioDrawingAt).
  * Short of room (`fold`), the notice's fix moves into its popover, then the
- * notice says itself in a few words (Why? still has it all).
+ * notice says itself in a few words (Why? still has it all) and the tool's
+ * name stays on the rail alone.
  */
 const {
   tool,
@@ -39,7 +40,7 @@ const clampSeed = (value: number): number => Math.min(239, Math.max(0, Math.roun
     data-testid="studio-tool-options"
     :data-tool="tool"
   >
-    <b class="tool-options__name"
+    <b v-if="fold < 4 || tool === 'fill'" class="tool-options__name"
       >{{ ROOM_TOOL_NAMES[tool] }}<UiExplain v-if="tool === 'fill'" v-bind="explain('fill')"
     /></b>
     <label v-if="tool === 'rect' || tool === 'polygon'" class="tool-options__toggle">
@@ -102,12 +103,15 @@ const clampSeed = (value: number): number => Math.min(239, Math.max(0, Math.roun
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: var(--control-h);
+  min-height: var(--bar-control);
   padding: 0 var(--space-3);
   border-radius: var(--radius);
   color: var(--ink);
   font-weight: var(--weight-bold);
   cursor: pointer;
+}
+.tool-options__field input[type="range"] {
+  width: 80px;
 }
 .tool-options__toggle:hover {
   background: var(--surface-3);
@@ -124,11 +128,5 @@ const clampSeed = (value: number): number => Math.min(239, Math.max(0, Math.roun
   color: var(--ink);
   background: var(--surface-2);
   font: inherit;
-}
-@media (pointer: coarse) {
-  .tool-options__toggle,
-  .tool-options__field {
-    min-height: var(--control-h-touch);
-  }
 }
 </style>

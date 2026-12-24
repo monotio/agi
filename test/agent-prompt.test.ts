@@ -1,10 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import {
-  AGI_SYSTEM_PROMPT,
-  createGenesisPrompt,
-  createOrientationPrompt,
-} from "../src/agent/prompt.ts";
+import { AGI_SYSTEM_PROMPT, createGenesisPrompt } from "../src/agent/prompt.ts";
 import { createStarterProject } from "../src/authoring/starterProject.ts";
 import { PICTURE_SOURCE_DOC } from "../src/picture/source.ts";
 import { AGENT_TOOLS } from "../src/agent/tools.ts";
@@ -284,28 +280,5 @@ describe("first-turn prompts", () => {
       !/no room exists|does not yet exist|nothing is authored/i.test(prompt),
       "must not describe the session as empty",
     );
-  });
-
-  it("creates an orientation prompt for an installed original without genesis framing", () => {
-    const prompt = createOrientationPrompt({
-      game: "kq1",
-      profile: "2.917",
-      room: 1,
-      roomBrief:
-        'Staged set 42-abcd1234: logic [0-1] (next free 2); dictionary 3 words; bindings none\nRoom 1: logic revision "10-1", picture revision "5-2"\nLive: room 1, ego (80,120); objects o0=view0@(80,120); controls F1=Help',
-    });
-    assert.ok(prompt.includes("ORIENTATION"), "orientation header");
-    assert.ok(prompt.includes("kq1"), "game id");
-    assert.ok(prompt.includes("2.917"), "interpreter profile");
-    assert.ok(prompt.includes("next free 2"), "room brief index");
-    assert.ok(prompt.includes("F1=Help"), "room brief controls");
-    assert.ok(prompt.includes("read_room"), "points at the deep read");
-    assert.ok(!prompt.includes("GENESIS"), "no genesis framing for an installed original");
-    assert.ok(!prompt.includes("finish_genesis"), "installed originals do not finish genesis");
-    assert.ok(
-      prompt.includes("read_command_reference"),
-      "points to the on-demand command reference",
-    );
-    assert.ok(!prompt.includes("Complete command catalog"), "does not repeat the opcode catalog");
   });
 });

@@ -1,4 +1,4 @@
-import { openContainer } from "../container/container.ts";
+import { openContainer, readableResources } from "../container/container.ts";
 import {
   canonicalResourceName,
   isPlayableFileName,
@@ -99,17 +99,7 @@ export function captureProjectBuild(input: ProjectBuildInput) {
     }
   }
   const logics: CapturedLogic[] = [];
-  for (let num = 0; num < 256; num++) {
-    // An indexed slot whose record cannot be read carries no logic: original
-    // releases ship such entries (docs/testing.md, "Fixture notes") and the
-    // interpreter reads a record only when a logic loads it.
-    let payload: Uint8Array | null;
-    try {
-      payload = container.getResource("logic", num);
-    } catch {
-      continue;
-    }
-    if (!payload) continue;
+  for (const [num, payload] of readableResources(container, "logic")) {
     const payloadHash = sha256Hex(payload);
     const source = input.sources[String(num)];
     if (source === undefined) {
@@ -126,6 +116,7 @@ export function captureProjectBuild(input: ProjectBuildInput) {
         dictionary,
         bindings,
         sourceMap: true,
+        stored: payload,
       });
       if (matchesPayload(candidate.assembly.payload)) compiled = candidate;
     } catch (error) {
@@ -138,6 +129,7 @@ export function captureProjectBuild(input: ProjectBuildInput) {
           dictionary,
           bindings: untypedBindings,
           sourceMap: true,
+          stored: payload,
         });
         if (matchesPayload(legacy.assembly.payload)) compiled = legacy;
       } catch {

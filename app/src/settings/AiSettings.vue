@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, useId } from "vue";
+import { computed, ref, useId, watch } from "vue";
 import UiBanner from "../ui/UiBanner.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiDialog from "../ui/UiDialog.vue";
 import UiInput from "../ui/UiInput.vue";
 import UiSelect from "../ui/UiSelect.vue";
+import ProviderKeyField from "./ProviderKeyField.vue";
 import {
   DEFAULT_IMAGE_MODELS,
   defaultModelEffort,
@@ -32,6 +33,7 @@ const { settings, budgetUsd, note } = defineProps<{
 }>();
 const emit = defineEmits<{
   save: [settings: AiSettings, budgetUsd: number];
+  removeKey: [provider: AiSettingsProvider];
   closed: [];
 }>();
 
@@ -54,8 +56,10 @@ const draftImage = ref<AiImageSettings>(resolveImageSettings(settings));
 const draftBudget = ref(budgetUsd);
 const previousAgentProvider = ref<AiSettingsProvider>(settings.provider);
 const imageCustomized = ref(false);
-const showAgentKey = ref(false);
-const showImageKey = ref(false);
+/** Keys typed since the dialog opened. A saved key stays out of the form. */
+const typedKeys = ref(noKeys());
+/** Counts openings, so that a field opened again starts afresh. */
+const opened = ref(0);
 const edited = ref(false);
 /** Saved with a note: the dialog waits for Done, or for the next change. */
 const savedNote = computed(() => (edited.value ? "" : note));
@@ -66,13 +70,26 @@ const imageApiKeyLinkLabel = computed(() =>
   draftImage.value.provider === "gemini" ? "Get a Google Gemini key" : "Get an OpenAI key",
 );
 
+function noKeys(): Record<AiSettingsProvider, string> {
+  return { openai: "", anthropic: "", gemini: "", stub: "" };
+}
+
+// A key that was just saved is a saved key like any other; one that was left out stays typed.
+watch(
+  () => settings,
+  ({ profiles }) => {
+    for (const name of Object.keys(typedKeys.value) as AiSettingsProvider[])
+      if (typedKeys.value[name] === profiles[name].apiKey) typedKeys.value[name] = "";
+  },
+);
+
 function show(): void {
   draft.value = copyAiSettings(settings);
   draftImage.value = resolveImageSettings(settings);
   previousAgentProvider.value = settings.provider;
   imageCustomized.value = false;
-  showAgentKey.value = false;
-  showImageKey.value = false;
+  typedKeys.value = noKeys();
+  opened.value++;
   draftBudget.value = budgetUsd;
   open.value = true;
 }
@@ -82,8 +99,6 @@ function close(): void {
 }
 
 function onAgentProviderChange(): void {
-  showAgentKey.value = false;
-  showImageKey.value = false;
   const prev = previousAgentProvider.value;
   const next = draft.value.provider;
   previousAgentProvider.value = next;
@@ -106,8 +121,6 @@ function applyModelDefault(): void {
 }
 
 function onImageProviderChange(): void {
-  showAgentKey.value = false;
-  showImageKey.value = false;
   imageCustomized.value = true;
   draftImage.value.model = DEFAULT_IMAGE_MODELS[draftImage.value.provider];
 }
@@ -123,6 +136,12 @@ function imageOptionsFor(provider: ImageModelProvider): readonly { id: string; l
 function save(): void {
   if (!Number.isFinite(draftBudget.value) || draftBudget.value <= 0) return;
   const next = copyAiSettings(draft.value);
+  for (const [name, profile] of Object.entries(next.profiles)) {
+    const provider = name as AiSettingsProvider;
+    profile.apiKey = typedKeys.value[provider].trim()
+      ? typedKeys.value[provider]
+      : settings.profiles[provider].apiKey;
+  }
   next.image = { ...draftImage.value };
   edited.value = false;
   emit("save", next, draftBudget.value);
@@ -209,28 +228,16 @@ defineExpose({ show, close });
               Get an API key
             </a>
           </div>
-          <div class="api-key-row">
-            <UiInput
-              id="ai-api-key"
-              v-model="draft.profiles[draft.provider].apiKey"
-              :type="showAgentKey ? 'text' : 'password'"
-              autocomplete="off"
-              data-testid="api-key-input"
-            />
-            <UiButton
-              size="sm"
-              variant="ghost"
-              :aria-label="showAgentKey ? 'Hide API key' : 'Show API key'"
-              data-testid="api-key-toggle"
-              @click="showAgentKey = !showAgentKey"
-            >
-              {{ showAgentKey ? "Hide" : "Show" }}
-            </UiButton>
-          </div>
-          <p class="privacy-note" data-testid="api-key-note">
-            Saved in this browser and sent only to {{ PROVIDER_LABELS[draft.provider] }} with each
-            request. {{ PROVIDER_LABELS[draft.provider] }} bills your account for each request.
-          </p>
+          <ProviderKeyField
+            id="ai-api-key"
+            :key="`${opened}-${draft.provider}`"
+            v-model="typedKeys[draft.provider]"
+            name="API key"
+            :provider="PROVIDER_LABELS[draft.provider]"
+            :saved="settings.profiles[draft.provider].apiKey"
+            :busy="saving"
+            @remove="emit('removeKey', draft.provider)"
+          />
         </template>
         <label for="task-budget">Budget per task · USD</label>
         <UiInput
@@ -301,28 +308,17 @@ defineExpose({ show, close });
               {{ imageApiKeyLinkLabel }}
             </a>
           </div>
-          <div class="api-key-row">
-            <UiInput
-              id="ai-image-api-key"
-              v-model="draft.profiles[draftImage.provider].apiKey"
-              :type="showImageKey ? 'text' : 'password'"
-              autocomplete="off"
-              data-testid="image-api-key-input"
-            />
-            <UiButton
-              size="sm"
-              variant="ghost"
-              :aria-label="showImageKey ? 'Hide image API key' : 'Show image API key'"
-              data-testid="image-api-key-toggle"
-              @click="showImageKey = !showImageKey"
-            >
-              {{ showImageKey ? "Hide" : "Show" }}
-            </UiButton>
-          </div>
-          <p class="privacy-note" data-testid="image-api-key-note">
-            Saved in this browser and sent only to {{ imageProviderLabel }} with each request.
-            {{ imageProviderLabel }} bills your account for each request.
-          </p>
+          <ProviderKeyField
+            id="ai-image-api-key"
+            :key="`${opened}-${draftImage.provider}`"
+            v-model="typedKeys[draftImage.provider]"
+            name="image API key"
+            :provider="imageProviderLabel"
+            :saved="settings.profiles[draftImage.provider].apiKey"
+            :busy="saving"
+            testid="image-"
+            @remove="emit('removeKey', draftImage.provider)"
+          />
         </template>
       </section>
     </form>
@@ -414,15 +410,6 @@ label {
 .ai-field {
   display: grid;
   gap: var(--space-1);
-  min-width: 0;
-}
-.api-key-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.api-key-row :deep(.ui-input) {
-  flex: 1;
   min-width: 0;
 }
 @media (min-width: 520px) {

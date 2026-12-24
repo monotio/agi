@@ -21,6 +21,8 @@ import { fitZoom, type Viewport } from "../../../src/studio/viewport.ts";
 const MAX_ZOOM = 12;
 /** Space the stage keeps around the canvases and between split panes, in CSS pixels. */
 const STAGE_INSET = 24;
+/** The same for a picture that fits at any size: enough to start a selection box beside it. */
+const PICTURE_INSET = 12;
 const PANE_GAP = 16;
 
 /** The integer zoom that fits `panes` side by side in a stage of the given size. */
@@ -108,9 +110,9 @@ export function useStudioViewport(
           0.1,
           Math.min(
             maxZoom,
-            (size.value.width - 2 * STAGE_INSET - PANE_GAP * (toValue(panes) - 1)) /
+            (size.value.width - 2 * PICTURE_INSET - PANE_GAP * (toValue(panes) - 1)) /
               (320 * toValue(panes)),
-            (size.value.height - 2 * STAGE_INSET) / 168,
+            (size.value.height - 2 * PICTURE_INSET) / 168,
           ),
         )
       : content

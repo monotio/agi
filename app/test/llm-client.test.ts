@@ -398,7 +398,8 @@ test("Anthropic keeps the full catalog and an annotation-free transcript across 
   assert.deepEqual(requests[0]?.["cache_control"], { type: "ephemeral" });
 });
 
-test("Anthropic refusal surfaces the category and closes the pending tool call", async (t) => {
+test("Anthropic refusal surfaces the category, and the next request leaves out the declined turn", async (t) => {
+  // https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/handle-streaming-refusals
   const requests: Record<string, unknown>[] = [];
   let count = 0;
   t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
@@ -428,13 +429,7 @@ test("Anthropic refusal surfaces the category and closes the pending tool call",
   });
   await assert.rejects(conversation.sendUserMessage("draw"), /declined this request \(cyber\)/);
   await conversation.sendUserMessage("try again");
-  const messages = requests[1]?.["messages"] as { role: string; content: unknown }[];
-  const closing = messages.find(
-    (m) => Array.isArray(m.content) && JSON.stringify(m.content).includes('"tool_result"'),
-  );
-  assert.ok(closing, "the refused tool_use is closed with a tool_result");
-  assert.match(JSON.stringify(closing.content), /"tool_use_id":"refused"/);
-  assert.match(JSON.stringify(closing.content), /nothing was executed/i);
+  assert.deepEqual(requests[1]?.["messages"], [{ role: "user", content: "try again" }]);
 });
 
 test("uploaded reference art reaches both providers as image blocks", async (t) => {

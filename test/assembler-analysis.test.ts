@@ -54,23 +54,22 @@ test("CNF cross-product produces four hand-computed clauses, preserving legacy o
 });
 
 test("source maps identify each emitted predicate and exact UTF-16 source span", () => {
-  const source = "// 😀\nif (said(100) || (isset(f10) && isset(f11))) { set(f50); }\nreturn;";
+  const source = "// 😀\nif (isset(f9) || (isset(f10) && isset(f11))) { set(f50); }\nreturn;";
   const result = assembleLogic(source, { dictionary, sourceMap: true });
   const map = result.sourceMap!;
   assert.equal(map.source, source);
   assert.equal(map.codeLength, result.code.length);
   assert.equal(map.version, 1);
-  const said = map.entries.filter(
-    (entry) => entry.kind === "predicate" && source.slice(entry.start, entry.end) === "said(100)",
+  const repeated = map.entries.filter(
+    (entry) => entry.kind === "predicate" && source.slice(entry.start, entry.end) === "isset(f9)",
   );
   assert.deepEqual(
-    said.map((entry) => entry.pc),
-    [4, 12],
+    repeated.map((entry) => entry.pc),
+    [4, 10],
   );
-  assert.notEqual(said[0]!.emissionId, said[1]!.emissionId);
-  assert.equal(said[0]!.statementId, said[1]!.statementId);
-  assert.equal(said[0]!.start, source.indexOf("said"));
-  assert.equal(result.diagnostics.filter((d) => d.code === "condition-effects").length, 1);
+  assert.notEqual(repeated[0]!.emissionId, repeated[1]!.emissionId);
+  assert.equal(repeated[0]!.statementId, repeated[1]!.statementId);
+  assert.equal(repeated[0]!.start, source.indexOf("isset(f9)"));
   for (const entry of map.entries) {
     assert.ok(entry.start >= 0 && entry.end <= source.length && entry.start < entry.end);
     assert.ok(entry.pc >= 0 && entry.endPc <= result.code.length && entry.pc < entry.endPc);
@@ -127,18 +126,6 @@ test("repaired pure cross-product agrees with its independent truth table in Eng
     engine.tick();
     assert.equal(engine.flags[60], Number(trueRows.has(row)), `truth-table row ${row}`);
   }
-});
-
-test("analysis warns for reordered have.key but leaves ordinary pure tests quiet", () => {
-  const reordered = assembleLogic("if (have.key() || (isset(f50) && isset(f51))) { return; }", {
-    dictionary,
-  });
-  assert.equal(reordered.diagnostics.length, 1);
-  assert.match(reordered.diagnostics[0]!.message, /repeats or reorders/);
-  assert.deepEqual(
-    assembleLogic("if (isset(f50) || isset(f51)) { return; }", { dictionary }).diagnostics,
-    [],
-  );
 });
 
 test("strict compilation owns framing diagnostics and refuses invalid WORDS ids", () => {

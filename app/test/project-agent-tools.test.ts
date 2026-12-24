@@ -8,6 +8,7 @@ import {
 import { ProjectDraft } from "../../src/authoring/projectDraft.ts";
 import { readProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { createStarterProject, type StarterProject } from "../../src/authoring/starterProject.ts";
+import { projectToolResult } from "../../src/agent/toolTransport.ts";
 import type { ProfileId } from "../../src/runtime/profile.ts";
 import {
   createProjectAgentDriver,
@@ -75,6 +76,19 @@ describe("read_project_context / read_document", () => {
       (details["diagnostics"] as { severity: string }[]).every((d) => d.severity === "warning"),
     );
     assert.equal(details["pendingProposal"], null);
+  });
+
+  test("the model reads every document's name of a large game in the first answer", () => {
+    const project = createStarterProject("starter");
+    const draft = authoredDraft(project);
+    for (let num = 100; num < 256; num++) editDraft(draft, `logic:${num}`, "return;");
+    editDraft(draft, "picture:200", "end");
+    const driver = createProjectAgentDriver(capture(project, draft));
+    const read = projectToolResult(driver.execute("read_project_context", {}), new Map());
+    assert.deepEqual(read.details!["truncatedFields"], ["documents"]);
+    assert.match(read.message!, /; logic:[0-9,-]*100-255;/);
+    assert.match(read.message!, /; picture:[0-9,-]*200;/);
+    assert.match(read.message!, /; words\b/);
   });
 
   test("context reports an uncompilable draft honestly; the broken text stays readable", () => {

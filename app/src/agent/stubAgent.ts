@@ -11,7 +11,6 @@ import { compilePictureSource } from "../../../src/picture/source.ts";
 import type { AgentSessionState } from "../../../src/agent/agentState.ts";
 import { executeAgentTool } from "../../../src/agent/tools.ts";
 import type { LlmRequest, AgentHandler, AgentEventSink } from "./hostRequests.ts";
-import type { RoomPatch } from "../../../src/agent/roomPatch.ts";
 
 export const GAME_DICTIONARY = new Map<string, number>([
   ["look", 100],
@@ -46,7 +45,7 @@ const EGO_VIEW = buildView({
  * (old rooms stay alive), east enters a reserved room using new.room.
  * The harness authors missing rooms. All parser responses are ordinary AGI.
  */
-function roomSource(n: number, back: number | null, extra?: string, extraExit?: string): string {
+function roomSource(n: number, back: number | null, extraExit?: string): string {
   const westExit = back !== null ? `if (said("west") || equaln(v2, 4)) { new.room(${back}); }` : "";
   return `
 #message 1 "You stand in generated room ${n}."
@@ -63,7 +62,6 @@ if (isset(new_room)) {
   draw(o0);
   accept.input();
   print(1);
-${extra ?? ""}
 }
 ${extraExit ?? ""}
 ${westExit}
@@ -107,45 +105,10 @@ export class StubAgent implements AgentHandler {
   readonly rooms: number[] = [1];
   /** Room -> the room its west exit returns to, so a room can be re-authored. */
   private readonly roomBack = new Map<number, number | null>([[1, null]]);
-  /** Extra logic appended to a room by remix turns, keyed by room. */
-  private readonly roomExtras = new Map<number, string[]>();
   private readonly onEvent: AgentEventSink;
 
   constructor(onEvent: AgentEventSink) {
     this.onEvent = onEvent;
-  }
-
-  /**
-   * Deterministic remix turn: the offline twin of the LLM live-patch loop.
-   * It runs the REAL assembler and returns a real patched logic resource, so the e2e proves the whole path — freeze,
-   * patch, room re-entry, resume — with no API key in sight.
-   *
-   * The one instruction it understands is a sign: anything containing "sign"
-   * adds a sign the player reads on entering the room. Anything else is
-   * answered in words and patches nothing (the bubble closes, nothing moves).
-   */
-  async powerUp(
-    instruction: string,
-    room: number,
-  ): Promise<{ text: string; patched: RoomPatch["resources"] }> {
-    const asked = instruction.toLowerCase();
-    if (!asked.includes("sign")) {
-      this.onEvent("response", `[Remix stub] no patch for "${instruction}"`);
-      return { text: `Nothing in room ${room} answers to "${instruction}".`, patched: [] };
-    }
-    const extras = this.roomExtras.get(room) ?? [];
-    extras.push('print("A weathered sign is nailed to a post here.");');
-    this.roomExtras.set(room, extras);
-    const back = this.roomBack.get(room) ?? (room > 1 ? room - 1 : null);
-    const logic = assembleLogic(roomSource(room, back, extras.join("\n")), {
-      dictionary: GAME_DICTIONARY,
-    });
-    this.onEvent(
-      "response",
-      `[Remix stub] patched logic ${room}: ${logic.code.length}B bytecode with a sign`,
-    );
-    const patched: RoomPatch["resources"] = [{ kind: "logic", num: room, payload: logic.payload }];
-    return { text: `A weathered sign now stands in room ${room}.`, patched };
   }
 
   /**
@@ -238,10 +201,7 @@ export class StubAgent implements AgentHandler {
               edge !== undefined
                 ? `if (said("${plannedExit}") || equaln(v2, ${edge})) { new.room(${n}); }`
                 : `if (said("${plannedExit}")) { new.room(${n}); }`;
-            const rewritten = assembleLogic(
-              roomSource(from, back, (this.roomExtras.get(from) ?? []).join("\n"), trigger),
-              { dictionary },
-            );
+            const rewritten = assembleLogic(roomSource(from, back, trigger), { dictionary });
             resources.push({ kind: "logic", num: from, data: Array.from(rewritten.payload) });
             if (!this.roomBack.has(from)) {
               resources.push({ kind: "picture", num: from, data: Array.from(roomPicture(from)) });

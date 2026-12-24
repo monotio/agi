@@ -12,9 +12,11 @@ import {
 import {
   AI_SETTINGS_KEY,
   copyAiSettings,
+  keyEnding,
   loadAiSettings,
   resolveImageSettings,
   saveAiSettings,
+  withStoredKeys,
   type AiSettings,
 } from "../src/settings/aiSettings.ts";
 import { OPENAI_IMAGE_MODELS } from "../src/studio/creative/openaiImageProvider.ts";
@@ -147,7 +149,14 @@ test("the app offers the current models, each with its published price and effor
   // Provider model pages and list prices at the time of this release.
   assert.deepEqual(
     MODEL_OPTIONS.anthropic.map((option) => option.id),
-    ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-haiku-5-5"],
+    [
+      "claude-opus-5-6",
+      "claude-opus-5-5",
+      "claude-sonnet-5-6",
+      "claude-sonnet-5-5",
+      "claude-fable-5-2",
+      "claude-haiku-5-5",
+    ],
   );
   assert.deepEqual(
     MODEL_OPTIONS.openai.map((option) => option.id),
@@ -160,17 +169,11 @@ test("the app offers the current models, each with its published price and effor
   assert.equal(DEFAULT_MODELS.anthropic, "claude-opus-5-5");
   assert.equal(DEFAULT_MODELS.openai, "gpt-6.2-sol");
   assert.equal(DEFAULT_MODELS.gemini, "gemini-4-neon");
-  assert.deepEqual(MODEL_CAPABILITIES["claude-opus-5-5"]?.price, {
-    input: 4,
-    output: 20,
-    cacheRead: 0.2,
-  });
-  // Sonnet 5.5 lists cache reads at 5% of input ($0.10/M).
-  assert.deepEqual(MODEL_CAPABILITIES["claude-sonnet-5-5"]?.price, {
-    input: 2,
-    output: 10,
-    cacheRead: 0.1,
-  });
+  for (const model of ["claude-opus-5-6", "claude-opus-5-5"])
+    assert.deepEqual(MODEL_CAPABILITIES[model]?.price, { input: 4, output: 20, cacheRead: 0.2 });
+  // Sonnet lists cache reads at 5% of input ($0.10/M).
+  for (const model of ["claude-sonnet-5-6", "claude-sonnet-5-5"])
+    assert.deepEqual(MODEL_CAPABILITIES[model]?.price, { input: 2, output: 10, cacheRead: 0.1 });
   assert.deepEqual(MODEL_CAPABILITIES["claude-fable-5-2"]?.price, {
     input: 8,
     output: 40,
@@ -379,4 +382,34 @@ test("settings that a full browser refuses fail with words a person can act on",
     () => saveAiSettings(storage, settings),
     (error) => String(error).startsWith("Your browser has no space left."),
   );
+});
+
+test("a saved key is named by its last four characters, and a short one not at all", () => {
+  assert.equal(keyEnding("sk-placeholder-of-usual-length-1a2B"), "1a2B");
+  assert.equal(keyEnding("  sk-placeholder-of-usual-length-1a2B\n"), "1a2B");
+  assert.equal(keyEnding("a-short-placeholder"), "");
+  assert.equal(keyEnding(""), "");
+});
+
+test("a key that another tab removed or saved is not undone by saving here", () => {
+  const storage = new MemoryStorage();
+  const opened = loadAiSettings(storage, defaults, true);
+  opened.profiles.openai.apiKey = "removed elsewhere";
+  opened.profiles.anthropic.apiKey = "replaced here";
+  const elsewhere = copyAiSettings(opened);
+  elsewhere.profiles.openai.apiKey = "";
+  elsewhere.profiles.gemini.apiKey = "saved elsewhere";
+  elsewhere.profiles.gemini.effort = "low";
+  saveAiSettings(storage, elsewhere);
+
+  const edited = copyAiSettings(opened);
+  edited.profiles.anthropic.apiKey = "typed here";
+  const saved = withStoredKeys(storage, opened, edited);
+  assert.deepEqual(
+    [saved.profiles.openai, saved.profiles.anthropic, saved.profiles.gemini].map(
+      ({ apiKey }) => apiKey,
+    ),
+    ["", "typed here", "saved elsewhere"],
+  );
+  assert.equal(saved.profiles.gemini.effort, edited.profiles.gemini.effort, "only keys are merged");
 });

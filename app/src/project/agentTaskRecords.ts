@@ -36,6 +36,8 @@ export interface AgentTaskRecord {
   readonly received: readonly string[];
   /** Follow-ups this task already answered. */
   readonly answers: readonly { readonly text: string; readonly needsHandover: boolean }[];
+  /** A follow-up in that conversation still waits for its answer. */
+  readonly awaitingAnswer: boolean;
   readonly label: string | null;
   /** Staged parts: what the game held when the task read it, and the Agent's version. */
   readonly changes: readonly {
@@ -217,6 +219,7 @@ export function readAgentTask(raw: unknown): AgentTaskRecord | "newer" | "damage
     !Number.isSafeInteger(raw["decisions"]) ||
     Number(raw["decisions"]) < 0 ||
     typeof raw["review"] !== "boolean" ||
+    typeof raw["awaitingAnswer"] !== "boolean" ||
     !(raw["label"] === null || text("label")) ||
     !isRecord(spend) ||
     !amount(spend["amount"]) ||

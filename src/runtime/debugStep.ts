@@ -26,16 +26,19 @@ export function createDebugStepPlan(input: {
     throw new Error("A step requires a stopped invocation.");
   }
   const ancestors = new Set((origin?.frames ?? []).slice(0, -1).map((frame) => frame.invocationId));
-  const generatedJumps = new Map(
-    input.build.logics.map((logic) => [
-      logic.num,
-      new Set(
-        logic.sourceMap?.entries
-          .filter((entry) => entry.kind === "generated-jump")
-          .map((entry) => entry.pc) ?? [],
-      ),
-    ]),
-  );
+  const jumps = new Map<number, ReadonlySet<number>>();
+  /** A jump the compiler added is no statement of its own. Only the LOGICs a step passes are read. */
+  function generatedJump({ logic, pc }: ExecutionBoundary): boolean {
+    let known = jumps.get(logic);
+    if (!known) {
+      const map = input.build.logics.find((entry) => entry.num === logic)?.sourceMap;
+      known = new Set(
+        map?.entries.filter((entry) => entry.kind === "generated-jump").map((entry) => entry.pc),
+      );
+      jumps.set(logic, known);
+    }
+    return known.has(pc);
+  }
   let finished = false;
 
   /**
@@ -46,10 +49,7 @@ export function createDebugStepPlan(input: {
    */
   function atBoundary(boundary: ExecutionBoundary): "step" | "unwind" | null {
     if (finished || boundary.sequence <= originSequence || mode === "cycle") return null;
-    if (
-      granularity === "statement" &&
-      (boundary.kind === "predicate" || generatedJumps.get(boundary.logic)?.has(boundary.pc))
-    )
+    if (granularity === "statement" && (boundary.kind === "predicate" || generatedJump(boundary)))
       return null;
     if (origin === null) {
       // Detached "into": the first eligible real instruction boundary stops.

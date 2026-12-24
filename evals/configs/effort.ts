@@ -125,9 +125,9 @@ export default {
         type: "javascript",
         value: `const report = JSON.parse(output);
 return {
-  pass: report.completion === true && report.playtest?.success === true && report.firstResponseInputTokens > 0 && report.resources?.logic >= 2 && report.resources?.picture >= 1 && report.resources?.view >= 1,
-  score: report.completion === true && report.playtest?.success === true ? 1 : 0,
-  reason: report.completion === true ? "Production Genesis completed and boot validation passed." : (report.error ?? report.playtest?.error ?? "Genesis did not complete."),
+  pass: report.completion === true && report.boots?.success === true && report.firstResponseInputTokens > 0 && report.resources?.logic >= 2 && report.resources?.picture >= 1 && report.resources?.view >= 1,
+  score: report.completion === true && report.boots?.success === true ? 1 : 0,
+  reason: report.completion === true ? "Production Genesis completed and boot validation passed." : (report.error ?? report.boots?.error ?? "Genesis did not complete."),
 };`,
       },
     ],

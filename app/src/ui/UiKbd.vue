@@ -1,3 +1,7 @@
+<script setup lang="ts">
+/** A key drawn as a keycap, for shortcuts in help and menus. */
+</script>
+
 <template>
   <kbd class="ui-kbd"><slot /></kbd>
 </template>

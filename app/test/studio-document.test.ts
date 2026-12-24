@@ -4,9 +4,8 @@ import { nextTick, ref } from "vue";
 import { compilePictureSource } from "../../src/picture/source.ts";
 import { DEFAULT_V2_PROFILE as profile } from "../../src/runtime/profile.ts";
 import { itemMask } from "../../src/studio/pictureQuery.ts";
-import { SCREEN_WIDTH } from "../../src/types.ts";
+import { SCREEN_HEIGHT, SCREEN_WIDTH } from "../../src/types.ts";
 import { DEMO_OCCLUDER, DEMO_PICTURE_SOURCE } from "../src/studio/demoPicture.ts";
-import { maskBox } from "../src/studio/studioView.ts";
 import {
   buildStudioModel,
   filterScene,
@@ -18,6 +17,18 @@ import {
 const text = (...lines: string[]): string => `${lines.join("\n")}\n`;
 const bytesOf = (source: string): Uint8Array => compilePictureSource(source, { profile }).bytes;
 const at = (x: number, y: number): number => y * SCREEN_WIDTH + x;
+
+/** Bounding box of the set cells, or null for an empty mask. */
+function maskBox(mask: Uint8Array) {
+  const set = (x: number, y: number): boolean => mask[at(x, y)] === 1;
+  const xs = Array.from({ length: SCREEN_WIDTH }, (_, x) => x);
+  const ys = Array.from({ length: SCREEN_HEIGHT }, (_, y) => y);
+  const columns = xs.filter((x) => ys.some((y) => set(x, y)));
+  const rows = ys.filter((y) => xs.some((x) => set(x, y)));
+  if (columns.length === 0) return null;
+  const [x, y] = [columns[0]!, rows[0]!];
+  return { x, y, width: columns.at(-1)! - x + 1, height: rows.at(-1)! - y + 1 };
+}
 
 /** Timeline: 0 vis 4, 1 line, 2 vis off, 3 pri 10, 4 line, 5 vis 2, 6 line, 7 end (draws nothing). */
 const SMALL = text(

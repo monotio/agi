@@ -20,10 +20,18 @@ import UiTabs from "./UiTabs.vue";
 import UiToast from "./UiToast.vue";
 import BootCard from "./BootCard.vue";
 import BrandMark from "./BrandMark.vue";
+import { componentPurpose } from "./componentPurpose.ts";
 import { keyLabel } from "./keyLabel.ts";
 import { ICONS, type IconName } from "./icons.ts";
 
 /** Dev and test only (ui-gallery.html is not a build input): every primitive in every state. */
+const purposes = Object.entries(
+  import.meta.glob<string>(["./*.vue", "!./UiGallery.vue", "../studio/workspace/EditorFrame.vue"], {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  }),
+).map(([path, source]) => [path.replace(/^.*\/|\.vue$/g, ""), componentPurpose(source)] as const);
 const lens = ref<"art" | "depth">("depth");
 const dialogOpen = ref(false);
 const title = ref("The Clearing");
@@ -49,6 +57,13 @@ const inks = ["ink", "ink-2", "ink-3", "ink-disabled", "action", "ok", "warn", "
 <template>
   <main class="gallery">
     <h1 class="wordmark">UI GALLERY</h1>
+
+    <section>
+      <h2>Shared components</h2>
+      <p v-for="[name, purpose] in purposes" :key="name" class="note">
+        <code>{{ name }}</code> {{ purpose }}
+      </p>
+    </section>
 
     <section>
       <h2>Buttons</h2>

@@ -26,7 +26,7 @@
  */
 
 import { computed, shallowRef, watch } from "vue";
-import { openContainer } from "../../../src/container/container.ts";
+import { openContainer, readableResources } from "../../../src/container/container.ts";
 import type { AgiProfile } from "../../../src/runtime/profile.ts";
 import type { PictureDocument } from "../../../src/studio/pictureDocument.ts";
 import {
@@ -203,15 +203,12 @@ export function useStudioWalk(options: StudioWalkOptions) {
 
   /** Every logic of the game, with this room's draft logic in place. */
   const logics = computed(() => {
-    const out = new Map<number, Uint8Array>();
+    let out = new Map<number, Uint8Array>();
     const files = options.files();
     if (!files) return out;
     try {
       const container = openContainer(new Map(files), { profile: options.profile() });
-      for (let n = 0; n < 256; n++) {
-        const payload = container.getResource("logic", n);
-        if (payload) out.set(n, payload);
-      }
+      out = readableResources(container, "logic");
     } catch {
       return out;
     }

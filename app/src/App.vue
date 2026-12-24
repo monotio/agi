@@ -37,6 +37,7 @@ import { readCrtAmount } from "./settings/crtPreference.ts";
 import SetupPanel from "./home/SetupPanel.vue";
 import { emptyProject, followEmptyProjectRoute } from "./home/emptyProjectRoute.ts";
 import StartOverNote from "./play/StartOverNote.vue";
+import OtherTabNotice from "./shell/OtherTabNotice.vue";
 import { createFullscreenController } from "./play/fullscreen.ts";
 import {
   displayAspect,
@@ -45,6 +46,7 @@ import {
   nextViewportLayout,
   type ViewportLayout,
 } from "./play/viewportLayout.ts";
+import type { DownloadKind } from "./library/downloadName.ts";
 import { createShell, provideShell } from "./shell/useShell.ts";
 import { isGameRoute, parseGameHash } from "./shell/shellRoute.ts";
 import { createPlayAgentOpening } from "./shell/playAgentOpening.ts";
@@ -196,6 +198,7 @@ const {
   aiSettingsError,
   aiSettingsNote,
   applyAiSettings,
+  removeAiKey,
   onAiSettingsClosed,
   llmConfig,
 } = ai;
@@ -299,9 +302,9 @@ const commands = createCommandRegistry(
   () => createKeyboard.value?.context() ?? emptyCommandContext(),
 );
 provideCommands(commands);
-async function exportWorkspaceGame(project: boolean): Promise<void> {
+async function exportWorkspaceGame(kind: DownloadKind): Promise<void> {
   try {
-    await lib.onExportAgiZip(true, project);
+    await lib.onExportAgiZip(true, kind);
   } catch (cause) {
     exportRefusal.value = cause instanceof Error ? cause.message : String(cause);
   }
@@ -371,6 +374,10 @@ function openDeveloperActivity(): void {
 shellBridge.openDeveloperActivity = openDeveloperActivity;
 // Reload after a release (shell/staleVersion.ts) stores the work first.
 registerSaveBeforeReload(async () => {
+  if (state.roomGeneration?.error || (state.roomGeneration && state.agentTask?.status === "paused"))
+    throw new Error(
+      "The next room is waiting for you. Finish or discard it, then try Reload again.",
+    );
   if (state.powerUp.busy || state.roomGeneration)
     throw new Error("The agent is still working. Try Reload when it finishes.");
   await workspaceEditor.flush.value?.();
@@ -386,6 +393,8 @@ registerSaveBeforeReload(async () => {
     if (status === "timeout") throw new Error("Saving took too long. Try Reload again.");
     await engine.sealHistory();
     if (status === "not_checkpointable" && state.historyBlocked) throw new HistoryUnsavedError();
+    // Create stays open during the waits above, so an edit may have come after the first save.
+    await workspaceEditor.flush.value?.();
   } catch (error) {
     engine.resumeEngine("reload");
     if (!(error instanceof HistoryUnsavedError)) throw error;
@@ -992,6 +1001,7 @@ watch(
            takes the right column. -->
       <div
         class="shell-body"
+        :role="state.phase === 'running' ? 'main' : undefined"
         :style="
           creating
             ? {
@@ -1064,25 +1074,7 @@ watch(
             <UiToast v-if="state.entryProblem" tone="warn" data-testid="entry-notice">
               {{ state.entryProblem }}
             </UiToast>
-            <UiToast v-if="state.otherTab" tone="warn" data-testid="other-tab-notice">
-              <template v-if="state.takeBack === 'unsaved'">
-                <span
-                  >This tab could not save its unsaved edits, so it still shows its own version.
-                  Download them, or retry.</span
-                >
-                <UiButton size="sm" @click="workspaceEditor.downloadUnsavedEdits()"
-                  >Download unsaved edits</UiButton
-                >
-                <UiButton size="sm" @click="engine.takePlayBack()">Retry</UiButton>
-              </template>
-              <span v-else-if="state.takeBack === 'busy'"
-                >Opening this game as it was last saved.</span
-              >
-              <template v-else>
-                <span>This game is open in another tab.</span>
-                <UiButton size="sm" @click="engine.takePlayBack()">Take back</UiButton>
-              </template>
-            </UiToast>
+            <OtherTabNotice v-if="state.otherTab && playAreaShown" />
             <UiToast
               v-if="state.returnNote !== null && !creating"
               :key="state.returnNote"
@@ -1166,14 +1158,17 @@ watch(
       :error="aiSettingsError"
       :note="aiSettingsNote"
       @save="applyAiSettings"
+      @remove-key="removeAiKey"
       @closed="onAiSettingsClosed"
     />
 
-    <SetupPanel
-      :route-note="routeNote"
-      :route-pending="initialRoutePending"
-      :unsupported-project="unsupportedRouteProject"
-    />
+    <main v-show="state.phase !== 'running'" class="home">
+      <SetupPanel
+        :route-note="routeNote"
+        :route-pending="initialRoutePending"
+        :unsupported-project="unsupportedRouteProject"
+      />
+    </main>
 
     <!-- Below the fold: while Focus holds the page still they wait hidden,
          out of Tab's reach. -->

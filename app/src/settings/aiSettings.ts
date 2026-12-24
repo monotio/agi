@@ -178,6 +178,32 @@ export function validateAiSettings(storage: SettingsStorage, settings: AiSetting
   }
 }
 
+/**
+ * The last characters of a saved key, as the providers' own key pages list it, or nothing for a
+ * key too short to give any of it away.
+ */
+export function keyEnding(apiKey: string): string {
+  const key = apiKey.trim();
+  return key.length < 20 ? "" : key.slice(-4);
+}
+
+/**
+ * `next` with the keys the browser holds now, except those changed since `opened`: another tab
+ * can have removed or saved one.
+ */
+export function withStoredKeys(
+  storage: SettingsStorage,
+  opened: AiSettings,
+  next: AiSettings,
+): AiSettings {
+  const stored = storedRecord(storage)?.["profiles"] as AiSettings["profiles"] | undefined;
+  const settings = copyAiSettings(next);
+  for (const name of PROVIDERS)
+    if (stored && next.profiles[name].apiKey === opened.profiles[name].apiKey)
+      settings.profiles[name].apiKey = String(stored[name]?.apiKey ?? "");
+  return settings;
+}
+
 export function saveAiSettings(storage: SettingsStorage, settings: AiSettings): void {
   validateAiSettings(storage, settings);
   try {

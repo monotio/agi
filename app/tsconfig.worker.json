@@ -5,11 +5,11 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "lib": ["ES2024", "WebWorker"],
-    "types": []
+    "types": [],
+    "tsBuildInfoFile": "../node_modules/.cache/tsc/worker.tsbuildinfo"
   },
   "include": [
     "src/worker/engine.worker.ts",
-    "src/library/preview.worker.ts",
     "src/studio/route.worker.ts",
     "src/studio/tests.worker.ts",
     "src/studio/logic/analysis.worker.ts",

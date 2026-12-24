@@ -9,7 +9,7 @@ This AGI is Sierra's
 behind King's Quest, Space Quest and Leisure Suit Larry, rebuilt from scratch. Play the classics
 from your own copies, build a game by hand, or describe an adventure and play it while an AI agent
 builds the world around you. Everything you make is a real AGI game that you can inspect, download
-and play again. The [feature list](docs/features.md) shows what's built, on one page.
+and play again.
 
 ![The same Knight's Trial brief drawn by five models, from Claude Opus 5.5 to GPT-6 Luna, with what each cost](docs/media/genesis-castles.png)
 
@@ -105,7 +105,12 @@ restart** puts them in the game, and **Undo** works across every part.
 _PICTURE, LOGIC with Problems, Agent review, and VIEW with cels from an image. The
 [media gallery](docs/media/README.md) shows more._
 
-- [Build your first game](docs/first-game.md) walks through a first edit in each editor.
+- [Build your first game](docs/first-game.md) makes a small adventure by hand, with two rooms to walk
+  between, a key to find and a locked door.
+- [The LOGIC cookbook](docs/logic-cookbook.md) has recipes to paste, and what the original games teach
+  about pacing, puzzles and pictures.
+- [Open an existing game](docs/existing-games.md) to see how it was made, and find help when
+  something is wrong.
 - [The Create workspace](docs/create.md) covers every editor, Launches, the debugger and the
   keyboard shortcuts.
 
@@ -178,7 +183,9 @@ interpreters' machine code was read, and often run with controlled inputs. That 
 2.089 to 3.002.149, the Amiga and the Apple IIgs. Each finding is written down with its evidence and
 held in place by a test. Some gaps remain: the fidelity notes'
 [coverage table](docs/fidelity.md#coverage) lists the evidence behind each aspect and what is still
-missing. Full-game walkthroughs of thirteen games replay keystroke by keystroke.
+missing. The evidence so far comes from the original programs and from comparisons under the MAME
+emulator; nothing has been measured on the original machines yet. Full-game walkthroughs of thirteen
+games replay keystroke by keystroke.
 [Interpreter compatibility](docs/fidelity.md) tells the whole story.
 
 The engine is a TypeScript AGI interpreter with no runtime dependencies. It reads AGI v2 and v3
@@ -216,9 +223,8 @@ with your own game catalog and optional cover images.
 
 ## License
 
-Created by Joakim Riedel and published by [Monotio](https://monotio.com). The engine, authoring
-tools, browser shell and original project assets, including the Adventure Department tutorial, use
-the [MIT license](LICENSE). The bundled UI fonts use the
+The engine, authoring tools, browser shell and original project assets, including the Adventure
+Department tutorial, use the [MIT license](LICENSE). The bundled UI fonts use the
 [SIL Open Font License 1.1](app/public/fonts/NOTICE.txt), with attribution in [NOTICE](NOTICE). The
 icons are a hand-picked [Lucide](https://lucide.dev) set under
 [ISC and Feather MIT notices](app/public/licenses/lucide.txt). Dependencies and imported games keep

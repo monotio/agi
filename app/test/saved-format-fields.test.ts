@@ -42,11 +42,8 @@ import { gameEntries } from "../src/archive/projectArchiveShared.ts";
 import { collectProjectArchiveEntries } from "../src/archive/projectArchiveWriter.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
 import { writeAgentTask, type AgentTaskContent } from "../src/project/agentTaskRecords.ts";
-import { commitProject } from "../src/project/gameStorage.ts";
-import { saveProjectDraft } from "../src/project/projectDrafts.ts";
 import { importedPartDraftRows } from "../src/project/projectPartDraftRecords.ts";
 import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
-import { testProjectId } from "./identity.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { collectSegments, gameContainer, workerHarness } from "./worker-ctx.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
@@ -322,18 +319,13 @@ const DRAFT_FIELDS: FieldTable = {
   "partDraft.deletion.move": "key receipt parent",
   ...workspaceFields("partDraft.content"),
   partDraftList: "projectId format version keys discarded retired",
-  workspaceDraft: "projectId format version workspaceId receipt expected recovery",
-  "workspaceDraft.receipt": "incarnation sequence",
-  "workspaceDraft.expected": "generation lifetime",
-  ...recoveryFields("workspaceDraft.recovery"),
-  workspaceDraftList: "projectId format version workspaces",
 };
 
 /** The browser's record of an Agent task that has not finished. */
 const AGENT_TASK_FIELDS: FieldTable = {
   "":
     "projectId format version savedAt lifetime chatId provider model decisions transcript received " +
-    "answers label changes review spend",
+    "answers awaitingAnswer label changes review spend",
   "answers[]": "text needsHandover",
   "changes[]": "key before content",
   spend: "amount budget allowance priceKnown incomplete",
@@ -1060,8 +1052,6 @@ function recordKind(row: Record<string, unknown>): string {
     {
       "part-draft": "partDraft",
       "part-drafts": "partDraftList",
-      "workspace-draft": "workspaceDraft",
-      "workspace-drafts": "workspaceDraftList",
     }[format] ?? format
   );
 }
@@ -1218,45 +1208,6 @@ test("the browser's draft records hold the listed fields", async (t) => {
   arrives.mock.restore();
   update.dispose();
 
-  // A detached workspace's draft.
-  const projectId = testProjectId("saved-field-workspace");
-  const commit = await commitProject({
-    projectId,
-    commitId: crypto.randomUUID(),
-    workspaceId: "creator",
-    buildId: HASH,
-    expected: null,
-    documents: [],
-    data: {
-      title: "Draft",
-      provider: "",
-      model: "",
-      files: { "WORDS.TOK": new Uint8Array(52) },
-      words: [],
-    },
-  });
-  const saved = commit.receipt.saved;
-  t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
-    seeRow(value);
-    return put(key, value);
-  });
-  await saveProjectDraft({
-    projectId,
-    workspaceId: "tab-one",
-    expectedReceipt: null,
-    expected: { generation: saved.generation, lifetime: saved.lifetime },
-    recovery: writeProjectRecovery(
-      { revision: saved.revision, authoring: saved.authoring, profileId: "2.936" },
-      {
-        changes: [
-          { key: "logic:1", version: 1, content: "text" },
-          { key: "picture:1", version: 1, content: new Uint8Array([1]) },
-          { key: "logic:2", version: 1, content: null },
-        ],
-        groups: [["logic:1", "picture:1"]],
-      },
-    ),
-  });
   found.delete("");
   assertFields("Draft records", found, DRAFT_FIELDS);
 });
@@ -1270,6 +1221,7 @@ test("an unfinished Agent task holds the listed fields", async () => {
     transcript: ["the provider's own messages"],
     received: ["chat-2"],
     answers: [{ text: "Yes.", needsHandover: false }],
+    awaitingAnswer: true,
     label: "Room text",
     changes: [{ key: "logic:1", before: "return;", content: null }],
     review: false,

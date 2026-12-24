@@ -6,7 +6,11 @@ import type { ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
 import { appendAgentTasks, type AgentChats } from "../../../src/agent/chats.ts";
 import { readProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts";
 import type { AgentSession } from "../agent/agentSession.ts";
-import { loadAuthoringStack, type AuthoringLoader } from "../agent/authoringLoader.ts";
+import {
+  AuthoringLoadError,
+  loadAuthoringStack,
+  type AuthoringLoader,
+} from "../agent/authoringLoader.ts";
 import type { AgentHandler, LlmRequest } from "../agent/hostRequests.ts";
 export type RoomAuthoringRequest = LlmRequest & { readonly signal?: AbortSignal };
 import type { AgentRunState } from "../agent/agentRun.ts";
@@ -17,23 +21,8 @@ import type { AgentFrame, FrameRequest } from "../../../src/agent/frames.ts";
 import { continuationTranscript } from "../archive/projectConversation.ts";
 import { gameRevision, updateBootedResources } from "../project/gameMetadata.ts";
 import { buildWordsTok, parseWordsTok } from "../../../src/logic/words.ts";
-import {
-  ProviderRequestError,
-  providerFailureDetail,
-  type ProviderFailureKind,
-} from "../agent/providerFailure.ts";
+import { ProviderRequestError, type ProviderFailureKind } from "../agent/providerFailure.ts";
 import { openContainer } from "../../../src/container/container.ts";
-import {
-  createResourceCommit,
-  pictureEdit,
-  roomEdit,
-  stagedViewEdit,
-  viewEdit,
-  type PictureEdit,
-  type RoomEdit,
-  type ResourceCommitResult,
-  type ViewEdit,
-} from "../project/resourceCommit.ts";
 import {
   getCachedGameMeta,
   loadAuthoredGame,
@@ -115,7 +104,6 @@ export interface PowerUpUiState {
   /** Room the world froze in. */
   room: number;
   error: string;
-  chatSaveError?: string;
   /** Storage moved past the running game: the panel offers a reload from storage. */
   offerReload?: boolean;
 }
@@ -214,11 +202,11 @@ export interface AuthoringController {
   openPowerUp(config: LlmConfig): Promise<void>;
   closePowerUp(): void;
   submitPowerUp(instruction: string, referenceIds?: readonly string[]): Promise<void>;
-  retryAskSave(): Promise<void>;
   stopAgent(): void;
   continueAgent(requestLimit?: number): void;
   discardAgent(): void;
-  updateAiConfig(config: LlmConfig, commit?: () => void): Promise<void>;
+  /** `keyRemoved` lets paused work keep waiting without a key; otherwise it needs one. */
+  updateAiConfig(config: LlmConfig, commit?: () => void, keyRemoved?: boolean): Promise<void>;
   /**
    * Persist files the running game already holds (Exit) with the session
    * describing them; the booted game follows. Rejects as stale when storage
@@ -230,13 +218,11 @@ export interface AuthoringController {
     files: Record<string, Uint8Array>,
   ): Promise<void>;
   createGameSession(game: BootedGame, config: LlmConfig): Promise<AgentSession>;
-  attachSessionRuntime(s: AgentSession, game: BootedGame, profile?: string): void;
+  attachSessionRuntime(s: AgentSession, game: BootedGame): void;
   getOrCreateSession(game: BootedGame, config: LlmConfig): Promise<AgentSession>;
   getSession(): AgentSession | null;
   setSession(s: AgentSession | null): void;
   getAgentRuntime(): WorkspaceAgentRuntime;
-  isRemixNeedsSave(): boolean;
-  setRemixNeedsSave(value: boolean): void;
   resetSession(): void;
   stopRoomGeneration(): void;
   retryRoomGeneration(): void;
@@ -297,38 +283,18 @@ export interface AuthoringController {
   ): Promise<StoredReference>;
   /** Remove a stored reference; its bytes leave the project record. */
   detachReference(id: string): Promise<void>;
-  /**
-   * Commit a staged VIEW to the running game and the project record. Refuses
-   * when the game's identity moved since the reference was attached.
-   * `repaired` keeps VIEW editor's repair of the candidate instead.
-   */
-  commitStagedView(
-    id: string,
-    repaired?: Pick<ViewEdit, "bytes" | "baseRevision" | "baseAuthoring">,
-  ): Promise<ResourceCommitResult>;
-  /**
-   * Commit PICTURE editor's picture edit — bytes plus the source that compiles
-   * to them — to storage and the running game as one transaction. Throws a
-   * ResourceCommitError; "unchanged" when there was nothing to write.
-   */
-  commitPictureEdit(edit: PictureEdit): Promise<ResourceCommitResult>;
-  /**
-   * Commit the PICTURE editor's picture and room LOGIC edits
-   * (door rules and the bindings they reserved) in one transaction.
-   */
-  commitRoomEdit(edit: RoomEdit): Promise<ResourceCommitResult>;
-  /** Commit VIEW editor's VIEW edit the same way. */
-  commitViewEdit(edit: ViewEdit): Promise<ResourceCommitResult>;
-  /**
-   * Ask the game's session about a Studio selection. Resolves with the
-   * candidate (or none) and the model's sentence; rejects when stopped.
-   */
 }
 
 function askBeforeLeaving(event: BeforeUnloadEvent): void {
   event.preventDefault();
   event.returnValue = "";
 }
+
+/** A part of the Agent that did not download reads as one plain sentence. */
+const downloaded = <T>(part: Promise<T>): Promise<T> =>
+  part.catch((cause: unknown) => {
+    throw new AuthoringLoadError({ cause });
+  });
 
 export function useAuthoringController(options: AuthoringControllerOptions): AuthoringController {
   const {
@@ -363,29 +329,16 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     game: BootedGame;
     opening: Promise<{ agent: ConversationAgent; dispose(): void }>;
   } | null = null;
-  let retryConversationSave: (() => Promise<void>) | null = null;
   let requestGeneration = 0;
   let openingGeneration = 0;
   let roomActive = false;
   let cancelRoomAuthoring: (() => void) | null = null;
   let recoverRoom: ((retry: boolean) => void) | null = null;
   let planSaveTail: Promise<void> = Promise.resolve();
-  let remixNeedsSave = false;
   /** The room request whose saved room waits for the link to post its answer. */
   let roomDelivery: { resolve: () => void; reject: (error: Error) => void } | null = null;
   let publishAnsweredRoom: (() => Promise<void>) | null = null;
   let answeredRoomTurn: object | null = null;
-
-  const commitResourceEdit = createResourceCommit({
-    ...options,
-    loadAuthoring,
-    getSession: () => session,
-    postSessionSnapshot: (author) => postSessionSnapshot(author),
-    onCommitted: (author) => {
-      remixNeedsSave = false;
-      if (author) reportPlanSaved(planRevisionOf(author));
-    },
-  });
 
   const engineSource = {
     objects: () => query("objects"),
@@ -661,11 +614,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     };
   }
 
-  function attachSessionRuntime(
-    s: AgentSession,
-    game: BootedGame,
-    profile = state.profile ?? "unknown",
-  ): void {
+  function attachSessionRuntime(s: AgentSession, game: BootedGame): void {
     s.state.readCommittedTests = () => {
       const project = options.getProjectSession?.();
       if (project) return project.model.capture().read("tests")?.content;
@@ -682,12 +631,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       roomNotes: (room) => getRoomNotes?.(room) ?? [],
       referenceArt: projectReferenceArt,
     });
-    if (game.installed || (game.projectId && getCachedGameMeta(game.projectId)?.imported)) {
-      s.setOrientation({
-        game: game.alias ?? game.projectId ?? game.hash ?? "game",
-        profile,
-      });
-    }
     // Baseline checkpoint: the tape names the state this session begins
     // from, so a rewind to before its first commit restores it intact.
     if (getBootedGame() === game) postSessionSnapshot(s);
@@ -723,14 +666,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     session = s;
   }
 
-  function isRemixNeedsSave(): boolean {
-    return remixNeedsSave;
-  }
-
-  function setRemixNeedsSave(value: boolean): void {
-    remixNeedsSave = value;
-  }
-
   function resetSession(): void {
     requestGeneration++;
     conversationAgent = null;
@@ -744,19 +679,13 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       );
     activeAskAgent?.leave();
     activeAskAgent = null;
-    retryConversationSave = null;
-    state.powerUp.chatSaveError = "";
     stopRoomGeneration();
     session?.task.cancel();
     session = null;
     pendingReferences.splice(0);
-    remixNeedsSave = false;
   }
 
-  /**
-   * Enter remix mode: pause the interpreter, freeze ego in place, and open
-   * the agent bubble for the current room.
-   */
+  /** The game's one conversation: the project's own, or an installed edition's stored chats. */
   async function getConversationAgent(): Promise<ConversationAgent | null> {
     const booted = getBootedGame();
     const config = getLlmConfig?.();
@@ -768,7 +697,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     if (!booted.installed && !project)
       throw new Error("The project conversation could not open. Reopen the game and try again.");
     if (project) {
-      const { borrowWorkspaceAgent } = await import("../agent/workspaceAgent.ts");
+      const { borrowWorkspaceAgent } = await downloaded(import("../agent/workspaceAgent.ts"));
       if (getBootedGame() !== booted || options.getProjectSession?.() !== project) return null;
       const agent = borrowWorkspaceAgent({
         session: project,
@@ -780,7 +709,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       return agent;
     }
     if (installedConversation?.game === booted) return (await installedConversation.opening).agent;
-    const opening = import("../agent/installedConversation.ts").then(
+    const opening = downloaded(import("../agent/installedConversation.ts")).then(
       ({ createInstalledConversation }) =>
         createInstalledConversation({
           game: booted,
@@ -793,7 +722,10 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         }),
     );
     installedConversation = { game: booted, opening };
-    const owner = await opening;
+    const owner = await opening.catch((error: unknown) => {
+      if (installedConversation?.opening === opening) installedConversation = null;
+      throw error;
+    });
     if (getBootedGame() !== booted) {
       owner.dispose();
       return null;
@@ -827,6 +759,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     };
   }
 
+  /** Open the Agent for the current room; the game stands still meanwhile. */
   async function openPowerUp(config: LlmConfig): Promise<void> {
     if (powerUpOpening) return powerUpOpening.promise;
     if (state.powerUp.busy) {
@@ -875,36 +808,10 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       const engineState = await query("state");
       if (!currentOpening()) return;
       state.powerUp.room = Number(engineState?.room ?? 0);
-      if (options.getConversationMode) {
-        await getConversationAgent();
-        if (!currentOpening()) return;
-        owner.project = options.getProjectSession?.();
-        state.powerUp.needsConfig = config.provider !== "stub" && !config.apiKey.trim();
-        return;
-      }
-      // Re-decided below against the session and game as they stand now.
-      state.powerUp.needsConfig = false;
-      const booted = getBootedGame();
-      if (!session && booted) {
-        if (config.provider !== "stub" && !config.apiKey.trim()) {
-          state.powerUp.needsConfig = true;
-          return;
-        }
-        const created = await createGameSession(booted, config);
-        if (!currentOpening()) return;
-        session = created;
-      }
-      if (!session) throw new Error("no game is running");
-      if (!options.getProjectSession?.()) state.powerUp.messages = session.getMessages();
-      if (!session.isConfigured()) {
-        state.powerUp.needsConfig = true;
-        return;
-      }
-      attachSessionRuntime(
-        session,
-        booted!,
-        String(engineState?.profile ?? state.profile ?? "unknown"),
-      );
+      await getConversationAgent();
+      if (!currentOpening()) return;
+      owner.project = options.getProjectSession?.();
+      state.powerUp.needsConfig = config.provider !== "stub" && !config.apiKey.trim();
     } catch (e) {
       if (currentOpening()) {
         const message = e instanceof Error ? e.message : String(e);
@@ -922,7 +829,11 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
   }
 
   /** Apply shared AI settings to the next turn without replacing authored game state. */
-  async function updateAiConfig(config: LlmConfig, commit?: () => void): Promise<void> {
+  async function updateAiConfig(
+    config: LlmConfig,
+    commit?: () => void,
+    keyRemoved = false,
+  ): Promise<void> {
     const generation = requestGeneration;
     const game = getBootedGame();
     const currentSession = session;
@@ -973,7 +884,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     requireConfigOwner();
     const current = session;
     if (current?.task.snapshot().status === "paused") {
-      current.changeSettings(config, commit);
+      current.changeSettings(config, commit, keyRemoved);
       return;
     }
     let replacement: AgentSession;
@@ -1226,7 +1137,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       );
     }
     advanceAuthoring(owner, authoringState);
-    remixNeedsSave = false;
     reportPlanSaved(writtenRev);
     return owner;
   }
@@ -1262,276 +1172,58 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
   }
 
   /**
-   * Save the conversation a turn that wrote no resources grew (an agent request, a selection
-   * agent request) — never its authoring content. A project that moved past
-   * the running game refuses as stale (STALE_SAVE_MESSAGE) and keeps its
-   * newer save.
-   */
-  async function saveConversation(booted: BootedGame, author: AgentSession): Promise<void> {
-    if (!(await saveConversationRecord(booted, author)))
-      throw new Error(
-        "Conversation could not be saved. Use Settings → This game → Download… to keep it.",
-      );
-  }
-
-  /**
-   * Run one remix turn: the agent loops over its tools (streamed into the
-   * bubble through logAgent), then everything it patched goes into the live
-   * container, the room re-enters if the current room changed underneath the
-   * player, and the interpreter resumes on exactly the cycle it parked on.
+   * Send the player's request to the game's Agent conversation, with the reference art they
+   * attached to it.
    */
   async function submitPowerUp(
     instruction: string,
     referenceIds?: readonly string[],
   ): Promise<void> {
-    if (options.getConversationMode) {
-      const mode = options.getConversationMode();
-      const profileId =
-        state.profile && Object.hasOwn(PROFILES, state.profile)
-          ? (state.profile as ProfileId)
-          : undefined;
-      const booted = getBootedGame();
-      const agent = await getConversationAgent();
-      if (!agent || getBootedGame() !== booted) return;
-      const selectedIds =
-        referenceIds ??
-        pendingReferences
-          .filter((reference) => reference.project === booted?.projectId)
-          .map((reference) => reference.id);
-      const runtime = getAgentRuntime();
-      const update = () => {
-        state.powerUp.busy = agent.busy;
-        state.agentTask = agent.task;
-        state.powerUp.chatSaveError = agent.chatSaveError;
-      };
-      const off = agent.subscribe(update);
-      activeAskAgent = agent;
-      state.powerUp.error = "";
-      try {
-        await agent.submit({
-          instruction,
-          mode,
-          ...(profileId ? { profileId } : {}),
-          context: `Current room ${state.powerUp.room}`,
-          runtime: () => ({
-            ...runtime,
-            referenceArt: async () => runtime.referenceArt?.(selectedIds),
-          }),
-        });
-        for (const id of selectedIds) removePendingReference(id);
-      } catch (cause) {
-        // A task that waits says why on its own card.
-        if (agent.task?.status !== "paused")
-          state.powerUp.error = cause instanceof Error ? cause.message : String(cause);
-      } finally {
-        update();
-        off();
-        activeAskAgent = null;
-        retryConversationSave = () => agent.retryChatSave();
-      }
-      return;
-    }
-    if (!session || state.powerUp.busy || state.powerUp.mode === "room") return;
-    if (!session.isConfigured()) {
-      state.powerUp.needsConfig = true;
-      return;
-    }
-    const generation = ++requestGeneration;
-    const author = session;
-    const current = () => generation === requestGeneration && session === author;
-    state.powerUp.busy = true;
-    state.powerUp.error = "";
-    state.powerUp.offerReload = false;
-    if (!options.getProjectSession?.())
-      state.powerUp.messages.push({ role: "user", text: instruction });
-    try {
-      const room = state.powerUp.room;
-      const booted = getBootedGame();
-      // Attached references ride the turn as handles: a manifest line and a
-      // thumbnail each, marked attached; the agent views what it needs with
-      // read_reference_image (the session's referenceArt source).
-      const selectedIds =
-        referenceIds ??
-        pendingReferences
-          .filter((reference) => reference.project === booted?.projectId)
-          .map((reference) => reference.id);
-      const attachments = { referenceIds: selectedIds };
-      for (const id of selectedIds) removePendingReference(id);
-      if (state.powerUp.mode === "ask") {
-        const project = options.getProjectSession?.();
-        let text: string;
-        if (project && getLlmConfig) {
-          const { borrowWorkspaceAgent } = await import("../agent/workspaceAgent.ts");
-          const agent = borrowWorkspaceAgent({
-            session: project,
-            profileId: session.state.profile.id,
-            config: getLlmConfig,
-          });
-          activeAskAgent = agent;
-          let activity = 0;
-          const updateTask = () => {
-            if (!current()) return;
-            state.agentTask = agent.task;
-            const progress = agent.progress;
-            for (const note of progress.slice(activity)) logAgent("log", note);
-            activity = progress.length;
-          };
-          const off = agent.subscribe(updateTask);
-          const runtime = getAgentRuntime();
-          try {
-            text = await agent.ask(instruction, `Current room ${room}`, undefined, {
-              profileId: session.state.profile.id,
-              runtime: () => ({
-                ...runtime,
-                referenceArt: async () => runtime.referenceArt?.(selectedIds),
-              }),
-            });
-          } finally {
-            off();
-            if (current()) {
-              activeAskAgent = null;
-              state.powerUp.chatSaveError = agent.chatSaveError;
-              retryConversationSave = () => agent.retryChatSave();
-            }
-          }
-        } else text = await session.runAsk(instruction, room, attachments);
-        if (!current()) return;
-        state.powerUp.reply = text;
-        if (!project) state.powerUp.messages.push({ role: "assistant", text });
-        if (booted && !project) {
-          const author = session;
-          retryConversationSave = () => saveConversation(booted, author);
-          try {
-            await retryConversationSave();
-            if (!current()) return;
-            state.powerUp.chatSaveError = "";
-          } catch (cause) {
-            if (!current()) return;
-            state.powerUp.chatSaveError = "Saving the conversation failed. Retry save.";
-            if (cause instanceof ResourceCommitError && cause.code === "stale") {
-              state.powerUp.error = cause.message;
-              state.powerUp.offerReload = true;
-            }
-            logAgent("error", String(cause));
-          }
-        }
-        return;
-      }
-      if (!booted) throw new Error("No game is running.");
-      // The revision this turn builds on: the stored project must still hold
-      // it when the staged result commits — the same gate a commit applies.
-      // A write already ahead fails fast, before the turn spends; the same
-      // check inside the turn's commit gate catches one landing mid-turn.
-      const turnBase = turnBaseGuard(booted, await refreshProjectTask(session));
-      await turnBase();
-      const { text, patched, files } = await session.runPowerUp(
-        instruction,
-        room,
-        attachments,
-        turnBase,
-      );
-      state.powerUp.reply = text;
-      state.powerUp.messages.push({ role: "assistant", text });
-      remixNeedsSave = true;
-      const ownedProject = options.getProjectSession?.();
-      let testsOnly =
-        patched.length === 0 && Object.keys(files ?? {}).every((name) => name === "TESTS.JSON");
-      if (ownedProject && !booted.installed) {
-        const { validateAgentState } = await import("../agent/projectTurn.ts");
-        const changes = validateAgentState(
-          projectTurnBases.get(booted)!,
-          session.state,
-          session.state.profile.id,
-          ownedProject.allowMissingRooms,
-        );
-        testsOnly = changes.every((change) => change.key === "tests");
-      }
-      if (testsOnly) {
-        const owner = await saveTurn(booted, session, Object.fromEntries(session.state.getFiles()));
-        if (!ownedProject && owner.authoredGame)
-          owner.authoredGame = {
-            ...owner.authoredGame,
-            files: Object.fromEntries(session.state.getFiles()),
-          };
-        state.powerUp.open = false;
-        resumeEngine("powerUp");
-        return;
-      }
-      // Storage is the source of truth, and the remixed file set the patch
-      // traffic will produce is computed with the same container code — so
-      // the durable write runs first: a refused save installs nothing, and
-      // the running game follows only once it confirms the saved files.
-      const currentFiles = await query("exportFiles");
-      if (!currentFiles) throw new Error("The remixed game state is unavailable.");
-      const container = openContainer(new Map(Object.entries(currentFiles)), {
-        profile: session.state.profile,
-      });
-      for (const res of patched) container.putResource(res.kind, res.num, res.payload);
-      for (const name of ["WORDS.TOK", "OBJECT", "TESTS.JSON"] as const) {
-        const payload = files?.[name];
-        if (payload) container.putFile(name, payload);
-      }
-      const saved: SavedFiles = { files: Object.fromEntries(container.files) };
-      const owner = await saveTurn(booted, session, saved.files);
-      const running = runningGame(owner, session);
-      const metadata =
-        files &&
-        Object.fromEntries(Object.entries(files).filter(([name]) => name !== "TESTS.JSON"));
-      await installSaved(running, saved, { resources: patched, metadata }, "The remix");
-      bindProgressTarget(owner);
-      // The tape checkpoint rides the same ordered queue: it lands after
-      // the commit's patches, so a take between them restores the state
-      // that produced them.
-      postSessionSnapshot();
-      const touchedRoom = patched.some(
-        (p) =>
-          ((p.kind === "logic" || p.kind === "picture") && p.num === room) || p.kind === "view",
-      );
-      if (touchedRoom) {
-        logAgent("log", `Re-entering room ${room} so the patch takes effect.`);
-        running.worker!.postMessage({ type: "reenter", room } satisfies WorkerInbound);
-      }
-      const checkpointStored = await flushAutosave(2000);
-      if (checkpointStored && owner !== booted && !booted.installed && booted.progressTarget)
-        await options.clearAutosave(booted.progressTarget.locator);
-      state.powerUp.open = false;
-      resumeEngine("powerUp");
-    } catch (e) {
-      if (!current()) return;
-      if (e instanceof ResourceCommitError && (e.code === "stale" || e.code === "install")) {
-        // A plain sentence for the panel, and the recovery it names: the
-        // game reloads from the project storage holds.
-        state.powerUp.error = e.message;
-        state.powerUp.offerReload = true;
-      } else {
-        logAgent("error", providerFailureDetail(e));
-        state.powerUp.error =
-          e instanceof ProviderRequestError
-            ? e.message
-            : state.powerUp.mode === "ask"
-              ? "The answer was interrupted. Open Activity for details, then send a follow-up."
-              : String(e);
-      }
-    } finally {
-      if (current()) state.powerUp.busy = false;
-    }
-  }
-
-  async function retryAskSave(): Promise<void> {
-    if (state.powerUp.busy || !retryConversationSave) return;
+    const mode = options.getConversationMode?.() ?? "play";
+    const profileId =
+      state.profile && Object.hasOwn(PROFILES, state.profile)
+        ? (state.profile as ProfileId)
+        : undefined;
+    const booted = getBootedGame();
+    const agent = await getConversationAgent();
+    if (!agent || getBootedGame() !== booted) return;
+    const selectedIds =
+      referenceIds ??
+      pendingReferences
+        .filter((reference) => reference.project === booted?.projectId)
+        .map((reference) => reference.id);
+    const runtime = getAgentRuntime();
+    // A request left behind with its game says nothing in the next one.
     const generation = requestGeneration;
-    const retry = retryConversationSave;
-    state.powerUp.busy = true;
+    const current = () => generation === requestGeneration;
+    const update = () => {
+      if (!current()) return;
+      state.powerUp.busy = agent.busy;
+      state.agentTask = agent.task;
+    };
+    const off = agent.subscribe(update);
+    activeAskAgent = agent;
+    state.powerUp.error = "";
     try {
-      await retry();
-      if (generation === requestGeneration) state.powerUp.chatSaveError = "";
+      await agent.submit({
+        instruction,
+        mode,
+        ...(profileId ? { profileId } : {}),
+        context: `Current room ${state.powerUp.room}`,
+        runtime: () => ({
+          ...runtime,
+          referenceArt: async () => runtime.referenceArt?.(selectedIds),
+        }),
+      });
+      for (const id of selectedIds) removePendingReference(id);
     } catch (cause) {
-      if (generation === requestGeneration) {
-        state.powerUp.chatSaveError = "Saving the conversation failed. Retry save.";
-        logAgent("error", String(cause));
-      }
+      // A task that waits says why on its own card.
+      if (current() && agent.task?.status !== "paused")
+        state.powerUp.error = cause instanceof Error ? cause.message : String(cause);
     } finally {
-      if (generation === requestGeneration) state.powerUp.busy = false;
+      update();
+      off();
+      if (current()) activeAskAgent = null;
     }
   }
 
@@ -2352,48 +2044,12 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     removePendingReference(id);
   }
 
-  /** Keep resources, source and the consumed offer in one conditional durable write. */
-  async function commitStagedView(
-    id: string,
-    repaired?: Pick<ViewEdit, "bytes" | "baseRevision" | "baseAuthoring">,
-  ): Promise<ResourceCommitResult> {
-    return commitResourceEdit(stagedViewEdit(requireAuthoredBoot(), id, repaired));
-  }
-
-  async function commitPictureEdit(edit: PictureEdit): Promise<ResourceCommitResult> {
-    const result = await commitResourceEdit(pictureEdit(edit));
-    if (result.status === "committed")
-      logAgent(
-        "log",
-        `Saved picture ${edit.pictureNumber}${edit.reason ? `: ${edit.reason}` : ""}.`,
-      );
-    return result;
-  }
-
-  async function commitRoomEdit(edit: RoomEdit): Promise<ResourceCommitResult> {
-    const result = await commitResourceEdit(roomEdit(edit));
-    if (result.status === "committed")
-      logAgent(
-        "log",
-        `Saved room ${edit.room}${edit.picture ? ` and picture ${edit.picture.pictureNumber}` : ""}${edit.reason ? `: ${edit.reason}` : ""}.`,
-      );
-    return result;
-  }
-
-  async function commitViewEdit(edit: ViewEdit): Promise<ResourceCommitResult> {
-    const result = await commitResourceEdit(viewEdit(edit));
-    if (result.status === "committed")
-      logAgent("log", `Saved view ${edit.viewNumber}${edit.reason ? `: ${edit.reason}` : ""}.`);
-    return result;
-  }
-
   return {
     getConversationAgent,
     prepareConversationTransfer,
     openPowerUp,
     closePowerUp,
     submitPowerUp,
-    retryAskSave,
     stopAgent() {
       if (activeAskAgent) activeAskAgent.stop();
       else session?.task.stop();
@@ -2414,8 +2070,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     getOrCreateSession,
     getSession,
     setSession,
-    isRemixNeedsSave,
-    setRemixNeedsSave,
     resetSession,
     handleRoomAuthoring,
     stopRoomGeneration,
@@ -2431,9 +2085,5 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     attachCharacterReference,
     attachStudioReference,
     detachReference,
-    commitStagedView,
-    commitPictureEdit,
-    commitRoomEdit,
-    commitViewEdit,
   };
 }

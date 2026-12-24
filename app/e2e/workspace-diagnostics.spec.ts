@@ -20,7 +20,7 @@ test("project errors mark operands and both error links select their exact range
   await expect(surface.locator(".squiggly-error")).toBeVisible();
   await surface.locator(".view-lines span").filter({ hasText: /^s5$/ }).hover();
   await expect(surface.locator(".monaco-hover").filter({ visible: true })).toContainText(
-    "SOUND 5 is absent.",
+    "There is no SOUND 5. Add it, or change this number.",
   );
   await reviewShot(page, "workspace-sound-diagnostic");
   await page.getByTestId("workspace-update").click();
@@ -36,9 +36,9 @@ test("project errors mark operands and both error links select their exact range
   await expect.poll(selection).toBe("s5");
   await page.getByTestId("workspace-status-problems").click();
   const problems = page.getByTestId("workspace-problems");
-  await expect(problems).toContainText("SOUND 5 is absent.");
+  await expect(problems).toContainText("There is no SOUND 5. Add it, or change this number.");
   await reviewShot(page, "workspace-source-problems");
-  await problems.getByRole("button", { name: /SOUND 5 is absent\./ }).click();
+  await problems.getByRole("button", { name: /There is no SOUND 5\./ }).click();
   await expect.poll(selection).toBe("s5");
 });
 
@@ -128,7 +128,7 @@ test("Problems selects a missing resource binding in Game state", async ({ page 
   await page.getByTestId("workspace-status-problems").click();
   await page
     .getByTestId("workspace-problems")
-    .getByRole("button", { name: /SOUND 253 is absent/ })
+    .getByRole("button", { name: /There is no SOUND 253/ })
     .click();
   const field = page.getByRole("textbox", { name: "Game state", exact: true });
   await expect(field).toBeFocused();

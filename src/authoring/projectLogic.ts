@@ -1,7 +1,7 @@
 import { assembleLogic, AssemblerError, type AssembleResult } from "../logic/assembler.ts";
 import { systemBindings } from "../logic/systemNames.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
-import { analyzeLogicSyntax, scanLogicTokens } from "../logic/syntax.ts";
+import { analyzeLogicSyntax, atLine, scanLogicTokens } from "../logic/syntax.ts";
 
 interface ProjectLogicContext {
   readonly profile: AgiProfile;
@@ -10,6 +10,8 @@ interface ProjectLogicContext {
     Record<string, { readonly num: number; readonly kind?: string; readonly logic?: number }>
   >;
   readonly sourceMap?: boolean;
+  /** The LOGIC as it is stored. A text that an earlier release turned into these bytes keeps them. */
+  readonly stored?: Uint8Array | undefined;
 }
 
 interface ProjectLogicBuild {
@@ -57,17 +59,34 @@ export function compileProjectLogic(
   const expansion = expandProjectLogic(source, context.bindings);
   const { prelude, generated } = expansion;
   try {
-    const assembly = assembleLogic(prelude + source, {
-      builtins: systemBindings(context.bindings),
-      dictionary: context.dictionary,
-      profile: context.profile,
-      sourceMap: context.sourceMap === true,
-    });
+    const { stored } = context;
+    const assemble = (repeatTests: boolean) =>
+      assembleLogic(prelude + source, {
+        builtins: systemBindings(context.bindings),
+        dictionary: context.dictionary,
+        profile: context.profile,
+        sourceMap: context.sourceMap === true,
+        repeatTests,
+      });
+    const isStored = ({ payload }: AssembleResult) =>
+      payload.length === stored?.length && payload.every((byte, at) => byte === stored[at]);
+    let assembly = assemble(false);
+    if (stored && !isStored(assembly)) {
+      const earlier = assemble(true);
+      if (isStored(earlier)) assembly = earlier;
+    }
     return {
       assembly: {
         ...assembly,
         diagnostics: [
-          ...assembly.diagnostics,
+          ...assembly.diagnostics.map((entry) => ({
+            ...entry,
+            // The place addresses the expanded input; the sentence is for the author.
+            message: entry.message.replace(
+              /^Line \d+: /,
+              atLine(entry.line - generated.length, ""),
+            ),
+          })),
           ...projectNameDiagnostics(source, context.bindings).map((entry) => ({
             ...entry,
             start: entry.start + expansion.authoredStart,
@@ -82,8 +101,12 @@ export function compileProjectLogic(
     // Preserve prelude diagnostics as generated-source errors; only authored
     // lines can be translated back into the document the caller is editing.
     if (!(error instanceof AssemblerError) || error.line <= generated.length) throw error;
-    const detail = error.message.slice(`${error.line}:${error.col}: `.length);
-    throw new AssemblerError(detail, error.line - generated.length, error.col);
+    throw new AssemblerError(error.detail, {
+      line: error.line - generated.length,
+      col: error.col,
+      start: error.start - expansion.authoredStart,
+      end: error.end - expansion.authoredStart,
+    });
   }
 }
 

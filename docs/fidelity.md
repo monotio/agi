@@ -447,7 +447,8 @@ messages and strings are formatted recursively, but output is only appended,
 never rescanned, so a variable's digits cannot extend a code before it. The
 original bounds its output by counting lines; the engine uses an insert stack
 with a character and step budget so that a self-referencing string cannot run
-away. View descriptions shown by `show.obj` get the same formatting.
+away. View descriptions shown by `show.obj` get the same formatting and open in
+the same centered window.
 
 String operands address a bank of 40-byte slots. Only `parse` checks the slot
 number; every other string command uses the computed address unchecked, and
@@ -482,8 +483,8 @@ Advanced… → Sound chip**.
   and opening the save or restore selector all stop the sound first.
 - Clearing flag 9 (sound on) stops the tune at the next tick rather than muting
   it.
-- Notes fade through an attenuation envelope. KQ1 2.917 uses a 68-step envelope;
-  the measured v3 builds use a slower 78-step one. The volume adjustment in v23
+- Notes fade through an attenuation envelope: 68 steps in the 2.903 to 2.936
+  builds, a slower 78 steps in every 3.002 build. The volume adjustment in v23
   applies only while the envelope is still moving, and its arithmetic is signed
   byte arithmetic, including overflow into neighbouring register bits.
 - A rest note (tone 0) makes the original emit zero bytes to the chip. The
@@ -910,10 +911,13 @@ has changed, the next tick starts a fresh pass in the same room with the same
 variables. After five seconds without a sound to wait for, the page names the
 outermost LOGIC that repeats. A healthy pass can be named too: polled slowly, one
 that plays many short sounds starts the next before each poll ends. So the name
-changes nothing in the game. Create opens from Play and runs that same game on, and
-Play takes it back, inside the pass or where the pass returned. If an edit has ended
-the pass, Play goes on from the moment Create opened, without the pass. A text screen
-or a window left up keeps no such moment, so after that edit Play asks for a restart.
+changes nothing in the game. Create opens on the game as it stands, and Play returns
+to the moment Create opened, whatever happened in Create: the player's variables are
+kept and a fresh pass starts in the same room. What the first pass did before it
+repeated can therefore happen twice. The return saves no progress until the game
+reaches its next boundary, so a reload of a game that is stuck again opens the
+progress from before the first pass. A text screen or a window left up keeps no
+such moment, so Play asks for a restart.
 
 **Tests:** [unending-pass.test.ts](../test/unending-pass.test.ts) (the pause, the
 sound wait and edits),
@@ -1751,7 +1755,7 @@ directly off the machine code; each entry names the finding it settles.
   `[si+0x14]`); unit stores write `movefreq`, `moveclk`, `stepsize`, `cyclefreq` and `cycleclk`
   (five byte stores on PC, five word stores on Amiga); `x`, `y` and `dir` are preserved. IIgs
   `1.014` (`seg2+0x0046..0x009a`, record stride `0x30`) is from the earlier pass and was not
-  re-verified. Engine: `profile.newRoomPreservesReposAndCycleDelay` is `true` for every profile.
+  re-verified. Engine: every profile keeps the two flags.
 
 - **F-motion-12 (fact; engine matches on valid placement; documented divergence on unusual input when no legal position exists).**
   `FindPosn` (`2.936` kq3 `0x593a`): if `y <= horizon` and `!IGNRHRZ`, sets
@@ -2183,8 +2187,8 @@ differs from it only in relocated data operands.
   coordinates. `2.001` keeps the entry on the stack (`[bp-0x2b]`) and stores the packed byte
   before the low-nibble test; the other builds use a global entry. Correction: the earlier text
   of "Original add.to.pic control box" said `2.440` calls ObjInPic without FindPosn; `2.440`
-  calls FindPosn at `0x2d25` before ObjInPic at `0x2d4b`. Engine: `profile.addToPicRelocation`
-  is `true` for every profile.
+  calls FindPosn at `0x2d25` before ObjInPic at `0x2d4b`. Engine: every
+  profile relocates the cel.
 - **F-VIEWS-04 (fact on PC and Amiga; engine matches).** add.to.pic packing. Both handlers of
   every PC build pack `margin` with `mov cl,0x4 / shl ax,cl / or [pri],al`, a byte store, so
   `pri = (pri & 0xff) | ((margin & 0x0f) << 4)`; Amiga does the same with
@@ -2195,7 +2199,7 @@ differs from it only in relocated data operands.
   `andi.w #$f,d0 / bne / or.w d1,$3c(a0)` at
   `+0x031c`) before calling InsertObj. `2.001` ObjInPic (`0x532a`) calls InsertObj (`0x524f`)
   first and has no substitution, so priority `0` draws at priority `0`. Engine:
-  `profile.addToPicPacking` is `true` for every profile, and `2.001` skips the substitution.
+  every profile packs the byte, and `2.001` skips the substitution.
 - **F-VIEWS-09 (fact on PC and Amiga; engine matches).** Box gate: the only skip condition is
   the packed value `> 0x3f` (PC `cmp byte [bp+0x24],0x3f` then an unsigned branch to the exit,
   `ja` on 2.936 and `jna` over the return on 2.001 and 2.089; Amiga `cmpi.w #$3f,$3c(a0); bhi`), so
@@ -2207,7 +2211,7 @@ differs from it only in relocated data operands.
   65,536 iterations. Amiga `subq.w #$1,d2` (`+0x038c`) and `subq.w #$2,d2 / bmi.w` (`+0x03d4`)
   skip the interior top span when `width <= 2`. The IIgs signed skip (`main+0x1327`) was not
   re-verified. Engine: the 8086 `LOOP` wrap runs when
-  `profile.addToPicPacking && profile.presentation === "pc"`; Amiga and IIgs skip the interior top
+  `profile.presentation === "pc"`; Amiga and IIgs skip the interior top
   span when `width <= 2`.
 - **F-picture-06 (fact on PC and Amiga; engine matches).** Box geometry: the blit runs first,
   then the gate. Height: a counter starts at 1 and walks up from row `y - 1` while
@@ -2487,8 +2491,9 @@ box at 0x1f70. The `print` handler at 0x1e8e calls the same routine with a
 looked-up message, and that routine's window builder at 0x201e runs its text
 through the formatter at 0x21c9. Fact: a view description receives the same
 `%` expansion as a printed message. Gold Rush's bank statement relies on it to
-show the account number held in a variable. v2 images were not inspected; the
-engine applies the formatting to every profile by inference.
+show the account number held in a variable. `print` and `show.obj` share the
+message box in every other local build too (`F-VIEWS-13`), so the engine formats
+descriptions on every profile.
 
 **Tests:** [opcodes.test.ts](../test/opcodes.test.ts).
 
@@ -2586,13 +2591,48 @@ Amiga InsertObj is `h112+0x0000` (`2.082`) / `h149+0x0000` (`2.176..2.333`).
   | 3.002.102/107 | `0x6323` | `0x642f`     |
   | 3.002.149     | `0x6272` | `0x6360`     |
 
-  On `2.089`, `2.230` and `2.272` the action handler is ShowObj itself; on `2.411` and later the
-  handler (for example `0x5ebf` on `2.936`) calls it. `2.001` was located by the instruction
-  pattern only. With `vdesc == 0` ShowObj prints the
+  On `2.001..2.272` the action handler is ShowObj itself; on `2.411` and later the
+  handler (for example `0x5ebf` on `2.936`) calls it. With `vdesc == 0` ShowObj prints the
   NUL-terminated bytes at offset 0 of the view header. The Amiga and IIgs ShowObj addresses of the
-  earlier pass did not survive re-checking (`h138` is a BSS hunk on `2.176`) and are removed; the
-  Amiga and IIgs behavior was not re-verified. Engine: `profile.showObjUncheckedDescOffset` is
-  `true` for every profile.
+  earlier pass did not survive re-checking (`h138` is a BSS hunk on `2.176`) and are removed;
+  `F-VIEWS-13` has the right ones. The missing test for zero was not re-verified there. Engine:
+  every profile prints them.
+
+- **F-VIEWS-13 (fact on PC, Amiga and IIgs; engine matches).** The description window is centered,
+  exactly where `print` would put the same text. ShowObj passes only the text to the message box
+  that the `print` handler calls. The box's window builder centers (`F-text-04`) unless a stored
+  row or column differs from `-1`. Those words ship as `-1`, and only the shared routine behind
+  `print.at` and `print.at.v` writes them: it sets them, calls the box and puts `-1` back. `2.001`
+  has no such words, and its builder (`0x1b41`) always centers.
+  Releases 1.2.5 to 1.3.4 put the window's first text row two rows below the picture's top row.
+  Their recordings hold a check value of that text and the clicks that closed the window, so
+  replay also accepts the window there.
+
+  | Build              | Call in ShowObj | Message box   | Row word          | Read by the builder |
+  | ------------------ | --------------- | ------------- | ----------------- | ------------------- |
+  | 2.001              | `0x57f2`        | `0x1b15`      | none              | centers at `0x1be8` |
+  | 2.089              | `0x57c5`        | `0x1ba9`      | `DS:0x0a97`       | `0x1cfa`            |
+  | 2.230              | `0x57ba`        | `0x1aeb`      | `DS:0x0a9b`       | `0x1c3c`            |
+  | 2.272              | `0x5826`        | `0x1b87`      | `DS:0x0b73`       | `0x1cd8`            |
+  | 2.411              | `0x5dd4`        | `0x1c95`      | `DS:0x0ce3`       | `0x1e16`            |
+  | 2.439              | `0x5dfe`        | `0x1ca3`      | `DS:0x0ce3`       | `0x1e24`            |
+  | 2.440              | `0x5e06`        | `0x1cab`      | `DS:0x0ce3`       | `0x1e2c`            |
+  | 2.903              | `0x5f12`        | `0x1ce1`      | `DS:0x0d03`       | `0x1e62`            |
+  | 2.915              | `0x5f11`        | `0x1ce6`      | `DS:0x0d03`       | `0x1e67`            |
+  | 2.917              | `0x5f25`        | `0x1ce8`      | `DS:0x0d03`       | `0x1e69`            |
+  | 2.936              | `0x5fed`        | `0x1ce8`      | `DS:0x0d0b`       | `0x1e69`            |
+  | 3.002.086          | `0x6426`        | `0x1fa1`      | `DS:0x0d41`       | `0x2122`            |
+  | 3.002.102/107      | `0x6435`        | `0x1fb7`      | `DS:0x0d54`       | `0x2138`            |
+  | 3.002.149          | `0x6366`        | `0x1f70`      | `DS:0x0b18`       | `0x20ea`            |
+  | Amiga 2.082        | `h106+0x18a`    | `h40+0x150`   | `h41+0x4`         | `h40+0x2fa`         |
+  | Amiga 2.176, 2.202 | `h142+0x1c6`    | `h57+0x150`   | `h58+0x4`         | `h57+0x33c`         |
+  | Amiga 2.310..2.333 | `h142+0x1be`    | `h57+0x150`   | `h58+0x4`         | `h57+0x344`         |
+  | IIgs 1.014         | `seg2+0x5be2`   | `seg2+0x2239` | `~globals+0x159a` | `seg2+0x2b36`       |
+
+  Engine: `showObj` places its window with the same call as `print`, so it follows each profile's
+  own formula.
+  **Tests:** [text-surface.test.ts](../test/text-surface.test.ts),
+  [opcodes.test.ts](../test/opcodes.test.ts).
 
 ### Original string slot addressing
 
@@ -2746,8 +2786,8 @@ Static disassembly of KQ1 2.917, KQ4 3.002.086 (body offsets) and GR1
     42-byte buffers: Enter copies INLINE→PREVLINE then Parses INLINE; echo.line
     appends `PREVLINE[editLen..]` onto INLINE; cancel.line emits physical backspaces until
     editLen==0. Engine: the editor applies each profile's exact capacity formula
-    across all twenty profiles (fields `originalInputCapacity`, `inputLineEditCap`,
-    and `inputWidthActions`).
+    across all twenty profiles (fields `inputLineEditCap` and
+    `inputWidthActions`).
 - **F-Parser-07 (fact; engine matches).** Dictionary lookup (PC `FindWord`:
   `2.001` `0x1961`, `2.089` `0x192a`, `2.230` `0x186c`, `2.272` `0x190a`,
   `2.411` `0x1a18`, `2.439` `0x1a26`, `2.440` `0x1a2e`, `2.903` `0x1a64`,
@@ -2868,7 +2908,7 @@ profiles) selects space-only vs separator/ignored-punctuation`MakeLine`normaliza
   IIgs `1.014` `seg2+0x1727`): key `13` on an empty line is silently consumed
   (no parse; `v19 = 13` was already stored by the caller, so the observable
   state matches the engine). Backspace at empty is a silent no-op with `v19 = 8`
-  visible to scripts (matching `keyByteStoredBeforeEdit: true`). Key `10` is
+  visible to scripts. Key `10` is
   dropped. No PC `EditLine` tests the key word's high byte; no image contains a
   `test byte [bp+5],0xff` guard. The default case
   (`cmp di,[count]; jna; or si,si; jz; inc count; mov [buf+bx],al`: `2.001`
@@ -2970,13 +3010,29 @@ execution confirms the effect. With duration 120, control 0x90, device 1, v23=3:
 Noise-only duration 2, tone 0xe001, control 0xf0 and v23=3 emits attenuation
 0xf0 in every measured original, versus 0xf3 in the pre-audit engine.
 
+The other builds with this player hold one of the same two tables. Starting a
+sound loads the table's address into four channel pointers
+(`mov ax,table / mov di,pointers / mov cx,4 / rep stosw`), and the bytes there,
+through the 128, are identical to KQ1's or to MH1's (static reading):
+
+| Build                | `mov ax,table` | Table (DS) | AGIDATA.OVL | Same bytes as |
+| -------------------- | -------------- | ---------- | ----------- | ------------- |
+| PQ1 2.903            | 0x7edd         | 0x178c     | `df46a3f1…` | KQ1           |
+| MUMG 2.915           | 0x7edc         | 0x17ae     | `067bf5c9…` | KQ1           |
+| KQ3 2.936, SQ2 2.936 | 0x7fb7         | 0x17b8     | `b145061a…` | KQ1           |
+| KQ4 3.002.086        | 0x83f6         | 0x1828     | `9738d643…` | MH1           |
+| DEMOPAC4 3.002.102   | 0x840e         | 0x183a     | `1251a536…` | MH1           |
+
+KQ4's player (`0x845b` on) is MH1's instruction for instruction over 260
+instructions; only addresses differ.
+
 **Engine mapping:** the interpreter profile selects the envelope, and that
-selection sets both playback and snapshot index bounds. KQ1's shape is
-preserved; the measured v3 families are mapped explicitly rather than replacing
-every common-profile table. v23 applies inside the active-envelope/non-hold
-branch; the later Tandy adjustment branch is unchanged. Tests cover the table
-above and snapshot restoration across ticks 67/68 and 77/78. Broader profile
-claims need additional evidence. The v3 expectation was observed failing on KQ1,
+selection sets both playback and snapshot index bounds. Every PC 3.002 profile
+uses the 78-entry table and the other profiles of this player the 68-entry one.
+v23 applies inside the active-envelope/non-hold branch; the later Tandy
+adjustment branch is unchanged. Tests cover the table above and snapshot restoration across ticks 67/68 and 77/78. A session saved on
+3.002.086 while a note faded under the shorter table goes on from the same step
+of the longer one. The v3 expectation was observed failing on KQ1,
 exposing this real profile distinction; the final profile-specific probe passes
 all three.
 
@@ -3089,7 +3145,7 @@ Static disassembly of KQ2 2.411, LSL1 2.440 and XMAS 2.272 (`a0c26b5d…`).
   Error(9, n) — the previous sound is already stopped and the new done flag is
   already cleared when the fault fires. Engine: the sound() handler stops the
   interrupted sound and clears the new done flag before the resource lookup
-  can fault across all twenty profiles (field `soundStopsBeforeFault`).
+  can fault across all twenty profiles.
 - **F-SOUND-05 (fact; engine matches).** PC-speaker path (2.411 kq2
   0x7D19/0x7D59, 2.440 lsl1 0x7E42, 2.272 xmas 0x765D): divisor =
   12×(((b2&0x3F)<<4)+(b1&0xF)) built as ×4+×8; rest is cl==0x9F → port 0x61
@@ -3765,7 +3821,7 @@ Static disassembly of the decoded KQ3 2.936 image, MH1 3.002.107 and GR1
   `2.082..2.333`, and IIgs `1.014` call `WriteCur` unconditionally at the tail
   (PC `2.001` omits `WriteCur`). Engine: `confirmSessionAction` leaves
   `editLine` untouched around the confirmation window and clears it only in
-  `restart()` when the prompt is accepted (field `originalRestartRestore`);
+  `restart()` when the prompt is accepted;
   `confirmCursor` is `"erased"` only on the Amiga profiles, so on PC and IIgs
   the cursor stays visible through the prompt and the original's conditional
   `WriteCur` is not reproduced. Whether the original's accepted `CancelLine`
@@ -3840,8 +3896,8 @@ game, or continue?"` (`h3+0x00`) with gadget labels `"Quit"`/`"Continue"`
   `"Quit the game, or continue?\n\n\nQuit               Continue"` on Amiga
   profiles, and the PC Enter/Escape strings otherwise, with Enter accepting
   and Escape cancelling across all profiles while neither f15 nor v21 applies
-  (F-persistence-prompt-modes; fields `originalRestartRestore`,
-  `exitAlwaysImmediate` and `confirmPromptModes`). The IIgs dialog's button geometry is not
+  (F-persistence-prompt-modes; fields `exitAlwaysImmediate` and
+  `confirmPromptModes`). The IIgs dialog's button geometry is not
   established, so its labels are plain text with no click targets.
 - **F-persistence-prompt-modes (fact; engine matches).** The restart and quit
   confirmations call the shared message routine `print` uses, so f15 and v21
@@ -4060,15 +4116,15 @@ differences and otherwise inherits the earliest documented contracts:
   `0x0107..0x017f`, with `winBot = 19` at `DS+0x0c31` compared against `0x12 = 18` lines at
   `0x1b87`/`0x1be8`, inclusive fill `x in [8*col - 10, 8*(col + cols) + 9]`,
   `y in [8*row - 5, 8*(row + rows) + 4]`, and 2×1 red bars inset `(2, 1)` px);
-  `preLogicDirectionMirror: false` (`0x013c..0x0159`); `defaultScriptBufferPairs: 50` and
-  `scriptSizeResetsSequence: true` (`0x685c`); `keyByteStoredBeforeEdit: true` (`0x31f9`);
-  `keypadWordsNormalized: true` (`0x33cc`); `modalDismissalKeys: "enter-escape"` (`0x41ec`);
-  `inventoryListEndsOnAnyEvent: true` (`0x30b4`); `originalTextWindows: true` (`0x1ee9`);
-  `parserStopsAtTenthWord: true` (`0x0767`); `originalInputCapacity: true` and
+  `preLogicDirectionMirror: false` (`0x013c..0x0159`); a 50-pair script buffer that
+  `script.size` resets (`0x685c`); v19 written before the line editor (`0x31f9`);
+  `keypadWordsNormalized: true` (`0x33cc`); messages dismissed by Enter or Escape only (`0x41ec`);
+  an inventory list that any event ends (`0x30b4`); the shared message-window text rules (`0x1ee9`);
+  `parserStopsAtTenthWord: true` (`0x0767`);
   `inputLineEditCap: "early-35"` (`0x3376`, fixed cap `0x23 = 35`);
-  `originalRestartRestore: true` and `restoreRewritesMachineState: false`
+  the shared restart and restore contract with `restoreRewritesMachineState: false`
   (`0x2176`, `0x21e8`); and
-  `soundStopsBeforeFault: true` (`0x4943`); the game's logic bytecode decodes completely within
+  `sound()` stopping the old sound before its lookup can fault (`0x4943`); the game's logic bytecode decodes completely within
   the earliest operand grammar.
 - Earlier 2.089-family baseline: pre-existing profile fields not re-probed in this audit (exit operand
   count, string slots, key-map capacity, save block layout and block count) retain the earliest
@@ -4348,7 +4404,7 @@ ax,[si+2]`; `A2 1C 00 mov [0x1c],al`; `83 3E D3 05 00 cmp word [0x5d3],0`;
   `lda $02,s; sep #$20; sta $0302f1` before `lda $0131; beq`). Editing keys
   therefore reach v19 on every profile. Engine: the key byte lands in v19
   before the acceptance gate and before the line editor consumes it across all
-  twenty profiles (field `keyByteStoredBeforeEdit`).
+  twenty profiles.
 - **F-IN-03 (fact; engine matches).** have.key (3.002.102 demopac4 0x0C13 /
   3.002.107 mh1 0x0C13 / 2.936 kq3 0x09BE): truth test and v19 store are on
   the LOW byte (`test al,al`). Extended words (F1=0x3B00) have AL=0 → false,
@@ -4449,7 +4505,7 @@ ax,[si+2]`; `A2 1C 00 mov [0x1c],al`; `83 3E D3 05 00 cmp word [0x5d3],0`;
     (one byte) on `2.917`, `2.936`, `3.002.086` and IIgs, `set` on
     `3.002.102` and later, and `noop` on `amiga-2.310..2.333`. While the gate is
     nonzero, the host posts the release when a direction key or touch direction
-    is released. `hasKeypadStop` ignores Keypad 5 on `2.001`, `2.089` and
+    is released. `keypadStop` ignores Keypad 5 on `2.001`, `2.089` and
     `2.230`.
 - **F-IN-08 (fact; engine matches).** Modal acknowledgement keys (PC ChkAcAb:
   2.001 0x41ec, 2.089 0x44b7, 2.230 0x443f, 2.272 0x44ab, 2.411 0x44ca, 2.440
@@ -4460,12 +4516,11 @@ ax,[si+2]`; `A2 1C 00 mov [0x1c],al`; `83 3E D3 05 00 cmp word [0x5d3],0`;
   print/show.obj/show.pri/save/restore modals funnel to WaitAcAb → ChkAcAb: CR
   (`0x0d`) → accept(1), ESC (`0x1b`) → abort(0) (after `GetKey`'s
   `ButtonToChar` normalization); every other key and all non-CHAR
-  events return `-1` and are ignored — Space does NOT dismiss
-  (`modalDismissalKeys: "enter-escape"`). v21≠0 on the print path swaps the bare
+  events return `-1` and are ignored — Space does NOT dismiss. v21≠0 on the print path swaps the bare
   wait for a sysTimer deadline loop (e.g. PQ1 2.903 `AGI` `db97accc…` ChkAcAb
   0x45EF / WaitAcAb 0x4617 / timed wait 0x6062; IIgs 1.014 `seg2+0x2be6` calls
   `WaitAcAb` at `seg2+0x0bc0`). Engine: modals dismiss on Enter/Escape only
-  across all twenty profiles (`modalDismissalKeys: "enter-escape"`), with the
+  across all twenty profiles, with the
   v21 deadline on the print path.
 - **F-IN-11 (fact; engine matches).** Pointer acknowledgement. Amiga `2.082`
   left-button handling at `h78+0x25c` (`cmpi.w #$68; cmpi.l #1,h129`) posts
@@ -4492,8 +4547,9 @@ ax,[si+2]`; `A2 1C 00 mov [0x1c],al`; `83 3E D3 05 00 cmp word [0x5d3],0`;
   incl. low-byte-0 words, navigation, controllers, joystick) dismisses it. Only
   the f13-set interactive path normalizes keys and filters CR/ESC/DIR. Engine:
   the acknowledgement-only list closes on any queued event across all twenty
-  profiles (`inventoryListEndsOnAnyEvent: true`), while the interactive path
-  keeps the CR/ESC/DIR filter.
+  profiles, while the interactive path
+  keeps the CR/ESC/DIR filter. On the PC profiles the app also closes the acknowledgement-only
+  list with a mouse click, as it does a message window; the interactive one stays open.
 - **F-IN-15 (fact; engine matches on verified profile `2.936`).** Menu Home/End (2.936 kq3 DoMenu
   0x9517): value 8 loads menuBase (root heading) and value 6 loads
   menuBase->prev (rightmost) UNCONDITIONALLY — disabled edge headings are
@@ -4634,9 +4690,22 @@ read byte-exact from the hash-pinned data segments.
   when col ≥ width the last space is overwritten with '\n' (space consumed,
   excluded from maxLength) and all leading spaces of the continuation are
   stripped; no space on the line → '\n' inserted at the width (hard split).
-  Escape char is a global (e.g. kq3 DS:0xD0D, default '\\'; show.obj sets '@').
   Engine: wrapLines consumes the break space and strips continuation spaces the
-  same way across all twenty profiles (field `originalTextWindows`).
+  same way across all twenty profiles.
+- **F-text-12 (fact on PC from 2.089; engine matches there).** The formatter copies the
+  character after an escape character as it stands, so `100\%` prints as `100%` and `\|` as `|`.
+  The test comes before the one for `%`:
+  `mov al,[si] / cmp al,[escape] / jnz / inc si / mov al,[si] / mov [di],al` at 2.089 `0x1e44`, 2.230 `0x1d86`, 2.272 `0x1e22`, 2.411 `0x1f76`,
+  2.439 `0x1f84`, 2.440 `0x1f8c`, 2.903 `0x1fc2`, 2.915 `0x1fc7`, 2.917 and 2.936 `0x1fc9`,
+  3.002.086 `0x2282`, 3.002.102/3.002.107 `0x2298` and 3.002.149 `0x2237`. The byte ships as a
+  backslash (2.936 `DS:0x0d15`). Three routines set it to `@` while they show a message that
+  holds a file path: restore, save and the "Can't find" prompt (2.936 `0x252f`, `0x2769`,
+  `0x314c`). 63 messages of Police Quest 1 hold the escape, and a few of Gold Rush, Space Quest
+  1 and Space Quest 2. The evidence covers the PC builds above only. The pattern was not found
+  in 2.001, and the Amiga and the IIgs were not read, so those profiles print the backslash
+  (`messageEscape`). A message that ends in a backslash is not probed; the engine prints it.
+  Releases up to 1.3.4 printed every backslash, so replaying a recording leaves the text out of
+  its check while such a message may be on the screen.
 - **F-text-02 (fact; engine matches).** Status line (PC WriteStatus: 2.001
   0x2e2e, 2.089 0x2dee, 2.230 0x3169, 2.272 0x31f7, 2.411 0x33dd, 2.440 0x33eb,
   2.903 0x34b6, 2.917/2.936 0x34bd, 3.002.086 0x385a, 3.002.102/3.002.107
@@ -4654,7 +4723,7 @@ read byte-exact from the hash-pinned data segments.
     trailing spaces) and col 30 `printf("Sound:%s", "on "/"off")` with `"on "`
     space-padded.
     Engine: the text-surface status line renders each profile's exact format
-    (fields `originalTextWindows` and `statusLineFormat`).
+    (field `statusLineFormat`).
 - **F-text-03 (fact; engine matches).** Message window (`WindowNoWait` and
   `OpenWndw` across all twenty binaries): interior `SetTextAtr(0, 15)`; the box
   spans `H = 8·rows+10` scanlines (`200`-space) by `W = 4·cols+10` logical X
@@ -4709,8 +4778,8 @@ maxLength) >> 1` (`shr` = floor; slack non-negative via the verbose gate);
   engine centering matches. `print.at` row/col overrides are stored VERBATIM
   (`picTop` still added to row) with no clamping — off-screen overrides write
   outside the window bounds rather than shifting to fit. Engine: `print.at`
-  overrides are stored verbatim with `picTop` added across all twenty profiles
-  (field `originalTextWindows`); when a script passes off-screen `print.at`
+  overrides are stored verbatim with `picTop` added across all twenty profiles;
+  when a script passes off-screen `print.at`
   coordinates, `writeModalWindow` wraps horizontally past column `39` (`col >=
 40` advances `row += 1, col = 0`) and caps vertical advancement at row `24`
   (`row >= 24` stays on row `24`), matching `PutChar` / `SetCurPos`, while the
@@ -4733,7 +4802,7 @@ maxLength) >> 1` (`shr` = floor; slack non-negative via the verbose gate);
   `"Message too verbose:\n\n\"%s...\"\n\nPress ESC to continue."`, then
   re-formats; `_Print` also aborts expansion past the line cap. Engine:
   overflow triggers the same 20-char verbose substitution and reformat across
-  all twenty profiles (fields `originalTextWindows` and `windowFrameGeometry`).
+  all twenty profiles (field `windowFrameGeometry`).
 
 ### Original picture drawing and fill
 
@@ -4790,7 +4859,7 @@ DrwPicNC loop `h102+0x0052` (`2.082`) / `h152` (`2.176..2.333`), clrScreen `h114
   build sets `showPri = 1`, calls BackToScrn, waits (`WaitAcAb`), sets `showPri = 0` and calls
   BackToScrn again, with no CloseWindow (`2.936` `0x7320..0x732f`). The Amiga and IIgs addresses
   of the earlier pass were not re-verified (`h177` is an empty data hunk on `2.176`) and are
-  removed. Engine: `profile.showPriScreenPreservesWindow` is `true` for every profile.
+  removed. Engine: the text window stays open on every profile.
 - **F-picture-09 (fact on PC and Amiga; engine matches).** Picture core:
   - clrScreen stores `0x3480` words (`26,880` bytes) with `rep stosw` on PC
     (`mov cx,0x3480`) and `0x1a40` longwords on Amiga (`move.w #$1a3f,d0` loop); the fill value
@@ -5123,8 +5192,7 @@ IIgs `~globals`.
   (allocated at `scriptSize * 2` bytes by `InitScript`), and any larger runtime
   capacity arrives through game-side `script.size` calls (`F-timing-02` /
   `F-OPCORE-03`), not the default. Engine: the default script buffer holds the
-  shipped 50 pairs across all twenty profiles (field
-  `defaultScriptBufferPairs: 50`).
+  shipped 50 pairs across all twenty profiles.
 - **F-timing-02 / F-OPCORE-03 (fact; engine matches).** `script.size` `0x8e`
   (PC handler: `2.001` `0x685c`, `2.089` `0x6b2f`, `2.230` `0x6adc`, `2.272`
   `0x6b78`, `2.411` `0x6da8`, `2.439` `0x6ef4`, `2.440` `0x6ea3`, `2.903`
@@ -5137,8 +5205,7 @@ IIgs `~globals`.
   `AllInBack` — a recorded-pair reset plus update-list refresh, not a bare
   capacity store. Engine: `script.size` stores the capacity, resets the
   recorded pair sequence and restores/re-stamps the update lists in the
-  original's order across all twenty profiles (field `scriptSizeResetsSequence:
-true`).
+  original's order across all twenty profiles.
 - **F-OPCORE-02 / F-PROFILES-01 (fact; engine matches for games/gr1).** Gold
   Rush room alias (gr1 3.002.149, NewRoom body 0x1A0A): the room operand is
   stored to var[0] unaliased (`mov [0x9],al` at 0x1A93) and passed raw to the
@@ -5575,7 +5642,6 @@ behavior were confirmed independently at the addresses given (**fact**):
 | 2.176, 2.202, 2.31x  | `patternProfile`             | `short-r1`, `center-row-320`          | [Original Amiga and IIgs pattern brushes](#original-amiga-and-iigs-pattern-brushes)                                                                          |
 | all                  | `windowFrameGeometry`        | `amiga`                               | `OpenWndw` (Sierra h71+0x0, 2.176+ h97+0x0) draws inclusive `RectFill` (`8·cols+21` × `8·rows+11`) and 1-px red frame                                        |
 | all                  | `keypadWordsNormalized`      | false                                 | `ButtonToChar` (`Sierra h76+0x28e..0x2ae`, `2.176+ h103+0x2a4..0x2c4`) maps `0x0101/0x0301 -> 0x0d` and `0x0201/0x0401 -> 0x1b` without PC keypad scan words |
-| all                  | `modalDismissalKeys`         | `enter-escape`                        | `ChkAcAb` (Sierra h77+0x84, 2.176+ h105+0x84) accepts only `0x0d` and `0x1b`                                                                                 |
 | all                  | `inputLineEditCap`           | `prompt-40`                           | `EditLine` (Sierra h63+0x136, 2.176+ h85+0x13c) uses `min(var[24], 40 - strlen(s0) - (promptByte != 0))`                                                     |
 | all                  | `presentation`               | `amiga`                               | [Amiga screen, font and pointer](#amiga-screen-font-and-pointer): screen title status line, ROM font, own pointer                                            |
 | 2.082, 2.176+, 2.31x | `palette`                    | `amiga-2.082`, `amiga`, `amiga-2.31x` | the 16×3 nibble table each build loads with SetRGB4 (same section)                                                                                           |
@@ -5590,7 +5656,14 @@ never run there: `menuInteractionGate`, `releaseGateAction`,
 `inputWidthActions` on 2.082. `closeWindowClearsInputWidth` has no input-width
 state to clear on any Amiga build (0xa3/0xa4 are stubs or absent).
 
-The same scan verified all other fields on the six Amiga executables: `roomAliases`
+The same scan verified what every build shares on the six Amiga executables: v19
+written before the line editor (h63+0x8c / h85+0x92), messages dismissed by Enter
+or Escape only (`ChkAcAb`, h77+0x84 / h105+0x84), an inventory list that any event
+ends (h59+0x154 / h82+0x192), the message-window text rules (h40 / h57), the
+50-pair script buffer that `script.size` resets (h116 / h160), the typing limit
+(h63+0x136 / h85+0x13c), `sound()` stopping the old sound first (h97+0x3e /
+h135+0x54), and restart and restore (h45/h47 and h63/h65). It also verified all
+other fields: `roomAliases`
 null (no 0x7e..0x80 compare in `new.room`), `wordSequenceTailTerminator` true
 (`cmpi.w #$270f`, h17+0x55c / h23+0x268), `positionActionOrder`
 store-together (h125+0x0 / h171+0x0), `earlierPartitionOrder` drawing-key, `packedViewLoopHeader`
@@ -5598,14 +5671,8 @@ false (a u16be loop-offset table), `clampExactZeroLeftBoundary` false (a
 strict negative test, h127+0x168), `preLogicDirectionMirror` false on 2.082
 (h5+0x01f0..0x022e runs `GetObjDirs` before the ego↔`v6` mirror) and true on
 2.176..2.333 (h6+0x0206 / h6+0x0246 runs the mirror before `GetObjDirs`),
-`keyByteStoredBeforeEdit` true (h63+0x8c / h85+0x92),
-`inventoryListEndsOnAnyEvent` true (h59+0x154 / h82+0x192),
-`originalTextWindows` true and `statusLineFormat` `common` (h40 / h57, h62 /
-h84), `defaultScriptBufferPairs` 50 and `scriptSizeResetsSequence` true (h116 /
-h160), `parserStopsAtTenthWord` true (h19+0x7c / h25+0x7c..0x80),
-`originalInputCapacity` true (h63+0x136 / h85+0x13c),
-`soundStopsBeforeFault` true (h97+0x3e / h135+0x54),
-`originalRestartRestore` true and
+`statusLineFormat` `common` (h62 / h84),
+`parserStopsAtTenthWord` true (h19+0x7c / h25+0x7c..0x80),
 `restoreRewritesMachineState` false (h45/h47 and h63/h65), 2.082's `targetMotionDeferred` true,
 `inventorySelector` false, `pictureMaxCommand` 0xf8 and `patternProfile`
 none, and on 2.31x `menuInputAction`, `releaseGateAction`,
@@ -7435,17 +7502,15 @@ false, `targetMotionDeferred` false, `inventorySelector` true,
 `clampExactZeroLeftBoundary` false, `pictureMaxCommand` 0xfa,
 `restartPromptBypassedByF16` true (flag 16 tested before the prompt),
 `saveBlock3Xor` false (the save writer never calls `encryptseg`),
-`preLogicDirectionMirror` true (`main+0x0386..0x03c4`),
-`defaultScriptBufferPairs` 50 and `scriptSizeResetsSequence` true
-(`seg2+0x3d36`), `keyByteStoredBeforeEdit` true (`seg2+0x1113`),
-`modalDismissalKeys` `enter-escape` (`ChkAcAb` `seg2+0x0b79..0x0bbf`),
-`inventoryListEndsOnAnyEvent` true (`statusseg+0x0206`),
-`originalTextWindows` true (`seg2+0x2bcb..0x2c13`) and `statusLineFormat` `common`
-(`statusseg+0x07a1..0x0861`),
-`parserStopsAtTenthWord` true (`main+0x1f35`), `originalInputCapacity` true
-(`seg2+0x16f8..0x1726`), `originalRestartRestore` true
-(`restart.game` `seg2+0x0311`, `restore.game` `seg2+0x0000`), and `soundStopsBeforeFault` true
-(`soundseg+0x004a`).
+`preLogicDirectionMirror` true (`main+0x0386..0x03c4`), `statusLineFormat`
+`common` (`statusseg+0x07a1..0x0861`) and `parserStopsAtTenthWord` true
+(`main+0x1f35`). It also confirmed what every build shares: the 50-pair script
+buffer that `script.size` resets (`seg2+0x3d36`), v19 written before the line
+editor (`seg2+0x1113`), messages dismissed by Enter or Escape only (`ChkAcAb`
+`seg2+0x0b79..0x0bbf`), an inventory list that any event ends
+(`statusseg+0x0206`), the message-window text rules (`seg2+0x2bcb..0x2c13`),
+restart and restore (`restart.game` `seg2+0x0311`, `restore.game`
+`seg2+0x0000`) and `sound()` stopping the old sound first (`soundseg+0x004a`).
 `soundEnvelope` is inert: the IIgs driver has no Paula envelope.
 
 ### Tandy PSG clock
@@ -8188,6 +8253,46 @@ rerun as new discoveries.
 | Follow retries and older profiles      | The movement audit executes signed retry edges and stationary RNG rejection/call counts across the listed v2/v3 builds. Earlier profiles absent from that matrix remain unverified; no new profile distinction was inferred.                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Chip and device semantics              | [Original sound execution](#signed-adjustment-and-device-2-edges) covers byte arithmetic and device-2 edges in four builds. TI documentation establishes programming formats, but zero-divisor and undocumented continuation behavior across chip variants still require independent hardware evidence.                                                                                                                                                                                                                                                                                                                                                                               |
 | Rare edge behaviors on unusual input   | Documented divergences in `F-motion-07` (`direction > 8` table overread), `F-motion-12` (`FindPosn` spiral exhaustion), `F-motion-16` (`Error(errNum, errVal)` `longjmp` recovery and `loop == loopCnt` overread) and `F-Parser-09` (`word.to.string` index `>= 10` `DS` overread): opcode `0x74` (`word.to.string`) is absent from all 2,425 decoded `LOGIC` resources across the 25 unpacked AGI fixtures, while runtime reachability of the three motion/view edges is not established by static scan (with unreadable `LOGIC` entries and `// !!` decoding warnings listed in `F-motion-07`); safe fallbacks are kept and raw overreads / `longjmp` / hang behavior are deferred. |
+
+#### Open differences on unusual scripts and files
+
+These differences were found by reading the PC code. Each instruction was read
+again at the address given, in the builds named: 2.936 (KQ3), 2.917 (KQ1),
+3.002.086 (KQ4) or the 2.001 booter. Other builds, the Amiga and the IIgs were
+not read again, no original routine was run, and the engine column comes from
+its source. A correct script rarely meets one. Check the other builds before
+changing the engine.
+
+| Subject                                                     | Original                                                                                                                                                | Engine                                                  |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `set.view`, `add.to.pic` with a view that is not loaded     | Error 3, and nothing is loaded (2.936 `0x3aef..0x3b08`)                                                                                                 | Loads the view and adds it to the discard order         |
+| `draw.pic`, `overlay.pic` with a picture that is not loaded | Error 18 (2.936 `0x4adb..0x4aed`, `0x4b43..0x4b55`)                                                                                                     | Draws it from the game's files                          |
+| `discard.pic` with a picture that is not loaded             | Error 21 (2.936 `0x4bd6..0x4be8`)                                                                                                                       | Does nothing                                            |
+| `last.cel` before any `set.view`                            | Reads through an empty pointer (2.936 `0x3dc4..0x3dd1`)                                                                                                 | Stores 0, or view 0's last cel when that view is loaded |
+| `number.of.loops` after `discard.view`                      | Keeps the count of the discarded view (2.936 `0x3eb1`)                                                                                                  | Stores 0                                                |
+| Object numbers past the table                               | The table holds the OBJECT header's third byte plus one records; only `draw` (error 19) and `erase` (error 12) check (2.936 `0x0fe2..0x1040`, `0x0a1e`) | 256 records, all valid                                  |
+| `goto` past the end of a LOGIC                              | Runs the bytes that follow in memory (2.936 `0x2957`)                                                                                                   | Returns                                                 |
+| Controllers 50 to 255                                       | The array has 50 bytes and the test reads past it (2.936 `0x0931`, `0x4c2b`)                                                                            | 256 controllers                                         |
+| Controllers after `save.game` or a cancelled restore        | Kept; only a successful restore clears them (2.936 `0x267d`)                                                                                            | Cleared                                                 |
+| Rows cleared by `prevent.input` and `status.line.off`       | Black spaces, through BIOS interrupt 10h function 6 (2.936 `0x3884`, `0x3567`, `0x2bf5`)                                                                | Empty cells that let the picture through                |
+| `clear.lines`, `clear.text.rect`                            | In graphics mode any color but 0 fills white, and 0 fills black; the text color plays no part (2.936 `0x7739`, `0x778e`, `0x78b5..0x78c5`)              | Fills with the color given                              |
+| `show.pic` in text mode                                     | Draws the picture over the text (2.936 `0x4b87..0x4b9d`, `0x557e`)                                                                                      | Leaves the text                                         |
+| Text rows before the first `configure.screen`               | Picture at row 0, input at 23, status at 21 (2.936 `DS:0x05dd`, `0x05d5`, `0x05db`)                                                                     | 1, 22 and 0                                             |
+| `get.string` with a row of 25 or more                       | Leaves the cursor where it was (2.917 `0x0ca7`)                                                                                                         | Uses the input row, column 0                            |
+| `get.num`                                                   | Takes three digits and shows them as typed (2.917 `0x717c`, `0x0e3e`)                                                                                   | The app takes four, and shows the stored byte           |
+| Restoring an object whose view was not reloaded             | Skips it, so it keeps the pointers from the save (2.936 `0x6945..0x6975`)                                                                               | Loads the view                                          |
+| A save with a short object block                            | The remaining objects keep their state (2.936 `0x26d2..0x2713`)                                                                                         | They are reset                                          |
+| Two `set.key` mappings of one key                           | Each takes a slot (2.936 `0x4c6f..0x4c97`)                                                                                                              | The second replaces the first                           |
+| The tick count in a save                                    | Counts timer interrupts, about 20 a second, also while paused (2.936 `0x7f01`)                                                                          | Counts logic cycles, except on 2.001                    |
+| An OBJECT file stored the other way (plain or encoded)      | Always decoded (2.917 `0x0fd3`, 3.002.086 `0x1212`)                                                                                                     | Reads it whichever way its table fits                   |
+| No OBJECT file                                              | Asks for the disk again or quits (2.917 `0x312e..0x315f`)                                                                                               | Starts with 21 object records                           |
+| A damaged compressed resource                               | Unpacked unchecked; only a wrong length asks for the disk again (3.002.086 `0x0864..0x094b`, `0x32f4`, `0x3342`)                                        | Refused with an error                                   |
+| Conditions `0x10` to `0x12` on 2.001                        | Error 15 (2.001 `0x0a0e`)                                                                                                                               | Runs them                                               |
+
+A LOGIC whose code ends inside a command is not probed. From the file layout, the
+original would run on into the message table that follows the code. The engine runs
+the command without the missing bytes and returns; when it cannot, it stops and
+names the LOGIC and the byte.
 
 The shared object parameter bank at `0x27..0x2a` is already evidenced; it does
 not prove the remaining flags or full-machine save reconstruction across arbitrary games.

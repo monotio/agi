@@ -42,6 +42,7 @@ import { openViewDocument, type ViewDocument } from "../view/viewDocument.ts";
 import { applyViewEdit, type CelRef, type ViewEdit } from "../studio/view/viewOperations.ts";
 import { walkableMask } from "../runtime/walkable.ts";
 import { PictureSourceSyntaxError } from "../picture/source.ts";
+import { readableResources } from "../container/container.ts";
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "../types.ts";
 import { parseView } from "../view/view.ts";
 import { colourGrid, PICTURE_COMPARISON_LEGEND } from "./pictureFeedback.ts";
@@ -345,7 +346,7 @@ export const SELECTION_TOOLS: readonly ToolDefinition[] = [
     name: "read_edit_context",
     description: toolDescription(
       "read_edit_context",
-      "Selected editing context. What the creator selected and may let you change: the picture or view, the lens and locked planes, the selected items (ids, labels, kinds, footprints) with an annotated-source excerpt of just those items and their neighbours (1-based line numbers for setPoint, insertPoint and atLine), or the selected cels as hex rows; the cells or cels you may not change; the room context; and the `baseRevision` edit_selection needs. `images` (default true) attaches a crop of the selection and a room overview. Source is returned whole up to 65,536 characters; use `sourceOffset` with `nextSourceOffset` to read larger selections.",
+      "What the creator selected and lets you change: the picture or view, the lens and locked planes, the selected items (ids, labels, kinds, footprints) with an annotated-source excerpt of just those items and their neighbours (1-based line numbers for setPoint, insertPoint and atLine), or the selected cels as hex rows; the cells or cels you may not change; the room context; and the `baseRevision` edit_selection needs. `images` (default true) attaches a crop of the selection and a room overview. Source is returned whole up to 65,536 characters; use `sourceOffset` with `nextSourceOffset` to read larger selections.",
     ),
     parameters: parameterDescriptions("read_edit_context", {
       type: "object",
@@ -361,7 +362,7 @@ export const SELECTION_TOOLS: readonly ToolDefinition[] = [
     name: "edit_selection",
     description: toolDescription(
       "edit_selection",
-      "Selected editing context. Propose a candidate change to the selection as ordered edit operations; nothing is applied. Send `baseRevision` from read_edit_context, a one-sentence `summary`, and `pictureOps` for a picture (PICTURE editor kernel ops: moveItem itemId dx dy; setPoint line pointIndex x y; insertPoint itemId line pointIndex x y (adds a vertex to a line, polyline, polygon or rel line of the item, before the point now at pointIndex; the point count appends, on a polygon its closing edge); setItemColor itemId plane value (null value turns the plane off); deleteItem itemId; duplicateItem itemId dx dy id label; reorderItem itemId toIndex; insertShape atLine shape id label kind; insertFill atLine x y visual priority id label; insertPlot atLine pen points seed visual priority id label; setItemMeta itemId label kind locked (locked stays null: only the creator locks or unlocks items)) or `spriteOps` for a view (VIEW editor kernel ops on loop/cel: setPixels changes; fillCel x y color; recolor from to over recolorScope cels|loop|view; flipCel axis; shiftCel dx dy; resizeCel width height anchor; setTransparent color remap; addCel loop at source; deleteCel; moveCel to; unlinkMirror loop; propagate edits a shared mirror block). Unused fields are null. The ops run on a detached copy and the result is checked on decoded pixels against the selection, the locked planes, the protected cels and loops and the byte budget; a candidate that draws the same pixels as the draft is refused unless its ops are only setItemMeta, setTransparent or unlinkMirror. Returns a candidateId with a before | after | diff image and any side effects: cells of other items' output it changes (a fill that pours differently around a moved outline), reported, not refused, so you can judge them. Or a refusal naming the broken constraint: fix that and call again. Each accepted call replaces the candidate.",
+      "Propose a candidate change to the selection as ordered edit operations; nothing is applied. Send `baseRevision` from read_edit_context, a one-sentence `summary`, and `pictureOps` for a picture (PICTURE editor kernel ops: moveItem itemId dx dy; setPoint line pointIndex x y; insertPoint itemId line pointIndex x y (adds a vertex to a line, polyline, polygon or rel line of the item, before the point now at pointIndex; the point count appends, on a polygon its closing edge); setItemColor itemId plane value (null value turns the plane off); deleteItem itemId; duplicateItem itemId dx dy id label; reorderItem itemId toIndex; insertShape atLine shape id label kind; insertFill atLine x y visual priority id label; insertPlot atLine pen points seed visual priority id label; setItemMeta itemId label kind locked (locked stays null: only the creator locks or unlocks items)) or `spriteOps` for a view (VIEW editor kernel ops on loop/cel: setPixels changes; fillCel x y color; recolor from to over recolorScope cels|loop|view; flipCel axis; shiftCel dx dy; resizeCel width height anchor; setTransparent color remap; addCel loop at source; deleteCel; moveCel to; unlinkMirror loop; propagate edits a shared mirror block). Unused fields are null. The ops run on a detached copy and the result is checked on decoded pixels against the selection, the locked planes, the protected cels and loops and the byte budget; a candidate that draws the same pixels as the draft is refused unless its ops are only setItemMeta, setTransparent or unlinkMirror. Returns a candidateId with a before | after | diff image and any side effects: cells of other items' output it changes (a fill that pours differently around a moved outline), reported, not refused, so you can judge them. A refusal names the broken constraint: fix that and call again. Each accepted call replaces the candidate.",
     ),
     parameters: parameterDescriptions("edit_selection", {
       type: "object",
@@ -379,7 +380,7 @@ export const SELECTION_TOOLS: readonly ToolDefinition[] = [
     name: "withdraw_selection",
     description: toolDescription(
       "withdraw_selection",
-      "Selected editing context. Withdraw your current candidate: the creator then sees no proposal, only your reply. Call it when you conclude that no change can meet the request, or when you would tell the creator to reject your own candidate. `reason` is one sentence. A later edit_selection in this request may still propose.",
+      "Withdraw your current candidate: the creator then sees no proposal, only your reply. Call it when you conclude that no change can meet the request, or when you would tell the creator to reject your own candidate. `reason` is one sentence. A later edit_selection in this request may still propose.",
     ),
     parameters: parameterDescriptions("withdraw_selection", {
       type: "object",
@@ -743,13 +744,8 @@ function roomContext(
   const out: Record<string, unknown> = {};
   if (focus.room !== undefined) {
     try {
-      const logics = new Map<number, Uint8Array>();
-      const pictures = new Set<number>();
-      for (let num = 0; num < 256; num++) {
-        const logic = session.container.getResource("logic", num);
-        if (logic) logics.set(num, logic);
-        if (session.container.getResource("picture", num)) pictures.add(num);
-      }
+      const logics = readableResources(session.container, "logic");
+      const pictures = new Set(readableResources(session.container, "picture").keys());
       const { scans, shared } = scanContainerExits(logics, session.profile);
       const use = roomPictureUse(focus.room, { scans, shared, pictures });
       out["room"] = focus.room;

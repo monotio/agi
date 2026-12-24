@@ -158,6 +158,145 @@ for (const width of [1440, 390]) {
   });
 }
 
+for (const size of [
+  { width: 1280, height: 720 },
+  { width: 390, height: 844 },
+]) {
+  const phone = size.width === 390;
+  test.describe(`${size.width}`, () => {
+    test.use({ viewport: size, hasTouch: phone });
+    test(`the message box stays under a change that waits for Apply, and hints name this computer's keys ${phone ? "@phone" : ""}`, async ({
+      page,
+    }) => {
+      // The hints follow the computer, so this page always runs on a Windows one.
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, "platform", { get: () => "Win32" });
+        Object.defineProperty(navigator, "userAgentData", { get: () => undefined });
+      });
+      await starter(page);
+      const composer = page.getByTestId("agent-message");
+      await composer.fill("Add a welcome sign");
+      await page.getByTestId("agent-send").click();
+      const result = page.getByTestId("agent-result-preview");
+      await expect(result.getByTestId("agent-art-review")).toBeVisible({
+        timeout: DEADLINES.agent,
+      });
+      for (const control of [
+        page.getByTestId("agent-approve"),
+        page.getByTestId("agent-reject"),
+        composer,
+        page.getByTestId("agent-send"),
+      ])
+        await expect(control).toBeInViewport({ ratio: 1 });
+      const preview = (await result.boundingBox())!;
+      const box = (await composer.boundingBox())!;
+      expect(preview.y + preview.height).toBeLessThanOrEqual(box.y);
+      const apply = page.getByTestId("agent-approve").locator("kbd");
+      const send = page.locator(".agent-panel__composer kbd");
+      if (phone) {
+        await expect(apply).toBeHidden();
+      } else await expect(apply).toHaveText("Ctrl+Enter");
+      await page.screenshot({
+        path: test.info().outputPath(`review-${size.width}.png`),
+        animations: "disabled",
+      });
+      // A follow-up revises the change without leaving the preview first.
+      await composer.fill("Add a welcome sign that answers look at sign");
+      if (phone) await expect(send).toBeHidden();
+      else await expect(send).toHaveText("Ctrl+Enter");
+      await page.getByTestId("agent-send").click();
+      await expect(page.getByTestId("agent-view-result")).toHaveCount(2, {
+        timeout: DEADLINES.agent,
+      });
+    });
+  });
+}
+
+test("an empty chat offers requests that fit the open game, and a finished one says that it waits for Apply", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await starter(page);
+  const examples = page.getByTestId("agent-examples").getByRole("button");
+  await expect(examples).toHaveText([
+    "Make it night in Meadow.",
+    "Add a key to Meadow that the player can pick up.",
+    "Give the hero a red hat.",
+  ]);
+  await page.screenshot({ path: test.info().outputPath("empty-1280.png") });
+  // Play gives hints and leaves the game alone, so its examples only ask.
+  await page.getByRole("radio", { name: "Play", exact: true }).click();
+  await expect(examples).toHaveText([
+    "What can I do in Meadow?",
+    "Where can I go from here?",
+    "Give me a small hint.",
+  ]);
+  await page.getByRole("radio", { name: "Create", exact: true }).click();
+  // An example waits in the message box: nothing is sent before the creator sends it.
+  await examples.nth(1).click();
+  const composer = page.getByTestId("agent-message");
+  await expect(composer).toHaveValue("Add a key to Meadow that the player can pick up.");
+  await expect(composer).toBeFocused();
+  await expect(page.locator(".agent-panel__message")).toHaveCount(0);
+  await examples.first().click();
+  await expect(composer).toHaveValue("Make it night in Meadow.");
+  // The creator's own words are never replaced by one.
+  await composer.fill("Add a welcome sign");
+  await expect(examples).toHaveCount(0);
+  await page.getByTestId("agent-send").click();
+  await expect(page.getByTestId("agent-result-preview")).toBeVisible({ timeout: DEADLINES.agent });
+  await expect(examples).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+  await expect(page.getByTestId("agent-review-waiting")).toHaveText("Not applied yet");
+  await page.screenshot({ path: test.info().outputPath("waiting-1280.png") });
+  await page.getByTestId("agent-approve").click();
+  await expect(page.getByTestId("agent-review-outcome")).toHaveText("Applied");
+  await expect(page.getByTestId("agent-review-waiting")).toHaveCount(0);
+});
+
+test("a review says that its change waits, and the keyboard passes over the chat it covers", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await starter(page);
+  const composer = page.getByTestId("agent-message");
+  const result = page.getByTestId("agent-result-preview");
+  const conversation = page.getByTestId("agent-conversation");
+  await composer.fill("Add a welcome sign");
+  await page.getByTestId("agent-send").click();
+  await expect(result.getByTestId("agent-review-waiting")).toHaveText("Not applied yet", {
+    timeout: DEADLINES.agent,
+  });
+  await page.getByTestId("agent-approve").click();
+  const undo = conversation.getByRole("button", { name: "Undo this", exact: true });
+  await expect(undo).toBeVisible();
+  await composer.fill("Answer look at sign");
+  await page.getByTestId("agent-send").click();
+  await expect(result).toBeVisible({ timeout: DEADLINES.agent });
+  // The first change has its Undo this behind the review, where nobody can see it.
+  const back = result.getByRole("button", { name: "Back to chat", exact: true });
+  await back.focus();
+  for (let press = 0; press < 6; press++) {
+    await page.keyboard.press("Shift+Tab");
+    await expect(conversation.locator(":focus")).toHaveCount(0);
+  }
+  await expect(undo).toHaveCount(0);
+  // The words stay readable for a screen reader.
+  await expect(conversation.getByRole("article")).toHaveText([
+    /Add a welcome sign/,
+    /Added a welcome sign/,
+    /Answer look at sign/,
+    /Added a welcome sign/,
+  ]);
+  await page.screenshot({
+    path: test.info().outputPath("review-waits-1280.png"),
+    animations: "disabled",
+  });
+  await back.click();
+  await expect(undo).toBeVisible();
+  await expect(conversation.getByTestId("agent-review-waiting")).toHaveText("Not applied yet");
+});
+
 test("a prepared proposal remains inspectable in Play and requires returning to Create to apply @webkit-desktop", async ({
   page,
 }) => {

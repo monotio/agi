@@ -12,7 +12,11 @@ import {
 } from "../../../src/agent/modelEffort.ts";
 import { createLazySingleton } from "../engine/lazySingleton.ts";
 import { AgentCancelledError, type AgentRun } from "./agentRun.ts";
-import { cleanProviderText } from "./providerFailure.ts";
+import {
+  cleanProviderText,
+  creativeImageFailureKind,
+  providerFailureMessage,
+} from "./providerFailure.ts";
 import type {
   AgentImageGenerateOutcome,
   AgentImageGenerateRequest,
@@ -71,6 +75,24 @@ export function configuredImageModelLabel(settings: AiSettings): string | null {
   const image = resolveImageSettings(settings);
   const option = IMAGE_MODEL_OPTIONS[image.provider].find((entry) => entry.id === image.model);
   return option?.label ?? image.model;
+}
+
+/** One line for the creator: an image the provider refused or could not make, and why. */
+function imageNotice(
+  error: unknown,
+  image: { readonly provider: ImageModelProvider; readonly model: string },
+): string {
+  const label =
+    IMAGE_MODEL_OPTIONS[image.provider].find((entry) => entry.id === image.model)?.label ??
+    image.model;
+  const { reason, status } = (error ?? {}) as { reason?: unknown; status?: unknown };
+  if (reason === "user-error") return `${label} refused to draw an image.`;
+  const kind =
+    typeof reason === "string"
+      ? creativeImageFailureKind(reason, typeof status === "number" ? status : undefined)
+      : undefined;
+  const missing = `${label} made no image.`;
+  return kind ? `${missing} ${providerFailureMessage(kind, image.provider)}` : missing;
 }
 
 function supportsNativeTransparency(provider: ImageModelProvider, model: string): boolean {
@@ -233,7 +255,11 @@ export function createAgentImageGenerator(
         }
         if (error instanceof AgentCancelledError) throw error;
         const rawMessage = error instanceof Error ? error.message : String(error);
-        return { ok: false, error: cleanProviderText(rawMessage, apiKey) };
+        return {
+          ok: false,
+          error: cleanProviderText(rawMessage, apiKey),
+          notice: imageNotice(error, image),
+        };
       }
     },
   };

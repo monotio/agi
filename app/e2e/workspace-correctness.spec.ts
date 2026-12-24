@@ -4,7 +4,7 @@ import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
 import { enterCreateMode, isolateStorage, waitForRoom, workspaceSaved } from "./engineProbe.ts";
 import { clickPictureCell, findWorkspaceLogic } from "./workspaceShared.ts";
-import { start, open } from "./pictureWorkspaceShared.ts";
+import { start, open, viewsSlider } from "./pictureWorkspaceShared.ts";
 import { buildView } from "../../src/view/view.ts";
 import { createSoundDocument } from "../../src/sound/document.ts";
 
@@ -206,7 +206,9 @@ test("a hero drag with the Views list open undoes before older committed work @w
   const studio = page.getByTestId("picture-studio");
   await expect(studio).toBeVisible();
   await page.getByTestId("workspace-focus").click();
-  await studio.getByRole("slider", { name: "Views", exact: true }).evaluate((element) => {
+  await (
+    await viewsSlider(studio)
+  ).evaluate((element) => {
     (element as HTMLInputElement).value = "100";
     element.dispatchEvent(new Event("input", { bubbles: true }));
   });

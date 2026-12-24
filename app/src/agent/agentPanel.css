@@ -1,4 +1,5 @@
 .agent-panel {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -63,9 +64,6 @@
   padding-left: var(--space-1);
   border-left: 1px solid var(--hairline-strong);
   font-weight: var(--weight-semibold);
-  color: var(--ink);
-}
-.agent-panel__status-mode--auto {
   color: var(--action);
 }
 .agent-panel__model,
@@ -93,12 +91,11 @@
 .agent-panel__mode a:hover {
   text-decoration: underline;
 }
-.agent-panel__mode .ui-seg {
-  flex: none;
-  white-space: nowrap;
+.agent-panel__mode .ui-switch {
+  flex: 1 1 100%;
 }
 .agent-panel__model {
-  margin-left: auto;
+  margin-right: auto;
   min-width: 0;
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
@@ -131,7 +128,35 @@
   line-height: 1.6;
 }
 .agent-panel__setup {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-4);
+}
+.agent-panel__examples {
+  display: grid;
+  flex: none;
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+.agent-panel__examples h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.agent-panel__examples button {
   padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--ink);
+  font: var(--text-sm) / var(--leading) var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.agent-panel__examples button:hover {
+  border-color: var(--action-line);
+  background: var(--surface-3);
 }
 .agent-panel__message {
   font-size: var(--text-sm);
@@ -328,12 +353,6 @@
   flex-wrap: wrap;
   gap: var(--space-1);
   margin-top: var(--space-2);
-  margin-left: calc(var(--space-2) * -1);
-}
-.agent-panel .agent-panel__checkpoint-btn {
-  padding: 0 var(--space-2);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
 }
 
 /* The drawer sits at the right of the workspace, which makes room for it
@@ -359,9 +378,6 @@
 .agent-drawer--stage {
   top: 0;
 }
-.agent-drawer--stage .agent-panel__result {
-  top: 0;
-}
 @media (min-width: 901px) {
   .agent-drawer--play {
     position: relative;
@@ -372,10 +388,6 @@
     grid-column: 2;
     box-shadow: none;
   }
-}
-.agent-drawer--play .agent-panel__result {
-  right: min(var(--shell-drawer-w), 100vw);
-  width: min(520px, calc(100vw - var(--shell-drawer-w)));
 }
 @media (max-width: 600px) {
   .agent-drawer,
@@ -443,21 +455,15 @@
   font-variant-numeric: tabular-nums;
 }
 .agent-panel__result {
-  position: fixed;
-  z-index: var(--z-sticky);
-  top: var(--shell-bar-h);
-  bottom: 0;
-  right: min(var(--agent-drawer-w), 100vw);
-  width: min(520px, calc(100vw - var(--agent-drawer-w)));
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--surface-1);
-  border-left: 1px solid var(--hairline);
-  border-right: 1px solid var(--hairline);
-  box-shadow: var(--shadow-pop);
 }
 .agent-panel__result > header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3);
@@ -479,26 +485,63 @@
   justify-content: space-between;
   gap: var(--space-3);
 }
-@media (max-width: 1399px) {
-  .agent-panel__result,
+.agent-panel__result .agent-panel__review-actions {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+}
+.agent-panel__result .agent-panel__review-clash {
+  flex: 1 1 100%;
+}
+/* The preview stands beside the conversation where there is room for both. */
+@media (min-width: 1400px) {
+  .agent-panel__result {
+    position: fixed;
+    z-index: var(--z-sticky);
+    top: var(--shell-bar-h);
+    bottom: 0;
+    right: var(--agent-drawer-w);
+    width: 520px;
+    border-left: 1px solid var(--hairline);
+    border-right: 1px solid var(--hairline);
+    box-shadow: var(--shadow-pop);
+  }
+  .agent-drawer--stage .agent-panel__result {
+    top: 0;
+  }
   .agent-drawer--play .agent-panel__result {
-    right: 0;
-    width: min(560px, 100vw);
-    border-right: 0;
-    z-index: var(--z-dock);
+    right: var(--shell-drawer-w);
   }
 }
-@media (max-width: 600px) {
-  .agent-panel__result {
-    top: 0;
-    right: 0;
-    left: 0;
-    width: 100vw;
-    border: 0;
+/* On a smaller screen it takes the conversation's place, above the message box. */
+@media (max-width: 1399px) {
+  .agent-drawer:not(.agent-drawer--play):has(.agent-panel__result) {
+    width: min(560px, 100vw);
   }
-  .agent-drawer--play .agent-panel__result {
-    right: 0;
-    width: 100vw;
+  .agent-panel:has(.agent-panel__result)
+    > :is(.agent-panel__header, .agent-panel__mode, .agent-panel__chats, .agent-panel__jump) {
+    display: none;
+  }
+  /* The conversation keeps its scroll position, and a screen reader still hears a reply arrive. */
+  .agent-panel:has(.agent-panel__result) > .agent-panel__feed {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+  /* Nobody presses a button that the review covers. */
+  .agent-panel:has(.agent-panel__result) > .agent-panel__feed :is(a, button, summary, [tabindex]) {
+    visibility: hidden;
+  }
+  .agent-panel__result {
+    position: relative;
+  }
+}
+/* Shortcut keys belong to a keyboard, so a touch screen leaves them out. */
+@media (pointer: coarse) {
+  .agent-panel :is(.ui-kbd, .ui-btn__kbd) {
+    display: none;
   }
 }
 

@@ -4,7 +4,6 @@ import {
   documentLabel,
   numberedSlot,
 } from "../../../../src/logic/numberedLabels.ts";
-import UiIcon from "../../ui/UiIcon.vue";
 import { gameRoomMenu } from "../../play/roomActionMenu.ts";
 import UiDialog from "../../ui/UiDialog.vue";
 import GuidedAdd from "./GuidedAdd.vue";
@@ -33,8 +32,10 @@ import UiButton from "../../ui/UiButton.vue";
 import RoomGenerationSetting from "../../home/RoomGenerationSetting.vue";
 import UiChip from "../../ui/UiChip.vue";
 import UiIconButton from "../../ui/UiIconButton.vue";
+import UiSheet from "../../ui/UiSheet.vue";
 import ActionMenu from "../../ui/ActionMenu.vue";
 import PartsList from "./PartsList.vue";
+import OtherTabNotice from "../../shell/OtherTabNotice.vue";
 import EditorLoading from "./EditorLoading.vue";
 import ProjectTabs from "../host/ProjectTabs.vue";
 import { useWorkspaceDebug, type LogicEditorHandle } from "./useWorkspaceDebug.ts";
@@ -49,11 +50,6 @@ const props = defineProps<{ creating: boolean }>();
 const ChangeNumberDialog = defineAsyncComponent(() => import("./ChangeNumberDialog.vue"));
 const WaitingEditChoice = defineAsyncComponent({
   loader: () => import("./WaitingEditChoice.vue"),
-  loadingComponent: EditorLoading,
-  delay: 0,
-});
-const NotesEditor = defineAsyncComponent({
-  loader: () => import("./NotesEditor.vue"),
   loadingComponent: EditorLoading,
   delay: 0,
 });
@@ -235,6 +231,7 @@ const {
   workingSnapshot,
   missingRoomNotice,
   buildErrorNotice,
+  restartNotice,
   restoreVersion,
   nameVersion,
   clearVersionName,
@@ -382,6 +379,13 @@ const waitingChoices = computed(() => {
     ]),
   );
 });
+/** The open editor hides the game: in Focus, or on a phone showing Edit. */
+const gameHidden = computed(
+  () =>
+    props.creating &&
+    editor.selected.value !== undefined &&
+    (phoneWidth.value ? !editor.phonePlaytest.value : editor.focus.value),
+);
 const autoFoldParts = computed(
   () => props.creating && workspace.compactAgent.value && !editor.partsOpen.value,
 );
@@ -542,6 +546,17 @@ function resize(event: PointerEvent): void {
   target.addEventListener("pointercancel", end);
   target.addEventListener("lostpointercapture", end);
 }
+// History and the Inspector share the right edge, so opening one closes the other.
+watch(editor.history, (open) => {
+  if (open) presentation.debugOpen.value = false;
+});
+watch(
+  presentation.debugOpen,
+  (open) => {
+    if (open) editor.history.value = false;
+  },
+  { immediate: true },
+);
 let lastEscape = 0;
 function escape(event: KeyboardEvent): void {
   if (event.key !== "Escape" || !props.creating || !editor.focus.value) return;
@@ -667,24 +682,16 @@ onBeforeUnmount(() => {
       >Game</UiButton
     >
   </div>
-  <aside
-    v-if="creating && presentation.debugOpen.value"
-    class="workspace-inspector"
+  <UiSheet
+    v-if="creating"
+    v-model:open="presentation.debugOpen.value"
+    title="Inspector"
     aria-label="Game inspector"
-    @keydown.esc.stop.prevent="presentation.debugOpen.value = false"
+    flush
+    class="workspace-drawer"
   >
-    <header>
-      <strong>Inspector</strong
-      ><UiButton
-        size="sm"
-        variant="ghost"
-        aria-label="Close"
-        @click="presentation.debugOpen.value = false"
-        ><UiIcon name="x" :size="16"
-      /></UiButton>
-    </header>
     <InspectPanel />
-  </aside>
+  </UiSheet>
   <PartsList
     :data-analysis="engine.roomMap.analysisStatus.value"
     :active="partsVisible"
@@ -732,7 +739,7 @@ onBeforeUnmount(() => {
     ><UiButton
       v-if="creating && unknownSentence"
       size="sm"
-      variant="ghost"
+      variant="primary"
       class="workspace-teach"
       @click="wordResponse(unknownSentence.room, unknownSentence.text)"
       >Teach this</UiButton
@@ -928,6 +935,7 @@ onBeforeUnmount(() => {
         "
       />
     </div>
+    <OtherTabNotice v-if="engine.state.otherTab && gameHidden" class="workspace-other-tab" />
     <p
       v-if="creating && keptEdits"
       class="workspace-stage-note"
@@ -1001,7 +1009,13 @@ onBeforeUnmount(() => {
       >
     </div>
     <Teleport
-      v-if="creating && editor.error.value && !engine.state.leaving && !editor.exitRefusal.value"
+      v-if="
+        creating &&
+        editor.error.value &&
+        !engine.state.leaving &&
+        !editor.exitRefusal.value &&
+        engine.state.takeBack !== 'unsaved'
+      "
       defer
       :to="editor.history.value ? '#workspace-history-errors' : undefined"
       :disabled="!editor.history.value"
@@ -1015,6 +1029,9 @@ onBeforeUnmount(() => {
         <UiButton v-if="buildErrorNotice" @click="goToBuildError">Go to error</UiButton>
         <UiButton v-else-if="missingRoomNotice" @click="editor.startFromBeginning"
           >From the beginning</UiButton
+        >
+        <UiButton v-else-if="restartNotice" @click="editor.update.value?.(true)"
+          >Update and restart</UiButton
         >
         <template v-else-if="closedTabEdits.length">
           <UiButton data-testid="closed-tab-download" @click="editor.downloadUnsavedEdits"
@@ -1151,7 +1168,7 @@ onBeforeUnmount(() => {
             ? debug.position.value.line
             : undefined
         "
-        :running-source="debug?.state.epoch ? debug.sources.value[key.slice(6)] : undefined"
+        :running-source="debug?.state.epoch ? debug.runningSource(Number(key.slice(6))) : undefined"
         :debug="debug ?? undefined"
         @breakpoint="toggleBreakpoint(key, $event)"
         :location="logicLocation?.key === key ? logicLocation : undefined"
@@ -1208,9 +1225,10 @@ onBeforeUnmount(() => {
         @add="addImportedSound"
         @open="openPart(`sound:${$event}`)"
       />
-      <NotesEditor
+      <DocumentEditor
         :read-only="editingPaused || actionBusy || !sessionOpen"
         v-else-if="key === 'notes'"
+        :document-key="key"
         :source="text(key) ?? ''"
         @edit="edit(key, $event)"
         @typing-end="endTyping"

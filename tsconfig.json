@@ -20,6 +20,9 @@
     "allowJs": true,
     "checkJs": false,
     "noEmit": true,
+    // The next run rechecks only what an edit can reach. Each project keeps its own file.
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/root.tsbuildinfo",
     "rewriteRelativeImportExtensions": true
   },
   "include": [

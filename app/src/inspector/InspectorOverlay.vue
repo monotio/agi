@@ -20,6 +20,7 @@ import {
   type PickPoint,
 } from "./debugView.ts";
 import type { Appearance } from "../render/appearance.ts";
+import { crtScreenPoint } from "../three/crtAmount.ts";
 import { useInspector } from "./useInspector.ts";
 
 const { state } = useEngineApi();
@@ -166,13 +167,25 @@ function drawOverlay(): void {
   const exploded = debugViewMode.value === "explode";
 
   // Logical pic coords → overlay px. Exploded projects onto the band's layer
-  // so marks hug the displaced views instead of their flat positions.
+  // so marks hug the displaced views instead of their flat positions; flat ones
+  // sit where the CRT's curved glass shows the pixel.
   const px = (band: number, x: number, y: number): [number, number] => {
     if (exploded) {
       const p = presentation.debugProject(band, x, y);
       if (p) return [p.x, p.y];
     }
-    return [x * 2, picTop + y];
+    const at = crtScreenPoint(x * 2, picTop + y, presentation.crtAmount);
+    return [at.x, at.y];
+  };
+  /** A line through picture cells, in short runs so it bends with the glass. */
+  const trace = (band: number, ...points: [number, number][]): void => {
+    ctx.beginPath();
+    points.forEach(([x, y], i) => {
+      const [fromX, fromY] = points[Math.max(0, i - 1)]!;
+      for (let k = 1; k <= 8; k++)
+        ctx.lineTo(...px(band, fromX + ((x - fromX) * k) / 8, fromY + ((y - fromY) * k) / 8));
+    });
+    ctx.stroke();
   };
 
   if (overlayOn.value) {
@@ -184,12 +197,7 @@ function drawOverlay(): void {
       ] as const) {
         ctx.strokeStyle = color;
         ctx.lineWidth = 1;
-        ctx.beginPath();
-        const [x0, y0] = px(3, 0, y);
-        const [x1, y1] = px(3, 160, y);
-        ctx.moveTo(x0, y0);
-        ctx.lineTo(x1, y1);
-        ctx.stroke();
+        trace(3, [0, y], [160, y]);
       }
     }
     ctx.font = `6px ${getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim()}`;
@@ -199,28 +207,15 @@ function drawOverlay(): void {
       const band = box.priority;
       // Project the box's four corners onto the object's layer — perspective
       // keystones the rectangle, so draw the quad, not an axis-aligned bbox.
-      const corners = [
-        px(band, box.x, box.y),
-        px(band, box.x + box.w, box.y),
-        px(band, box.x + box.w, box.y + box.h),
-        px(band, box.x, box.y + box.h),
-      ];
       ctx.strokeStyle = hot ? MARK.hot : MARK.box;
       ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(corners[0]![0], corners[0]![1]);
-      for (const pt of corners.slice(1)) ctx.lineTo(pt[0], pt[1]);
-      ctx.closePath();
-      ctx.stroke();
+      const [right, bottom] = [box.x + box.w, box.y + box.h];
+      trace(band, [box.x, box.y], [right, box.y], [right, bottom], [box.x, bottom], [box.x, box.y]);
       // Baseline.
       ctx.fillStyle = hot ? MARK.hot : MARK.box;
-      const [b0x, b0y] = px(band, box.x, box.baseline);
-      const [b1x, b1y] = px(band, box.x + box.w, box.baseline);
-      ctx.beginPath();
-      ctx.moveTo(b0x, b0y);
-      ctx.lineTo(b1x, b1y);
-      ctx.stroke();
-      ctx.fillText(`${box.label}·p${box.priority}`, corners[0]![0], corners[0]![1] - 7);
+      trace(band, [box.x, box.baseline], [right, box.baseline]);
+      const [labelX, labelY] = px(band, box.x, box.y);
+      ctx.fillText(`${box.label}·p${box.priority}`, labelX, labelY - 7);
       // Heading arrow.
       const [dx, dy] = DIR_DELTA[box.direction] ?? [0, 0];
       if (dx || dy) {

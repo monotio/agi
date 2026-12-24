@@ -1,5 +1,6 @@
 {
   "extends": "./tsconfig.json",
+  "compilerOptions": { "tsBuildInfoFile": "../node_modules/.cache/tsc/app.tsbuildinfo" },
   "include": [
     "src/**/*.ts",
     "src/**/*.vue",
@@ -11,7 +12,6 @@
   ],
   "exclude": [
     "src/worker/engine.worker.ts",
-    "src/library/preview.worker.ts",
     "src/studio/route.worker.ts",
     "src/studio/tests.worker.ts",
     "src/studio/logic/analysis.worker.ts",

@@ -1,5 +1,4 @@
 import { observeSentence } from "./missedSentences.ts";
-import { followStuckGame } from "./resumePoint.ts";
 /**
  * The worker's timers: the 60 Hz host-poll interval and the sound clock
  * interval, plus the functions a logic cycle is made of. Pure functions of
@@ -309,7 +308,6 @@ export function createCycle(ctx: WorkerContext) {
     // arrived between two polls.
     ctx.fns.releaseTyping();
     reportRepeatingLogic(now, ctx.run.engine);
-    followStuckGame(ctx);
     if (now - ctx.run.cycle.lastCycleReportAt >= CYCLE_REPORT_MS) {
       ctx.run.cycle.lastCycleReportAt = now;
       const scalars = ctx.run.engine.readState();
@@ -329,14 +327,20 @@ export function createCycle(ctx: WorkerContext) {
       ctx.fns.autosave(false);
   }
 
+  /** The game cannot go on from here, so the autosave from before it stays the one to resume. */
+  function stopOnError(error: unknown): void {
+    stopTimers();
+    ctx.run.autosave.heldCycle = ctx.run.cycle.cycleCount;
+    ctx.ports.control({ type: "error", message: String(error) });
+  }
+
   function startTimers(): void {
     if (ctx.run.cycle.soundTimer === null) {
       ctx.run.cycle.soundTimer = setInterval(() => {
         try {
           advanceSoundClock();
         } catch (error) {
-          ctx.ports.control({ type: "error", message: String(error) });
-          stopTimers();
+          stopOnError(error);
         }
       }, 1000 / 60) as unknown as number;
     }
@@ -345,8 +349,7 @@ export function createCycle(ctx: WorkerContext) {
         try {
           hostTick();
         } catch (e) {
-          stopTimers();
-          ctx.ports.control({ type: "error", message: String(e) });
+          stopOnError(e);
         }
       }, HOST_POLL_MS) as unknown as number;
     }

@@ -38,14 +38,15 @@ for (const width of [1063, 390]) {
     }) => {
       const studio = await picture(page);
       const strip = studio.locator(".workspace-palette");
-      // With nothing to paint or recolour, the strip collapses so the canvas keeps the space.
-      await expect(strip).toHaveText("");
-      await expect(strip.getByRole("radio")).toHaveCount(0);
-      await expect(studio.getByTestId("studio-value-visual")).toBeDisabled();
-      expect((await strip.boundingBox())!.height).toBe(0);
-      await studio.locator('button[data-tool="brush"]').click();
+      // The colours stay in one place: with nothing selected they are the next shape's.
       await expect(strip.getByRole("radiogroup", { name: "Palette", exact: true })).toBeVisible();
-      expect((await strip.boundingBox())!.height).toBeGreaterThan(0);
+      const place = await strip.boundingBox();
+      const next = studio.getByTestId("studio-value-visual");
+      await strip.getByRole("radio", { name: "Colour 6: brown", exact: true }).click();
+      await expect(next).toHaveAttribute("data-value", "6");
+      await studio.locator('button[data-tool="brush"]').click();
+      await expect(next).toHaveAttribute("data-value", "6");
+      expect(await strip.boundingBox()).toEqual(place);
       const scrubber = studio.getByTestId("studio-scrubber");
       await expect(scrubber).toBeVisible();
       const box = (await strip.boundingBox())!;
@@ -75,31 +76,47 @@ for (const width of [1063, 390]) {
         .getByTestId("studio-options-bar")
         .getByRole("radio", { name: "Priority", exact: true })
         .click();
-      const beforeRefusal = await history(page);
+      // The sun has no priority yet: the row gives it its first, as one Undo step.
+      const flat = await history(page);
       const band = strip.getByRole("radio", { name: /^Priority 8:/ });
       await expect(band).toBeVisible();
-      await band.click();
-      const notice = page.locator(".workspace-status").getByTestId("studio-notice");
-      await expect(notice).toBeVisible();
-      await expect(notice).toContainText(
-        "Sun has no priority. Give it a Priority pen in the Inspector, or select a shape with one.",
+      await expect(studio.getByTestId("studio-value-priority")).toHaveAttribute(
+        "data-value",
+        "off",
       );
-      expect(await history(page)).toEqual(beforeRefusal);
+      await band.click();
+      await expect(band).toHaveAttribute("aria-checked", "true");
+      await workspaceUpdated(page);
+      if (width <= 600) await page.getByRole("button", { name: "Edit", exact: true }).click();
+      await band.press("ControlOrMeta+z");
+      await workspaceSaved(page);
+      expect((await history(page)).source).toEqual(flat.source);
     });
   });
 }
 
-test("lenses, rail wells and colour keys share the selection context", async ({ page }) => {
+test("the colour row is the one place to pick a colour or a priority", async ({ page }) => {
   await page.setViewportSize({ width: 1063, height: 815 });
   const studio = await picture(page);
   const strip = studio.locator(".workspace-palette");
   const options = studio.getByTestId("studio-options-bar");
   await studio.locator('button[data-tool="brush"]').click();
   await options.getByRole("radio", { name: "Priority", exact: true }).click();
-  // Priority: the four control lines, then the priority bands 4–15.
+  // Priority: the band under the pointer, four control lines, bands 4–15, then Off.
   const bands = strip.getByRole("radiogroup", { name: "Priority", exact: true });
   await expect(bands).toBeVisible();
-  await expect(bands.getByRole("radio")).toHaveCount(16);
+  await expect(bands.getByRole("radio")).toHaveCount(18);
+  // The choices stand in two rows: Left and Right step along, Up and Down cross over.
+  const wall = bands.getByRole("radio", { name: /^Wall:/ });
+  await wall.click();
+  await wall.press("ArrowRight");
+  await expect(bands.getByRole("radio", { name: /^Gate:/ })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  const below = bands.locator('[data-colour="11"]');
+  await expect(below).toBeFocused();
+  await expect(below).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("ArrowUp");
+  await expect(bands.getByRole("radio", { name: /^Gate:/ })).toBeFocused();
   await page.screenshot({
     path: test.info().outputPath("priority-1063.png"),
     animations: "disabled",
@@ -108,35 +125,35 @@ test("lenses, rail wells and colour keys share the selection context", async ({ 
   const well = studio.getByTestId("studio-value-priority");
   await expect(well).toBeVisible();
   await expect(well).toHaveAttribute("data-value", "8");
-  await well.click();
-  const priorityPicker = page.getByRole("dialog", {
-    name: "Priority for new shapes",
-    exact: true,
-  });
-  await expect(priorityPicker).toBeVisible();
-  // The picker offers the control lines beside the bands.
+  await bands.getByRole("radio", { name: /^By height/ }).click();
+  await expect(well).toHaveAttribute("data-value", "band");
+  await expect(well).toHaveAccessibleName(/^Priority for new shapes: \d+ by height$/);
+  // The swatches choose what the row offers. The lens keeps the other plane locked.
+  const artWell = studio.getByTestId("studio-value-visual");
+  await artWell.click();
+  await expect(bands).toHaveCount(0);
+  await expect(studio.getByTestId("studio-current-values")).toContainText("Visual is locked.");
   await expect(
-    priorityPicker.getByRole("radiogroup", { name: "Wall, gate, trigger or water for new shapes" }),
+    studio.getByTestId("studio-current-values").getByRole("button", { name: "Unlock" }),
   ).toBeVisible();
-  await priorityPicker.getByRole("radio", { name: /^Priority 9,/ }).click();
-  await expect(well).toHaveAttribute("data-value", "9");
+  await well.click();
   await bands.getByRole("radio", { name: /^Water:/ }).click();
   await expect(well).toHaveAttribute("data-value", "3");
+  await expect(well).toContainText("Water");
   await options.getByRole("radio", { name: "Visual", exact: true }).click();
   await studio.locator('button[data-tool="select"]').click();
   await studio.getByRole("radio", { name: "Items", exact: true }).click();
   const sun = studio.locator('[role="treeitem"][data-row="sun"]');
   await expect(sun).toBeVisible();
   await sun.click();
-  const artWell = studio.getByTestId("studio-value-visual");
-  await artWell.click();
-  const artPicker = page.getByRole("dialog", { name: "Visual for selection", exact: true });
-  await expect(artPicker).toBeVisible();
-  await artPicker.getByRole("radio", { name: /^Colour 4,/ }).click();
+  const red = strip.getByRole("radio", { name: "Colour 4: red", exact: true });
+  // Off takes the shape's colour away, and the next colour brings it back.
+  await strip.getByRole("radio", { name: /^Off:/ }).click();
+  await expect(artWell).toHaveAttribute("data-value", "off");
+  await red.click();
   await workspaceUpdated(page);
   await expect(artWell).toHaveAttribute("data-value", "4");
   const beforeKey = await history(page);
-  const red = strip.getByRole("radio", { name: "Colour 4: red", exact: true });
   await expect(red).toBeVisible();
   await red.press("ArrowRight");
   await expect(strip.getByRole("radio", { name: /^Colour 5:/ })).toBeFocused();
@@ -147,12 +164,10 @@ test("lenses, rail wells and colour keys share the selection context", async ({ 
   await workspaceSaved(page);
   expect((await history(page)).source).toEqual(beforeKey.source);
   await options.getByRole("radio", { name: "Priority", exact: true }).click();
-  const beforeRefusal = await history(page);
+  // A shape without a priority takes its first one here, and Off takes it away again.
+  await expect(well).toHaveAttribute("data-value", "off");
   await bands.getByRole("radio", { name: /^Priority 8:/ }).click();
-  const notice = page.locator(".workspace-status").getByTestId("studio-notice");
-  await expect(notice).toBeVisible();
-  await expect(notice).toContainText(
-    "Sun has no priority. Give it a Priority pen in the Inspector, or select a shape with one.",
-  );
-  expect(await history(page)).toEqual(beforeRefusal);
+  await expect(well).toHaveAttribute("data-value", "8");
+  await bands.getByRole("radio", { name: /^Off:/ }).click();
+  await expect(well).toHaveAttribute("data-value", "off");
 });

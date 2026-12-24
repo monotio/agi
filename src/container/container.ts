@@ -117,48 +117,55 @@ function volumeFileName(n: number, prefix = ""): string {
 
 function expandDictionary(stored: Uint8Array, length: number): Uint8Array {
   const output = new Uint8Array(length);
-  const dictionary: Uint8Array[] = [];
-  let bit = 0;
+  // An entry is the text of one code and the byte after it, so it already stands in the output.
+  const starts = new Uint32Array(0x800);
+  const sizes = new Uint32Array(0x800);
+  let at = 0;
+  let bits = 0;
+  let held = 0;
   let width = 9;
   let next = 0x102;
   let written = 0;
-  let previous: Uint8Array | undefined;
+  /** Where the previous code's text starts; -1 after a reset. */
+  let previous = -1;
   let initialized = false;
   for (;;) {
-    if (bit + width > stored.length * 8) throw new Error("Truncated dictionary stream.");
-    let code = 0;
-    for (let i = 0; i < width; i++, bit++) code |= ((stored[bit >> 3]! >> (bit & 7)) & 1) << i;
+    while (held < width) {
+      if (at === stored.length) throw new Error("Truncated dictionary stream.");
+      bits |= stored[at++]! << held;
+      held += 8;
+    }
+    const code = bits & ((1 << width) - 1);
+    bits >>>= width;
+    held -= width;
     if (!initialized && code !== 0x100) throw new Error("Dictionary stream must start with reset.");
     if (code === 0x100) {
       initialized = true;
-      dictionary.length = 0;
       next = 0x102;
       width = 9;
-      previous = undefined;
+      previous = -1;
       continue;
     }
     if (code === 0x101) break;
-    let current: Uint8Array | undefined;
-    if (code < 0x100) current = Uint8Array.of(code);
-    else if (code < next) current = dictionary[code];
-    else if (code === next && previous) {
-      current = new Uint8Array(previous.length + 1);
-      current.set(previous);
-      current[previous.length] = previous[0]!;
+    let from = previous;
+    let size = 1;
+    if (code >= 0x100) {
+      if (code < next) {
+        from = starts[code]!;
+        size = sizes[code]!;
+      } else if (code === next && previous >= 0) size = written - previous + 1;
+      else throw new Error(`Invalid dictionary code ${code}.`);
     }
-    if (!current) throw new Error(`Invalid dictionary code ${code}.`);
-    if (written + current.length > length)
-      throw new Error("Dictionary expansion exceeds declared length.");
-    output.set(current, written);
-    written += current.length;
-    if (previous) {
-      const entry = new Uint8Array(previous.length + 1);
-      entry.set(previous);
-      entry[previous.length] = current[0]!;
-      dictionary[next++] = entry;
+    if (written + size > length) throw new Error("Dictionary expansion exceeds declared length.");
+    if (previous >= 0) {
+      starts[next] = previous;
+      sizes[next] = written - previous + 1;
+      next++;
       if (next === 0x200 || next === 0x400) width++;
     }
-    previous = current;
+    previous = written;
+    if (code < 0x100) output[written++] = code;
+    else for (const end = from + size; from < end;) output[written++] = output[from++]!;
   }
   if (written !== length) throw new Error("Dictionary expanded length mismatch.");
   return output;
@@ -574,6 +581,28 @@ export function containerFromResources(
     for (const [num, payload] of byNum) container.putResource(kind, num, payload);
   }
   return container;
+}
+
+/**
+ * Every resource of one kind, by number, for code that walks a whole game. An indexed slot whose
+ * record cannot be read carries no resource: original releases ship such entries
+ * (docs/testing.md, "Fixture notes"), and the interpreter reads a record only when a logic loads
+ * it. Code that is asked for one resource calls `getResource`, which says what is wrong.
+ */
+export function readableResources(
+  container: GameContainer,
+  kind: ResourceKind,
+): Map<number, Uint8Array> {
+  const resources = new Map<number, Uint8Array>();
+  for (let num = 0; num < INITIAL_DIRECTORY_ENTRIES; num++) {
+    try {
+      const payload = container.getResource(kind, num);
+      if (payload) resources.set(num, payload);
+    } catch {
+      continue;
+    }
+  }
+  return resources;
 }
 
 /**

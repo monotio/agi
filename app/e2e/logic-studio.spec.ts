@@ -229,7 +229,7 @@ test("library Edit opens LOGIC: completion, hover, definition, diagnostics and a
   await page.keyboard.press("Enter");
   await page.keyboard.type("if broken");
   await page.keyboard.press("ControlOrMeta+j");
-  await expect(page.getByTestId("workspace-problems")).toContainText("broken", {
+  await expect(page.getByTestId("workspace-problems")).toContainText("Add ( after if.", {
     timeout: 15_000,
   });
   await reviewShot(page, "logic-studio-problems");

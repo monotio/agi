@@ -118,8 +118,8 @@ interface InputState {
   deferredMovement: number[];
   inputBuffer: string[];
   /**
-   * Typing behind an unread key, in arrival order; the first is always an edit.
-   * It enters the game and the recording once that key is read.
+   * Typing behind an unread key or command, in arrival order; the first is always an edit.
+   * It enters the game and the recording once that input is read.
    */
   waitingTyping: Inbound<"key" | "edit" | "input">[];
   /** Pointer clicks awaiting the next input phase's takePointerClicks drain. */
@@ -235,6 +235,11 @@ interface AutosaveState {
   lastPatchGeneration: number;
   /** A forced checkpoint the boundary refused; each host poll retries it. */
   checkpointDue: boolean;
+  /**
+   * A stuck game's moment came back to Play at this cycle, or the game stopped on an error in it;
+   * progress is saved from the next one on.
+   */
+  heldCycle: number;
 }
 
 /** worker/presentation.ts — the frame sameness cache. */
@@ -637,11 +642,8 @@ export interface CreateProgress {
   cycle: number;
   tick: number;
   room: number;
-  /**
-   * Play's own game, which Create runs on when a pass that never returned held it, and how many
-   * such passes had been cut short by then.
-   */
-  stuck?: { engine: Engine; cut: number };
+  /** The game was stuck in a pass when Create opened, and its moment leaves that pass out. */
+  stuck?: boolean;
 }
 
 /** All authority whose lifetime follows the running interpreter. */

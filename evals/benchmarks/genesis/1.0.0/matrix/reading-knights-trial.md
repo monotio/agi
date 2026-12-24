@@ -2,7 +2,7 @@
 
 Facts:
 
-- Every lane passed its playtest; the five runs cost $5.42 together. Opus at `high` made no failed tool call; the other lanes made one or two, except Luna (11, seven of them view rows of the wrong width).
+- Every lane's game starts in a playable room; the five runs cost $5.42 together. Opus at `high` made no failed tool call; the other lanes made one or two, except Luna (11, seven of them view rows of the wrong width).
 - Every lane but Luna gives the hero a four-direction walk: Opus and Astra with four cels per direction, Sol with two. Luna's hero walks left and right but has one cel each for front and back.
 - Opus at `medium`, Astra and Sol cover all eight lexicon nouns in said(); Opus at `high` covers three.
 

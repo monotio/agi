@@ -12,16 +12,12 @@ import { useStudioDrag } from "../src/studio/useStudioDrag.ts";
 import { useStudioEditing } from "../src/studio/useStudioEditing.ts";
 import {
   changeCount,
-  draftPictureEdit,
   type DraftOutcome,
   editedItems,
   freshItemId,
   useStudioDraft,
 } from "../src/studio/useStudioDraft.ts";
-import { useDraftCommit } from "../src/studio/useDraftCommit.ts";
 import { useUndoOrder } from "../src/studio/useUndoOrder.ts";
-import type { PictureEdit } from "../src/project/resourceCommit.ts";
-import { authoringFingerprint } from "../src/project/gameStorage.ts";
 
 /**
  * A white room: an art box outline, the red paint filling it, a grey wall
@@ -470,24 +466,9 @@ describe("useStudioDraft", () => {
     assert.deepEqual([draft.changes.value, draft.notesOnly.value], [1, true]);
     assert.equal(changeCount(draft.changes.value, draft.notesOnly.value), "1 note change");
 
-    const kept: PictureEdit[] = [];
-    const keeper = useDraftCommit({
-      draft,
-      commit: async (baseRevision) => {
-        kept.push(draftPictureEdit(draft, 5, baseRevision));
-        return {
-          status: "committed",
-          projectId: null,
-          revision: testRevision("notes"),
-          authoring: authoringFingerprint(undefined),
-        };
-      },
-    });
-    assert.equal(await keeper.commit(), true);
-    // The kept bytes are the stored ones: the transaction saves only the text.
-    assert.deepEqual(kept[0]!.bytes, original);
-    assert.equal(kept[0]!.reason, "1 note change");
-    assert.match(kept[0]!.source, /# @item occ "Table" depth/);
+    assert.deepEqual(draft.compiled.value.bytes, original);
+    assert.match(draft.source.value, /# @item occ "Table" depth/);
+    draft.markSaved(testRevision("notes"));
     assert.deepEqual([draft.changes.value, draft.notesOnly.value], [0, false]);
 
     // A move changes the bytes: a change like any other, counted with the note after it.

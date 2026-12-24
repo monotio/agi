@@ -16,6 +16,7 @@ import {
   write,
   type NewGame,
   type Provider,
+  type Step,
 } from "./agentTaskFixture.ts";
 
 const browser = installBrowser();
@@ -120,6 +121,49 @@ test("a reply that was paid for before the crash still counts, and at the budget
     return done;
   }, "the task never finished");
   assert.ok(Math.abs(agent.current().messages.at(-1)!.spend!.amount - 1.8) < 1e-9);
+  session.dispose();
+});
+
+test("the reply that crossed the budget is used before the pause, so a closed page does not pay for it again", async (t) => {
+  const { projectId, agent: first } = await newGame({}, "anthropic", 0.5);
+  const script = scriptProvider(t, "anthropic", [write(1, LOOK), finish], { outputTokens: 30_000 });
+  void first.send("Describe the room").catch(() => {});
+  await waitUntil(() => first.task?.pause === "budget", "the budget never paused the task");
+  await waitUntil(() => record()?.changes.length === 1, "the paid step was not stored");
+  await browser.crash();
+  const { session, agent } = await visit(projectId, "anthropic", 0.5);
+  await waiting(agent);
+  const work = agent.continue()!;
+  await waitUntil(() => agent.task?.pause === "budget", "Continue spent past the budget");
+  void agent.continue();
+  await work;
+  assert.equal(script.requests.length, 2);
+  assert.deepEqual(changed(agent), ["logic:1"]);
+  session.dispose();
+});
+
+test("Stop while a reply that reached the budget is used leaves only Continue to spend more", async (t) => {
+  const { session, agent } = await newGame({}, "anthropic", 0.5);
+  const script = scriptProvider(
+    t,
+    "anthropic",
+    [[write(1, LOOK), write(1, "return;")], write(1, LOOK), finish],
+    { outputTokens: 30_000 },
+  );
+  const stopAsToolsStart = agent.subscribe(() => {
+    if (script.requests.length !== 1 || agent.progress.length < 2) return;
+    stopAsToolsStart();
+    agent.stop();
+  });
+  void agent.send("Describe the room").catch(() => {});
+  await waitUntil(() => agent.task?.status === "paused", "Stop never paused the task");
+  assert.match(agent.task!.reason!, /Continue adds another task budget/);
+  agent.steer("Darker");
+  assert.equal(agent.task!.status, "paused", "a message went on past the budget");
+  assert.equal(agent.task!.budget, 0.5);
+  void agent.continue();
+  await waitUntil(() => script.requests.length === 2, "Continue sent nothing");
+  await agent.cancel();
   session.dispose();
 });
 
@@ -451,6 +495,55 @@ for (const lost of ["task", "chat"] as const)
     assert.equal(script.conversation(4).split("Make it dark").length - 1, 1);
     session.dispose();
   });
+/** One reply that answers a follow-up and changes the room beside it. */
+const answerAndWrite = (answer: string, source: string): Step => ({
+  reply: {
+    id: "answer-and-write",
+    type: "message",
+    role: "assistant",
+    stop_reason: "tool_use",
+    content: [
+      { type: "text", text: `Follow-up answer: ${answer}` },
+      { type: "tool_use", id: "answer-and-write-0", ...write(1, source) },
+    ],
+    usage: { input_tokens: 0, output_tokens: 1 },
+  },
+});
+test("after a crash the Agent still answers a second follow-up it had only received", async (t) => {
+  const { projectId, agent: first } = await newGame();
+  const script = scriptProvider(t, "anthropic", [
+    write(1, LOOK),
+    "WAIT",
+    answerAndWrite("The door is north.", LOOK.replace("bright", "dark")),
+    "WAIT",
+    write(1, LOOK.replace("bright", "red")),
+    "WAIT",
+    finish,
+    "You carry a key.",
+  ]);
+  void first.send("Describe the room").catch(() => {});
+  await waitUntil(() => record()?.changes.length === 1, "the step was not stored");
+  for (const [question, requests, text] of [
+    ["Where is the door?", 4, "A dark room"],
+    ["What do I carry?", 6, "A red room"],
+  ] as const) {
+    first.steer(question);
+    first.stop();
+    await waiting(first);
+    void first.continue().catch(() => {});
+    await waitUntil(() => script.requests.length === requests, "the follow-up never left");
+    await waitUntil(() => JSON.stringify(record()).includes(text), "the step was not stored");
+  }
+  assert.equal(record()?.answers.length, 1);
+  await browser.crash();
+  const { session, agent } = await visit(projectId);
+  await waiting(agent);
+  await agent.continue();
+  assert.equal(script.requests.length, 8, "the Agent was not asked for the second answer");
+  assert.match(script.conversation(7), /answer every outstanding creator follow-up/);
+  assert.match(agent.current().messages.at(-1)?.text ?? "", /You carry a key\./);
+  session.dispose();
+});
 async function crashAfterStepWith(t: TestContext, followUp: string) {
   const page = await newGame();
   const script = scriptProvider(t, "anthropic", [write(1, LOOK), "WAIT", finish, "Done."]);

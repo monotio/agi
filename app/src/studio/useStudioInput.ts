@@ -12,6 +12,10 @@
  * pick. Esc cancels, as for the pointer. The cursor shows while the keys
  * drive the canvas: from a keyboard focus or an arrow until the pointer
  * next moves or presses on the picture.
+ *
+ * A tool that acts on a single press waits for a finger to lift, where the
+ * finger lifts: until then it can still aim, or a second finger can make it a
+ * pinch, which leaves nothing. A mouse and a pen act as they press.
  */
 
 import { computed, getCurrentScope, onScopeDispose, shallowRef, watch } from "vue";
@@ -73,7 +77,11 @@ const CURSOR_TOOLS: readonly StudioTool[] = [
   "door",
   "edge",
 ];
+/** Tools whose whole act is one press. */
+const TAP_TOOLS: readonly StudioTool[] = ["line", "polygon", "fill", "pipette", "walk", "edge"];
 const CENTRE: Point = { x: SCREEN_WIDTH / 2, y: SCREEN_HEIGHT / 2 };
+const isOnSurface = ({ x, y }: Point): boolean =>
+  x >= 0 && x < SCREEN_WIDTH && y >= 0 && y < SCREEN_HEIGHT;
 const onSurface = ({ x, y }: Point): Point => ({
   x: Math.min(SCREEN_WIDTH - 1, Math.max(0, x)),
   y: Math.min(SCREEN_HEIGHT - 1, Math.max(0, y)),
@@ -204,20 +212,38 @@ export function useStudioInput(options: StudioInputOptions) {
   }
 
   /** The canvas's pointer input: the active tool takes it first, then `fallback` (selection and drags). */
+  let aiming = false;
+  /** Where a finger that has not lifted would act; nowhere once it has left the picture. */
+  function aim(at: ViewportPoint | undefined): void {
+    pointer.hover(at && isOnSurface(at) ? at : undefined);
+  }
   const pointer = {
     press: (pressed: PanePress) => {
       keyboard.value = false;
-      if (!tools.press(pressed)) fallback.press(pressed);
+      aiming =
+        pressed.event.pointerType === "touch" &&
+        TAP_TOOLS.includes(tools.tool.value) &&
+        !tools.panning.value;
+      if (aiming) aim(pressed.cell);
+      else if (!tools.press(pressed)) fallback.press(pressed);
     },
     drag: (pressed: PanePress) => {
+      if (aiming) return aim(pressed.cell);
       tools.drag(pressed);
       fallback.drag(pressed);
     },
     release: (pressed: PanePress) => {
+      if (aiming) {
+        aiming = false;
+        aim(undefined);
+        if (isOnSurface(pressed.cell)) tools.press(pressed);
+      }
       tools.release(pressed);
       fallback.release(pressed);
     },
     abort: () => {
+      if (aiming) aim(undefined);
+      aiming = false;
       tools.abort();
       fallback.abort();
     },

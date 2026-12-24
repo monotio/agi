@@ -54,6 +54,9 @@ picture. Validation, compiling and resource previews run through the real app.
 | [AI rooms](room-setting-1.2.png)               | The game setting that lets the agent build new rooms        |
 | [A room being built](room-generation-1.2.png)  | Play waits while the agent writes the next room             |
 | [History](history-1.2.png)                     | Saved edits and checkpoint naming                           |
+| [Moving the sun](first-game-sun-1.3.png)       | The first change in the first-game guide                    |
+| [Drawing a room](first-game-garden-1.3.png)    | The guide's second room, with sky, grass and a flower pot   |
+| [Finding the key](first-game-key-1.3.png)      | The guide's three answers, and the game giving one          |
 
 ![Create workspace with Starter and its PICTURE editor](workspace-picture-1.2.png)
 

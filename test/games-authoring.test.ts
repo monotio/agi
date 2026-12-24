@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
+import { executeAgentTool } from "../src/agent/tools.ts";
 import {
   captureAgentWorkspace,
   describeWorkspaceDefects,
@@ -86,9 +87,10 @@ describe("agent edits on installed game fixtures", () => {
         let num = 255;
         while (read.documents[`view:${num}`] !== undefined || before.has(`view:${num}`)) num--;
         const key = `view:${num}`;
-        const proposal = workspace
-          .openToolState()
-          .finish("one view", [{ key, content: VIEW_DOCUMENT }]);
+        const candidate = workspace.openToolState();
+        const finished = executeAgentTool(candidate.state, "finish", { testReasons: null });
+        assert.equal(finished.success, true, finished.error);
+        const proposal = candidate.finish("one view", [{ key, content: VIEW_DOCUMENT }]);
         assert.deepEqual(
           proposal.changes().map((c) => c.key),
           [key],

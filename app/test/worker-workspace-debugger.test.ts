@@ -7,12 +7,15 @@ import { createEngineHost } from "../src/worker/host.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { createContainer } from "../../src/container/container.ts";
+import { assembleLogic } from "../../src/logic/assembler.ts";
+import { buildWordsTok } from "../../src/logic/words.ts";
+import { derivedLogicSource } from "../src/studio/logic/logicWorkspace.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { projectDocumentId } from "../../src/authoring/projectContent.ts";
 import { sha256Hex } from "../../src/crypto.ts";
 import type { WorkerControl, WorkerInbound, WorkerQueryFn } from "../src/worker/workerProtocol.ts";
 
-async function main() {
+async function main(native: Readonly<Record<string, Uint8Array>> = {}) {
   const messages: WorkerControl[] = [];
   const ctx = createWorkerContext({
     control: (m) => messages.push(m),
@@ -28,7 +31,7 @@ async function main() {
   };
   const build = compileProjectDocuments({
     files: Object.fromEntries(createContainer().files),
-    documents,
+    documents: { ...documents, ...native },
     profileId: "2.936",
   });
   const send = (msg: WorkerInbound) => onWorkerMessage(ctx, msg);
@@ -37,7 +40,7 @@ async function main() {
     files: Object.fromEntries(build.files()),
     words: [],
     projectMode: "create",
-    projectDocuments: writeProjectWorkspace(documents),
+    projectDocuments: writeProjectWorkspace({ ...documents, ...native }),
   });
   await ctx.projectLoader.loading;
   ctx.fns.stopTimers();
@@ -49,7 +52,11 @@ async function main() {
   send({
     type: "debugAttach",
     id: 1,
-    sources: { "0": documents["logic:0"], "1": documents["logic:1"], "2": documents["logic:2"] },
+    sources: Object.fromEntries(
+      Object.entries(documents)
+        .filter(([key]) => key.startsWith("logic:") && !native[key])
+        .map(([key, source]) => [key.slice(6), source]),
+    ),
   });
   await ctx.debuggerLoader.loading;
   assert.equal(ctx.run.engine, engine);
@@ -119,6 +126,37 @@ test("MAIN attaches while running, steps calls, edits values and detaches into n
   h.ctx.fns.stepHostTick(10, { cycle: true, sound: 0 });
   h.ctx.fns.stepHostTick(10, { cycle: true, sound: 0 });
   assert.ok(h.ctx.run.cycle.cycleCount > cycles);
+});
+
+test("a breakpoint stops in a LOGIC that is still original bytes, at the line its editor shows", async () => {
+  const words: [string, number][] = [["lantern", 300]];
+  const native = assembleLogic(
+    'if (said("lantern")) {\n  set(f40);\n}\nassignn(v41, 2);\nreturn;',
+    {
+      dictionary: new Map(words),
+    },
+  ).payload;
+  const h = await main({
+    "logic:1": native,
+    words: buildWordsTok(words.map(([word, id]) => ({ word, id }))),
+  });
+  const shown = derivedLogicSource(native, "2.936", words).source.split("\n");
+  const line = shown.indexOf("assignn(v41, 2);") + 1;
+  assert.ok(line > 0, shown.join("\n"));
+  h.send({
+    type: "debugConfigure",
+    id: 2,
+    epoch: h.last("debugAttached").epoch,
+    revision: 1,
+    breakpoints: [{ id: "native", enabled: true, logic: 1, line, mode: "statement" }],
+  });
+  const [point] = h.last("debugConfigured").breakpoints;
+  assert.ok(point?.binding.bound, JSON.stringify(point));
+  h.ctx.fns.stepHostTick(10, { cycle: true, sound: 0 });
+  const stop = h.last("debugStopped");
+  assert.deepEqual(stop.reasons, [{ kind: "breakpoint", id: "native", hitCount: 1 }]);
+  assert.equal(stop.location?.logic, 1);
+  assert.equal(h.engine.vars[41], 0, "the game stands before the statement");
 });
 
 test("MAIN live admission keeps the stopped build, then rebinds debugging to the admitted source", async () => {

@@ -3,7 +3,9 @@
 Changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Released notes are also available on [GitHub Releases](https://github.com/monotio/agi/releases).
 
-## [1.3.4] - 2026-12-23
+## [1.3.4] - 2026-12-24
+
+This release is about not losing work.
 
 ### Added
 
@@ -12,15 +14,17 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
   tab open.
 - An undone Agent change says **Undone** and offers **Redo**; these replace
   **Restore to before this**.
-- A new AI key is checked when you save it.
+- A new AI key is checked when you save it. A wrong key for a provider you do not
+  use is left out and does not stop the others.
 - A link to a game in the site’s list adds it and starts playing.
 - Help links to the project’s guides and says where games are kept.
-- The app asks the browser to keep your games after you save your first one.
-- When a LOGIC repeats forever, the rest of the app keeps working and a note
-  names the LOGIC, so you can fix it or restart.
-- When a game change and your unsaved edit meet in one part, changes to
-  different lines are combined, and changes to the same lines show both versions
-  to choose from. An Agent change that clashes asks before it applies.
+- After you save your first game, the app asks the browser not to delete your
+  games when it clears space.
+- When a script in a game (a LOGIC) never finishes, the rest of the app keeps
+  working. A note names the LOGIC, so you can fix it or restart the game.
+- When the game and your unsaved edit both changed a part, both changes are kept
+  if they are on different lines. If they are on the same lines, you see both
+  versions and choose one. An Agent change that clashes with your edit asks first.
 - A notice with **Reload** appears when a new release is out or part of the app
   fails to load. Reload saves your work first, and stays when it cannot save your
   place in the game.
@@ -33,11 +37,11 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
   share.
 - An opened Project file starts a new Agent chat; its earlier chats stay in the
   list.
-- A task keeps the budget it began with, also when you open **Generate** while it
-  runs.
-- **Take back** saves the tab’s unsaved edits and then opens the game as it was
-  last saved.
-- **Make it a room** is offered for an unused PICTURE only.
+- Opening **Generate** no longer changes the budget of an Agent task that is
+  running.
+- With a game open in two tabs, **Take back** in the older tab saves that tab’s
+  edits, then opens the game as it was last saved.
+- **Make it a room** no longer shows on a PICTURE that a room already uses.
 - The VIEW palette fits under the canvas on a phone, drawing tools show their
   whole icons, and **Insert here** moved to an item’s ⋯ menu in the PICTURE
   editor.
@@ -45,27 +49,37 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 ### Fixed
 
 - Older Claude chats keep working after an app update.
-- A game that was stuck in a LOGIC goes on where it was once you repair it.
-- **Download unsaved edits** names the parts you had deleted.
+- After you repair a LOGIC that never finished, Play returns to the moment you
+  opened Create and runs the room’s LOGIC again.
+- The **Download unsaved edits** ZIP lists the parts you had deleted.
 - **Reload** for a new release stores your play history first.
-- Projects with unsaved edits no longer open read-only after the game changed
-  other parts, or after an interrupted **Change number** and a later save.
-- A Project file carries your unsaved edits that still fit, and names any that
-  wait for your choice.
+- A project with unsaved edits stays editable when another part of the game has
+  changed, and after an interrupted **Change number** and a later save.
+- A Project file includes your unsaved edits. It names any it leaves out because
+  you still have to choose between two versions.
 - An edit left by a closed tab can be downloaded or discarded.
+- Typing the moment a game opens in Create no longer replaces an unsaved edit from
+  your last visit.
+- An edit made while a game closes is saved. If the browser refuses it, the game
+  stays open and says so.
+- When a game stops on an error, such as an exit to a room nobody has built,
+  **Resume** opens your progress from before the error.
 - **Undo** and **Redo** pressed while an update saves now run after it.
-- Opening Create while progress is saving keeps the newest progress.
+- Opening Create while the game is saving keeps the last moments of play.
 - Create opens games that list a few missing resources, such as King’s Quest IV.
-- Letters typed after an unread key reach the game in the order typed.
-- **Add** and **Answer a sentence** read your latest text and tab to the reply
-  first.
+- The Agent can finish its work in a game that lists a missing LOGIC, such as
+  Space Quest II.
+- When you press a key the game has not read yet and type on, the letters keep
+  their order.
+- In LOGIC, **Add** uses what you typed a moment ago, and Tab in **Answer a
+  sentence** goes to the reply first.
 
 ### Security
 
 - Provider error messages no longer carry an API key or account name.
-- Every imported game starts with AI rooms off, so a file cannot spend your
-  budget on its own.
-- Small damaged VIEW and LOGIC files can no longer fill memory.
+- Every imported game starts with **AI rooms** off. The Agent writes missing rooms
+  only after you turn that on, so a file cannot spend your budget on its own.
+- A small damaged VIEW or LOGIC file can no longer use up the computer’s memory.
 
 ## [1.3.3] - 2026-12-17
 

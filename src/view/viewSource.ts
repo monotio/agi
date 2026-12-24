@@ -6,7 +6,8 @@
  * earlier loop. Everything resolves to plain cels for buildView, which
  * applies the profile's own limits and encodes authentic AGI bytes. Nothing
  * is padded, truncated or masked: a row of the wrong width, a missing row or
- * an unknown reference is an error naming the line and the fix.
+ * an unknown reference is an error naming the line and the fix, and one pass
+ * reports every error.
  */
 
 import type { BuildCelInput, BuildLoopInput, BuildViewInput } from "./view.ts";
@@ -50,8 +51,43 @@ interface SourceCel {
   readonly pixels: number[];
 }
 
+interface ViewSourceError {
+  readonly line: number;
+  readonly message: string;
+  /** The cel to send again; absent when the error is elsewhere in the source. */
+  readonly cel?: string;
+}
+
+/** Errors past this many add length and no new information. */
+const MAX_SHOWN_ERRORS = 20;
+
+export class ViewSourceSyntaxError extends Error {
+  /** The cels to correct when every error is inside one; empty when another part is wrong. */
+  readonly cels: readonly string[];
+  constructor(found: readonly ViewSourceError[]) {
+    const errors = [...found].sort((a, b) => a.line - b.line);
+    const shown = errors
+      .slice(0, MAX_SHOWN_ERRORS)
+      .map(({ line, message }) => `line ${line}: ${message}`);
+    if (errors.length > shown.length) shown.push(`and ${errors.length - shown.length} more.`);
+    super(shown.join("\n"));
+    this.name = "ViewSourceSyntaxError";
+    const cels = errors.flatMap(({ cel }) => cel ?? []);
+    this.cels = cels.length === errors.length ? [...new Set(cels)] : [];
+  }
+}
+
+/** One problem in one command; the compiler records it and reads on. */
+class LineError extends Error {
+  readonly line: number;
+  constructor(line: number, message: string) {
+    super(message);
+    this.line = line;
+  }
+}
+
 function fail(line: number, message: string): never {
-  throw new Error(`line ${line}: ${message}`);
+  throw new LineError(line, message);
 }
 
 /** A canonical decimal integer within bounds. */
@@ -81,12 +117,14 @@ function row(symbols: string, cel: string, y: number, width: number, t: number, 
   return [...symbols].map((symbol) => (symbol === "." ? t : Number.parseInt(symbol, 16)));
 }
 
-/** Compile view source to buildView input; throws with the line and the fix. */
+/** Compile view source to buildView input; throws every error with its line and the fix. */
 export function compileViewSource(source: string): BuildViewInput {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
-  const cels = new Map<string, SourceCel>();
+  // A cel with an error keeps its name, so the lines that use it are not errors too.
+  const cels = new Map<string, SourceCel | null>();
   const loops: BuildLoopInput[] = [];
   const mirrors = new Set<number>();
+  const errors: ViewSourceError[] = [];
   let description: string | undefined;
   let index = 0;
   const next = (): { text: string; line: number } | null => {
@@ -96,6 +134,19 @@ export function compileViewSource(source: string): BuildViewInput {
       if (text && !text.startsWith("#") && !text.startsWith("//")) return { text, line: index };
     }
     return null;
+  };
+  const attempt = <T>(read: () => T, cel?: string): T | undefined => {
+    try {
+      return read();
+    } catch (error) {
+      if (!(error instanceof LineError)) throw error;
+      errors.push({
+        line: error.line,
+        message: error.message,
+        ...(cel === undefined ? {} : { cel }),
+      });
+      return undefined;
+    }
   };
 
   const readDescription = (text: string, line: number) => {
@@ -111,63 +162,62 @@ export function compileViewSource(source: string): BuildViewInput {
     description = value;
   };
 
-  let first = next();
-  // The description may also come before "view".
-  if (first?.text.split(/\s+/)[0] === "description") {
-    readDescription(first.text, first.line);
-    first = next();
-  }
-  // "view" may carry a name, which has no meaning in the resource.
-  if (!first || !/^view(?:\s+\S+)?$/.test(first.text))
-    fail(first?.line ?? 1, 'source must start with "view".');
-  for (;;) {
-    const current = next();
-    if (!current) fail(lines.length, 'source must end with "endview".');
-    const { text, line } = current;
-    const words = text.split(/\s+/);
-    const command = words[0];
-    if (command === "endview") {
-      const trailing = next();
-      if (trailing) fail(trailing.line, 'nothing may follow "endview".');
-      break;
-    }
-    if (command === "description") {
-      readDescription(text, line);
-      continue;
-    }
-    if (command === "cel") {
-      const celName = name(words[1], line);
-      if (cels.has(celName)) fail(line, `cel ${celName} is already defined.`);
-      if (words[2] === "copy") {
-        if (words.length !== 4) fail(line, "write cel NAME copy EARLIER.");
-        const base = cels.get(words[3]!);
-        if (!base)
-          fail(line, `cel ${celName} copies ${words[3]}, which is not defined above this line.`);
-        const pixels = base.pixels.slice();
-        const edited = new Set<number>();
-        for (;;) {
-          const edit = next();
-          if (!edit) fail(lines.length, `cel ${celName} is missing "endcel".`);
-          if (edit.text === "endcel") break;
-          const parts = edit.text.split(/\s+/);
-          if (parts[0] === "row" && parts.length > 3) {
-            const symbols = parts.slice(2).join(" ");
-            fail(
-              edit.line,
-              `cel ${celName} row ${parts[1]} "${symbols}" has a space; send its ${base.width} symbols as one run.`,
-            );
-          }
-          if (parts[0] !== "row" || parts.length !== 3)
-            fail(edit.line, `inside a copied cel, write "row Y SYMBOLS" or "endcel".`);
-          const y = uint(parts[1], edit.line, `cel ${celName} row`, 0, base.height - 1);
-          if (edited.has(y)) fail(edit.line, `cel ${celName} replaces row ${y} twice.`);
-          edited.add(y);
-          const colours = row(parts[2]!, celName, y, base.width, base.transparentColor, edit.line);
-          pixels.splice(y * base.width, base.width, ...colours);
-        }
-        cels.set(celName, { ...base, pixels });
-        continue;
+  let endsInsideCel = false;
+  /** The lines of a cel up to its endcel; without one, the next command or the end stops it. */
+  const readCelBody = () => {
+    const body: { text: string; line: number }[] = [];
+    for (;;) {
+      const before = index;
+      const entry = next();
+      if (!entry) {
+        endsInsideCel = true;
+        return { body, line: lines.length, end: "source" as const };
       }
+      if (entry.text === "endcel") return { body, line: entry.line, end: "endcel" as const };
+      const command = entry.text.split(/\s+/)[0]!;
+      if (command !== "row" && Object.hasOwn(KEYWORDS, command)) {
+        index = before;
+        return { body, line: entry.line, end: "command" as const };
+      }
+      body.push(entry);
+    }
+  };
+
+  const copyCel = (celName: string, words: readonly string[], line: number) => {
+    const { body, line: endLine, end } = readCelBody();
+    attempt(() => {
+      if (words.length !== 4) fail(line, `write cel ${celName} copy EARLIER.`);
+      if (!cels.has(words[3]!))
+        fail(line, `cel ${celName} copies ${words[3]}, which is not defined above this line.`);
+    }, celName);
+    const base = cels.get(words[3]!);
+    const pixels = base?.pixels.slice() ?? [];
+    const edited = new Set<number>();
+    for (const edit of body)
+      attempt(() => {
+        const parts = edit.text.split(/\s+/);
+        if (parts[0] === "row" && parts.length > 3)
+          fail(
+            edit.line,
+            `cel ${celName} row ${parts[1]} "${parts.slice(2).join(" ")}" has a space; send its ${base ? `${base.width} ` : ""}symbols as one run.`,
+          );
+        if (parts[0] !== "row" || parts.length !== 3)
+          fail(edit.line, `inside copied cel ${celName}, write "row Y SYMBOLS" or "endcel".`);
+        if (!base) return;
+        const y = uint(parts[1], edit.line, `cel ${celName} row`, 0, base.height - 1);
+        if (edited.has(y)) fail(edit.line, `cel ${celName} replaces row ${y} twice.`);
+        edited.add(y);
+        const colours = row(parts[2]!, celName, y, base.width, base.transparentColor, edit.line);
+        pixels.splice(y * base.width, base.width, ...colours);
+      }, celName);
+    if (end !== "endcel")
+      errors.push({ line: endLine, message: `cel ${celName} is missing "endcel".` });
+    return base ? { ...base, pixels } : null;
+  };
+
+  const drawCel = (celName: string, words: readonly string[], line: number) => {
+    const { body, line: endLine, end } = readCelBody();
+    const size = attempt(() => {
       if (words.length === 3 && cels.has(words[2]!))
         fail(line, `to copy ${words[2]}, write "cel ${celName} copy ${words[2]}".`);
       if (words.length !== 5)
@@ -176,59 +226,125 @@ export function compileViewSource(source: string): BuildViewInput {
       const height = uint(words[3], line, `cel ${celName} height`, 1, 168);
       if (!/^[0-9A-Fa-f]$/.test(words[4]!))
         fail(line, `cel ${celName} transparent colour must be one hex digit 0-F.`);
-      const transparentColor = Number.parseInt(words[4]!, 16);
-      const pixels: number[] = [];
-      for (let y = 0; y < height; y++) {
-        const raster = next();
-        if (!raster)
-          fail(
-            lines.length,
-            `the source ends inside cel ${celName} after ${y} of ${height} rows: send all ${height} rows, then endcel, the loops and endview in one source.`,
-          );
-        if (raster.text === "endcel")
-          fail(
-            raster.line,
-            `cel ${celName} has ${y} rows; its height is ${height}. Send exactly ${height}.`,
-          );
-        pixels.push(...row(raster.text, celName, y, width, transparentColor, raster.line));
-      }
-      const end = next();
-      if (end?.text !== "endcel")
-        fail(
-          end?.line ?? lines.length,
-          `cel ${celName} has more than ${height} rows, or is missing "endcel".`,
-        );
-      cels.set(celName, { width, height, transparentColor, pixels });
-      continue;
+      return { width, height, transparentColor: Number.parseInt(words[4]!, 16) };
+    }, celName);
+    if (!size) {
+      if (end !== "endcel")
+        errors.push({ line: endLine, message: `cel ${celName} is missing "endcel".` });
+      return null;
     }
-    if (command === "loop") {
-      const number = uint(words[1], line, "loop number", 0, 254);
-      if (number !== loops.length)
-        fail(line, `loops are numbered from 0 without gaps: expected loop ${loops.length}.`);
-      if (words[2] === "mirror") {
-        if (words.length !== 4) fail(line, "write loop N mirror M.");
-        const target = uint(words[3], line, "mirrored loop", 0, 254);
-        if (target >= number) fail(line, `loop ${number} can mirror only an earlier loop.`);
-        if (mirrors.has(target))
-          fail(line, `loop ${target} is itself a mirror; mirror the loop it shows instead.`);
-        mirrors.add(number);
-        loops.push({ mirrorLoop: target });
-        continue;
-      }
-      const names = words.slice(2);
-      if (!names.length) fail(line, `loop ${number} lists no cels.`);
-      loops.push({
-        cels: names.map((celName) => {
-          const cel = cels.get(celName);
-          if (!cel) fail(line, `loop ${number} uses cel ${celName}, which is not defined above.`);
-          return { ...cel, pixels: cel.pixels.slice(), mirror: false };
-        }),
+    const { width, height, transparentColor } = size;
+    const pixels: number[] = [];
+    for (const [y, raster] of body.slice(0, height).entries())
+      pixels.push(
+        ...(attempt(
+          () => row(raster.text, celName, y, width, transparentColor, raster.line),
+          celName,
+        ) ?? []),
+      );
+    if (end === "source" && body.length < height)
+      errors.push({
+        line: endLine,
+        message: `the source ends inside cel ${celName} after ${body.length} of ${height} rows: send all ${height} rows, then endcel, the loops and endview in one source.`,
       });
-      continue;
+    else if (body.length < height)
+      errors.push({
+        line: endLine,
+        message: `cel ${celName} has ${body.length} rows; its height is ${height}. Send exactly ${height}${end === "endcel" ? "" : ", then endcel"}.`,
+        ...(end === "endcel" ? { cel: celName } : {}),
+      });
+    else if (body.length > height || end !== "endcel")
+      errors.push({
+        line: body[height]?.line ?? endLine,
+        message: `cel ${celName} has more than ${height} rows, or is missing "endcel".`,
+        ...(end === "endcel" ? { cel: celName } : {}),
+      });
+    return { width, height, transparentColor, pixels };
+  };
+
+  const readLoop = (words: readonly string[], line: number) => {
+    const expected = loops.length;
+    // The loop counts even when it is wrong, so the loops after it keep their numbers.
+    const loop: { cels: BuildCelInput[] } | { mirrorLoop: number } =
+      words[2] === "mirror" ? { mirrorLoop: 0 } : { cels: [] };
+    loops.push(loop);
+    const number = uint(words[1], line, "loop number", 0, 254);
+    if (number !== expected)
+      fail(line, `loops are numbered from 0 without gaps: expected loop ${expected}.`);
+    if ("mirrorLoop" in loop) {
+      if (words.length !== 4) fail(line, "write loop N mirror M.");
+      const target = uint(words[3], line, "mirrored loop", 0, 254);
+      if (target >= number) fail(line, `loop ${number} can mirror only an earlier loop.`);
+      if (mirrors.has(target))
+        fail(line, `loop ${target} is itself a mirror; mirror the loop it shows instead.`);
+      mirrors.add(number);
+      loop.mirrorLoop = target;
+      return;
     }
-    fail(line, `unknown command "${command}": use cel, loop, description or endview.`);
+    const names = words.slice(2);
+    if (!names.length) fail(line, `loop ${number} lists no cels.`);
+    const missing = names.filter((celName) => !cels.has(celName));
+    if (missing.length)
+      fail(
+        line,
+        `loop ${number} uses cel ${[...new Set(missing)].join(", ")}, which is not defined above.`,
+      );
+    for (const celName of names) {
+      const cel = cels.get(celName);
+      if (cel) loop.cels.push({ ...cel, pixels: cel.pixels.slice(), mirror: false });
+    }
+  };
+
+  let first = next();
+  // The description may also come before "view".
+  if (first?.text.split(/\s+/)[0] === "description") {
+    const { text, line } = first;
+    attempt(() => readDescription(text, line));
+    first = next();
   }
-  if (!loops.length) fail(lines.length, "a view needs at least one loop.");
+  // "view" may carry a name, which has no meaning in the resource.
+  if (!first || !/^view(?:\s+\S+)?$/.test(first.text))
+    throw new ViewSourceSyntaxError([
+      { line: first?.line ?? 1, message: 'source must start with "view".' },
+    ]);
+  for (;;) {
+    const current = next();
+    if (!current) {
+      if (!endsInsideCel)
+        errors.push({ line: lines.length, message: 'source must end with "endview".' });
+      break;
+    }
+    const { text, line } = current;
+    const words = text.split(/\s+/);
+    const command = words[0];
+    if (command === "endview") {
+      const trailing = next();
+      if (trailing) errors.push({ line: trailing.line, message: 'nothing may follow "endview".' });
+      break;
+    }
+    if (command === "description") attempt(() => readDescription(text, line));
+    else if (command === "cel") {
+      const celName = attempt(() => {
+        const checked = name(words[1], line);
+        if (cels.has(checked)) fail(line, `cel ${checked} is already defined.`);
+        return checked;
+      });
+      if (celName === undefined) readCelBody();
+      else
+        cels.set(
+          celName,
+          words[2] === "copy" ? copyCel(celName, words, line) : drawCel(celName, words, line),
+        );
+    } else if (command === "loop") attempt(() => readLoop(words, line));
+    else
+      errors.push({
+        line,
+        message: `unknown command "${command}": use cel, loop, description or endview.`,
+      });
+  }
+  if (!loops.length && !endsInsideCel)
+    errors.push({ line: lines.length, message: "a view needs at least one loop." });
+  if (errors.length) throw new ViewSourceSyntaxError(errors);
   return { loops, ...(description === undefined ? {} : { description }) };
 }
 

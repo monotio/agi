@@ -196,8 +196,7 @@ for (const provider of ["openai", "anthropic"] as const) {
         assert.equal(report.metrics.repairTurns, 1);
         assert.equal(report.metrics.toolFailures, 1);
         assert.ok(report.metrics.modelLatencyMs >= 0);
-        assert.equal(report.metrics.playtest.success, true);
-        assert.equal(report.metrics.playtest.simulation, "passed");
+        assert.deepEqual(report.metrics.boots, { success: true });
       } finally {
         server.closeAllConnections();
         await new Promise((resolve) => server.close(resolve));

@@ -2,7 +2,25 @@
 import { SELECTION_TOOLS } from "../../../src/agent/selectionTools.ts";
 import type { AgentToolImage, AgentToolResult } from "../../../src/agent/agentState.ts";
 import type { LlmTurnResult, UnifiedConversation } from "./llmClient.ts";
-import { describeImages, MANIFEST_LINE } from "./referenceStub.ts";
+
+/** A manifest line: id first, the working size in the fourth field. */
+export const MANIFEST_LINE = /^(art-[0-9a-f]{10}) · [^\n]*?· (\d+)x(\d+) · [^\n]*$/gm;
+/** PNG width and height from the IHDR header. */
+function pngSize(png: Uint8Array): { width: number; height: number } {
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  return png.length >= 24
+    ? { width: view.getUint32(16), height: view.getUint32(20) }
+    : { width: 0, height: 0 };
+}
+
+/** Images as a transcript records them: caption and PNG size, never the pixels. */
+export function describeImages(images: readonly AgentToolImage[] | undefined) {
+  return (images ?? []).map((image) => ({
+    caption: image.caption,
+    bytes: image.png.length,
+    ...pngSize(image.png),
+  }));
+}
 
 type Scenario =
   "walkable" | "eyes" | "bad" | "move" | "withdraw" | "impossible" | "reference" | "none";

@@ -353,6 +353,9 @@ test("a blank project has a working agent drawer @webkit-desktop", async ({ page
   // With a provider connected the blank project answers through the drawer.
   const composer = panel.getByTestId("agent-message");
   await expect(composer).toBeEnabled();
+  await expect(panel.getByTestId("agent-examples").getByRole("button").first()).toHaveText(
+    "Build the first room: a beach with a lighthouse.",
+  );
   await composer.fill("Build a meadow room");
   const send = panel.getByRole("button", { name: "Send", exact: true });
   await expect(send).toBeEnabled();

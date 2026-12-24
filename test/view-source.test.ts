@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { compileViewSource, VIEW_SOURCE_DOC, viewSourceWarnings } from "../src/view/viewSource.ts";
+import {
+  compileViewSource,
+  VIEW_SOURCE_DOC,
+  viewSourceWarnings,
+  ViewSourceSyntaxError,
+} from "../src/view/viewSource.ts";
 import { buildView, parseView, selectViewCel } from "../src/view/view.ts";
 import { DEFAULT_V2_PROFILE } from "../src/runtime/profile.ts";
 
@@ -156,6 +161,49 @@ describe("view source", () => {
     ];
     for (const [source, message] of cases)
       assert.throws(() => compileViewSource(source), message, source);
+  });
+
+  /** What a refused source reports, line by line, and the cels to correct. */
+  function refusal(source: string) {
+    try {
+      compileViewSource(source);
+    } catch (error) {
+      assert.ok(error instanceof ViewSourceSyntaxError);
+      return { lines: error.message.split("\n"), cels: error.cels };
+    }
+    assert.fail("the source compiled");
+  }
+
+  it("names every mistake at once, and none that only follows from another", () => {
+    // Cel b copies the broken cel a, and the loop shows both: neither line is wrong.
+    assert.deepEqual(
+      refusal(
+        "view\ncel a 3 3 0\n12\n123\n12G\nendcel\ncel b copy a\nrow 9 123\nendcel\nloop 0 a b\nendview",
+      ),
+      {
+        lines: [
+          "line 3: cel a row 0 has 2 symbols; its width is 3. Send exactly 3.",
+          'line 5: cel a row 2 "12G" may use only 0-9, A-F and "." (transparent).',
+          "line 8: cel b row 9 is outside 0-2.",
+        ],
+        cels: ["a", "b"],
+      },
+    );
+    // A mistake outside the cels needs the whole source again.
+    assert.deepEqual(refusal("view\ncel a 3 1 0\n12\nendcel\nloop 0 a c\nloop 2 a\nendview"), {
+      lines: [
+        "line 3: cel a row 0 has 2 symbols; its width is 3. Send exactly 3.",
+        "line 5: loop 0 uses cel c, which is not defined above.",
+        "line 6: loops are numbered from 0 without gaps: expected loop 1.",
+      ],
+      cels: [],
+    });
+  });
+
+  it("keeps the answer short when every row is wrong", () => {
+    const { lines } = refusal(`view\ncel a 3 30 0\n${"12\n".repeat(30)}endcel\nloop 0 a\nendview`);
+    assert.equal(lines.length, 21);
+    assert.equal(lines.at(-1), "and 10 more.");
   });
 
   it("accepts a name after view and compiles the example in its own documentation", () => {

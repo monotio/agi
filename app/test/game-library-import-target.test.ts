@@ -289,6 +289,19 @@ test("stale private recovery remains in the project for recovery and never overl
     } finally {
       owner.dispose();
     }
+    // Later edits keep it too.
+    const later = 'print("Later"); return;';
+    const editing = await studio(id, true);
+    try {
+      const update = await editing.update([{ key: "logic:1", content: later }]);
+      assert.equal(update.status, "committed");
+      await editing.flush();
+    } finally {
+      editing.dispose();
+    }
+    const saved = (await loadAuthoredGame(id))!;
+    assert.equal(readProjectWorkspace(saved.workspace)["logic:1"], later);
+    assert.deepEqual(saved.recoveryDraft, archive.project?.recoveryDraft);
   }
 });
 

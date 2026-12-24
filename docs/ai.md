@@ -10,7 +10,17 @@ Add an OpenAI, Anthropic or Google Gemini API key in AI settings. The app talks 
 browser, and asks it once whether it accepts a new key when you save. A refused key saves nothing;
 if the provider cannot be reached, the settings are saved and the dialog says the key was not
 checked. The key is saved in browser storage and sent only to the provider you choose, along with
-the game content each request needs. [Security](../SECURITY.md) covers storage and data flow.
+the game content each request needs. A saved key is never shown again: AI settings names it by its
+last four characters. **Remove key** deletes it from the browser at once, and a task that was
+waiting keeps its work until you add another key. The key itself stays valid until you delete it at
+the provider. [Security](../SECURITY.md) covers storage and data flow.
+
+You can change the model or the key while a chat is open. With a new key the same conversation goes
+on; a new model starts from a summary of it, and the earlier chat stays in the list. Claude Opus 5.6
+and Claude Fable 5.2 are available only to accounts where Anthropic keeps requests for 30 days.
+
+A message that Claude declines stays in your chat and is left out of what Claude reads next. Ask
+again with the whole request in other words, or choose another model.
 
 Requests are billed to your account. Each task starts with a $5 budget that you can change, and one
 budget covers agent requests and generated images. The app shows actual spending as your provider
@@ -70,14 +80,18 @@ The same conversation follows you between Play and Create.
 - For a VIEW, choose a loop and play both versions together. Pause to step through the
   cels or pick one pose on each side and overlay them. Both versions use the same scale,
   left edge and baseline, so a jump between poses stays visible.
-- Previews of pictures, animation frames, sounds and source appear beside the conversation. A
-  coordinated change applies as one History commit, or turn on **Auto-approve** for the current game
-  session. **Undo this** takes an applied change back and marks it **Undone**, and **Redo** brings it
-  again. If a change cannot be undone, the message says why and points to Project history.
+- Previews of pictures, animation frames, sounds and source appear beside the conversation.
+  **Apply** puts a coordinated change in the game as one History commit. **Apply changes
+  automatically** lets changes in without asking for the current game session. Some still wait for
+  **Apply**, such as changes to your own tests. **Undo this** takes an applied change back and marks
+  it **Undone**, and **Redo** brings it again. If a change cannot be undone, the message says why
+  and points to Project history.
 - Start task chats, or resume earlier ones. The game's **Notes** give every chat its style and
   rules. Private project backups keep the chats. When you open a Project file, its chats are in the
   list and the agent starts a new one. A conversation that is too long for the model offers
   **Continue in new chat**, which takes the edits and a summary along.
+- With an **Images** key in AI settings, the agent can draw a room as an image and trace it into a
+  PICTURE with its priority, and build a four-direction walk from one sheet of artwork.
 - Attach reference images for rooms and actors. The agent gets a thumbnail of each and looks closer
   at the parts it needs.
 - Preview the game's sounds as WAV clips.

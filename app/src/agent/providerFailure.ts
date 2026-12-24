@@ -160,6 +160,14 @@ export class ProviderRequestError extends Error {
   }
 }
 
+/** No request leaves without a key, as after the person removed it in AI settings. */
+export function requireKey(provider: ProviderName, key: string): void {
+  if (key.trim()) return;
+  const missing = new ProviderRequestError("key", provider, "No API key is saved.");
+  missing.message = `The ${PROVIDER_LABEL[provider]} API key is missing. Add it in AI settings, then try again.`;
+  throw missing;
+}
+
 /** The error classes an SDK module exports. */
 export interface SdkErrorClasses {
   APIError: abstract new (...args: never[]) => Error;

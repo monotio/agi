@@ -1,6 +1,6 @@
 import { DEADLINES } from "./deadlines.ts";
 import type { Page } from "@playwright/test";
-import { test, expect } from "./test.ts";
+import { test, expect, reviewShot } from "./test.ts";
 import { isolateStorage, waitForRoom, workspaceSaved, textHook } from "./engineProbe.ts";
 import {
   openWorkspaceLogic,
@@ -328,4 +328,36 @@ test("Update shortcuts restart the room and the keep-playing menu preserves its 
   await expect(restart).toBeVisible();
   await restart.click();
   await expect.poll(async () => (await textHook(page)).egoX).toBe(64);
+});
+
+test("a change the running game cannot take offers Update and restart", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await starter(page);
+  const pending = page.getByTestId("workspace-pending");
+  const nameObject = async (name: string) => {
+    await page.evaluate(async (object) => {
+      const session = (
+        window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
+      ).__AGI_PROJECT__.getSession();
+      await session.stage([
+        { key: "inventory", content: JSON.stringify([{ name: object, startingRoom: 1 }]) },
+      ]);
+    }, name);
+    await expect(pending).toHaveText("1 pending");
+  };
+  await nameObject("lantern");
+  await page.getByTestId("workspace-update").click();
+  await expect(pending).toBeHidden();
+  await nameObject("brass lantern");
+  await page.getByTestId("workspace-update-menu").click();
+  await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
+  const notice = page.getByRole("alert").filter({ hasText: "Choose Update and restart." });
+  await expect(notice).toContainText("This change reorders or renames OBJECT entry");
+  await expect(notice.getByRole("button")).toHaveText(["Update and restart"]);
+  await expect(page.getByTestId("workspace-status-problems")).toBeHidden();
+  await reviewShot(page, "fresh-room");
+  await notice.getByRole("button", { name: "Update and restart", exact: true }).click();
+  await expect(notice).toBeHidden();
+  await expect(pending).toBeHidden();
+  await expect.poll(() => runningWorkspaceDocument(page, "inventory")).toContain("brass lantern");
 });

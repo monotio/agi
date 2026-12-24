@@ -1,0 +1,11 @@
+{
+  "name": "write-view-short-cel",
+  "description": "A model sent a king whose cel had 28 rows for a height of 29, was refused, and sent the whole view again with the same count. The refusal names the count and asks for that cel alone.",
+  "tool": "write_view",
+  "args": {
+    "num": 5,
+    "source": "view\ncel king 8 29 0\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\nendcel\nloop 0 king\nendview"
+  },
+  "expectedSuccess": false,
+  "expectedErrorSnippet": "cel king has 28 rows; its height is 29. Send exactly 29.\nCall write_view for view 5 again with only cel king"
+}

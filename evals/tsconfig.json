@@ -4,6 +4,7 @@
     // Evaluations import the shared browser provider adapter as well as Node code.
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["node"],
+    "tsBuildInfoFile": "../node_modules/.cache/tsc/evals.tsbuildinfo",
     "allowJs": false
   },
   "include": ["**/*.ts"],

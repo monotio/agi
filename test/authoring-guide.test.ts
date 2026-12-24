@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AUTHORING_GUIDE, readAuthoringGuide } from "../src/agent/authoringGuide.ts";
+import { AUTHORING_GUIDE, LOGIC_RECIPES, readAuthoringGuide } from "../src/agent/authoringGuide.ts";
 import { createAgentSessionState } from "../src/agent/agentState.ts";
 import { ASK_TOOLS, AGENT_TOOLS, executeAgentTool } from "../src/agent/tools.ts";
 import { AGI_SYSTEM_PROMPT, createGenesisPrompt } from "../src/agent/prompt.ts";
@@ -82,14 +82,39 @@ test("the genesis prompt names the template boot without prescribing the opening
 
 test("every code sketch in the guide assembles for the default profile", () => {
   let sketches = 0;
-  for (const [key, topic] of Object.entries(AUTHORING_GUIDE)) {
-    for (const match of topic.body.matchAll(/```agi\n([\s\S]*?)```/g)) {
+  for (const topic of Object.keys(AUTHORING_GUIDE)) {
+    const { message = "" } = readAuthoringGuide({ topic });
+    for (const [, code = ""] of message.matchAll(/```agi\n([\s\S]*?)```/g)) {
       sketches++;
-      assert.doesNotThrow(
-        () => assembleLogic(match[1]!, { dictionary: new Map() }),
-        `${key} sketch ${sketches}`,
+      // A creator gives the game the words a sketch tests.
+      const dictionary = new Map(
+        [...code.matchAll(/(?<=said\([^)]*")[a-z]+(?=")/g)].map(([word], index) => [
+          word,
+          index + 100,
+        ]),
       );
+      const { diagnostics } = assembleLogic(code, { dictionary });
+      assert.deepEqual(diagnostics, [], `${topic} sketch ${sketches}`);
     }
   }
-  assert.ok(sketches >= 2, "the guide carries worked sketches");
+  assert.equal(sketches, LOGIC_RECIPES.length, "the agent gets every recipe");
+});
+
+test("the agent's copy of a recipe leaves out where a person clicks", () => {
+  assert.ok(LOGIC_RECIPES.some(({ inEditor }) => inEditor));
+  for (const topic of new Set(LOGIC_RECIPES.map((recipe) => recipe.topic))) {
+    const recipes = readAuthoringGuide({ topic }).message!.split("\n\nRecipes. ")[1]!;
+    // Bold names a button or a part on the screen.
+    assert.doesNotMatch(recipes, /\*\*/, topic);
+  }
+});
+
+test("notes about the agent's own tools stay out of the public cookbook", () => {
+  const names = AGENT_TOOLS.map(({ name }) => name).filter((name) => name.includes("_"));
+  for (const [key, { body }] of Object.entries(AUTHORING_GUIDE))
+    assert.deepEqual(
+      names.filter((name) => body.includes(name)),
+      [],
+      key,
+    );
 });
