@@ -765,17 +765,13 @@ p.workspace-build-error {
 .shell-body--workspace:has(> .parts-list--auto-fold) {
   --workspace-parts: 0px;
 }
-/* Keep the remix notice wide and clear of Parts, the picture canvas, and Inspector controls. */
+/* Short notes stand at the foot of the parts list, clear of the game and the editor's tabs. */
 @media (min-width: 601px) {
   .shell:has(.shell-body--workspace) .short-notes {
     position: fixed;
-    top: calc(var(--shell-bar-h) + var(--space-2));
-    left: calc(var(--workspace-parts, 0px) + var(--space-3));
-    right: auto;
-    bottom: auto;
-    width: max-content;
-    min-width: min(320px, calc(100vw - var(--space-8)));
-    max-width: min(440px, calc(100vw - var(--workspace-parts, 0px) - var(--space-6)));
+    top: auto;
+    bottom: calc(var(--workspace-status-h, 0px) + var(--space-3));
+    width: 236px;
   }
 }
 .workspace-note {

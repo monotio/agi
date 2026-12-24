@@ -205,6 +205,13 @@ for (const [width, height] of [
     await expect(notice).toBeInViewport({ ratio: 1 });
     await reviewShot(page, `game-test-saved-${width}`);
     expect(await workspace.boundingBox()).toEqual(before);
+    if (width === 1280) {
+      const [note, game] = await Promise.all([
+        notice.boundingBox(),
+        page.locator(".screen").boundingBox(),
+      ]);
+      expect(note!.x + note!.width, "the note leaves the game free").toBeLessThanOrEqual(game!.x);
+    }
     await notice.getByRole("button", { name: "Close", exact: true }).click();
     await expect(notice).toBeHidden();
   });
