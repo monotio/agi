@@ -304,7 +304,8 @@ or state-machine changes, probe these failure modes explicitly:
 ## Orchestrate
 
 The orchestrator chooses task boundaries, assigns ownership, tracks dependencies
-and keeps briefs consistent, and leaves implementation to the lanes, as
+and keeps briefs consistent. It does small jobs itself and gives large or
+independent ones to the lanes, as
 [Working together](../AGENTS.md#working-together) describes. For deep or
 cross-cutting changes, the independent plan review happens before any lane
 starts: a design problem costs far less to fix in a plan than in a pushed

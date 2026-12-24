@@ -145,11 +145,7 @@ The public site at [agi.monotio.com](https://agi.monotio.com/) deploys from
 
 Before opening the final `release/X.Y` → `main` pull request:
 
-- [ ] Complete a whole-change cross-vendor review covering failure paths,
-      second-tab concurrency and closing before writes commit, and prepare
-      bounded multi-angle outside-expert consultations with
-      [candidate-expert-review](../.claude/skills/candidate-expert-review/SKILL.md)
-      when requested by the maintainer.
+- [ ] Finish the [release review](#release-review).
 - [ ] Update dependencies and clear the open alerts
       ([dependency updates](#dependency-updates)).
 - [ ] Sync public docs and in-app help with shipped behavior:
@@ -201,6 +197,24 @@ check; the local production run and `npm run check:bundle` cover that build.
 Credentials, deployment identity and gateway configuration live outside this
 repository.
 
+#### Release review
+
+Before a release candidate is accepted, answer every automated review thread
+against the code, not necessarily with code. Declining a disproportionate finding
+with a plain technical reason is a valid answer. A reproducible incorrect approval
+or lost work stays open until it is fixed.
+
+Then have another vendor's reviewer read the whole change once for failure paths,
+a second tab, and closing before a write commits. Reviews of one push at a time
+miss properties of the whole system.
+
+When the maintainer asks for outside experts, prepare one consultation for each
+angle with [candidate-expert-review](../.claude/skills/candidate-expert-review/SKILL.md)
+and keep the packets local under `.local/expert-review/`.
+
+A passing build or permission to push does not settle a product question. Tell the
+owner directly which open choice blocks the merge.
+
 #### Dependency updates
 
 Dependencies are updated by hand as part of a release, patch releases included:
@@ -232,6 +246,15 @@ the evidence and disclose any gaps. Resolve outstanding product questions
 with the maintainer before recommending a merge. When publishing the GitHub
 Release, copy only the release notes section. Omit verification, review
 history and automated badges.
+
+#### Posts
+
+Posts, release notes and other promotion may show a few frames of a commercial
+game as comparison or commentary, such as the original interpreter beside this
+engine on the same scene. Capture them from your own copies, credit the game and
+its rights holder on the image, and say the project is not affiliated with them.
+They never serve as a logo or the main image of a paid ad. Never share or point to
+game files, disk images or ROMs, and keep these images out of the repository.
 
 ### Pull requests from forks
 

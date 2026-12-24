@@ -168,8 +168,8 @@ pixels or structure first. Watch a new test fail once before making it pass.
 Documentation-only changes need consistency and formatting checks.
 
 - Engine regressions use small, original resources with hand-computed
-  expectations.
-- Worker behavior gets a unit test under `app/test/` that drives the worker
+  expectations, never a snapshot that is trusted because it was recorded.
+- Worker behavior gets a unit test, `app/test/worker-*.test.ts`, that drives the worker
   modules with fake ports and a real `Engine`; a Playwright spec covers only the
   user-visible behavior. Tests that mirror the implementation or duplicate
   another assertion are not kept.

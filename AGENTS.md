@@ -3,6 +3,7 @@
 This is the shared agreement for everyone who changes this repository, people and coding agents
 alike. Instructions in the current conversation take precedence. Each rule guards a concrete risk;
 when a rule gets in the way of an authorized task, fix the rule and the check that enforces it.
+Rules that lint or a test enforces are explained by its message and left out here.
 
 ## The project
 
@@ -12,14 +13,14 @@ the game runs. Engine behavior comes from Peter Kelly's CC0
 [agi-re specification](https://peterkelly.github.io/agi-re/spec/) and from evidence gathered from
 original Sierra interpreter binaries. MIT, by Monotio.
 
-Read further when the task needs it:
+Read the guide for the task:
 
-- [CONTRIBUTING.md](CONTRIBUTING.md): code layout, architecture and every check.
-- [docs/testing.md](docs/testing.md): game fixtures, walkthroughs and browser suites, including the
-  Linux WebKit container.
+- [CONTRIBUTING.md](CONTRIBUTING.md): setup, every command and pull requests.
+- [docs/architecture.md](docs/architecture.md): where things live and how they fit together.
+- [docs/testing.md](docs/testing.md): the gate, game fixtures, walkthroughs, browser suites and CI.
 - [docs/fidelity.md](docs/fidelity.md): interpreter findings and how to probe an original
   interpreter.
-- [docs/hosting.md](docs/hosting.md): deployment, release branches and hotfixes.
+- [docs/hosting.md](docs/hosting.md): deployment, release branches, release review and hotfixes.
 - [docs/agent-lanes.md](docs/agent-lanes.md): parallel agent work in worktrees.
 
 ## Commands
@@ -31,13 +32,12 @@ share one install. `evals/` has its own optional install for live model comparis
 npm ci                                        # install root and app workspace
 npm run dev                                   # dev server on http://localhost:5199
 AGI_DEV_KEYS=1 npm run dev                    # same, AI settings filled from OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY (paid QA)
-npm run check                                 # the gate: types, lint, structure, engine + app tests, eval replay
+npm run check                                 # types, lint, structure, engine + app tests, eval replay
+npm run gate                                  # everything before a push, with one result (docs/testing.md)
 node --import ./test/no-network.ts --test --experimental-strip-types test/<file>.test.ts   # one engine test file
 npm run test:app                              # app unit tests
-npm run test:e2e                              # Playwright on its own `vite --mode test` server
 npm --prefix app run e2e -- e2e/<file>.spec.ts               # one browser spec
 npm --prefix app run e2e:webkit                              # WebKit: tests tagged @webkit-desktop or @phone
-npm --prefix app run e2e:perf                 # performance trends, alone on one worker
 npm --prefix app run build && npm run check:bundle           # build and bundle boundaries
 ```
 
@@ -45,45 +45,27 @@ npm --prefix app run build && npm run check:bundle           # build and bundle 
 
 A change is done when its affected tests and `npm run check` pass. Run them, fix failures your
 change caused and rerun without asking. Also build and run `npm run check:bundle` when runtime
-imports move, and run the affected Playwright specs when browser behavior changes.
-Documentation-only changes need formatting and the link check in `test/docs.test.ts`. CI-only
-follow-ups to a green gate need the CI helper tests, workflow validation and formatting.
-Browser-test-only edits need the affected browser runs, app typecheck, lint and formatting; earlier
-green results for unchanged unit suites still count.
+imports move, and run the affected Playwright specs when browser behavior changes. A new or changed
+spec also passes ten repeats (`--repeat-each=10`) beside other work: a race that passes alone fails
+under CI load. [CI verification](docs/testing.md#ci-verification) says which kinds of change need
+less.
 
 Debug on your own machine: CI runs cost money. Reproduce Linux WebKit and fonts with the container
-in docs/testing.md. Push only a fully gated head, and read CI failures with
-`gh run view <id> --log-failed`. A failure on unchanged code is a finding to fix or report, not a
-reason to rerun until green. Browser suites run once with zero retries; repeat a run only as an
-explicit diagnostic.
+in docs/testing.md, and read CI failures with `gh run view <id> --log-failed`. A failure on
+unchanged code is a finding to fix or report, not a reason to rerun until green. Browser suites run
+once with zero retries; repeat a run only as an explicit diagnostic.
 
-Spend each gate where it decides something. While iterating, run the tests for what you touched.
-Run `npm run check` and the full browser suites once per head you intend to push or merge, with
-the stages in parallel and the perf suite alone afterwards. A new or changed browser spec must also
-pass ten repeats (`--repeat-each=10`) while the full suite runs beside it: a race that passes alone
-fails under CI load. Gather every review finding (automated threads, outside reviews, the
-whole-change review) before pushing, because each push reruns the whole CI matrix.
+While iterating, run the tests for what you touched. Run `npm run gate` once per head you intend to
+push or merge, and push only a head that passed. Gather every review finding first, because each
+push reruns the whole CI matrix.
 
 Ask before pushing, opening or merging pull requests, tagging, deleting shared branches, spending on
 paid model or image APIs, or taking actions outside the repository that change or publish something.
 
-Before reporting a pull request ready to merge, check that every product decision has an answer.
-If a choice is still open, tell the owner directly what blocks the merge. A passing build or
-permission to push does not settle a product question. Follow the [pull request guide](CONTRIBUTING.md#pull-requests)
-for public descriptions and the [release notes guide](docs/hosting.md#release-notes) for releases.
+Stop and ask the owner whether a simpler boundary (manual review, editable boilerplate or preview)
+is better before adding a new store, background process, protocol, dependency or agent authority,
+and before a third round of fixes inside the same mechanism.
 
-Before a release candidate is accepted, answer every automated review thread against the code — not
-necessarily with code. Declining a disproportionate finding with a plain technical reason is a valid
-resolution (reproducible incorrect approval or lost work stays open). Before adding a new subsystem
-(>100 LOC), changing a persisted format or adding persisted fields (a permanent 1.x commitment), or
-doing a third round of fixes inside the same mechanism (from CI or automated review), stop and ask
-the owner whether a simpler boundary (manual review, editable boilerplate, or preview) is better. Then
-review the whole change once for failure paths, a second tab, and closing before a write commits;
-reviews of one push at a time miss properties of the whole system. For minor release candidates,
-prepare bounded multi-angle outside-expert consultations with the `candidate-expert-review` and
-`ask-expert` skills (`.claude/skills/`, mirrored to `.agents/skills/` via `npm run skills:sync`)
-and keep generated packets local under `.local/expert-review/`. Audit the play experience with
-original and fan games before release.
 
 ## Authenticity
 
@@ -93,27 +75,21 @@ original and fan games before release.
 - The engine's one escape hatch is the optional `prepareRoom` host hook. It lets the agent write a
   missing room during `new.room` when the project's room-generation setting is on. The setting
   defaults on for Create with AI and off for imported, fixture and template games.
-- Each interpreter profile (`src/runtime/profile.ts`) selects observable behavior. Before
-  implementing an opcode, read the specification's common contract and the selected profile's
-  variants. A no-op is valid only where the specification says so. `test/games.test.ts` checks
-  dispatch coverage; each opcode's semantics needs its own assertions.
-- A profile covers what the player sees and hears as well as what the game does: palette, font
-  metrics, prompts, menus, dialogs, pointer, sound and timing per platform. When a game's own
-  files include its font, such as the Apple IIgs `AGIFONT`, the player's copy is used at runtime.
-  Otherwise the project's own font table recreates the original bitmap typeface pixel for pixel,
-  credited as a recreation. The project never ships ROM or font files, never extracts their bytes
-  in the build or at runtime, and never asks players for ROMs, and a game without its font file
-  still plays. The original binary decides semantics and the values it encodes. MAME runs of the
-  original interpreter are a cross-check, not ground truth: MAME also emulates the graphics and
-  sound chips, so explain each difference instead of copying MAME's output. Only real hardware
-  settles chip output. The coverage table in `docs/fidelity.md` records each aspect's evidence
-  per platform.
+- Each interpreter profile (`src/runtime/profile.ts`) selects observable behavior: what the game
+  does, and what the player sees and hears on that platform. Before implementing an opcode, read the
+  specification's common contract and the selected profile's variants. A no-op is valid only where
+  the specification says so. Each opcode's semantics needs its own assertions.
+- The original binary decides semantics and the values it encodes. MAME is a cross-check, and only
+  real hardware settles chip output. The [coverage table](docs/fidelity.md#coverage) records each
+  aspect's evidence per platform.
+- Fonts are [recreated designs](docs/fidelity.md#text-beyond-ascii), credited as such. The project
+  never ships ROM or font files, never extracts their bytes in the build or at runtime, and never
+  asks players for ROMs. A game without its font file still plays.
 - Where the specification is silent or builds disagree, the original interpreter in a contributor's
-  local `games/*` fixtures is the reference. Record each finding in `docs/fidelity.md` with build,
-  binary hash, addresses and conclusion. Separate direct evidence, supported equivalence and
-  remaining uncertainty; never present an unprobed assumption as fidelity. Documented hardware
-  limits are allowed. Code comments cite the entry rather than repeating offsets. Another
-  interpreter's implementation, or agreement with our own replay, is not evidence of original behavior.
+  local `games/*` fixtures is the reference. Record each finding as
+  [Interpreter behavior](docs/architecture.md#interpreter-behavior) describes, and never present an
+  unprobed assumption as fidelity. Another interpreter's implementation, or agreement with our own
+  replay, is not evidence of original behavior.
 - Authoring may change any room or shared resource to evolve a story. Validate and commit the
   complete change transactionally against the intended resource revision, including references and
   vocabulary and inventory bindings. Keep IDs that are still referenced, and apply changes at a safe
@@ -132,31 +108,29 @@ real recovery paths working.
 
 - `app/test/archive-formats.test.ts` must keep reading the released archives in `app/test/formats/`;
   never regenerate them.
-- Adding a persisted field to `History`, `PROJECT.JSON`, or `GAME.JSON` is a permanent 1.x
-  commitment and requires an explicit owner decision before coding. Extend a released format with new
-  optional fields at the same version, so older files still parse. Bump the version only when older
-  files cannot express the change by omission: a changed meaning, a removed or restructured field, or
-  a change to the engine replay state that tapes and recorded tests carry. Add one migration from the
-  released version and keep its original fixture.
+- A changed saved format, or a field added to `History`, `PROJECT.JSON` or `GAME.JSON`, is a
+  permanent 1.x commitment and needs an explicit owner decision before coding. Extend a released
+  format with new optional fields at the same version, so older files still parse. Bump the version
+  only when older files cannot express the change by omission: a changed meaning, a removed or
+  restructured field, or a change to the engine replay state that tapes and recorded tests carry.
+  Add one migration from the released version and keep its original fixture.
 - Stored identities stay fixed: the resource revision (pinned in `app/test/game-library.test.ts`)
   and profile ids (pinned in `test/profile.test.ts`). Hashes and canonical serializations order by
   code point, never by locale.
 
-Release candidates, hotfixes and tagging follow
+Release candidates, their review, hotfixes and tagging follow
 [Release branches](docs/hosting.md#release-branches). Local release plans stay uncommitted, and
 committed files never refer to them.
 
 ## Architecture rules
 
 - `src/` (engine and authoring tools) has zero runtime dependencies and runs in the browser, a Web
-  Worker and Node, so it uses no `node:*` modules or browser globals; platform access is injected.
-  `app/` imports `src/`, never the reverse. ESLint and dependency-cruiser enforce both.
-- No new runtime import cycles in `src/` or `app/src/`; `npm run lint:deps` fails on one.
+  Worker and Node; platform access is injected. `app/` imports `src/`, never the reverse.
 - The app uses the interfaces it ships. The LOGIC editor runs on the same language-server core as
   `agi-language-server`, and a new protocol, format or engine API carries the app's own feature
   rather than a private twin.
 - Studio editor code (`src/studio/`, `app/src/studio/`) stays off the Play boot path through dynamic
-  `import()`; `npm run check:bundle` fails a build that pulls it in.
+  `import()`.
 - The browser app is bring-your-own-key and needs no server. Node and protocol SDK dependencies stay
   in `scripts/`. Playwright uses the deterministic stub provider and never calls a paid one.
 - Host interactions that cannot answer synchronously (authoring, prompts, key waits, save and
@@ -169,18 +143,15 @@ committed files never refer to them.
 
 ## Code conventions
 
-TypeScript is strict ESM with explicit `.ts` import specifiers. Tests and scripts run under Node
-strip-types, so nothing they import uses enums, namespaces or constructor parameter properties.
-ESLint and `.ast-grep/rules/` enforce these and the current Vue idioms; their messages explain each
-rule.
+TypeScript is strict ESM. Tests and scripts run under Node strip-types, so nothing they import uses
+enums, namespaces or constructor parameter properties.
 
 Use `Record` for static string-keyed tables, and `Map` or `Set` only for dynamic or non-string keys.
-A one-expression wrapper function needs a public contract to justify its name. Name editor features
-with vendor-neutral terms: code intelligence, completion, signature help, hover documentation.
-Names follow the glossary in `src/vocabulary.ts`: one term per concept and one concept per term
-across filenames, identifiers, comments, tests, docs and copy, based on actual AGI usage. Follow the
-glossary rather than banning words. Git holds rename history; omit "formerly" notes. Keep stored
-and wire formats and deep links compatible; `FORMAT_LITERALS` lists preserved stored spellings.
+A one-expression wrapper function needs a public contract to justify its name. Names follow the
+glossary in `src/vocabulary.ts`: one term per concept and one concept per term across filenames,
+identifiers, comments, tests, docs and copy, based on actual AGI usage and neutral of vendors. Git
+holds rename history; omit "formerly" notes. Keep stored and wire formats and deep links compatible;
+`FORMAT_LITERALS` lists preserved stored spellings.
 
 Pointer drags, moves, resizes and wheel gestures stay smooth. A handler records the latest pointer
 state and applies it at most once per animation frame. Expensive work waits until the gesture ends
@@ -191,16 +162,15 @@ saves.
 
 The audience includes children building their first game, so copy is plain and calm.
 
-- Use short, calm headings and labels that name the thing clearly. Body text says what a thing is or does,
-  briefly and positively. The `plain-copy-*` ast-grep rules flag definitions by negation and dash
-  asides.
+- Use short, calm headings and labels that name the thing clearly. Body text says what a thing is or
+  does, briefly and positively.
 - Say a thing once. A label, caption or action repeated on every item of a list belongs in the
   list's header, on hover, or on the selected item.
 - Error notices name the cause and the next action. State real constraints and irreversible
   consequences; leave out reassurance and tips that repeat what the screen shows.
 - Dismiss-only overlays and panels close with a top-right × labelled "Close" and with Esc; popovers
   also close on an outside click. Editor tabs close with ×. Modes end with Done; choices offer
-  Cancel plus the named action. No button reads a bare "Close".
+  Cancel plus the named action.
 - Never estimate what an AI request will cost before it runs. Show the budget with Stop, pause near
   it, and label provider-reported usage as spent.
 - Protect workspace space on a 13-inch laptop (`1280×720`): every new toolbar, header row, or `⋯`
@@ -218,30 +188,20 @@ The audience includes children building their first game, so copy is plain and c
   Capture the agreed rule in the test and update the public docs where relevant. A change to test
   setup, timing or selectors that preserves the same guarantee needs no new product decision.
 - Assert the cheapest exact thing first: structure, bytes or pixels, then content, then an LLM judge
-  whose failures get read. Renderer and bytecode expectations are hand-computed, never
-  snapshot-then-trust.
-- Worker behavior gets an `app/test/worker-*.test.ts` unit test driving the module with fake ports
-  and a real `Engine`, and a Playwright spec only for the user-visible part. Skip tests that mirror
-  the implementation or repeat another assertion.
+  whose failures get read. [Tests](CONTRIBUTING.md#tests) says how each kind is written.
 - Save, sync and recovery guarantees need tests on their failure paths: a rejected write, a second
   page on the same storage, and closing before the write commits. A test that waits for Saved proves
   success only, so state the narrower guarantee when a failure path is untested.
 - Browser behavior needs a scripted run against the real app: screenshots for visual changes,
-  request and download assertions for transport changes. A stub-provider pass says nothing about
-  model quality, cost or player enjoyment.
-- A browser test runs at the widths and in the engines its rule depends on: Chromium runs every
-  test, `@webkit-desktop` adds Linux WebKit for engine-dependent rules, `@phone` adds phone WebKit
-  for touch and phone layout, and logic gets a unit test instead. Engine and touch are separate
-  questions: a phone run with no touch rule may still be the test's only WebKit run. The suite and
-  width policy is in docs/testing.md.
+  request and download assertions for transport changes. Pick
+  [engines and widths](docs/testing.md#browser-suites-tags-and-widths) by what the rule depends on;
+  logic gets a unit test instead. A stub-provider pass says nothing about model quality, cost or
+  player enjoyment.
 - A recurring model failure becomes a stored bad case in `evals/fixtures/bad-cases/`, replayed by
   `npm run eval:replay`. A recurring code defect becomes a lint or ast-grep rule or a permanent
   test.
-- Budgets are a heads-up: a bundle over budget warns and fails only 10% beyond it. Raise a bundle
-  budget when its warning recurs, not by the size of one change. Browser performance asserts work
-  counts and observable results; elapsed times are JSON trends, never single-run pass/fail budgets.
-  Warn on a large relative regression only against main measured in the same job. Step deadlines
-  come from the shared helper by kind of work and allow slow machines to finish; only hangs fail.
+- Budgets are a heads-up: a bundle over budget warns and fails only 10% beyond it. Raise a budget
+  when its warning recurs, not by the size of one change.
 - In-app agent authority lives in code: tools are deny-by-default, the assembler and container
   validate last, and destructive or uncertain changes go to manual review. Protect the creator with
   transactional validation and review rather than heuristic subsystems trying to infer creative
@@ -252,53 +212,44 @@ The audience includes children building their first game, so copy is plain and c
 ## Game fixtures and provenance
 
 Contributors enable compatibility tests by placing their own game files in any folder under
-`games/`; fixtures resolve by the SHA-256 of `WORDS.TOK`, not by folder name, and `test/fixtures.ts`
-turns missing inputs into explicit skips. Fixture folders stay out of git and production builds.
+`games/` ([optional fixtures](docs/testing.md#optional-fixtures)). Those folders stay out of git and
+production builds.
 
 The public repository holds only original code and assets plus dependencies under their own
 licenses: no commercial game assets, no code copied from other interpreters, and no implication that
 exported third-party assets are MIT. AGI opcode names are fine. Original interpreter binaries and
-bulk disassembly stay local.
+bulk disassembly stay local. Posts and release notes may show a few frames of a commercial game
+under the [rules for posts](docs/hosting.md#posts).
 
 Publish identities, hashes, addresses, controlled inputs and behavioral findings. Keep personal
 computer details, personal paths, collection inventories, investigation dates and private plans out
 of tracked files, commit messages, issues and pull requests, and use portable fixture placeholders
 in examples. Public attribution, historical release dates and synthetic test data stay.
 
-Posts, release notes and other promotion may show a few frames of a commercial game as comparison
-or commentary, such as the original interpreter beside this engine on the same scene. Capture them
-from your own copies, credit the game and its rights holder on the image, and say the project is not
-affiliated with them. They never serve as a logo or the main image of a paid ad. Never share or point
-to game files, disk images or ROMs, and keep these images out of the repository.
-
 ## Working together
 
 - The working tree may be shared, so preserve other people's changes: no `git stash`, `git reset`,
   or path-level `checkout` or `restore`. Re-read a file before editing it, make exact-string edits,
   and agree file ownership before parallel work.
-- A delegated task gets an explicit file scope, its own worktree and branch, and commits without
-  pushing. Its report opens with at most 150 words: verdict, commits, gates and open questions. The
-  integrator reviews the diff, runs the full gate on the combined head and removes the worktree and
-  branch. Any agent vendor or model may take a lane.
-  Create and run lanes with `scripts/agent-lanes/new-lane.sh` and `run-lane.sh`, never a runner
-  of your own; [docs/agent-lanes.md](docs/agent-lanes.md) has the full lane procedure.
-- The orchestrator stays thin: it plans, writes briefs, reviews diffs, integrates and runs the
-  final gate. Implementation, sweeping edits and long logs go to lanes and subagents, which return
-  a short verdict.
+- Do small jobs directly. Large independent pieces, sweeping edits and long logs go to a lane or
+  subagent with an explicit file scope, its own worktree and branch, and commits without pushing.
+  Its report opens with the verdict, commits, gates and every open question, in about 150 words. The
+  integrator reviews the diff, runs the gate on the combined head and removes the worktree and
+  branch. Any agent vendor or model may take a lane; [docs/agent-lanes.md](docs/agent-lanes.md) has
+  the procedure and its scripts, never a runner of your own.
 - A plan-only request ends with the plan and handoff brief. Start implementation when the current
   request authorizes it.
 - Default to what a first-time player expects, and make the full fix. Prefer the principled fix
   over a workaround, and remove debris as part of the change. Ask the owner about genuine product
-  trade-offs and changes to existing guarantees under [Tests and evals](#tests-and-evals).
-  There is no time pressure unless the owner says so.
+  trade-offs. There is no time pressure unless the owner says so.
 - Review the design before writing code for deep or cross-cutting changes (engine, worker, saves,
   shared UX): an independent reviewer reads the plan first, then reviews the whole change once
-  before the pull request.
-- Read and verify the documented QA setup before starting tools or delegating. Fix setup mistakes
-  within the authorized scope; report genuine missing prerequisites and exactly what remains
-  untested. Reproduce a QA finding in the environment its reader uses (same server, stored data and
-  AI settings) and attach a screenshot before reporting it. Check visual and UX quality with
-  screenshots of the real app.
+  before the pull request, looking for failure paths, a second tab, and closing before a write
+  commits.
+- Verify the documented QA setup before starting tools or delegating, and report exactly what
+  remains untested. Reproduce a QA finding in the environment its reader uses (same server, stored
+  data and AI settings) and attach a screenshot. Check visual and UX quality with screenshots of the
+  real app.
 - Before showing a mockup or asking for a scope decision, explain the proposal in plain words: the
   problem, who it serves, where it came from, its cost and its benefit.
 - Treat README.md, CONTRIBUTING.md and the architecture docs as product, and keep them consistent
