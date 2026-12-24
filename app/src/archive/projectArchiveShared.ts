@@ -25,8 +25,8 @@ export { validateTranscript } from "./projectConversation.ts";
 export const PROJECT_SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
 const MAX_PROJECT_DEPTH = 40;
-/** Room for about 14,000 steps by the Agent. The size limits of the file stop most projects first. */
-const MAX_PROJECT_NODES = 250_000;
+/** Room for about 5,000 steps by the Agent, where the text limit takes over. */
+const MAX_PROJECT_NODES = 100_000;
 const MAX_RECONSTRUCTED_CONTENT_CHARS = 32 * 1024 * 1024;
 // Up to 256 SOUND sources with a 65,535-byte resource per source.
 const MAX_SOUND_SOURCE_PAYLOAD_BYTES = 256 * 65_535;
