@@ -585,7 +585,8 @@ function onMenuKey(event: KeyboardEvent): void {
 }
 .timeline__row {
   display: grid;
-  grid-template-columns: minmax(8.5rem, 11rem) minmax(0, 1fr);
+  /* In a wide editor a mirrored loop's heading fits whole, its menu included. */
+  grid-template-columns: minmax(8.5rem, clamp(11rem, 40%, 13rem)) minmax(0, 1fr);
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-1) var(--space-2);

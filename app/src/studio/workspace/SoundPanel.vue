@@ -814,7 +814,7 @@ p {
   gap: var(--space-2);
 }
 .sound-row--main {
-  row-gap: var(--space-1);
+  gap: var(--space-1);
 }
 .sound-row--secondary {
   justify-content: space-between;

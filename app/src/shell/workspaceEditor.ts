@@ -329,6 +329,10 @@ export function createWorkspaceEditor(engine: EngineApi) {
   const stackedLayout = computed(
     () => phoneFrame.value || narrowFrame.value || splitAxis.value === "vertical",
   );
+  /** A part is open beside the game: the parts list stands under the game, not beside it. */
+  const besideGame = computed(
+    () => selected.value !== undefined && !focus.value && !stackedLayout.value,
+  );
   function setSplitAxis(axis: "horizontal" | "vertical"): void {
     splitAxis.value = axis;
     try {
@@ -557,6 +561,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     frameActions,
     registerFrameActions,
     stackedLayout,
+    besideGame,
     narrowFrame,
     phoneFrame,
     history,

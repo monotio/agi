@@ -35,6 +35,7 @@ import UiIconButton from "../../ui/UiIconButton.vue";
 import UiSheet from "../../ui/UiSheet.vue";
 import ActionMenu from "../../ui/ActionMenu.vue";
 import PartsList from "./PartsList.vue";
+import { splitWidth } from "./splitWidth.ts";
 import OtherTabNotice from "../../shell/OtherTabNotice.vue";
 import EditorLoading from "./EditorLoading.vue";
 import ProjectTabs from "../host/ProjectTabs.vue";
@@ -501,9 +502,7 @@ function resize(event: PointerEvent): void {
   const host = target.parentElement!;
   target.setPointerCapture(event.pointerId);
   const area = host.getBoundingClientRect();
-  const left = host.querySelector(".parts-list")?.getBoundingClientRect().width ?? 0;
-  const right = parseFloat(getComputedStyle(host).paddingRight) || 0;
-  const usableWidth = Math.max(1, area.width - left - right);
+  const usableWidth = splitWidth(host);
   let value = editor.effectiveSplit.value;
   let frame = 0;
   layoutDragging.value = true;
@@ -523,7 +522,7 @@ function resize(event: PointerEvent): void {
         25,
         stacked.value
           ? (100 * (e.clientY - area.top)) / area.height
-          : (100 * (e.clientX - area.left - left)) / usableWidth,
+          : (100 * (e.clientX - area.left)) / usableWidth,
       ),
     );
     if (!frame) frame = requestAnimationFrame(paint);
