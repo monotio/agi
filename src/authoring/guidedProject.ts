@@ -1636,6 +1636,17 @@ export function prepareGuidedPlaceEgo(
   );
 }
 
+/** A VIEW keeps cycling its cels until LOGIC stops it. */
+const EGO_LEGS = [
+  "// Move the hero's legs only while the hero walks.",
+  "if (equaln(ego_direction, 0)) {",
+  "  stop.cycling(o0);",
+  "  set.cel(o0, 0);",
+  "} else {",
+  "  start.cycling(o0);",
+  "}",
+];
+
 /** The source edits that put the hero in one room, or move and redress the hero it has. */
 function egoEdits(
   env: Env,
@@ -1845,7 +1856,8 @@ function egoEdits(
       insertion =
         indent.trim() === "" ? insertLinesEdit(source, lineStart, indent, lines) : "shared-line";
     } else insertion = insertAtThenEnd(room, setup.init, lines);
-    if (insertion === "shared-line")
+    const legs = insertBeforeFinalReturn(room, EGO_LEGS);
+    if (insertion === "shared-line" || legs === "shared-line")
       return refuse(
         kind,
         label,
@@ -1853,7 +1865,7 @@ function egoEdits(
         "Studio cannot safely change this room's starting lines. Edit the room's LOGIC by hand.",
         key,
       );
-    edits.push(insertion);
+    edits.push(insertion, legs);
   }
   return edits;
 }
