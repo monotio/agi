@@ -223,6 +223,35 @@ test("a game that another tab opens takes a running task along, and Continue fin
   session.dispose();
 });
 
+test("the Agent in a tab that gave the game up saves no chat and reports no failed save", async (t) => {
+  browser.records.clear();
+  const projectId = await browser.addGame();
+  const older = await browser.open(projectId);
+  assert.equal(await older.handOver(), true);
+  const saves = t.mock.method(older, "saveChats");
+  // Its first look at the Agent starts an empty chat, and New chat and the chat list still work.
+  const agent = agentOf(older);
+  const first = agent.current().id;
+  agent.newChat();
+  agent.resume(first);
+  await new Promise<void>((resolve) => setTimeout(resolve, 20)); // wall-clock: nothing may appear
+  assert.equal(agent.chatSaveError, "");
+  assert.equal(agent.error, "");
+  assert.deepEqual([...agent.progress], []);
+  assert.equal(agent.current().id, first);
+  assert.equal(saves.mock.callCount(), 0);
+});
+
+test("a chat that was being saved when the game closed here reports no failed save", async () => {
+  const { session, agent } = await newGame();
+  await session.flush();
+  agent.newChat();
+  session.dispose();
+  await new Promise<void>((resolve) => setTimeout(resolve, 20)); // wall-clock: nothing may appear
+  assert.equal(agent.chatSaveError, "");
+  assert.deepEqual([...agent.progress], []);
+});
+
 /** The browser refuses to store a running task, and another tab asks for the game. */
 async function refusedTask(t: TestContext) {
   const page = await newGame();

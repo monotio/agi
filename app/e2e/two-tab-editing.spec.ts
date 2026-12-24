@@ -98,6 +98,47 @@ test("the older tab's Agent cannot stop the tab in use from updating the game @w
   await editAndUpdate(second, projectId, "Typed after the first tab left.");
 });
 
+test("the older tab's Agent opens without a failed save, and only Take back is offered", async ({
+  page,
+  context,
+}) => {
+  await starter(page);
+  const second = await context.newPage();
+  await openTab(second, page.url());
+  await expect(notice(page)).toBeVisible();
+
+  // The Agent's first chat here is a new one, which this tab may not save.
+  await openWorkspaceAgent(page);
+  const panel = page.getByTestId("workspace-agent-panel");
+  await expect(page.getByTestId("agent-message")).toBeEnabled();
+  await panel.getByRole("button", { name: "Chats", exact: true }).click();
+  await panel.getByRole("button", { name: "New chat", exact: true }).click();
+  await panel.getByRole("button", { name: "Chats", exact: true }).click();
+  await panel.getByRole("button", { name: "Untitled chat", exact: true }).last().click();
+  await expect(page.getByTestId("agent-retry-save")).toHaveCount(0);
+  await expect(page.getByTestId("agent-error")).toHaveCount(0);
+  await expect(panel).not.toContainText("failed");
+  await page.screenshot({ path: test.info().outputPath("older-tab-agent-opens.png") });
+
+  // A chat belongs to the game, so deleting one needs Take back too.
+  await panel.getByRole("button", { name: "Chats", exact: true }).click();
+  const chats = panel.getByRole("navigation", { name: "Chats", exact: true });
+  const remove = chats.getByRole("button", { name: /^Delete / });
+  const before = await remove.count();
+  await remove.first().click();
+  await expect(page.getByTestId("agent-error")).toHaveText(
+    "This game is open in another tab. Press Take back to go on here.",
+  );
+  await expect(remove).toHaveCount(before);
+  await expect(page.getByTestId("agent-retry-save")).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("older-tab-agent-delete.png") });
+
+  await takeBack(page);
+  await expect(notice(page)).toBeHidden();
+  await expect(page.getByTestId("agent-error")).toHaveCount(0);
+  await expect(page.getByTestId("agent-retry-save")).toHaveCount(0);
+});
+
 test("Home changes a game only after the tab that edits it has closed @webkit-desktop", async ({
   page,
   context,
