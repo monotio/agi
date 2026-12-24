@@ -83,6 +83,33 @@ test("a counted clock wait whose exit is one path of the clock branch still park
   assert.equal(engine.flags[201], 1, "two clock changes end the wait");
 });
 
+test("a wait for the clock or an answer is no runaway loop while the answer has to wait", () => {
+  for (const answer of ["have.key()", "said(5)"]) {
+    const engine = game(
+      `
+      if (!isset(f200)) {
+        set(f200); v11 = 0;
+        wait:
+        if (v11 > 2 || (isset(f50) && ${answer})) { goto done; }
+        goto wait;
+        done:
+        set(f201);
+      }
+      return;
+    `,
+      50_000,
+    );
+    for (let second = 0; second < 3; second++) {
+      engine.tick();
+      assert.equal(engine.continuationPending, true, `${answer}: the pass waits at the loop head`);
+      assert.equal(engine.repeatingLogic, null, `${answer}: the game is not stuck`);
+      engine.advanceClock(1000);
+    }
+    engine.tick();
+    assert.equal(engine.flags[201], 1, `${answer}: three seconds end the wait`);
+  }
+});
+
 test("a bounded loop that reads the clock completes within one pass", () => {
   const engine = game(`
     assignn(v60, 200); assignn(v49, 5); assignn(v11, 0);

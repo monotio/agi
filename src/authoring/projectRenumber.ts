@@ -274,6 +274,7 @@ export function prepareProjectRenumber(input: {
               from: old,
               to: next,
               profile: input.profile,
+              before: input.documents,
               documents,
             });
           if (kind === "logic") {

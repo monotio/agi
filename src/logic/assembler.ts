@@ -199,29 +199,31 @@ function nnf(t: TestExpr, negate: boolean, budget: LoweringBudget, depth = 0): T
   }
 }
 
-/** Distribute OR over AND until the root is an AND of clauses of ORs of literals. */
-function distribute(t: TestExpr, budget: LoweringBudget, depth = 0): TestExpr {
+/**
+ * Distribute OR over AND until the root is an AND of clauses of ORs of literals. `written`
+ * keeps the literals of a clause in the order they were written.
+ */
+function distribute(t: TestExpr, budget: LoweringBudget, written: boolean, depth = 0): TestExpr {
   budget.charge(1, depth);
+  const inside = (part: TestExpr) => distribute(part, budget, written, depth + 1);
   if (t.type !== "or") {
-    if (t.type === "and")
-      return { type: "and", parts: t.parts.map((part) => distribute(part, budget, depth + 1)) };
+    if (t.type === "and") return { type: "and", parts: t.parts.map(inside) };
     return t;
   }
-  const parts = t.parts.map((part) => distribute(part, budget, depth + 1));
+  const parts = t.parts.map(inside);
   const andIdx = parts.findIndex((p) => p.type === "and");
   if (andIdx === -1) return { type: "or", parts };
   const andPart = parts[andIdx] as { type: "and"; parts: TestExpr[] };
   const rest = parts.filter((_, i) => i !== andIdx);
   // (A && B) || rest  =>  (A || rest) && (B || rest)
   budget.charge(andPart.parts.length * (rest.length + 1), depth);
-  return distribute(
-    {
-      type: "and",
-      parts: andPart.parts.map((p) => ({ type: "or", parts: [p, ...rest] })),
-    },
-    budget,
-    depth + 1,
-  );
+  return inside({
+    type: "and",
+    parts: andPart.parts.map((p) => ({
+      type: "or",
+      parts: written ? parts.map((part, i) => (i === andIdx ? p : part)) : [p, ...rest],
+    })),
+  });
 }
 
 interface Literal {
@@ -245,8 +247,8 @@ function literalOf(expr: TestExpr): Literal {
 }
 
 /** `test` is in negation normal form. */
-function toClauses(test: TestExpr, tok: Token, budget: LoweringBudget): Clause[] {
-  const normalized = distribute(test, budget);
+function toClauses(test: TestExpr, tok: Token, budget: LoweringBudget, written: boolean): Clause[] {
+  const normalized = distribute(test, budget, written);
   const clauses: Clause[] = [];
   let units = 0;
   const append = (part: TestExpr): void => {
@@ -491,6 +493,11 @@ const ZERO_DIVISOR = "Dividing by zero gives 0 here. Original interpreters may d
 /** said() answers a line once, and have.key() takes the key. The other tests only look. */
 const CONSUMING: Record<string, true> = { said: true, "have.key": true };
 
+function consumes(test: TestExpr): boolean {
+  if (test.type === "cond") return CONSUMING[test.name] === true;
+  return "parts" in test ? test.parts.some(consumes) : consumes(test.inner);
+}
+
 /** Falls through when the test holds. `no` collects the jumps to take when it fails. */
 function emitTest(
   e: Emitter,
@@ -500,20 +507,26 @@ function emitTest(
   dictionary: ReadonlyMap<string, number>,
   profile: AgiProfile,
   start = e.position,
+  budget = e.lowering,
 ): void {
-  const clauses = toClauses(test, stmt.tok, e.lowering);
+  const once = !e.repeatTests && consumes(test);
+  const clauses = toClauses(test, stmt.tok, budget, once);
   const asked = clauses.flatMap(({ lits }) => lits.map(({ cond }) => cond));
-  if (
-    (test.type === "and" || test.type === "or") &&
-    !e.repeatTests &&
-    asked.some(({ name }) => CONSUMING[name]) &&
-    asked.some(({ tok }, i) => i > 0 && tok.start <= asked[i - 1]!.tok.start)
-  ) {
+  // One that would be asked again, or after a test written behind it, needs an if of its own.
+  let furthest = -1;
+  const outOfTurn = asked.some(({ name, tok }) => {
+    const passed = tok.start <= furthest;
+    furthest = Math.max(furthest, tok.start);
+    return passed && CONSUMING[name];
+  });
+  if ((test.type === "and" || test.type === "or") && once && outOfTurn) {
     const yes: number[] = [];
     test.parts.forEach((part, i) => {
       const settles = test.type === "or" && i < test.parts.length - 1;
       const next = settles ? [] : no;
-      emitTest(e, stmt, part, next, dictionary, profile, start);
+      // The whole test has paid for its parts, so a LOGIC may hold as many rules as it could before.
+      const paid = new LoweringBudget(stmt.tok);
+      emitTest(e, stmt, part, next, dictionary, profile, start, paid);
       if (!settles) return;
       yes.push(e.jump(stmt));
       for (const at of next) e.land(at);

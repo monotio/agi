@@ -139,7 +139,7 @@ answers no other `said()`, and `have.key()` takes the key. The game asks each of
 them at most once, in the order you wrote them. Where one AND of OR groups would
 ask twice or too early, the compiler writes an `if` for each part and joins them
 with `goto`. A LOGIC that an earlier release compiled the other way keeps its
-bytes until you change its text.
+bytes until you change it.
 
 `said("open", "door")` resolves words through WORDS. Numeric group IDs are
 accepted too. `"*"` means any one word (group 1) and `"..."` means the rest of

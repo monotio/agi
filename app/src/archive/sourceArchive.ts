@@ -87,18 +87,19 @@ export function buildSourceZip(data: CachedGameData): {
   const shared = expandProjectLogic("", names).prelude;
 
   /** A file is read as another tool reads it: the names it includes or lists are all it has. */
-  const compiles = (payload: Uint8Array, file: string, included = ""): boolean => {
-    try {
-      return [false, true].some((repeatTests) =>
-        sameProjectContent(
-          assembleLogic(included + file, { profile, dictionary, repeatTests }).payload,
-          payload,
-        ),
-      );
-    } catch {
-      return false;
-    }
-  };
+  const compiles = (payload: Uint8Array, file: string, included = ""): boolean =>
+    [false, true].some((repeatTests) => {
+      try {
+        const { payload: made } = assembleLogic(included + file, {
+          profile,
+          dictionary,
+          repeatTests,
+        });
+        return sameProjectContent(made, payload);
+      } catch {
+        return false;
+      }
+    });
   function logicText(num: number): string | undefined {
     const payload = container.getResource("logic", num);
     if (!payload) return undefined;

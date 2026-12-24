@@ -54,7 +54,7 @@ on a phone.
 ### Fixed
 
 - A condition that asks for the same sentence twice answers the first time. Your
-  LOGIC keeps its old behavior until you change its text.
+  LOGIC keeps its old behavior until you change it.
 - PC games no longer show stray backslashes, such as those in the newspaper of
   Police Quest 1.
 - The window that shows an item stands in the middle of the screen.

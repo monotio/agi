@@ -1027,6 +1027,9 @@ class Parser {
         tok,
       );
     if (ref.kind !== "num") throw new AssemblerError(CONDITION_NEEDED, tok);
+    // Released LOGICs test a system flag by its name, also where a #define gives it a number.
+    if (Object.hasOwn(this.builtins, tok.text) && this.builtins[tok.text]!.kind === "f")
+      return { type: "cond", name: "isset", args: [ref], tok };
     const isset = `isset(${tok.text})`;
     throw new AssemblerError(`Write ${isset} to test a flag.`, tok, rewrite(tok, isset));
   }

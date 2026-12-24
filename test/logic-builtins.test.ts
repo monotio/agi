@@ -88,6 +88,22 @@ test("a colliding project name wins with a clear warning on its authored use", (
   assert.equal(snapshot.diagnostics[0]?.start, source.indexOf("current_room"));
 });
 
+test("a system flag's name tests a flag, also where a LOGIC of an earlier release gives it another number", () => {
+  for (const [slot, name] of Object.entries(SYSTEM_FLAGS)) {
+    const rule = `if (${name}) { set(f61); }`;
+    const code = (source: string) => [...assembleLogic(source, context).code];
+    const tests = (flag: number) => [0xff, 0x07, flag, 0xff, 2, 0, 0x0c, 61, 0];
+    assert.deepEqual(code(rule), tests(Number(slot)), name);
+    for (const define of [`#define ${name} 102`, `#define ${name} f102`])
+      assert.deepEqual(code(`${define}\n${rule}`), tests(102), define);
+    assert.throws(
+      () => code(`#define ${name} v102\n${rule}`),
+      { message: `Line 2: ${name} is a variable. Compare it with a number, such as ${name} > 0.` },
+      "a variable is no flag",
+    );
+  }
+});
+
 test("built-in hover, references and F2 rename include named and raw uses across LOGICs", () => {
   const uri = "agi-project:///logic.1.lgc";
   const sources = [
