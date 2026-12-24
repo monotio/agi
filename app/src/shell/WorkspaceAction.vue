@@ -153,17 +153,16 @@ async function discardChanges(): Promise<void> {
 .workspace-action__launch {
   font-weight: var(--weight-medium);
 }
+/* On a phone a long name gives way to the game's own. */
 @media (max-width: 600px) {
-  .workspace-action {
-    max-width: calc(100vw - 200px);
-  }
   .workspace-action > button {
-    min-width: 0;
     padding-inline: var(--space-3);
-    white-space: normal;
   }
   .workspace-action__label {
-    max-width: 100%;
+    max-width: clamp(14px, 100vw - 306px, 104px);
+  }
+  .workspace-action :deep(.action-menu__trigger) {
+    width: var(--control-h-sm);
   }
 }
 </style>

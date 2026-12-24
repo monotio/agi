@@ -499,8 +499,11 @@ p.workspace-error,
   display: none;
 }
 
-/* Phones switch between editing and playtesting. */
+/* A phone, upright or held sideways, shows the editor or the game, under one row of tabs. */
 @media (max-width: 600px) {
+  .shell-body--workspace {
+    --phone-views-w: 112px;
+  }
   :is(.in-game, .empty-project) .shell-body.shell-body--workspace.shell-body--create {
     grid-template-columns: minmax(0, 1fr) !important;
   }
@@ -511,36 +514,51 @@ p.workspace-error,
   .in-game .shell-body--workspace:not(.shell-body--no-editor),
   .in-game
     .shell-body--workspace.shell-body--stacked:not(.shell-body--no-editor):not(.shell-body--focus) {
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
   }
+  /* Edit and Game share the tabs' row. */
   .in-game .shell-body--workspace > .workspace-phone-toggle {
-    grid-column: 1;
-    grid-row: 1;
+    grid-area: 1 / 1;
+    justify-self: end;
+    z-index: 2;
     display: flex;
-    justify-content: center;
-    border-bottom: 1px solid var(--hairline);
+    width: var(--phone-views-w);
+    height: var(--control-h-touch);
+  }
+  .workspace-phone-toggle > .ui-btn {
+    flex: 1;
+    min-height: 0;
+    padding: 0;
+    border-radius: 0;
   }
   .workspace-phone-toggle > [aria-pressed="true"] {
     color: var(--ink);
     background: var(--surface-3);
   }
-  .in-game .shell-body--workspace:not(.shell-body--no-editor) > .play-area,
+  .in-game .shell-body--workspace:not(.shell-body--no-editor) > .play-area {
+    grid-area: 2 / 1;
+  }
   .in-game .shell-body--workspace > .workspace-editor,
   .in-game .shell-body--workspace.shell-body--focus > .workspace-editor {
-    grid-column: 1;
-    grid-row: 2;
+    grid-area: 1 / 1 / 3 / 2;
+    border: 0;
   }
   .in-game .shell-body--workspace > .workspace-splitter {
     display: none;
   }
-
   .workspace-editor__header {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    gap: 0;
+    height: var(--control-h-touch);
+    padding-right: var(--phone-views-w);
+    box-sizing: border-box;
   }
   .workspace-editor__header .project-tabs {
-    flex-basis: 100%;
+    align-self: stretch;
   }
-
+  .workspace-frame-controls {
+    padding: 0;
+  }
   :is(.in-game, .empty-project) .shell-body--workspace > .parts-list {
     position: absolute;
     top: 0;
@@ -555,7 +573,40 @@ p.workspace-error,
     display: none;
   }
 }
-
+/* Upright, what a thumb uses stands at the bottom: the part's actions, its status, the tools. */
+@media (max-width: 600px) {
+  :is(.shell, .empty-project):has(.play-bar--create) {
+    --phone-bar-h: calc(var(--control-h-touch) + env(safe-area-inset-bottom, 0px) + 1px);
+    --workspace-status-h: calc(36px + var(--phone-bar-h));
+    position: relative;
+    box-sizing: border-box;
+    padding-bottom: var(--phone-bar-h);
+  }
+  .workspace-editor > .workspace-context {
+    order: 1;
+    padding-block: 0;
+    border-width: 1px 0 0;
+  }
+  /* The tools' help is about keys; a phone's line has room for where you are. */
+  #workspace-status-left :is(.studio__hint, .view-studio__hint:not(.is-pen)) {
+    display: none;
+  }
+  .workspace-status__left {
+    flex-basis: auto;
+  }
+  .workspace-status__right {
+    flex: 0 100 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .workspace-editor > .workspace-status {
+    order: 2;
+  }
+  .workspace-context .workspace-guided__form {
+    top: auto;
+    bottom: calc(100% + var(--space-1));
+  }
+}
 /* A desktop touch game fits beside its controls and above the game bar. */
 @media (min-width: 601px) {
   .shell-body--workspace > .play-area.with-touch {

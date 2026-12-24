@@ -11,6 +11,7 @@ import {
   watch,
   type Component,
   type InjectionKey,
+  type Ref,
 } from "vue";
 import type { ProjectContent } from "../../../src/authoring/projectContent.ts";
 import type { ResourceRevision } from "../../../src/gameIdentity.ts";
@@ -313,18 +314,19 @@ export function createWorkspaceEditor(engine: EngineApi) {
   } catch {
     /* Keep the default arrangement. */
   }
-  /** Viewport queries the frame layout shares: phones, and the narrow
-      fallback that turns Side by side into Stacked instead of squeezing. */
-  const phoneFrame = ref(false);
-  const narrowFrame = ref(false);
-  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-    const narrow = window.matchMedia("(max-width: 1023px)");
-    const phone = window.matchMedia("(max-width: 600px)");
-    narrowFrame.value = narrow.matches;
-    phoneFrame.value = phone.matches;
-    narrow.addEventListener("change", (event) => (narrowFrame.value = event.matches));
-    phone.addEventListener("change", (event) => (phoneFrame.value = event.matches));
+  /** Whether the window matches a media query, kept up to date. */
+  function matching(media: string): Ref<boolean> {
+    const query = typeof window === "undefined" ? undefined : window.matchMedia?.(media);
+    const matches = ref(query?.matches ?? false);
+    query?.addEventListener("change", (event) => (matches.value = event.matches));
+    return matches;
   }
+  const phoneUpright = matching("(max-width: 600px)");
+  /** A phone, upright or held sideways, shows the editor or the game, one at a time. The width
+      keeps a tablet out whose keyboard shortens its window. workspace.css has the same query. */
+  const phoneFrame = matching("(max-width: 600px)");
+  /** Too narrow for Side by side: the frame stacks instead of squeezing. */
+  const narrowFrame = matching("(max-width: 1023px)");
   /** The arrangement the frame actually shows. */
   const stackedLayout = computed(
     () => phoneFrame.value || narrowFrame.value || splitAxis.value === "vertical",
@@ -559,6 +561,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     stackedLayout,
     narrowFrame,
     phoneFrame,
+    phoneUpright,
     history,
     openGameDetails,
     contextTarget,

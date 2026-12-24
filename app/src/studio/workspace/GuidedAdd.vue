@@ -67,7 +67,13 @@ watch(
     const target = element;
     function fit(): void {
       if (!target.offsetParent) return;
-      const top = target.getBoundingClientRect().top;
+      const { top, bottom } = target.getBoundingClientRect();
+      // On a phone the row stands at the bottom and the form opens upward, below the tabs.
+      if (bottom <= target.offsetParent.getBoundingClientRect().top) {
+        const tabs = document.querySelector(".workspace-editor__header");
+        formHeight.value = `${bottom - (tabs?.getBoundingClientRect().bottom ?? 0) - 8}px`;
+        return;
+      }
       const status = document.querySelector(".workspace-status");
       const floor = status
         ? Math.min(window.innerHeight, status.getBoundingClientRect().top)

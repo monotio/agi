@@ -207,7 +207,6 @@ const { exportBusy, exportRefusal } = lib;
 
 /** A phone held upright: Create is one view-only sheet instead of two docks. */
 const phone = computed(() => touchControls.value && viewport.value.height >= viewport.value.width);
-const workspacePhone = computed(() => viewport.value.width <= 600);
 const workspaceEditor = createWorkspaceEditor(engine);
 provideWorkspaceEditor(workspaceEditor);
 /** The Create docks' tabs and folds (shell/useCreateWorkspace.ts). */
@@ -220,7 +219,7 @@ const workspace = createCreateWorkspace({
   parts: {
     open: workspaceEditor.partsOpen,
     focus: workspaceEditor.focus,
-    phone: () => workspacePhone.value,
+    phone: () => workspaceEditor.phoneFrame.value,
   },
 });
 provideCreateWorkspace(workspace);
@@ -281,7 +280,9 @@ const playAreaShown = computed(
   () =>
     !creating.value ||
     !workspaceEditor.selected.value ||
-    (workspacePhone.value ? workspaceEditor.phonePlaytest.value : !workspaceEditor.focus.value),
+    (workspaceEditor.phoneFrame.value
+      ? workspaceEditor.phonePlaytest.value
+      : !workspaceEditor.focus.value),
 );
 watch(
   () => state.phase,
@@ -411,7 +412,8 @@ const repeating = computed(() => {
     : { key: `logic:${logic}`, name: numberedSlot("logic", logic) };
 });
 const repeatingOpen = computed(
-  () => !workspacePhone.value && workspaceEditor.selected.value === repeating.value?.key,
+  () =>
+    !workspaceEditor.phoneFrame.value && workspaceEditor.selected.value === repeating.value?.key,
 );
 async function restartRepeatingGame(): Promise<void> {
   try {
