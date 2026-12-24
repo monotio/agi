@@ -443,6 +443,8 @@ export function useEngine(
       // The other tab goes on from here. A game that does not answer must not hold it up.
       await autosaveController.flushAutosave();
       if (authoringLoader.peek()?.unsavedRoom()) return "kept";
+      // A field stores what was typed as it loses focus.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       progressOwnership.giveUp();
       authoringLoader.peek()?.resetSession();
       const opening = currentSessionState();

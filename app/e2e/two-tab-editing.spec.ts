@@ -6,6 +6,8 @@ import {
   isolateStorage,
   openLibraryActions,
   openSavedGameDetails,
+  openWorldMap,
+  openWorldRoom,
   openWorkspaceAgent,
   savedGameCard,
   textHook,
@@ -96,6 +98,39 @@ test("the older tab's Agent cannot stop the tab in use from updating the game @w
   await page.getByTestId("btn-exit").click();
   await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
   await editAndUpdate(second, projectId, "Typed after the first tab left.");
+});
+
+test("the tab that opens a game gets what is still being typed in a field of the other @webkit-desktop", async ({
+  page,
+  context,
+}) => {
+  await starter(page);
+  await page.getByTestId("part-inventory").click();
+  const table = page.getByTestId("workspace-table-editor");
+  await table.getByRole("button", { name: "Add object", exact: true }).click();
+  await workspaceSaved(page);
+  const object = (tab: Page) =>
+    tab.getByTestId("workspace-table-editor").locator("tbody tr").first().getByRole("textbox");
+  await object(page).fill("golden key");
+  await expect(object(page)).toBeFocused();
+  const second = await context.newPage();
+  await openTab(second, page.url());
+  await second.getByTestId("part-inventory").click();
+  await expect(object(second)).toHaveValue("golden key");
+
+  // In Create, choosing a room opens its PICTURE.
+  await enterPlayMode(second);
+  await openWorldMap(second, "create");
+  await openWorldRoom(second.getByTestId("world-map"), 1);
+  await second.getByTestId("map-note").fill("The gardener hides the key here.");
+  await expect(second.getByTestId("map-note")).toBeFocused();
+  await takeBack(page);
+  await expect(notice(page)).toBeHidden();
+  await workspaceSaved(page);
+  await enterPlayMode(page);
+  await openWorldMap(page, "create");
+  await openWorldRoom(page.getByTestId("world-map"), 1);
+  await expect(page.getByTestId("map-note")).toHaveValue("The gardener hides the key here.");
 });
 
 test("Home changes a game only after the tab that edits it has closed @webkit-desktop", async ({

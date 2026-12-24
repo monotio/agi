@@ -14,6 +14,7 @@ import {
 } from "./engineProbe.ts";
 import { DEADLINES } from "./deadlines.ts";
 import { expect, reviewShot, test } from "./test.ts";
+import { workspaceDocument } from "./workspaceShared.ts";
 
 /**
  * The browser's Back in an open game goes Home once, saved as the arrow in the top bar saves it,
@@ -336,6 +337,34 @@ test("a dialog about the game closes when Back leaves the game", async ({ page }
   await page.goBack();
   await home(page);
   await expect(page.getByTestId("settings-download-dialog")).toBeHidden();
+});
+
+test("Back saves the name that is still being typed @webkit-desktop", async ({ page }) => {
+  const address = await newGame(page, "Typed names");
+  await page.getByTestId("part-inventory").click();
+  const table = page.getByTestId("workspace-table-editor");
+  await table.getByRole("button", { name: "Add object", exact: true }).click();
+  await workspaceSaved(page);
+  const object = table.locator("tbody tr").first().getByRole("textbox");
+  await object.fill("golden key");
+  await expect(object).toBeFocused();
+  await page.goBack();
+  await home(page);
+  await page.goForward();
+  await expect.poll(() => new URL(page.url()).hash).toBe(address);
+  await workspaceSaved(page);
+  expect(await workspaceDocument(page, "inventory")).toContain('"golden key"');
+
+  await page.getByRole("button", { name: "Add a room", exact: true }).click();
+  const room = page.getByTestId("room-rename-input");
+  await room.fill("Harbour");
+  await expect(room).toBeFocused();
+  await page.goBack();
+  await home(page);
+  await page.goForward();
+  await expect.poll(() => new URL(page.url()).hash).toBe(address);
+  await workspaceSaved(page);
+  await expect(page.getByTestId("parts-list")).toContainText("Harbour");
 });
 
 test("Back keeps a game open whose last edit could not be saved", async ({ page }) => {

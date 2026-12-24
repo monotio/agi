@@ -248,6 +248,8 @@ async function onEjectGame(
   historyExit.value = false;
   closeNavMenus();
   try {
+    // A field stores what was typed as it loses focus, which the browser's Back does not cause.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     if (retry) await workspaceEditor.retry.value?.();
     if (leave === "abandonUnsaved") await workspaceEditor.discard.value?.();
     else await workspaceEditor.flush.value?.();
