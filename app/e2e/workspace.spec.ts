@@ -1224,7 +1224,10 @@ for (const size of [{ width: 1440, height: 900 }]) {
     const game = (await page.locator(".play-area").boundingBox())!;
     // Side by side is the default on wide viewports: the editor sits beside the game.
     expect(edit.x).toBeGreaterThanOrEqual(game.x + game.width);
-    expect(edit.height).toBeCloseTo(game.height, 0);
+    // The editor is as high as the game and the parts list under it.
+    const list = (await page.getByTestId("parts-list").boundingBox())!;
+    expect(edit.y).toBeCloseTo(game.y, 0);
+    expect(edit.height).toBeCloseTo(game.height + list.height, 0);
     await shot("view");
     await page.getByTestId("part-words").click();
     await expect(
