@@ -937,7 +937,9 @@ class Parser {
           ? `Put ${operand === "word" ? "words" : "text"} in quotes: ${quoted}.`
           : near
             ? `Did you mean ${near}?`
-            : `Check the spelling, or give ${noun} this name.`
+            : operand === "item"
+              ? "Write the number of the object, such as i0."
+              : `Check the spelling, or give ${noun} this name.`
       }`,
       tok,
       {
