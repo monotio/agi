@@ -31,8 +31,9 @@ excluded from production builds.
 
 Copy the complete game installation: its directory files, `WORDS.TOK`,
 `OBJECT`, every volume file (`VOL.*`, or a v3 game's prefixed `<PREFIX>VOL.*`)
-and the interpreter files. Missing fixtures produce explicit skips that name the
-folder and the missing files, in both engine and browser test output; a fresh
+and the interpreter files. Without a game its tests are skipped: a fresh clone skips
+about 200 unit tests, and the closing line of the run counts them. Run one test file by
+itself with `node --test`, or a browser spec, to read which folder and files it wants. A fresh
 clone's passing synthetic tests do not establish fixture compatibility. See
 [test/fixtures.ts](../test/fixtures.ts) for the shared checks and
 [test/game-fixture.ts](../test/game-fixture.ts) for loading resources.
@@ -597,7 +598,7 @@ the app replays under **Watch walkthrough**.
 After supplying any of the fixtures above, run:
 
 ```bash
-node --import ./test/no-network.ts --test --experimental-strip-types 'test/walkthroughs-*.test.ts'
+npm run test:walkthroughs
 npm --prefix app run e2e -- e2e/walkthroughs.spec.ts
 npm --prefix app run e2e:walkthrough-full
 ```

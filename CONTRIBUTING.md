@@ -70,7 +70,8 @@ server is already running, give the browser tests their own port:
 | `npm run build`                                                                            | Compile and build; report bundle budgets                                   |
 | `npm run check:bundle`                                                                     | Verify activity load boundaries and bundle budgets after building          |
 | `npm run verify:deploy`                                                                    | Verify deployed build identity and asset digests; see docs/hosting.md      |
-| `npm test`                                                                                 | Engine unit tests                                                          |
+| `npm test`                                                                                 | Engine unit tests except the walkthroughs                                  |
+| `npm run test:walkthroughs`                                                                | Whole-game walkthroughs of your own games; see docs/testing.md             |
 | `npm run test:app`                                                                         | App adapter, storage, worker and provider tests                            |
 | `npm run test:e2e`                                                                         | Browser scenarios on a test server                                         |
 | `npm run e2e:webkit:linux`                                                                 | Linux WebKit suite in the pinned CI Docker image; forwards Playwright args |
