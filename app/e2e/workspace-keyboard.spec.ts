@@ -2,8 +2,15 @@ import type { Page } from "@playwright/test";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { testProjectId } from "../test/identity.ts";
-import { cacheGame, enterCreateMode, textHook, waitForRoom } from "./engineProbe.ts";
+import {
+  cacheGame,
+  enterCreateMode,
+  textHook,
+  waitForRoom,
+  workspaceUpdated,
+} from "./engineProbe.ts";
 import { expect, reviewShot, test } from "./test.ts";
+import { focusWorkspaceGame } from "./workspaceShared.ts";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 async function boot(page: Page): Promise<void> {
@@ -125,6 +132,32 @@ test("palette and quick open work from the keyboard @webkit-desktop", async ({ p
   await expect(palette).toBeHidden();
   await expect(studio).toBeVisible();
   await expect(input).toHaveValue("");
+});
+
+test("Tab belongs to the game in Create too, and Shift+Tab leaves it", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("create-adventure-toggle").click();
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByTestId("local-create-submit").click();
+  await waitForRoom(page, 1);
+  await workspaceUpdated(page);
+  await focusWorkspaceGame(page);
+  const input = page.getByTestId("input-line");
+  const keys = page.getByTestId("workspace-game-keys");
+  await expect(keys).toHaveText("Keys go to the game");
+  await page.keyboard.press("Tab");
+  await expect.poll(async () => (await textHook(page)).modal).toBe("inventory");
+  await expect(input).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await textHook(page)).modal).toBeNull();
+  await page.keyboard.press("Shift+Tab");
+  await expect(input).not.toBeFocused();
+  await expect(keys).toHaveText("Click the game to play");
+  // Outside the game, Tab moves from control to control as on any page.
+  await page.getByRole("button", { name: "Test run", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  await expect(keys).toBeFocused();
+  expect((await textHook(page)).modal).toBeNull();
 });
 
 test("focus zones isolate game input and Help lists registered shortcuts @webkit-desktop", async ({

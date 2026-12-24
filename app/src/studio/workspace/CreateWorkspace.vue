@@ -760,6 +760,7 @@ onBeforeUnmount(() => {
         type="button"
         class="workspace-game-keys"
         :class="{ on: gameFocused }"
+        :title="gameFocused ? 'Shift+Tab leaves the game' : undefined"
         data-testid="workspace-game-keys"
         @click="focusGameInput"
       >
