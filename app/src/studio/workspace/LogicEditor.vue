@@ -64,7 +64,8 @@ const props = defineProps<{
   stoppedLine?: number | undefined;
   debug?: WorkspaceDebug | undefined;
   runningSource?: string | undefined;
-  location?: { line: number; serial: number; start?: number; end?: number } | undefined;
+  location?:
+    { line: number; lines?: number; serial: number; start?: number; end?: number } | undefined;
 }>();
 const emit = defineEmits<{
   edit: [source: string];
@@ -312,6 +313,8 @@ let layoutFrame = 0;
 let decorations: monaco.editor.IEditorDecorationsCollection | undefined;
 /** The dot left of a line number under the pointer: where a click sets a breakpoint. */
 let breakpointHint: monaco.editor.IEditorDecorationsCollection | undefined;
+/** Marks the lines an action wrote until the first edit. */
+let addedLines: monaco.editor.IEditorDecorationsCollection | undefined;
 function hintBreakpoint(line: number | undefined): void {
   breakpointHint?.set(
     line === undefined || props.breakpoints?.includes(line)
@@ -554,6 +557,8 @@ onMounted(() => {
   contextMenu = registerLogicContextMenu(editor, findReferences);
   decorations = editor.createDecorationsCollection();
   breakpointHint = editor.createDecorationsCollection();
+  addedLines = editor.createDecorationsCollection();
+  editor.onDidChangeModelContent(() => addedLines?.clear());
   editor.onMouseMove((event) =>
     hintBreakpoint(
       event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN
@@ -645,7 +650,16 @@ watch(
 watch(() => [props.snapshot, props.profileId, props.diagnostics], analysis);
 async function revealLocation(): Promise<void> {
   await nextTick();
+  addedLines?.clear();
   if (!props.location || !editor || !props.active) return;
+  const { line, lines } = props.location;
+  if (lines)
+    addedLines?.set([
+      {
+        range: new monaco.Range(line, 1, line + lines - 1, 1),
+        options: { isWholeLine: true, className: "workspace-added-line" },
+      },
+    ]);
   if (model && props.location.start !== undefined && props.location.end !== undefined) {
     const start = model.getPositionAt(props.location.start);
     const end = model.getPositionAt(props.location.end);
@@ -657,7 +671,7 @@ async function revealLocation(): Promise<void> {
     });
   } else editor.setPosition({ lineNumber: props.location.line, column: 1 });
   editor.revealLineInCenter(props.location.line);
-  editor.focus();
+  if (!lines) editor.focus();
 }
 watch(() => [props.location, props.active], revealLocation, { flush: "post" });
 function revealName(): void {
@@ -826,6 +840,9 @@ defineExpose({
   opacity: 0.45;
   transform: scale(0.55);
   cursor: pointer;
+}
+:deep(.workspace-added-line) {
+  background: var(--ok-soft);
 }
 :deep(.workspace-stopped-line) {
   background: color-mix(in srgb, var(--action) 20%, transparent);

@@ -513,7 +513,9 @@ export function useWorkspaceParts(input: {
   const guidedAdded = ref(0);
   watch(
     editor.selected,
-    () => {
+    (_key, left) => {
+      // A place that has been shown stays behind; coming back keeps the reader's own.
+      if (left === logicLocation.value?.key) logicLocation.value = undefined;
       guidedKind.value = undefined;
       guidedCommand.value = "";
     },
@@ -568,6 +570,8 @@ export function useWorkspaceParts(input: {
   const logicLocation = ref<{
     key: string;
     line: number;
+    /** How many lines an action just wrote there, to mark. */
+    lines?: number;
     serial: number;
     start?: number;
     end?: number;
@@ -716,6 +720,17 @@ export function useWorkspaceParts(input: {
           // Naming in place stays visible where the + lives, also on the phone.
           if (!options.stay) editor.partsOpen.value = true;
         }
+      }
+      if ("room" in action) {
+        const added = prepared.showCode.find((entry) => entry.key === `logic:${action.room}`);
+        const [first] = added?.lines ?? [];
+        if (first)
+          logicLocation.value = {
+            key: added!.key,
+            line: first.start,
+            lines: first.end - first.start + 1,
+            serial: (logicLocation.value?.serial ?? 0) + 1,
+          };
       }
       if (action.kind === "boilerplate") {
         const key = prepared.changes.find((change) => change.key.startsWith("logic:"))?.key;

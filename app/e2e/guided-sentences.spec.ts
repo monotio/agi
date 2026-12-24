@@ -417,3 +417,27 @@ test("a Door chosen on the game starts there from any editor", async ({ page }) 
     "Drag a box where the hero leaves",
   );
 });
+
+test("after Add LOGIC shows the new lines and marks them", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await start(page);
+  const form = page.getByTestId("workspace-guided-form");
+  const logic = page.getByTestId("workspace-logic-editor");
+  const marks = logic.locator(".workspace-added-line");
+  await clickContextAction(page, "room-action-response");
+  await page.keyboard.type("hello dragon");
+  await form.getByLabel("The game says…", { exact: true }).fill("The dragon nods.");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(logic.locator(".view-line", { hasText: "The dragon nods." })).toBeInViewport();
+  await expect(marks).toHaveCount(3);
+  await reviewShot(page, "added-lines");
+
+  // LOGIC can show the lines late, over a form that is open by then: it takes no typing.
+  await expect(logic.locator(":focus")).toHaveCount(0);
+  await logic.locator(".view-line", { hasText: "The dragon nods." }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await expect(marks, "an edit ends the mark").toHaveCount(0);
+  await workspaceUpdated(page);
+  expect(await workspaceDocument(page, "logic:1")).toContain('if (said("hello", "dragon")) {');
+});
