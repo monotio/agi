@@ -16,10 +16,8 @@ import {
   readCommandReference,
 } from "../../../src/agent/commandReference.ts";
 import type { AgentToolResult } from "../../../src/agent/agentState.ts";
-import {
-  normalizeToolArguments,
-  validateToolArguments,
-} from "../../../src/agent/schemaValidate.ts";
+import { numberRanges } from "../../../src/agent/prompt.ts";
+import { prepareToolArguments } from "../../../src/agent/schemaValidate.ts";
 import type { ToolDefinition } from "../../../src/agent/tools.ts";
 import {
   AgentCandidateError,
@@ -59,7 +57,7 @@ export const PROJECT_AGENT_TOOLS: readonly ToolDefinition[] = [
     name: "read_document",
     description: toolDescription(
       "read_document",
-      "Read one captured document exactly as authored. current draft text including comments and invalid syntax, never a decompiled substitute. Text pages by zero-based UTF-16 offset and limit (default and maximum 131072 code units). A byte document reports its length and SHA-256 plus a base64 window (default and maximum 65536 bytes).",
+      "Read one captured document by `key`, exactly as authored: current draft text including comments and invalid syntax, never a decompiled substitute. Text pages by zero-based UTF-16 offset and limit (default and maximum 131072 code units). A byte document reports its length and SHA-256 plus a base64 window (default and maximum 65536 bytes).",
     ),
     parameters: parameterDescriptions("read_document", {
       type: "object",
@@ -76,13 +74,18 @@ export const PROJECT_AGENT_TOOLS: readonly ToolDefinition[] = [
     name: "propose_changes",
     description: toolDescription(
       "propose_changes",
-      "Offer one complete replacement change set over the captured documents: each change writes one document's whole text (ordinary AGI source or JSON) or deletes it (content null). The host overlays the set onto the captured base and validates the ENTIRE resulting project. real compiler plus reference checks. before issuing a reviewable draft proposal. A refused set returns document-scoped diagnostics and keeps the previously issued proposal. A successful call replaces this request's pending proposal, so gather every coordinated change (logic, words, bindings, inventory, world) into one call. Nothing is applied, saved or installed.",
+      "Offer one complete replacement change set over the captured documents: each change writes one document's whole text (ordinary AGI source or JSON) or deletes it (content null). The host overlays the set onto the captured base and validates the ENTIRE resulting project with the real compiler and reference checks before issuing a reviewable draft proposal. A refused set returns document-scoped diagnostics and keeps the previously issued proposal. A successful call replaces this request's pending proposal, so gather every coordinated change (logic, words, bindings, inventory, world) into one call. Nothing is applied, saved or installed.",
     ),
     parameters: parameterDescriptions("propose_changes", {
       type: "object",
       additionalProperties: false,
       properties: {
-        label: { type: "string", minLength: 1, maxLength: 160 },
+        label: {
+          type: "string",
+          minLength: 1,
+          maxLength: 160,
+          description: "What the change does, as its name in review and History.",
+        },
         changes: {
           type: "array",
           minItems: 1,
@@ -91,7 +94,11 @@ export const PROJECT_AGENT_TOOLS: readonly ToolDefinition[] = [
             additionalProperties: false,
             properties: {
               key: { type: "string", maxLength: 64 },
-              content: { type: ["string", "null"], maxLength: MAX_PROPOSE_TEXT_CHARS },
+              content: {
+                type: ["string", "null"],
+                maxLength: MAX_PROPOSE_TEXT_CHARS,
+                description: "The document's whole new text. Null deletes the document.",
+              },
             },
             required: ["key", "content"],
           },
@@ -104,7 +111,7 @@ export const PROJECT_AGENT_TOOLS: readonly ToolDefinition[] = [
     name: "withdraw_changes",
     description: toolDescription(
       "withdraw_changes",
-      "Discard this request's pending proposal so the reviewer is never offered it. Use when you conclude your own candidate should not be accepted.",
+      "Discard this request's pending proposal so the reviewer is never offered it. Use when you conclude your own candidate should not be accepted, and give the `reason`.",
     ),
     parameters: parameterDescriptions("withdraw_changes", {
       type: "object",
@@ -171,6 +178,23 @@ function sameContent(a: DocumentContent | undefined, b: DocumentContent | null):
   return a.length === b.length && a.every((byte, index) => byte === b[index]);
 }
 
+/**
+ * Every document key in one line, as "logic:0-3,7; words". A large game's full list is trimmed
+ * before the model reads it. Attachments are named in the images document.
+ */
+function documentNames(keys: readonly string[]): string {
+  const numbers = new Map<string, number[]>();
+  for (const key of keys) {
+    const [kind = key, num] = key.split(":");
+    if (kind !== "attachment") numbers.set(kind, [...(numbers.get(kind) ?? []), Number(num)]);
+  }
+  return [...numbers]
+    .map(([kind, nums]) =>
+      keys.includes(kind) ? kind : `${kind}:${numberRanges(nums.sort((a, b) => a - b))}`,
+    )
+    .join("; ");
+}
+
 /** Create the per-request tool dispatcher over one captured workspace. */
 export function createProjectAgentDriver(
   workspace: Pick<AgentWorkspace, "base" | "profileId" | "diagnostics" | "documents"> &
@@ -201,7 +225,7 @@ export function createProjectAgentDriver(
     return {
       success: true,
       message:
-        `Profile ${workspace.profileId}; ${keys.length} documents; ` +
+        `Profile ${workspace.profileId}; ${keys.length} documents: ${documentNames(keys)}; ` +
         `${compilable === undefined ? "inspection reads the captured draft" : compilable ? "the captured set compiles" : "the captured set does not compile"}; ` +
         `${diagnostics.length} diagnostic(s). ` +
         (pendingProposal
@@ -375,15 +399,11 @@ export function createProjectAgentDriver(
           success: false,
           error: `'${name}' is not available in this phase of the session.`,
         };
-      const normalized = normalizeToolArguments(
-        definition.parameters,
-        args && typeof args === "object" ? args : {},
-      );
-      const errors = validateToolArguments(definition.parameters, normalized);
-      if (errors.length)
+      const { args: repaired, problems } = prepareToolArguments(definition.parameters, args);
+      if (problems)
         return {
           success: false,
-          error: `Invalid arguments for ${name}; nothing was changed. ${[...new Set(errors)].join(" ")}`,
+          error: `Invalid arguments for ${name}; nothing was changed. ${problems}`,
         };
       switch (name) {
         case "read_project_context":
@@ -398,15 +418,15 @@ export function createProjectAgentDriver(
             },
           );
         case "read_document":
-          return readDocument(normalized, readView?.().documents ?? workspace.documents());
+          return readDocument(repaired, readView?.().documents ?? workspace.documents());
         case "propose_changes":
-          return propose(normalized);
+          return propose(repaired);
         case "withdraw_changes":
-          return withdraw(normalized);
+          return withdraw(repaired);
         case "read_command_reference":
-          return readCommandReference(profile, normalized);
+          return readCommandReference(profile, repaired);
         case "read_authoring_guide":
-          return readAuthoringGuide(normalized);
+          return readAuthoringGuide(repaired);
         default:
           return {
             success: false,

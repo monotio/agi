@@ -31,10 +31,13 @@ to the session allowlists that need it. For Create, inspect
 Proposed resource edits go through coordinated candidate validation and the
 shared ProjectSession submit path. Review and Auto-approve use that same path.
 
-Add action help to `VOCABULARY_ACTIONS` in
-[vocabulary.ts](../src/vocabulary.ts) and obtain descriptions through
-`toolDescription`. Test valid output and refusals in the family's tests. A
-recurring failure becomes a JSON case under `evals/fixtures/bad-cases/`, with
+Name the action in `VOCABULARY_ACTIONS` in
+[vocabulary.ts](../src/vocabulary.ts). The model reads the description you write
+beside the schema, so say there what the tool does, returns and refuses, and
+describe a field only when its name, type and range do not explain its value.
+
+Test valid output and refusals in the family's tests. A recurring failure becomes
+a JSON case under `evals/fixtures/bad-cases/`, with
 [offline replay](../evals/README.md#offline-verification). Visible review changes
 need a real browser scenario and screenshots.
 

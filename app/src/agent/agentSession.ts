@@ -234,7 +234,6 @@ export class AgentSession implements AgentHandler {
   private defaultImageGenerator: AgentImageGenerator | undefined;
   /** Local tool-execution ms since the last provider request, for telemetry. */
   private pendingToolMs = 0;
-  private diagnosticSeq = 0;
   /** Tool batches this room or new game has finished; the work a failure must not lose. */
   private finishedBatches = 0;
 
@@ -415,15 +414,6 @@ export class AgentSession implements AgentHandler {
         `[${phase}] Reference art attached to the request was not viewed: ${unviewed.join(", ")}`,
         { unviewedReferences: unviewed },
       );
-  }
-
-  /**
-   * The compact model-facing projection of a tool result. The full result is
-   * kept in the session diagnostic store under a diagnosticId the projected
-   * details point at; earlier transcript items are never rewritten.
-   */
-  private projectForModel(result: AgentToolResult): AgentToolResult {
-    return projectToolResult(result, this.state.diagnostics, `d${++this.diagnosticSeq}`);
   }
 
   private async observeTurn(
@@ -903,7 +893,10 @@ export class AgentSession implements AgentHandler {
             res,
             computeResourceRevision(Object.fromEntries(this.state.getFiles())),
           );
-          results.push({ toolCallId: tc.id, result: this.projectForModel(res) });
+          results.push({
+            toolCallId: tc.id,
+            result: projectToolResult(res, this.state.diagnostics),
+          });
         }
         this.conversation.appendToolResults(results);
         this.finishedBatches++;
@@ -1181,7 +1174,10 @@ export class AgentSession implements AgentHandler {
             result,
             computeResourceRevision(Object.fromEntries(staged.getFiles())),
           );
-          results.push({ toolCallId: tc.id, result: this.projectForModel(result) });
+          results.push({
+            toolCallId: tc.id,
+            result: projectToolResult(result, this.state.diagnostics),
+          });
         }
         this.conversation.appendToolResults(results);
         this.finishedBatches++;

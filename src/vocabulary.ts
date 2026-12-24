@@ -997,89 +997,43 @@ export const VOCABULARY_ACTIONS = {
   },
 } as const satisfies Record<string, VocabularyAction>;
 
-/** Tool contracts use the technical register, with plain help for shared terms. */
-export function toolDescription(name: keyof typeof VOCABULARY_ACTIONS, contract: string): string {
-  const term: VocabularyTerm = VOCABULARY_ACTIONS[name];
-  return `${term.technical || term.help} ${contract}`;
+/** A tool's description is its written contract; `name` must be a known action. */
+export function toolDescription(_name: keyof typeof VOCABULARY_ACTIONS, contract: string): string {
+  return contract;
 }
 
-const PARAMETER_TERMS: Readonly<Record<string, keyof typeof VOCABULARY>> = {
-  room: "room",
-  picture: "picture",
-  egoView: "hero",
-  itemId: "item",
-  baseY: "baseLine",
-  priority: "priority",
-  priorityBase: "priorityBand",
-  plane: "art",
-  loop: "loop",
-  cel: "cel",
-  cels: "cel",
-  rows: "cel",
-  flag: "flag",
-  flags: "flag",
-  completedFlag: "flag",
-  variable: "variable",
-  variables: "variable",
-  command: "command",
-  printed: "message",
-  text: "message",
-  words: "words",
-  groups: "words",
-  ignored: "words",
-  exits: "exit",
-  tracks: "voice",
-  channel: "voice",
-  note: "pitch",
-  attenuation: "volume",
-  volume: "volume",
-  objects: "objects",
-  spawn: "hero",
-  spawnX: "feet",
-  spawnY: "feet",
-  facts: "plan",
-  quests: "plan",
+/** Fields whose number has a meaning that its name and range do not show. */
+const PARAMETER_MEANINGS: Readonly<Record<string, string>> = {
+  loop: VOCABULARY.loop.technical,
+  baseY: VOCABULARY.baseLine.help,
+  spawn: VOCABULARY.feet.help,
+  spawnY: VOCABULARY.feet.help,
 };
 
-/** The technical opening of a parameter's contract, from the shared terms. */
-export function parameterHelp(name: keyof typeof VOCABULARY_ACTIONS, field: string): string {
-  const term = PARAMETER_TERMS[field];
-  const entry = term === undefined ? VOCABULARY_ACTIONS[name] : VOCABULARY[term];
-  return entry.technical || entry.help;
-}
-
-/** Attach input contracts while retaining the schema's validation and strict-mode shape. */
+/** Say what a field's value means where the schema's type, range and choices do not. */
 export function parameterDescriptions<T extends { readonly properties: Record<string, unknown> }>(
-  name: keyof typeof VOCABULARY_ACTIONS,
+  _name: keyof typeof VOCABULARY_ACTIONS,
   parameters: T,
 ): T {
   function describe(value: unknown, field: string): unknown {
     if (value === null || typeof value !== "object") return value;
     const schema = value as Record<string, unknown>;
-    const next = { ...schema };
-    const types = Array.isArray(schema["type"]) ? schema["type"] : [schema["type"]];
-    const bounds = ["minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems"]
-      .filter((key) => schema[key] !== undefined)
-      .map((key) => `${key} ${schema[key]}`);
-    const values = Array.isArray(schema["enum"])
-      ? ` Allowed values: ${JSON.stringify(schema["enum"])}.`
-      : "";
-    const existing = typeof schema["description"] === "string" ? ` ${schema["description"]}` : "";
-    next["description"] =
-      `${parameterHelp(name, field)} Input ${field}: ${types.join(" or ")}${bounds.length ? `; ${bounds.join(", ")}` : ""}.${values}${existing} ${types.includes("null") ? "Null uses the default or omits this option as specified by the tool contract." : "Supply this field when its containing object is present."}`;
-    if (schema["properties"] && typeof schema["properties"] === "object")
-      next["properties"] = Object.fromEntries(
-        Object.entries(schema["properties"]).map(([key, child]) => [key, describe(child, key)]),
-      );
-    if (schema["items"]) next["items"] = describe(schema["items"], `${field} entry`);
-    return next;
+    const meaning = schema["description"] ?? PARAMETER_MEANINGS[field];
+    return {
+      ...schema,
+      ...(meaning === undefined ? {} : { description: meaning }),
+      ...(schema["properties"]
+        ? { properties: describeAll(schema["properties"] as Record<string, unknown>) }
+        : {}),
+      ...(schema["items"] ? { items: describe(schema["items"], "") } : {}),
+    };
   }
-  return {
-    ...parameters,
-    properties: Object.fromEntries(
-      Object.entries(parameters.properties).map(([key, value]) => [key, describe(value, key)]),
-    ),
-  };
+  function describeAll(properties: Record<string, unknown>): Record<string, unknown> {
+    return Object.fromEntries(
+      Object.entries(properties).map(([key, value]) => [key, describe(value, key)]),
+    );
+  }
+  return { ...parameters, properties: describeAll(parameters.properties) };
 }
 
 /** One term per concept in each register; patterns select a conflicting sense. */

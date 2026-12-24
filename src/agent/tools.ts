@@ -8,8 +8,9 @@
  */
 
 import { CORE_AGENT_TOOLS } from "./coreToolDefinitions.ts";
-import { normalizeToolArguments, validateToolArguments } from "./schemaValidate.ts";
+import { prepareToolArguments } from "./schemaValidate.ts";
 import { buildWordsTok, type WordEntry } from "../logic/words.ts";
+import { STANDARD_NAV_WORDS } from "../template/template.ts";
 import { renderPicture, type PictureFillDiagnostic } from "../picture/renderer.ts";
 import {
   compilePictureSource,
@@ -28,7 +29,7 @@ import {
   pictureComparisonPng,
 } from "./pictureFeedback.ts";
 import { viewFeedback } from "./viewFeedback.ts";
-import { normalizeAuthoredLogic } from "./logicText.ts";
+import { logicProblems, normalizeAuthoredLogic } from "./logicText.ts";
 import { readInventoryObjects } from "./inventory.ts";
 import { decodeInventoryFile } from "../runtime/inventoryFile.ts";
 import { resourceCacheHint, resourceSetHint } from "./authoringState.ts";
@@ -47,7 +48,11 @@ import {
   SELECTION_REQUIRED,
   type SelectionEdit,
 } from "./selectionTools.ts";
-import { compileViewSource, viewSourceWarnings } from "../view/viewSource.ts";
+import {
+  compileViewSource,
+  viewSourceWarnings,
+  ViewSourceSyntaxError,
+} from "../view/viewSource.ts";
 import { SOUND_TOOLS, executeSoundTool } from "./soundTools.ts";
 import { PICTURE_TOOLS, executePictureTool } from "./pictureTools.ts";
 import {
@@ -158,22 +163,6 @@ export const AGENT_TOOLS: readonly ToolDefinition[] = [
 export const AUTHORING_TOOL_NAMES: readonly string[] = AGENT_TOOLS.map((tool) => tool.name).filter(
   (name) => !SELECTION_TOOL_NAMES.includes(name),
 );
-
-const STANDARD_NAV_WORDS = [
-  "look",
-  "north",
-  "n",
-  "south",
-  "s",
-  "east",
-  "e",
-  "west",
-  "w",
-  "up",
-  "u",
-  "down",
-  "d",
-];
 
 /** Compact one-line-per-family metrics summary for the write_picture tool result. */
 function formatPictureMetrics(m: {
@@ -310,15 +299,13 @@ function prepareAgentToolCall(
 ): { success: true; args: Record<string, unknown> } | { success: false; error: string } {
   const definition = AGENT_TOOLS.find((tool) => tool.name === name);
   if (!definition) return { success: false, error: `Unknown tool: '${name}'.` };
-  // Omitted nullable fields become null so handlers see the strict-mode shape.
-  args = normalizeToolArguments(definition.parameters, args);
-  const errors = validateToolArguments(definition.parameters, args);
-  if (errors.length)
-    return {
-      success: false,
-      error: `Invalid arguments for ${name}; nothing was changed. ${[...new Set(errors)].join(" ")}`,
-    };
-  return { success: true, args };
+  const { args: repaired, problems } = prepareToolArguments(definition.parameters, args);
+  return problems
+    ? {
+        success: false,
+        error: `Invalid arguments for ${name}; nothing was changed. ${problems}`,
+      }
+    : { success: true, args: repaired };
 }
 
 /**
@@ -373,12 +360,12 @@ function touchedResources(result: AgentToolResult): TouchedResource[] {
 }
 
 /** Retrieve a stored full tool result with bounded selection and pagination. */
-function readDiagnostic(
-  session: AgentSessionState,
+export function readDiagnostic(
+  diagnostics: ReadonlyMap<string, AgentToolResult>,
   args: Record<string, unknown>,
 ): AgentToolResult {
   const id = String(args["id"]);
-  const stored = session.diagnostics.get(id);
+  const stored = diagnostics.get(id);
   if (!stored)
     return {
       success: false,
@@ -420,6 +407,26 @@ function readDiagnostic(
   };
 }
 
+/**
+ * The refused source with corrected cels in place, and a note naming the cels it has no place
+ * for. Anything but whole cels stands on its own.
+ */
+function correctedViewSource(refused: string | undefined, source: string) {
+  const cel = /^[ \t]*cel[ \t]+(\w+)[^]*?^[ \t]*endcel[ \t\r]*$/gm;
+  const cels = new Map([...source.matchAll(cel)].map(([block, name]) => [name, block]));
+  const rest = source.replace(cel, "").replace(/^[ \t]*(?:(?:end)?view\b|#|\/\/).*$/gm, "");
+  if (refused === undefined || !cels.size || rest.trim()) return { source, note: "" };
+  const added = new Set(cels.keys());
+  const corrected = refused.replace(cel, (block, name) => {
+    added.delete(name);
+    return cels.get(name) ?? block;
+  });
+  const note = added.size
+    ? ` Left out cel ${[...added].join(", ")}: the kept view has none of that name. Send the whole view to add it.`
+    : "";
+  return { source: corrected, note };
+}
+
 /** edit_source compiles its patched text through the ordinary logic or picture writer. */
 function executeSourceEdit(
   session: AgentSessionState,
@@ -449,7 +456,7 @@ function executeValidatedAgentTool(
   if (name === "read_reference_image") return { success: false, error: NO_REFERENCES };
   if (name === "read_command_reference") return readCommandReference(session.profile, args);
   if (name === "read_authoring_guide") return readAuthoringGuide(args);
-  if (name === "read_diagnostic") return readDiagnostic(session, args);
+  if (name === "read_diagnostic") return readDiagnostic(session.diagnostics, args);
   const gameTest = executeGameTestTool(session, name, args);
   if (gameTest) {
     if (name === "write_game_tests" && gameTest.success)
@@ -651,11 +658,20 @@ function executeLegacyTool(
             nextWords.set(word, 0);
           }
         }
-        for (const item of rawWords) {
-          if (typeof item !== "string") throw new Error("Each words entry must be a string.");
-          const group = item
+        const parts = (item: unknown) =>
+          String(item)
             .split("/")
             .map((word) => word.trim().toLowerCase().replace(/\s+/g, " "));
+        const ignoredWords = new Set(
+          rawWords.flatMap(parts).filter((word) => nextWords.get(word) === 0),
+        );
+        if (ignoredWords.size)
+          throw new Error(
+            `${[...ignoredWords].map((word) => `'${word}' is an ignored word`).join(", ")}. The parser drops ignored words before matching, so list them only in ignored, not in words or groups.`,
+          );
+        for (const item of rawWords) {
+          if (typeof item !== "string") throw new Error("Each words entry must be a string.");
+          const group = parts(item);
           if (group.some((word) => !/^[a-z][a-z0-9' ]{0,63}$/.test(word)))
             throw new Error(
               `Invalid WORDS '${item}': use ASCII words or phrases starting with a letter; punctuation is not silently removed.`,
@@ -666,21 +682,26 @@ function executeLegacyTool(
               return id === undefined ? [] : [id];
             }),
           );
-          const ignoredWord = group.find((word) => nextWords.get(word) === 0);
-          if (ignoredWord !== undefined)
+          if (existingIds.size > 1) {
+            const known = group.filter((word) => nextWords.has(word));
             throw new Error(
-              `'${ignoredWord}' is an ignored word (group 0) and cannot join a synonym group.`,
+              `${known.map((word) => `'${word}' is word ${nextWords.get(word)}`).join(" and ")}. Existing words keep their numbers, so they cannot become synonyms here. Accept each one in LOGIC, as in ${known.map((word) => `said("${word}")`).join(" || ")}.`,
             );
-          if (existingIds.size > 1)
-            throw new Error(`Synonym group '${item}' combines existing word IDs.`);
+          }
           const id = existingIds.size ? [...existingIds][0]! : allocateId();
           for (const word of group) nextWords.set(word, id);
         }
-        for (const word of STANDARD_NAV_WORDS) {
-          if (!nextWords.has(word)) {
-            nextWords.set(word, allocateId());
-            addedNavWords.push(word);
-          }
+        for (const [word, letter = word] of STANDARD_NAV_WORDS) {
+          // The letter joins its word. A word joins its letter only while the letter stands
+          // alone: a game with "save/s" keeps S for saving.
+          const letterId = nextWords.get(letter);
+          const alone = [...nextWords.values()].filter((id) => id === letterId).length === 1;
+          const id = nextWords.get(word) || (alone && letterId) || allocateId();
+          for (const missing of new Set([word, letter]))
+            if (!nextWords.has(missing)) {
+              nextWords.set(missing, id);
+              addedNavWords.push(missing);
+            }
         }
         const entries: WordEntry[] = [...nextWords].map(([word, id]) => ({ word, id }));
         const payload = buildWordsTok(entries);
@@ -718,8 +739,8 @@ function executeLegacyTool(
       if (source.trim().length === 0) {
         return { success: false, error: "Logic source code cannot be empty." };
       }
+      const normalized = normalizeAuthoredLogic(source);
       try {
-        const normalized = normalizeAuthoredLogic(source);
         const assembled = assembleAuthoredLogic(session, normalized.source);
         session.container.putResource("logic", room, assembled.payload);
         session.sources.logics.set(room, normalized.source);
@@ -755,25 +776,43 @@ function executeLegacyTool(
           },
         };
       } catch (err) {
-        const text = String(err);
-        const match = /(?:unknown )?(action|condition) '([^']+)'/.exec(text);
-        const command = match?.[2];
-        const kind = match?.[1] as "action" | "condition" | undefined;
-        const related = command ? relatedCommands(session.profile, command, kind) : [];
-        const nextSteps = text.includes("is not in the dictionary")
-          ? [
-              "Use read_words to inspect existing word groups, then write_words to register the missing words or its synonyms before retrying the source.",
-            ]
-          : [
-              "Use read_command_reference for the active profile's exact signatures and semantics. Candidates below are suggestions; choose by intended behavior, not spelling alone.",
-            ];
+        const errorText = (error: unknown) =>
+          error instanceof Error ? error.message : String(error);
+        const problems = logicProblems(normalized.source, (text) =>
+          assembleAuthoredLogic(session, text),
+        ).map(errorText);
+        if (!problems.length) problems.push(errorText(err));
+        const commands = problems.flatMap((text) => {
+          const match = /(?:unknown )?(action|condition) '([^']+)'/.exec(text);
+          return match ? [{ kind: match[1] as "action" | "condition", name: match[2]! }] : [];
+        });
+        const missingWord = (text: string) => text.includes("is not in the dictionary");
+        const nextSteps = [
+          ...(problems.some(missingWord)
+            ? [
+                "Use read_words to inspect existing word groups, then write_words to register the missing words or its synonyms before retrying the source.",
+              ]
+            : []),
+          ...(problems.every(missingWord)
+            ? []
+            : [
+                "Use read_command_reference for the active profile's exact signatures and semantics. Candidates below are suggestions; choose by intended behavior, not spelling alone.",
+              ]),
+        ];
         return {
           success: false,
-          error: `Assembler error in logic ${room}: ${text}. ${nextSteps[0]}`,
+          error: `Assembler error in logic ${room}. ${problems.join("\n")}\n${nextSteps.join(" ")}`,
           details: {
             profile: session.profile.id,
             nextSteps,
-            ...(command ? { command, relatedCommands: related } : {}),
+            ...(commands[0]
+              ? {
+                  command: commands[0].name,
+                  relatedCommands: commands.flatMap(({ name: command, kind }) =>
+                    relatedCommands(session.profile, command, kind),
+                  ),
+                }
+              : {}),
           },
         };
       }
@@ -801,7 +840,7 @@ function executeLegacyTool(
         const message = err instanceof PictureSourceSyntaxError ? err.message : String(err);
         return {
           success: false,
-          error: `Picture ${room} was NOT updated; the source did not compile. Fix these and resend the complete source:\n${message}`,
+          error: `Picture ${room} was not updated: ${message}\nFix every mistake and resend the complete source.`,
         };
       }
 
@@ -1137,13 +1176,24 @@ function executeLegacyTool(
       }
       if (typeof args["source"] !== "string")
         return { success: false, error: "write_view needs `source`, the view as text." };
+      const { source, note } = correctedViewSource(session.refusedViews.get(num), args["source"]);
+      const correction = source !== args["source"];
+      session.refusedViews.delete(num);
       let spec: BuildViewInput;
       try {
-        spec = compileViewSource(args["source"]);
+        spec = compileViewSource(source);
       } catch (err) {
+        const cels = err instanceof ViewSourceSyntaxError ? err.cels : [];
+        if (cels.length) session.refusedViews.set(num, source);
+        const text = err instanceof Error ? err.message : String(err);
         return {
           success: false,
-          error: `View ${num} was not written: ${err instanceof Error ? err.message : String(err)}`,
+          // A correction's lines are counted in the kept source, which the model does not see.
+          error: `View ${num} was not written: ${correction ? text.replace(/^line \d+: /gm, "") : text}${
+            cels.length
+              ? `\nCall write_view for view ${num} again with only cel ${cels.join(", ")}, complete from the cel line to endcel. The rest is kept.`
+              : ""
+          }${note}`,
         };
       }
       try {
@@ -1154,7 +1204,7 @@ function executeLegacyTool(
         const warnings = viewSourceWarnings(spec);
         return {
           success: true,
-          message: `View ${num} compiled successfully (${spec.loops.length} loops, ${payload.length} bytes). Inspect the view preview.${warnings.length ? ` ${warnings.join(" ")}` : ""}`,
+          message: `View ${num} compiled successfully (${spec.loops.length} loops, ${payload.length} bytes). Inspect the view preview.${note}${warnings.length ? ` ${warnings.join(" ")}` : ""}`,
           images: [{ png, caption }],
           details: {
             view: num,

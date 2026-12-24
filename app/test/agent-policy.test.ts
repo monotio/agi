@@ -33,17 +33,22 @@ test("admitted requests keep the model output ceiling across remaining allowance
   }
 });
 
-test("a small budget sends a request and pauses only after actual usage reaches it", async () => {
+test("a small budget sends a request and pauses the next one once actual usage reaches it", async () => {
   const run = new AgentRun("gpt-6-sol", () => {}, 0.2);
   let sends = 0;
-  const work = run.run(() =>
-    run.request(async () => {
-      sends++;
-      run.recordUsage({ input: 0, output: 20_000, cachedInput: 0, cacheWriteInput: 0 });
-    }),
-  );
+  let used = 0;
+  const send = async () => {
+    sends++;
+    run.recordUsage({ input: 0, output: 20_000, cachedInput: 0, cacheWriteInput: 0 });
+  };
+  const work = run.run(async () => {
+    await run.request(send);
+    used++;
+    await run.request(send);
+  });
   await settle();
   assert.equal(sends, 1);
+  assert.equal(used, 1, "the reply that was paid for is used first");
   assert.equal(run.snapshot().status, "paused");
   assert.match(run.snapshot().reason, /Budget reached/);
   run.resume();

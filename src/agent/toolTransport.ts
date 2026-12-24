@@ -1,5 +1,6 @@
 import type { AgentToolImage, AgentToolResult } from "./agentState.ts";
 import type { ToolDefinition } from "./tools.ts";
+import { sha256Hex } from "../crypto.ts";
 
 export interface ToolContent {
   text: string;
@@ -95,20 +96,22 @@ function fieldSummary(value: unknown): Record<string, unknown> | undefined {
 
 /**
  * The compact model-facing projection of one tool result. The full result is
- * persisted in `store` under `id` so nothing is lost; the model sees small
- * fields verbatim plus a diagnosticId pointer for the evicted ones. Apply it
- * once, when a result enters the conversation — earlier transcript items are
- * never rewritten.
+ * persisted in `store` so nothing is lost; the model sees small fields
+ * verbatim plus a diagnosticId pointer for the evicted ones. The default id
+ * names the content, so a later task can never reuse one an earlier
+ * transcript mentions. Apply it once, when a result enters the conversation:
+ * earlier transcript items are never rewritten.
  */
 export function projectToolResult(
   result: AgentToolResult,
   store: Map<string, AgentToolResult>,
-  id: string,
+  id?: string,
 ): AgentToolResult {
   const details = result.details;
   if (!details) return result;
   const kept: Record<string, unknown> = {};
   const evicted: string[] = [];
+  let evictedText = "";
   for (const [key, value] of Object.entries(details)) {
     let serialized: string | undefined;
     try {
@@ -121,6 +124,7 @@ export function projectToolResult(
       continue;
     }
     evicted.push(key);
+    evictedText += `${key}:${serialized}\n`;
     const summary = fieldSummary(value);
     if (summary !== undefined) {
       try {
@@ -131,6 +135,7 @@ export function projectToolResult(
     }
   }
   if (!evicted.length) return result;
+  id ??= `d${sha256Hex(new TextEncoder().encode(evictedText)).slice(0, 10)}`;
   store.set(id, result);
   return {
     ...result,

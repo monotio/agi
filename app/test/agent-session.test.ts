@@ -7,6 +7,7 @@ import { AgentSession } from "../src/agent/agentSession.ts";
 import { createAgentSessionState } from "../../src/agent/agentState.ts";
 import { openContainer } from "../../src/container/container.ts";
 import { buildWordsTok } from "../../src/logic/words.ts";
+import { buildView } from "../../src/view/view.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { createOpenAiConversation } from "../src/agent/llmClient.ts";
 

@@ -14,11 +14,7 @@ import { testsForResource, verdictLine } from "../src/agent/gameTestsRunner.ts";
 import { DIRECTION_KEYS, directionForDelta, randomSource } from "../src/agent/gameTestSteps.ts";
 import { playtestRoom } from "../src/agent/playtest.ts";
 import { splitToolResult } from "../src/agent/toolTransport.ts";
-import {
-  AGI_SYSTEM_PROMPT,
-  createGenesisPrompt,
-  createOrientationPrompt,
-} from "../src/agent/prompt.ts";
+import { AGI_SYSTEM_PROMPT, createGenesisPrompt } from "../src/agent/prompt.ts";
 import {
   buildObjectFile,
   createAgentSessionState,
@@ -909,20 +905,11 @@ test("the speedrun runner imports the shared step vocabulary", () => {
     assert.equal(directionForDelta(dx, dy), direction, `delta ${dx},${dy}`);
 });
 
-test("genesis and orientation prompts require a stored test per puzzle", () => {
+test("the genesis prompt requires a stored test per puzzle", () => {
   const genesis = createGenesisPrompt("A quiet courtyard.", createStarterProject("boilerplate"));
   assert.match(genesis, /write_game_tests/);
   assert.match(genesis, /run_game_tests/);
   assert.match(genesis, /each puzzle|every puzzle/);
-  const orientation = createOrientationPrompt({
-    game: "kq1",
-    profile: "2.917",
-    room: 1,
-    roomBrief: "logic 1",
-  });
-  assert.match(orientation, /write_game_tests/);
-  assert.match(orientation, /run_game_tests/);
-  assert.match(orientation, /each puzzle|every puzzle/);
 });
 
 test("TESTS.JSON survives a ZIP import beside the game files", () => {

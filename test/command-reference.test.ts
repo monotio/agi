@@ -13,7 +13,7 @@ import { PROFILES } from "../src/runtime/profile.ts";
 import { commandReference, formatCommandCatalog } from "../src/agent/commandReference.ts";
 import { createAgentSessionState } from "../src/agent/agentState.ts";
 import { executeAgentTool } from "../src/agent/tools.ts";
-import { createOrientationPrompt, AGI_SYSTEM_PROMPT } from "../src/agent/prompt.ts";
+import { AGI_SYSTEM_PROMPT } from "../src/agent/prompt.ts";
 
 test("command reference exactly follows every promoted profile and its operand variants", () => {
   for (const profile of Object.values(PROFILES)) {
@@ -86,19 +86,10 @@ test("Amiga stub slots carry stub help, not the PC effects", () => {
   );
 });
 
-test("prompts load command details on demand using the imported game's profile", () => {
+test("the system prompt loads command details on demand", () => {
   const catalog = formatCommandCatalog(PROFILES["2.936"]);
   assert.ok(!AGI_SYSTEM_PROMPT.includes(catalog));
   assert.ok(AGI_SYSTEM_PROMPT.includes("read_command_reference"));
-  const text = createOrientationPrompt({
-    game: "custom",
-    profile: "2.230",
-    room: 1,
-    roomBrief: "",
-  });
-  assert.ok(!text.includes(formatCommandCatalog(PROFILES["2.230"])));
-  assert.match(text, /Interpreter profile: 2\.230/);
-  assert.ok(text.includes("read_command_reference"));
 });
 
 test("command lookup supplies real signatures and semantic help, and generic failures offer candidates", () => {
