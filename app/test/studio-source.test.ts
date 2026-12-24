@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createContainer } from "../../src/container/container.ts";
 import { createAgentSessionState } from "../../src/agent/agentState.ts";
+import { assembleLogic } from "../../src/logic/assembler.ts";
 import { compilePictureSource } from "../../src/picture/source.ts";
-import { studioPictureSource } from "../src/world/studioSource.ts";
+import { studioPictureSource, studioViewSource } from "../src/world/studioSource.ts";
 
 const SOURCE = ["vis 1", "rect 0,0 5,5", "end"].join("\n");
 
@@ -78,4 +79,31 @@ test("without a live session, Studio trusts the stored project's picture text by
     studioPictureSource({ files, profile: null }, 4, session, stored(SOURCE))?.authoredSource,
     undefined,
   );
+});
+
+test("a record in a missing volume leaves the VIEW editor the rooms of the others", () => {
+  const { game, session } = fixture();
+  const dictionary = new Map<string, number>();
+  game.putResource("view", 2, Uint8Array.of(1, 1, 1, 0, 0));
+  for (const room of [1, 9]) {
+    const source = `load.pic(v0);draw.pic(v0);show.pic();load.view(2);return;`;
+    game.putResource("logic", room, assembleLogic(source, { dictionary }).payload);
+    game.putResource("picture", room, compilePictureSource(SOURCE).bytes);
+  }
+  const files = Object.fromEntries(game.files);
+  // Each directory names one record in volume 9, which the game does not have.
+  for (const [directory, num] of [
+    ["LOGDIR", 5],
+    ["PICDIR", 3],
+    ["VIEWDIR", 0],
+  ] as const) {
+    files[directory] = files[directory]!.slice();
+    files[directory].set([0x90, 0, 0], num * 3);
+  }
+  const source = studioViewSource({ files, profile: session.profile }, 2);
+  assert.deepEqual(source?.usage.rooms, [1, 9]);
+  assert.deepEqual(source?.rooms, [
+    { room: 1, picture: 1 },
+    { room: 9, picture: 9 },
+  ]);
 });
