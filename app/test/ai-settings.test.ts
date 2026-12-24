@@ -365,3 +365,18 @@ test("legacy records without an image choice resolve defaults from the active pr
     model: "gemini-nano-banana-3",
   });
 });
+
+test("settings that a full browser refuses fail with words a person can act on", () => {
+  const storage = new MemoryStorage();
+  const settings = loadAiSettings(storage, DEFAULT_MODELS);
+  storage.setItem = () => {
+    throw new DOMException(
+      `Failed to execute 'setItem' on 'Storage': Setting the value of '${AI_SETTINGS_KEY}' exceeded the quota.`,
+      "QuotaExceededError",
+    );
+  };
+  assert.throws(
+    () => saveAiSettings(storage, settings),
+    (error) => String(error).startsWith("Your browser has no space left."),
+  );
+});

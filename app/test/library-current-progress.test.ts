@@ -323,6 +323,31 @@ for (const outcome of [
   });
 }
 
+test("a full browser that cannot copy a game's earlier progress says why it kept the game", async (t) => {
+  const cleanup = cleanupAfter(t);
+  installLocalStorage(t);
+  const id = testProjectId("full-browser-removal");
+  assert.equal(await saveAuthoredGame(id, savedProjectBody({})), true);
+  const target = await bindSavedProgressTarget(id);
+  assert.ok(target !== null);
+  cleanup.later(() => removeProjectWithProgress(target, []));
+  records.set(`history/${id}`, { format: "earlier progress" });
+  const lib = library(fakeEngine().api);
+  lib.selectLibraryGame(lib.savedGames.value.find((entry) => entry.projectId === id)!);
+
+  // Chromium's own error has this name and no message.
+  const refuse = t.mock.method(records, "set", () => {
+    throw new DOMException("", "QuotaExceededError");
+  });
+  assert.equal(await lib.onClearSavedGame(), undefined);
+  refuse.mock.restore();
+  assert.equal(
+    lib.libraryActionError.value,
+    "Your browser has no space left. Free some space on this device, or remove a game you no longer need, and try again.",
+  );
+  assert.ok(records.has(id), "the game stays");
+});
+
 test("a retired saved opening does not publish its late audio failure", async (t) => {
   const cleanup = cleanupAfter(t);
   installLocalStorage(t);

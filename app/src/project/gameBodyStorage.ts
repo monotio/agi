@@ -51,6 +51,30 @@ export function openDatabase(): Promise<IDBDatabase> {
     throw error;
   });
 }
+
+/**
+ * The browser's refusal for want of space, in words a person can act on. It stays a DOMException
+ * under the browser's own name, which tells a full browser from a damaged record.
+ */
+class StorageFullError extends DOMException {
+  constructor() {
+    super(
+      "Your browser has no space left. Free some space on this device, or remove a game you no longer need, and try again.",
+      "QuotaExceededError",
+    );
+  }
+  override toString(): string {
+    return this.message;
+  }
+}
+
+/** Every storage write rejects with this, so no reader has to know the browser's error names. */
+export function storageError<T>(error: T): T | StorageFullError {
+  return error instanceof DOMException && error.name === "QuotaExceededError"
+    ? new StorageFullError()
+    : error;
+}
+
 export async function bodyTransaction<T>(
   mode: IDBTransactionMode,
   operation: (store: IDBObjectStore) => IDBRequest<T>,
@@ -60,9 +84,9 @@ export async function bodyTransaction<T>(
     const transaction = db.transaction("projects", mode);
     const request = operation(transaction.objectStore("projects"));
     transaction.oncomplete = () => resolve(request.result);
-    transaction.onerror = () => reject(transaction.error ?? request.error);
+    transaction.onerror = () => reject(storageError(transaction.error ?? request.error));
     transaction.onabort = () =>
-      reject(transaction.error ?? new Error("Project storage transaction aborted."));
+      reject(storageError(transaction.error) ?? new Error("Project storage transaction aborted."));
   });
 }
 
@@ -180,10 +204,13 @@ export async function updateBodyRecords<T>(
       if (outcome === undefined) reject(new Error("Project storage transaction closed early."));
       else resolve(outcome.result);
     };
-    transaction.onerror = () => reject(contractError ?? transaction.error ?? request.error);
+    transaction.onerror = () =>
+      reject(contractError ?? storageError(transaction.error ?? request.error));
     transaction.onabort = () =>
       reject(
-        contractError ?? transaction.error ?? new Error("Project storage transaction aborted."),
+        contractError ??
+          storageError(transaction.error) ??
+          new Error("Project storage transaction aborted."),
       );
   });
 }

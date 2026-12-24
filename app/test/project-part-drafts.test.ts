@@ -461,7 +461,7 @@ test("retry saves the latest draft after a refused journal replacement, even whe
       throw new DOMException("Storage full", "QuotaExceededError");
     return set(key, value);
   });
-  await assert.rejects(drafts.flush(), /Storage full/);
+  await assert.rejects(drafts.flush(), { name: "QuotaExceededError" });
   refuse.mock.restore();
   const close = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
     if (key === `part-drafts/${projectId}/notes`) drafts.dispose();
@@ -511,8 +511,8 @@ for (const closeBeforeAcknowledgment of [false, true])
         throw new DOMException("Storage full", "QuotaExceededError");
       return set(key, value);
     });
-    await assert.rejects(drafts.flush(), /Storage full/);
-    await assert.rejects(drafts.clear(), /Storage full/);
+    await assert.rejects(drafts.flush(), { name: "QuotaExceededError" });
+    await assert.rejects(drafts.clear(), { name: "QuotaExceededError" });
     assert.equal(storage.getItem(key), raw, "a rejected Discard leaves the recovery copy");
     assert.deepEqual(drafts.changes(), [{ key: "notes", content: "Second draft" }]);
     refuse.mock.restore();
@@ -2278,7 +2278,7 @@ for (const onlyMoveMarker of [false, true])
     const recovered = reopen();
     t.after(() => recovered.dispose());
     await recovered.ready;
-    await assert.rejects(recovered.flush(), /IndexedDB full/);
+    await assert.rejects(recovered.flush(), { name: "QuotaExceededError" });
     assert.deepEqual(recovered.changes(), [{ key: operation.to, content: "late source" }]);
     unavailable.mock.restore();
     await recovered.flush();

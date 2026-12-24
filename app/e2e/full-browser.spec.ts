@@ -57,7 +57,7 @@ test("an edit made on a full browser is shown as not saved until there is room",
   await fillStorage(page);
   await notes.fill("Written on a full browser");
   await expect(page.getByTestId("workspace-saved")).toHaveText("Could not save. Retry");
-  const problem = page.getByRole("alert").filter({ hasText: "Retry" });
+  const problem = page.getByRole("alert").filter({ hasText: "Your browser has no space left." });
   await expect(problem).toBeVisible();
 
   await page.evaluate(

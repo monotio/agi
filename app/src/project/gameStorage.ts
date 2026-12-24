@@ -11,6 +11,7 @@ import {
   lifetimeHolds,
   ProjectDeletedError,
   INITIAL_LIFETIME,
+  storageError,
   type HistoryLifetime,
   type BodyRecordsOutcome,
 } from "./gameBodyStorage.ts";
@@ -514,10 +515,12 @@ async function putVersionedRecord<S, T>(
       }
     };
     transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(contractError ?? transaction.error);
+    transaction.onerror = () => reject(contractError ?? storageError(transaction.error));
     transaction.onabort = () =>
       reject(
-        contractError ?? transaction.error ?? new Error("Project storage transaction aborted."),
+        contractError ??
+          storageError(transaction.error) ??
+          new Error("Project storage transaction aborted."),
       );
   });
 }
@@ -691,10 +694,12 @@ async function writeCurrentBody(
     };
 
     transaction.oncomplete = () => resolve({ lifetime, replaced });
-    transaction.onerror = () => reject(contractError ?? transaction.error);
+    transaction.onerror = () => reject(contractError ?? storageError(transaction.error));
     transaction.onabort = () =>
       reject(
-        contractError ?? transaction.error ?? new Error("Project storage transaction aborted."),
+        contractError ??
+          storageError(transaction.error) ??
+          new Error("Project storage transaction aborted."),
       );
   });
 }
@@ -2295,10 +2300,12 @@ async function removeProjectRecords(
         resolve(outcome);
       }
     };
-    transaction.onerror = () => reject(contractError ?? transaction.error);
+    transaction.onerror = () => reject(contractError ?? storageError(transaction.error));
     transaction.onabort = () =>
       reject(
-        contractError ?? transaction.error ?? new Error("Project storage transaction aborted."),
+        contractError ??
+          storageError(transaction.error) ??
+          new Error("Project storage transaction aborted."),
       );
   });
 }

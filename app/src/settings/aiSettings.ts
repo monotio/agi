@@ -7,6 +7,7 @@ import {
   type ImageModelProvider,
   type ModelEffort,
 } from "../../../src/agent/modelEffort.ts";
+import { storageError } from "../project/gameBodyStorage.ts";
 
 export type AiSettingsProvider = "openai" | "anthropic" | "gemini" | "stub";
 
@@ -179,7 +180,11 @@ export function validateAiSettings(storage: SettingsStorage, settings: AiSetting
 
 export function saveAiSettings(storage: SettingsStorage, settings: AiSettings): void {
   validateAiSettings(storage, settings);
-  storage.setItem(AI_SETTINGS_KEY, JSON.stringify(settings));
+  try {
+    storage.setItem(AI_SETTINGS_KEY, JSON.stringify(settings));
+  } catch (error) {
+    throw storageError(error);
+  }
 }
 
 export function copyAiSettings(settings: AiSettings): AiSettings {
