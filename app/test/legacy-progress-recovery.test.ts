@@ -9,7 +9,7 @@
  * recreated body, and captures stay readable after the project is gone.
  */
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { stampBoot, type HistoryBatch, type HistoryBoot } from "../../src/agent/history.ts";
 import { appendHistoryBatch, saveHistoryBookmark } from "../src/history/historyStorage.ts";
 import {
@@ -319,6 +319,65 @@ test("a capture failure aborts the removal — body, tape and receipt all surviv
     null,
     "retry retires the observed journal after commit",
   );
+});
+
+/** A full browser refuses each transaction that writes a row, and accepts one that only deletes. */
+function fillBrowser(t: TestContext): () => void {
+  const refuse = t.mock.method(RECORDS, "set", () => {
+    throw new DOMException("", "QuotaExceededError");
+  });
+  return () => refuse.mock.restore();
+}
+
+test("a full browser removes a game, and no other tab brings it back", async (t) => {
+  installWebLocksFixture();
+  const { projectId, target } = await saveGame("full-browser");
+  const game = { title: "Still open elsewhere", files: { "VOL.0": Uint8Array.of(2) }, words: [] };
+  assert.equal(await appendHistoryBatch(target, BOOT_BATCH, "2.936"), true);
+  const journal = journalForRemoval(target);
+  const makeRoom = fillBrowser(t);
+
+  await removeProjectWithProgress(target, []);
+  assert.equal(localStorage.getItem(getStorageKey(projectId)), null, "the Library drops it");
+  assert.equal(localStorage.getItem(journal), null, "its pending save leaves too");
+  makeRoom();
+
+  // The game is still open in another tab, which writes its play history and its next save.
+  const lateWriters = async () => {
+    assert.equal(await appendHistoryBatch(target, BOOT_BATCH, "2.936").catch(() => false), false);
+    assert.equal(
+      await saveAuthoredGame(projectId, game, { expectedLifetime: target.bodyEpoch }).catch(
+        () => false,
+      ),
+      false,
+    );
+  };
+  await lateWriters();
+  assert.deepEqual(
+    [...RECORDS.keys()].filter((key) => String(key).includes(projectId)),
+    [],
+    "nothing of the game is left or comes back",
+  );
+
+  // Made again, it is another game: the other tab still cannot write into it.
+  const again = await saveGame("full-browser");
+  assert.notEqual(again.target.bodyEpoch, target.bodyEpoch);
+  await lateWriters();
+  await clearCachedGame(projectId);
+});
+
+test("a full browser keeps a game whose earlier progress it cannot copy, and says why", async (t) => {
+  const { projectId, target } = await saveGame("full-browser-legacy");
+  RECORDS.set(`history/${projectId}`, opaqueRecord("head"));
+  const makeRoom = fillBrowser(t);
+  await assert.rejects(removeProjectWithProgress(target, []), {
+    message:
+      "Your browser has no space left. Free some space on this device, or remove a game you no longer need, and try again.",
+  });
+  assert.ok(RECORDS.get(projectId) !== undefined, "the game stays");
+  assert.ok(RECORDS.get(`history/${projectId}`) !== undefined, "its earlier progress stays");
+  makeRoom();
+  await clearCachedGame(projectId);
 });
 
 test("a record this store cannot clone aborts capture and removal together", async () => {

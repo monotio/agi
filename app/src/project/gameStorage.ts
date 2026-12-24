@@ -12,6 +12,7 @@ import {
   ProjectDeletedError,
   INITIAL_LIFETIME,
   storageError,
+  StorageFullError,
   type HistoryLifetime,
   type BodyRecordsOutcome,
 } from "./gameBodyStorage.ts";
@@ -2170,6 +2171,7 @@ async function removeProjectRecords(
   options?: {
     target?: ProjectProgressTarget;
     observedLocal?: readonly RawLocalEntry[];
+    browserFull?: boolean;
   },
 ): Promise<ProjectRemovalResult> {
   const db = await openDatabase();
@@ -2281,14 +2283,20 @@ async function removeProjectRecords(
         });
         // Keep a small deletion receipt outside the history prefix. A writer
         // in another tab must not recreate a tape, even if its boot arrives
-        // late.
-        store.put({
-          projectId: `lifetime/${project}`,
-          epoch: crypto.randomUUID(),
-          deleted: true,
-        } satisfies HistoryLifetime);
+        // late. A full browser refuses even that row and takes only deletes.
+        // Without a receipt the lifetime reads as `initial`, which refuses the
+        // same writers, unless the game's own lifetime was `initial`.
+        const lifetime = liveLifetime(receipt);
+        if (options?.browserFull && lifetime !== INITIAL_LIFETIME)
+          store.delete(`lifetime/${project}`);
+        else
+          store.put({
+            projectId: `lifetime/${project}`,
+            epoch: crypto.randomUUID(),
+            deleted: true,
+          } satisfies HistoryLifetime);
         store.delete(project);
-        outcome = { recoveryId, removedLifetime: liveLifetime(receipt) };
+        outcome = { recoveryId, removedLifetime: lifetime };
       } catch (error) {
         fail(error);
       }
@@ -2307,6 +2315,10 @@ async function removeProjectRecords(
           storageError(transaction.error) ??
           new Error("Project storage transaction aborted."),
       );
+  }).catch((error: unknown) => {
+    // Removing a game is how a person makes room, so a full browser gets one more try.
+    if (options?.browserFull || !(error instanceof StorageFullError)) throw error;
+    return removeProjectRecords(project, { ...options, browserFull: true });
   });
 }
 
@@ -2333,9 +2345,11 @@ function captureRemovalCleanup(projectId: ProjectId) {
   return async (lifetime: string | null) => {
     if (lifetime === null) return;
     try {
-      // The shelf cache belongs to the removed body only while the name is vacant.
+      // The shelf cache belongs to the removed body only while the name is vacant: a game made
+      // again has a lifetime of its own.
+      const live = await readHistoryLifetime(projectId).catch(() => undefined);
       if (
-        (await readHistoryLifetime(projectId).catch(() => undefined)) === null &&
+        (live === null || live === INITIAL_LIFETIME) &&
         localStorage.getItem(getStorageKey(projectId)) === index
       )
         localStorage.removeItem(getStorageKey(projectId));

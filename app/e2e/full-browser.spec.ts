@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { DEADLINES } from "./deadlines.ts";
 import { test, expect } from "./test.ts";
-import { workspaceSaved } from "./engineProbe.ts";
+import { openLibraryActions, savedGameCard, workspaceSaved } from "./engineProbe.ts";
 import { open, start } from "./pictureWorkspaceShared.ts";
 import { workspaceDocument } from "./workspaceShared.ts";
 
@@ -78,4 +78,30 @@ test("an edit made on a full browser is shown as not saved until there is room",
   await expect(page.getByTestId("parts-list")).toBeVisible({ timeout: DEADLINES.project });
   await workspaceSaved(page);
   expect(await workspaceDocument(page, "notes")).toContain("Written on a full browser");
+});
+
+test("a full browser removes a game, and a tab that still has it open cannot bring it back", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await limitStorage(page);
+  await start(page);
+  const title = (await page.getByRole("heading", { level: 1 }).textContent())!;
+  await open(page, "part-notes");
+  await workspaceSaved(page);
+  await fillStorage(page);
+
+  const home = await page.context().newPage();
+  await home.goto("/");
+  const card = savedGameCard(home, title);
+  await openLibraryActions(home, card);
+  await home.getByRole("menuitem", { name: "Remove game…", exact: true }).click();
+  await home.getByTestId("remove-game-confirm").click();
+  await expect(card).toHaveCount(0);
+
+  await expect(page.getByText("This project was removed.").first()).toBeVisible();
+  await page.close({ runBeforeUnload: false });
+  await home.reload();
+  await expect(home.getByTestId("saved-game-gallery")).toBeVisible();
+  await expect(card).toHaveCount(0);
 });

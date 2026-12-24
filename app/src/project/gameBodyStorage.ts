@@ -56,7 +56,7 @@ export function openDatabase(): Promise<IDBDatabase> {
  * The browser's refusal for want of space, in words a person can act on. It stays a DOMException
  * under the browser's own name, which tells a full browser from a damaged record.
  */
-class StorageFullError extends DOMException {
+export class StorageFullError extends DOMException {
   constructor() {
     super(
       "Your browser has no space left. Free some space on this device, or remove a game you no longer need, and try again.",
