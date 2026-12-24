@@ -576,7 +576,7 @@ function emitTest(
         end: cond.end ?? cond.tok.end,
         line: cond.tok.line,
         col: cond.tok.col,
-        message: `The game asks this ${cond.name}() ${(counts.get(at) ?? 0) > 1 ? "twice" : "in another order than you wrote"}, and ${cond.name === "said" ? "a typed line can answer only once, so the reply may never come" : "a key press counts only once"}. Give it an if of its own.`,
+        message: `The game repeats or reorders this ${cond.name}(), so its answer can change. Give it an if of its own.`,
       });
     }
     maximumBefore = Math.max(maximumBefore, at);

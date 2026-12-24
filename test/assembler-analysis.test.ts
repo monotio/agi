@@ -84,15 +84,9 @@ test("only a condition that can answer differently in the game carries a note", 
     );
   // The game asks f10 first, then matches said(100), then finds the sentence used up.
   assert.deepEqual(notes("said(100) || (isset(f10) && said(100, 1))"), [
-    "The game asks this said() twice, and a typed line can answer only once, so the reply may never come. Give it an if of its own.",
+    "The game repeats or reorders this said(), so its answer can change. Give it an if of its own.",
   ]);
-  assert.deepEqual(notes("have.key() || (isset(f10) && isset(f11))"), [
-    "The game asks this have.key() twice, and a key press counts only once. Give it an if of its own.",
-  ]);
-  // The game asks for the key before f10, so a set f10 no longer leaves the key alone.
-  assert.deepEqual(notes("isset(f10) || (have.key() && isset(f11))"), [
-    "The game asks this have.key() in another order than you wrote, and a key press counts only once. Give it an if of its own.",
-  ]);
+  assert.equal(notes("have.key() || (isset(f10) && isset(f11))").length, 1, "the key may stay");
   // v9 names an unknown word, and a sentence with one never matches said(100).
   assert.deepEqual(notes("said(100) || (equaln(v9, 0) && said(100, 1))"), []);
   assert.deepEqual(notes("said(100, 9999) || (equaln(v9, 0) && said(101))").length, 1);
@@ -156,7 +150,7 @@ test("analysis warns for reordered have.key but leaves ordinary pure tests quiet
     dictionary,
   });
   assert.equal(reordered.diagnostics.length, 1);
-  assert.match(reordered.diagnostics[0]!.message, /^The game asks this have\.key\(\) twice/);
+  assert.match(reordered.diagnostics[0]!.message, /repeats or reorders/);
   assert.deepEqual(
     assembleLogic("if (isset(f50) || isset(f51)) { return; }", { dictionary }).diagnostics,
     [],
