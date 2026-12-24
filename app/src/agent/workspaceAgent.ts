@@ -673,11 +673,11 @@ export function createWorkspaceAgent(options: Options) {
     }
   }
   /** Leaving the game ends the task here and keeps its record for the next visit. */
-  function leaveGame(): Promise<void> | undefined {
+  function leaveGame(keep = false): Promise<boolean> | undefined {
     activeRun?.setAside();
-    return tasks?.close(driving);
+    return tasks?.close(driving, keep);
   }
-  session.beforeHandOver?.(leaveGame);
+  session.beforeHandOver?.(() => leaveGame(true));
   let closing = false;
   session.subscribe(() => {
     undone = undefined;

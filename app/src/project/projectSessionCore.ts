@@ -181,7 +181,7 @@ function createSession(
     policy: { allowMissingRooms: data.roomGeneration === true },
   }).diagnostics;
   const observers = new Set<() => void>();
-  const stops: (() => Promise<void> | undefined)[] = [];
+  const stops: (() => Promise<boolean> | undefined)[] = [];
   const current = () => !disposed && (input.current?.() ?? true);
   const versions = (snapshot: ProjectSnapshot) =>
     snapshot.keys.map((key) => ({ key, version: snapshot.version(key) }));
@@ -414,8 +414,11 @@ function createSession(
       const status = partDrafts.store.status();
       return !(status.conflict || status.error || status.pending);
     },
-    /** Runs first when another page opens this project: end what still writes and store its work. */
-    beforeHandOver(stop: () => Promise<void> | undefined): void {
+    /**
+     * Runs first when another page opens this project: end what still writes, store its work and
+     * answer whether storage took it.
+     */
+    beforeHandOver(stop: () => Promise<boolean> | undefined): void {
       stops.push(stop);
     },
     /**
@@ -423,7 +426,7 @@ function createSession(
      * storage refuses any of it the project stays open and the answer is false.
      */
     async handOver(save: () => Promise<void> = () => session.flush()): Promise<boolean> {
-      await Promise.all(stops.map((stop) => stop()));
+      const stored = await Promise.all(stops.map((stop) => stop()));
       try {
         do await save();
         while (session.saveStatus().state === "pending");
@@ -431,6 +434,8 @@ function createSession(
         return false;
       }
       if (!(await session.storeDrafts()) || session.saveStatus().state !== "saved") return false;
+      // Asked last: whatever stays here, the other page opens with the text.
+      if (stored.includes(false)) return false;
       session.dispose();
       return true;
     },
