@@ -176,7 +176,7 @@ export function createProjectLogicLanguageSnapshot(
             ? `Remove ${source.slice(fix.start, fix.end)}`
             : fix.start === fix.end
               ? `Add ${fix.text}`
-              : `Change to ${fix.text}`,
+              : `Change to ${fix.text.length > 40 ? `${fix.text.slice(0, 40)}…` : fix.text}`,
           diagnostic,
           edits: [fix],
         });

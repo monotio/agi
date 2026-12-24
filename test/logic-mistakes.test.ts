@@ -137,6 +137,13 @@ const MISTAKES: readonly (readonly [string, string, string, string?])[] = [
     '"Bob"',
     "Line 1: #define gives a name to a number. Write this text inside the command that uses it.",
   ],
+  ["set(f30);;", ";", "Line 1: This ; is extra. Remove it.", "set(f30);"],
+  [
+    "if (f30) {\n  return;\n};",
+    ";",
+    "Line 3: This ; is extra. Remove it.",
+    "if (f30) {\n  return;\n}",
+  ],
   ["f30 = 1;", "f30", "Line 1: f30 is a flag. Use set(f30) or reset(f30)."],
   ["v30 = 300;", "300", "Line 1: This number is too high. Use 0 to 255."],
   ["goto start;", "goto", "Line 1: No label is named start. Add start: where the jump lands."],
@@ -184,6 +191,80 @@ for (const [source, marked, message, repaired] of MISTAKES)
     if (repaired) assembleLogic(repaired, { profile, dictionary });
   });
 const CONSTANT = "Define as a constant in this file…";
+
+/** What people bring from other tools and languages, and the source after every quick fix. */
+const BROUGHT: readonly (readonly [string, readonly string[], string?])[] = [
+  [
+    'print("You see "\n  "a \\"door\\"."\n  " It is shut.");',
+    ["Put this text in one pair of quotes."],
+    'print("You see a \\"door\\". It is shut.");',
+  ],
+  ['print("One " "two");', ["Put this text in one pair of quotes."], 'print("One two");'],
+  [
+    '#message 1 "One "\n  "two"\nprint(1);',
+    ["Put this text in one pair of quotes."],
+    '#message 1 "One two"\nprint(1);',
+  ],
+  [
+    'if (said("open" "door")) { return; }',
+    ['Add , before "door".'],
+    'if (said("open", "door")) { return; }',
+  ],
+  [
+    "if (v30 == 5 and f1 or not f2) { return; }",
+    ["Use && for and.", "Use || for or.", "Use ! for not, such as !isset(f30)."],
+    "if (v30 == 5 && f1 || ! f2) { return; }",
+  ],
+  [
+    "if (not isset(f1)) { return; }",
+    ["Use ! for not, such as !isset(f30)."],
+    "if (! isset(f1)) { return; }",
+  ],
+  [
+    "if (not (f1 && f2)) { return; }",
+    ["Use ! for not, such as !isset(f30)."],
+    "if (! (f1 && f2)) { return; }",
+  ],
+  ["if (v30 =< 5) { return; }", ["Write <= here."], "if (v30 <= 5) { return; }"],
+  ["if (v30=>v31) { return; }", ["Write >= here."], "if (v30>=v31) { return; }"],
+  ["set(f1); */\nset(f2);", ["This */ has no matching /*. Remove it."], "set(f1); \nset(f2);"],
+  ["++v30;\nset(f1);", ["Write v30++ here."], "v30++;\nset(f1);"],
+  ["--v30;", ["Write v30-- here."], "v30--;"],
+  ["v30 = v31 *v32;", ["Write v30 *= 5 to multiply a variable."]],
+  ...["*v30 = 5;", "set(f1);\n*v30 = v31;", "v30 = *v31;"].map(
+    (source) =>
+      [
+        source,
+        [
+          "Use lindirectn(v30, 5) to change the variable that v30 points to, or rindirect(v31, v30) to read it.",
+        ],
+      ] as const,
+  ),
+];
+
+for (const [source, advice, repaired] of BROUGHT)
+  test(`the advice for ${JSON.stringify(source)} holds to the end`, () => {
+    let now = source;
+    for (const detail of advice) {
+      const { diagnostics, quickFixes } = editor(now);
+      assert.deepEqual(
+        diagnostics.map((entry) => entry.message.replace(/^Line \d+: /, "")),
+        [detail],
+        now,
+      );
+      const fix = quickFixes().find((entry) => !entry.binding && entry.title !== CONSTANT);
+      assert.equal(fix !== undefined, repaired !== undefined, now);
+      if (fix) now = apply(now, fix.edits[0]!);
+    }
+    if (repaired === undefined) return;
+    assert.equal(now, repaired);
+    assembleLogic(now, { profile, dictionary });
+  });
+
+test("a long text keeps its quick fix short", () => {
+  const [fix] = editor(`print("${"One ".repeat(20)}"\n"two");`).quickFixes();
+  assert.equal(fix?.title, `Change to "${"One ".repeat(9)}One…`);
+});
 
 test("a flag may share its name with a condition and still stand alone in an if", () => {
   const { payload } = assembleLogic("if (f30) { set(f1); }", { profile, dictionary });

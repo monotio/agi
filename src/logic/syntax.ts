@@ -53,6 +53,11 @@ export class AssemblerError extends Error {
   }
 }
 
+/** The edit that writes `text` over the marked place. */
+function rewrite({ start, end }: SourcePlace, text: string): MistakeHelp {
+  return { fix: { start, end, text } };
+}
+
 /** An error as the plain entry that editors and language clients list. */
 export function mistake(error: AssemblerError) {
   const { message, start, end, line, col, help } = error;
@@ -86,17 +91,32 @@ function recordError(errors: AssemblerError[], error: AssemblerError): void {
   errors.push(error);
 }
 
-/** Advice for what people try that LOGIC spells another way. */
-const ADVICE: Readonly<Record<string, string>> = {
-  while: "LOGIC has no while. It runs again every cycle, so use if.",
-  for: "LOGIC has no for. It runs again every cycle, so use if and count with a variable.",
-  "&": "Use && for and.",
-  "|": "Use || for or.",
-  "+": "Write v30 += 5 to add to a variable.",
-  "-": "Write v30 -= 5 to take away from a variable.",
-  "*": "Write v30 *= 5 to multiply a variable.",
-  "/": "Write v30 /= 5 to divide a variable.",
+/** Advice for what people try that LOGIC spells another way, and its spelling where that is one edit. */
+const ADVICE: Readonly<Record<string, readonly [detail: string, text?: string]>> = {
+  while: ["LOGIC has no while. It runs again every cycle, so use if."],
+  for: ["LOGIC has no for. It runs again every cycle, so use if and count with a variable."],
+  and: ["Use && for and.", "&&"],
+  "&": ["Use && for and.", "&&"],
+  or: ["Use || for or.", "||"],
+  "|": ["Use || for or.", "||"],
+  not: ["Use ! for not, such as !isset(f30).", "!"],
+  "=<": ["Write <= here.", "<="],
+  "=>": ["Write >= here.", ">="],
+  "*/": ["This */ has no matching /*. Remove it.", ""],
+  "+": ["Write v30 += 5 to add to a variable."],
+  "-": ["Write v30 -= 5 to take away from a variable."],
+  "*": ["Write v30 *= 5 to multiply a variable."],
+  "/": ["Write v30 /= 5 to divide a variable."],
+  "*v30": [
+    "Use lindirectn(v30, 5) to change the variable that v30 points to, or rindirect(v31, v30) to read it.",
+  ],
 };
+
+function advice(tried: string, place: SourcePlace): AssemblerError | undefined {
+  if (!Object.hasOwn(ADVICE, tried)) return undefined;
+  const [detail, text] = ADVICE[tried]!;
+  return new AssemblerError(detail, place, text === undefined ? {} : rewrite(place, text));
+}
 
 /** The marks that change a variable, and the action each one writes. */
 const CHANGES: Readonly<Record<string, string>> = {
@@ -278,11 +298,12 @@ function lex(source: string, errors?: AssemblerError[], includes?: AssemblerErro
         continue;
       }
       const pair = source.slice(i, i + 2);
+      const foreign = Object.hasOwn(ADVICE, pair);
       const mark =
         ["&&", "||", "==", "!=", "<=", ">="].includes(pair) || Object.hasOwn(CHANGES, pair)
           ? pair
           : ch;
-      if (mark.length === 2 || "(){};:,!<>=".includes(ch)) {
+      if (!foreign && (mark.length === 2 || "(){};:,!<>=".includes(ch))) {
         append({ type: "punct", text: mark, line, col: col() });
         i += mark.length;
         continue;
@@ -292,18 +313,19 @@ function lex(source: string, errors?: AssemblerError[], includes?: AssemblerErro
         const text = `"${quoted.slice(1, -1)}"`;
         const place = here(quoted.length);
         i += quoted.length;
-        throw new AssemblerError(`Put text in straight double quotes: ${text}.`, place, {
-          fix: { start: place.start, end: place.end, text },
-        });
+        const help = rewrite(place, text);
+        throw new AssemblerError(`Put text in straight double quotes: ${text}.`, place, help);
       }
-      const place = here(/^(?:\*\/|[^])/u.exec(pair)![0].length);
+      const place = here(foreign ? pair.length : /^[^]/u.exec(pair)![0].length);
       i = place.end;
-      throw new AssemblerError(
-        Object.hasOwn(ADVICE, ch)
-          ? ADVICE[ch]!
-          : `${source.slice(place.start, i)} has no meaning here. Remove it, or put it inside quotes.`,
-        place,
-        ch === "&" || ch === "|" ? { fix: { start: place.start, end: i, text: ch + ch } } : {},
+      // With no value before it, a * goes through a variable to another one.
+      const through = ch === "*" && (tokens.at(-1)?.type ?? "punct") === "punct";
+      throw (
+        advice(foreign ? pair : through ? "*v30" : ch, place) ??
+        new AssemblerError(
+          `${source.slice(place.start, i)} has no meaning here. Remove it, or put it inside quotes.`,
+          place,
+        )
       );
     } catch (error) {
       if (!errors || !(error instanceof AssemblerError) || tokens.length >= MAX_TOKENS) throw error;
@@ -433,6 +455,8 @@ class Parser {
       .sort((left, right) => left.start - right.start);
   }
 
+  private readonly source: string;
+
   private readonly tokens: Token[];
 
   private readonly errors: AssemblerError[] | undefined;
@@ -443,11 +467,13 @@ class Parser {
   private readonly profile: AgiProfile | undefined;
 
   constructor(
+    source: string,
     tokens: Token[],
     errors?: AssemblerError[],
     builtins = systemBindings(),
     profile?: AgiProfile,
   ) {
+    this.source = source;
     this.builtins = builtins;
     this.tokens = tokens;
     this.errors = errors;
@@ -492,6 +518,8 @@ class Parser {
     }
     const got = this.peek();
     if (text === ";" && this.is(")")) throw this.unmatched(got);
+    if (text === ")" && got.type === "ident" && /^(and|or)$/.test(got.text))
+      throw advice(got.text, got)!;
     const before = this.tokens[this.pos - 1]!;
     const { place, where } = this.gap();
     const error = new AssemblerError(
@@ -505,11 +533,22 @@ class Parser {
   }
 
   private unmatched(tok: Token): AssemblerError {
-    return new AssemblerError(
-      `This ${tok.text} has no matching ${tok.text === ")" ? "(" : "{"}. Remove it.`,
-      tok,
-      { fix: { start: tok.start, end: tok.end, text: "" } },
-    );
+    const why = tok.text === ";" ? "is extra" : `has no matching ${tok.text === ")" ? "(" : "{"}`;
+    return new AssemblerError(`This ${tok.text} ${why}. Remove it.`, tok, rewrite(tok, ""));
+  }
+
+  /** One text in several pairs of quotes, as other tools let a long one run over lines. */
+  private oneText(): void {
+    const first = this.tokens[this.pos - 1]!;
+    if (first.type !== "string" || this.peek().type !== "string") return;
+    const parts = [first];
+    while (this.peek().type === "string") parts.push(this.next());
+    const place = { ...first, end: parts.at(-1)!.end };
+    const text = parts.map(({ start, end }) => this.source.slice(start + 1, end - 1)).join("");
+    const help = rewrite(place, `"${text}"`);
+    const error = new AssemblerError("Put this text in one pair of quotes.", place, help);
+    if (!this.errors) throw error;
+    recordError(this.errors, error);
   }
 
   parseProgram(): void {
@@ -593,6 +632,7 @@ class Parser {
       // offset, which is what the original tools left behind for a hole and
       // is distinct from `#message N ""`, a present but empty message.
       const str = this.peek().type === "string" ? this.next() : null;
+      this.oneText();
       const n = Number(num.text);
       if (n < 1 || n > 255) throw new AssemblerError(MESSAGE_RANGE, num);
       if (this.explicitMessages.has(n))
@@ -625,7 +665,7 @@ class Parser {
             ? "#define gives a name to a number. Write this text inside the command that uses it."
             : "#define gives a name to a number, a variable such as v30 or a flag such as f30.",
         value,
-        register ? { fix: { start: value.start, end: value.end, text: register[2]! } } : {},
+        register ? rewrite(value, register[2]!) : {},
       );
     }
     const n = Number(typed?.[2] ?? value.text);
@@ -672,7 +712,13 @@ class Parser {
 
   private parseStmtBody(): StmtBody {
     const tok = this.next();
-    if (this.is("}", tok)) throw this.unmatched(tok);
+    if (this.is("}", tok) || this.is(";", tok)) throw this.unmatched(tok);
+    const name = this.peek();
+    if ((this.is("++", tok) || this.is("--", tok)) && name.type === "ident") {
+      const text = name.text + tok.text;
+      const place = { ...tok, end: name.end };
+      throw new AssemblerError(`Write ${text} here.`, place, rewrite(place, text));
+    }
     if (tok.type !== "ident")
       throw new AssemblerError('Start with a command, such as print("Hello");', tok);
     if (tok.text === "if") {
@@ -689,10 +735,8 @@ class Parser {
     }
     if (tok.text === "else") throw new AssemblerError("This else has no if before it.", tok);
     if (this.is("==")) {
-      const { start, end } = this.peek();
-      throw new AssemblerError("Use = to change a variable. == compares, inside if.", tok, {
-        fix: { start, end, text: "=" },
-      });
+      const help = rewrite(this.peek(), "=");
+      throw new AssemblerError("Use = to change a variable. == compares, inside if.", tok, help);
     }
     if (changesVariable(this.peek())) {
       this.pos--;
@@ -767,7 +811,8 @@ class Parser {
           : `The action '${tok.text}' belongs on its own line, outside if ( ).`,
         tok,
       );
-    if (Object.hasOwn(ADVICE, tok.text)) throw new AssemblerError(ADVICE[tok.text]!, tok);
+    const hint = advice(tok.text, tok);
+    if (hint) throw hint;
     if (knownCommand(kind, tok.text))
       throw new AssemblerError(
         `This game's interpreter, ${profile.id}, has no ${kind} '${tok.text}'. Use another command.`,
@@ -781,7 +826,7 @@ class Parser {
     throw new AssemblerError(
       `There is no ${kind} '${tok.text}'. ${near ? `Did you mean ${near}?` : "Check the spelling."}`,
       tok,
-      near ? { fix: { start: tok.start, end: tok.end, text: near } } : {},
+      near ? rewrite(tok, near) : {},
     );
   }
 
@@ -806,6 +851,7 @@ class Parser {
     const args: Ref[] = [];
     while (args.length > 0 || !this.is(")")) {
       args.push(this.parseRef(command.text === "said" ? "word" : operands[args.length]));
+      if (command.text !== "said") this.oneText();
       if (this.is(",")) {
         this.next();
         continue;
@@ -899,7 +945,7 @@ class Parser {
       }`,
       tok,
       {
-        ...(text ? { fix: { start: tok.start, end: last.end, text } } : {}),
+        ...(text ? rewrite({ ...tok, end: last.end }, text) : {}),
         unknown: { name: tok.text, ...(kind ? { kind } : {}) },
       },
     );
@@ -969,6 +1015,7 @@ class Parser {
         fix: { start: nextTok.start, end: nextTok.end, text: "==" },
       });
     if (tok.type !== "ident") throw new AssemblerError(CONDITION_NEEDED, this.gap().place);
+    if (tok.text === "not" && !this.defines.has(tok.text)) throw advice(tok.text, tok)!;
     // A name the author gave to a flag comes before a condition with that name.
     const command = conditionSpec(tok.text) && !this.defines.has(tok.text);
     if (command || (nextTok && this.is("(", nextTok))) {
@@ -985,9 +1032,7 @@ class Parser {
       );
     if (ref.kind !== "num") throw new AssemblerError(CONDITION_NEEDED, tok);
     const isset = `isset(${tok.text})`;
-    throw new AssemblerError(`Write ${isset} to test a flag.`, tok, {
-      fix: { start: tok.start, end: tok.end, text: isset },
-    });
+    throw new AssemblerError(`Write ${isset} to test a flag.`, tok, rewrite(tok, isset));
   }
 
   private buildComparison(left: Ref, op: string, right: Ref, tok: Token): TestExpr {
@@ -1083,7 +1128,7 @@ export function parseLogicSyntax(
 } {
   checkSourceSize(source);
   const tokens = lex(source, undefined, includes);
-  const parser = new Parser(tokens, undefined, builtins, profile);
+  const parser = new Parser(source, tokens, undefined, builtins, profile);
   parser.parseProgram();
   return { tokens, program: parser.program, explicitMessages: parser.explicitMessages };
 }
@@ -1131,7 +1176,7 @@ export function analyzeLogicSyntax(
   try {
     checkSourceSize(source);
     tokens = lex(source, errors, includes);
-    parser = new Parser(tokens, errors, builtins, profile);
+    parser = new Parser(source, tokens, errors, builtins, profile);
     parser.parseProgram();
   } catch (error) {
     if (!(error instanceof AssemblerError)) throw error;

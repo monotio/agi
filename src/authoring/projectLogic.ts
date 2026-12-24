@@ -71,7 +71,7 @@ export function compileProjectLogic(
             ...entry,
             // The place addresses the expanded input; the sentence is for the author.
             message: entry.message.replace(
-              atLine(entry.line, ""),
+              /^Line \d+: /,
               atLine(entry.line - generated.length, ""),
             ),
           })),

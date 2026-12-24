@@ -170,13 +170,11 @@ function placeRule(
     return { at: final.line, split: final.col };
   }
   const close = structure.initClose;
-  if (close === null) {
-    let at = structure.firstStatement ?? end;
-    // A comment may end on the first statement's line; the rule goes above all of it.
-    const commented = commentedLines(lines.join("\n"));
-    while (commented.has(at)) at--;
-    return { at };
-  }
+  let first = structure.firstStatement ?? end;
+  // A comment may end on that line; the rule goes above all of it.
+  const commented = commentedLines(lines.join("\n"));
+  while (commented.has(first)) first--;
+  if (close === null) return { at: first };
   if (lines[close]!.trim() !== "}")
     return "The init block's closing brace shares a line with other code; put it on its own line first.";
   return { at: close + 1 };
