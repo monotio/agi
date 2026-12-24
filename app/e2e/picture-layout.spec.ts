@@ -91,6 +91,54 @@ for (const [width, height, focus] of [
     });
   });
 
+for (const [width, height, focus] of [
+  [1280, 720, true],
+  [1280, 720, false],
+  [1063, 815, false],
+] as const)
+  test(`a message leaves the picture and the colours in place at ${width}×${height}${focus ? ", in Focus @webkit-desktop" : ""}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const studio = await picture(page, focus);
+    const notice = page.getByTestId("studio-notice");
+    const colour = (name: string) =>
+      studio.getByTestId("studio-current-values").getByRole("radio", { name });
+    const cell = async (x: number, y: number) => {
+      const { width, height } = await box(studio);
+      const position = { x: ((x + 0.5) * width) / 160, y: ((y + 0.5) * height) / 168 };
+      await studio.locator(".studio-pane__pixels").last().click({ position });
+    };
+    const still = await box(studio);
+    await studio.locator('button[data-tool="line"]').click();
+    await cell(40, 110);
+    await cell(60, 120);
+    await page.keyboard.press("Enter");
+    // The line stays selected, and the next colour is not for it.
+    await colour("Colour 14: yellow").click();
+    await expect(notice).toHaveText("Your next line is yellow. Press Select to change this one.");
+    expect(await box(studio)).toEqual(still);
+    await colour("Colour 0: black").click();
+    await expect(notice).toHaveText("Your next line is black. Press Select to change this one.");
+    // Beside the game this one takes two lines, and grows over the row above it.
+    await colour("Colour 13: light magenta").click();
+    await expect(notice).toContainText("Your next line is light magenta.");
+    expect(await box(studio)).toEqual(still);
+    await page.screenshot({ path: test.info().outputPath("message.png") });
+    // Walk needs two clicks on the picture; its message comes between them.
+    await page
+      .getByRole("radiogroup", { name: "Lens", exact: true })
+      .getByRole("radio", { name: "Priority", exact: true })
+      .click();
+    await studio.locator('button[data-tool="walk"]').click();
+    await cell(40, 150);
+    await expect(notice).toContainText("Now click the goal.");
+    expect(await box(studio)).toEqual(still);
+    await page.getByTestId("studio-notice-close").click();
+    await expect(notice).toHaveCount(0);
+    expect(await box(studio)).toEqual(still);
+  });
+
 test("in Focus on a laptop the picture gets close to half the screen, under one bar", async ({
   page,
 }) => {

@@ -280,7 +280,8 @@ function onKeydown(event: KeyboardEvent): void {
   margin: 0;
   overflow: hidden;
   color: var(--ink-2);
-  font: var(--text-2xs) / var(--leading) var(--font-mono);
+  font: var(--text-2xs) var(--font-mono);
+  line-height: 16px; /* Two lines are as high as the buttons, so a long name moves nothing. */
   text-align: right;
 }
 .scrubber__position {
