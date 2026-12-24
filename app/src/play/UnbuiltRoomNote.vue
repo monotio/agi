@@ -9,13 +9,14 @@ import { computed, ref } from "vue";
 import UiButton from "../ui/UiButton.vue";
 import UiToast from "../ui/UiToast.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
-import { useGameLibrary } from "../library/useGameLibrary.ts";
+import { gameStorageKey } from "../project/gameTypes.ts";
+import { useAiSettings } from "../settings/useAiSettings.ts";
 import { useShell } from "../shell/useShell.ts";
 import { useWorkspaceEditor } from "../shell/workspaceEditor.ts";
 
 const engine = useEngineApi();
 const { state } = engine;
-const { onStartOver } = useGameLibrary();
+const { llmConfig } = useAiSettings();
 const shell = useShell();
 const editor = useWorkspaceEditor();
 const room = computed(() =>
@@ -23,6 +24,12 @@ const room = computed(() =>
 );
 const creating = computed(() => shell.mode.value === "create");
 const leaving = ref(false);
+async function startOver(): Promise<void> {
+  const game = engine.currentGame();
+  if (!game) return;
+  await engine.resumeAudio();
+  await engine.startOver(game.progressTarget?.locator ?? gameStorageKey(game), llmConfig());
+}
 async function leave(way: () => Promise<unknown>): Promise<void> {
   leaving.value = true;
   try {
@@ -44,7 +51,7 @@ async function leave(way: () => Promise<unknown>): Promise<void> {
       <UiButton size="sm" :disabled="leaving" @click="leave(engine.reloadFromStorage)"
         >Go back</UiButton
       >
-      <UiButton size="sm" :disabled="leaving" @click="leave(onStartOver)">Start over</UiButton>
+      <UiButton size="sm" :disabled="leaving" @click="leave(startOver)">Start over</UiButton>
     </template>
     <UiButton
       v-else-if="!editor.readOnly.value && editor.actionRoom.value !== undefined"
