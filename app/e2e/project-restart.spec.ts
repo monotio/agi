@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { test, expect, reviewShot } from "./test.ts";
 import { isolateStorage, textHook, openWorkspaceAgent } from "./engineProbe.ts";
 import { requireProjectId } from "../../src/gameIdentity.ts";
@@ -280,8 +281,8 @@ test("Create saves OBJECT removal and restarts MAIN with the changed image", asy
       );
     },
     {
-      inventoryPath: `/@fs${new URL("../../src/authoring/inventory.ts", import.meta.url).pathname}`,
-      profilePath: `/@fs${new URL("../../src/runtime/profile.ts", import.meta.url).pathname}`,
+      inventoryPath: `/@fs${fileURLToPath(new URL("../../src/authoring/inventory.ts", import.meta.url))}`,
+      profilePath: `/@fs${fileURLToPath(new URL("../../src/runtime/profile.ts", import.meta.url))}`,
     },
   );
   expect(running).toEqual(["key"]);
@@ -311,8 +312,8 @@ test("Create saves OBJECT removal and restarts MAIN with the changed image", asy
         },
         {
           projectId,
-          inventoryPath: `/@fs${new URL("../../src/authoring/inventory.ts", import.meta.url).pathname}`,
-          profilePath: `/@fs${new URL("../../src/runtime/profile.ts", import.meta.url).pathname}`,
+          inventoryPath: `/@fs${fileURLToPath(new URL("../../src/authoring/inventory.ts", import.meta.url))}`,
+          profilePath: `/@fs${fileURLToPath(new URL("../../src/runtime/profile.ts", import.meta.url))}`,
         },
       ),
     )

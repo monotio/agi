@@ -25,6 +25,13 @@ const stripTypesSafeSyntax = [
   },
 ];
 
+/** A URL's pathname keeps a space as %20 and, on Windows, a slash before the drive letter. */
+const filePathSyntax = {
+  selector:
+    "MemberExpression[property.name='pathname'] > NewExpression.object[callee.name='URL'] > MemberExpression.arguments[object.type='MetaProperty'][property.name='url']",
+  message: "Use fileURLToPath(new URL(…, import.meta.url)); .pathname breaks in some folders.",
+};
+
 export default defineConfig([
   globalIgnores([
     "**/node_modules/",
@@ -46,6 +53,8 @@ export default defineConfig([
   js.configs.recommended,
   ...tseslint.configs.recommended,
 
+  { name: "monotio_agi/file-paths", rules: { "no-restricted-syntax": ["error", filePathSyntax] } },
+
   {
     name: "monotio_agi/typescript",
     files: [
@@ -60,7 +69,7 @@ export default defineConfig([
       "evals/**/*.ts",
     ],
     rules: {
-      "no-restricted-syntax": ["error", ...stripTypesSafeSyntax],
+      "no-restricted-syntax": ["error", ...stripTypesSafeSyntax, filePathSyntax],
       // Explicit .ts specifiers are the convention (allowImportingTsExtensions).
       "@typescript-eslint/no-unused-vars": [
         "error",
@@ -178,7 +187,7 @@ export default defineConfig([
       },
     },
     rules: {
-      "no-restricted-syntax": ["error", ...stripTypesSafeSyntax],
+      "no-restricted-syntax": ["error", ...stripTypesSafeSyntax, filePathSyntax],
       "@typescript-eslint/no-unused-vars": [
         "error",
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },

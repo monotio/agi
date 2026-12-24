@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { expect, test, reviewShot, keepDetectedProfile } from "./test.ts";
 import { blockProviders, prepareIsolatedPage } from "./logicDebugShared.ts";
@@ -94,7 +95,7 @@ async function storedProgress(page: Page, id: string) {
       if (target === null) throw new Error("The imported body has no live progress binding.");
       return { target, raw: localStorage.getItem(autosaveKey(target.locator)) };
     },
-    { id, identityModule: new URL("../../src/gameIdentity.ts", import.meta.url).pathname },
+    { id, identityModule: fileURLToPath(new URL("../../src/gameIdentity.ts", import.meta.url)) },
   );
 }
 
@@ -236,7 +237,7 @@ test("a later source revision cannot rename a remix's historical origin", async 
     {
       parent: {
         ...parent,
-        identityModule: new URL("../../src/gameIdentity.ts", import.meta.url).pathname,
+        identityModule: fileURLToPath(new URL("../../src/gameIdentity.ts", import.meta.url)),
       },
       files: Object.fromEntries(Object.entries(ALTERED).map(([name, bytes]) => [name, [...bytes]])),
       revision: ALTERED_REVISION,
