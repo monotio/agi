@@ -8,7 +8,7 @@
  */
 
 import { CORE_AGENT_TOOLS } from "./coreToolDefinitions.ts";
-import { normalizeToolArguments, validateToolArguments } from "./schemaValidate.ts";
+import { prepareToolArguments } from "./schemaValidate.ts";
 import { buildWordsTok, type WordEntry } from "../logic/words.ts";
 import { STANDARD_NAV_WORDS } from "../template/template.ts";
 import { renderPicture, type PictureFillDiagnostic } from "../picture/renderer.ts";
@@ -313,15 +313,13 @@ function prepareAgentToolCall(
 ): { success: true; args: Record<string, unknown> } | { success: false; error: string } {
   const definition = AGENT_TOOLS.find((tool) => tool.name === name);
   if (!definition) return { success: false, error: `Unknown tool: '${name}'.` };
-  // Omitted nullable fields become null so handlers see the strict-mode shape.
-  args = normalizeToolArguments(definition.parameters, args);
-  const errors = validateToolArguments(definition.parameters, args);
-  if (errors.length)
-    return {
-      success: false,
-      error: `Invalid arguments for ${name}; nothing was changed. ${[...new Set(errors)].join(" ")}`,
-    };
-  return { success: true, args };
+  const { args: repaired, problems } = prepareToolArguments(definition.parameters, args);
+  return problems
+    ? {
+        success: false,
+        error: `Invalid arguments for ${name}; nothing was changed. ${problems}`,
+      }
+    : { success: true, args: repaired };
 }
 
 /**
@@ -376,12 +374,12 @@ function touchedResources(result: AgentToolResult): TouchedResource[] {
 }
 
 /** Retrieve a stored full tool result with bounded selection and pagination. */
-function readDiagnostic(
-  session: AgentSessionState,
+export function readDiagnostic(
+  diagnostics: ReadonlyMap<string, AgentToolResult>,
   args: Record<string, unknown>,
 ): AgentToolResult {
   const id = String(args["id"]);
-  const stored = session.diagnostics.get(id);
+  const stored = diagnostics.get(id);
   if (!stored)
     return {
       success: false,
@@ -461,7 +459,7 @@ function executeValidatedAgentTool(
   if (name === "read_reference_image") return { success: false, error: NO_REFERENCES };
   if (name === "read_command_reference") return readCommandReference(session.profile, args);
   if (name === "read_authoring_guide") return readAuthoringGuide(args);
-  if (name === "read_diagnostic") return readDiagnostic(session, args);
+  if (name === "read_diagnostic") return readDiagnostic(session.diagnostics, args);
   const gameTest = executeGameTestTool(session, name, args);
   if (gameTest) {
     if (name === "write_game_tests" && gameTest.success)

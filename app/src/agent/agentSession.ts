@@ -303,7 +303,6 @@ export class AgentSession implements AgentHandler {
   private defaultImageGenerator: AgentImageGenerator | undefined;
   /** Local tool-execution ms since the last provider request, for telemetry. */
   private pendingToolMs = 0;
-  private diagnosticSeq = 0;
   /** Tool batches this room or new game has finished; the work a failure must not lose. */
   private finishedBatches = 0;
   /** Context is attached to the first submitted request, never sent on panel open. */
@@ -486,7 +485,10 @@ Answer the player's question using evidence from inspection when needed. For hin
             result,
             computeResourceRevision(Object.fromEntries(this.state.getFiles())),
           );
-          results.push({ toolCallId: call.id, result: this.projectForModel(result) });
+          results.push({
+            toolCallId: call.id,
+            result: projectToolResult(result, this.state.diagnostics),
+          });
         }
         this.conversation.appendToolResults(results);
         turn = await this.observeTurn(this.conversation.complete(), "ask");
@@ -806,7 +808,10 @@ Answer the player's question using evidence from inspection when needed. For hin
             res,
             computeResourceRevision(Object.fromEntries(staged.getFiles())),
           );
-          results.push({ toolCallId: tc.id, result: this.projectForModel(res) });
+          results.push({
+            toolCallId: tc.id,
+            result: projectToolResult(res, this.state.diagnostics),
+          });
         }
         this.conversation.appendToolResults(results);
         // A passing finish is the host's own verdict: append the results,
@@ -896,15 +901,6 @@ Answer the player's question using evidence from inspection when needed. For hin
         `[${phase}] Reference art attached to the request was not viewed: ${unviewed.join(", ")}`,
         { unviewedReferences: unviewed },
       );
-  }
-
-  /**
-   * The compact model-facing projection of a tool result. The full result is
-   * kept in the session diagnostic store under a diagnosticId the projected
-   * details point at; earlier transcript items are never rewritten.
-   */
-  private projectForModel(result: AgentToolResult): AgentToolResult {
-    return projectToolResult(result, this.state.diagnostics, `d${++this.diagnosticSeq}`);
   }
 
   private async observeTurn(
@@ -1441,7 +1437,10 @@ Answer the player's question using evidence from inspection when needed. For hin
             res,
             computeResourceRevision(Object.fromEntries(this.state.getFiles())),
           );
-          results.push({ toolCallId: tc.id, result: this.projectForModel(res) });
+          results.push({
+            toolCallId: tc.id,
+            result: projectToolResult(res, this.state.diagnostics),
+          });
         }
         this.conversation.appendToolResults(results);
         this.finishedBatches++;
@@ -1728,7 +1727,10 @@ Answer the player's question using evidence from inspection when needed. For hin
             result,
             computeResourceRevision(Object.fromEntries(staged.getFiles())),
           );
-          results.push({ toolCallId: tc.id, result: this.projectForModel(result) });
+          results.push({
+            toolCallId: tc.id,
+            result: projectToolResult(result, this.state.diagnostics),
+          });
         }
         this.conversation.appendToolResults(results);
         this.finishedBatches++;

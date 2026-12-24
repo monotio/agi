@@ -36,6 +36,8 @@ import { capturedResourceDocuments } from "../src/agent/agentResultPreview.ts";
 import { computeResourceRevision } from "../../src/authoring/resourceRevision.ts";
 import { wordsTaskReply } from "../src/studio/workspace/wordsPrompts.ts";
 import { validateTranscript } from "../../src/agent/transcript.ts";
+import { buildView } from "../../src/view/view.ts";
+import { compileViewSource } from "../../src/view/viewSource.ts";
 
 let seq = 0;
 
@@ -2595,6 +2597,92 @@ test("background authoring hydrates current project documents before staging a r
   assert.equal(session.history.capture().commits.at(-1)!.chatId, "background");
   session.dispose();
 });
+
+/** An agent whose turns are scripted calls; returns each call's result as the model sees it. */
+function scriptedAgent(
+  session: ReturnType<typeof fixture>["session"],
+  steps: readonly (
+    | { name: string; input: Record<string, unknown> }
+    | ((last: AgentToolResult) => { name: string; input: Record<string, unknown> })
+  )[],
+) {
+  const results: AgentToolResult[] = [];
+  const next = (): LlmTurnResult => {
+    const step = steps[results.length];
+    if (!step) return { text: "Done.", toolCalls: [] };
+    const call = typeof step === "function" ? step(results.at(-1)!) : step;
+    return { toolCalls: [{ id: `call-${results.length}`, ...call }] };
+  };
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+    conversation: () => ({
+      setAvailableTools() {},
+      sendUserMessage: async () => next(),
+      appendToolResults(entries) {
+        results.push(...entries.map((entry) => entry.result));
+      },
+      complete: async () => next(),
+      getTranscript: () => [],
+    }),
+  });
+  return { agent, results };
+}
+
+test("the chat agent repairs the arguments that the game builder repairs", async () => {
+  const { session } = fixture();
+  const { agent, results } = scriptedAgent(session, [
+    // A stray room name and omitted optional fields.
+    {
+      name: "update_plan",
+      input: {
+        rooms: [{ num: 1, name: "Gate", title: "Garden gate", description: "", exits: [] }],
+        facts: [],
+        quests: [],
+      },
+    },
+    { name: "read_picture", input: { num: 1 } },
+  ]);
+  await agent.send("Plan a garden");
+  assert.deepEqual(
+    results.map(({ success, error }) => ({ success, error })),
+    [
+      { success: true, error: undefined },
+      { success: true, error: undefined },
+    ],
+  );
+  session.dispose();
+});
+
+for (const mode of ["Create", "Ask"] as const)
+  test(`${mode} sends the model a short answer and keeps the full one for read_diagnostic`, async () => {
+    const { session } = fixture();
+    const wide = compileViewSource(
+      `view\ncel a 150 80 0\n${"1".repeat(150).concat("\n").repeat(80)}endcel\nloop 0 a\nendview`,
+    );
+    await session.submit({
+      proposal: session.model.propose(session.model.capture(), "Seed", [
+        { key: "view:1", content: buildView(wide) },
+      ]),
+      label: "Seed",
+      author: "creator",
+      origin: "logic",
+    });
+    const { agent, results } = scriptedAgent(session, [
+      { name: "read_view", input: { num: 1, cels: null, rows: true } },
+      (last) => ({
+        name: "read_diagnostic",
+        input: { id: last.details?.["diagnosticId"], fields: ["rows"], offset: null, limit: null },
+      }),
+    ]);
+    if (mode === "Ask") await agent.ask("What does view 1 show?");
+    else await agent.send("Look at view 1");
+    assert.ok((results[0]?.details?.["truncatedFields"] as string[]).includes("rows"));
+    assert.equal(results[1]?.success, true, results[1]?.error ?? "");
+    assert.equal(results[1]?.message?.match(/1{150}/g)?.length, 80);
+    session.dispose();
+  });
 
 test("Ask continues the current task chat with read-only tools and game notes", async () => {
   const { session } = fixture();

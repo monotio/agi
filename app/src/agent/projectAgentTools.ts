@@ -16,10 +16,7 @@ import {
   readCommandReference,
 } from "../../../src/agent/commandReference.ts";
 import type { AgentToolResult } from "../../../src/agent/agentState.ts";
-import {
-  normalizeToolArguments,
-  validateToolArguments,
-} from "../../../src/agent/schemaValidate.ts";
+import { prepareToolArguments } from "../../../src/agent/schemaValidate.ts";
 import type { ToolDefinition } from "../../../src/agent/tools.ts";
 import {
   AgentCandidateError,
@@ -375,15 +372,11 @@ export function createProjectAgentDriver(
           success: false,
           error: `'${name}' is not available in this phase of the session.`,
         };
-      const normalized = normalizeToolArguments(
-        definition.parameters,
-        args && typeof args === "object" ? args : {},
-      );
-      const errors = validateToolArguments(definition.parameters, normalized);
-      if (errors.length)
+      const { args: repaired, problems } = prepareToolArguments(definition.parameters, args);
+      if (problems)
         return {
           success: false,
-          error: `Invalid arguments for ${name}; nothing was changed. ${[...new Set(errors)].join(" ")}`,
+          error: `Invalid arguments for ${name}; nothing was changed. ${problems}`,
         };
       switch (name) {
         case "read_project_context":
@@ -398,15 +391,15 @@ export function createProjectAgentDriver(
             },
           );
         case "read_document":
-          return readDocument(normalized, readView?.().documents ?? workspace.documents());
+          return readDocument(repaired, readView?.().documents ?? workspace.documents());
         case "propose_changes":
-          return propose(normalized);
+          return propose(repaired);
         case "withdraw_changes":
-          return withdraw(normalized);
+          return withdraw(repaired);
         case "read_command_reference":
-          return readCommandReference(profile, normalized);
+          return readCommandReference(profile, repaired);
         case "read_authoring_guide":
-          return readAuthoringGuide(normalized);
+          return readAuthoringGuide(repaired);
         default:
           return {
             success: false,

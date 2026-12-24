@@ -76,7 +76,7 @@ function withoutProblem(source: string, error: AssemblerError): string | null {
     source.slice(start + text.length, end).replace(/[^\n]/g, " ") +
     source.slice(end);
   const wrong = tokens[at]!;
-  if (error.message.endsWith("is not in the dictionary"))
+  if (wrong.type === "string" && error.message.includes(": word '"))
     return replace(wrong.start, wrong.end, '"*"');
   const boundary = (index: number) => ["{", "}", ";", ":"].includes(tokens[index]!.text);
   let first = at;

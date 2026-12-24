@@ -59,6 +59,7 @@ import { createProjectAgentDriver, PROJECT_AGENT_TOOLS } from "./projectAgentToo
 import {
   ASK_TOOLS,
   finishAfterFailures,
+  readDiagnostic,
   validateAgentHandover,
   validateAgentGameHandover,
   withImageGen,
@@ -88,7 +89,8 @@ import {
 } from "../../../src/authoring/projectWorkspace.ts";
 import { sha256Hex } from "../../../src/crypto.ts";
 import { ProjectDraft } from "../../../src/authoring/projectDraft.ts";
-import { validateToolArguments } from "../../../src/agent/schemaValidate.ts";
+import { prepareToolArguments } from "../../../src/agent/schemaValidate.ts";
+import { projectToolResult } from "../../../src/agent/toolTransport.ts";
 import type { ProjectChange } from "../../../src/authoring/projectContent.ts";
 import type { ImageCel } from "../../../src/creative/imageOperations.ts";
 import { PROFILES } from "../../../src/runtime/profile.ts";
@@ -1065,6 +1067,9 @@ export function createWorkspaceAgent(options: Options) {
     if (workspace) notice = describeWorkspaceDefects(workspace.defects);
     let staged: ReturnType<ReturnType<typeof captureAgentWorkspace>["openToolState"]> | undefined;
     let inspection: ReturnType<typeof createProjectInspection> | undefined;
+    // What the task's tools remember between calls; every new tool state starts empty.
+    const diagnostics = new Map<string, AgentToolResult>();
+    const refusedViews = new Map<number, string>();
     function editWorkspace() {
       if (!workspace) throw new Error("Editing is unavailable during inspection.");
       return workspace;
@@ -1478,12 +1483,13 @@ export function createWorkspaceAgent(options: Options) {
       return validatedHandover.proposal;
     }
     function openNativeToolState(tool: string) {
-      if (driver.pending() && tool !== "read_diagnostic") {
+      if (driver.pending()) {
         const proposal = stagedProposal();
         if (ASK_TOOLS.includes(tool)) return handoverState(proposal);
         openWorkspace(proposal.documents(), proposal.label);
       }
       staged ??= editWorkspace().openToolState();
+      Object.assign(staged.state, { refusedViews });
       staged.state.readCommittedTests = () => session.model.capture().read("tests")?.content;
       staged.state.finishTestsBase = base.read("tests")?.content ?? null;
       return staged.state;
@@ -1759,6 +1765,7 @@ export function createWorkspaceAgent(options: Options) {
             await run.checkpoint(false);
             assertLive();
             let result: AgentToolResult;
+            let input = call.input;
             let finishedProposal: ProjectProposal | undefined;
             let documentRead: Readonly<Record<string, ProjectContent>> | undefined;
             let nativeState: ReturnType<typeof openNativeToolState> | undefined;
@@ -1768,16 +1775,18 @@ export function createWorkspaceAgent(options: Options) {
               const definition = WORKSPACE_AGENT_TOOLS.find((tool) => tool.name === call.name);
               if (!definition || !allowedTools.includes(call.name))
                 throw new Error("This tool is unavailable.");
-              const problems = validateToolArguments(definition.parameters, call.input);
-              if (problems.length) throw new Error(problems.join(" "));
+              const prepared = prepareToolArguments(definition.parameters, call.input);
+              if (prepared.problems) throw new Error(prepared.problems);
+              input = prepared.args;
               const waiting = call.name === "finish" ? finishAfterFailures(failed) : undefined;
               if (waiting) throw new Error(waiting);
-              if (readOnly && PROJECT_AGENT_TOOLS.some((tool) => tool.name === call.name)) {
-                if (call.name === "read_document" && call.input["key"] === "world")
+              if (call.name === "read_diagnostic") result = readDiagnostic(diagnostics, input);
+              else if (readOnly && PROJECT_AGENT_TOOLS.some((tool) => tool.name === call.name)) {
+                if (call.name === "read_document" && input["key"] === "world")
                   throw new Error(
                     "Creator intent is unavailable in Ask. Inspect game resources instead.",
                   );
-                result = driver.execute(call.name, call.input);
+                result = driver.execute(call.name, input);
                 if (call.name === "read_document" || call.name === "read_project_context")
                   result = {
                     ...result,
@@ -1808,7 +1817,7 @@ export function createWorkspaceAgent(options: Options) {
                     );
                   }
                 }
-                result = await inspection!.execute(call.name, call.input, {
+                result = await inspection!.execute(call.name, input, {
                   ...runtime,
                   references,
                   allowedTools,
@@ -1831,14 +1840,14 @@ export function createWorkspaceAgent(options: Options) {
                 const changes = proposeNames({
                   documents: candidate.documents(),
                   profile: PROFILES[profileId]!,
-                  names: call.input["names"] as Parameters<typeof proposeNames>[0]["names"],
+                  names: input["names"] as Parameters<typeof proposeNames>[0]["names"],
                 });
                 stageChanges("Name game parts", candidate, changes);
                 forceReview = true;
                 result = {
                   success: true,
                   message: "Names and their evidence are ready for review.",
-                  details: { names: call.input["names"] },
+                  details: { names: input["names"] },
                 };
               } else if (SELECTION_TOOL_NAMES.includes(call.name)) {
                 const proposal = stagedProposal();
@@ -1849,7 +1858,7 @@ export function createWorkspaceAgent(options: Options) {
                   PROFILES[profileId]!,
                   scene,
                 );
-                result = await executeAgentToolAsync(nativeState, call.name, call.input, {
+                result = await executeAgentToolAsync(nativeState, call.name, input, {
                   ...runtime,
                   references,
                   readOnly,
@@ -1878,7 +1887,7 @@ export function createWorkspaceAgent(options: Options) {
                 stagedNotes =
                   [
                     ...new Set(
-                      String(call.input["text"])
+                      String(input["text"])
                         .split("\n")
                         .map((line) => line.trim())
                         .filter(Boolean),
@@ -1896,23 +1905,23 @@ export function createWorkspaceAgent(options: Options) {
                 assertLive();
                 const candidate = stagedProposal();
                 const documents = candidate.documents();
-                const image = operations.readProjectImage(documents, String(call.input["image"]));
-                const target = String(call.input["target"]);
+                const image = operations.readProjectImage(documents, String(input["image"]));
+                const target = String(input["target"]);
                 const changes =
                   call.name === "trace_an_image"
                     ? operations.traceImageChanges(
                         documents,
                         target,
                         image,
-                        Number(call.input["opacity"]),
+                        Number(input["opacity"]),
                       )
                     : operations.makeCelsChanges(
                         documents,
                         target,
                         image,
-                        call.input["frames"] === null
+                        input["frames"] === null
                           ? operations.suggestImageCels(image)
-                          : (call.input["frames"] as ImageCel[]),
+                          : (input["frames"] as ImageCel[]),
                         PROFILES[profileId]!,
                         undefined,
                         undefined,
@@ -1927,7 +1936,7 @@ export function createWorkspaceAgent(options: Options) {
               } else if (PROJECT_AGENT_TOOLS.some((tool) => tool.name === call.name)) {
                 result = driver.execute(
                   call.name,
-                  call.input,
+                  input,
                   followupPhase !== "none" ||
                     staged ||
                     stagedNotes !== undefined ||
@@ -1961,14 +1970,13 @@ export function createWorkspaceAgent(options: Options) {
                     : undefined,
                 );
                 if (result.success && call.name === "propose_changes")
-                  for (const change of call.input["changes"] as ProjectChange[])
-                    touched.add(change.key);
+                  for (const change of input["changes"] as ProjectChange[]) touched.add(change.key);
               } else if (call.name === "finish" || call.name === "run_game_tests") {
                 const candidate = stagedProposal();
                 result =
                   call.name === "finish" && !hasHandoverDocuments(candidate)
                     ? { success: true, message: "Finished without document changes." }
-                    : await executeAgentToolAsync(handoverState(candidate), call.name, call.input, {
+                    : await executeAgentToolAsync(handoverState(candidate), call.name, input, {
                         ...runtime,
                         references,
                         readOnly,
@@ -1977,7 +1985,7 @@ export function createWorkspaceAgent(options: Options) {
                 if (call.name === "finish" && result.success) finishedProposal = candidate;
               } else {
                 nativeState = openNativeToolState(call.name);
-                result = await executeAgentToolAsync(nativeState, call.name, call.input, {
+                result = await executeAgentToolAsync(nativeState, call.name, input, {
                   ...runtime,
                   references,
                   imageGenerator,
@@ -2027,7 +2035,7 @@ export function createWorkspaceAgent(options: Options) {
                 acceptingSteps = false;
                 notify();
                 try {
-                  await offer(stagedProposal(), String(call.input["label"]));
+                  await offer(stagedProposal(), String(input["label"]));
                 } finally {
                   acceptingSteps = true;
                   notify();
@@ -2076,7 +2084,8 @@ export function createWorkspaceAgent(options: Options) {
                 result.details?.["gameTestsFailed"] ||
                 (call.name === "run_game_tests" && result.details?.["gameTests"]);
               if (!redTests && !batchFailed) {
-                stopFailure = result.error;
+                // The first line names the mistake; the rest tells the model how to repair it.
+                stopFailure = result.error?.split("\n")[0];
                 withdrew = false;
                 batchFailed = true;
               }
@@ -2088,7 +2097,7 @@ export function createWorkspaceAgent(options: Options) {
               progress.push(result.message);
               notify();
             }
-            const resourceKeys = inspectedResourceKeys(call.name, call.input, result);
+            const resourceKeys = inspectedResourceKeys(call.name, input, result);
             if (resourceKeys.length) {
               let documents: Readonly<Record<string, ProjectContent>>;
               let dependencies: Readonly<Record<string, ProjectContent>>;
@@ -2119,7 +2128,7 @@ export function createWorkspaceAgent(options: Options) {
               }
             }
             run.recordTool(call.name, call.input, result, base.revision);
-            results.push({ toolCallId: call.id, result });
+            results.push({ toolCallId: call.id, result: projectToolResult(result, diagnostics) });
           }
           keepFollowupAnswer(turn, batchFailed);
           if (results.length) provider.appendToolResults(results);
