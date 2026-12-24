@@ -35,7 +35,8 @@ export type WorkspaceAction =
       y1: number;
       x2: number;
       y2: number;
-      arrival?: { x: number; y: number };
+      /** `view` dresses the hero of a room that has none yet. */
+      arrival?: { x: number; y: number; view?: number };
     }
   | { kind: "play-sound"; room: number; sound: number; command: string; preset?: string }
   | { kind: "boilerplate"; part: BoilerplatePart };

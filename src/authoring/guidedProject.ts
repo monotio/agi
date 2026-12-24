@@ -934,6 +934,20 @@ function actorFreeEntry(stmts: readonly Stmt[], profile: AgiProfile): boolean {
   return true;
 }
 
+/** A room whose LOGIC draws its picture and puts nobody in it, such as one just added. */
+export function roomWithoutEgo(
+  source: string,
+  bindings: string | undefined,
+  profile: AgiProfile,
+): boolean {
+  try {
+    const { program } = parseRoomSource(source, readBindings(bindings));
+    return initBlocks(program).length === 1 && actorFreeEntry(program, profile);
+  } catch {
+    return false;
+  }
+}
+
 /** Widest/tallest cel of a parsed view: the footprint ego can occupy. */
 function footprint(view: AgiView): { width: number; height: number } | null {
   let width = 0;
@@ -1225,11 +1239,15 @@ function resourceRef(
   return { num: value, text: String(value) };
 }
 
+interface RoomSource {
+  readonly ok: true;
+  readonly key: string;
+  readonly source: string;
+  readonly room: ParsedRoom;
+}
+
 /** Room source from the consulted documents; refusal-carrying helper. */
-function roomSourceOf(
-  env: Env,
-  num: number,
-): { ok: true; key: string; source: string; room: ParsedRoom } | GuidedRefusal {
+function roomSourceOf(env: Env, num: number): RoomSource | GuidedRefusal {
   const key = `logic:${num}`;
   const doc = env.documents[key];
   if (doc === undefined)
@@ -1262,11 +1280,7 @@ function roomSourceOf(
   }
 }
 
-function roomTitle(
-  env: Env,
-  num: number,
-  srcFound?: { ok: true; key: string; source: string; room: ParsedRoom },
-): string {
+function roomTitle(env: Env, num: number, srcFound?: RoomSource): string {
   const planned = env.world.rooms[String(num)]?.title;
   if (planned && planned.trim()) return planned.trim();
   const src = srcFound?.key === `logic:${num}` ? srcFound : roomSourceOf(env, num);
@@ -1610,6 +1624,25 @@ export function prepareGuidedPlaceEgo(
 
   const found = roomSourceOf(env, input.room);
   if (!found.ok) return found;
+  const edits = egoEdits(env, found, input);
+  if (!Array.isArray(edits)) return edits;
+  const result = spliceText(found.source, edits);
+  return finish(
+    ctx,
+    env,
+    [{ key: found.key, content: result.text }],
+    new Map([[found.key, result.spans]]),
+    new Map([[found.key, result.text]]),
+  );
+}
+
+/** The source edits that put the hero in one room, or move and redress the hero it has. */
+function egoEdits(
+  env: Env,
+  found: RoomSource,
+  input: Omit<GuidedPlaceEgoInput, "room">,
+): TextEdit[] | GuidedRefusal {
+  const { kind, label } = env;
   const { key, source, room } = found;
   const recognized = recognizeEgoSetup(room);
   if (!recognized.ok)
@@ -1822,11 +1855,7 @@ export function prepareGuidedPlaceEgo(
       );
     edits.push(insertion);
   }
-
-  const result = spliceText(source, edits);
-  const texts = new Map([[key, result.text]]);
-  const previews = new Map([[key, result.spans]]);
-  return finish(ctx, env, [{ key, content: result.text }], previews, texts);
+  return edits;
 }
 
 // ---------- 3. Respond to command ----------
@@ -2119,8 +2148,11 @@ export interface GuidedConnectDoorInput {
     /** Where ego stands back in this room after returning; defaults to the room's own spawn. */
     readonly arrival?: { readonly x: number; readonly y: number };
   };
-  /** Where ego stands in the destination after walking through (for the return). */
-  readonly arrival?: { readonly x: number; readonly y: number };
+  /**
+   * Where ego stands in the destination after walking through. A destination without a hero gets
+   * one there, wearing `view`.
+   */
+  readonly arrival?: { readonly x: number; readonly y: number; readonly view?: number };
 }
 
 function doorRuleLines(id: string, labelText: string, box: RuleBox, destination: number): string[] {
@@ -2351,6 +2383,15 @@ export function prepareGuidedConnectDoor(
     // stops ego's carried direction, so walking momentum cannot drift ego
     // back into a doorway after landing.
     const destSetup = recognizeEgoSetup(dest.room);
+    const newEgo =
+      input.arrival?.view !== undefined &&
+      destSetup.ok &&
+      actorFreeEntry(dest.room.program, env.profile);
+    if (newEgo) {
+      const placed = egoEdits(env, dest, input.arrival!);
+      if (!Array.isArray(placed)) return placed;
+      edits.push(...placed);
+    }
     let arrival: { x: number; y: number } | null = null;
     if (input.arrival !== undefined) {
       if (!intIn(input.arrival.x, 0, 159) || !intIn(input.arrival.y, 0, 167))
@@ -2366,7 +2407,7 @@ export function prepareGuidedConnectDoor(
     const spawnY = destSpawn ? numRef(destSpawn.args[2]) : null;
     const mustLand =
       input.returnDoor !== undefined ||
-      (arrival !== null && (arrival.x !== spawnX || arrival.y !== spawnY));
+      (!newEgo && arrival !== null && (arrival.x !== spawnX || arrival.y !== spawnY));
     if (input.returnDoor !== undefined) {
       if (arrival === null)
         return refuse(
