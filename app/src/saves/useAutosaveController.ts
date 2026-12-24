@@ -1334,6 +1334,9 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
       // delete-and-recreate under the same id mints a new epoch the old
       // address can never satisfy.
       if (locator?.kind !== "project" || locator.project !== project) return false;
+      await ctx.takeProject?.(project);
+      // The tab that had the game open saved its place in it just now.
+      record = readAutosave(resumeLocator) ?? record;
       const bound = await bindSavedProgressTarget(project);
       if (operation !== resumeGeneration || (isCurrent !== undefined && !isCurrent())) return false;
       if (

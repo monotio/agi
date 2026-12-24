@@ -2,11 +2,14 @@ import type { Page } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import {
   configureAi,
+  enterPlayMode,
   isolateStorage,
   openLibraryActions,
   openSavedGameDetails,
   openWorkspaceAgent,
   savedGameCard,
+  textHook,
+  waitForGameInput,
   waitForRoom,
   workspaceSaved,
   workspaceUpdated,
@@ -274,6 +277,48 @@ test("two tabs take the game back from each other, and no text is lost @webkit-d
   await expect(other).toHaveValue("One. Two. Three.");
   await editAndUpdate(second, projectId, "One. Two. Three. Four.");
   await expect(notes).toHaveJSProperty("readOnly", true);
+});
+
+test("the hero stands where the other tab left him, however lately the game was saved", async ({
+  page,
+  context,
+}) => {
+  // A game in Play saves its place every few seconds. Here it only does when a tab asks for it.
+  await context.addInitScript(() => {
+    const post = Worker.prototype.postMessage as (...args: unknown[]) => void;
+    Worker.prototype.postMessage = function (this: Worker, message: { type: string }, ...rest) {
+      const boot = message.type === "boot" ? { autosaveMs: 3_600_000 } : {};
+      Reflect.apply(post, this, [{ ...message, ...boot }, ...rest]);
+    };
+  });
+  await starter(page);
+  await enterPlayMode(page);
+  /** Walk east for a while and stand still. */
+  const walk = async (tab: Page) => {
+    await waitForGameInput(tab);
+    const { egoX: from } = await textHook(tab);
+    await tab.keyboard.press("ArrowRight");
+    await expect.poll(async () => (await textHook(tab)).egoX).toBeGreaterThan(from + 10);
+    await tab.keyboard.press("ArrowRight");
+    let stands = await textHook(tab);
+    await expect
+      .poll(async () => {
+        const now = await textHook(tab);
+        if (now.egoX !== stands.egoX) stands = now;
+        return now.cycle - stands.cycle;
+      })
+      .toBeGreaterThan(10);
+    return stands.egoX;
+  };
+  const stood = await walk(page);
+  const second = await context.newPage();
+  await second.goto(page.url());
+  await waitForRoom(second, 1, { coldBoot: true });
+  await expect.poll(async () => (await textHook(second)).egoX).toBe(stood);
+  const further = await walk(second);
+  await takeBack(page);
+  await expect(notice(page)).toBeHidden();
+  await expect.poll(async () => (await textHook(page)).egoX).toBe(further);
 });
 
 test("a tab still open from the last release gives the game up and can take it back", async ({

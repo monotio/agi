@@ -436,6 +436,8 @@ export function useEngine(
   let openElsewhere: ProjectId | undefined;
   const projectOwner = createProjectOwner(async (projectId) => {
     if (lifecycle.getBootedGame()?.projectId === projectId) {
+      // The other tab goes on from here. A game that does not answer must not hold it up.
+      await autosaveController.flushAutosave();
       progressOwnership.giveUp();
       authoringLoader.peek()?.resetSession();
       const opening = currentSessionState();
