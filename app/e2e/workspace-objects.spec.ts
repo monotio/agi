@@ -237,3 +237,21 @@ for (const width of [1280, 390] as const)
     await expect(table.getByRole("combobox")).toHaveCount(1);
     await expect(show).toHaveCount(0);
   });
+
+test("typing names a new object @webkit-desktop", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await start(page);
+  await open(page, "part-inventory");
+  const table = page.getByTestId("workspace-table-editor");
+  for (const [index, name] of ["lamp", "rope"].entries()) {
+    await table.getByRole("button", { name: "Add object", exact: true }).click();
+    const field = table.getByRole("textbox").nth(index);
+    await expect(field).toBeFocused();
+    await page.keyboard.type(name);
+    await expect(field).toHaveValue(name);
+    await page.keyboard.press("Tab");
+  }
+  await workspaceSaved(page);
+  const objects = JSON.parse(await workingDocument(page, "inventory")) as { name: string }[];
+  expect(objects.map((object) => object.name)).toEqual(["lamp", "rope"]);
+});

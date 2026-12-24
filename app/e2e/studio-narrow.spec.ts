@@ -141,6 +141,10 @@ test("VIEW editor at 1024×600: the options bar folds its view options into More
   await openWorkspaceView(page, 0);
   await page.getByTestId("workspace-layout").click();
   await expect(page.getByTestId("workspace-layout")).toHaveAttribute("aria-pressed", "true");
+  // The splitter leaves the editor half of the window.
+  const splitter = page.getByRole("separator", { name: "Editor width" });
+  for (let step = 0; step < 11; step++) await splitter.press("ArrowRight");
+  await expect(splitter).toHaveAttribute("aria-valuenow", "60");
   const studio = page.getByTestId("view-studio");
   await expect(studio).toBeVisible();
   const bar = studio.getByTestId("view-options-bar");

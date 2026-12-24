@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, useTemplateRef, watch } from "vue";
+import { onMounted, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 import { monaco } from "./monacoLanguage.ts";
 import { CODE_THEME } from "./monacoTheme.ts";
 const props = defineProps<{
@@ -13,6 +13,11 @@ let editor: monaco.editor.IStandaloneDiffEditor | undefined;
 let viewModel: monaco.editor.IDiffEditorViewModel | undefined;
 let original: monaco.editor.ITextModel | undefined;
 let modified: monaco.editor.ITextModel | undefined;
+/** As high as the changed lines, so a short change shows whole. A long one scrolls in the box. */
+const height = ref<number>();
+function fit(): void {
+  if (editor?.getLineChanges()) height.value = editor.getModifiedEditor().getContentHeight();
+}
 onMounted(() => {
   original = monaco.editor.createModel(props.before, "plaintext");
   modified = monaco.editor.createModel(props.after, "plaintext");
@@ -27,6 +32,8 @@ onMounted(() => {
     minimap: { enabled: false },
     fontSize: 12,
     scrollBeyondLastLine: false,
+    // At its end the box hands the wheel on, so the review keeps scrolling.
+    scrollbar: { alwaysConsumeMouseWheel: false },
     wordWrap: "on",
     renderOverviewRuler: false,
     hideUnchangedRegions: {
@@ -39,7 +46,9 @@ onMounted(() => {
   });
   viewModel = editor.createViewModel({ original, modified });
   editor.setModel(viewModel);
+  editor.getModifiedEditor().onDidContentSizeChange(fit);
   editor.onDidUpdateDiff(() => {
+    fit();
     const first = editor?.getLineChanges()?.[0];
     if (first)
       editor?.getModifiedEditor().revealLineInCenter(Math.max(1, first.modifiedStartLineNumber));
@@ -71,13 +80,15 @@ onBeforeUnmount(() => {
   <div
     ref="host"
     class="agent-code-diff"
+    :style="height === undefined ? undefined : { '--change-height': `${height}px` }"
     data-testid="agent-code-diff"
     aria-label="Source changes"
   ></div>
 </template>
 <style scoped>
 .agent-code-diff {
-  height: 112px;
+  box-sizing: content-box;
+  height: min(var(--change-height, 112px), 320px, 45vh);
   min-width: 0;
   border: 1px solid var(--hairline);
 }

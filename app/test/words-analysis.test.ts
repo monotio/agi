@@ -140,6 +140,7 @@ test("uses group LOGIC labels, sort and deduplicate linked lines, and retain ref
   ]);
   assert.deepEqual(formatted, {
     count: "5 uses",
+    folded: false,
     locations: [
       { logic: 1, label: "LOGIC 1 lines", lines: [32, 33, 34] },
       { logic: 0, label: "LOGIC 0 line", lines: [58] },
@@ -147,9 +148,10 @@ test("uses group LOGIC labels, sort and deduplicate linked lines, and retain ref
   });
   assert.deepEqual(formatMeaningUses([{ logic: 3, line: 8 }]), {
     count: "1 use",
+    folded: false,
     locations: [{ logic: 3, label: "LOGIC 3 line", lines: [8] }],
   });
-  assert.deepEqual(formatMeaningUses([]), { count: "0 uses", locations: [] });
+  assert.deepEqual(formatMeaningUses([]), { count: "0 uses", folded: false, locations: [] });
 });
 
 test("response previews keep punctuation on 2.001 and strip it on later profiles", () => {

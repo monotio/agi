@@ -661,3 +661,61 @@ test("an open Agent pauses Play, never Create, until it closes @phone", async ({
   await expect.poll(async () => (await textHook(page)).paused).toBe(false);
   await waitForGameInput(page);
 });
+
+test("a review shows a whole change and the whole request, and a long change scrolls", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await starter(page);
+  await configureAi(page, { provider: "openai", key: "test-placeholder" });
+  const source = await workspaceDocument(page, "logic:1");
+  let lines = 0;
+  await page.route("**/api/openai/v1/responses", async (route) => {
+    const added = Array.from({ length: lines }, (_, line) => `// Added line ${line + 1}\n`);
+    await route.fulfill(
+      providerReply("openai", {
+        id: `review-${lines}`,
+        output: [
+          {
+            type: "function_call",
+            name: "write_logic",
+            call_id: "write",
+            arguments: JSON.stringify({ room: 1, source: `${source}\n${added.join("")}` }),
+          },
+          {
+            type: "function_call",
+            name: "finish",
+            call_id: "finish",
+            arguments: '{"testReasons":null}',
+          },
+        ],
+      }),
+    );
+  });
+  const request =
+    "Start the hero further left, answer open cottage and listen tree, and say Oh dear when he dies.";
+  const result = page.getByTestId("agent-result-preview");
+  const diff = result.getByTestId("agent-code-diff");
+  lines = 9;
+  await page.getByTestId("agent-message").fill(`${request} Then ring the bell.`);
+  await page.getByTestId("agent-send").click();
+  await expect(result.getByRole("heading", { name: request, exact: true })).toBeVisible({
+    timeout: DEADLINES.agent,
+  });
+  await expect(diff.getByText(/Added\sline\s1$/)).toBeInViewport({
+    timeout: DEADLINES.editor,
+  });
+  await expect(diff.getByText(/Added\sline\s9$/)).toBeInViewport();
+  await page.screenshot({ path: test.info().outputPath("review-whole.png") });
+  await result.getByRole("button", { name: "Back to chat", exact: true }).click();
+  await expect(page.locator(".agent-panel__message").last()).toContainText(request);
+  lines = 60;
+  await page.getByTestId("agent-message").fill("Add many lines");
+  await page.getByTestId("agent-send").click();
+  await expect(result.getByRole("heading", { name: "Add many lines", exact: true })).toBeVisible({
+    timeout: DEADLINES.agent,
+  });
+  await expect(diff.getByText(/Added\sline\s10$/)).toBeInViewport();
+  await expect(diff.getByText(/Added\sline\s60$/)).toHaveCount(0);
+  expect((await diff.boundingBox())!.height).toBeLessThan(720 / 2);
+});

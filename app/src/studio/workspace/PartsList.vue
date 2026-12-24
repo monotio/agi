@@ -464,6 +464,41 @@ watch(
     if (active !== false) void restoreScroll();
   },
 );
+/** A double click names a part. When its first click moved the list from under the pointer, the
+    second still belongs to that row and never reaches the game that came there. */
+let secondClick: AbortController | undefined;
+function keepSecondClick({ target, clientX, clientY }: MouseEvent): void {
+  const done = (secondClick = new AbortController());
+  const keep = (event: Event): void => {
+    const second = event as MouseEvent;
+    if (Math.hypot(second.clientX - clientX, second.clientY - clientY) > 5) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type === "dblclick")
+      target?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  };
+  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "dblclick"])
+    window.addEventListener(type, keep, { capture: true, signal: done.signal });
+  setTimeout(() => done.abort(), 500);
+}
+const lastClick = shallowRef<MouseEvent>();
+/** When the list moves under or beside the game, the first row in sight keeps its place, and the
+    selected part stays in sight. Rows differ in height between the two places. */
+watch(workspace.besideGame, async (beside) => {
+  secondClick?.abort();
+  const list = root.value;
+  if (!list?.clientHeight) return;
+  const click = lastClick.value;
+  if (beside && click?.detail && performance.now() - click.timeStamp < 500) keepSecondClick(click);
+  const fromTop = (row: Element): number =>
+    row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  const first = [...list.querySelectorAll("[data-part-row]")].find((row) => fromTop(row) >= 0);
+  const before = first && fromTop(first);
+  await nextTick();
+  if (!list.clientHeight) return;
+  if (first && before !== undefined) list.scrollTop += fromTop(first) - before;
+  list.querySelector(".part--selected")?.scrollIntoView({ block: "nearest" });
+});
 const focused = ref("");
 const visibleRows = computed(() => {
   const result: { id: string; key?: string }[] = [];
@@ -526,6 +561,7 @@ function onKey(event: KeyboardEvent): void {
     data-testid="parts-list"
     @keydown="onKey"
     @scroll="rememberScroll"
+    @click.capture="lastClick = $event"
   >
     <button
       v-if="hasQuickOpen"

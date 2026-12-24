@@ -80,6 +80,13 @@ const entries = computed<WordRows>(() => {
   }
 });
 const uses = computed(() => meaningUses(entries.value, props.documents, props.profile));
+/** The words whose many uses are listed line by line. */
+const usesOpen = ref<number[]>([]);
+function toggleUses(id: number): void {
+  usesOpen.value = usesOpen.value.includes(id)
+    ? usesOpen.value.filter((open) => open !== id)
+    : [...usesOpen.value, id];
+}
 const empty = ref<number[]>([]);
 const drafts = ref<Record<string, string>>({});
 const find = ref("");
@@ -739,8 +746,24 @@ function dismissPopovers(event: KeyboardEvent): void {
           </div>
           <div class="meaning-uses">
             <template v-if="group.usage.locations.length">
-              <span>{{ group.usage.count }}</span>
-              <span v-for="use in group.usage.locations" :key="use.logic">
+              <button
+                v-if="group.usage.folded"
+                class="words-link"
+                :aria-expanded="usesOpen.includes(group.id)"
+                @click="toggleUses(group.id)"
+              >
+                <UiIcon
+                  :name="usesOpen.includes(group.id) ? 'chevron-down' : 'chevron-right'"
+                  :size="14"
+                />
+                {{ group.usage.count }}</button
+              ><span v-else>{{ group.usage.count }}</span>
+              <span
+                v-for="use in group.usage.folded && !usesOpen.includes(group.id)
+                  ? []
+                  : group.usage.locations"
+                :key="use.logic"
+              >
                 · {{ use.label }}
                 <template v-for="(line, index) in use.lines" :key="line"
                   ><span v-if="index">, </span

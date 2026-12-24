@@ -53,6 +53,7 @@ import {
   type ReviewOwner,
 } from "./agentRequestOwner.ts";
 import { personWords, type AgentChat } from "../../../src/agent/chats.ts";
+import { withWholeSentence } from "./requestSentence.ts";
 import UiChip from "../ui/UiChip.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
@@ -199,8 +200,13 @@ const resultReviewReply = computed(() => {
     .filter((line) => !testLines.has(line.trim()))
     .join("\n")
     .trim();
-  return reply === proposal.label ? "" : reply;
+  return [reply, `AI: ${reply}`].includes(proposal.label) ? "" : wholeSentence(message, reply);
 });
+/** The words of a message, with the request behind it no longer cut short. */
+function wholeSentence({ taskId }: { taskId?: string }, text: string): string {
+  const asked = current.value?.messages.find((entry) => entry.request?.id === taskId);
+  return withWholeSentence(text, asked?.text);
+}
 function openResult(message: AgentChat["messages"][number], resource?: string): void {
   resultMessageId.value = message.id;
   resultResource.value = resource;
@@ -565,7 +571,8 @@ const current = computed(() => {
 /** Older versions stored what the app said to the model while it built a game. */
 const visibleMessages = computed(() =>
   current.value?.messages.flatMap((message) => {
-    const text = message.role === "user" ? personWords(message.text) : message.text;
+    const text =
+      message.role === "user" ? personWords(message.text) : wholeSentence(message, message.text);
     return text === message.text ? [message] : text ? [{ ...message, text }] : [];
   }),
 );
@@ -1313,7 +1320,7 @@ onBeforeUnmount(() => {
         />
       </header>
       <div class="agent-panel__result-content">
-        <h3>{{ resultReview?.label ?? "Result" }}</h3>
+        <h3>{{ resultReview ? wholeSentence(resultMessage, resultReview.label) : "Result" }}</h3>
         <AgentReply
           v-if="resultMessage.testReport"
           :text="resultMessage.testReport"
