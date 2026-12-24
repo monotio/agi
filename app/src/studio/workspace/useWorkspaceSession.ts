@@ -22,6 +22,7 @@ import { soundProjectChanges } from "../sound/soundEdits.ts";
 import { parseWordsTok } from "../../../../src/logic/words.ts";
 import { documentLabel } from "../../../../src/logic/numberedLabels.ts";
 import { readInventoryObjects } from "../../../../src/authoring/inventory.ts";
+import { movesObjects } from "./itemRoomOptions.ts";
 import { derivedLogicSource } from "../logic/logicWorkspace.ts";
 import { createWorkspacePending } from "./workspacePending.ts";
 import { createWorkspaceHistorySummary } from "./workspaceHistorySummary.ts";
@@ -836,6 +837,7 @@ export function useWorkspaceSession(input: {
       editor.updateResult.value = "";
       const updatedParts = pendingParts.parts(snapshot.value, changes).length;
       const waiting = engine.state.modal !== null || engine.state.waitingForKey;
+      const objects = snapshot.value?.read("inventory")?.content;
       const saveUpdate = prepareUpdateSave(active);
       const result = await owner.update(changes, restartRoom, restartRoom ? launch : undefined);
       requireConnection(active);
@@ -864,11 +866,17 @@ export function useWorkspaceSession(input: {
       editor.updatedParts.value = updatedParts;
       editor.updateResult.value = updatedParts
         ? restartRoom
-          ? fromMyGame
-            ? "Updated · returned to my game"
-            : beginning
-              ? "Updated · started from beginning"
-              : `Updated · ${roomName} restarted`
+          ? beginning
+            ? "Updated · started from beginning"
+            : movesObjects(
+                  profile.value,
+                  objects,
+                  changes.find(({ key }) => key === "inventory")?.content,
+                )
+              ? "Start From the beginning to move it"
+              : fromMyGame
+                ? "Updated · returned to my game"
+                : `Updated · ${roomName} restarted`
           : waiting
             ? "Updated · applies after this message"
             : "Updated · kept your place"

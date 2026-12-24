@@ -855,7 +855,7 @@ export function useWorkspaceParts(input: {
       const rows = typeof source === "string" ? (JSON.parse(source) as unknown[]) : [];
       if (group === "WORDS") {
         rows.push(["word", nextWordGroup(rows as [string, number][])]);
-      } else rows.push({ name: "Object", startingRoom: 255 });
+      } else rows.push({ name: "Object", startingRoom: 0 });
       edit(key, JSON.stringify(rows));
       openPart(key);
       return;

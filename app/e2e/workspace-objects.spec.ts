@@ -3,6 +3,7 @@ import { start, open } from "./pictureWorkspaceShared.ts";
 import { workspaceSaved } from "./engineProbe.ts";
 import type { Page } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
+import type { WorkerQueryFn } from "../src/worker/workerProtocol.ts";
 
 async function workingDocument(page: Page, key: string): Promise<string> {
   return page.evaluate((key) => {
@@ -31,7 +32,10 @@ for (const [width, height] of [
       await name.fill("toothbrush");
       await name.press("Tab");
       const room = table.getByRole("combobox").first();
-      await expect(room).toHaveValue("255");
+      // A new object lies nowhere until its room is chosen.
+      await expect(room).toHaveValue("0");
+      await expect(room.locator("option:checked")).toHaveText("Nowhere");
+      await room.selectOption("255");
       await expect(room.locator("option:checked")).toHaveText("Carried by the player");
       await expect(room.locator('option[value="8"]')).toHaveText("Garden · Room 8");
       const fits = await room.evaluate((element) => {
@@ -87,6 +91,44 @@ for (const [width, height] of [
     });
   });
 }
+
+for (const width of [1280, 390] as const)
+  test(`moving an object says that the game shows it From the beginning at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 720 });
+    await start(page);
+    const parts = page.getByTestId("parts-list");
+    if (!(await parts.isVisible())) await page.getByTestId("workspace-parts").click();
+    await parts.getByRole("button", { name: "Add an object", exact: true }).click();
+    const room = page.getByTestId("workspace-table-editor").getByRole("combobox").first();
+    await expect(room.locator("option:checked")).toHaveText("Nowhere");
+    const lies = () =>
+      page.evaluate(async () => {
+        const probe = (window as unknown as { __AGI_PROJECT__: { query: WorkerQueryFn } })
+          .__AGI_PROJECT__;
+        return (await probe.query("state"))?.inventory[0]?.room;
+      });
+    const updated = page.getByTestId("workspace-updated");
+    await page.getByTestId("workspace-update").click();
+    await expect(updated).toContainText("restarted");
+    expect(await lies()).toBe(0);
+
+    // A phone shows the game after an update.
+    if (width === 390) await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await room.selectOption("8");
+    await page.getByTestId("workspace-update").click();
+    await expect(updated).toContainText("Start From the beginning to move it");
+    await reviewShot(page, `object-moved-${width}`);
+    const fits = await updated.evaluate((el) => el.scrollWidth <= el.clientWidth);
+    expect(fits, "the whole sentence and Undo show").toBe(true);
+    expect(await lies(), "the running game keeps the object where it was").toBe(0);
+
+    await page.getByTestId("workspace-update-menu").click();
+    await page.getByRole("menuitem", { name: "From the beginning", exact: true }).click();
+    await page.getByTestId("workspace-update").click();
+    await expect.poll(lies).toBe(8);
+  });
 
 for (const editor of ["Objects", "Launch"] as const) {
   test(`${editor} keeps an item location awaiting blur through a saved publication @webkit-desktop`, async ({

@@ -75,7 +75,7 @@ function add(): void {
   pendingFocusRow = rows.value.length;
   write([
     ...rows.value.map((row) => [...row] as [string, number]),
-    [VOCABULARY.objectColumn.label, 255],
+    [VOCABULARY.objectColumn.label, 0],
   ]);
 }
 </script>
