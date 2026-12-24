@@ -76,16 +76,21 @@ for (const width of [1063, 390]) {
         .getByTestId("studio-options-bar")
         .getByRole("radio", { name: "Priority", exact: true })
         .click();
-      const beforeRefusal = await history(page);
+      // The sun has no priority yet: the row gives it its first, as one Undo step.
+      const flat = await history(page);
       const band = strip.getByRole("radio", { name: /^Priority 8:/ });
       await expect(band).toBeVisible();
-      await band.click();
-      const notice = page.locator(".workspace-status").getByTestId("studio-notice");
-      await expect(notice).toBeVisible();
-      await expect(notice).toContainText(
-        "Sun has no priority. Give it a Priority pen in the Inspector, or select a shape with one.",
+      await expect(studio.getByTestId("studio-value-priority")).toHaveAttribute(
+        "data-value",
+        "off",
       );
-      expect(await history(page)).toEqual(beforeRefusal);
+      await band.click();
+      await expect(band).toHaveAttribute("aria-checked", "true");
+      await workspaceUpdated(page);
+      if (width <= 600) await page.getByRole("button", { name: "Edit", exact: true }).click();
+      await band.press("ControlOrMeta+z");
+      await workspaceSaved(page);
+      expect((await history(page)).source).toEqual(flat.source);
     });
   });
 }
@@ -159,12 +164,10 @@ test("the colour row is the one place to pick a colour or a priority", async ({ 
   await workspaceSaved(page);
   expect((await history(page)).source).toEqual(beforeKey.source);
   await options.getByRole("radio", { name: "Priority", exact: true }).click();
-  const beforeRefusal = await history(page);
+  // A shape without a priority takes its first one here, and Off takes it away again.
+  await expect(well).toHaveAttribute("data-value", "off");
   await bands.getByRole("radio", { name: /^Priority 8:/ }).click();
-  const notice = page.locator(".workspace-status").getByTestId("studio-notice");
-  await expect(notice).toBeVisible();
-  await expect(notice).toContainText(
-    "Sun has no priority. Give it a Priority pen in the Inspector, or select a shape with one.",
-  );
-  expect(await history(page)).toEqual(beforeRefusal);
+  await expect(well).toHaveAttribute("data-value", "8");
+  await bands.getByRole("radio", { name: /^Off:/ }).click();
+  await expect(well).toHaveAttribute("data-value", "off");
 });

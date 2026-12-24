@@ -132,17 +132,12 @@ it("recolours a combined group as one step", () => {
   }
 });
 for (const [lens, ids, patch, message] of [
-  [
-    "visual",
-    ["a", "w"],
-    { visual: 4 },
-    "Wall has no visual colour. Select a shape with visual colour to recolour it.",
-  ],
+  ["visual", ["a", "w"], { visual: 4 }, "Wall has no colour yet. Select it alone to give it one."],
   [
     "priority",
-    ["a"],
+    ["a", "b"],
     { priority: 10 },
-    "Art has no priority. Give it a Priority pen in the Inspector, or select a shape with one.",
+    "Art has no priority yet. Select it alone to give it one.",
   ],
 ] as const) {
   it(`${lens}: refuses the whole selection when an item lacks that kind of colour`, () => {
@@ -183,6 +178,23 @@ it("one shape loses its colour to Off and takes the next colour picked", () => {
     assert.equal(s.draft.history.value.past.length, 2);
   } finally {
     s.stop();
+  }
+});
+it("one shape takes its first priority, or its first colour, from the row", () => {
+  for (const [lens, id, patch, at] of [
+    ["priority", "a", { priority: 10 }, 20 * 160 + 10],
+    ["visual", "w", { visual: 4 }, 130 * 160 + 70],
+  ] as const) {
+    const s = setup(lens, [id]);
+    try {
+      assert.equal(s.palette.values.value[lens], null);
+      s.palette.choose(patch);
+      assert.equal(s.draft.compiled.value[lens][at], Object.values(patch)[0]);
+      assert.equal(s.draft.history.value.past.length, 1);
+      assert.equal(s.editing.notice.value, null);
+    } finally {
+      s.stop();
+    }
   }
 });
 it("the current selection colour creates no extra History step", () => {

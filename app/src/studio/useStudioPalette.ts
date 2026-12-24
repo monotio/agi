@@ -63,14 +63,13 @@ export function useStudioPalette(options: {
     const missing = options.editing.targets.value.find(
       (item) => drawn(item.id, plane.value).length === 0,
     );
-    // One shape without a visual colour takes the one picked, so Off can be taken back.
-    const takes = plane.value === "visual" && options.editing.targets.value.length === 1;
-    if (missing && value !== null && !takes) {
-      const reason =
-        plane.value === "visual"
-          ? "has no visual colour. Select a shape with visual colour to recolour it."
-          : "has no priority. Give it a Priority pen in the Inspector, or select a shape with one.";
-      options.editing.say({ tone: "warn", text: `${options.editing.name(missing)} ${reason}` });
+    // One shape takes its first colour or priority here, so Off can be taken back too.
+    if (missing && value !== null && options.editing.targets.value.length > 1) {
+      const lacks = plane.value === "visual" ? "colour" : "priority";
+      options.editing.say({
+        tone: "warn",
+        text: `${options.editing.name(missing)} has no ${lacks} yet. Select it alone to give it one.`,
+      });
       return;
     }
     options.editing.setColour(plane.value, value);
