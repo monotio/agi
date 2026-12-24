@@ -37,9 +37,18 @@ for (const width of [1280, 390] as const)
     await page.getByTestId("part-room:1").click();
     await clickContextAction(page, "room-action-add-item");
     const form = page.getByTestId("workspace-guided-form");
-    await form.getByLabel("What is it called?", { exact: true }).fill("Key");
+    const name = form.getByLabel("What is it called?", { exact: true });
+    const answer = form.getByLabel(/^When the player types/);
+    await expect(answer).toHaveValue("");
+    await name.fill("Key");
+    await expect(answer, "the suggestion is text to keep or change").toHaveValue(
+      "You take the key.",
+    );
     await shot("item-form");
-    await form.getByRole("button", { name: "It lies here", exact: true }).click();
+    await answer.fill("The key is yours.");
+    await name.fill("Old key");
+    await expect(answer).toHaveValue("The key is yours.");
+    await form.getByRole("button", { name: "Move it", exact: true }).click();
     const placement = page.getByTestId("guided-placement");
     await expect(placement).toContainText("Drag the thing to its place");
     const game = (await placement.boundingBox())!;
@@ -71,14 +80,14 @@ for (const width of [1280, 390] as const)
 
     await focusWorkspaceGame(page);
     await shot("item-in-game");
-    await page.keyboard.type("get key");
+    await page.keyboard.type("pick up old key");
     await page.keyboard.press("Enter");
-    await expect.poll(() => screenText(page)).toContain("You take the key.");
+    await expect.poll(() => screenText(page)).toContain("The key is yours.");
     await shot("item-taken");
     await page.keyboard.press("Enter");
     await expect.poll(async () => (await textHook(page)).modal).toBeNull();
     expect(await lying(page), "the key is gone from the room").toEqual([]);
     await page.keyboard.press("Tab");
-    await expect.poll(async () => (await textHook(page)).rows.join(" ")).toContain("key");
+    await expect.poll(async () => (await textHook(page)).rows.join(" ")).toContain("old key");
     await shot("item-carried");
   });

@@ -145,9 +145,10 @@ if (said("get", "key")) {
   const { engine, type } = play(ctx);
   const lying = () => engine.readObjects().find(({ num }) => num === 1);
   assert.deepEqual([lying()?.view, lying()?.x, lying()?.y], [1, 110, 120]);
-  assert.equal(type("take key"), "You take the key.", "take means the same as get");
+  assert.equal(type("pick up key"), "You take the key.", "pick up means the same as get");
   assert.equal(lying(), undefined, "the drawing leaves the screen");
   assert.equal(type("get key"), "You see no key here.");
+  assert.equal(type("take key"), "You see no key here.", "take means the same as get");
 });
 
 test("two things in a room keep apart, and one high up stays where it was put", () => {

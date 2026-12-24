@@ -108,7 +108,8 @@ const arrival = ref<{ x: number; y: number }>();
 /** The thing to pick up: without a VIEW it gets a new one to draw. */
 const itemName = ref("");
 const itemView = ref<number>();
-const itemReply = ref("");
+/** What the creator typed instead of the suggested answer. */
+const itemReply = ref<string>();
 const itemSpot = ref<{ x: number; y: number }>();
 const notice = ref("");
 const soundChoice = ref<SoundChoice>({ sound: 1 });
@@ -259,7 +260,7 @@ const action = computed<WorkspaceAction | undefined>(() => {
         name: itemName.value,
         ...(itemView.value === undefined ? {} : { view: itemView.value }),
         ...lies.value,
-        response: itemReply.value || itemSays.value,
+        response: itemReply.value ?? itemSays.value,
       };
     case "play-sound":
       return {
@@ -721,10 +722,12 @@ function add(): void {
           >When the player types “get {{ itemName.trim().toLowerCase() || "key" }}”, the game
           says…<UiInput
             size="sm"
-            v-model="itemReply"
+            :model-value="itemReply ?? (itemName.trim() && itemSays)"
             :placeholder="itemSays"
+            required
             maxlength="512"
             :disabled="busy"
+            @update:model-value="itemReply = String($event)"
         /></label>
       </template>
       <div
@@ -760,8 +763,8 @@ function add(): void {
         </button>
       </div>
       <div v-if="kind === 'add-item'" class="guided-choices">
-        <button type="button" :disabled="busy" title="Move it" @click="place('item')">
-          <img :src="itemImage" alt="" />It lies here
+        <button type="button" :disabled="busy" @click="place('item')">
+          <img :src="itemImage" alt="" />Move it
         </button>
       </div>
       <SoundPicker

@@ -3033,7 +3033,8 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
     return refuse(kind, label, "occupied", "The dictionary has no free word ids left.");
   if (resolved === "ignored" || resolved.retained.length < 2)
     return refuse(kind, label, "invalid-input", "The game ignores that word. Choose another name.");
-  if (!dictionary.has("take")) entries.push({ word: "take", id: dictionary.get("get")! });
+  for (const word of ["get", "take", "pick up"])
+    if (!dictionary.has(word)) entries.push({ word, id: dictionary.get(verb)! });
   const { retained } = resolved;
   const sentence = retained.map((word) => dictionary.get(word)!);
   const earlier = commandHandlers(room, dictionary).find((handler) =>
