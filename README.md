@@ -128,9 +128,10 @@ you, shows previews of each change, and applies them as one History step. When a
 Gemini key is configured under **Images** in **AI settings**, the agent can also generate and trace
 real AGI pictures with 2.5D depth priority and slice VIEW cels automatically, alongside reference art
 and cel-sheet tools in the editors. Requests go from your browser straight to your provider and are
-billed to your account; each task has a budget you can change. A task that stops, fails or is left
-by a closed page keeps its work, ready to continue. [Building with AI](docs/ai.md) covers
-templates, reviews, budgets and privacy.
+billed to your account; each task has a budget you can change. A task that stops or fails keeps its
+work, ready to continue, and a task in a game's Agent also survives a closed page. Keep the page open
+while **Create with AI** or a new room is being made; the browser asks before you leave it.
+[Building with AI](docs/ai.md) covers templates, reviews, budgets and privacy.
 
 ## Save and share
 

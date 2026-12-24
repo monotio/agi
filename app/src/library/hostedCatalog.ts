@@ -209,11 +209,20 @@ export async function loadHostedCatalog(
   manifestUrl: URL,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Promise<GameCatalogEntry[]> {
-  const response = await fetchImpl(manifestUrl, { credentials: "omit", redirect: "error" });
-  if (response.status === 404) return [];
-  if (!response.ok)
-    throw new Error(`Hosted catalog failed to load (${response.status}). Try again.`);
-  const bytes = await boundedBytes(response, MAX_MANIFEST_BYTES, "Hosted catalog manifest");
+  let bytes: Uint8Array;
+  try {
+    const response = await fetchImpl(manifestUrl, { credentials: "omit", redirect: "error" });
+    if (response.status === 404) return [];
+    if (!response.ok)
+      throw new Error(`Hosted catalog failed to load (${response.status}). Try again.`);
+    bytes = await boundedBytes(response, MAX_MANIFEST_BYTES, "Hosted catalog manifest");
+  } catch (cause) {
+    // A lost connection is a TypeError, whose words each browser chooses for itself.
+    if (!(cause instanceof TypeError)) throw cause;
+    throw new Error("This site's game list did not load. Check your connection, then try again.", {
+      cause,
+    });
+  }
   let raw: unknown;
   try {
     raw = JSON.parse(new TextDecoder().decode(bytes));

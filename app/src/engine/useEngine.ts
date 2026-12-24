@@ -222,7 +222,7 @@ export function useEngine(
     entryProblem: "",
     conversationTransitioning: false,
     staleTab: false,
-    projectRemoved: false,
+    projectRemoved: "",
     recording: { active: false, starting: false, error: "" },
     historyPending: 0,
     historyUnsaved: null,
@@ -596,14 +596,14 @@ export function useEngine(
    * no longer store is not owed: its retry banner goes.
    */
   function tellRemoved(): void {
+    const message = (state.projectRemoved ||= PROJECT_REMOVED_MESSAGE);
     state.checkpointProblem = "";
     activeProjectSession(sessionMode)?.stopWrites("removed");
-    autosaveController.handleRecoveryError(PROJECT_REMOVED_MESSAGE);
-    logAgent("error", PROJECT_REMOVED_MESSAGE);
-    state.powerUp.error = PROJECT_REMOVED_MESSAGE;
+    autosaveController.handleRecoveryError(message);
+    logAgent("error", message);
+    state.powerUp.error = message;
     state.powerUp.offerReload = false;
     state.staleTab = false;
-    state.projectRemoved = true;
     historyController?.forgetRemovedGame();
   }
 
@@ -2018,7 +2018,9 @@ export function useEngine(
         state.entryProblem =
           cause instanceof ResourceCommitError && cause.behindStorage
             ? cause.removed
-              ? PROJECT_REMOVED_MESSAGE
+              ? game?.historyLifetime === null
+                ? "Create needs a saved game."
+                : PROJECT_REMOVED_MESSAGE
               : STALE_SAVE_MESSAGE
             : "Could not open Create. Reload and try again.";
         rollbackMode();

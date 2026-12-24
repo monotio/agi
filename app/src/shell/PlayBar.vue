@@ -22,6 +22,7 @@ import { useOptionalCommands } from "./commands/commandContext.ts";
 import UiSegmented from "../ui/UiSegmented.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { gameShortcuts } from "../play/gameControls.ts";
+import { NEVER_SAVED_MESSAGE } from "../project/projectTransaction.ts";
 import { modalWaitsOnClock } from "../engine/useEngineTypes.ts";
 import { hasWalkthrough } from "../walkthrough/walkthrough.ts";
 import { useShell, type ShellMode } from "./useShell.ts";
@@ -111,6 +112,7 @@ const saveOk = computed(
 const saveText = computed(() => {
   if (blank !== undefined) return "Saved";
   const said = (text: string): boolean => editor.save.value.startsWith(text);
+  if (state.projectRemoved === NEVER_SAVED_MESSAGE) return "Not saved";
   if (state.projectRemoved || said("This project was removed")) return "Project removed";
   if (state.staleTab || said("Changed in another tab")) return "Changed in another tab";
   return editor.readOnly.value ? "Read-only" : editor.save.value;

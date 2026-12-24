@@ -1,7 +1,17 @@
+import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
+import { readGameZip } from "../src/archive/gameZip.ts";
 import { DEADLINES } from "./deadlines.ts";
 import { test, expect } from "./test.ts";
-import { openLibraryActions, savedGameCard, workspaceSaved } from "./engineProbe.ts";
+import {
+  agentActivity,
+  configureAi,
+  isolateStorage,
+  openLibraryActions,
+  savedGameCard,
+  waitForRoom,
+  workspaceSaved,
+} from "./engineProbe.ts";
 import { open, start } from "./pictureWorkspaceShared.ts";
 import { workspaceDocument } from "./workspaceShared.ts";
 
@@ -110,4 +120,41 @@ test("a full browser removes a game, and a tab that still has it open cannot bri
   await home.reload();
   await expect(home.getByTestId("saved-game-gallery")).toBeVisible();
   await expect(card).toHaveCount(0);
+});
+
+test("a finished new game that a full browser refuses says so and can be downloaded", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await limitStorage(page);
+  await isolateStorage(page);
+  await page.goto("/");
+  await configureAi(page, { provider: "stub" });
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-ai").click();
+  await page.getByTestId("template-custom").click();
+  await page.getByRole("textbox", { name: "Your idea" }).fill("Find a blue lantern.");
+  await fillStorage(page);
+  await page.getByTestId("boot-game").click();
+
+  const problem = page.getByTestId("removed-tab-note");
+  await expect(problem).toContainText(
+    "Your browser could not save this new game. Download it to keep it.",
+    { timeout: DEADLINES.agent },
+  );
+  await waitForRoom(page, 1, { coldBoot: true });
+  // The first refused timeline and checkpoint writes have happened by now.
+  await expect.poll(() => agentActivity(page)).toContain("You stand in generated room 1.");
+  await page.screenshot({ path: testInfo.outputPath("new-game-not-saved.png") });
+  await expect(page.getByText("Create needs a saved game.")).toBeVisible();
+  await expect(page.getByText("This project was removed.")).toHaveCount(0);
+  await expect(page.getByText("saving is retrying in the background")).toHaveCount(0);
+  await expect(problem.getByRole("button")).toHaveText(["Download game", "Exit"]);
+
+  const saved = page.waitForEvent("download");
+  await problem.getByRole("button", { name: "Download game", exact: true }).click();
+  const game = await readGameZip(new Uint8Array(await readFile(await (await saved).path())));
+  expect(Object.keys(game.files)).toContain("LOGDIR");
+  await expect(problem).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("new-game-downloaded.png") });
 });

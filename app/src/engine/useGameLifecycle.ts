@@ -49,6 +49,7 @@ import {
   hydrateConversation,
   needsReload,
   ResourceCommitError,
+  NEVER_SAVED_MESSAGE,
 } from "../project/projectTransaction.ts";
 import type { EngineState, TextHook } from "./useEngineTypes.ts";
 import { detectProfile, type ProfileId } from "../../../src/runtime/profile.ts";
@@ -231,7 +232,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     state.returnNote = null;
     state.entryProblem = "";
     state.staleTab = false;
-    state.projectRemoved = false;
+    state.projectRemoved = "";
     // The timeline notices belong to the session that raised them.
     state.historyBlocked = null;
     state.historyRetry = null;
@@ -920,11 +921,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     const historyLifetime = saved?.lifetime ?? null;
     if (saved !== null) authoredGame = saved.data;
     if (!isCurrent()) return;
-    if (historyLifetime === null)
-      logAgent(
-        "error",
-        "Browser storage could not save this world. Use Settings → This game → Download… to keep it.",
-      );
+    if (historyLifetime === null) logAgent("error", NEVER_SAVED_MESSAGE);
     if (historyLifetime !== null)
       logAgent(
         "log",
@@ -952,7 +949,9 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       words,
       authoredGame,
       historyLifetime,
+      ...(historyLifetime === null ? { removed: true as const } : {}),
     };
+    if (game.removed) state.projectRemoved = NEVER_SAVED_MESSAGE;
     // The epoch the body's own save returned binds the physical progress
     // target before the worker can send its first history or save request.
     bindProgressTarget(game);
@@ -1511,7 +1510,8 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       notes.push("Your unsaved edits are not in it: use Download unsaved edits.");
     else if (draftOwner?.pendingChanges && notes.length === 0)
       notes.push("Some updates are still waiting to save. Save the project and download again.");
-    if (game.removed) notes.push("The game is from this tab before the project was removed.");
+    if (game.removed && game.historyLifetime !== null)
+      notes.push("The game is from this tab before the project was removed.");
     else if (needsReload(game)) notes.push("The game is from before the changes in the other tab.");
     if (game !== booted) throw new Error("The game changed during download. Try again.");
     const progressTarget = game.progressTarget;

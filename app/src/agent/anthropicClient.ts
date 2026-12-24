@@ -24,7 +24,7 @@ import {
   type ModelEffort,
   DEFAULT_MODELS,
 } from "../../../src/agent/modelEffort.ts";
-import { brokenStreamError, cleanProviderText } from "./providerFailure.ts";
+import { brokenStreamError, cleanProviderText, requireKey } from "./providerFailure.ts";
 import type {
   LlmConfig,
   LlmRequestTelemetry,
@@ -213,7 +213,9 @@ export function createAnthropicConversation(
       );
       // Official SDK accumulation preserves thinking signatures and complete tool inputs.
       // https://platform.claude.com/docs/en/build-with-claude/streaming
-      const stream = (await getClient()).beta.messages.stream(
+      const client = await getClient();
+      const key = (client.apiKey = requireKey("anthropic", config.apiKey));
+      const stream = client.beta.messages.stream(
         {
           model: config.model || DEFAULT_MODELS.anthropic,
           // Cache the growing tool/result history as well as the static prefix.
@@ -306,7 +308,7 @@ export function createAnthropicConversation(
           recordUsage(anthropicUsage(usage), totalUsage);
         }
         run?.markUsageIncomplete();
-        throw brokenStreamError(error, "anthropic", config.apiKey);
+        throw brokenStreamError(error, "anthropic", key);
       } finally {
         requestSignal = undefined;
       }

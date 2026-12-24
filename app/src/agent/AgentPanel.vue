@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { documentLabel, numberedLabel } from "../../../src/logic/numberedLabels.ts";
-import { STALE_SAVE_MESSAGE, PROJECT_REMOVED_MESSAGE } from "../project/projectTransaction.ts";
+import { STALE_SAVE_MESSAGE } from "../project/projectTransaction.ts";
 import { useProjectLabels } from "../shell/useProjectLabels.ts";
 import UiIcon from "../ui/UiIcon.vue";
 import {
@@ -542,6 +542,10 @@ watch(
   },
   { immediate: true },
 );
+// Another tab removed the key that this task uses.
+watch(settings.aiConfigured, (configured) => {
+  if (!configured && agent.value?.task?.status === "running") agent.value.stop();
+});
 watch(
   () => editor.selected.value,
   (key) => {
@@ -605,12 +609,10 @@ const busy = computed(() => {
   void tick.value;
   return agent.value?.busy ?? false;
 });
-const recoveryError = computed(() =>
-  engine.state.projectRemoved
-    ? PROJECT_REMOVED_MESSAGE
-    : engine.state.staleTab
-      ? STALE_SAVE_MESSAGE
-      : engine.state.powerUp.error,
+const recoveryError = computed(
+  () =>
+    engine.state.projectRemoved ||
+    (engine.state.staleTab ? STALE_SAVE_MESSAGE : engine.state.powerUp.error),
 );
 const canSend = computed(() => {
   void tick.value;

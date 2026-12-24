@@ -11,9 +11,10 @@ browser, and asks it once whether it accepts a new key when you save. A refused 
 if the provider cannot be reached, the settings are saved and the dialog says the key was not
 checked. The key is saved in browser storage and sent only to the provider you choose, along with
 the game content each request needs. A saved key is never shown again: AI settings names it by its
-last four characters. **Remove key** deletes it from the browser at once, and a task that was
-waiting keeps its work until you add another key. The key itself stays valid until you delete it at
-the provider. [Security](../SECURITY.md) covers storage and data flow.
+last four characters. **Remove key** deletes it from the browser at once. A task that uses it in
+another open tab stops, and a stopped or waiting task keeps its work until you add another key. The
+key itself stays valid until you delete it at the provider. [Security](../SECURITY.md) covers
+storage and data flow.
 
 You can change the model or the key while a chat is open. With a new key the same conversation goes
 on; a new model starts from a summary of it, and the earlier chat stays in the list. When a newer
@@ -32,11 +33,12 @@ At the budget the agent pauses. The reply that reached it is still used, so spen
 budget. Only **Continue** spends more: it adds another task budget, and a message you send waits
 until then. A task keeps the budget it began with, so a new one in AI settings counts from the next
 task. **Stop** pauses the task and keeps its work, and so does a request that fails: go on with
-**Continue** or **Try again**, send a message, or **Discard** the unfinished work. A task that a
-closed or reloaded page left waits in its chat with **Continue** and
-**Discard**. If the browser refuses to store a task, a notice says to keep the tab open until it
-finishes; leaving then goes back to the last stored step. For models whose prices the app does not
-list, check your provider's usage page.
+**Continue** or **Try again**, send a message, or **Discard** the unfinished work. A task in a
+game's chat also waits there with **Continue** and **Discard** after its page was closed or
+reloaded. **Create with AI** and a room that the agent writes while you play need the page to stay
+open; the browser asks before you leave it. If the browser refuses to store a task, a notice says to
+keep the tab open until it finishes; leaving then goes back to the last stored step. For models
+whose prices the app does not list, check your provider's usage page.
 
 ## Create with AI
 

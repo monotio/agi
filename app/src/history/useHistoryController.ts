@@ -300,13 +300,13 @@ export function useHistoryController(ctx: HistoryControllerContext): HistoryCont
             syncUnsaved();
           }
         }
-        if (target === null || game === null) return "refused";
         // A removed project stores nothing: its batches are answered without
         // storage, un-acked, as a blocked tape's are.
-        if (game.removed) {
+        if (game?.removed) {
           forgetRemovedGame();
           return "blocked";
         }
+        if (target === null || game === null) return "refused";
         // A new session of the same game asks storage again, and says it again.
         if (blockedLocator === target.locator && sessionOf(msg.batch.segment) !== blockedSession)
           unblock();

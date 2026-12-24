@@ -152,7 +152,7 @@ export function createGeminiConversation(
         },
       });
 
-      const secret = config.apiKey.trim();
+      const secret = requireKey("gemini", config.apiKey);
       let response: Response | null = null;
       let activeTimeout: AbortController | null = null;
       let activeTimer: ReturnType<typeof setTimeout> | undefined;
