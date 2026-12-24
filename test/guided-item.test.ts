@@ -248,3 +248,16 @@ test("a game opened from its AGI files keeps every object it has", () => {
   const lamp = prepareGuidedItem(ctx, { ...KEY, name: "lamp" });
   assert.equal(lamp.ok ? "" : lamp.message, "OBJECTS already has a lamp. Choose another name.");
 });
+
+test("a room whose LOGIC stops as the hero enters is refused, for the thing would never show", () => {
+  const ctx = workspace();
+  const room = ctx.draft.capture().read("logic:1")!.content as string;
+  const stops = room.replace("  accept.input();\n}", "  accept.input();\n  return;\n}");
+  assert.notEqual(stops, room);
+  write(ctx, "logic:1", stops);
+  const outcome = prepareGuidedItem(ctx, KEY);
+  assert.equal(
+    outcome.ok ? "accepted" : outcome.message,
+    "This room's LOGIC stops early when the hero enters. Add the thing in the LOGIC.",
+  );
+});

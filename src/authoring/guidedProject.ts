@@ -2984,6 +2984,18 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
   const found = roomSourceOf(env, input.room);
   if (!found.ok) return found;
   const { key, source, room } = found;
+  if (
+    initBlocks(room.program).some(({ then }) =>
+      everyStatement(then).some((stmt) => stmt.type === "return"),
+    )
+  )
+    return refuse(
+      kind,
+      label,
+      "custom-code",
+      "This room's LOGIC stops early when the hero enters. Add the thing in the LOGIC.",
+      key,
+    );
   const tokens = normalizeCommand(input.name);
   if (!tokens || tokens.length > 4)
     return refuse(
