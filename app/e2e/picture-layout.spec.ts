@@ -17,8 +17,8 @@ async function picture(page: Page, focus: boolean): Promise<Locator> {
 }
 
 /**
- * The picture's place in the editor once two frames agree, so a layout still settling is not read.
- * On a phone the editor scrolls to its Items list; that is the person's own move.
+ * The picture's place on the screen once two frames agree, so a layout still settling is not read.
+ * On a phone the editor scrolls to its Items list, and the picture stays in sight above it.
  */
 async function box(studio: Locator) {
   const read = () =>
@@ -26,7 +26,7 @@ async function box(studio: Locator) {
       const { x, y, width, height } = editor
         .querySelector(".studio-pane__pixels")!
         .getBoundingClientRect();
-      return { x, y: y + editor.scrollTop, width, height };
+      return { x, y, width, height };
     });
   let last = await read();
   await expect(async () => {
@@ -60,11 +60,12 @@ for (const [width, height, focus] of [
           .getByRole("radio", { name, exact: true });
       const tool = (id: string) => studio.locator(`button[data-tool="${id}"]`);
       const still = await box(studio);
-      // The bar stands above the picture, never over it.
+      // The bar stands above the picture, on a phone under it, and never over it.
       const view = (await page
         .getByRole("radiogroup", { name: "Lens", exact: true })
         .boundingBox())!;
-      expect(view.y + view.height).toBeLessThanOrEqual(still.y);
+      if (width === 390) expect(view.y).toBeGreaterThanOrEqual(still.y + still.height);
+      else expect(view.y + view.height).toBeLessThanOrEqual(still.y);
       const moved: string[] = [];
       const look = async (step: string) => {
         const now = await box(studio);
