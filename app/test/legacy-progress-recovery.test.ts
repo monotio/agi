@@ -372,7 +372,7 @@ test("a full browser keeps a game whose earlier progress it cannot copy, and say
   const makeRoom = fillBrowser(t);
   await assert.rejects(removeProjectWithProgress(target, []), {
     message:
-      "Your browser has no space left. Free some space on this device, or remove a game you no longer need, and try again.",
+      "Your browser has no space left. Free some space on this device, or remove a game you are done with, and try again.",
   });
   assert.ok(RECORDS.get(projectId) !== undefined, "the game stays");
   assert.ok(RECORDS.get(`history/${projectId}`) !== undefined, "its earlier progress stays");

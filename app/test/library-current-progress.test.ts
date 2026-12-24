@@ -343,7 +343,7 @@ test("a full browser that cannot copy a game's earlier progress says why it kept
   refuse.mock.restore();
   assert.equal(
     lib.libraryActionError.value,
-    "Your browser has no space left. Free some space on this device, or remove a game you no longer need, and try again.",
+    "Your browser has no space left. Free some space on this device, or remove a game you are done with, and try again.",
   );
   assert.ok(records.has(id), "the game stays");
 });

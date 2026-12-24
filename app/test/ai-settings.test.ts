@@ -368,7 +368,7 @@ test("legacy records without an image choice resolve defaults from the active pr
 
 test("settings that a full browser refuses fail with words a person can act on", () => {
   const storage = new MemoryStorage();
-  const settings = loadAiSettings(storage, DEFAULT_MODELS);
+  const settings = loadAiSettings(storage, defaults, true);
   storage.setItem = () => {
     throw new DOMException(
       `Failed to execute 'setItem' on 'Storage': Setting the value of '${AI_SETTINGS_KEY}' exceeded the quota.`,
