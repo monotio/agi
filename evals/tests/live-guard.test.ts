@@ -162,6 +162,28 @@ function writeTrace(path: string, changes: Record<string, unknown> = {}): void {
   writeFileSync(path, JSON.stringify({ ...run, ...changes }));
 }
 
+test("a new-game run without its provider's key says so and leaves no files", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "agi-no-key-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [out, trace] = [join(dir, "game"), join(dir, "trace.json")];
+  const { status, stderr } = spawnSync(
+    process.execPath,
+    [
+      ...["--import", "./test/no-network.ts", "--experimental-strip-types", "evals/genesis-cli.ts"],
+      ...["--provider", "gemini", "--live", "--budget-usd", "1", "--out", out, "--trace", trace],
+    ],
+    // The keys of the others are no use to it.
+    {
+      env: { PATH: process.env["PATH"], ...KEYS },
+      encoding: "utf8",
+      timeout: DEADLINES.childProcess,
+    },
+  );
+  assert.notEqual(status, 0);
+  assert.match(stderr, /GEMINI_API_KEY is not set/);
+  assert.deepEqual([existsSync(out), existsSync(trace)], [false, false]);
+});
+
 test("a run after another shares its budget, and never starts when that one failed", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "agi-shared-budget-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

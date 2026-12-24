@@ -201,6 +201,8 @@ function parseCliArgs(): CliArgs {
       plan: `genesis on ${template} with ${provider} ${model}`,
       offline: "--provider stub",
     });
+    if (!apiKey)
+      throw new LiveRunRefused(`Refusing to start: ${provider.toUpperCase()}_API_KEY is not set.`);
     if (options["after"] !== undefined) spentUsd = spentBefore(options["after"]);
     if (spentUsd >= budgetUsd)
       throw new LiveRunRefused(
@@ -363,7 +365,6 @@ async function runCliGenesis(): Promise<void> {
 
   if (args.provider !== "stub") {
     try {
-      if (!args.apiKey) throw new Error(`Missing API key for ${args.provider}.`);
       // Install the same complete Boilerplate the app seeds before Genesis, then
       // describe THAT seed in the prompt — the offered tools must see what
       // the prompt claims, not a lookalike or a blank session. The offline
