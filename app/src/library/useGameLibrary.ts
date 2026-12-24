@@ -1546,10 +1546,25 @@ export function createGameLibrary(
     }
   }
 
+  /** What a first game waits for on its way to the screen, asked for together. */
+  function loadPlayParts(): void {
+    void Promise.allSettled([
+      import("./gamePreview.ts"),
+      import("./gameLibrary.ts"),
+      import("../world/useRoomMap.ts"),
+      import("../history/useHistoryController.ts"),
+      import("../history/useHistoryView.ts"),
+      import("../history/historyStorage.ts"),
+      import("../audio/AgiAudio.ts"),
+      import("../play/PlayArea.vue"),
+    ]);
+  }
+
   async function playCatalogGame(id: string): Promise<void> {
     if (libraryActionBusy.value) return;
     const entry = catalogEntries.value.find((item) => item.id === id);
     if (!entry) return;
+    loadPlayParts();
     if (!state.paused) gameplayAudioGesture.unlock();
     libraryActionError.value = "";
     libraryActionBusy.value = true;
