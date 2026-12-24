@@ -15,10 +15,13 @@ process.chdir(root);
 const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 
-/** A Playwright run in the app folder, on its own port so that suites can overlap. */
+/** A Playwright run against this checkout, on its own port so that suites can overlap. */
 const browser = (script, port, workers, args = "") => ({
   command: `npm --prefix app run ${script} -- --workers=${workers} ${args}`,
-  env: { AGI_E2E_PORT: String(Number(process.env["AGI_E2E_PORT"] ?? 5201) + port) },
+  env: {
+    AGI_E2E_PORT: String(Number(process.env["AGI_E2E_PORT"] ?? 5201) + port),
+    AGI_DEPLOY_URL: undefined,
+  },
 });
 
 /**
@@ -54,12 +57,12 @@ export function gateStages(workers) {
   });
   const tapes = share(1 / 8);
   add("walkthroughs-browser", tapes, browser("e2e:walkthrough-full", 2, tapes));
-  add("performance", workers, { ...browser("e2e:perf", 0, 1) });
+  add("performance", workers, browser("e2e:perf", 0, 1));
   add("performance-production", workers, {
     ...browser("e2e:production:perf", 0, 1),
     after: ["build"],
   });
-  add("storage", workers, { ...browser("e2e", 0, 1, "e2e/history-bench.spec.ts") });
+  add("storage", workers, browser("e2e", 0, 1, "e2e/history-bench.spec.ts"));
   return stages;
 }
 
@@ -82,6 +85,12 @@ export function firstFailure(log) {
 /**
  * Runs every stage in order as room allows, and gives each one's outcome. `start` runs a
  * stage and settles with whether it passed. A stage whose `after` failed is not run.
+ *
+ * @template {{ name: string, size: number, after: string[] }} Stage
+ * @param {Stage[]} stages
+ * @param {number} workers
+ * @param {(stage: Stage) => Promise<boolean>} start
+ * @returns {Promise<Map<string, boolean>>}
  */
 export async function runStages(stages, workers, start) {
   const waiting = [...stages];
@@ -149,12 +158,12 @@ async function main() {
     console.log("Not everything here is committed. The result covers the files as they are.");
 
   const groups = new Set();
-  const stop = (signal) => {
-    for (const pid of groups) process.kill(-pid, "SIGTERM");
-    process.exit(signal === "SIGINT" ? 130 : 143);
-  };
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
+    process.once(signal, () => {
+      for (const pid of groups) process.kill(-pid, "SIGTERM");
+      console.log(`Gate stopped for ${id}.`);
+      process.exit(1);
+    });
 
   const began = performance.now();
   const minutes = (since) => `${((performance.now() - since) / 60_000).toFixed(1)} min`;
