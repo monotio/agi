@@ -1,7 +1,7 @@
 {
   "name": "agi-is-here",
   "version": "1.3.4",
-  "description": "Create, play and remix authentic AGI adventures with AI. Open-source TypeScript engine and browser authoring tools by Monotio.",
+  "description": "Create, play and remix authentic AGI adventures with AI. Open-source TypeScript engine and browser authoring tools.",
   "private": true,
   "workspaces": [
     "app"

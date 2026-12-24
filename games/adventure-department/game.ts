@@ -766,7 +766,7 @@ export function buildTutorial(): TutorialGame {
     roomGeneration: false,
     metadata: {
       description: "Learn pictures, views and priority in a three-room museum.",
-      author: "Monotio",
+      author: "AGI IS HERE",
       license: "MIT",
     },
     project: {

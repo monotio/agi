@@ -41,7 +41,7 @@ export interface UnfinishedTask {
 
 /** The stored form. The request is in the chat, and so is a follow-up that waits for its answer. */
 export function taskContent(chatId: string, task: UnfinishedTask): AgentTaskContent {
-  const { request: _saved, awaitingAnswer: _derived, label, ...rest } = task;
+  const { request: _saved, label, ...rest } = task;
   return { chatId, ...rest, label: label ?? null };
 }
 
@@ -70,7 +70,7 @@ export function storedTask(request: AgentRequest, record: AgentTaskRecord): Paus
       decisions: rest.decisions,
       received: rest.received,
       answers,
-      awaitingAnswer: !answers.length && rest.received.length > 0,
+      awaitingAnswer: rest.awaitingAnswer,
       label: label ?? undefined,
       changes: rest.changes,
       review: rest.review,

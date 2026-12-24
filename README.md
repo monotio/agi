@@ -223,9 +223,8 @@ with your own game catalog and optional cover images.
 
 ## License
 
-Created by Joakim Riedel and published by [Monotio](https://monotio.com). The engine, authoring
-tools, browser shell and original project assets, including the Adventure Department tutorial, use
-the [MIT license](LICENSE). The bundled UI fonts use the
+The engine, authoring tools, browser shell and original project assets, including the Adventure
+Department tutorial, use the [MIT license](LICENSE). The bundled UI fonts use the
 [SIL Open Font License 1.1](app/public/fonts/NOTICE.txt), with attribution in [NOTICE](NOTICE). The
 icons are a hand-picked [Lucide](https://lucide.dev) set under
 [ISC and Feather MIT notices](app/public/licenses/lucide.txt). Dependencies and imported games keep

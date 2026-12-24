@@ -27,6 +27,7 @@ test("a download name leaves out what Windows and macOS refuse", () => {
     ["quest\u202egpj.exe", "questgpj.exe-game.zip"],
     // Windows reads a device name up to the first dot.
     ["CON.dungeon", "CON dungeon-game.zip"],
+    ["CON.. .dungeon", "CON dungeon-game.zip"],
     ["lpt1 . txt", "lpt1 txt-game.zip"],
     ["Console.quest", "Console.quest-game.zip"],
     ["\ud800", "Untitled-game.zip"],

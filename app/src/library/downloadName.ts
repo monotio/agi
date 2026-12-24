@@ -8,7 +8,7 @@ const MAX_TITLE_BYTES = 200;
 const HIDDEN = /[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]|\p{Cs}/gu;
 const REFUSED = /[<>:"/\\|?*\s\p{Cc}]+/gu;
 /** Windows takes a name for a device when this stands before its first dot. */
-const DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³])\s*\.\s*/i;
+const DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³])\s*\.[\s.]*/i;
 
 const trimmed = (name: string): string => name.replace(/^[ .]+|[ .]+$/g, "");
 
