@@ -1890,3 +1890,28 @@ test("a page says whether its unsaved edits are stored, and says no while storag
     "Typed before the other page took over",
   );
 });
+
+test("a game that another tab opens closes once storage holds every unsaved edit", async (t) => {
+  const projectId = requireProjectId("handed-over");
+  const { openSession } = notesSessions(t, projectId);
+  const session = openSession("tab");
+  await session.drafts().ready;
+  session.drafts().stage([{ key: "notes", content: "Typed last" }]);
+  // Storage takes nothing at first: the text is only here, so the game stays open with it.
+  const set = records.set.bind(records);
+  const refuse = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+    if (key === `part-drafts/${projectId}/notes`) throw new Error("Storage is full");
+    return set(key, value);
+  });
+  assert.equal(await session.handOver(), false);
+  assert.equal(session.closed, false);
+  assert.deepEqual(session.drafts().changes(), [{ key: "notes", content: "Typed last" }]);
+  refuse.mock.restore();
+  assert.equal(await session.handOver(), true);
+  assert.equal(session.closed, true);
+  const next = openSession("other tab");
+  await next.drafts().ready;
+  assert.deepEqual(next.drafts().changes(), [{ key: "notes", content: "Typed last" }]);
+  assert.equal(next.drafts().status().error, "");
+  next.dispose();
+});

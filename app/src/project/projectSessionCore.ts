@@ -181,6 +181,7 @@ function createSession(
     policy: { allowMissingRooms: data.roomGeneration === true },
   }).diagnostics;
   const observers = new Set<() => void>();
+  const stops: (() => Promise<void> | undefined)[] = [];
   const current = () => !disposed && (input.current?.() ?? true);
   const versions = (snapshot: ProjectSnapshot) =>
     snapshot.keys.map((key) => ({ key, version: snapshot.version(key) }));
@@ -412,6 +413,26 @@ function createSession(
       }
       const status = partDrafts.store.status();
       return !(status.conflict || status.error || status.pending);
+    },
+    /** Runs first when another page opens this project: end what still writes and store its work. */
+    beforeHandOver(stop: () => Promise<void> | undefined): void {
+      stops.push(stop);
+    },
+    /**
+     * Save all that this page holds and close the project, because another page opens it. When
+     * storage refuses any of it the project stays open and the answer is false.
+     */
+    async handOver(save: () => Promise<void> = () => session.flush()): Promise<boolean> {
+      await Promise.all(stops.map((stop) => stop()));
+      try {
+        do await save();
+        while (session.saveStatus().state === "pending");
+      } catch {
+        return false;
+      }
+      if (!(await session.storeDrafts()) || session.saveStatus().state !== "saved") return false;
+      session.dispose();
+      return true;
     },
     partDraftBackup(projectId: ProjectId, lifetime: string) {
       if (projectId !== data.projectId || lifetime !== journal.expected.lifetime) return undefined;

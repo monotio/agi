@@ -155,7 +155,7 @@ export function openTaskStore(game: () => TaskGame, failed: (failed: boolean) =>
           void begin(taskId, task);
     },
     /** The game closed in this tab: once `last` is done, its tasks wait for whoever opens it next. */
-    close(last: Promise<unknown> = Promise.resolve()): void {
+    close(last: Promise<unknown> = Promise.resolve()): Promise<void> {
       const ending = last
         .catch(() => {})
         .then(async () => {
@@ -166,6 +166,7 @@ export function openTaskStore(game: () => TaskGame, failed: (failed: boolean) =>
         })
         .finally(() => closing.delete(ending));
       closing.add(ending);
+      return ending;
     },
   };
 }

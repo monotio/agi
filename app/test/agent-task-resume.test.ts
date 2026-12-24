@@ -158,6 +158,27 @@ test("a second tab leaves a running task alone, and shows it once the first tab 
   third.session.dispose();
 });
 
+test("a game that another tab opens takes a running task along, and Continue finishes it there", async (t) => {
+  const { projectId, session: first, agent } = await newGame();
+  scriptProvider(t, "anthropic", [write(1, LOOK), "WAIT", finish]);
+  void agent.send("Describe the room").catch(() => {});
+  await waitUntil(() => record()?.changes.length === 1, "the step was not stored");
+  // The other tab reads the game once this answers, so nothing may still be on its way.
+  assert.equal(await first.handOver(), true);
+  assert.equal(first.closed, true);
+  assert.equal(agent.busy, false);
+  const session = await browser.openTab(projectId);
+  const second = { session, agent: agentOf(session) };
+  await waiting(second.agent);
+  assert.deepEqual([...second.agent.notice], []);
+  await second.agent.continue();
+  assert.deepEqual(changed(second.agent), ["logic:1"]);
+  // The tab that gave the game up saves nothing more of it.
+  await assert.rejects(first.saveChats(first.chats()));
+  assert.equal(session.saveStatus().state, "saved");
+  session.dispose();
+});
+
 for (const refused of [false, true])
   test(`the first request leaves once the browser has ${refused ? "refused" : "stored"} the task`, async (t) => {
     const { session, agent } = await newGame();

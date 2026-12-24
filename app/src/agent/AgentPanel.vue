@@ -696,7 +696,7 @@ const changedParts = computed(() => {
  */
 function showFailure(cause: unknown) {
   if (cause instanceof AgentCancelledError) return; // Discard has its own notice.
-  const waiting = agent.value?.task?.status === "paused";
+  const waiting = agent.value?.task?.status === "paused" && !openElsewhere();
   error.value = waiting ? "" : cause instanceof Error ? cause.message : String(cause);
   errorOffers.value =
     cause instanceof ProviderRequestError
@@ -707,6 +707,8 @@ function showFailure(cause: unknown) {
   if (waiting || cause instanceof ProviderRequestError)
     engine.logAgent("error", providerFailureDetail(cause));
 }
+/** Another tab that opened the game has its chats and tasks too. */
+const openElsewhere = () => (props.session ?? engine.getProjectSession())?.closed === true;
 async function action(work: () => unknown) {
   error.value = "";
   errorOffers.value = undefined;
@@ -717,11 +719,16 @@ async function action(work: () => unknown) {
     showFailure(cause);
   }
 }
+function assertOpen(): void {
+  if (openElsewhere())
+    throw new Error("This game is open in another tab. Open it here again to continue.");
+}
 /** Save the edits in progress and hand the Agent the game as it runs now. */
 async function openTurn(
   referenceIds: readonly string[] = [],
   profileId = runningProfile.value,
 ): Promise<AgentTurnContext> {
+  assertOpen();
   const owner = agent.value;
   const session = props.session ?? engine.getProjectSession();
   const game = engine.getBootedGame();
@@ -1353,7 +1360,12 @@ onBeforeUnmount(() => {
       :detail="changedParts"
       @stop="agent?.stop()"
       @resume="action(async () => agent?.continue(await openTurn()))"
-      @discard="action(() => agent?.cancel())"
+      @discard="
+        action(() => {
+          assertOpen();
+          return agent?.cancel();
+        })
+      "
       @settings="settings.openAiSettings($event, 'agent')"
       @activity="bridge.openDeveloperActivity()"
     />

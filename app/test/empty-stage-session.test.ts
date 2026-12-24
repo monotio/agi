@@ -9,6 +9,7 @@ import {
   emptyStageSession,
   openPlayableProject,
 } from "../src/home/emptyStageSession.ts";
+import type * as ProjectOwner from "../src/project/projectOwner.ts";
 import { emptyWorkspaceChanges } from "../src/studio/workspace/emptyWorkspace.ts";
 import type { EngineApi } from "../src/engine/engineContext.ts";
 import type { GameLibrary } from "../src/library/useGameLibrary.ts";
@@ -107,3 +108,27 @@ for (const outcome of ["refused", "accepted", "superseded"] as const) {
     assert.ok(saved?.workspace?.documents.some((document) => document.key === "logic:0"));
   });
 }
+
+test("a blank stage saves and closes its project before another tab opens it", async (t) => {
+  const candidate = prepareLocalProject({ title: "Two tabs", kind: "blank" });
+  await candidate.save();
+  const path = "../src/project/projectOwner.ts?another-tab";
+  const { createProjectOwner } = (await import(path)) as typeof ProjectOwner;
+  const tab = createProjectOwner(async () => {});
+  t.after(async () => {
+    tab.keepOnly();
+    closeEmptyStageSession();
+    emptyProject.value = null;
+    await clearCachedGame(candidate.projectId);
+  });
+  const project = (await loadAuthoredGame(candidate.projectId))!;
+  emptyProject.value = project;
+  const session = (await emptyStageSession(project))!;
+  await session.drafts().ready;
+  session.drafts().stage([{ key: "notes", content: "Typed last" }]);
+  await tab.take(project.projectId);
+  assert.equal(session.closed, true);
+  assert.equal(session.drafts().status().error, "");
+  // The stage still shows, and offers this closed project instead of opening a second one.
+  assert.equal(await emptyStageSession(project), session);
+});

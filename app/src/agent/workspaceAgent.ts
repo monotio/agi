@@ -237,7 +237,9 @@ export type ConversationSession = Pick<
   | "undo"
   | "workingSnapshot"
 > &
-  Partial<Pick<ProjectSession, "draftClashes" | "projectId" | "lifetime" | "ready">>;
+  Partial<
+    Pick<ProjectSession, "beforeHandOver" | "draftClashes" | "projectId" | "lifetime" | "ready">
+  >;
 interface Options {
   readonly session: ConversationSession;
   /** Where unfinished tasks are stored; without it they last as long as the page. */
@@ -670,15 +672,19 @@ export function createWorkspaceAgent(options: Options) {
       notify();
     }
   }
+  /** Leaving the game ends the task here and keeps its record for the next visit. */
+  function leaveGame(): Promise<void> | undefined {
+    activeRun?.setAside();
+    return tasks?.close(driving);
+  }
+  session.beforeHandOver?.(leaveGame);
   let closing = false;
   session.subscribe(() => {
     undone = undefined;
     if (session.closed) {
       if (closing) return;
       closing = true;
-      // Leaving the game ends the task here and keeps its record for the next visit.
-      activeRun?.setAside();
-      tasks?.close(driving);
+      void leaveGame();
     } else {
       syncTasks();
       tasks?.follow();
