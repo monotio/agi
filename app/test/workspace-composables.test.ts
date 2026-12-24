@@ -46,6 +46,7 @@ function fakeSession(name: string, documents: Record<string, ProjectContent>) {
   const closedTabEdits: ProjectChange[] = [];
   const drafts = {
     ready: Promise.resolve(),
+    isReady: () => true,
     changes: () => staged.map((change) => ({ ...change })),
     status: () => ({
       ...draftState,
