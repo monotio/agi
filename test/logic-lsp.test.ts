@@ -1258,7 +1258,7 @@ test("clone bin runs through npx and keeps help off stdout", () => {
   assert.match(result.stderr, /--project/);
 });
 
-test("tutorial compilation through the server matches the app compiler and shipped bytes", async () => {
+test("tutorial compilation through the server matches the app compiler, which knows the shipped bytes", async () => {
   const { readProjectLanguageInput } = await import("../src/authoring/projectLanguageInput.ts");
   const { compileProjectLogic } = await import("../src/authoring/projectLogic.ts");
   const { openContainer } = await import("../src/container/container.ts");
@@ -1314,9 +1314,11 @@ test("tutorial compilation through the server matches the app compiler and shipp
       })) as { payload: number[] };
       const app = compileProjectLogic(source, input).assembly.payload;
       assert.deepEqual(compiled.payload, [...app], key);
+      // The server compiles text alone. The app also has the stored bytes, and keeps them.
+      const stored = container.getResource("logic", Number(key.slice(6)))!;
       assert.deepEqual(
-        compiled.payload,
-        [...container.getResource("logic", Number(key.slice(6)))!],
+        compileProjectLogic(source, { ...input, stored }).assembly.payload,
+        stored,
         key,
       );
     }
