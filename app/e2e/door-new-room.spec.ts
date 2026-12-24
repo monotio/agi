@@ -128,6 +128,10 @@ for (const [width, height] of [
     await expect(rename).toBeVisible();
     await rename.fill("Cave");
     await rename.press("Enter");
+    if (width <= 600) {
+      await expect(page.getByTestId("parts-list")).toBeHidden();
+      await page.getByTestId("workspace-parts").click();
+    }
     await expect(page.getByTestId("part-room:2")).toBeVisible();
     await expect(page.getByTestId("part-room:2")).toContainText("Cave");
   });

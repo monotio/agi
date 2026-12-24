@@ -122,6 +122,10 @@ export function useWorkspaceParts(input: {
   }
   /** The Parts room row names the room in place; the world keeps everything else. */
   function renameRoom(room: number, title: string): void {
+    // Once a new room has its name, a phone shows its picture, as after opening a part. The tap
+    // that ends the naming may be on another part, so it lands before the list goes.
+    if (renamingRoom.value !== undefined && editor.phoneFrame.value)
+      setTimeout(() => (editor.partsOpen.value = false));
     renamingRoom.value = undefined;
     project.renameRoom(room, title);
   }
@@ -883,6 +887,13 @@ export function useWorkspaceParts(input: {
       } else rows.push({ name: "Object", startingRoom: 0 });
       edit(key, JSON.stringify(rows));
       openPart(key);
+      // As with the table's own Add object, typing names the new row.
+      if (group === "OBJECTS")
+        documentLocation.value = {
+          key,
+          row: rows.length - 1,
+          serial: (documentLocation.value?.serial ?? 0) + 1,
+        };
       return;
     }
     if (group === "SHARED LOGIC") {

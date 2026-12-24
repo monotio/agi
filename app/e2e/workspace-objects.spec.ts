@@ -242,6 +242,28 @@ for (const width of [1280, 390] as const)
     await expect(show).toHaveCount(0);
   });
 
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+] as const)
+  test(`typing names an object added from the list of parts at ${width}${width === 390 ? " @phone" : ""}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await start(page);
+    const table = page.getByTestId("workspace-table-editor");
+    // OBJECTS opens for the first one, and is open already for the second.
+    for (const [index, name] of ["lamp", "rope"].entries()) {
+      if (width === 390) await page.getByTestId("workspace-parts").click();
+      await page.getByRole("button", { name: "Add an object", exact: true }).click();
+      const field = table.getByRole("textbox").nth(index);
+      await expect(field).toBeFocused();
+      await page.keyboard.type(name);
+      await expect(field).toHaveValue(name);
+      await page.keyboard.press("Tab");
+    }
+  });
+
 test("typing names a new object @webkit-desktop", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await start(page);

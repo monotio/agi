@@ -67,6 +67,16 @@ async function inReach(controls: Locator, least = { width: FINGER, height: FINGE
   }
 }
 
+/** Add › Door on the open LOGIC, up to the box to draw over the running game. */
+async function drawDoor(page: Page): Promise<Locator> {
+  await openPart(page, "room:1:logic", ".monaco-editor");
+  await page.getByTestId("room-actions-menu").tap();
+  await page.getByRole("menuitem", { name: "Door", exact: true }).tap();
+  const overlay = page.getByTestId("guided-placement");
+  await expect(overlay).toBeVisible();
+  return overlay;
+}
+
 const bar = (page: Page) => page.getByRole("navigation", { name: "App options" });
 
 for (const size of UPRIGHT)
@@ -149,6 +159,43 @@ test.describe("844×390 @phone", () => {
   });
 });
 
+for (const size of [UPRIGHT[0], SIDEWAYS])
+  test.describe(`${size.width}×${size.height} @phone`, () => {
+    test.use({ viewport: size });
+
+    test("a door is drawn from the picture's bottom edge, with Done and Cancel under it", async ({
+      page,
+    }) => {
+      await openStarter(page);
+      const overlay = await drawDoor(page);
+      const done = overlay.getByRole("button", { name: "Done", exact: true });
+      await inReach(done);
+      await inReach(overlay.getByRole("button", { name: "Cancel", exact: true }));
+      // The picture is 160 by 168 cells, one text row down on a screen of 200 lines. WebKit tells
+      // the page whole pixels only, so a press lands on the first whole pixel of its cell.
+      const game = (await overlay.boundingBox())!;
+      const at = (x: number, y: number) =>
+        [
+          Math.ceil(game.x + (x * game.width) / 160),
+          Math.ceil(game.y + ((y + 8) * game.height) / 200),
+        ] as const;
+      await page.mouse.move(...at(60, 167));
+      await page.mouse.down();
+      await page.mouse.move(...at(100, 160), { steps: 4 });
+      await page.mouse.up();
+      await done.tap();
+      const form = page.getByTestId("workspace-guided-form");
+      await form.getByText("Exact numbers", { exact: true }).tap();
+      for (const [label, cell] of [
+        ["X", "60"],
+        ["Y", "160"],
+        ["Right", "100"],
+        ["Bottom", "167"],
+      ] as const)
+        await expect.soft(form.getByLabel(label, { exact: true }), label).toHaveValue(cell);
+    });
+  });
+
 test.describe("every action", () => {
   test.use({ viewport: UPRIGHT[0] });
 
@@ -187,6 +234,26 @@ test.describe("every action", () => {
     // The save state is a small word by the game's name, and still opens History.
     await page.getByTestId("workspace-saved").tap();
     await expect(page.getByRole("complementary", { name: "History" })).toBeVisible();
+  });
+
+  test("in Play the game keeps its name beside changes that wait, in the same two rows", async ({
+    page,
+  }) => {
+    await openStarter(page);
+    const play = page.getByRole("radio", { name: "Play", exact: true });
+    await play.tap();
+    const height = (await page.locator(".play-bar").boundingBox())!.height;
+    await page.getByRole("radio", { name: "Create", exact: true }).tap();
+    await page.getByTestId("workspace-parts").tap();
+    await page.getByRole("button", { name: "Add an object", exact: true }).tap();
+    const waiting = page.getByTestId("workspace-pending");
+    await expect(waiting).toBeVisible();
+    await play.tap();
+    await expect(waiting).toBeVisible();
+    await expect(page.getByTestId("workspace-update")).toBeVisible();
+    const title = bar(page).getByRole("heading", { name: "My adventure" });
+    expect((await title.boundingBox())!.width).toBeGreaterThanOrEqual(72);
+    expect((await page.locator(".play-bar").boundingBox())!.height).toBe(height);
   });
 
   test("a long launch name leaves the game its own name", async ({ page }) => {

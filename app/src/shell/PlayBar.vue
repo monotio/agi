@@ -427,6 +427,34 @@ const shortcutsBlocked = computed(
     flex-basis: 100%;
     gap: 0;
   }
+  /* What waits takes the room's place under the game's name, so the name keeps its width. */
+  .play-bar:not(.play-bar--create) .play-bar__nav:has(.play-bar__pending) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+  .play-bar:not(.play-bar--create) .play-bar__nav:has(.play-bar__pending) > * {
+    grid-row: 1 / 3;
+  }
+  .play-bar:not(.play-bar--create) .play-bar__nav:has(.play-bar__pending) .play-bar__title {
+    display: contents;
+  }
+  .play-bar:not(.play-bar--create) .play-bar__nav:has(.play-bar__pending) .play-bar__subtitle {
+    display: none;
+  }
+  .play-bar:not(.play-bar--create) .play-bar__nav:has(.play-bar__pending) .play-bar__game {
+    grid-area: 1 / 2;
+    align-self: end;
+  }
+  .play-bar:not(.play-bar--create) .play-bar__nav:has(.play-bar__pending) .play-bar__pending {
+    grid-area: 2 / 2;
+    align-self: start;
+  }
+  .play-bar:not(.play-bar--create) .play-bar__nav:has(.play-bar__pending) .play-bar__actions {
+    grid-area: 3 / 1 / 4 / -1;
+  }
+  .play-bar:not(.play-bar--create) .play-bar__nav:has(.play-bar__pending) :deep(.ui-seg__item) {
+    padding-inline: var(--space-3);
+  }
 }
 /* A phone in Create has one row. The save state stands under the game's name: a dot while a note
    shares the line, and always its words when something is wrong. */
