@@ -62,6 +62,8 @@ This release is about not losing work.
   your last visit.
 - An edit made while a game closes is saved. If the browser refuses it, the game
   stays open and says so.
+- When a game stops on an error, such as an exit to a room nobody has built,
+  **Resume** opens your progress from before the error.
 - **Undo** and **Redo** pressed while an update saves now run after it.
 - Opening Create while the game is saving keeps the last moments of play.
 - Create opens games that list a few missing resources, such as King’s Quest IV.
