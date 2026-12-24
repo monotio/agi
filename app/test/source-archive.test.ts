@@ -129,6 +129,27 @@ test("every LOGIC of the bundled tutorial keeps its text", async () => {
   assert.match(src.get("src/logic0.txt")!, /#define C_MENU 200/);
 });
 
+test("a LOGIC of an earlier release that is too full for today's compiler keeps its text", async () => {
+  const source = `${"if (have.key() || (isset(f1) && isset(f2))) { v3 = 4; }\n".repeat(3300)}${"v4 = 5;\n".repeat(1000)}`;
+  const dictionary = new Map<string, number>();
+  assert.throws(() => assembleLogic(source, { profile, dictionary }), /length limit/);
+  const container = createContainer();
+  container.putFile("WORDS.TOK", buildWordsTok([]));
+  container.putResource(
+    "logic",
+    0,
+    assembleLogic(source, { profile, dictionary, repeatTests: true }).payload,
+  );
+  const src = await assertCompiles(
+    stored({
+      files: Object.fromEntries(container.files),
+      workspace: writeProjectWorkspace({ "logic:0": source, bindings: "{}" }),
+    }),
+    { repeatTests: true },
+  );
+  assert.ok(src.get("src/logic0.txt")!.endsWith(source));
+});
+
 const ROOMS = 250;
 function largeProject(): CachedGameData {
   const words = Array.from({ length: 400 }, (_, i) => ({ word: `word${letters(i)}`, id: 300 + i }));

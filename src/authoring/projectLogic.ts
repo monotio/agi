@@ -74,12 +74,25 @@ export function compileProjectLogic(
     const isStored = ({ payload }: AssembleResult) =>
       stored
         ? payload.length === stored.length && payload.every((byte, at) => byte === stored[at])
-        : fnv1a32(payload) === storedHash;
-    let assembly = assemble(false);
-    if ((stored ?? storedHash) !== undefined && !isStored(assembly)) {
-      const earlier = assemble(true);
-      if (isStored(earlier)) assembly = earlier;
+        : storedHash !== undefined && fnv1a32(payload) === storedHash;
+    // Either form can be too long for a LOGIC where the other one fits.
+    const attempt = (repeatTests: boolean): AssembleResult | AssemblerError => {
+      try {
+        return assemble(repeatTests);
+      } catch (error) {
+        if (error instanceof AssemblerError) return error;
+        throw error;
+      }
+    };
+    let assembly = attempt(false);
+    if (
+      (stored ?? storedHash) !== undefined &&
+      (assembly instanceof AssemblerError || !isStored(assembly))
+    ) {
+      const earlier = attempt(true);
+      if (!(earlier instanceof AssemblerError) && isStored(earlier)) assembly = earlier;
     }
+    if (assembly instanceof AssemblerError) throw assembly;
     return {
       assembly: {
         ...assembly,

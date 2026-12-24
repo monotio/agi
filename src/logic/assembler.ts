@@ -507,9 +507,10 @@ function emitTest(
   dictionary: ReadonlyMap<string, number>,
   profile: AgiProfile,
   start = e.position,
+  budget = e.lowering,
 ): void {
   const once = !e.repeatTests && consumes(test);
-  const clauses = toClauses(test, stmt.tok, e.lowering, once);
+  const clauses = toClauses(test, stmt.tok, budget, once);
   const asked = clauses.flatMap(({ lits }) => lits.map(({ cond }) => cond));
   // One that would be asked again, or after a test written behind it, needs an if of its own.
   let furthest = -1;
@@ -523,7 +524,9 @@ function emitTest(
     test.parts.forEach((part, i) => {
       const settles = test.type === "or" && i < test.parts.length - 1;
       const next = settles ? [] : no;
-      emitTest(e, stmt, part, next, dictionary, profile, start);
+      // The whole test has paid for its parts, so a LOGIC may hold as many rules as it could before.
+      const paid = new LoweringBudget(stmt.tok);
+      emitTest(e, stmt, part, next, dictionary, profile, start, paid);
       if (!settles) return;
       yes.push(e.jump(stmt));
       for (const at of next) e.land(at);
