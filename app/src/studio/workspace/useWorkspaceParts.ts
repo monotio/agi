@@ -887,6 +887,13 @@ export function useWorkspaceParts(input: {
       } else rows.push({ name: "Object", startingRoom: 0 });
       edit(key, JSON.stringify(rows));
       openPart(key);
+      // As with the table's own Add object, typing names the new row.
+      if (group === "OBJECTS")
+        documentLocation.value = {
+          key,
+          row: rows.length - 1,
+          serial: (documentLocation.value?.serial ?? 0) + 1,
+        };
       return;
     }
     if (group === "SHARED LOGIC") {
