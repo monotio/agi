@@ -234,8 +234,8 @@ describe("the measured envelope tables (docs/fidelity.md, sound player audit)", 
     }
   });
 
-  it("3.002.102 and 3.002.149 follow the measured 78-entry v3 envelope", () => {
-    for (const id of ["3.002.102", "3.002.149"] as const) {
+  it("every PC 3.x profile, King's Quest IV's included, fades along the 78-entry v3 envelope", () => {
+    for (const id of ["3.002.086", "3.002.102", "3.002.149"] as const) {
       const sound = player(id, 1, 120, 0x90);
       const at = new Map(EXPECTED["3.002"]!);
       for (let tick = 1; tick <= 78; tick++) {
@@ -278,6 +278,21 @@ describe("the measured envelope tables (docs/fidelity.md, sound player audit)", 
           );
         }
       }
+    }
+  });
+
+  it("a game saved mid-note under the shorter envelope resumes on the longer one", () => {
+    // Saves made through 1.3.4 hold 3.002.086 positions in the 68-entry table. Each is a
+    // position in the 78-entry table too, and the note still ends on its own tick: a duration
+    // of 120 loads on tick 1 and completes on tick 121.
+    for (let tick = 1; tick <= 70; tick++) {
+      const before = player("2.936", 1, 120, 0x90);
+      for (let t = 0; t < tick; t++) before.tick(true, 3);
+      const resumed = player("3.002.086", 1, 120, 0x90);
+      resumed.restore(before.snapshot());
+      let last = tick + 1;
+      while (!resumed.tick(true, 3).complete) last++;
+      assert.equal(last, 121, `saved at tick ${tick}`);
     }
   });
 

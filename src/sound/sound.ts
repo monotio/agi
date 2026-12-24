@@ -60,10 +60,9 @@ const DEFAULT_ENVELOPE_TABLE: readonly number[] = [
 ];
 
 /**
- * The decay envelope executed on MH1 3.002.107 and GR1 3.002.149 — 77 steps,
- * a slower decay, same 0x80 hold sentinel (docs/fidelity.md, sound audit).
- * Selected through `AgiProfile.soundEnvelope`; unmeasured common-family
- * profiles keep the 2.917 table.
+ * The decay envelope of every PC 3.002 build — 77 steps, a slower decay, same
+ * 0x80 hold sentinel (docs/fidelity.md, sound audit). Selected through
+ * `AgiProfile.soundEnvelope`.
  */
 const V3_ENVELOPE_TABLE: readonly number[] = [
   -2, -3, -2, -1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3,

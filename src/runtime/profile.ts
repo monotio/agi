@@ -172,10 +172,8 @@ type SoundProfile =
 
 /**
  * The measured decay-envelope shape for the "common" sound family
- * (docs/fidelity.md, "Original sound player audit"): the 68-entry table
- * executed on KQ1 2.917, or the 78-entry table executed on MH1 3.002.107 and
- * GR1 3.002.149. Unmeasured common-family profiles keep the 2.917 table —
- * the audit does not license extending the v3 shape to them.
+ * (docs/fidelity.md, "Original sound player audit"): the 68-entry table that
+ * every 2.9xx overlay holds, or the 78-entry table of every 3.002 overlay.
  *
  * For the "amiga" family the field selects between the two observed data
  * hunks: KQ2 2.176's signed attack curve ("amiga-2.176") and the shared
@@ -831,6 +829,7 @@ const BASE_V3: AgiProfile = {
   menuInteractionGate: true,
   patternProfile: "v3-center-row",
   saveBlock3Xor: true,
+  soundEnvelope: "3.002",
 };
 
 /**
@@ -1034,9 +1033,6 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
     releaseGateClearAction: true,
     directionLoops: "four-or-more-f20",
     priorityTableScanStart: 167,
-    // MH1 3.002.107's measured envelope; the conformance matrix promotes that
-    // build to this profile (docs/fidelity.md, sound player audit).
-    soundEnvelope: "3.002",
   },
   // version_profiles.md "AGI 3.002.149 profile"; conformance matrix two-column tables.
   "3.002.149": {
@@ -1056,8 +1052,6 @@ export const PROFILES: Readonly<Record<ProfileId, AgiProfile>> = {
     timedPrintClearsV21: true,
     directionLoops: "four-or-more-f20",
     roomAliases: null,
-    // GR1 3.002.149's measured envelope (docs/fidelity.md, sound player audit).
-    soundEnvelope: "3.002",
   },
   // Amiga "Sierra" 2.082 (SQ1 Amiga): 161 action slots through 0xa0, 19
   // condition slots through 0x12 behind an inclusive 0x13 bound, one-byte

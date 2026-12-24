@@ -483,8 +483,8 @@ Advanced… → Sound chip**.
   and opening the save or restore selector all stop the sound first.
 - Clearing flag 9 (sound on) stops the tune at the next tick rather than muting
   it.
-- Notes fade through an attenuation envelope. KQ1 2.917 uses a 68-step envelope;
-  the measured v3 builds use a slower 78-step one. The volume adjustment in v23
+- Notes fade through an attenuation envelope: 68 steps in the 2.903 to 2.936
+  builds, a slower 78 steps in every 3.002 build. The volume adjustment in v23
   applies only while the envelope is still moving, and its arithmetic is signed
   byte arithmetic, including overflow into neighbouring register bits.
 - A rest note (tone 0) makes the original emit zero bytes to the chip. The
@@ -3004,13 +3004,29 @@ execution confirms the effect. With duration 120, control 0x90, device 1, v23=3:
 Noise-only duration 2, tone 0xe001, control 0xf0 and v23=3 emits attenuation
 0xf0 in every measured original, versus 0xf3 in the pre-audit engine.
 
+The other builds with this player hold one of the same two tables. Starting a
+sound loads the table's address into four channel pointers
+(`mov ax,table / mov di,pointers / mov cx,4 / rep stosw`), and the bytes there,
+through the 128, are identical to KQ1's or to MH1's (static reading):
+
+| Build                | `mov ax,table` | Table (DS) | AGIDATA.OVL | Same bytes as |
+| -------------------- | -------------- | ---------- | ----------- | ------------- |
+| PQ1 2.903            | 0x7edd         | 0x178c     | `df46a3f1…` | KQ1           |
+| MUMG 2.915           | 0x7edc         | 0x17ae     | `067bf5c9…` | KQ1           |
+| KQ3 2.936, SQ2 2.936 | 0x7fb7         | 0x17b8     | `b145061a…` | KQ1           |
+| KQ4 3.002.086        | 0x83f6         | 0x1828     | `9738d643…` | MH1           |
+| DEMOPAC4 3.002.102   | 0x840e         | 0x183a     | `1251a536…` | MH1           |
+
+KQ4's player (`0x845b` on) is MH1's instruction for instruction over 260
+instructions; only addresses differ.
+
 **Engine mapping:** the interpreter profile selects the envelope, and that
-selection sets both playback and snapshot index bounds. KQ1's shape is
-preserved; the measured v3 families are mapped explicitly rather than replacing
-every common-profile table. v23 applies inside the active-envelope/non-hold
-branch; the later Tandy adjustment branch is unchanged. Tests cover the table
-above and snapshot restoration across ticks 67/68 and 77/78. Broader profile
-claims need additional evidence. The v3 expectation was observed failing on KQ1,
+selection sets both playback and snapshot index bounds. Every PC 3.002 profile
+uses the 78-entry table and the other profiles of this player the 68-entry one.
+v23 applies inside the active-envelope/non-hold branch; the later Tandy
+adjustment branch is unchanged. Tests cover the table above and snapshot restoration across ticks 67/68 and 77/78. A session saved on
+3.002.086 while a note faded under the shorter table goes on from the same step
+of the longer one. The v3 expectation was observed failing on KQ1,
 exposing this real profile distinction; the final profile-specific probe passes
 all three.
 
