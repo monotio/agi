@@ -121,6 +121,7 @@ test("the judge asks the other company's model one question at a time", async (t
   for (const { model, body } of run.asked) {
     assert.equal(body.match(/\? yes: /g)?.length, 1, "one question in a request");
     assert.match(body, /iVBORw0KGgo/, "the picture goes with it");
+    assert.doesNotMatch(body, /"text":""/, "Claude refuses an empty text");
     assert.match(body, /"max_(output_)?tokens":4000\b/);
     assert.ok(["claude-sonnet-5-6", "gpt-6.2-sol"].includes(model));
   }
