@@ -42,7 +42,7 @@ export function openDatabase(): Promise<IDBDatabase> {
           ? new Error(
               "Your projects were saved by a newer version of this app. Reload the page to update it.",
             )
-          : request.error,
+          : storageError(request.error),
       );
     };
   });
@@ -68,7 +68,7 @@ export class StorageFullError extends DOMException {
   }
 }
 
-/** Every storage write rejects with this, so no reader has to know the browser's error names. */
+/** Opening and every write reject with this, so no reader has to know the browser's error names. */
 export function storageError<T>(error: T): T | StorageFullError {
   return error instanceof DOMException && error.name === "QuotaExceededError"
     ? new StorageFullError()
