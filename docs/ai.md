@@ -78,6 +78,8 @@ The same conversation follows you between Play and Create.
   rules. Private project backups keep the chats. When you open a Project file, its chats are in the
   list and the agent starts a new one. A conversation that is too long for the model offers
   **Continue in new chat**, which takes the edits and a summary along.
+- With an **Images** key in AI settings, the agent can draw a room as an image and trace it into a
+  PICTURE with its priority, and build a four-direction walk from one sheet of artwork.
 - Attach reference images for rooms and actors. The agent gets a thumbnail of each and looks closer
   at the parts it needs.
 - Preview the game's sounds as WAV clips.

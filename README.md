@@ -9,7 +9,7 @@ This AGI is Sierra's
 behind King's Quest, Space Quest and Leisure Suit Larry, rebuilt from scratch. Play the classics
 from your own copies, build a game by hand, or describe an adventure and play it while an AI agent
 builds the world around you. Everything you make is a real AGI game that you can inspect, download
-and play again. The [feature list](docs/features.md) shows what's built, on one page.
+and play again.
 
 ![The same Knight's Trial brief drawn by five models, from Claude Opus 5.5 to GPT-6 Luna, with what each cost](docs/media/genesis-castles.png)
 
@@ -183,7 +183,9 @@ interpreters' machine code was read, and often run with controlled inputs. That 
 2.089 to 3.002.149, the Amiga and the Apple IIgs. Each finding is written down with its evidence and
 held in place by a test. Some gaps remain: the fidelity notes'
 [coverage table](docs/fidelity.md#coverage) lists the evidence behind each aspect and what is still
-missing. Full-game walkthroughs of thirteen games replay keystroke by keystroke.
+missing. The evidence so far comes from the original programs and from comparisons under the MAME
+emulator; nothing has been measured on the original machines yet. Full-game walkthroughs of thirteen
+games replay keystroke by keystroke.
 [Interpreter compatibility](docs/fidelity.md) tells the whole story.
 
 The engine is a TypeScript AGI interpreter with no runtime dependencies. It reads AGI v2 and v3

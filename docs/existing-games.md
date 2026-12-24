@@ -29,7 +29,8 @@ beside Interpreter. Try another one if text, timing or the hero's walking looks 
 ## Read its LOGIC
 
 A finished game holds LOGIC as numbers for the computer, so the app turns it back into text you can
-read. The names and comments its author wrote are gone. This is how you find your way:
+read. Unchanged, it turns back into the same code. The names and comments its author wrote are gone.
+This is how you find your way:
 
 - `f30` is flag 30, a switch. `v9` is variable 9, a number. `o0` is always the hero. When you work
   out what one means, name it in **Game state** in the parts list. You can use that name in the
