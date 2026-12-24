@@ -648,7 +648,7 @@ const status = computed(() => {
     <PaletteStrip
       v-if="workspaceFocus"
       :value="color"
-      @choose="color = $event"
+      @choose="color = $event as number"
       class="view-workspace-palette"
       data-testid="view-palette"
     />

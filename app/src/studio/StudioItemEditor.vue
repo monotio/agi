@@ -12,7 +12,6 @@ import {
 import { priorityForY } from "../../../src/runtime/priority.ts";
 import { SCREEN_HEIGHT } from "../../../src/types.ts";
 import { DEFAULT_BAND } from "./studioTools.ts";
-import StudioValuePicker from "./StudioValuePicker.vue";
 import { explain } from "./studioTerms.ts";
 import { keyLabel } from "../ui/keyLabel.ts";
 import { CONTROL_VALUES } from "./studioView.ts";
@@ -20,7 +19,7 @@ import type { StudioEditing } from "./useStudioEditing.ts";
 
 /**
  * The inspector's editor for the selected item, at its essentials: its kind
- * and Lock, its art colour and its priority (each checked against the lens
+ * and Lock, its priority (checked against the lens
  * locks; a locked one says so), and its actions: Duplicate, Delete, Earlier and
  * Later in the draw order, and Ungroup for an item grouped here. Its
  * points wait under Details (StudioItemPoints.vue). Every change is one
@@ -28,21 +27,16 @@ import type { StudioEditing } from "./useStudioEditing.ts";
  */
 const {
   item,
-  visual,
   priority,
   locks,
   edit,
   grouped = false,
 } = defineProps<{
   item: PictureItem;
-  /** The one colour the item draws, null when it draws none, undefined for several. */
-  visual: number | null | undefined;
+  /** The one priority the item draws, null when it draws none, undefined for several. */
   priority: number | null | undefined;
-  /** Why each plane's value is locked now, or null when it is open. */
-  locks: {
-    visual: string | null;
-    priority: string | null;
-  };
+  /** Why the priority is locked now, or null when it is open. */
+  locks: { priority: string | null };
   edit: StudioEditing;
   /** The item was grouped here: Ungroup gives its parts back. */
   grouped?: boolean;
@@ -109,24 +103,6 @@ const penReason = computed(
           <UiExplain v-bind="explain('item-lock')" />
         </span>
       </div>
-    </section>
-
-    <section class="item-editor__sec" data-role="visual">
-      <h3>
-        Visual pen
-        <em v-if="locks.visual" class="item-editor__lock"
-          ><UiIcon name="lock" :size="12" />locked</em
-        >
-        <em v-else-if="visual === undefined">mixed</em>
-      </h3>
-      <StudioValuePicker
-        plane="visual"
-        label="Visual colour"
-        :value="visual"
-        :disabled="locks.visual !== null || item.locked"
-        :title="locks.visual ?? undefined"
-        @pick="edit.setColour('visual', $event)"
-      />
     </section>
 
     <section class="item-editor__sec" data-role="priority">

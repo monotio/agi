@@ -1,5 +1,5 @@
-import { computed, type Ref } from "vue";
-import type { TimelineEntry } from "../../../src/studio/pictureQuery.ts";
+import { computed, ref, watch, type Ref } from "vue";
+import type { PicturePlane, TimelineEntry } from "../../../src/studio/pictureQuery.ts";
 import type { StudioEditing } from "./useStudioEditing.ts";
 import { isDrawingTool, type CurrentValues, type StudioTool } from "./studioTools.ts";
 import { tickFor, type StudioLens } from "./studioView.ts";
@@ -26,6 +26,9 @@ export function useStudioPalette(options: {
   setValues: (patch: Partial<CurrentValues>) => void;
   frozen: () => boolean;
 }) {
+  /** The plane the colour row offers: the lens's own until the other swatch is pressed. */
+  const plane = ref<PicturePlane>(options.lens.value);
+  watch(options.lens, (lens) => (plane.value = lens));
   const context = computed(() =>
     paletteContext(options.tool.value, options.lens.value, options.selected()),
   );
@@ -55,22 +58,22 @@ export function useStudioPalette(options: {
       options.editing.say({ tone: "warn", text: "Select a shape in Items to recolour it." });
       return;
     }
-    const lens = options.lens.value;
-    const plane = lens === "visual" ? "visual" : "priority";
-    const value = patch[plane];
+    const value = patch[plane.value];
     if (value === undefined || value === "band") return;
     const missing = options.editing.targets.value.find(
-      (item) => drawn(item.id, plane).length === 0,
+      (item) => drawn(item.id, plane.value).length === 0,
     );
-    if (missing) {
+    // One shape without a visual colour takes the one picked, so Off can be taken back.
+    const takes = plane.value === "visual" && options.editing.targets.value.length === 1;
+    if (missing && value !== null && !takes) {
       const reason =
-        lens === "visual"
+        plane.value === "visual"
           ? "has no visual colour. Select a shape with visual colour to recolour it."
           : "has no priority. Give it a Priority pen in the Inspector, or select a shape with one.";
       options.editing.say({ tone: "warn", text: `${options.editing.name(missing)} ${reason}` });
       return;
     }
-    options.editing.setColour(plane, value);
+    options.editing.setColour(plane.value, value);
   }
-  return { context, values, choose };
+  return { context, plane, values, choose };
 }

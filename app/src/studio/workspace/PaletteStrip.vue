@@ -1,37 +1,59 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import type { PicturePlane } from "../../../../src/studio/pictureQuery.ts";
 import { paletteCss, useGamePalette } from "../../render/useGamePalette.ts";
 import { EGA_COLOUR_NAMES } from "../../../../src/studio/itemGroups.ts";
-import type { paletteContext } from "../useStudioPalette.ts";
 import { CONTROL_VALUES, priorityMeaning } from "../studioView.ts";
+
+type Choice = number | null | "band";
 const {
-  context = undefined,
+  plane = "visual",
   value,
+  full = false,
+  band = undefined,
   disabled = false,
 } = defineProps<{
-  context?: ReturnType<typeof paletteContext>;
-  value: number | null | "band" | undefined;
+  plane?: PicturePlane;
+  value: Choice | undefined;
+  /** PICTURE's row: Off comes last, and a narrow editor shows the choices in two rows. */
+  full?: boolean;
+  /** The band under the cursor, when new shapes may match it. */
+  band?: number | undefined;
   disabled?: boolean;
 }>();
-const emit = defineEmits<{ choose: [value: number] }>();
+const emit = defineEmits<{ choose: [value: Choice] }>();
 const palette = useGamePalette();
-const state = computed(() => context ?? { action: "draw", lens: "visual" });
+interface Option {
+  readonly value: Choice;
+  readonly label: string;
+  readonly text: string;
+  readonly colour?: number;
+}
 /**
- * Visual offers the 16 colours. Priority offers the four control lines
- * (wall, gate, trigger, water), then the priority bands 4–15, each marked
- * with the colour the canvas paints it in.
+ * Visual offers the 16 colours. Priority offers the band under the cursor, the
+ * four control lines (wall, gate, trigger, water), then the priority bands
+ * 4–15, each marked with the colour the canvas paints it in.
  */
-const options = computed(() => {
-  if (state.value.lens === "visual")
-    return Array.from({ length: 16 }, (_, value) => ({
-      value,
-      colour: value,
-      label: `Colour ${value}: ${EGA_COLOUR_NAMES[value]}`,
-      text: "",
-    }));
+const options = computed<Option[]>(() => {
+  const off: Option[] = full
+    ? [{ value: null, label: `Off: draw no ${plane === "visual" ? "colour" : plane}`, text: "Off" }]
+    : [];
+  if (plane === "visual")
+    return [
+      ...Array.from({ length: 16 }, (_, value) => ({
+        value,
+        colour: value,
+        label: `Colour ${value}: ${EGA_COLOUR_NAMES[value]}`,
+        text: "",
+      })),
+      ...off,
+    ];
   return [
+    ...(band === undefined
+      ? []
+      : [{ value: "band", label: `Match the band here: ${band}`, text: "here" } as const]),
     ...CONTROL_VALUES.map((control) => ({
-      value: control.value as number,
+      value: control.value,
       colour: control.colour,
       label: `${control.name}: ${control.help}`,
       text: String(control.value),
@@ -42,30 +64,36 @@ const options = computed(() => {
       label: `Priority ${k + 4}: ${priorityMeaning(k + 4)}`,
       text: String(k + 4),
     })),
+    ...off,
   ];
 });
+const mark = (option: Option) =>
+  option.colour === undefined
+    ? undefined
+    : plane === "visual"
+      ? { background: paletteCss(palette.value, option.colour) }
+      : { "--mark": `var(--agi-${option.colour})` };
 function key(event: KeyboardEvent, index: number): void {
   const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
   if (!offset || disabled) return;
   event.preventDefault();
-  const next = options.value[(index + offset + options.value.length) % options.value.length]!;
-  emit("choose", next.value);
-  (event.currentTarget as HTMLElement).parentElement
-    ?.querySelector<HTMLElement>(`[data-colour="${next.value}"]`)
-    ?.focus();
+  const next = (index + offset + options.value.length) % options.value.length;
+  emit("choose", options.value[next]!.value);
+  const cells = (event.currentTarget as HTMLElement).parentElement?.querySelectorAll("button");
+  cells?.[next]?.focus();
 }
 </script>
 <template>
-  <div class="workspace-palette" :class="{ 'is-contextual': context !== undefined }">
+  <div class="workspace-palette" :class="{ 'is-full': full, 'has-band': band !== undefined }">
     <div
       class="workspace-palette__choices"
-      :class="`is-${state.lens}`"
+      :class="`is-${plane}`"
       role="radiogroup"
-      :aria-label="state.lens === 'visual' ? 'Palette' : 'Priority'"
+      :aria-label="plane === 'visual' ? 'Palette' : 'Priority'"
     >
       <button
         v-for="(option, index) in options"
-        :key="option.value"
+        :key="String(option.value)"
         type="button"
         role="radio"
         :aria-checked="value === option.value"
@@ -78,13 +106,9 @@ function key(event: KeyboardEvent, index: number): void {
         :aria-label="option.label"
         :title="option.label"
         :disabled
-        :data-colour="option.value"
-        :class="{ 'is-band-start': state.lens !== 'visual' && option.value === 4 }"
-        :style="
-          state.lens === 'visual'
-            ? { background: paletteCss(palette, option.colour) }
-            : { '--mark': `var(--agi-${option.colour})` }
-        "
+        :data-colour="option.value ?? 'off'"
+        :class="{ 'is-word': option.colour === undefined }"
+        :style="mark(option)"
         @click="emit('choose', option.value)"
         @keydown="key($event, index)"
       >
@@ -98,36 +122,30 @@ function key(event: KeyboardEvent, index: number): void {
   display: flex;
   justify-content: center;
   align-items: center;
-  height: 36px;
   box-sizing: border-box;
   min-width: 0;
-  padding: var(--space-1) var(--space-3);
+  padding: var(--space-3);
 }
 .workspace-palette__choices {
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: var(--space-1);
-  width: 100%;
-  max-width: 480px;
-}
-.workspace-palette:not(.is-contextual) {
-  height: auto;
-  padding: var(--space-3);
-}
-.workspace-palette:not(.is-contextual) .workspace-palette__choices {
-  width: auto;
-  max-width: none;
   gap: var(--space-2);
 }
-.workspace-palette:not(.is-contextual) button {
-  flex: none;
-  width: 24px;
+.workspace-palette.is-full {
+  flex: 1;
+  padding: 0;
+}
+.is-full .workspace-palette__choices {
+  display: grid;
+  flex: 1;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(22px, 32px);
+  justify-content: start;
+  gap: var(--space-1);
 }
 button {
-  flex: 1 1 24px;
-  min-width: 0;
-  max-width: 32px;
+  width: 24px;
   height: 24px;
   padding: 0;
   border: 1px solid var(--hairline-strong);
@@ -137,12 +155,17 @@ button {
   font: var(--text-xs) var(--font-mono);
   cursor: pointer;
 }
-/* Priority values keep their number readable over a strip of the canvas colour. */
-.is-priority button {
-  box-shadow: inset 0 -4px 0 0 var(--mark);
+.is-full button {
+  width: auto;
+  min-width: 0;
 }
-.is-priority .is-band-start {
-  margin-left: var(--space-2);
+button.is-word {
+  color: var(--ink-2);
+  font: var(--text-2xs) var(--font-sans);
+}
+/* Priority values keep their number readable over a strip of the canvas colour. */
+.is-priority button:not(.is-word) {
+  box-shadow: inset 0 -4px 0 0 var(--mark);
 }
 button[aria-checked="true"] {
   outline: 2px solid var(--ink);
@@ -151,5 +174,21 @@ button[aria-checked="true"] {
 button:disabled {
   opacity: 0.35;
   cursor: not-allowed;
+}
+/* Nine to a row: eight values, with the band here before them or Off after them. */
+@container palette-row (max-width: 800px) {
+  .is-full .workspace-palette__choices {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(9, minmax(0, 40px));
+    gap: var(--space-2) var(--space-1);
+  }
+  .is-full button:last-child {
+    grid-column: 9;
+  }
+  .is-full:not(.has-band) button:last-child {
+    grid-row: 1 / 3;
+    height: auto;
+    align-self: stretch;
+  }
 }
 </style>

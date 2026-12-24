@@ -172,6 +172,19 @@ it("with nothing selected a colour is the next shape's, whichever tool is held",
   }
 });
 
+it("one shape loses its colour to Off and takes the next colour picked", () => {
+  const s = setup("visual", ["a"]);
+  try {
+    s.palette.choose({ visual: null });
+    assert.equal(s.draft.compiled.value.visual[20 * 160 + 10], 15);
+    assert.equal(s.palette.values.value.visual, null);
+    s.palette.choose({ visual: 4 });
+    assert.equal(s.draft.compiled.value.visual[20 * 160 + 10], 4);
+    assert.equal(s.draft.history.value.past.length, 2);
+  } finally {
+    s.stop();
+  }
+});
 it("the current selection colour creates no extra History step", () => {
   const s = setup("visual", ["a"]);
   try {

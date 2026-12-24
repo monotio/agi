@@ -30,7 +30,7 @@ import type { LessonSession } from "../lessons/lessonCheck.ts";
 import LessonCard from "../lessons/LessonCard.vue";
 import { useStudioLesson } from "../lessons/useStudioLesson.ts";
 import UiSegmented from "../ui/UiSegmented.vue";
-import PaletteStrip from "./workspace/PaletteStrip.vue";
+import StudioCurrentValues from "./StudioCurrentValues.vue";
 import { useStudioPalette } from "./useStudioPalette.ts";
 import DrawOrderScrubber from "./DrawOrderScrubber.vue";
 import StandInProbe from "./StandInProbe.vue";
@@ -912,11 +912,16 @@ function onKeyup(event: KeyboardEvent): void {
     "
   >
     <div class="studio__scrubber studio__palette-row">
-      <PaletteStrip
-        :context="palette.context.value"
-        :value="lens === 'visual' ? palette.values.value.visual : palette.values.value.priority"
-        :disabled="frozen()"
-        @choose="palette.choose(lens === 'visual' ? { visual: $event } : { priority: $event })"
+      <StudioCurrentValues
+        v-model:plane="palette.plane.value"
+        :lens
+        :unlocks
+        :values="palette.values.value"
+        :palette-action="palette.context.value.action"
+        :frozen="frozen()"
+        :cursor-y="tools.cursor.value?.y"
+        @values="palette.choose"
+        @unlocks="(next) => (unlocks = next)"
       />
       <DrawOrderScrubber
         v-model="playhead"
@@ -1020,20 +1025,13 @@ function onKeyup(event: KeyboardEvent): void {
     <StudioToolRail
       :tool="tools.tool.value"
       class="studio__rail"
-      :active
       :frozen="frozen()"
       :probe-active="standIn.active.value"
       :probe-available="views.length > 0"
       :lens
-      :unlocks
-      :values="palette.values.value"
-      :palette-action="palette.context.value.action"
-      :cursor-y="tools.cursor.value?.y"
       :doors-editable="logic.editable.value"
       @update:tool="pickTool"
       @probe="standIn.toggle()"
-      @values="palette.choose"
-      @unlocks="(next) => (unlocks = next)"
     />
     <main class="studio__frame">
       <div
@@ -1241,7 +1239,6 @@ function onKeyup(event: KeyboardEvent): void {
           <StudioItemEditor
             v-else-if="editing.editable.value"
             :item="editing.editable.value"
-            :visual="single('visual')"
             :priority="single('priority')"
             :locks="itemLocks"
             :edit="editing"
@@ -1275,7 +1272,6 @@ function onKeyup(event: KeyboardEvent): void {
           >
             <h3>Priority for all <UiExplain v-bind="explain('priority')" /></h3>
             <StudioValuePicker
-              plane="priority"
               label="Priority for all"
               :value="single('priority')"
               :disabled="itemLocks.priority !== null"
@@ -1362,7 +1358,7 @@ function onKeyup(event: KeyboardEvent): void {
 .studio {
   position: relative;
   display: grid;
-  container-type: inline-size;
+  container: studio / inline-size;
   /* Rows: the meta strip, the tool and view options, the canvas (which takes
      what's left), the palette and draw order, then the status bar, which is
      28px and grows to fit its controls. The canvas keeps a floor because the
@@ -1539,6 +1535,7 @@ function onKeyup(event: KeyboardEvent): void {
 }
 .studio__palette-row {
   display: grid;
+  container: palette-row / inline-size;
   min-width: 0;
 }
 .studio__side {
@@ -1575,7 +1572,7 @@ function onKeyup(event: KeyboardEvent): void {
   display: none;
 }
 @media (min-width: 601px) {
-  @container (max-width: 760px) {
+  @container studio (max-width: 760px) {
     .studio__palette-row :deep(.scrubber) {
       grid-template-columns: auto minmax(96px, 1fr);
       gap: var(--space-1) var(--space-2);
