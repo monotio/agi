@@ -50,6 +50,11 @@ import { buildView, parseView, type BuildViewInput } from "../view/view.ts";
 import { validateAuthoringState, type AuthoringState } from "./authoringState.ts";
 import { buildObjectFile, readInventoryObjects } from "./inventory.ts";
 import { captureProjectBuild } from "./projectBuild.ts";
+import {
+  checkProjectDocumentKey,
+  readProjectDocumentKey,
+  type ProjectDocumentKey,
+} from "./projectDocumentKey.ts";
 import { compileProjectLogic } from "./projectLogic.ts";
 
 type DocumentContent = string | Uint8Array;
@@ -129,42 +134,7 @@ export function isCompiledProjectDocuments(value: ProjectDocumentsCompile): bool
   return compiledProjects.has(value);
 }
 
-type DocumentKey =
-  | { readonly type: "resource"; readonly kind: ResourceKind; readonly num: number }
-  | { readonly type: "words" }
-  | { readonly type: "inventory" }
-  | { readonly type: "bindings" }
-  | { readonly type: "metadata" };
-
-const RESOURCE_DOCUMENT = /^(logic|picture|view|sound):(0|[1-9]\d{0,2})$/;
-
-function classifyDocumentKey(key: string): DocumentKey {
-  if (/^attachment:[a-f0-9]{64}$/.test(key) || key === "images") return { type: "metadata" };
-  const resource = RESOURCE_DOCUMENT.exec(key);
-  if (resource) {
-    const num = Number(resource[2]);
-    if (num > 255) throw new Error(`Invalid project document: ${key}`);
-    return { type: "resource", kind: resource[1] as ResourceKind, num };
-  }
-  switch (key) {
-    case "words":
-      return { type: "words" };
-    case "inventory":
-      return { type: "inventory" };
-    case "bindings":
-      return { type: "bindings" };
-    case "notes":
-    case "world":
-    case "tests":
-    case "references":
-    case "music":
-      return { type: "metadata" };
-    default:
-      throw new Error(`Invalid project document: ${key}`);
-  }
-}
-
-function describeKey(key: DocumentKey): string {
+function describeKey(key: ProjectDocumentKey): string {
   switch (key.type) {
     case "resource":
       return `${key.kind.toUpperCase()} ${key.num}`;
@@ -614,7 +584,7 @@ interface CompileContext {
 
 /** The one compile path shared by source verification and image building. */
 function compileTextDocument(
-  key: Extract<DocumentKey, { type: "resource" | "words" | "inventory" }>,
+  key: Extract<ProjectDocumentKey, { type: "resource" | "words" | "inventory" }>,
   text: string,
   context: CompileContext,
 ): Uint8Array {
@@ -764,14 +734,8 @@ export function readProjectDocuments(input: ReadProjectDocumentsInput): ProjectD
 
   for (const key of Object.keys(input.sources ?? {}).sort()) {
     const source = input.sources![key]!;
-    let target: DocumentKey;
-    try {
-      target = classifyDocumentKey(key);
-    } catch {
-      diagnostics.push({ key, message: "Claimed source has no playable document." });
-      continue;
-    }
-    if (target.type === "bindings" || target.type === "metadata") {
+    const target = readProjectDocumentKey(key);
+    if (target === undefined || target.type === "bindings" || target.type === "metadata") {
       diagnostics.push({ key, message: "Claimed source has no playable document." });
       continue;
     }
@@ -844,7 +808,7 @@ export function compileProjectDocuments(
   // Detached, fully classified desired set — unknown keys and content types fail.
   const documents = new Map<string, DocumentContent>();
   for (const [key, content] of Object.entries(input.documents)) {
-    classifyDocumentKey(key);
+    checkProjectDocumentKey(key);
     if (typeof content !== "string" && !(content instanceof Uint8Array))
       throw new Error(`Invalid project document ${key}: content must be text or bytes.`);
     documents.set(key, content instanceof Uint8Array ? new Uint8Array(content) : content);
@@ -962,7 +926,7 @@ export function compileProjectDocuments(
   const desired = new Map<string, { kind: ResourceKind; num: number; payload: Uint8Array }>();
   const sources: Record<string, string> = {};
   for (const [key, content] of documents) {
-    const documentKey = classifyDocumentKey(key);
+    const documentKey = checkProjectDocumentKey(key);
     if (documentKey.type !== "resource") continue;
     const { kind, num } = documentKey;
     let payload: Uint8Array;
