@@ -510,9 +510,10 @@ function walkRig(
     runner?: (input: RouteWorkerInbound) => Promise<RouteTestResult>;
     liveState?: () => Promise<LiveGameState | null>;
     currentSource?: () => string | undefined;
+    files?: ReadonlyMap<string, Uint8Array>;
   } = {},
 ) {
-  const files = roomGame();
+  const files = options.files ?? roomGame();
   const resources = { files: Object.fromEntries(files), profile: DEFAULT_V2_PROFILE };
   const source: StudioRoomSource = studioRoomSource(resources, 1, ROOMS, undefined, {
     authoring: { version: 1, bindings: {}, world: { rooms: {}, facts: {}, quests: {} } },
@@ -607,6 +608,20 @@ describe("the room logic draft", () => {
       await nextTick();
       assert.equal(logic.source.value, edited);
       assert.equal(logic.dirty.value, false);
+    } finally {
+      rig.stop();
+    }
+  });
+
+  it("knows a new door in a game that lists a LOGIC it does not have", () => {
+    const files = new Map(roomGame());
+    const directory = new Uint8Array(files.get("LOGDIR")!);
+    directory.set([0x30, 0, 0], 9 * 3); // LOGIC 9 points to missing VOL.3.
+    files.set("LOGDIR", directory);
+    const rig = walkRig({ files });
+    try {
+      assert.equal(rig.walk.addDoor({ x1: 122, y1: 124, x2: 133, y2: 130 }), true);
+      assert.equal(rig.walk.selectedDoor.value?.contract?.status, "compiled");
     } finally {
       rig.stop();
     }

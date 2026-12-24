@@ -932,6 +932,26 @@ test("a finished turn's adopt keeps a live map edit the turn never touched", asy
   assert.equal(live.authoring.world.rooms["4"], undefined);
 });
 
+test("a turn cannot commit a LOGIC it made unreadable, and one the game never had stays as it is", async () => {
+  const { changedResources, forkAgentState } = await import("../src/agent/sessionState.ts");
+  const live = createAgentSessionState();
+  live.container.putResource(
+    "logic",
+    1,
+    assembleLogic("return;", { dictionary: new Map() }).payload,
+  );
+  /** Point a LOGIC at VOL.3, which the game does not have. */
+  const lose = (state: typeof live, logic: number) =>
+    state.container.files.get("LOGDIR")!.set([0x30, 0, 0], logic * 3);
+  lose(live, 9);
+  const staged = forkAgentState(live);
+  const view = buildView({ loops: [{ cels: [{ width: 1, height: 1, pixels: [1] }] }] });
+  staged.container.putResource("view", 1, view);
+  assert.deepEqual(changedResources(live, staged), [{ kind: "view", num: 1, payload: view }]);
+  lose(staged, 1);
+  assert.throws(() => changedResources(live, staged), /invalid or removed logic 1/);
+});
+
 test("adoptAuthoredData verifies the adopted revision and leaves the hold for the caller", async () => {
   const session = new AgentSession(
     { provider: "stub", model: "offline-stub", apiKey: "" },

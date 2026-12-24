@@ -5,7 +5,7 @@ import { readProjectWorkspace } from "./projectWorkspace.ts";
 import { readBindingsDocument } from "./projectDocuments.ts";
 import { disassembleLogic } from "../logic/disassembler.ts";
 import { parseWordsTok } from "../logic/words.ts";
-import { openContainer } from "../container/container.ts";
+import { openContainer, readableResources } from "../container/container.ts";
 import { detectProfile, type ProfileId } from "../runtime/profile.ts";
 
 export function readProjectLanguageInput(input: {
@@ -26,10 +26,8 @@ export function readProjectLanguageInput(input: {
   const state = input.project?.authoringState;
   let bindings = state?.["authoring"] ? validateAuthoringState(state["authoring"]).bindings : {};
   const sources: Record<string, string> = {};
-  for (let num = 0; num < 256; num++) {
-    const payload = container.getResource("logic", num);
-    if (payload) sources[`logic:${num}`] = disassembleLogic(payload, { profile, dictionary });
-  }
+  for (const [num, payload] of readableResources(container, "logic"))
+    sources[`logic:${num}`] = disassembleLogic(payload, { profile, dictionary });
   const claims = (
     state?.["sources"] as { logics?: readonly (readonly [number, string])[] } | undefined
   )?.logics;
