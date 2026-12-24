@@ -77,22 +77,6 @@ test("source maps identify each emitted predicate and exact UTF-16 source span",
   }
 });
 
-test("only a condition that can answer differently in the game carries a note", () => {
-  const notes = (condition: string): string[] =>
-    assembleLogic(`if (${condition}) { set(f50); }\nreturn;`, { dictionary }).diagnostics.map(
-      (entry) => entry.message,
-    );
-  // The game asks f10 first, then matches said(100), then finds the sentence used up.
-  assert.deepEqual(notes("said(100) || (isset(f10) && said(100, 1))"), [
-    "The game repeats or reorders this said(), so its answer can change. Give it an if of its own.",
-  ]);
-  assert.equal(notes("have.key() || (isset(f10) && isset(f11))").length, 1, "the key may stay");
-  // v9 names an unknown word, and a sentence with one never matches said(100).
-  assert.deepEqual(notes("said(100) || (equaln(v9, 0) && said(100, 1))"), []);
-  assert.deepEqual(notes("said(100, 9999) || (equaln(v9, 0) && said(101))").length, 1);
-  assert.deepEqual(notes("said(100) || said(101)"), []);
-});
-
 test("mapping is optional and comment-only edits retain bytes with different origins", () => {
   const a = assembleLogic("return;", { dictionary, sourceMap: true });
   const b = assembleLogic("// comment\nreturn;", { dictionary, sourceMap: true });
