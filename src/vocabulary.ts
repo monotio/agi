@@ -646,7 +646,7 @@ export const VOCABULARY = {
   autoApprove: {
     id: "autoApprove",
     label: "Apply changes automatically",
-    help: "Game changes and new tests go in at once. Changes to your existing tests still wait for Apply.",
+    help: "Changes go in without asking. Some still wait for Apply, such as changes to your own tests.",
     technical: "",
   },
   reject: {
@@ -724,7 +724,7 @@ export const VOCABULARY = {
   proposeChanges: {
     id: "proposeChanges",
     label: "Propose changes",
-    help: "Offers changes for review. Auto-approve applies game edits and new tests. Existing test edits need review.",
+    help: "Shows changes and waits for Apply. “Apply changes automatically” lets most of them in without asking.",
     technical: "The active host decides admission.",
   },
   withdrawChanges: {

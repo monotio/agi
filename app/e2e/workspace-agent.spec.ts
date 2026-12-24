@@ -286,7 +286,7 @@ for (const size of [{ width: 1440, height: 900 }]) {
     await expect(page.getByTestId("agent-auto-approve")).toBeVisible();
     await expect(page.getByTestId("agent-auto-approve")).toHaveAttribute("aria-checked", "true");
     await expect(page.getByTestId("agent-auto-approve")).toContainText(
-      "Game changes and new tests go in at once. Changes to your existing tests still wait for Apply.",
+      "Changes go in without asking. Some still wait for Apply, such as changes to your own tests.",
     );
     await page.evaluate(() => {
       const panel = document.querySelector("[data-testid=workspace-agent-panel]")!;
