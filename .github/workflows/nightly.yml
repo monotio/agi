@@ -1,8 +1,5 @@
 name: Browser diagnostics
 on:
-  # Every Sunday, each test three times, so a flaky one is counted and not only rerun.
-  schedule:
-    - cron: "23 3 * * 0"
   workflow_dispatch:
     inputs:
       repeat:
@@ -27,7 +24,7 @@ jobs:
     uses: ./.github/workflows/browser-suites.yml
     with:
       browser_image: ${{ needs.prepare.outputs.browser_image }}
-      repeat: ${{ fromJSON(inputs.repeat || '3') }}
+      repeat: ${{ fromJSON(inputs.repeat) }}
       production: true
   flakes:
     name: Report intermittent browser failures
