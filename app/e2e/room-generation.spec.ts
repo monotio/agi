@@ -1,7 +1,7 @@
 import { expect, test } from "./test.ts";
 import type { Request } from "@playwright/test";
 import { providerReply } from "../../test/provider-stream.ts";
-import { textHook, workspaceSaved } from "./engineProbe.ts";
+import { openWorldMap, openWorldRoom, textHook, workspaceSaved } from "./engineProbe.ts";
 import { openGame, roomReply, walkEast } from "./roomGenerationShared.ts";
 
 for (const size of [
@@ -122,6 +122,80 @@ for (const mode of ["Play", "Create"] as const) {
     }
   });
 }
+
+for (const [width, height, tag] of [
+  [1280, 720, "@webkit-desktop"],
+  [390, 844, "@phone"],
+] as const)
+  test(`Back and the arrow stay in the game while a room is built or waits ${width} ${tag}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await openGame(page, "Play");
+    const address = new URL(page.url()).hash;
+    let requests = 0;
+    // The answer never comes, so the room is built until it is stopped.
+    await page.route("**/api/openai/v1/responses", () => {
+      requests++;
+    });
+    await walkEast(page);
+    await expect.poll(() => requests).toBe(1);
+    const stays = page.getByTestId("room-stays");
+    const staysFor = async (reason: string) => {
+      for (const leave of [
+        () => page.goBack(),
+        () => page.getByTestId("btn-exit").click(),
+      ] as const) {
+        await leave();
+        await expect(stays).toHaveText(reason);
+        await expect.poll(() => new URL(page.url()).hash).toBe(address);
+        await expect(page.getByTestId("room-generation")).toBeVisible();
+        await stays.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(stays).toHaveCount(0);
+      }
+    };
+    await staysFor("The Agent is still working. Try again when it finishes.");
+    await expect(page.getByTestId("room-generation-stop")).toBeVisible();
+    await page.getByTestId("room-generation-stop").click();
+    await expect(page.getByTestId("room-generation-continue")).toBeVisible();
+    await staysFor("The next room is waiting for you. Finish or discard it, then leave.");
+    await page.goBack();
+    await expect(stays).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath(`room-stays-${width}.png`) });
+    await page.getByTestId("room-generation-discard").click();
+    await expect(page.getByTestId("room-generation")).toBeHidden();
+    await page.goBack();
+    await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
+    await expect(stays).toHaveCount(0);
+    expect(requests).toBe(1);
+  });
+
+test("Back over the World map says that its room is still being built, and leaves the map open @webkit-desktop", async ({
+  page,
+}) => {
+  await openGame(page, "Play");
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/openai/v1/responses", (route) =>
+    release.promise.then(() => route.fulfill(roomReply("built"))),
+  );
+  await openWorldMap(page, "create");
+  const map = page.getByTestId("world-map");
+  await openWorldRoom(map, 2);
+  await map.getByTestId("map-build-room").click();
+  await expect(map.getByTestId("map-build-room")).toHaveText("Building…");
+  await page.goBack();
+  const stays = page.getByTestId("room-stays");
+  await expect(stays).toHaveText("The Agent is still working. Try again when it finishes.");
+  // On the top layer, or the map would cover it.
+  expect(await stays.evaluate((note) => note.matches(":popover-open"))).toBe(true);
+  await expect(map).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("room-stays-map.png") });
+  release.resolve();
+  await expect(map.getByTestId("map-build-room")).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
+  await expect(map).toBeHidden();
+});
 
 test("leaving the page while a room is built asks first", async ({ page }) => {
   await openGame(page, "Create");

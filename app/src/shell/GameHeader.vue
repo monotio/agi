@@ -238,11 +238,25 @@ function onExportAgiZip(kind: DownloadKind): void {
 }
 
 const ejectBusy = ref(false);
+/** Why a room that AI makes keeps the player in the game (unsavedRoom). */
+const ROOM_STAYS = {
+  building: "The Agent is still working. Try again when it finishes.",
+  waiting: "The next room is waiting for you. Finish or discard it, then leave.",
+};
+const roomStays = ref("");
+const roomStaysNote = useTemplateRef("roomStaysNote");
+// On the top layer, so it also shows over the World map, whose build this may be about.
+watch(roomStays, () => (roomStaysNote.value?.$el as HTMLElement | undefined)?.togglePopover(true), {
+  flush: "post",
+});
 async function onEjectGame(
   leave: "save" | "abandonUnsaved" | "abandonHistory" = "save",
   retry = false,
 ): Promise<void> {
   if (ejectBusy.value) return;
+  const room = engine.unsavedRoom();
+  roomStays.value = room ? ROOM_STAYS[room] : "";
+  if (room) return;
   ejectBusy.value = true;
   if (!retry) ejectRefusal.value = "";
   historyExit.value = false;
@@ -300,6 +314,7 @@ watch(
     if (phase !== "running") {
       historyStartOver.value = false;
       ejectRefusal.value = "";
+      roomStays.value = "";
     }
   },
 );
@@ -497,6 +512,17 @@ async function onRecordSave(): Promise<void> {
     @trigger-key="triggerKey"
     @start-walkthrough="onStartWalkthrough"
   />
+  <UiToast
+    v-if="roomStays"
+    ref="roomStaysNote"
+    popover="manual"
+    dismissible
+    timed
+    class="room-stays"
+    data-testid="room-stays"
+    @dismiss="roomStays = ''"
+    >{{ roomStays }}</UiToast
+  >
   <!-- Short notes stand over the workspace and take no room from it. -->
   <div v-if="state.copyCreated || recordResult" class="short-notes-anchor">
     <div class="short-notes">
@@ -924,6 +950,12 @@ a.publisher:hover > span {
    Only in-flow notices reserve space between the bar and the game. */
 .shell-notices:has(> :not(dialog)) {
   padding: var(--space-2) var(--space-4);
+}
+/* Under the bar, where the arrow is. */
+.room-stays {
+  inset: calc(var(--space-9) + var(--space-3)) var(--space-3) auto;
+  margin: 0 auto;
+  background: var(--surface-2);
 }
 .short-notes-anchor {
   position: relative;

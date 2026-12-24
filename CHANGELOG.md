@@ -45,7 +45,8 @@ on a phone.
   makes a room, the tab it is made in keeps the game.
 - Home’s main button continues a new game you have not played yet, and your own
   games offer **Edit**.
-- The browser’s Back button leaves a game for Home and saves first.
+- The browser’s Back button leaves a game for Home and saves first. While AI makes
+  a room, Back and the arrow stay in the game and say why.
 - Tab goes to the game in Create, as in Play. Shift+Tab leaves the game.
 - A new object starts nowhere until you give it a place.
 - In PC games, a click closes the Inventory when it only lists what you carry.
