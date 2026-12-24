@@ -12,6 +12,7 @@ import {
   waitForRoom,
   workspaceSaved,
 } from "./engineProbe.ts";
+import { DEADLINES } from "./deadlines.ts";
 import { expect, reviewShot, test } from "./test.ts";
 
 /**
@@ -20,7 +21,11 @@ import { expect, reviewShot, test } from "./test.ts";
  * that no invisible step was left.
  */
 
+const phase = (page: Page) => page.evaluate(() => window.__AGI_STATE__?.phase);
+
 async function home(page: Page): Promise<void> {
+  // Home's cards can still be on the page while a game loads.
+  await expect.poll(() => phase(page)).toBe("idle");
   await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
   await expect(page.getByTestId("create-adventure-disclosure")).not.toHaveAttribute("open");
   await expect.poll(() => new URL(page.url()).hash).toBe("");
@@ -28,7 +33,8 @@ async function home(page: Page): Promise<void> {
 
 async function leavesTheSite(page: Page): Promise<void> {
   await page.goBack();
-  expect(page.url()).toBe("about:blank");
+  // The app's own step Home can still be landing, so read where the browser ends.
+  await expect.poll(() => page.url()).toBe("about:blank");
 }
 
 const mode = (page: Page, name: "Play" | "Create") =>
@@ -133,6 +139,125 @@ test("Back goes from Create to Play and then Home, also after a reload @webkit-d
   await waitForRoom(page, 1, { coldBoot: true });
   await page.goBack();
   await home(page);
+  // Home was reloaded too: Forward still knows the game.
+  await page.reload();
+  await expect(savedGameCard(page, "Adventure Department")).toBeVisible();
+  await page.goForward();
+  await expect(page).toHaveURL(/#play\//);
+  await waitForRoom(page, 1, { coldBoot: true });
+  await page.goBack();
+  await home(page);
+  await leavesTheSite(page);
+});
+
+test("a reload while Create still opens adds no step to the history @webkit-desktop", async ({
+  page,
+}) => {
+  await playTutorial(page);
+  // Safari stops this file as the page goes, so Create fails to open in the page that is leaving.
+  const fetching = Promise.withResolvers<void>();
+  await page.route("**/worker/projectAdmission.ts*", () => fetching.resolve(), { times: 1 });
+  await mode(page, "Create").click();
+  await fetching.promise;
+  await page.reload();
+  await waitForRoom(page, 1, { coldBoot: true });
+  await expect(page).toHaveURL(/#create\//);
+  await expect(mode(page, "Create")).toHaveAttribute("aria-checked", "true");
+  await page.goBack();
+  await expect(page).toHaveURL(/#play\//);
+  await expect(mode(page, "Play")).toHaveAttribute("aria-checked", "true");
+  await page.goBack();
+  await home(page);
+  await leavesTheSite(page);
+});
+
+test("the address follows the game again after a reload that was cancelled", async ({ page }) => {
+  await playTutorial(page);
+  const asked = page.waitForEvent("dialog");
+  await page.evaluate(() => {
+    window.addEventListener("beforeunload", (event) => event.preventDefault(), { once: true });
+    setTimeout(() => location.reload());
+  });
+  const question = await asked;
+  expect(question.type()).toBe("beforeunload");
+  await question.dismiss();
+  await mode(page, "Create").click();
+  await expect(page.getByTestId("parts-list")).toBeVisible();
+  await expect(page).toHaveURL(/#create\//);
+  await page.goBack();
+  await expect(page).toHaveURL(/#play\//);
+  await page.goBack();
+  await home(page);
+  await leavesTheSite(page);
+});
+
+/** Hold a game while it loads. The first function waits for that, the second lets the game run. */
+async function holdLoading(page: Page) {
+  const gate = Promise.withResolvers<void>();
+  await page.route("**/engine.worker.ts*", async (route) => {
+    await gate.promise;
+    await route.continue();
+  });
+  return {
+    loading: () => expect.poll(() => phase(page), { timeout: DEADLINES.project }).toBe("loading"),
+    release: () => gate.resolve(),
+  };
+}
+
+test("Back while the game loads after a reload goes Home @webkit-desktop", async ({ page }) => {
+  await playTutorial(page);
+  const game = await holdLoading(page);
+  await page.reload();
+  await game.loading();
+  await page.goBack();
+  game.release();
+  await home(page);
+  await leavesTheSite(page);
+});
+
+test("Back while the game loads goes from Create to Play @webkit-desktop", async ({ page }) => {
+  await playTutorial(page);
+  await mode(page, "Create").click();
+  await expect(page.getByTestId("parts-list")).toBeVisible();
+  const game = await holdLoading(page);
+  await page.reload();
+  await game.loading();
+  await page.goBack();
+  game.release();
+  await expect(mode(page, "Play")).toHaveAttribute("aria-checked", "true");
+  await expect(page).toHaveURL(/#play\//);
+  await page.goBack();
+  await home(page);
+  await leavesTheSite(page);
+});
+
+test("Back right after Forward goes Home again @webkit-desktop", async ({ page }) => {
+  await playTutorial(page);
+  await page.goBack();
+  await home(page);
+  const game = await holdLoading(page);
+  await page.goForward();
+  await game.loading();
+  await page.goBack();
+  game.release();
+  await home(page);
+  await leavesTheSite(page);
+});
+
+test("Back at once after Forward goes Home again @webkit-desktop", async ({ page }) => {
+  await playTutorial(page);
+  await page.goBack();
+  await home(page);
+  const game = await holdLoading(page);
+  // Pressed from the page, Back comes while the game's saved position is still being read.
+  await page.evaluate(() => {
+    addEventListener("popstate", () => history.back(), { once: true });
+    history.forward();
+  });
+  await game.loading();
+  await expect.poll(() => new URL(page.url()).hash).toBe("");
+  game.release();
+  await home(page);
   await leavesTheSite(page);
 });
 
@@ -181,6 +306,26 @@ test("the arrow leaves no step behind for Back", async ({ page }) => {
   await page.getByTestId("btn-exit").click();
   await home(page);
   await leavesTheSite(page);
+});
+
+test("the address stops naming the game as Home shows, so a reload stays there @webkit-desktop @phone", async ({
+  page,
+}) => {
+  await playTutorial(page);
+  const reloaded = page.waitForEvent("load");
+  await page.evaluate(() => {
+    new MutationObserver((_, watching) => {
+      if (!document.querySelector('[data-testid="saved-game-gallery"]')) return;
+      watching.disconnect();
+      sessionStorage.setItem("address as Home shows", location.hash);
+      location.reload();
+    }).observe(document.body, { subtree: true, childList: true });
+  });
+  await page.getByTestId("btn-exit").click();
+  await reloaded;
+  expect(await page.evaluate(() => sessionStorage.getItem("address as Home shows"))).toBe("");
+  await expect(savedGameCard(page, "Adventure Department")).toBeVisible();
+  await home(page);
 });
 
 test("a dialog about the game closes when Back leaves the game", async ({ page }) => {
