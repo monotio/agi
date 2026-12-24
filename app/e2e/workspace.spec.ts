@@ -485,6 +485,10 @@ for (const size of [{ width: 1440, height: 900 }]) {
     await shot("play");
     await page.getByTestId("btn-exit").click();
     await expect.poll(() => page.evaluate(() => window.__AGI_STATE__?.phase)).toBe("idle");
+    // Leaving goes back to Home's own step a moment later; an address typed before that is lost.
+    await expect
+      .poll(() => page.evaluate(() => (history.state as { stepsAdded: number }).stepsAdded))
+      .toBe(0);
     await page.goto("/#create-adventure");
     await page
       .getByTestId("create-adventure-disclosure")
