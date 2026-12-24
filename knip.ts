@@ -15,6 +15,7 @@ const config: KnipConfig = {
         // documented in docs/media/README.md, not package.json.
         "scripts/benchmark-media.ts",
         "scripts/capture-feedback.ts",
+        "scripts/generate-logic-cookbook.ts",
         "scripts/generate-logic-reference.ts",
         // Private-media comparison documented in docs/testing.md.
         "scripts/mame-diff.ts",

@@ -66,6 +66,8 @@ function slim(text: string, events = false): string {
 
 let runs = 0;
 for (const name of readdirSync(results).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+  // The prompt and tools that the reports name by hash.
+  if (/^agent-.*\.json$/.test(name)) cpSync(join(results, name), join(runsDir, name));
   if (!name.endsWith(".report.json")) continue;
   const stem = name.slice(0, -".report.json".length);
   if (!existsSync(join(results, `${stem}.resources`))) continue;

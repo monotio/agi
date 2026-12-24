@@ -222,6 +222,46 @@ test("a command submitted behind a waiting key runs after its own letters", () =
   assert.equal(game.line(), "sing", "the game's own echo stays on the line");
 });
 
+test("letters typed after a command stay on the line when the game reads that command", () => {
+  const game = parserGame();
+  game.cycle();
+  game.send({ type: "key", code: 13 });
+  game.cycle();
+  game.type("sing");
+  game.submit("sing");
+  game.send({ type: "edit", text: "g" });
+  const before = game.presentation.length;
+  game.cycle();
+  assert.deepEqual(game.windows(), ["Welcome", "Try LOOK"], "the command is sent once");
+  assert.equal(game.line(), "g", "the letter belongs to the next command");
+  assert.deepEqual(
+    game.presentation.slice(before).filter((m) => m.type === "inputEdit"),
+    [],
+    "the page keeps the letter it already shows",
+  );
+});
+
+test("two commands typed before the game reads either both run and leave the next letters", () => {
+  const game = parserGame();
+  game.cycle();
+  for (const command of ["sing", "dance"]) {
+    game.type(command);
+    game.submit(command);
+  }
+  game.type("lo");
+  const run: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    // The welcome window and each answer wait for one Enter.
+    game.send({ type: "key", code: 13 });
+    game.cycle();
+    game.cycle();
+    run.push(game.ctx.run.engine!.lastInputLine);
+  }
+  assert.deepEqual(run, ["sing", "dance", "dance"]);
+  assert.deepEqual(game.windows(), ["Welcome", "Try LOOK", "Try LOOK"]);
+  assert.equal(game.line(), "lo");
+});
+
 test("letters typed behind the key that leaves a room stay on the line in the next one", () => {
   const game = parserGame();
   game.cycle();
@@ -272,8 +312,20 @@ const WAITS: Record<string, { script: string; answers: (number | string)[] }> = 
   "a restart confirmation": { script: `restart.game();`, answers: [27] },
   "a quit confirmation": { script: `quit(0);`, answers: [27] },
 };
-for (const [label, { script, answers }] of Object.entries(WAITS))
-  test(`${label} can be answered while letters wait behind an unread key`, () => {
+/** What the game has not read yet when the player types on. */
+const UNREAD: Record<string, WorkerInbound[]> = {
+  "an unread key": [{ type: "key", code: 65 }],
+  "an unread command and key": [
+    { type: "edit", text: "" },
+    { type: "input", text: "sing" },
+    { type: "key", code: 65 },
+  ],
+};
+const WAIT_CASES = Object.entries(WAITS).flatMap(([label, wait]) =>
+  Object.entries(UNREAD).map(([unread, typed]) => ({ label, ...wait, unread, typed })),
+);
+for (const { label, script, answers, unread, typed } of WAIT_CASES)
+  test(`${label} can be answered while letters wait behind ${unread}`, () => {
     let now = 0;
     const { ctx, control } = workerHarness(
       gameContainer([
@@ -291,7 +343,7 @@ for (const [label, { script, answers }] of Object.entries(WAITS))
       ctx.fns.hostTick();
     };
     const letters = () => {
-      send({ type: "key", code: 65 });
+      for (const msg of typed) send(msg);
       send({ type: "edit", text: "a" });
     };
     const waiting = () =>

@@ -5,6 +5,8 @@ export default {
   forbidden: [
     {
       name: "engine-not-to-shell",
+      comment:
+        "app/src/engine/ works without the page around it. Pass the value in from the shell.",
       severity: "error",
       from: { path: "^app/src/engine/" },
       to: { path: "^app/src/shell/" },
@@ -15,6 +17,7 @@ export default {
       // a cycle closed by an `import type` edge is erased at compile time and
       // carries no module-init-order risk.
       name: "no-circular",
+      comment: "Move what both modules need into a third one, or use `import type` for a type.",
       severity: "error",
       from: { path: "^(?:src|app/src)/" },
       to: {
@@ -25,6 +28,7 @@ export default {
     {
       // AGENTS.md, Architecture rules: app/ imports src/, never the reverse.
       name: "src-not-to-app",
+      comment: "The engine never imports the app. Move the shared code to src/.",
       severity: "error",
       from: { path: "^src/" },
       to: { path: "^app/" },
@@ -34,6 +38,7 @@ export default {
       // runtime dependencies — no node:* core modules and no package imports;
       // platform access is injected. (Test/script folders live outside src/.)
       name: "src-no-platform-modules",
+      comment: "src/ has no dependencies. Take platform access as a parameter and pass it in.",
       severity: "error",
       from: { path: "^src/" },
       to: {
@@ -59,6 +64,8 @@ export default {
       // Studio callers in the lazy authoring stack use the same allowlist as
       // the emitted bundle check.
       name: "studio-reached-dynamically-only",
+      comment:
+        "Editor code loads when an editor opens. Use import(), or move the helper out of studio/.",
       severity: "error",
       from: {
         pathNot: [

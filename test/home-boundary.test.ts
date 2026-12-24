@@ -47,6 +47,14 @@ test("Home follows static chains from both roots and reports their paths", () =>
     allowed[0]!.dependencies.push({ resolved: deferred, dependencyTypes: [] });
     assert.deepEqual(homeBoundaryLeaks(allowed), [[HOME_ENTRY, deferred]]);
   }
+  // One wrong import is one line: what only the deferred module imports goes with it.
+  const nested = structuredClone(graph);
+  nested[3]!.dependencies.push({ resolved: "src/studio/vocabulary.ts", dependencyTypes: [] });
+  nested[4]!.dependencies = [];
+  assert.deepEqual(
+    homeBoundaryLeaks(nested).map((path) => path.at(-1)),
+    [deferred],
+  );
   assert.throws(() => homeBoundaryLeaks(graph.slice(1)), /Home root.*app\/src\/main\.ts/);
   assert.throws(() => homeBoundaryLeaks(graph.filter((m) => m.source !== presence)), /Home root/);
 });
@@ -118,6 +126,7 @@ test("the dependency reporter checks real Vue imports, re-exports and erased typ
     result = run();
     assert.equal(result.status, 1, result.stdout + result.stderr);
     assert.match(result.stdout, /src-no-platform-modules/);
+    assert.match(result.stdout, /pass it in/, "the report says what to do");
     assert.match(result.stdout, /Home static boundary passed/);
     // A hoisted app package is either unlisted or a dev dependency of the
     // engine package; neither classification may bypass engine isolation.

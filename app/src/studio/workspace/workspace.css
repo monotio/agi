@@ -41,29 +41,32 @@
 }
 /* The Agent sits beside the game and the editor, never over them. */
 .shell-body--workspace.agent-open:not(.shell-body--sheet) {
-  padding-right: min(var(--agent-drawer-w), 100vw);
+  --workspace-agent: min(var(--agent-drawer-w), 100vw);
+  padding-right: var(--workspace-agent);
 }
 .shell-body--workspace.shell-body--no-editor {
   grid-template-columns: var(--workspace-parts) minmax(0, 1fr) !important;
 }
-.workspace-inspector {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
+/* History and the inspector lie flush over the workspace's right edge, beside the Agent. */
+.shell-body .workspace-drawer.ui-sheet {
+  right: var(--workspace-agent, 0px);
   z-index: 5;
-  width: min(360px, 100%);
-  padding: var(--space-5);
-  box-sizing: border-box;
-  overflow: auto;
+  width: min(360px, 100% - var(--workspace-agent, 0px));
+  border-width: 0 0 0 1px;
+  border-radius: 0;
   background: var(--surface-1);
-  border-left: 1px solid var(--hairline);
-  box-shadow: var(--shadow-pop);
 }
-.workspace-inspector > header {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: var(--space-5);
+/* In use, they lie over the Agent's review too. */
+.shell-body .workspace-drawer.ui-sheet:focus-within {
+  z-index: calc(var(--z-dock) + 1);
+}
+.shell-body .workspace-drawer .ui-sheet__title {
+  font-size: var(--text-md);
+}
+.shell-body .workspace-drawer .ui-sheet__head {
+  padding: var(--space-5) var(--space-5) var(--space-2);
+  border: 0;
+  background: transparent;
 }
 .shell-body.is-resizing .play-area .game-surface {
   max-width: 100%;
@@ -165,6 +168,10 @@
   inset: 0;
   padding: 0 var(--space-3);
 }
+.ui-toast.workspace-other-tab {
+  max-width: none;
+  margin: var(--space-2) var(--space-3);
+}
 .workspace-stage-note {
   display: flex;
   align-items: center;
@@ -215,16 +222,25 @@ p.workspace-error,
   background: var(--warn-soft);
   font-size: var(--text-sm);
 }
-.workspace-build-error {
-  position: absolute;
-  right: var(--space-3);
-  bottom: calc(var(--space-3) + var(--space-7));
-  z-index: calc(var(--z-dock) - 1);
-  max-width: min(560px, calc(100% - var(--space-6)));
-  box-sizing: border-box;
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-pop);
+/* A refused update stands in the status bar, clear of the part that is open. */
+p.workspace-build-error {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0;
+  background: none;
+  font-family: var(--font-sans);
+  white-space: normal;
+}
+.workspace-status__left:has(.workspace-build-error) > :not(.workspace-build-error) {
+  display: none;
+}
+@media (pointer: fine) {
+  .workspace-build-error > .ui-btn.ui-btn--sm {
+    min-height: var(--control-h-xs);
+    padding-block: 0;
+  }
 }
 /* In Focus the way back to the game stands with the frame's controls, in the bar with the tabs. */
 .workspace-game-chip {
@@ -404,30 +420,6 @@ p.workspace-error,
   background: var(--ok);
 }
 
-.workspace-history header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.workspace-history h2 {
-  font: var(--weight-semibold) var(--text-md) / var(--leading) var(--font-sans);
-  margin: 0;
-}
-.workspace-history {
-  position: absolute;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  z-index: 3;
-  width: 360px;
-  max-width: 100%;
-  overflow: auto;
-  padding: var(--space-5);
-  box-sizing: border-box;
-  border-left: 1px solid var(--hairline);
-  background: var(--surface-1);
-  box-shadow: var(--shadow-pop);
-}
 .workspace-history p {
   color: var(--ink-2);
   font-size: var(--text-sm);
@@ -522,8 +514,11 @@ p.workspace-error,
   display: none;
 }
 
-/* Phones switch between editing and playtesting. */
-@media (max-width: 600px) {
+/* A phone, upright or held sideways, shows the editor or the game, under one row of tabs. */
+@media (max-width: 600px), (max-width: 959px) and (max-height: 440px) {
+  .shell-body--workspace {
+    --phone-views-w: 112px;
+  }
   :is(.in-game, .empty-project) .shell-body.shell-body--workspace.shell-body--create {
     grid-template-columns: minmax(0, 1fr) !important;
   }
@@ -534,32 +529,51 @@ p.workspace-error,
   .in-game .shell-body--workspace:not(.shell-body--no-editor),
   .in-game
     .shell-body--workspace.shell-body--stacked:not(.shell-body--no-editor):not(.shell-body--focus) {
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
   }
+  /* Edit and Game share the tabs' row. */
   .in-game .shell-body--workspace > .workspace-phone-toggle {
-    grid-column: 1;
-    grid-row: 1;
+    grid-area: 1 / 1;
+    justify-self: end;
+    z-index: 2;
     display: flex;
-    justify-content: center;
-    border-bottom: 1px solid var(--hairline);
+    width: var(--phone-views-w);
+    height: var(--control-h-touch);
   }
-  .in-game .shell-body--workspace:not(.shell-body--no-editor) > .play-area,
+  .workspace-phone-toggle > .ui-btn {
+    flex: 1;
+    min-height: 0;
+    padding: 0;
+    border-radius: 0;
+  }
+  .workspace-phone-toggle > [aria-pressed="true"] {
+    color: var(--ink);
+    background: var(--surface-3);
+  }
+  .in-game .shell-body--workspace:not(.shell-body--no-editor) > .play-area {
+    grid-area: 2 / 1;
+  }
   .in-game .shell-body--workspace > .workspace-editor,
   .in-game .shell-body--workspace.shell-body--focus > .workspace-editor {
-    grid-column: 1;
-    grid-row: 2;
+    grid-area: 1 / 1 / 3 / 2;
+    border: 0;
   }
   .in-game .shell-body--workspace > .workspace-splitter {
     display: none;
   }
-
   .workspace-editor__header {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    gap: 0;
+    height: var(--control-h-touch);
+    padding-right: var(--phone-views-w);
+    box-sizing: border-box;
   }
   .workspace-editor__header .project-tabs {
-    flex-basis: 100%;
+    align-self: stretch;
   }
-
+  .workspace-frame-controls {
+    padding: 0;
+  }
   :is(.in-game, .empty-project) .shell-body--workspace > .parts-list {
     position: absolute;
     top: 0;
@@ -572,6 +586,65 @@ p.workspace-error,
   :is(.in-game, .empty-project) .shell-body--workspace > .parts-list:not(.parts-list--open),
   .in-game .shell-body--workspace.shell-body--no-editor > .workspace-splitter {
     display: none;
+  }
+}
+/* Upright, what a thumb uses stands at the bottom: the part's actions, its status, the tools. */
+@media (max-width: 600px) {
+  :is(.shell, .empty-project):has(.play-bar--create) {
+    --phone-bar-h: calc(var(--control-h-touch) + env(safe-area-inset-bottom, 0px) + 1px);
+    --workspace-status-h: calc(36px + var(--phone-bar-h));
+    position: relative;
+    box-sizing: border-box;
+    padding-bottom: var(--phone-bar-h);
+  }
+  .workspace-editor > .workspace-context {
+    order: 1;
+    padding-block: 0;
+    border-width: 1px 0 0;
+  }
+  /* The tools' help is about keys; a phone's line has room for where you are. */
+  #workspace-status-left :is(.studio__hint, .view-studio__hint:not(.is-pen)) {
+    display: none;
+  }
+  .workspace-status__left {
+    flex-basis: auto;
+  }
+  .workspace-status__right {
+    flex: 0 100 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .workspace-editor > .workspace-status {
+    order: 2;
+  }
+  .workspace-context .workspace-guided__form {
+    top: auto;
+    bottom: calc(100% + var(--space-1));
+  }
+}
+/* Sideways there is width to spare: the part's actions stand beside the tabs. */
+@media (min-width: 601px) and (max-width: 959px) and (max-height: 440px) {
+  .workspace-editor__header .project-tabs {
+    flex: 0 1 38%;
+    margin-right: auto;
+  }
+  .shell-body .workspace-editor > .workspace-context:not(:has(.workspace-debug-controls)) {
+    position: absolute;
+    top: 0;
+    left: 38%;
+    right: calc(var(--phone-views-w) + var(--control-h-touch));
+    z-index: 2;
+    justify-content: flex-end;
+    height: calc(var(--control-h-touch) - 1px);
+    box-sizing: border-box;
+    border: 0;
+  }
+  .workspace-guided__form {
+    max-height: calc(100dvh - 130px);
+  }
+  /* PICTURE measures this height: its picture stands still while the rest scrolls. */
+  .workspace-editor__surface:has(> .studio) {
+    container-type: size;
   }
 }
 
@@ -620,7 +693,6 @@ p.workspace-error,
   top: var(--space-2);
   right: var(--space-2);
   z-index: var(--z-dock);
-  background: var(--surface-1);
 }
 .workspace-placement-preview {
   margin: 0;
@@ -652,4 +724,19 @@ p.workspace-error,
   padding: var(--space-3) var(--space-4);
   color: var(--ink-2);
   font-size: var(--text-sm);
+}
+/* Tables in EditorFrame. An editor overrides these with one class or scoped tag of its own. */
+:where(.editor-frame) table {
+  width: 100%;
+  border-collapse: collapse;
+}
+:where(.editor-frame) th {
+  color: var(--ink-3);
+  font: var(--weight-semibold) var(--text-xs) / var(--leading) var(--font-sans);
+  letter-spacing: var(--tracking-caps);
+  text-align: left;
+}
+:where(.editor-frame) :is(td, th) {
+  padding: var(--space-1) var(--space-3) var(--space-1) 0;
+  border-bottom: 1px solid var(--hairline);
 }

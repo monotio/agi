@@ -1,5 +1,5 @@
 import { test, expect } from "./test.ts";
-import { start, open } from "./pictureWorkspaceShared.ts";
+import { start, open, viewsSlider } from "./pictureWorkspaceShared.ts";
 import { workspaceDocument } from "./workspaceShared.ts";
 
 test("hero placement saves its released position and abandons a cancelled drag @webkit-desktop", async ({
@@ -139,7 +139,9 @@ test("another pointer cannot drop a figure's queued move or cancel its drag @web
   await start(page);
   await open(page, "part-room:8:picture:8");
   const studio = page.getByTestId("picture-studio").filter({ visible: true });
-  await studio.getByRole("slider", { name: "Views", exact: true }).evaluate((element) => {
+  await (
+    await viewsSlider(studio)
+  ).evaluate((element) => {
     (element as HTMLInputElement).value = "100";
     element.dispatchEvent(new Event("input", { bubbles: true }));
   });

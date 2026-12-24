@@ -3,7 +3,7 @@ import { expect, reviewShot, test } from "./test.ts";
 import type { Page } from "@playwright/test";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
-import { readGameZip } from "../src/archive/gameZip.ts";
+import { readGameZip, readZipEntries } from "../src/archive/gameZip.ts";
 import { testProjectId } from "../test/identity.ts";
 import {
   cacheGame,
@@ -291,7 +291,9 @@ test("Details checks an opening and changes the interpreter", async ({ page }) =
   await page.keyboard.press("Escape");
 });
 
-test("Download… offers the project file and the playable game", async ({ page }) => {
+test("Download… offers the project file, the playable game and the source files", async ({
+  page,
+}) => {
   await seedOwnedGame(page, "menu-download", "Menu download");
   const card = savedGameCard(page, "Menu download");
   await expect(card).toBeVisible();
@@ -334,8 +336,24 @@ test("Download… offers the project file and the playable game", async ({ page 
   expect(gameArchive.project).toBeUndefined();
 
   const third = await openGameDownload(page, card);
-  await page.keyboard.press("Escape");
+  const sourceButton = third.getByTestId("download-source-files");
+  await expect(sourceButton).toContainText("Source files");
+  await expect(sourceButton).toContainText(
+    "For other AGI tools. The playable game, with its LOGIC, words and objects as text.",
+  );
+  const sourcePending = page.waitForEvent("download");
+  await sourceButton.click();
+  const sourceDownload = await sourcePending;
+  expect(sourceDownload.suggestedFilename()).toBe("Menu download-source.zip");
   await expect(third).toBeHidden();
+  const source = await readZipEntries(
+    new Uint8Array(await readFile((await sourceDownload.path())!)),
+  );
+  expect(new TextDecoder().decode(source.get("SRC/LOGIC0.TXT"))).toContain("A quiet start.");
+
+  const fourth = await openGameDownload(page, card);
+  await page.keyboard.press("Escape");
+  await expect(fourth).toBeHidden();
   await expect(card.getByRole("button", { name: "Game actions", exact: true })).toBeFocused();
 });
 
@@ -379,6 +397,29 @@ test("a new game downloads under its own name, with no note about its starting c
   const downloading = page.waitForEvent("download");
   await dialog.getByTestId("export-library-game").click();
   expect((await downloading).suggestedFilename()).toBe("Who Me the quest-game.zip");
+});
+
+test("the source files of a game in Create keep the creator's own LOGIC text", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/");
+  await page.getByTestId("create-adventure-toggle").click();
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByTestId("local-create-title").fill("Open quest");
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await waitForRoom(page, 1);
+  await openGameOptions(page, "settings-menu");
+  await page.getByTestId("btn-download-game").click();
+  const dialog = page.getByTestId("settings-download-dialog");
+  const downloading = page.waitForEvent("download");
+  await dialog.getByTestId("download-source-files").click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("Open quest-source.zip");
+  await expect(dialog).toBeHidden();
+  const entries = await readZipEntries(new Uint8Array(await readFile((await download.path())!)));
+  const logic = new TextDecoder().decode(entries.get("SRC/LOGIC1.TXT"));
+  expect(logic).toMatch(/^#include "globals\.txt"\n/);
+  expect(logic).toContain("// On room entry, draw the clearing and place the hero.");
 });
 
 test("the in-game Settings sheet has one Download… opening the same dialog", async ({ page }) => {

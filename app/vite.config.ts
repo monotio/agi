@@ -487,12 +487,23 @@ function buildIdentity(): Plugin {
  * tests run, bundles again and reloads every open page, and module requests
  * already in flight fail with 504 Outdated Optimize Dep. A cache per port also
  * keeps two servers in one checkout, and the development server, from
- * replacing each other's files.
+ * replacing each other's files. No later run reads it, so the server removes it
+ * on the way out; Playwright stops the server with SIGTERM to leave time for that.
  */
 function testServerDependencies(): Plugin {
+  let enabled = false;
   return {
     name: "agi-test-server-dependencies",
     apply: "serve",
+    configResolved(config) {
+      enabled = config.mode === "test";
+    },
+    configureServer({ config }) {
+      if (!enabled) return;
+      process.once("exit", () => rmSync(config.cacheDir, { recursive: true, force: true }));
+      // Ctrl-C ends a process without its exit listeners.
+      process.once("SIGINT", () => process.exit(130));
+    },
     config(config, { mode }) {
       if (mode !== "test") return;
       return {

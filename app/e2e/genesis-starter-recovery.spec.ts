@@ -99,8 +99,9 @@ test("a refused genesis offers Open starter and opens a real editable starter pr
   // The key is disconnected before the click: recovery asks for none.
   await openAiSettings(page);
   const dialog = page.getByTestId("ai-settings-dialog");
-  await dialog.getByTestId("api-key-input").fill("");
-  await dialog.getByTestId("ai-settings-save").click();
+  await dialog.getByTestId("api-key-remove").click();
+  await expect(dialog.getByTestId("api-key-note")).toContainText("The key is removed");
+  await dialog.getByTestId("ai-settings-cancel").click();
   await expect(dialog).toBeHidden();
 
   await openStarter.click();

@@ -1287,7 +1287,7 @@ for (const order of ["current-first", "legacy-first"] as const)
       "pending version 0 is effectively legacy even without its optional flag",
     );
     const unstamped = await readGameZip(
-      unstampedArchive(buildPublicGameZip({ title: order, files })),
+      await unstampedArchive(buildPublicGameZip({ title: order, files })),
     );
     assert.equal(await addLibraryGame(unstamped, order, "zip", checked), legacyId);
     assert.equal(

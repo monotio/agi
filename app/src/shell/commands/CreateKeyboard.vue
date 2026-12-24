@@ -76,7 +76,6 @@ function context(): CommandContext {
 function blocksGame(event: KeyboardEvent): boolean {
   return (
     event.defaultPrevented ||
-    event.key === "Tab" ||
     context().dialogOpen ||
     zones.zoneFor(document.activeElement) !== "game"
   );

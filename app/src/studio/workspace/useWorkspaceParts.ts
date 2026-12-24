@@ -4,6 +4,7 @@ import { projectLabelContext, pictureRoomTitle } from "../../shell/projectLabelC
 import type { AuthoringState } from "../../../../src/authoring/authoringState.ts";
 import { gameRoomMenu } from "../../play/roomActionMenu.ts";
 import type { PlacementLine } from "../../../../src/authoring/roomPlacements.ts";
+import { namesItem } from "../../../../src/authoring/guidedProject.ts";
 import { lineOf } from "../../../../src/authoring/guidedSource.ts";
 import { computed, onScopeDispose, onWatcherCleanup, ref, shallowRef, watch } from "vue";
 import { readBindingsDocument } from "../../../../src/authoring/projectDocuments.ts";
@@ -21,6 +22,7 @@ import { useNodeThumbs } from "../../world/nodeThumbs.ts";
 import type { ScannedResources } from "../../world/useRoomMap.ts";
 import { parseWordsTok } from "../../../../src/logic/words.ts";
 import { roomPictureNumber } from "../logic/guided/guidedPreview.ts";
+import type { RoomActionKind } from "./guidedActions.ts";
 import { prepareWorkspaceAction, type WorkspaceAction } from "./workspaceGuided.ts";
 import { nextWordGroup } from "./wordGroups.ts";
 import {
@@ -93,9 +95,7 @@ export function useWorkspaceParts(input: {
     roomHint.value = room === undefined ? undefined : { key, room };
     if ((key === "words" || key === "inventory") && text(key) === undefined) edit(key, "[]\n");
     editor.open(key, intent);
-    if (window.innerWidth <= 600) {
-      editor.partsOpen.value = false;
-    }
+    if (editor.phoneFrame.value) editor.partsOpen.value = false;
   }
   /** Stage a new state name against the current project's complete working bindings. */
   async function nameState(input: StateBindingInput): Promise<StateBindingError | undefined> {
@@ -418,8 +418,10 @@ export function useWorkspaceParts(input: {
   }
   const labels = computed(() => {
     void revision.value;
+    // A name waiting for Update shows in the tab, as it does in the parts list.
+    const { bindings } = groupMetadata.value;
     return projectLabelContext(
-      snapshot.value?.documents() ?? {},
+      { ...snapshot.value?.documents(), ...(bindings ? { bindings } : {}) },
       engine.roomMap.resources.value.profile ?? undefined,
     );
   });
@@ -509,9 +511,13 @@ export function useWorkspaceParts(input: {
 
   const guidedKind = ref<WorkspaceAction["kind"]>();
   const guidedCommand = ref("");
+  /** Counts the actions added from the form, which starts empty after each. */
+  const guidedAdded = ref(0);
   watch(
     editor.selected,
-    () => {
+    (_key, left) => {
+      // A place that has been shown stays behind; coming back keeps the reader's own.
+      if (left === logicLocation.value?.key) logicLocation.value = undefined;
       guidedKind.value = undefined;
       guidedCommand.value = "";
     },
@@ -551,21 +557,22 @@ export function useWorkspaceParts(input: {
     window.addEventListener("keydown", keys);
     onWatcherCleanup(() => window.removeEventListener("keydown", keys));
   });
-  function pickRoomAction(kind: "door" | "response" | "place-ego" | "play-sound"): void {
+  function pickRoomAction(kind: RoomActionKind): void {
     const menu = gameRoomMenu.value;
     gameRoomMenu.value = undefined;
     if (!menu) return;
     openPart(`logic:${menu.room}`);
     guidedKind.value = kind;
   }
-  const unknownSentence = computed(() =>
-    engine.playerSentences.value.findLast(
-      (entry) => entry.unknown && entry.room === engine.roomMap.currentRoom.value,
-    ),
-  );
+  const unknownSentence = computed(() => {
+    const typed = engine.unknownSentence.value;
+    return typed?.room === engine.roomMap.currentRoom.value ? typed : undefined;
+  });
   const logicLocation = ref<{
     key: string;
     line: number;
+    /** How many lines an action just wrote there, to mark. */
+    lines?: number;
     serial: number;
     start?: number;
     end?: number;
@@ -615,6 +622,25 @@ export function useWorkspaceParts(input: {
         serial: (logicLocation.value?.serial ?? 0) + 1,
       };
     openPart(key);
+  }
+  /** Objects that lie in a room whose own LOGIC never names them: the game shows nothing there. */
+  const unseenObjects = computed(() => {
+    const bindings = readBindingsDocument(text("bindings") ?? "{}");
+    const rows = JSON.parse(text("inventory") ?? "[]") as { name: string; startingRoom: number }[];
+    return rows.flatMap(({ name, startingRoom }, item) => {
+      const source = project.workingDocuments.value[`logic:${startingRoom}`];
+      const inRoom = startingRoom > 0 && startingRoom < 255;
+      return inRoom && typeof source === "string" && !namesItem(source, bindings, item)
+        ? [{ item, name, room: startingRoom }]
+        : [];
+    });
+  });
+  function showObject(item: number): void {
+    const object = unseenObjects.value.find((entry) => entry.item === item);
+    if (!object) return;
+    openPart(`logic:${object.room}`);
+    guidedCommand.value = object.name;
+    guidedKind.value = "add-item";
   }
   function wordResponse(room: number, command: string): void {
     openPart(`logic:${room}`);
@@ -715,12 +741,32 @@ export function useWorkspaceParts(input: {
           if (!options.stay) editor.partsOpen.value = true;
         }
       }
+      if ("room" in action) {
+        const added = prepared.showCode.find((entry) => entry.key === `logic:${action.room}`);
+        const [first] = added?.lines ?? [];
+        if (first)
+          logicLocation.value = {
+            key: added!.key,
+            line: first.start,
+            lines: first.end - first.start + 1,
+            serial: (logicLocation.value?.serial ?? 0) + 1,
+          };
+      }
+      if (action.kind === "add-item") {
+        // A new drawing opens for the Pencil.
+        const drawing = prepared.changes.find((change) => change.key.startsWith("view:"))?.key;
+        if (drawing) openPart(drawing);
+      }
       if (action.kind === "boilerplate") {
         const key = prepared.changes.find((change) => change.key.startsWith("logic:"))?.key;
         if (key) openPart(key);
       }
       draftChanged(true);
-      if (!options.stay) guidedKind.value = undefined;
+      if (!options.stay && guidedKind.value !== undefined) {
+        guidedKind.value = undefined;
+        guidedCommand.value = "";
+        guidedAdded.value++;
+      }
       editor.error.value = "";
     } catch (cause) {
       if (!ownsConnection(active)) return;
@@ -834,7 +880,7 @@ export function useWorkspaceParts(input: {
       const rows = typeof source === "string" ? (JSON.parse(source) as unknown[]) : [];
       if (group === "WORDS") {
         rows.push(["word", nextWordGroup(rows as [string, number][])]);
-      } else rows.push({ name: "Object", startingRoom: 255 });
+      } else rows.push({ name: "Object", startingRoom: 0 });
       edit(key, JSON.stringify(rows));
       openPart(key);
       return;
@@ -951,6 +997,7 @@ export function useWorkspaceParts(input: {
     guidedSounds,
     guidedKind,
     guidedCommand,
+    guidedAdded,
     guidedSnapshot,
     pickRoomAction,
     unknownSentence,
@@ -959,6 +1006,8 @@ export function useWorkspaceParts(input: {
     revealProblem,
     openWordLogic,
     revealFigure,
+    unseenObjects,
+    showObject,
     wordResponse,
     wordChange,
     guidedAction,

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, useTemplateRef, watch } from "vue";
+import EditorFrame from "./EditorFrame.vue";
 import ReferenceUses from "../../shell/ReferenceUses.vue";
 import { useWorkspaceEditor } from "../../shell/workspaceEditor.ts";
 import { workspaceReferenceInfo } from "../../shell/workspaceNames.ts";
@@ -24,40 +25,34 @@ watch(
   async () => {
     if (!active) return;
     await nextTick();
-    root.value?.focus();
+    (root.value?.$el as HTMLElement | undefined)?.focus();
   },
   { immediate: true },
 );
 </script>
 <template>
-  <section
+  <EditorFrame
     ref="root"
-    class="workspace-references"
+    role="region"
     tabindex="-1"
     aria-label="References"
     data-testid="workspace-references"
+    :empty="
+      info
+        ? undefined
+        : 'Choose Find references on a part, flag, variable or name in LOGIC to list its uses here.'
+    "
   >
     <template v-if="info">
       <p role="status">{{ numberedLabel(info.kind, info.num, { name: info.name }) }}</p>
       <ReferenceUses :uses="info.uses" />
     </template>
-    <p v-else class="workspace-references__empty">
-      Choose Find references on a part, flag, variable or name in LOGIC to list its uses here.
-    </p>
-  </section>
+  </EditorFrame>
 </template>
 <style scoped>
-.workspace-references {
-  overflow: auto;
-  padding: var(--space-4) var(--space-5);
-}
 p {
   margin: 0;
-  font-size: var(--text-xs);
   color: var(--ink-2);
-}
-.workspace-references__empty {
-  color: var(--ink-3);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
 }
 </style>

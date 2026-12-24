@@ -42,6 +42,12 @@ export function normalizeToolArguments<T>(schema: unknown, value: T): T {
   return out as T;
 }
 
+/** The one gate for a model's arguments: repaired, then checked before anything reads them. */
+export function prepareToolArguments(schema: unknown, value: Record<string, unknown>) {
+  const args = normalizeToolArguments(schema, value);
+  return { args, problems: [...new Set(validateToolArguments(schema, args))].join(" ") };
+}
+
 export function validateToolArguments(schema: unknown, value: unknown): string[] {
   const errors: string[] = [];
   check(schema, value, "", errors);

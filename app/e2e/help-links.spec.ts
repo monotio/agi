@@ -8,7 +8,12 @@ test("Help opens the guides in a new tab and says where games are kept @phone", 
   await page.goto("/");
   await page.getByTestId("btn-help").click();
   await page.getByTestId("help-section-creating").click();
-  for (const name of ["Build your first game", "Create guide", "LOGIC reference"]) {
+  for (const name of [
+    "Build your first game",
+    "LOGIC cookbook",
+    "Create guide",
+    "LOGIC reference",
+  ]) {
     const link = page.getByTestId("help-guide").getByRole("link", { name, exact: true });
     await expect(link).toBeInViewport();
     await expect(link).toHaveAttribute("target", "_blank");

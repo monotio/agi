@@ -1,6 +1,6 @@
 ---
 name: candidate-expert-review
-description: Prepare one external expert consultation per review angle for a whole release candidate (architecture and simplicity, AGI fidelity and formats, failure modes and storage, AI authoring and security, player experience, and proportion), each a bounded ask-expert artifact. Use before accepting a minor release candidate or when the maintainer asks for an outside expert angle review; use a read-only review lane for internal diff reviews.
+description: Prepare one external expert consultation per review angle for a whole release candidate (architecture and simplicity, AGI fidelity and formats, failure modes and storage, AI authoring and security, player experience, and proportion), each a bounded ask-expert artifact. Use when the maintainer asks for outside experts on a release candidate; use a read-only review lane for internal diff reviews.
 license: MIT
 ---
 
@@ -18,7 +18,7 @@ set.
 
 ## Frame the candidate once
 
-Read the release PR description, `AGENTS.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `docs/hosting.md`
+Read the release PR description, `AGENTS.md`, `docs/architecture.md`, `CHANGELOG.md`, `docs/hosting.md`
 and any whole-change review notes. Write one shared framing (`work/shared-framing.md`): what the
 candidate is for, what each change promises players and creators, key product decisions and why
 they were made, what is already known and fixed, and what was deliberately accepted. Every

@@ -1,45 +1,26 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import type { PicturePlane } from "../../../src/studio/pictureQuery.ts";
-import { EGA_COLOUR_NAMES } from "../../../src/studio/itemGroups.ts";
 import { priorityMeaning } from "./studioView.ts";
 
 /**
- * One plane's value for an item: the 16 AGI colours (art) or priority values
- * 0–15 (AGI's priority; 0–3 are walk lines, named on their tooltips), plus
- * "off", which stops the item drawing on that plane. A radio group; `value` undefined means the item
- * draws several values and none is checked.
+ * A selection's priority: the values 0–15 (0–3 are walk lines, named on their
+ * tooltips), plus "off", which stops it drawing priority. A radio group;
+ * `value` undefined means the selection draws several values and none is checked.
  */
 const {
-  plane,
   value,
   label,
   disabled = false,
-  minimum = 0,
-  allowed = () => true,
 } = defineProps<{
-  plane: PicturePlane;
   value: number | null | undefined;
   label: string;
   disabled?: boolean;
-  minimum?: number;
-  /** Values that may be picked now; the rest are disabled. */
-  allowed?: (value: number) => boolean;
 }>();
 const emit = defineEmits<{ pick: [value: number | null] }>();
 
-const options = computed(() =>
-  Array.from({ length: 16 - minimum }, (_, index) => {
-    const v = minimum + index;
-    return {
-      value: v,
-      name:
-        plane === "visual"
-          ? `Colour ${v}, ${EGA_COLOUR_NAMES[v]}`
-          : `Priority ${v}, ${priorityMeaning(v)}${v < 4 ? " walk line" : ""}`,
-    };
-  }),
-);
+const options = Array.from({ length: 16 }, (_, value) => ({
+  value,
+  name: `Priority ${value}, ${priorityMeaning(value)}${value < 4 ? " walk line" : ""}`,
+}));
 
 function pick(next: number | null): void {
   if (!disabled && next !== value) emit("pick", next);
@@ -49,7 +30,6 @@ function pick(next: number | null): void {
 <template>
   <div
     class="value-picker"
-    :class="`value-picker--${plane}`"
     role="radiogroup"
     :aria-label="label"
     :aria-disabled="disabled || undefined"
@@ -60,24 +40,23 @@ function pick(next: number | null): void {
       type="button"
       role="radio"
       class="value-picker__cell"
-      :class="{ 'is-control': plane === 'priority' && option.value < 4 }"
+      :class="{ 'is-control': option.value < 4 }"
       :aria-checked="value === option.value"
       :aria-label="option.name"
       :title="option.name"
-      :disabled="disabled || !allowed(option.value)"
+      :disabled="disabled"
       :data-value="option.value"
-      :style="plane === 'visual' ? { background: `var(--agi-${option.value})` } : undefined"
       @click="pick(option.value)"
     >
-      <template v-if="plane === 'priority'">{{ option.value }}</template>
+      {{ option.value }}
     </button>
     <button
       type="button"
       role="radio"
       class="value-picker__cell value-picker__off"
       :aria-checked="value === null"
-      :aria-label="`${plane === 'visual' ? 'Visual' : 'Priority'} off: draw no ${plane === 'visual' ? 'visual' : 'priority'}`"
-      :title="`Off: draw no ${plane === 'visual' ? 'visual colour' : 'priority'}`"
+      aria-label="Priority off: draw no priority"
+      title="Off: draw no priority"
       :disabled="disabled"
       data-value="off"
       @click="pick(null)"
@@ -104,9 +83,6 @@ function pick(next: number | null): void {
   font: var(--text-2xs) var(--font-mono);
   cursor: pointer;
 }
-.value-picker--visual .value-picker__cell {
-  box-shadow: inset 0 0 0 1px var(--hairline-strong);
-}
 .value-picker__cell.is-control {
   background: var(--surface-2);
   box-shadow: inset 0 0 0 1px var(--hairline-strong);
@@ -117,13 +93,11 @@ function pick(next: number | null): void {
 }
 .value-picker__cell[aria-checked="true"] {
   color: var(--action-ink);
+  background: var(--action);
+  font-weight: var(--weight-bold);
   box-shadow:
     0 0 0 2px var(--surface-1),
     0 0 0 3px var(--action);
-}
-.value-picker--priority .value-picker__cell[aria-checked="true"] {
-  background: var(--action);
-  font-weight: var(--weight-bold);
 }
 .value-picker__cell:disabled {
   cursor: not-allowed;

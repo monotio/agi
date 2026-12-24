@@ -169,7 +169,7 @@ for (const [width, height] of [
       .getByRole("group", { name: "Destination room", exact: true })
       .getByRole("button", { name: /Moonlit grove/ })
       .click();
-    await form.getByRole("button", { name: "and arrive here", exact: true }).click();
+    await form.getByRole("button", { name: "Hero arrives here", exact: true }).click();
     await expect(overlay).toBeVisible();
     await expect(overlay.getByRole("img", { name: "Destination room", exact: true })).toBeVisible();
     await overlay.focus();
@@ -457,7 +457,7 @@ test.describe(() => {
         .getByRole("group", { name: "Destination room", exact: true })
         .getByRole("button", { name: /Moonlit grove/ })
         .click();
-      for (const label of ["Drag the box on the game", "and arrive here"]) {
+      for (const label of ["Drag the box on the game", "Hero arrives here"]) {
         await form.getByRole("button", { name: label, exact: true }).click();
         await expect(overlay).toBeVisible();
         await expect.poll(amount).toBe(0);

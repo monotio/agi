@@ -146,7 +146,6 @@ function pick(value: number | null): void {
       </UiButton>
       <div v-if="open" :id="pickerId" class="selection-bar__picker" data-testid="selection-picker">
         <StudioValuePicker
-          plane="priority"
           label="Priority value"
           :value="priority"
           :disabled="priorityLocked !== null"
@@ -187,7 +186,7 @@ function pick(value: number | null): void {
         />
       </template>
     </template>
-    <ActionMenu v-else label="More" test-id="selection-more">
+    <ActionMenu v-else label="More" test-id="selection-more" button-size="sm">
       <button
         v-for="action in [...actions.before, ...actions.after]"
         :key="action.id"

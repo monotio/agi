@@ -49,7 +49,8 @@ export interface AdventureTemplate {
   readonly rawMarkdown: string;
 }
 
-const STANDARD_NAV_WORDS: readonly (readonly string[])[] = [
+/** The words every new game understands; a direction and its letter are one word. */
+export const STANDARD_NAV_WORDS: readonly (readonly [word: string, ...letter: string[]])[] = [
   ["look"],
   ["east", "e"],
   ["west", "w"],

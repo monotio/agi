@@ -191,6 +191,60 @@ test("Ask reads a native game with an unreadable unused slot and refuses edits",
   }
 });
 
+test("Ask never tells the player the creator's plan", async () => {
+  const session = inspectionFixture();
+  const secret = "The lever behind the tapestry opens the vault.";
+  const world = { rooms: { 1: { title: "Hall", description: secret, exits: { north: 9 } } } };
+  await session.stage([{ key: "world", content: JSON.stringify(world) }]);
+  const all = { filter: null, section: null, name: null, offset: null, kind: null };
+  const turns: LlmTurnResult[] = [
+    {
+      toolCalls: [
+        { id: "plan", name: "read_document", input: { key: "world", offset: null, limit: null } },
+        { id: "rooms", name: "read_plan", input: { ...all, filter: "intent", section: "rooms" } },
+        { id: "overview", name: "read_plan", input: all },
+        { id: "room", name: "read_room", input: { room: 1, state: null, frames: null } },
+        { id: "project", name: "read_project_context", input: {} },
+      ],
+    },
+    { text: "Look around the hall.", toolCalls: [] },
+  ];
+  const results: { toolCallId: string; result: AgentToolResult }[] = [];
+  const sent: string[] = [];
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+    conversation: () => {
+      const scripted = scriptedConversation(turns, results);
+      return {
+        ...scripted,
+        sendUserMessage(text, images) {
+          sent.push(text);
+          return scripted.sendUserMessage(text, images);
+        },
+      };
+    },
+  });
+  try {
+    await agent.ask("Where do I go?");
+    assert.deepEqual(
+      results.map(({ toolCallId, result }) => [toolCallId, result.success]),
+      [
+        ["plan", false],
+        ["rooms", false],
+        ["overview", true],
+        ["room", true],
+        ["project", true],
+      ],
+    );
+    assert.equal(sent.length, 1);
+    assert.ok(!JSON.stringify([sent, results]).includes(secret));
+  } finally {
+    session.dispose();
+  }
+});
+
 test("an interrupted Ask preserves the edit review already awaiting approval", async () => {
   const session = inspectionFixture();
   let conversation = 0;

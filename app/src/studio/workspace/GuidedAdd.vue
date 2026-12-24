@@ -2,17 +2,18 @@
 import UiInput from "../../ui/UiInput.vue";
 import UiDisclosure from "../../ui/UiDisclosure.vue";
 import { ROOM_ACTION_LABELS as labels, type RoomActionKind } from "./guidedActions.ts";
-import { roomEgoView, roomPictureNumber } from "../logic/guided/guidedPreview.ts";
+import { roomEgoView } from "../logic/guided/guidedPreview.ts";
 import {
   computed,
   nextTick,
   onBeforeUnmount,
+  onMounted,
   onWatcherCleanup,
   ref,
   useTemplateRef,
   watch,
 } from "vue";
-import { prepareWorkspaceAction, type WorkspaceAction } from "./workspaceGuided.ts";
+import { prepareWorkspaceAction, undrawnThing, type WorkspaceAction } from "./workspaceGuided.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
 import { PROFILES, type ProfileId } from "../../../../src/runtime/profile.ts";
 import { parseWordsTok } from "../../../../src/logic/words.ts";
@@ -25,8 +26,10 @@ import {
   numRef,
   parseRoomSource,
 } from "../../../../src/authoring/guidedSource.ts";
+import { roomWithoutEgo } from "../../../../src/authoring/guidedProject.ts";
 import { readBindingsDocument } from "../../../../src/authoring/projectDocuments.ts";
-import { createPictureSurface } from "../../../../src/types.ts";
+import type { ViewDocumentCel } from "../../../../src/view/viewDocument.ts";
+import { createPictureSurface, type PictureSurface } from "../../../../src/types.ts";
 import { renderPicture } from "../../../../src/picture/renderer.ts";
 import { compilePictureSource } from "../../../../src/picture/source.ts";
 import { useGamePalette } from "../../render/useGamePalette.ts";
@@ -67,7 +70,13 @@ watch(
     const target = element;
     function fit(): void {
       if (!target.offsetParent) return;
-      const top = target.getBoundingClientRect().top;
+      const { top, bottom } = target.getBoundingClientRect();
+      // On a phone the row stands at the bottom and the form opens upward, below the tabs.
+      if (bottom <= target.offsetParent.getBoundingClientRect().top) {
+        const tabs = document.querySelector(".workspace-editor__header");
+        formHeight.value = `${bottom - (tabs?.getBoundingClientRect().bottom ?? 0) - 8}px`;
+        return;
+      }
       const status = document.querySelector(".workspace-status");
       const floor = status
         ? Math.min(window.innerHeight, status.getBoundingClientRect().top)
@@ -102,6 +111,12 @@ const editor = useWorkspaceEditor();
 const placing = ref(false);
 const boxPicked = ref(false);
 const arrival = ref<{ x: number; y: number }>();
+/** The thing to pick up: without a VIEW it gets a new one to draw. */
+const itemName = ref("");
+const itemView = ref<number>();
+/** What the creator typed instead of the suggested answer. */
+const itemReply = ref<string>();
+const itemSpot = ref<{ x: number; y: number }>();
 const notice = ref("");
 const soundChoice = ref<SoundChoice>({ sound: 1 });
 const view = ref(0);
@@ -117,8 +132,12 @@ const roomActionKind = computed<RoomActionKind | undefined>(() =>
   kind.value !== undefined && kind.value in labels ? (kind.value as RoomActionKind) : undefined,
 );
 const formVisible = computed(() => roomActionKind.value !== undefined && !placing.value);
-watch(kind, (next) => {
-  if (next !== undefined && next in labels) open(next as RoomActionKind);
+watch(kind, () => {
+  if (roomActionKind.value) open(roomActionKind.value);
+});
+// Answer it and the menu on the game open a room with its form already chosen.
+onMounted(() => {
+  if (roomActionKind.value) open(roomActionKind.value);
 });
 watch(
   [formVisible, roomActionKind],
@@ -154,7 +173,7 @@ watch(
       const root = form.value;
       if (!root || !formVisible.value) return;
       const fields = [
-        ...root.querySelectorAll<HTMLElement>(
+        ...root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
           'input:not([disabled]):not([type="hidden"]), textarea:not([disabled])',
         ),
       ].filter((element) => element.offsetParent !== null);
@@ -163,10 +182,10 @@ watch(
           'button:not([disabled]):not([data-testid="guided-close"])',
         ),
       ].filter((element) => element.offsetParent !== null);
-      (fields[0] ?? fallback[0])?.focus();
+      (fields.find((field) => !field.value) ?? fields[0] ?? fallback[0])?.focus();
     });
   },
-  { flush: "post" },
+  { flush: "post", immediate: true },
 );
 const rooms = computed(
   () =>
@@ -175,36 +194,32 @@ const rooms = computed(
       ?.entries.filter((row) => !row.child && row.room !== props.room) ?? [],
 );
 const palette = useGamePalette();
+/** A room's picture as the game draws it, with the hero standing in it when given. */
+function drawRoom(
+  surface: PictureSurface | undefined,
+  hero?: { x: number; y: number; cel: ViewDocumentCel | undefined },
+): string {
+  const canvas = document.createElement("canvas");
+  canvas.width = 160;
+  canvas.height = 168;
+  const image = new ImageData(160, 168);
+  const put = (x: number, y: number, color: number) =>
+    image.data.set([...palette.value[color & 15]!, 255], (y * 160 + x) * 4);
+  for (let index = 0; index < 160 * 168; index++)
+    put(index % 160, Math.floor(index / 160), surface?.visual[index] ?? 0);
+  hero?.cel?.pixels.forEach((color, index) => {
+    const x = hero.x + (index % hero.cel!.width);
+    const y = hero.y - hero.cel!.height + 1 + Math.floor(index / hero.cel!.width);
+    if (color !== hero.cel!.transparent && x < 160 && y >= 0) put(x, y, color);
+  });
+  canvas.getContext("2d")!.putImageData(image, 0, 0);
+  return canvas.toDataURL("image/png");
+}
 const roomImages = computed(() => {
   const images = { ...props.thumbnails };
-  const container = props.snapshot.lastAdmissibleBuild
-    ? openContainer(props.snapshot.lastAdmissibleBuild.files(), {
-        profile: PROFILES[props.profileId],
-      })
-    : undefined;
   const rows = props.groups.find((group) => group.label === "ROOMS")?.entries ?? [];
-  for (const row of rows.filter((row) => !row.child)) {
-    if (images[row.id]) continue;
-    const picture = rows.find(
-      (child) => child.room === row.room && child.key.startsWith("picture:"),
-    );
-    const payload = picture
-      ? container?.getResource("picture", Number(picture.key.split(":")[1]))
-      : undefined;
-    const surface = createPictureSurface();
-    if (payload) renderPicture(payload, surface, { profile: PROFILES[props.profileId] });
-    else surface.visual.fill(0);
-    const canvas = document.createElement("canvas");
-    canvas.width = 160;
-    canvas.height = 168;
-    const image = new ImageData(160, 168);
-    for (let index = 0; index < surface.visual.length; index++) {
-      const rgb = palette.value[surface.visual[index]! & 15]!;
-      image.data.set([...rgb, 255], index * 4);
-    }
-    canvas.getContext("2d")!.putImageData(image, 0, 0);
-    images[row.id] = canvas.toDataURL("image/png");
-  }
+  for (const row of rows.filter((row) => !row.child))
+    images[row.id] ??= drawRoom(roomSurface(row.room));
   return images;
 });
 const viewChoices = computed(
@@ -232,7 +247,16 @@ const action = computed<WorkspaceAction | undefined>(() => {
         y1: doorY.value,
         x2: x2.value,
         y2: y2.value,
-        ...(arrival.value ? { arrival: arrival.value } : {}),
+        ...(arrivalSent.value ? { arrival: arrivalSent.value } : {}),
+      };
+    case "add-item":
+      return {
+        kind: kind.value,
+        room,
+        name: itemName.value,
+        ...(itemView.value === undefined ? {} : { view: itemView.value }),
+        ...lies.value,
+        response: itemReply.value ?? itemSays.value,
       };
     case "play-sound":
       return {
@@ -268,7 +292,9 @@ const words = computed(() => {
 const showPreview = computed(() =>
   kind.value === "place-ego" || kind.value === "door" || kind.value === "add-room"
     ? true
-    : !!command.value && (kind.value === "play-sound" || !!response.value),
+    : kind.value === "add-item"
+      ? !!itemName.value
+      : !!command.value && (kind.value === "play-sound" || !!response.value),
 );
 watch(soundChoice, (choice) => {
   if (choice.sound !== undefined) sound.value = choice.sound;
@@ -279,24 +305,15 @@ function open(next: WorkspaceAction["kind"]): void {
   x2.value = 100;
   y2.value = 150;
   destination.value = undefined;
-  const source = props.snapshot.read(`logic:${props.room}`)?.content;
-  const bindings = props.snapshot.read("bindings")?.content;
-  const existing =
-    typeof source === "string"
-      ? roomEgoView(source, typeof bindings === "string" ? bindings : undefined)
-      : null;
+  const existing = existingEgoView.value;
   view.value =
     existing ??
     Number(
       props.groups.find((group) => group.label === "VIEWS")?.entries[0]?.key.split(":")[1] ?? 0,
     );
-  let currentSpot: { x: number; y: number } | undefined;
-  if (next === "place-ego" && typeof source === "string") {
-    currentSpot =
-      existing === null
-        ? undefined
-        : literalEgoPosition(source, typeof bindings === "string" ? bindings : undefined);
-    const spot = currentSpot ?? defaultEgoSpot(view.value);
+  if (next === "place-ego" && documentText(`logic:${props.room}`) !== undefined) {
+    const spot =
+      (existing === null ? undefined : egoPosition(props.room)) ?? freeSpot(props.room, view.value);
     x.value = spot.x;
     y.value = spot.y;
     doorX.value = spot.x;
@@ -308,6 +325,8 @@ function open(next: WorkspaceAction["kind"]): void {
   notice.value = "";
   boxPicked.value = false;
   arrival.value = undefined;
+  itemSpot.value = undefined;
+  if (next === "add-item" && props.initialCommand) itemName.value = props.initialCommand;
   alsoCommands.value = [];
   // A door starts on the game: drag the box where the hero leaves.
   if (next === "door") place("box");
@@ -322,23 +341,15 @@ async function startHere(): Promise<void> {
   y.value = state.egoY;
   notice.value = "";
 }
-function place(target: "ego" | "box" | "arrival"): void {
+function place(target: "ego" | "box" | "arrival" | "item"): void {
   const wasFocused = editor.focus.value;
   const wasPlaytesting = editor.phonePlaytest.value;
   editor.focus.value = false;
   editor.phonePlaytest.value = true;
   editor.partsOpen.value = false;
   placing.value = true;
-  let cel;
-  try {
-    const document = openViewDocument(
-      props.views[`view:${view.value}`]!,
-      PROFILES[props.profileId],
-    );
-    cel = (document.loops[2] ?? document.loops[0])?.cels[0];
-  } catch {
-    /* A position marker works before the first VIEW is drawn. */
-  }
+  const spot =
+    target === "arrival" ? arrivalSpot.value : target === "item" ? lies.value : undefined;
   function close(): void {
     placing.value = false;
     editor.focus.value = wasFocused;
@@ -346,10 +357,11 @@ function place(target: "ego" | "box" | "arrival"): void {
   }
   guidedPlacement.value = {
     kind: target === "box" ? "box" : "ego",
-    x: arrival.value?.x ?? x.value,
-    y: arrival.value?.y ?? y.value,
+    x: spot?.x ?? x.value,
+    y: spot?.y ?? y.value,
     box: { x1: doorX.value, y1: doorY.value, x2: x2.value, y2: y2.value },
-    cel,
+    // A position marker works before the first VIEW is drawn.
+    cel: target === "item" ? itemCel.value : egoCel.value,
     background:
       roomImages.value[target === "arrival" ? `room:${destination.value}` : `room:${props.room}`],
     label:
@@ -357,9 +369,12 @@ function place(target: "ego" | "box" | "arrival"): void {
         ? "Drag a box where the hero leaves"
         : target === "arrival"
           ? "Place the hero in the destination"
-          : "Drag the hero to the start",
+          : target === "item"
+            ? "Drag the thing to its place"
+            : "Drag the hero to the start",
     done(value: GuidedPlacement) {
       if (target === "arrival") arrival.value = { x: value.x, y: value.y };
+      else if (target === "item") itemSpot.value = { x: value.x, y: value.y };
       else if (target === "ego") {
         x.value = value.x;
         y.value = value.y;
@@ -396,22 +411,49 @@ async function pickNewRoom(): Promise<void> {
     addingRoom.value = false;
   }
 }
+/** A text document as the open drafts have it. */
+function documentText(key: string): string | undefined {
+  const content = props.snapshot.read(key)?.content;
+  return typeof content === "string" ? content : undefined;
+}
 const existingEgoView = computed(() => {
-  const source = props.snapshot.read(`logic:${props.room}`)?.content;
-  const bindings = props.snapshot.read("bindings")?.content;
-  return typeof source === "string"
-    ? roomEgoView(source, typeof bindings === "string" ? bindings : undefined)
-    : null;
+  const source = documentText(`logic:${props.room}`);
+  return source === undefined ? null : roomEgoView(source, documentText("bindings"));
+});
+function celOf(viewNumber: number | undefined): ViewDocumentCel | undefined {
+  try {
+    const document = openViewDocument(
+      viewNumber === undefined ? undrawnThing() : props.views[`view:${viewNumber}`]!,
+      PROFILES[props.profileId],
+    );
+    return (document.loops[2] ?? document.loops[0])?.cels[0];
+  } catch {
+    return undefined;
+  }
+}
+const egoCel = computed(() => celOf(view.value));
+const itemCel = computed(() => celOf(itemView.value));
+const itemSays = computed(() => `You take the ${itemName.value.trim().toLowerCase() || "key"}.`);
+/** Where the thing lies: the spot dragged, or a free one beside the middle of the room. */
+const lies = computed(() => itemSpot.value ?? freeSpot(props.room, itemView.value, 110));
+/** The VIEW the open form is choosing. */
+const pickedView = computed({
+  get: () => (kind.value === "add-item" ? itemView.value : view.value),
+  set: (picked) => {
+    if (kind.value === "add-item") itemView.value = picked;
+    else view.value = picked!;
+  },
 });
 const hasHero = computed(() => existingEgoView.value !== null);
 const egoSubmitLabel = computed(() => (hasHero.value ? "Update hero" : "Place hero"));
-function literalEgoPosition(
-  source: string,
-  bindingsText: string | undefined,
-): { x: number; y: number } | undefined {
+/** Where a room's own LOGIC starts the hero, when it says so in plain numbers. */
+function egoPosition(room: number): { x: number; y: number } | undefined {
   try {
-    const room = parseRoomSource(source, readBindingsDocument(bindingsText ?? "{}"));
-    const entries = initBlocks(room.program);
+    const { program } = parseRoomSource(
+      documentText(`logic:${room}`)!,
+      readBindingsDocument(documentText("bindings") ?? "{}"),
+    );
+    const entries = initBlocks(program);
     if (entries.length !== 1) return undefined;
     const positions = actionsNamed(entries[0]!.then, "position").filter((action) =>
       isEgo(action.args[0]),
@@ -428,27 +470,36 @@ function roomHorizon(source: string): number {
   const matches = [...source.matchAll(/\bset\.horizon\(\s*(\d{1,3})\s*\)/g)];
   return matches.length === 1 ? Number(matches[0]![1]) : 36;
 }
-function picturePriority(picture: number): Uint8Array | undefined {
+/** The game as it was last updated, for the parts no draft holds. */
+const container = computed(() => {
+  const build = props.snapshot.lastAdmissibleBuild;
+  return build ? openContainer(build.files(), { profile: PROFILES[props.profileId] }) : undefined;
+});
+/** The picture the parts list has for a room. */
+function roomSurface(room: number | undefined): PictureSurface | undefined {
+  const picture = props.groups
+    .find((group) => group.label === "ROOMS")
+    ?.entries.find((row) => row.room === room && row.key.startsWith("picture:"));
+  return picture && pictureSurface(Number(picture.key.split(":")[1]));
+}
+function pictureSurface(picture: number): PictureSurface | undefined {
   try {
-    let payload: Uint8Array | undefined;
     const document = props.snapshot.read(`picture:${picture}`)?.content;
-    if (document instanceof Uint8Array) payload = document;
-    else if (typeof document === "string")
-      payload = compilePictureSource(document, { profile: PROFILES[props.profileId] }).bytes;
-    else if (props.snapshot.lastAdmissibleBuild)
-      payload =
-        openContainer(props.snapshot.lastAdmissibleBuild.files(), {
-          profile: PROFILES[props.profileId],
-        }).getResource("picture", picture) ?? undefined;
+    const payload =
+      typeof document === "string"
+        ? compilePictureSource(document, { profile: PROFILES[props.profileId] }).bytes
+        : (document ?? container.value?.getResource("picture", picture));
     if (!payload) return undefined;
     const surface = createPictureSurface();
     renderPicture(payload, surface, { profile: PROFILES[props.profileId] });
-    return surface.priority;
+    return surface;
   } catch {
     return undefined;
   }
 }
-function viewFootprint(viewNumber: number): { width: number; height: number } | undefined {
+function viewFootprint(
+  viewNumber: number | undefined,
+): { width: number; height: number } | undefined {
   try {
     const bytes = props.views[`view:${viewNumber}`];
     if (!bytes) return undefined;
@@ -465,23 +516,22 @@ function viewFootprint(viewNumber: number): { width: number; height: number } | 
     return undefined;
   }
 }
-/** A walkable starting spot near the room's ordinary center-bottom position. */
-function defaultEgoSpot(viewNumber: number): { x: number; y: number } {
+/** A walkable spot near a room's ordinary center-bottom position. */
+function freeSpot(
+  room: number,
+  viewNumber: number | undefined,
+  preferredX?: number,
+): { x: number; y: number } {
   const fallback = { x: 80, y: 140 };
-  const foot = viewFootprint(viewNumber) ?? { width: 7, height: 24 };
-  const source = props.snapshot.read(`logic:${props.room}`)?.content;
-  const bindings = props.snapshot.read("bindings")?.content;
-  if (typeof source !== "string") return fallback;
+  const foot = viewFootprint(viewNumber) ?? { width: 8, height: 24 };
+  const source = documentText(`logic:${room}`);
+  if (source === undefined) return fallback;
   const horizon = roomHorizon(source);
   const minY = Math.max(horizon + 1, foot.height - 1);
   if (minY > 167 || foot.width > 160) return fallback;
   const preferredY = Math.min(167, Math.max(minY, 140));
-  const picture =
-    typeof bindings === "string" || bindings === undefined
-      ? roomPictureNumber(source, bindings)
-      : null;
-  const priority = picture === null ? undefined : picturePriority(picture);
-  const centerX = Math.floor((160 - foot.width) / 2);
+  const priority = roomSurface(room)?.priority;
+  const centerX = preferredX ?? Math.floor((160 - foot.width) / 2);
   if (!priority) return { x: centerX, y: preferredY };
   let best: { x: number; y: number; row: number; column: number } | undefined;
   for (let y = minY; y <= 167; y++) {
@@ -516,6 +566,39 @@ watch(
   },
   { flush: "sync" },
 );
+/** The LOGIC of the room behind the door, once a room of this game is chosen. */
+const behindDoor = computed(() =>
+  kind.value === "door" && rooms.value.some((row) => row.room === destination.value)
+    ? documentText(`logic:${destination.value}`)
+    : undefined,
+);
+/** The room behind the door has nobody in it: the door brings the hero. */
+const newEgo = computed(
+  () =>
+    behindDoor.value !== undefined &&
+    viewChoices.value.length > 0 &&
+    roomWithoutEgo(behindDoor.value, documentText("bindings"), PROFILES[props.profileId]),
+);
+/** Where the hero stands behind the door: the spot dragged, the room's own start or a free one. */
+const arrivalSpot = computed(() =>
+  behindDoor.value === undefined
+    ? undefined
+    : (arrival.value ??
+      egoPosition(destination.value!) ??
+      (newEgo.value ? freeSpot(destination.value!, view.value, 80) : undefined)),
+);
+const arrivalSent = computed(() =>
+  newEgo.value ? { ...arrivalSpot.value!, view: view.value } : arrival.value,
+);
+function roomImage(room: number, spot?: { x: number; y: number }, cel?: ViewDocumentCel): string {
+  return drawRoom(roomSurface(room), spot && { ...spot, cel });
+}
+const arrivalImage = computed(() =>
+  behindDoor.value === undefined
+    ? ""
+    : roomImage(destination.value!, arrivalSpot.value, egoCel.value),
+);
+const itemImage = computed(() => roomImage(props.room, lies.value, itemCel.value));
 const doorReady = computed(
   () =>
     kind.value !== "door" ||
@@ -620,23 +703,66 @@ function add(): void {
           >Pick spot in game</UiButton
         >
         <p>Starting at X {{ x }}, Y {{ y }}.</p>
-        <div class="guided-choices" role="group" aria-label="Pick a VIEW">
-          <button
-            v-for="entry in viewChoices"
-            :key="entry.key"
-            type="button"
-            :aria-pressed="view === Number(entry.key.split(':')[1])"
-            :disabled="busy"
-            @click="view = Number(entry.key.split(':')[1])"
-          >
-            <ViewThumbnail
-              v-if="views[entry.key]"
-              :bytes="views[entry.key]!"
-              :profile="PROFILES[profileId]"
-            />{{ entry.label }}
-          </button>
-        </div>
       </template>
+      <template v-if="kind === 'add-item'">
+        <label
+          >What is it called?<UiInput
+            size="sm"
+            v-model="itemName"
+            placeholder="key"
+            required
+            maxlength="40"
+            :disabled="busy"
+        /></label>
+        <label
+          >When the player types “get {{ itemName.trim().toLowerCase() || "key" }}”, the game
+          says…<UiInput
+            size="sm"
+            :model-value="itemReply ?? (itemName.trim() && itemSays)"
+            :placeholder="itemSays"
+            required
+            maxlength="512"
+            :disabled="busy"
+            @update:model-value="itemReply = String($event)"
+        /></label>
+      </template>
+      <div
+        v-if="kind === 'place-ego' || kind === 'add-item'"
+        class="guided-choices"
+        role="group"
+        aria-label="Pick a VIEW"
+      >
+        <button
+          v-if="kind === 'add-item'"
+          type="button"
+          :aria-pressed="pickedView === undefined"
+          :disabled="busy"
+          @click="pickedView = undefined"
+        >
+          <span class="guided-choices__new" aria-hidden="true"
+            ><UiIcon name="plus" :size="16" /></span
+          >New drawing
+        </button>
+        <button
+          v-for="entry in viewChoices"
+          :key="entry.key"
+          type="button"
+          :aria-pressed="pickedView === Number(entry.key.split(':')[1])"
+          :disabled="busy"
+          @click="pickedView = Number(entry.key.split(':')[1])"
+        >
+          <ViewThumbnail
+            v-if="views[entry.key]"
+            :bytes="views[entry.key]!"
+            :profile="PROFILES[profileId]"
+          />{{ entry.label }}
+        </button>
+      </div>
+      <div v-if="kind === 'add-item'" class="guided-choices">
+        <button type="button" :disabled="busy" @click="place('item')">
+          <img :src="itemImage" alt="" />Move it
+        </button>
+      </div>
       <SoundPicker
         v-if="kind === 'play-sound'"
         v-model="soundChoice"
@@ -676,19 +802,21 @@ function add(): void {
             >New room
           </button>
         </div>
-        <UiButton
-          size="sm"
-          variant="ghost"
-          :disabled="busy || !rooms.some((row) => row.room === destination)"
-          @click="place('arrival')"
-          >and arrive here</UiButton
-        >
-        <p v-if="arrival">
-          The hero arrives at your chosen spot.
-          <UiButton size="sm" variant="ghost" @click="arrival = undefined"
+        <div v-if="behindDoor !== undefined" class="guided-choices">
+          <button type="button" :disabled="busy" title="Move the hero" @click="place('arrival')">
+            <img :src="arrivalImage" alt="" />{{
+              arrivalSpot ? "Hero arrives here" : "Choose where the hero arrives"
+            }}
+          </button>
+          <UiButton
+            v-if="arrival && !newEgo"
+            size="sm"
+            variant="ghost"
+            :disabled="busy"
+            @click="arrival = undefined"
             >Use the room’s start</UiButton
           >
-        </p>
+        </div>
       </template>
       <UiDisclosure
         v-if="kind === 'door' || kind === 'place-ego' || kind === 'play-sound'"
@@ -755,12 +883,18 @@ function add(): void {
               @input="boxPicked = true"
           /></label>
         </template>
-        <label v-if="arrival"
-          >Arrival X<UiInput size="sm" v-model="arrival.x" type="number" min="0" max="159"
-        /></label>
-        <label v-if="arrival"
-          >Arrival Y<UiInput size="sm" v-model="arrival.y" type="number" min="0" max="167"
-        /></label>
+        <template v-if="arrivalSpot">
+          <label v-for="axis in ['x', 'y'] as const" :key="axis"
+            >Arrival {{ axis.toUpperCase()
+            }}<UiInput
+              size="sm"
+              type="number"
+              min="0"
+              :max="axis === 'x' ? 159 : 167"
+              :model-value="arrivalSpot[axis]"
+              @update:model-value="arrival = { ...arrivalSpot, [axis]: Number($event) }"
+          /></label>
+        </template>
       </UiDisclosure>
       <template v-if="prepared">
         <UiDisclosure
@@ -779,14 +913,16 @@ function add(): void {
       <p v-if="kind === 'door' && destination === room" role="status">
         Choose another room for this door.
       </p>
-      <UiButton
-        size="sm"
-        type="submit"
-        :variant="kind === 'place-ego' ? 'primary' : 'secondary'"
-        :disabled="busy || !doorReady"
-        >{{ kind === "place-ego" ? egoSubmitLabel : "Add" }}</UiButton
-      >
-      <UiButton size="sm" variant="ghost" @click="kind = undefined">Cancel</UiButton>
+      <span class="guided-submit">
+        <UiButton
+          size="sm"
+          type="submit"
+          :variant="kind === 'place-ego' ? 'primary' : 'secondary'"
+          :disabled="busy || !doorReady"
+          >{{ kind === "place-ego" ? egoSubmitLabel : "Add" }}</UiButton
+        >
+        <UiButton size="sm" variant="ghost" @click="kind = undefined">Cancel</UiButton>
+      </span>
     </form>
   </div>
 </template>
@@ -845,6 +981,9 @@ function add(): void {
   border: 1px dashed var(--hairline-strong);
   border-radius: var(--radius-sm);
   color: var(--ink-2);
+}
+.guided-submit {
+  white-space: nowrap;
 }
 .guided-code {
   margin: var(--space-3) 0;

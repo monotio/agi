@@ -11,10 +11,12 @@ import type {
   PlacementSpot,
   RoomPlacement,
 } from "../../../src/authoring/roomPlacements.ts";
+import { viewOverlayOpacity } from "./viewOverlay.ts";
 
 /**
- * The Views list: every figure the room's entry draws, as a legend for the
- * canvas overlay. A figure set with fixed numbers drags on the canvas and
+ * The Views list: how strongly the canvas shows the VIEWs over the picture, the
+ * stand-in's readout while one is placed (the slot), then every figure the
+ * room's entry draws. A figure set with fixed numbers drags on the canvas and
  * edits that line as a draft; one computed at run time drags a preview
  * instead, with Reset and Copy position; a conditional one picks its preview
  * spot from the places the room may use. Every row's Set in opens a line
@@ -73,6 +75,19 @@ function pick(figure: RoomPlacement, key: string): void {
 
 <template>
   <UiPanel title="Views" flush class="views-panel" data-testid="views-panel">
+    <template v-if="figures.length > 0" #actions>
+      <input
+        v-model.number="viewOverlayOpacity"
+        class="views-panel__opacity"
+        type="range"
+        min="0"
+        max="100"
+        aria-label="Views"
+        title="How strongly the VIEWs show over the picture"
+      />
+      <output class="views-panel__spot">{{ viewOverlayOpacity }}%</output>
+    </template>
+    <slot />
     <ul class="views-panel__list">
       <li v-for="figure in figures" :key="figure.object" class="views-panel__row">
         <header class="views-panel__head">
@@ -156,9 +171,6 @@ function pick(figure: RoomPlacement, key: string): void {
           </ActionMenu>
         </div>
       </li>
-      <li v-if="figures.length === 0" class="views-panel__empty">
-        The room's entry draws no figures.
-      </li>
     </ul>
   </UiPanel>
 </template>
@@ -202,8 +214,7 @@ function pick(figure: RoomPlacement, key: string): void {
   gap: var(--space-2);
   margin-top: var(--space-2);
 }
-.views-panel__empty {
-  padding: var(--space-4) var(--space-5);
-  color: var(--ink-3);
+.views-panel__opacity {
+  width: 76px;
 }
 </style>

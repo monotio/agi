@@ -1207,6 +1207,8 @@ export function useEngine(
     }
   }
   const playerSentences = shallowRef<readonly PlayerSentence[]>([]);
+  /** The last sentence with a word the running game does not know, typed since it started. */
+  const unknownSentence = shallowRef<Omit<PlayerSentence, "count">>();
   const sentenceToolsLoader = createLazySingleton(() => import("../project/playerSentences.ts"));
   let triedProject = "";
   const pendingSentences: Omit<PlayerSentence, "count">[] = [];
@@ -1233,6 +1235,7 @@ export function useEngine(
   }
   link.deps.missedSentence = (msg) => {
     if (sessionMode.mode !== "create") return;
+    if (msg.unknown) unknownSentence.value = msg;
     const tools = sentenceToolsLoader.peek();
     if (!tools) {
       pendingSentences.push({ text: msg.text, room: msg.room, unknown: msg.unknown });
@@ -1246,6 +1249,7 @@ export function useEngine(
   link.deps.projectBooted = (msg) => {
     void openSession(msg.projectAdmission);
     playerSentences.value = [];
+    unknownSentence.value = undefined;
     pendingSentences.length = 0;
     triedProject = "";
     loadTried();
@@ -1510,6 +1514,7 @@ export function useEngine(
     launch: NonNullable<Extract<WorkerInbound, { type: "playHere" }>["launch"]> = {},
   ): Promise<WorkerQueryPayload["playHere"]> {
     pauseEngine("roomLaunch");
+    unknownSentence.value = undefined;
     try {
       return await link.query("playHere", { room, x: 0, y: 0, launch });
     } finally {
@@ -2191,11 +2196,13 @@ export function useEngine(
     /** The running game's cycle count from the same heartbeat; it advances while the game runs. */
     currentCycle: computed(() => hook.cycle),
     playerSentences,
+    unknownSentence,
     loadPlayerSentences,
     resolvePlayerSentence(entry: PlayerSentence) {
       const tools = sentenceToolsLoader.peek();
       if (!tools) return;
       playerSentences.value = tools.resolvePlayerSentence(playerSentences.value, entry);
+      if (unknownSentence.value?.text === entry.text) unknownSentence.value = undefined;
       if (triedProject) tools.savePlayerSentences(triedProject, playerSentences.value);
     },
     setProjectMode,
@@ -2265,6 +2272,7 @@ export function useEngine(
     repeatingLogic,
     unbuiltRoom,
     restartWithChanges() {
+      unknownSentence.value = undefined;
       return mountedProjectSession(sessionMode)?.restartWithChanges();
     },
     reenterRoom() {
@@ -2397,7 +2405,6 @@ export function useEngine(
     },
     closePowerUp,
     submitPowerUp,
-    retryAskSave: async () => (await loadAuthoringController()).retryAskSave(),
     listReferences: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["listReferences"]>
     ) => (await loadAuthoringController()).listReferences(...args),
@@ -2413,18 +2420,6 @@ export function useEngine(
     detachReference: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["detachReference"]>
     ) => (await loadAuthoringController()).detachReference(...args),
-    commitStagedView: async (
-      ...args: Parameters<ReturnType<typeof useAuthoringController>["commitStagedView"]>
-    ) => (await loadAuthoringController()).commitStagedView(...args),
-    commitPictureEdit: async (
-      ...args: Parameters<ReturnType<typeof useAuthoringController>["commitPictureEdit"]>
-    ) => (await loadAuthoringController()).commitPictureEdit(...args),
-    commitRoomEdit: async (
-      ...args: Parameters<ReturnType<typeof useAuthoringController>["commitRoomEdit"]>
-    ) => (await loadAuthoringController()).commitRoomEdit(...args),
-    commitViewEdit: async (
-      ...args: Parameters<ReturnType<typeof useAuthoringController>["commitViewEdit"]>
-    ) => (await loadAuthoringController()).commitViewEdit(...args),
     isInstalledGame: lifecycle.isInstalledGame,
     currentGame: lifecycle.currentGame,
     getBootedGame: lifecycle.getBootedGame,

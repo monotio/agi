@@ -11,15 +11,7 @@ export interface LlmConfig {
   /** Isolated evaluation override; ordinary app requests use the shipped prompt. */
   systemPrompt?: string;
   budgetUsd?: number;
-  /**
-   * With the stub provider, a scripted model instead of the offline author
-   * (referenceStub.ts): tests and the reference eval's dry run.
-   */
-  stubScript?: ReferenceStubScript;
 }
-
-/** The scripted reference scenarios: one views a region and uses it, one never looks. */
-export type ReferenceStubScript = "reference-region" | "reference-never";
 
 export interface ToolCallItem {
   id: string;

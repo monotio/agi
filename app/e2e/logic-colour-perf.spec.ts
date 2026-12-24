@@ -178,13 +178,16 @@ for (const [name, hash, key] of [
       const checking = Promise.resolve(h.tokens()).then(() => {
         checked = performance.now() - pause;
       });
+      const swatch = document.body.appendChild(document.createElement("i"));
+      swatch.style.color = "var(--ink-3)";
+      const commentColour = getComputedStyle(swatch).color;
       let colourMs: number | null = null;
       for (let frame = 0; frame < 60; frame++) {
         await new Promise(requestAnimationFrame);
         const comment = [...document.querySelectorAll(".view-line span[class*=mtk]")].find((span) =>
           span.textContent?.replaceAll("\u00a0", " ").startsWith("// hello"),
         );
-        if (comment && getComputedStyle(comment).color === "rgb(96, 139, 78)") {
+        if (comment && getComputedStyle(comment).color === commentColour) {
           colourMs = performance.now() - pause;
           break;
         }

@@ -637,11 +637,8 @@ export async function openWorkspaceView(
 export async function closeWorkspaceEditor(page: Page): Promise<void> {
   const show = page.getByTestId("workspace-show-game");
   if (await show.isVisible()) await show.click();
-  const tab = page.getByRole("tab", { selected: true });
-  await tab
-    .locator("..")
-    .getByRole("button", { name: /^Close / })
-    .click();
+  const key = await page.getByRole("tab", { selected: true }).getAttribute("data-tab-key");
+  await page.getByTestId(`project-tab-close-${key}`).click();
 }
 
 /** Observe durable editor drafts and accepted project writes. */

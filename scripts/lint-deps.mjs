@@ -22,7 +22,8 @@ import { HOME_ENTRY, HOME_START, isHomeDeferredModule } from "./deferred-modules
  * Dependency-cruiser's reachable rules include dynamic and type-only edges;
  * viaOnly filters cycles, not reachability. Walk its parsed/resolved graph
  * ourselves so an erased or action-triggered edge cuts off the entire tail.
- * Return one import path per deferred module, including the Home root.
+ * Return one import path, from its Home root, per deferred module that Home reaches
+ * by itself. What only such a module imports goes with it, so it is not listed.
  * @param {readonly ImportModule[]} modules
  * @returns {string[][]}
  */
@@ -41,7 +42,10 @@ export function homeBoundaryLeaks(modules) {
     const source = path.at(-1);
     if (seen.has(source)) continue;
     seen.add(source);
-    if (isHomeDeferredModule(source)) leaks.push(path);
+    if (isHomeDeferredModule(source)) {
+      leaks.push(path);
+      continue;
+    }
     const module = bySource.get(source);
     // Packages are endpoints: dependency-cruiser's doNotFollow excludes their
     // internals. Their resolved paths still receive the deferred-module check.
@@ -80,6 +84,11 @@ export default function reportDependencies(result) {
   const duration = (performance.now() - start).toFixed(1);
   const verdict = `Home static boundary ${leaks.length === 0 ? "passed" : "failed"} (${duration} ms)`;
   const lines = leaks.map((path) => `  error home-reached-statically: ${path.join(" → ")}`);
+  if (leaks.length > 0)
+    lines.push(
+      "    Home loads the last module of each path before a visitor needs it. Load it with import()" +
+        " where the visitor asks for it, or use `import type`.",
+    );
   return {
     output: `${standard.output}${[...lines, verdict, ""].join("\n")}`,
     exitCode: standard.exitCode + leaks.length,

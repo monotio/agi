@@ -18,10 +18,6 @@ import UiExplain from "../../ui/UiExplain.vue";
 import type { LessonSession } from "../../lessons/lessonCheck.ts";
 import LessonCard from "../../lessons/LessonCard.vue";
 import { useStudioLesson } from "../../lessons/useStudioLesson.ts";
-import type {
-  ResourceCommitResult,
-  ViewEdit as ViewResourceEdit,
-} from "../../project/resourceCommit.ts";
 import type { ViewRoom } from "../../world/studioSource.ts";
 import { VIEW_TOOL_HINTS, VIEW_TOOL_NAMES, viewKeySheet } from "../studioHelp.ts";
 import { readViewerPref, useStudioCalm, writeViewerPref } from "../useStudioCalm.ts";
@@ -60,12 +56,6 @@ import {
 import { exposeViewDraft, useViewDraft, type ViewOutcome } from "./useViewDraft.ts";
 import { VIEW_TOOL_KEYS, useViewTools } from "./useViewTools.ts";
 
-/** A VIEW commit transaction: the edit, and the staged reference it spends, if any. */
-export type ViewCommitFn = (
-  edit: ViewResourceEdit,
-  stagedReference: string | undefined,
-) => Promise<ResourceCommitResult>;
-
 /**
  * The VIEW editor: one VIEW's loops and cels, edited as a draft
  * (useViewDraft) through the view kernel inside the workspace; each
@@ -93,7 +83,6 @@ const {
   stagedReference = undefined,
   readOnly = false,
   lessonSession = undefined,
-  workspaceFocus = false,
   active = true,
   location = undefined,
 } = defineProps<{
@@ -101,7 +90,6 @@ const {
   lessonSession?: LessonSession | undefined;
   /** Accepted while the dev harness mounts the editor outside the workspace. */
   embedded?: boolean;
-  workspaceFocus?: boolean;
   /** Whether this tab is showing: its status bar and keys join the frame's. */
   active?: boolean;
   location?: AgentTarget | undefined;
@@ -143,6 +131,13 @@ watch([draft.bytes, draft.gesturing], ([next, gesturing]) => {
     emit("edit", next.slice());
   if (!gesturing) lesson.check({ kind: "view", num: viewNumber, after: next, profile });
 });
+/** The frame's editor when the studio mounts in the workspace (the harness has none). */
+const workspaceEditor = useMaybeWorkspaceEditor();
+/**
+ * An upright phone has no column for the side panel: it opens over the cel's stage, and the
+ * tools and colours dock under the cel.
+ */
+const compact = computed(() => workspaceEditor?.phoneUpright.value === true);
 /** A Help guide lesson the editor opened from: every settled edit runs its challenge. */
 const contextOpen = ref(false);
 const lesson = useStudioLesson(() => lessonSession);
@@ -407,8 +402,6 @@ function history(which: "undo" | "redo"): void {
 }
 
 const calm = useStudioCalm();
-/** The frame's editor when the studio mounts in the workspace (the harness has none). */
-const workspaceEditor = useMaybeWorkspaceEditor();
 const keepFocus = useStudioFocus(
   useTemplateRef("root"),
   () => `view:${viewNumber}`,
@@ -516,7 +509,7 @@ const status = computed(() => {
     ref="root"
     class="view-studio"
     :class="{
-      'is-workspace-focus': workspaceFocus,
+      'is-compact': compact,
       'is-context-open': contextOpen,
       'is-in-workspace': inWorkspace,
     }"
@@ -564,7 +557,7 @@ const status = computed(() => {
         >Use VIEW</UiButton
       >
       <UiButton
-        v-if="workspaceFocus"
+        v-if="compact"
         size="sm"
         variant="ghost"
         :aria-pressed="contextOpen"
@@ -594,7 +587,7 @@ const status = computed(() => {
       @flip="tools.flip()"
     />
 
-    <main class="view-studio__frame">
+    <div class="view-studio__frame">
       <div
         ref="stage"
         class="view-studio__stage"
@@ -643,12 +636,12 @@ const status = computed(() => {
         @apply="(op) => edit(op, 'Recolour')"
         @close="tools.closeRecolor()"
       />
-    </main>
+    </div>
 
     <PaletteStrip
-      v-if="workspaceFocus"
+      v-if="compact"
       :value="color"
-      @choose="color = $event"
+      @choose="color = $event as number"
       class="view-workspace-palette"
       data-testid="view-palette"
     />
@@ -672,7 +665,7 @@ const status = computed(() => {
       />
       <ViewPalette
         v-model="color"
-        :data-testid="workspaceFocus ? undefined : 'view-palette'"
+        :data-testid="compact ? undefined : 'view-palette'"
         :transparent="currentCel?.transparent ?? 0"
         @erase="
           tools.setTool('eraser');
@@ -725,7 +718,7 @@ const status = computed(() => {
           >{{ PEN_DOWN }}</span
         >
         <!-- A notice takes the hint's place, off the cel. -->
-        <StudioStatusNotice v-else-if="notice" :banner="null" :notice @dismiss="dismissNotice" />
+        <StudioStatusNotice v-else-if="notice" :notice @dismiss="dismissNotice" />
         <span
           v-else-if="VIEW_TOOL_HINTS[tools.tool.value]"
           class="view-studio__hint"
@@ -893,32 +886,48 @@ const status = computed(() => {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.view-studio.is-workspace-focus {
-  grid-template-columns: 44px minmax(0, 1fr) 0;
-  grid-template-rows: 0 40px minmax(0, 1fr) minmax(52px, auto) 120px 28px;
+/* On a phone the cel takes the screen's width; its options, tools, colours and loops follow. */
+.view-studio.is-compact {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(220px, 1fr) repeat(3, max-content) 120px;
+  overflow: hidden auto;
 }
-.view-studio.is-workspace-focus.is-in-workspace {
-  grid-template-rows: 0 40px minmax(0, 1fr) minmax(52px, auto) 120px;
+.view-studio.is-compact > * {
+  grid-area: auto / 1;
 }
-.view-studio.is-workspace-focus .view-studio__panel {
+.view-studio.is-compact .view-studio__frame {
+  grid-row: 1;
+}
+.view-studio.is-compact .view-studio__options {
+  order: -2;
+  border-top: 1px solid var(--hairline);
+}
+.view-studio.is-compact .view-studio__rail {
+  order: -1;
+}
+/* The pressed tool and the marked colour right below say the same. */
+.view-studio.is-compact .view-options {
   display: none;
 }
-.view-studio.is-context-open.is-workspace-focus .view-studio__panel {
+.view-studio.is-compact .view-studio__panel {
+  display: none;
+}
+/* The previews open beside the cel, over the rest of its stage. */
+.view-studio.is-context-open.is-compact .view-studio__panel {
   display: block;
-  grid-column: 1 / -1;
-  grid-row: 1 / -1;
-  position: absolute;
+  grid-row: 1;
   z-index: 3;
-  right: 0;
-  top: 40px;
-  bottom: 28px;
+  justify-self: end;
   width: min(300px, calc(100% - 44px));
   background: var(--surface-1);
-  border-left: 1px solid var(--hairline);
   box-shadow: var(--shadow-pop);
 }
-.view-studio.is-context-open.is-workspace-focus.is-in-workspace .view-studio__panel {
-  bottom: 0;
+/* A window as short as a phone held sideways scrolls the timeline out of the way of the cel. */
+@media (min-width: 601px) and (max-height: 480px) {
+  .view-studio.is-in-workspace {
+    grid-template-rows: 0 auto minmax(200px, 1fr) 120px;
+    overflow: hidden auto;
+  }
 }
 @media (max-height: 780px) {
   .view-studio__panel :deep(.view-preview) {
@@ -930,30 +939,18 @@ const status = computed(() => {
     padding: var(--space-1);
   }
 }
-/* The palette docks under the canvas, beside the rail. */
-.view-workspace-palette {
-  grid-column: 2;
-  grid-row: 4;
-  container: view-palette / inline-size;
+/* The palette docks under the tools, in two rows of eight as in the side panel. */
+.view-studio .view-workspace-palette {
+  padding: var(--space-3) var(--space-1);
 }
-/* Too narrow for one row of 16 (a phone): two rows of eight, as in the side panel. */
-@container view-palette (max-width: 540px) {
-  .view-studio .view-workspace-palette :deep(.workspace-palette__choices) {
-    display: grid;
-    grid-template-columns: repeat(8, 1fr);
-    width: 100%;
-    max-width: none;
-  }
-  .view-studio .view-workspace-palette :deep(.workspace-palette__choices button) {
-    width: auto;
-    max-width: none;
-    height: var(--control-h-sm);
-  }
+.view-studio .view-workspace-palette :deep(.workspace-palette__choices) {
+  display: grid;
+  flex: 1;
+  gap: var(--space-2) var(--space-1);
+  grid-template-columns: repeat(8, 1fr);
 }
-.view-studio.is-workspace-focus .view-studio__timeline {
-  grid-row: 5;
-}
-.view-studio.is-workspace-focus .view-studio__status {
-  grid-row: 6;
+.view-studio .view-workspace-palette :deep(.workspace-palette__choices button) {
+  width: auto;
+  height: var(--control-h-touch);
 }
 </style>

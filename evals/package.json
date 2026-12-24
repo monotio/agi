@@ -12,6 +12,7 @@
     "eval": "promptfoo eval -c configs/genesis.ts",
     "eval:effort": "promptfoo eval -c configs/effort.ts",
     "eval:replay": "npm --prefix .. run eval:replay",
+    "status": "node --experimental-strip-types results-status.ts",
     "test": "npm run eval:replay"
   },
   "devDependencies": {

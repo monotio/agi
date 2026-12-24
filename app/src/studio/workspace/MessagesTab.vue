@@ -5,7 +5,7 @@ import { useWorkspaceEditor } from "../../shell/workspaceEditor.ts";
 import { computed, ref } from "vue";
 import { parseLogicResource } from "../../../../src/logic/resource.ts";
 import type { openContainer } from "../../../../src/container/container.ts";
-import UiInput from "../../ui/UiInput.vue";
+import EditorFrame from "./EditorFrame.vue";
 
 /** The Messages tab: every message string the game's LOGICs carry. */
 const props = defineProps<{
@@ -49,15 +49,18 @@ const filteredRows = computed(() => {
 </script>
 
 <template>
-  <div class="workspace-messages" data-testid="workspace-messages">
-    <div v-if="rows.length" class="workspace-messages__bar">
-      <UiInput
-        size="sm"
-        v-model="filter"
-        aria-label="Filter messages"
-        placeholder="Filter messages"
-      />
-    </div>
+  <EditorFrame
+    v-model:filter="filter"
+    data-testid="workspace-messages"
+    :filter-label="rows.length ? 'Filter messages' : undefined"
+    :empty="
+      filteredRows.length
+        ? undefined
+        : rows.length
+          ? 'No matching messages.'
+          : 'No messages in the game yet.'
+    "
+  >
     <table v-if="filteredRows.length">
       <thead>
         <tr>
@@ -81,36 +84,10 @@ const filteredRows = computed(() => {
         </tr>
       </tbody>
     </table>
-    <p v-else-if="rows.length" class="workspace-messages__empty">No matching messages.</p>
-    <p v-else class="workspace-messages__empty">No messages in the game yet.</p>
-  </div>
+  </EditorFrame>
 </template>
 
 <style scoped>
-.workspace-messages {
-  overflow: auto;
-  padding: var(--space-4) var(--space-5);
-  font-size: var(--text-sm);
-}
-.workspace-messages__bar {
-  max-width: 24rem;
-  margin-bottom: var(--space-3);
-}
-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-th {
-  text-align: left;
-  font: var(--weight-semibold) var(--text-xs) / var(--leading) var(--font-sans);
-  color: var(--ink-3);
-  letter-spacing: var(--tracking-caps);
-}
-td,
-th {
-  padding: var(--space-1) var(--space-3) var(--space-1) 0;
-  border-bottom: 1px solid var(--hairline);
-}
 .workspace-messages__logic {
   white-space: nowrap;
 }
@@ -126,8 +103,5 @@ th {
 .workspace-messages__link:hover {
   color: var(--action);
   text-decoration: underline;
-}
-.workspace-messages__empty {
-  color: var(--ink-3);
 }
 </style>

@@ -419,6 +419,27 @@ test("CLI reports usage on stderr for --help and rejects unknown profiles", () =
   assert.match(missingWords.stderr, /WORDS\.TOK/);
 });
 
+test("CLI names a wrong project folder in one line", () => {
+  const empty = mkdtempSync(join(tmpdir(), "agi-lsp-empty-"));
+  try {
+    for (const [folder, reason] of [
+      [join(empty, "missing"), /^agi-language-server: .*missing/],
+      [empty, /^agi-language-server: Choose one AGI game folder/],
+    ] as const) {
+      const wrong = spawnSync(
+        process.execPath,
+        ["--experimental-strip-types", SERVER, "--stdio", "--project", folder],
+        { encoding: "utf8" },
+      );
+      assert.equal(wrong.status, 1);
+      assert.match(wrong.stderr, reason);
+      assert.equal(wrong.stderr.trim().split("\n").length, 1, "no stack trace");
+    }
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
+  }
+});
+
 test("initialize advertises only the implemented capabilities over the npm entry point", async () => {
   const server = start([], true);
   try {
@@ -469,7 +490,7 @@ test("didOpen publishes versioned semantic diagnostics and full changes update t
       first.diagnostics.some(
         (entry: Diagnostic) =>
           entry.severity === DiagnosticSeverity.Error &&
-          /unknown action/.test(diagnosticMessage(entry)),
+          /There is no action/.test(diagnosticMessage(entry)),
       ),
     );
     assert.equal(first.diagnostics[0]!.range.start.line, 0);
@@ -489,7 +510,7 @@ test("didOpen publishes versioned semantic diagnostics and full changes update t
       () => published(server, uri, (p) => p.version === 3 && p.diagnostics.length > 0),
       server,
     );
-    assert.match(diagnosticMessage(third.diagnostics[0]!), /unknown action/);
+    assert.match(diagnosticMessage(third.diagnostics[0]!), /There is no action/);
   } finally {
     await shutdown(server);
   }
@@ -686,9 +707,7 @@ test("positions count UTF-16 code units across astral characters", async () => {
       () => published(server, uri, (p) => p.version === 1 && p.diagnostics.length > 0),
       server,
     );
-    const diagnostic = params.diagnostics.find((entry) =>
-      /expected ;/.test(diagnosticMessage(entry)),
-    )!;
+    const diagnostic = params.diagnostics.find((entry) => /Add ;/.test(diagnosticMessage(entry)))!;
     // 'print("😀") ' is 12 UTF-16 code units; the emoji contributes two.
     assert.deepEqual(diagnostic.range.start, { line: 0, character: 12 });
     assert.deepEqual(diagnostic.range.end, { line: 0, character: 15 });
@@ -1099,13 +1118,16 @@ test("code actions define missing names and repair syntax using compiler diagnos
       range: missing.diagnostics[0]!.range,
       context: { diagnostics: missing.diagnostics },
     })) as { title: string; edit: WorkspaceEdit }[];
-    assert.ok(repairs.some((a) => a.title === "Insert semicolon"));
-    const filtered = await server.connection.sendRequest("textDocument/codeAction", {
+    assert.ok(repairs.some((a) => a.title === "Add ;"));
+    const filtered = (await server.connection.sendRequest("textDocument/codeAction", {
       textDocument: { uri },
       range: missing.diagnostics[0]!.range,
       context: { diagnostics: missing.diagnostics, only: ["refactor"] },
-    });
-    assert.deepEqual(filtered, []);
+    })) as { title: string }[];
+    assert.deepEqual(
+      filtered.map((a) => a.title),
+      ["Move text to #message"],
+    );
   } finally {
     await shutdown(server);
   }
@@ -1268,7 +1290,7 @@ test("the server opens a game that lists a LOGIC it does not have", async () => 
   assert.ok(sources["logic:1"]);
 });
 
-test("tutorial compilation through the server matches the app compiler and shipped bytes", async () => {
+test("tutorial compilation through the server matches the app compiler, which knows the shipped bytes", async () => {
   const { readProjectLanguageInput } = await import("../src/authoring/projectLanguageInput.ts");
   const { compileProjectLogic } = await import("../src/authoring/projectLogic.ts");
   const { openContainer } = await import("../src/container/container.ts");
@@ -1324,9 +1346,11 @@ test("tutorial compilation through the server matches the app compiler and shipp
       })) as { payload: number[] };
       const app = compileProjectLogic(source, input).assembly.payload;
       assert.deepEqual(compiled.payload, [...app], key);
+      // The server compiles text alone. The app also has the stored bytes, and keeps them.
+      const stored = container.getResource("logic", Number(key.slice(6)))!;
       assert.deepEqual(
-        compiled.payload,
-        [...container.getResource("logic", Number(key.slice(6)))!],
+        compileProjectLogic(source, { ...input, stored }).assembly.payload,
+        stored,
         key,
       );
     }
@@ -1476,7 +1500,7 @@ test(".lgc files attach through generic clients with another host language id", 
       () => published(server, uri, (p) => p.version === 1),
       server,
     );
-    assert.match(diagnosticMessage(diagnostics.diagnostics[0]!), /unknown action/);
+    assert.match(diagnosticMessage(diagnostics.diagnostics[0]!), /There is no action/);
   } finally {
     await shutdown(server);
   }

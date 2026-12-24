@@ -27,7 +27,7 @@ export const CEL_TOOLS: readonly ToolDefinition[] = [
     name: "edit_cels",
     description: toolDescription(
       "edit_cels",
-      "Patch a subset of cels in view `num`: `patches` carries 1..64 targets. A target supplies `recolor`. {from,to} EGA remaps applied in place (prefer this for color changes; read_view's per-cel color usage gives the mapping, no pixel rows needed). or replaces a cel's pixels with equal-width EGA hex `rows` (0-F; the cel keeps its transparent color). Transparent pixels are never remapped. Everything is validated against the current view before anything writes; mirrored loops are isolated by copy-on-write. `expectedRevision` must match. Atomic: one compile, one commit, or nothing. Returns the new revision, per-cel geometry and a contact sheet.",
+      "Patch a subset of cels in view `num`: `patches` carries 1..64 targets. A target supplies `recolor`, {from,to} EGA remaps applied in place (prefer this for color changes; read_view's per-cel color usage gives the mapping, no pixel rows needed), or `rows`, equal-width EGA hex that replaces a cel's pixels (0-F; the cel keeps its transparent color). Transparent pixels are never remapped. Everything is validated against the current view before anything writes; mirrored loops are isolated by copy-on-write. `expectedRevision` must match. Atomic: one compile, one commit, or nothing. Returns the new revision, per-cel geometry and a contact sheet.",
     ),
     parameters: parameterDescriptions("edit_cels", {
       type: "object",

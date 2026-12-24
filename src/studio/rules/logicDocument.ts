@@ -11,8 +11,10 @@
  * Rules are flat and cover consecutive source lines; the lines between the
  * directives are the rule's fragment. Lines outside rules are native source.
  * A malformed directive is reported and otherwise read as a plain comment, as
- * is the `@end` of a rejected `@rule`.
+ * is the `@end` of a rejected `@rule`. A line that begins inside a block
+ * comment holds no directive.
  */
+import { analyzeLogicSyntax, commentsBetween } from "../../logic/syntax.ts";
 import {
   PICTURE_ITEM_ID,
   type StudioDiagnostic,
@@ -125,12 +127,28 @@ export function ruleDirective(
   return `${indent}// @rule ${rule.id} ${JSON.stringify(rule.label)} ${rule.kind}${item}`;
 }
 
+/** The 0-based lines that begin inside a block comment. */
+export function commentedLines(source: string): ReadonlySet<number> {
+  const { tokens } = analyzeLogicSyntax(source);
+  const comments = tokens
+    .flatMap((token, i) => commentsBetween(source, tokens[i - 1]?.end ?? 0, token.start))
+    .filter(({ start, end }) => source.slice(start, end).includes("\n"));
+  const inside = new Set<number>();
+  let at = 0;
+  for (const [index, line] of source.split("\n").entries()) {
+    if (comments.some(({ start, end }) => start < at && at < end)) inside.add(index);
+    at += line.length + 1;
+  }
+  return inside;
+}
+
 /** Parse logic source into its rules. Never throws; bad directives become diagnostics. */
 export function parseLogicDocument(source: string): {
   document: LogicDocument;
   diagnostics: StudioDiagnostic[];
 } {
   const lines = source.split("\n");
+  const commented = commentedLines(source);
   const rules: LogicRuleFragment[] = [];
   const diagnostics: StudioDiagnostic[] = [];
   const seen = new Set<string>();
@@ -148,7 +166,7 @@ export function parseLogicDocument(source: string): {
 
   for (let i = 0; i < lines.length; i++) {
     const lineNo = i + 1;
-    const directive = readDirective(lines[i]!);
+    const directive = commented.has(i) ? undefined : readDirective(lines[i]!);
     if (directive?.type === "rule") {
       if (open !== null) {
         report(lineNo, "nested-item", `rules do not nest; '${open.id}' is still open`, open.id);

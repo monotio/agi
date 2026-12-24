@@ -242,7 +242,7 @@ test("Create with AI edits room 2 while room 3 is unbuilt and seals its exits @w
   await page.getByTestId("workspace-status-problems").click();
   const problems = page.getByTestId("workspace-problems");
   await expect(problems).toBeVisible();
-  await expect(problems).toContainText("LOGIC 3 is absent");
+  await expect(problems).toContainText("There is no LOGIC 3");
   await expect(problems).not.toContainText("target is unresolved");
   await page.getByTestId("workspace-more").click();
   await page.getByRole("menuitem", { name: "Details…", exact: true }).click();

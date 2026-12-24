@@ -1,12 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { AgiAudio, type AudioMode } from "../src/audio/AgiAudio.ts";
-import {
-  nextAudioMode,
-  soundChipLabel,
-  soundFamily,
-  useAudioController,
-} from "../src/audio/useAudioController.ts";
+import { AgiAudio } from "../src/audio/AgiAudio.ts";
+import { nextAudioMode, soundChipLabel, soundFamily } from "../src/audio/useAudioController.ts";
 
 function soundStream(generation = 1) {
   return { namespace: "test", generation };
@@ -515,18 +510,6 @@ describe("audio command backend", () => {
 });
 
 describe("audio mode selection", () => {
-  it("posts the device operand only for the PC sound families", () => {
-    const { audio } = context();
-    const state = { soundMode: "tandy" as AudioMode, soundMuted: false };
-    const posted: unknown[] = [];
-    const controller = useAudioController(audio, state, (msg) => posted.push(msg));
-    controller.setAudioMode("pc-speaker");
-    assert.deepEqual(posted, [{ type: "soundDevice", device: 0 }]);
-    assert.equal(audio.currentMode, "pc-speaker");
-    posted.length = 0;
-    controller.setAudioMode("tandy");
-    assert.deepEqual(posted, [{ type: "soundDevice", device: 1 }]);
-  });
   it("derives the fixed sound family from the profile's sound driver", () => {
     assert.equal(soundFamily(null), "pc");
     assert.equal(soundFamily("2.917"), "pc");

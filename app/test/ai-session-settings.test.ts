@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { AgentSession } from "../src/agent/agentSession.ts";
 import { createAgentSessionState } from "../../src/agent/agentState.ts";
 
-test("reconfiguration preserves authored state and chat while the next request uses the new model and key", async (t) => {
+test("reconfiguration preserves authored state while the next request uses the new model and key", async (t) => {
   const requests: { authorization: string | null; body: Record<string, unknown> }[] = [];
   const events: unknown[] = [];
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
@@ -13,20 +13,7 @@ test("reconfiguration preserves authored state and chat while the next request u
       authorization: new Headers(init.headers).get("authorization"),
       body: JSON.parse(String(init.body)) as Record<string, unknown>,
     });
-    const text = requests.length === 1 ? "First answer." : "Second answer.";
-    return new Response(
-      providerSse("openai", {
-        id: `reply-${requests.length}`,
-        output: [
-          {
-            type: "message",
-            role: "assistant",
-            content: [{ type: "output_text", text }],
-          },
-        ],
-      }),
-      { headers: { "Content-Type": "text/event-stream" } },
-    );
+    return new Response("End this bounded test.", { status: 400 });
   });
 
   const state = createAgentSessionState();
@@ -36,7 +23,8 @@ test("reconfiguration preserves authored state and chat while the next request u
     (kind, detail, data) => events.push({ kind, detail, data }),
     state,
   );
-  await session.runAsk("First question?", 7);
+  const room = { op: "room", context: { room: 8, from: 7 } } as const;
+  await assert.rejects(session.handle(room));
 
   const replacement = session.reconfigure({
     provider: "openai",
@@ -46,16 +34,15 @@ test("reconfiguration preserves authored state and chat while the next request u
   });
   assert.equal(replacement.state, state);
   assert.equal(replacement.state.sources.logics.get(7), "return;");
-  assert.deepEqual(replacement.getMessages(), session.getMessages());
-  await replacement.runAsk("Second question?", 7);
+  await assert.rejects(replacement.handle(room));
 
+  assert.equal(requests.length, 2);
   assert.equal(requests[1]?.authorization, "Bearer new-private-key");
   assert.equal(requests[1]?.body["model"], "gpt-6.1-sol");
   assert.equal(
     (requests[1]?.body["reasoning"] as Record<string, unknown> | undefined)?.["effort"],
     "high",
   );
-  assert.match(JSON.stringify(requests[1]?.body["input"]), /Previous authoring conversation/);
   assert.doesNotMatch(JSON.stringify(events), /old-private-key|new-private-key/);
 });
 
@@ -133,8 +120,11 @@ test("clearing a key disconnects the old client and blocks later model requests"
   });
 
   assert.equal(disconnected.isConfigured(), false);
-  await assert.rejects(disconnected.runAsk("Can the old key answer?", 1), /API key/i);
-  await assert.rejects(disconnected.runPowerUp("Change the room", 1), /API key/i);
+  await assert.rejects(
+    disconnected.handle({ op: "room", context: { room: 2, from: 1 } }),
+    /API key/i,
+  );
+  await assert.rejects(disconnected.startGenesis("A quiet courtyard."), /API key/i);
   assert.equal(requests, 0);
 });
 

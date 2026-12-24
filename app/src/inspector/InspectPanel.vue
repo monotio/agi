@@ -37,7 +37,6 @@ const TABS = ["screen", "state", "timeline"] as const;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  margin: calc(var(--space-5) * -1);
 }
 .inspect-panel__tabs {
   display: flex;

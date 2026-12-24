@@ -1,4 +1,4 @@
-import { buildView } from "../../src/view/view.ts";
+import { buildView, parseView } from "../../src/view/view.ts";
 import { createStarterProject } from "../../src/authoring/starterProject.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -12,7 +12,7 @@ import { prepareProjectEdit } from "../../src/authoring/projectEdit.ts";
 import { ProjectHistory } from "../../src/authoring/projectHistory.ts";
 import { openContainer } from "../../src/container/container.ts";
 
-function starterModel(): ProjectModel {
+function starterModel(names: ReturnType<typeof createStarterProject>["bindings"] = {}) {
   const starter = createStarterProject("starter");
   const files = Object.fromEntries(starter.files());
   const sources = Object.fromEntries(
@@ -21,7 +21,7 @@ function starterModel(): ProjectModel {
   const { documents } = readProjectDocuments({
     files,
     sources,
-    bindings: starter.bindings,
+    bindings: { ...starter.bindings, ...names },
     profileId: starter.profileId,
   });
   return new ProjectModel({
@@ -155,6 +155,35 @@ test("a sound can answer a new whole sentence and teach its words in the same ch
   assert.ok(result.changes.some((change) => change.key === "sound:2"));
   assert.ok(result.changes.some((change) => change.key === "words"));
   assert.ok(result.showCode.some((preview) => preview.text.includes('said("ring", "bell")')));
+});
+
+test("a new thing gets a drawing that shows in the game and has the name of the thing", () => {
+  const add = (names?: Parameters<typeof starterModel>[0]) => {
+    const prepared = prepareWorkspaceAction(starterModel(names).capture(), "2.936", {
+      kind: "add-item",
+      room: 1,
+      name: "Gold coin",
+      x: 110,
+      y: 120,
+      response: "Shiny.",
+    });
+    assert.ok(prepared.ok, JSON.stringify(prepared));
+    return (key: string) => prepared.changes.find((change) => change.key === key)!.content;
+  };
+  const added = add();
+  const { num, kind } = JSON.parse(added("bindings") as string).gold_coin_view;
+  assert.equal(kind, "view");
+  assert.match(
+    added("logic:1") as string,
+    /load\.view\(gold_coin_view\);[^]*set\.view\(o1, gold_coin_view\);/,
+  );
+  const [cel] = parseView(added(`view:${num}`) as Uint8Array).loops[0]!.cels;
+  assert.ok(cel!.pixels.every((color) => color === 14 && color !== cel!.transparentColor));
+
+  // Another part has that name already and keeps it.
+  const again = add({ gold_coin_view: { kind: "view", num: 0 } });
+  assert.equal(JSON.parse(again("bindings") as string).gold_coin_view.num, 0);
+  assert.match(again("logic:1") as string, /load\.view\(gold_coin_view_2\);/);
 });
 
 test("guided room creation reads a detached snapshot and returns one coordinated change", () => {

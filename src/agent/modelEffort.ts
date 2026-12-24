@@ -26,7 +26,9 @@ export const DEFAULT_IMAGE_MODELS: Record<ImageModelProvider, string> = {
  */
 export const MODEL_OPTIONS: Record<ModelProvider, { id: string; label: string }[]> = {
   anthropic: [
+    { id: "claude-opus-5-6", label: "Claude Opus 5.6" },
     { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
+    { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
     { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
     { id: "claude-fable-5-2", label: "Claude Fable 5.2" },
     { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
@@ -126,7 +128,7 @@ export interface ModelCapability {
   strictSchema: boolean;
   /**
    * Anthropic adaptive thinking whose notes between tool calls come back
-   * empty unless a display is requested (Opus 5.5, Sonnet 5.5, Fable 5.1).
+   * empty unless a display is requested (Opus and Sonnet since 5.5, Fable since 5.1).
    * https://platform.claude.com/docs/en/models/opus-5-5/migration-guide#text-between-tool-calls
    */
   summarizedThinking?: true;
@@ -147,12 +149,44 @@ export interface ModelCapability {
  * https://developers.openai.com/api/docs/models/gpt-6-luna
  * https://developers.openai.com/api/docs/pricing
  * https://platform.claude.com/docs/en/about-claude/pricing
+ * https://platform.claude.com/docs/en/models/opus-5-6/overview
  * https://platform.claude.com/docs/en/models/opus-5-5/overview
+ * https://platform.claude.com/docs/en/models/sonnet-5-6/overview
  * https://platform.claude.com/docs/en/models/sonnet-5-5/overview
  * https://platform.claude.com/docs/en/models/fable-5-2/overview
  * https://platform.claude.com/docs/en/models/haiku-5-5/overview
  */
 export const MODEL_CAPABILITIES: Record<string, ModelCapability> = {
+  // Opus 5.6 and Sonnet 5.6 always think and start at medium. They refuse a chat whose earlier
+  // messages changed unless the request asks to drop the reasoning that no longer matches, which
+  // the client asks for every model in this table. Reasoning that another model or account wrote
+  // is left out without an error.
+  // https://platform.claude.com/docs/en/models/opus-5-6/migration-guide
+  // https://platform.claude.com/docs/en/build-with-claude/preserved-thinking
+  "claude-opus-5-6": {
+    provider: "anthropic",
+    maxOutputTokens: 128000,
+    maxInputTokens: 1000000,
+    effort: REASONING_LEVELS,
+    defaultEffort: "medium",
+    caching: "breakpoint",
+    strictSchema: false,
+    summarizedThinking: true,
+    serverFallback: true,
+    price: { input: 4, output: 20, cacheRead: 0.2 },
+  },
+  "claude-sonnet-5-6": {
+    provider: "anthropic",
+    maxOutputTokens: 128000,
+    maxInputTokens: 1000000,
+    effort: REASONING_LEVELS,
+    defaultEffort: "medium",
+    caching: "breakpoint",
+    strictSchema: false,
+    summarizedThinking: true,
+    serverFallback: true,
+    price: { input: 2, output: 10, cacheRead: 0.1 },
+  },
   // Anthropic's default, and in the 1.0.0 Genesis benchmark medium matched
   // high on both briefs for less.
   "claude-opus-5-5": {

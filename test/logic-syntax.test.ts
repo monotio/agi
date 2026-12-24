@@ -29,7 +29,7 @@ test("statement recovery retains valid following statements and stays inside a b
   const source = "if (isset(f1)) {\nset(unknown);\nreset(f2);\n}\nreturn;";
   const analysis = analyzeLogicSyntax(source);
   assert.equal(analysis.diagnostics.length, 1);
-  assert.match(analysis.diagnostics[0]!.message, /Nothing is named/);
+  assert.match(analysis.diagnostics[0]!.message, /No flag is named unknown\./);
   assert.equal(
     source.slice(analysis.diagnostics[0]!.start, analysis.diagnostics[0]!.end),
     "unknown",
@@ -112,10 +112,10 @@ test("assignment destinations reject out-of-range registers instead of wrapping 
   for (const source of ["v256 = 1;", "v300 = v1;", "v999 = 0;"]) {
     assert.throws(
       () => assembleLogic(source, { dictionary: new Map() }),
-      /index out of range 0\.\.255/,
+      /is too high\. The last one is v255/,
     );
     const analysis = analyzeLogicSyntax(source + "\nreturn;");
-    assert.match(analysis.diagnostics[0]?.message ?? "", /index out of range/);
+    assert.match(analysis.diagnostics[0]?.message ?? "", /is too high/);
     assert.equal(analysis.diagnostics[0]?.start, 0);
     assert.equal(analysis.program.at(-1)?.type, "return");
   }

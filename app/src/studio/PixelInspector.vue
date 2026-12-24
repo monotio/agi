@@ -20,14 +20,13 @@ interface InspectorCommand {
  * The inspector: what the selection needs, and the rest under Details. On
  * top, the selection's name (editable while `rename` is given) and one line,
  * "Visual · locked"; then the Studio's editor (`editor` slot: the item's kind,
- * lock, art and priority, and its actions), then Agent (`agent`). Details, closed
+ * lock, priority, and its actions), then Agent (`agent`). Details, closed
  * by default and remembered per viewer, holds the expert read-outs: the
  * selection's steps (click one to scrub there), the pixel under the pointer
  * or clicked, with the step that last wrote each plane, whether a fill at the
  * marker reaches it, the colours and priority values an item draws, and what
- * the Studio adds (`more` slot: an item's points, several items' priority). A view's own panel (the room tools', the standIn's,
- * a lesson's card) goes in the `lead` slot above it all, and `foot` says in
- * one line how the selection moves.
+ * the Studio adds (`more` slot: an item's points, several items' priority).
+ * `foot` says in one line how the selection moves.
  */
 const {
   row,
@@ -120,7 +119,6 @@ function commitName(event: Event): void {
 
 <template>
   <aside class="inspector" aria-label="Inspector" data-testid="studio-inspector">
-    <slot name="lead" />
     <header v-if="row" class="inspector__title" data-testid="inspector-title">
       <input
         v-if="row && rename"

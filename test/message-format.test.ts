@@ -3,11 +3,12 @@ import { test } from "node:test";
 import { createContainer } from "../src/container/container.ts";
 import { assembleLogic } from "../src/logic/assembler.ts";
 import { Engine, type EngineHost } from "../src/runtime/engine.ts";
+import type { ProfileId } from "../src/runtime/profile.ts";
 import { runWatched } from "./watchdog.ts";
 
 const DICTIONARY = new Map([["save", 200]]);
 
-function formatFromLogic(logics: string[], answer = ""): string[] {
+function formatFromLogic(logics: string[], answer = "", profile?: ProfileId): string[] {
   const container = createContainer();
   for (const [num, source] of logics.entries()) {
     container.putResource("logic", num, assembleLogic(source, { dictionary: DICTIONARY }).payload);
@@ -21,7 +22,7 @@ function formatFromLogic(logics: string[], answer = ""): string[] {
     takeKeys: () => [],
     promptString: () => answer,
   };
-  new Engine(container, host, DICTIONARY).tick();
+  new Engine(container, host, DICTIONARY, profile ? { profile } : {}).tick();
   return output;
 }
 
@@ -65,6 +66,23 @@ test("unknown substitution characters consume exactly the percent sign and next 
   assert.deepEqual(formatFromLogic(['print("100%% done %Q42 %q42|5 tail%"); return;']), [
     "100 done 42 42|5 tail",
   ]);
+});
+
+test("a message shows the character after a backslash, and the backslash only when it is doubled", () => {
+  // The LOGIC source doubles each backslash: these messages hold 100\%, \|, \\ and a last \.
+  const source = String.raw`print("100\\% pure \\| \\\\ %v1 end\\"); return;`;
+  // docs/fidelity.md, F-text-12: read in every PC build from 2.089.
+  for (const profile of ["2.089", "2.936", "3.002.086", "3.002.149"] as const)
+    assert.deepEqual(formatFromLogic([source], "", profile), [
+      String.raw`100% pure | \ 0 end` + "\\",
+    ]);
+  // The other builds were not read, so they print what the message holds.
+  for (const profile of ["2.001", "amiga-2.316", "iigs-1.014"] as const)
+    assert.deepEqual(
+      formatFromLogic([String.raw`print("a \\| b"); return;`], "", profile),
+      [String.raw`a \| b`],
+      profile,
+    );
 });
 
 test("work exhaustion while reading an index returns the prefix without resolving a partial code", () => {

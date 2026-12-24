@@ -1,18 +1,17 @@
 /**
  * Representative multi-turn tasks for the cache probe, on the tutorial game
- * (games/adventure-department). Each scenario is a list of app-level turns (the
- * same AgentSession calls the shell makes) with a scripted model per
- * turn for the dry run. A live run plays the same turns with a real model.
+ * (games/adventure-department). Each scenario is a list of messages to the
+ * app's Agent, or of rooms for its room builder (app-agent.ts), with a
+ * scripted model per turn for the dry run. A live run plays the same turns
+ * with a real model.
  *
- *   remix-references  two Remix turns with a room plate attached (manifest,
- *                     contact strip, read_reference_image, a picture write and
- *                     finish), then an Ask: the request after the second
- *                     player message is where a viewed image could be
- *                     rewritten
+ *   remix-references  two changes asked for in Create with a room plate attached
+ *                     (manifest, contact strip, read_reference_image, a picture
+ *                     write and finish), then a question: the request after the
+ *                     second message is where a viewed image could be rewritten
  *   room-build        two just-in-time room builds, the second from the first
- *   ask               three Ask turns with inspection between them
+ *   ask               three questions in Play with inspection between them
  */
-import { AgentSession } from "../../app/src/agent/agentSession.ts";
 import type { LlmConfig } from "../../app/src/agent/llmClient.ts";
 import { roomReference, type DecodedImage } from "../../app/src/references/referenceArt.ts";
 import { referenceSource } from "../../app/src/references/referenceHandles.ts";
@@ -20,6 +19,7 @@ import { buildTutorial } from "../../games/adventure-department/game.ts";
 import { requireProjectId, requireResourceRevision } from "../../src/gameIdentity.ts";
 import { referenceArtId } from "../../src/agent/referenceTools.ts";
 import { EGA_RGB, encodePngRgb } from "../../src/picture/png.ts";
+import { openAppAgent, openRoomBuilder } from "./app-agent.ts";
 import { decodePng } from "./decode-png.ts";
 import {
   installScriptedProvider,
@@ -30,15 +30,13 @@ import {
   type ScriptedTurn,
 } from "./scripted-provider.ts";
 
-type Session = ReturnType<typeof AgentSession.fromAuthoredData>;
+type Player = ReturnType<typeof openScenario>;
 
 interface ScenarioTurn {
   readonly label: string;
   /** The scripted model's answers for this turn, one per provider request. */
   readonly script: readonly ScriptStep[];
-  /** A scripted conversation instead of steps (the Studio stub decides from results). */
-  readonly stub?: () => Parameters<ReturnType<typeof installScriptedProvider>["use"]>[0];
-  readonly run: (session: Session) => Promise<unknown>;
+  readonly run: (player: Player) => Promise<unknown>;
 }
 
 export interface Scenario {
@@ -129,11 +127,12 @@ export const SCENARIOS: readonly Scenario[] = [
           call("write_picture", { room: 9, source: picture(11, 2) }),
           HANDOVER,
         ],
-        run: (session) =>
-          session.runPowerUp(
+        run: ({ agent }) =>
+          agent.send(
+            "create",
             "Paint picture 9 as a sunlit plate matching the attached reference. Leave the room logic as it is.",
             1,
-            { referenceIds: [PLATE_ID] },
+            [PLATE_ID],
           ),
       },
       {
@@ -143,13 +142,12 @@ export const SCENARIOS: readonly Scenario[] = [
           call("write_picture", { room: 9, source: picture(9, 2) }),
           HANDOVER,
         ],
-        run: (session) =>
-          session.runPowerUp("Brighten the sky in picture 9.", 1, { referenceIds: [PLATE_ID] }),
+        run: ({ agent }) => agent.send("create", "Brighten the sky in picture 9.", 1, [PLATE_ID]),
       },
       {
         label: "ask after two remixes",
         script: [say("I painted picture 9 from the plate and brightened its sky.")],
-        run: (session) => session.runAsk("What did you change?", 1),
+        run: ({ agent }) => agent.send("play", "What did you change?", 1),
       },
     ],
   },
@@ -173,14 +171,11 @@ export const SCENARIOS: readonly Scenario[] = [
           },
           HANDOVER,
         ],
-        run: (session) =>
-          session.handle({
-            op: "room",
-            context: {
-              room: 4,
-              from: 3,
-              playerNotes: ["A quiet reading nook east of the archive."],
-            },
+        run: ({ builder }) =>
+          builder.build({
+            room: 4,
+            from: 3,
+            playerNotes: ["A quiet reading nook east of the archive."],
           }),
       },
       {
@@ -195,7 +190,7 @@ export const SCENARIOS: readonly Scenario[] = [
           },
           HANDOVER,
         ],
-        run: (session) => session.handle({ op: "room", context: { room: 5, from: 4 } }),
+        run: ({ builder }) => builder.build({ room: 5, from: 4 }),
       },
     ],
   },
@@ -208,42 +203,47 @@ export const SCENARIOS: readonly Scenario[] = [
           call("read_room", { room: 1, state: null, frames: null }),
           say("Arrow keys walk; FAST and SLOW change speed."),
         ],
-        run: (session) => session.runAsk("What keys do I press to play this game?", 1),
+        run: ({ agent }) => agent.send("play", "What keys do I press to play this game?", 1),
       },
       {
         label: "ask about the puzzle",
         script: [call("read_logic", { num: 1 }), say("Walk up to the rope and type PAINT MURAL.")],
-        run: (session) => session.runAsk("How do I repair the mural?", 1),
+        run: ({ agent }) => agent.send("play", "How do I repair the mural?", 1),
       },
       {
         label: "ask a follow-up",
         script: [say("The next exhibit is east.")],
-        run: (session) => session.runAsk("Where next?", 1),
+        run: ({ agent }) => agent.send("play", "Where next?", 1),
       },
     ],
   },
 ];
 
-/** The session a scenario runs on: the tutorial with the plate as reference art. */
-export function scenarioSession(
-  config: LlmConfig,
-  onEvent: ConstructorParameters<typeof AgentSession>[1] = () => {},
-): Session {
-  const tutorial = buildTutorial();
-  const session = AgentSession.fromAuthoredData(
+/** The tutorial with the plate as reference art, in the app's Agent and its room builder. */
+export function openScenario(config: LlmConfig) {
+  const { files, words, project } = buildTutorial();
+  const game = {
+    title: "The Adventure Department",
+    files,
+    words,
+    authoringState: project!.authoringState,
+  };
+  const options = {
     config,
-    onEvent,
-    tutorial.files,
-    tutorial.words,
-    [],
-    undefined,
-    tutorial.project!.authoringState,
-  );
-  session.setOrientation({ game: "adventure-department", profile: session.state.profile.id });
-  session.setRuntime({
-    referenceArt: async (attached) => referenceSource(stored, attached, decodePng),
-  });
-  return session;
+    runtime: {
+      referenceArt: async (attached: readonly string[]) =>
+        referenceSource(stored, attached, decodePng),
+    },
+  };
+  const agent = openAppAgent(game, options);
+  const builder = openRoomBuilder(game, options);
+  return {
+    agent,
+    builder,
+    /** Every measured request; a scenario uses one of the two. */
+    telemetry: () => [...agent.record.telemetry, ...builder.record.telemetry],
+    transcript: () => [...agent.transcript(), ...builder.transcript()],
+  };
 }
 
 /**
@@ -258,12 +258,12 @@ export async function probeScenario(
 ): Promise<CapturedRequest[][]> {
   const scripted = installScriptedProvider(provider);
   try {
-    const session = scenarioSession({ provider, apiKey: "cache-probe-offline", model });
+    const player = openScenario({ provider, apiKey: "cache-probe-offline", model });
     const tasks: CapturedRequest[][] = [];
     for (const turn of scenario.turns) {
       const start = scripted.requests.length;
-      scripted.use(turn.stub ? turn.stub() : queueScript(turn.script));
-      await turn.run(session);
+      scripted.use(queueScript(turn.script));
+      await turn.run(player);
       tasks.push(scripted.requests.slice(start));
     }
     return scenario.id === "room-build" ? tasks : [tasks.flat()];

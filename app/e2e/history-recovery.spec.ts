@@ -3,7 +3,7 @@ import { PROFILES } from "../../src/runtime/profile.ts";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./test.ts";
 import { readFile } from "node:fs/promises";
-import { readGameZip } from "../src/archive/gameZip.ts";
+import { readGameZip, readZipEntries } from "../src/archive/gameZip.ts";
 import { promptGame } from "./promptGame.ts";
 import {
   downloadFromSettings,
@@ -14,23 +14,6 @@ import {
   textHook,
   waitForCycles,
 } from "./engineProbe.ts";
-
-function entries(bytes: Uint8Array): Map<string, Uint8Array> {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const result = new Map<string, Uint8Array>();
-  for (let offset = 0; view.getUint32(offset, true) === 0x04034b50;) {
-    const size = view.getUint32(offset + 18, true);
-    const nameLength = view.getUint16(offset + 26, true);
-    const extraLength = view.getUint16(offset + 28, true);
-    const dataStart = offset + 30 + nameLength + extraLength;
-    result.set(
-      new TextDecoder().decode(bytes.subarray(offset + 30, offset + 30 + nameLength)),
-      bytes.slice(dataStart, dataStart + size),
-    );
-    offset = dataStart + size;
-  }
-  return result;
-}
 
 async function boot(page: Page): Promise<void> {
   await isolateStorage(page);
@@ -74,7 +57,7 @@ async function download(page: Page) {
   await downloadFromSettings(page, true);
   const path = (await (await pending).path())!;
   const bytes = new Uint8Array(await readFile(path));
-  return { path, opened: await readGameZip(bytes), files: entries(bytes) };
+  return { path, opened: await readGameZip(bytes), files: await readZipEntries(bytes) };
 }
 
 test("healthy development backup contains replay history and a complete report", async ({
@@ -271,13 +254,9 @@ test("Reload for a new version stays while play history cannot be stored, and le
   await page.evaluate(() => {
     (window as unknown as { refuseHistory: boolean }).refuseHistory = false;
   });
+  const reloaded = page.waitForEvent("load", { timeout: 20_000 });
   await reload.click();
-  await expect
-    .poll(
-      () => page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed === undefined),
-      { timeout: 20_000 },
-    )
-    .toBe(true);
+  await reloaded;
   // The new page opens the game again, and nothing is owed to storage.
   await waitForCycles(page, 2);
   await expect(page.getByTestId("history-unsaved")).toBeHidden();
@@ -311,8 +290,6 @@ test("Reload for a new version stays while neither the position nor the timeline
     (window as unknown as { stayed: boolean }).stayed = true;
     window.dispatchEvent(new Event("vite:preloadError"));
   });
-  const stayed = () =>
-    page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed === true);
   const reload = page
     .getByTestId("stale-version-notice")
     .getByRole("button", { name: "Reload", exact: true });
@@ -321,14 +298,15 @@ test("Reload for a new version stays while neither the position nor the timeline
     "Your latest work isn't saved yet. This session's rewind timeline could not be saved. Try Reload again, or reload the page yourself to leave without the timeline.",
     { timeout: 15_000 },
   );
-  expect(await stayed()).toBe(true);
+  expect(await page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed)).toBe(true);
 
   // Once the question is answered the position can be saved, and Reload leaves.
   await page.keyboard.type("7");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("prompt-hint")).toBeHidden();
+  const reloaded = page.waitForEvent("load", { timeout: 20_000 });
   await reload.click();
-  await expect.poll(stayed, { timeout: 20_000 }).toBe(false);
+  await reloaded;
 });
 
 test("a stored timeline this version cannot extend says so once, never blocks Exit, and a new timeline can start", async ({

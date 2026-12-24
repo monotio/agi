@@ -234,6 +234,8 @@ async function walkAndSample(page: Page, key: "ArrowLeft" | "ArrowRight", sample
 test("a mirrored actor is repaired without changing its source loop, saved, reloaded, exported and played @webkit-desktop", async ({
   page,
 }) => {
+  // Edits, plays, reloads and exports a game in one go.
+  test.setTimeout(120_000);
   await playTutorial(page);
   const catalog = new URL(page.url()).hash;
 
@@ -516,6 +518,23 @@ test.describe("workspace VIEW editor", () => {
     await expect(studio).toBeVisible();
     await closeWorkspaceEditor(page);
     await expect(studio).toBeHidden();
+  });
+
+  test("a cel's menu stays open under the mouse and runs what is clicked @webkit-desktop", async ({
+    page,
+  }) => {
+    await playTutorial(page);
+    const studio = await openApprentice(page);
+    const cels = studio.locator('.timeline [data-loop="2"][data-cel]');
+    const before = await cels.count();
+    await cels.first().click({ button: "right" });
+    const menu = studio.getByTestId("view-context-menu");
+    // A rule takes no focus in any browser, as a menu's buttons take none in Safari on a Mac.
+    await menu.locator("hr").first().click();
+    await expect(menu.getByRole("menuitem").first()).toBeFocused();
+    await menu.getByRole("menuitem", { name: /^Duplicate cel/ }).click();
+    await expect(menu).toHaveCount(0);
+    await expect(cels).toHaveCount(before + 1);
   });
 
   test("a cel is copied and moved to another loop from its menu by keys", async ({ page }) => {

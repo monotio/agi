@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { crtStage, crtFramePoint } from "../src/three/crtAmount.ts";
+import { crtStage, crtFramePoint, crtScreenPoint } from "../src/three/crtAmount.ts";
 
 test("CRT stages ease scanlines, light and glass in order", () => {
   for (const [amount, expected] of [
@@ -32,6 +32,26 @@ test("screen coordinates sample the same frame point as the glass shader", () =>
   assert.ok(Math.abs(full.y - 168.15016) < 1e-8);
   assert.deepEqual(crtFramePoint(0.5, 0.5, 1), { x: 160, y: 100 });
   assert.equal(crtFramePoint(0, 0, 1), null, "glass border ignores clicks");
+});
+
+test("a mark over the CRT sits where the glass shows its frame pixel", () => {
+  for (const amount of [0, 0.5, 0.85, 1])
+    for (const [x, y] of [
+      [1, 8],
+      [40, 100],
+      [160, 100],
+      [319, 8],
+      [250, 180],
+    ] as const) {
+      const shown = crtScreenPoint(x, y, amount);
+      const under = crtFramePoint(shown.x / 320, shown.y / 200, amount)!;
+      assert.ok(Math.hypot(under.x - x, under.y - y) < 0.01, `${x},${y} at ${amount}`);
+    }
+  assert.deepEqual(crtScreenPoint(40, 100, 0), { x: 40, y: 100 }, "a flat screen moves nothing");
+  // The picture's top left corner at full glass, solved by hand: centred v is
+  // -.92 / (1 + .8712² × .045) / 1.1232 = -.792, then u is -1 / (1 + .792² × .035) / 1.1232 = -.8712.
+  const corner = crtScreenPoint(0, 8, 1);
+  assert.ok(Math.abs(corner.x - 20.6) < 0.05 && Math.abs(corner.y - 20.8) < 0.05);
 });
 
 test("CRT defaults to Full while display fixtures can request a flat default", async () => {

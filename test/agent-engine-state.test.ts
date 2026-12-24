@@ -283,7 +283,7 @@ for (const source of [
   test(`the assembler rejects retired extension: ${source}`, () => {
     assert.throws(
       () => assembleLogic(`#message 1 "test"\n${source}\nreturn;`, { dictionary: DICT }),
-      /unknown/i,
+      /There is no action/,
     );
   });
 }

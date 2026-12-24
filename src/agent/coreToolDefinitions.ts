@@ -270,7 +270,7 @@ export const CORE_AGENT_TOOLS: readonly ToolDefinition[] = [
     name: "write_words",
     description: toolDescription(
       "write_words",
-      'Compile parser WORDS into WORDS.TOK. A word starts with a letter and uses only a-z, 0-9, apostrophes and spaces (a phrase): write break in, not break-in. Slash-separated words share an ID; `groups` preserves explicit synonyms and multiword phrases. `ignored` lists words the parser drops before matching (AGI word group 0), such as a, an and the, so LOOK AT THE NOTICE can match said("look", "notice") when at and the are ignored. A word in `ignored` cannot also appear in `groups` or `words`. Register words before using them in said(). Standard navigation words are added automatically. Failure stores nothing.',
+      'Compile parser WORDS into WORDS.TOK. A word starts with a letter and uses only a-z, 0-9, apostrophes and spaces (a phrase): write break in, not break-in. Slash-separated words share an ID; `groups` preserves explicit synonyms and multiword phrases. `ignored` lists words the parser drops before matching (AGI word group 0), such as a, an and the, so LOOK AT THE NOTICE can match said("look", "notice") when at and the are ignored. A word in `ignored` cannot also appear in `groups` or `words`. Register words before using them in said(). Look and the six directions are added automatically; a direction and its letter are one word. Failure stores nothing.',
     ),
     parameters: parameterDescriptions("write_words", {
       type: "object",
@@ -424,7 +424,7 @@ export const CORE_AGENT_TOOLS: readonly ToolDefinition[] = [
     name: "read_view",
     description: toolDescription(
       "read_view",
-      "Inspect compiled view `num`: labeled contact sheet, per-cel size and EGA color usage, and the resource `revision` accepted by patch tools. `cels` selects a cel subset ({loop,cel}); `rows` returns exact EGA hex rows for the selection, or every cel when `cels` is null, within a 65536-pixel budget. large `rows` results evict to a paged diagnostic. Fails for absent or invalid resources.",
+      "Inspect compiled view `num`: labeled contact sheet, per-cel size and EGA color usage, and the resource `revision` accepted by patch tools. `cels` selects a cel subset ({loop,cel}); `rows` returns exact EGA hex rows for the selection, or every cel when `cels` is null, within a 65536-pixel budget. Large `rows` results evict to a paged diagnostic. Fails for absent or invalid resources.",
     ),
     parameters: parameterDescriptions("read_view", {
       type: "object",
@@ -453,7 +453,7 @@ export const CORE_AGENT_TOOLS: readonly ToolDefinition[] = [
     description: toolDescription(
       "write_view",
       `Compile and replace view \`num\` from \`source\`. ${VIEW_SOURCE_DOC}
-Returns the compiled contact sheet (a large view shows 32 sampled cels). Prefer write_view for tiny geometric props under ~14px tall (pennants, small signs, simple doors). To change rows or colours of an existing view, use edit_cels. Failure stores nothing.`,
+Returns the compiled contact sheet (a large view shows 32 sampled cels). Prefer write_view for tiny geometric props under ~14px tall (pennants, small signs, simple doors). To change rows or colours of an existing view, use edit_cels. Failure stores nothing and lists every mistake; when it names cels to correct, send only those cels.`,
     ),
     parameters: parameterDescriptions("write_view", {
       type: "object",
@@ -497,7 +497,7 @@ Returns the compiled contact sheet (a large view shows 32 sampled cels). Prefer 
     name: "write_objects",
     description: toolDescription(
       "write_objects",
-      "Compile the OBJECT inventory table. `mode` replace (default) writes the complete table from `objects` (`startingRoom`: 255 carried, 1..254 in that room, 0 inactive); `mode` merge updates one item from `item` while preserving other IDs. null `item.id` appends, `item.location` is carried, room or inactive, and `item.room` (1..254) applies only to a room location. Live ownership is unchanged; game logic changes it.",
+      "Compile the OBJECT inventory table. `mode` replace (default) writes the complete table from `objects` (`startingRoom`: 255 carried, 1..254 in that room, 0 inactive); `mode` merge updates one item from `item` while preserving other IDs. Null `item.id` appends, `item.location` is carried, room or inactive, and `item.room` (1..254) applies only to a room location. Live ownership is unchanged; game logic changes it.",
     ),
     parameters: parameterDescriptions("write_objects", {
       type: "object",
@@ -539,7 +539,7 @@ Returns the compiled contact sheet (a large view shows 32 sampled cels). Prefer 
     name: "write_sound",
     description: toolDescription(
       "write_sound",
-      "Compile and replace four-channel SOUND `num` from `tracks`: three tone voices and one noise voice. Durations use 60 Hz ticks; attenuation 0 is loudest and 15 silent. Notes accept MIDI, names, rest, or raw frequency divisors.",
+      "Compile and replace four-channel SOUND `num` from `tracks`: three tone voices and one noise voice. The PC speaker plays the first track alone. Durations use 60 Hz ticks; attenuation 0 is loudest and 15 silent. Notes accept MIDI, names, rest, or raw frequency divisors.",
     ),
     parameters: parameterDescriptions("write_sound", {
       type: "object",
@@ -621,7 +621,7 @@ Returns the compiled contact sheet (a large view shows 32 sampled cels). Prefer 
     name: "playtest_room",
     description: toolDescription(
       "playtest_room",
-      "Run a bounded isolated playtest of `room` against staged resources. `steps` command, move, enter, wait, key, direction, walkTo (position), walkPath (target region), walkWaypoints (explicit route) or answer; answer queues a get.string/get.num reply without advancing a cycle and requires null ticks/captureTicks; `expect` asserts room, inventory, flags, variables, a printed message (`printed`) and visible text (`text`). Null `spawnX`/`spawnY` use initialized ego; null steps checks its footprint. captureTicks samples completed ticks within that step into a composed animation sheet (at most 9 checkpoints total across all steps in a scenario). `fromLiveCheckpoint` restores the paused live game's captured checkpoint instead of booting. A print() window stops the game until it is dismissed: after a room that prints on entry, or a command that prints, add an enter step before the next walk, wait or command. Navigation returns typed outcomes in steps[].navigation and stops for explicit modal input. Navigation steps default to 600 logic cycles, bounded by the remaining scenario budget; host polls, logic cycles and eligible movement updates are reported separately. Null `cycleBudget` (600, including setup) and `instructionBudget` (50000) bound the run. An exit to a room the world plan declares reports `reached_planned_room` (success: the room is built when the player arrives); an unplanned missing destination reports `needs_authoring`.",
+      "Run a bounded isolated playtest of `room` against staged resources. `steps` are command, move, enter, wait, key, direction, walkTo (position), walkPath (target region), walkWaypoints (explicit route) or answer; answer queues a get.string/get.num reply without advancing a cycle and requires null ticks/captureTicks; `expect` asserts room, inventory, flags, variables, a printed message (`printed`) and visible text (`text`). Null `spawnX`/`spawnY` use initialized ego; null steps checks its footprint. captureTicks samples completed ticks within that step into a composed animation sheet (at most 9 checkpoints total across all steps in a scenario). `fromLiveCheckpoint` restores the paused live game's captured checkpoint instead of booting. A print() window stops the game until it is dismissed: after a room that prints on entry, or a command that prints, add an enter step before the next walk, wait or command. Navigation returns typed outcomes in steps[].navigation and stops for explicit modal input. Navigation steps default to 600 logic cycles, bounded by the remaining scenario budget; host polls, logic cycles and eligible movement updates are reported separately. Null `cycleBudget` (600, including setup) and `instructionBudget` (50000) bound the run. An exit to a room the world plan declares reports `reached_planned_room` (success: the room is built when the player arrives); an unplanned missing destination reports `needs_authoring`.",
     ),
     parameters: parameterDescriptions("playtest_room", {
       type: "object",

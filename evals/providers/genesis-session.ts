@@ -10,6 +10,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { DEFAULT_TASK_BUDGET_USD } from "../../app/src/agent/agentRun.ts";
+import { keepAgentSnapshot } from "../lib/agent-snapshot.ts";
 import { assertLiveEnv } from "../lib/live-guard.ts";
 import { AgentSession, type BootResources } from "../../app/src/agent/agentSession.ts";
 import { buildProjectZip } from "../../app/src/archive/projectArchive.ts";
@@ -138,10 +139,10 @@ function resourceCounts(state: AgentSessionState) {
   );
 }
 
-function summarizedPlaytest(result: AgentToolResult) {
+/** Whether the game starts and shows a playable room; no player takes a step. */
+function bootCheck(result: AgentToolResult) {
   return {
     success: result.success,
-    simulation: result.details?.["simulation"] ?? "failed",
     cycles: result.details?.["cycles"] ?? 0,
     room: (result.details?.["state"] as { room?: number } | undefined)?.room ?? null,
     ...(result.error ? { error: result.error } : {}),
@@ -235,6 +236,7 @@ export async function runGenesisSession(options: GenesisOptions) {
     // (a runaway response, an interrupted turn), this shows what the model
     // was writing, which the parsed result no longer holds.
     const streamTails: string[] = [];
+    const agents = [await keepAgentSnapshot(directory, "genesis", provider, options.model)];
     const delegate = options.fetchImpl ?? globalThis.fetch;
     const originalFetch = globalThis.fetch;
     const firstRequest: { text?: string; body?: ProviderBody } = {};
@@ -372,10 +374,10 @@ export async function runGenesisSession(options: GenesisOptions) {
       globalThis.fetch = originalFetch;
     }
 
-    const playtest = session
+    const boot = session
       ? validateGenesis(session.state)
       : { success: false, error: runError ?? "Session was not created." };
-    const frame = playtest.images?.[0];
+    const frame = boot.images?.[0];
     if (frame) writeFileSync(framePath, frame.png);
     const totalUsage = usageTurns.reduce(
       (sum, usage) => ({
@@ -388,7 +390,7 @@ export async function runGenesisSession(options: GenesisOptions) {
     );
     const task = session?.task.snapshot();
     const completion = Boolean(
-      bootResources && session?.state.genesisComplete && playtest.success && !runError,
+      bootResources && session?.state.genesisComplete && boot.success && !runError,
     );
     if (bootResources) {
       mkdirSync(resourcesPath, { recursive: true });
@@ -451,18 +453,7 @@ export async function runGenesisSession(options: GenesisOptions) {
       ...(runError ? { error: runError } : {}),
       firstResponseInputTokens: usageTurns[0]?.input ?? null,
       firstRequestSha256: firstRequest.text ? sha256(firstRequest.text) : null,
-      promptSectionSha256: firstRequest.body
-        ? {
-            system: sha256(
-              provider === "openai"
-                ? textOf(firstRequest.body.instructions)
-                : provider === "gemini"
-                  ? textOf(firstRequest.body.systemInstruction)
-                  : textOf(firstRequest.body.system),
-            ),
-            tools: sha256(textOf(firstRequest.body.tools)),
-          }
-        : null,
+      agents,
       promptSections: firstRequest.body
         ? promptSectionEstimates(firstRequest.body, provider)
         : null,
@@ -497,7 +488,7 @@ export async function runGenesisSession(options: GenesisOptions) {
       toolCalls,
       resources: session ? resourceCounts(session.state) : {},
       files: bootResources ? Object.keys(bootResources.files).sort() : [],
-      playtest: summarizedPlaytest(playtest),
+      boots: bootCheck(boot),
       artifacts: {
         firstRequest: requestPath,
         report: reportPath,

@@ -43,7 +43,7 @@ export const SOUND_TOOLS: readonly ToolDefinition[] = [
     name: "write_music",
     description: toolDescription(
       "write_music",
-      "Compile beat-based music to four-channel AGI SOUND `num` at `tempo` BPM from `tracks`. Roles map to melody=0, harmony=1, bass=2, noise=3. Tone notes use pitch names like C4 or F#5; noise uses exact hyphenated names: periodic-low, periodic-medium, periodic-high, white-low, white-medium, white-high, or null for rest. Volume 15 is loudest. Repeats expand to at most 4096 events.",
+      "Compile beat-based music to four-channel AGI SOUND `num` at `tempo` BPM from `tracks`. Roles map to melody=0, harmony=1, bass=2, noise=3. Tone notes use pitch names like C4 or F#5; noise uses exact hyphenated names: periodic-low, periodic-medium, periodic-high, white-low, white-medium, white-high, or null for rest. Volume 15 is loudest. The PC speaker plays the melody alone. Repeats expand to at most 4096 events.",
     ),
     parameters: parameterDescriptions("write_music", {
       type: "object",

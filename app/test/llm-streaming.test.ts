@@ -316,11 +316,13 @@ for (const provider of ["openai", "anthropic"] as const) {
   });
 }
 
-test("Opus 5.5 and Sonnet 5.5 show their thinking between tool calls instead of going quiet", async (t) => {
-  // Opus 5.5 returns the notes it writes between tool calls as thinking
+test("Opus and Sonnet show their thinking between tool calls instead of going quiet", async (t) => {
+  // Opus and Sonnet return the notes they write between tool calls as thinking
   // blocks, empty unless a display is requested; the agent panel showed
   // nothing during long turns. The player opens that panel by choice.
   for (const [model, displayed] of [
+    ["claude-opus-5-6", true],
+    ["claude-sonnet-5-6", true],
     ["claude-opus-5-5", true],
     ["claude-sonnet-5-5", true],
     ["unlisted-model", false],
@@ -507,7 +509,7 @@ for (const provider of ["openai", "anthropic"] as const) {
 }
 
 for (const provider of ["openai", "anthropic"] as const) {
-  test(`${provider} reports cumulative stream usage live and pauses after completion`, async (t) => {
+  test(`${provider} reports cumulative stream usage live and pauses the request after it`, async (t) => {
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     let ready!: () => void;
     const opened = new Promise<void>((resolve) => {
@@ -533,7 +535,12 @@ for (const provider of ["openai", "anthropic"] as const) {
       provider === "openai"
         ? createOpenAiConversation(config, undefined, undefined, run)
         : createAnthropicConversation(config, undefined, run);
-    const work = run.run(() => conversation.sendUserMessage("Build the hall."));
+    let replied = false;
+    const work = run.run(async () => {
+      await conversation.sendUserMessage("Build the hall.");
+      replied = true;
+      await run.checkpoint();
+    });
     void work.catch(() => {});
     await opened;
     const emit = (event: Record<string, unknown>) =>
@@ -596,8 +603,9 @@ for (const provider of ["openai", "anthropic"] as const) {
       controller.close();
       await waitUntil(
         () => run.snapshot().status === "paused",
-        "the completed request did not pause",
+        "the request after the completed one did not pause",
       );
+      assert.equal(replied, true, "the completed reply was used");
       assert.equal(run.snapshot().spent, 1.12);
       run.resume();
       await work;
@@ -637,7 +645,8 @@ test("a Claude chat goes on after a release or a tool change: reasoning that no 
   const models = Object.keys(MODEL_CAPABILITIES).filter(
     (model) => MODEL_CAPABILITIES[model]!.provider === "anthropic",
   );
-  assert.ok(models.includes("claude-haiku-5-5"));
+  for (const model of ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"])
+    assert.ok(models.includes(model), model);
   for (const model of models) {
     await createAnthropicConversation({
       provider: "anthropic",
@@ -653,6 +662,68 @@ test("a Claude chat goes on after a release or a tool change: reasoning that no 
     assert.equal((thinking as { type?: string }).type, "adaptive");
     assert.match(betas, /thinking-binding-controls-2026-08-01/);
   }
+});
+
+test("a tool result that Claude declined to go on from is left out, and its call stays answered", async (t) => {
+  // The turn to take back is what the declined request added. A tool call needs a result, so the
+  // result stays without its content.
+  // https://platform.claude.com/docs/en/build-with-claude/message-threads#after-a-refusal
+  const step = [
+    { type: "thinking", thinking: "", signature: "signed" },
+    { type: "tool_use", id: "read", name: "read_room", input: { room: 1 } },
+  ];
+  const replies = [
+    { stop_reason: "tool_use", content: step },
+    {
+      stop_reason: "refusal",
+      stop_details: { type: "refusal", category: "general_harms" },
+      content: [
+        { type: "thinking", thinking: "", signature: "" },
+        { type: "text", text: "Half a reply" },
+        { type: "tool_use", id: "declined", name: "read_room", input: { room: 2 } },
+      ],
+    },
+    { stop_reason: "end_turn", content: [{ type: "text", text: "Here is a gate." }] },
+  ];
+  const sent: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    sent.push((JSON.parse(String(init.body)) as { messages: unknown }).messages);
+    return new Response(
+      providerSse("anthropic", { id: "r", type: "message", role: "assistant", ...replies.shift() }),
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  });
+  const config = {
+    provider: "anthropic",
+    apiKey: "placeholder",
+    model: "claude-opus-5-6",
+  } as const;
+  const conversation = createAnthropicConversation(config);
+  await conversation.sendUserMessage("Look around.");
+  conversation.appendToolResults([
+    { toolCallId: "read", result: { success: true, message: "A trap in the floor." } },
+  ]);
+  await assert.rejects(conversation.complete(), /declined this request/);
+  // The chat can be saved, read again and continued.
+  const saved = validateTranscript(conversation.getTranscript(), "anthropic");
+  const reopened = createAnthropicConversation(config, saved);
+  assert.equal((await reopened.sendUserMessage("Build a gate.")).text, "Here is a gate.");
+  assert.deepEqual(sent[2], [
+    { role: "user", content: "Look around." },
+    { role: "assistant", content: step },
+    {
+      role: "user",
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: "read",
+          is_error: false,
+          content: "The result of this call was left out. Read the game to see what it holds now.",
+        },
+      ],
+    },
+    { role: "user", content: "Build a gate." },
+  ]);
 });
 
 test("a Claude reply that another model finished keeps the chat usable", async (t) => {

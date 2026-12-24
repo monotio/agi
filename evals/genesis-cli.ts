@@ -10,6 +10,8 @@
  *   node --experimental-strip-types evals/genesis-cli.ts --template knights-trial --provider stub
  *   node --experimental-strip-types evals/genesis-cli.ts --template knights-trial --provider openai --model gpt-6-sol --live --budget-usd 5
  *
+ * --after <trace> makes this the second run on one budget: --budget-usd then covers both runs, and
+ * nothing is sent unless the first one finished its game.
  * --effort overrides the production model default.
  * --max-turns N (default 100) guards a paid run against a loop that never
  * finishes; --trace and --out choose where the trace and game files go.
@@ -38,8 +40,8 @@ import {
   resolveModelEffort,
   type ModelEffort,
 } from "../src/agent/modelEffort.ts";
-import { assertLiveRun } from "./lib/live-guard.ts";
-import { requestCost } from "./lib/usage.ts";
+import { assertLiveRun, LiveRunRefused } from "./lib/live-guard.ts";
+import { requestCost, spentBefore } from "./lib/usage.ts";
 
 const ANSI = {
   reset: "\x1b[0m",
@@ -58,7 +60,7 @@ interface TraceEntry {
   durationMs?: number;
 }
 
-function metrics(trace: TraceEntry[], elapsedMs: number, playtest: AgentToolResult) {
+function metrics(trace: TraceEntry[], elapsedMs: number, boot: AgentToolResult) {
   const usage = { input: 0, output: 0, cachedInput: 0, cacheWriteInput: 0 };
   const failedTurns = new Set<number>();
   let modelTurns = 0,
@@ -92,10 +94,9 @@ function metrics(trace: TraceEntry[], elapsedMs: number, playtest: AgentToolResu
     modelLatencyMs,
     toolLatencyMs,
     elapsedMs,
-    playtest: {
-      success: playtest.success,
-      simulation: playtest.details?.["simulation"] ?? "failed",
-      ...(playtest.error ? { error: playtest.error } : {}),
+    boots: {
+      success: boot.success,
+      ...(boot.error ? { error: boot.error } : {}),
     },
     repairDefinition:
       "A model response immediately following a turn with one or more failed tool calls.",
@@ -118,6 +119,8 @@ interface CliArgs {
   maxTurns: number;
   /** The paid run's cap, charged per request at the model's rates; absent for the stub. */
   budgetUsd?: number;
+  /** What the run before this one (--after) already took of that cap. */
+  spentUsd?: number;
 }
 
 function parseCliArgs(): CliArgs {
@@ -164,6 +167,7 @@ function parseCliArgs(): CliArgs {
     throw new Error("--max-turns must be a positive integer.");
 
   let budgetUsd: number | undefined;
+  let spentUsd = 0;
   if (provider !== "stub") {
     if (!MODEL_CAPABILITIES[model]?.price)
       throw new Error(`No price is known for ${model}, so --budget-usd could not be enforced.`);
@@ -173,6 +177,11 @@ function parseCliArgs(): CliArgs {
       plan: `genesis on ${template} with ${provider} ${model}`,
       offline: "--provider stub",
     });
+    if (options["after"] !== undefined) spentUsd = spentBefore(options["after"]);
+    if (spentUsd >= budgetUsd)
+      throw new LiveRunRefused(
+        `Refusing to start: $${spentUsd.toFixed(2)} of $${budgetUsd} is already spent.`,
+      );
   }
 
   return {
@@ -188,7 +197,7 @@ function parseCliArgs(): CliArgs {
     ...(outDir === undefined ? {} : { outDir }),
     tracePath,
     maxTurns,
-    ...(budgetUsd === undefined ? {} : { budgetUsd }),
+    ...(budgetUsd === undefined ? {} : { budgetUsd, spentUsd }),
   };
 }
 
@@ -312,8 +321,8 @@ async function runCliGenesis(): Promise<void> {
       console.error(`${ANSI.red}${runError}${ANSI.reset}`);
     }
   }
-  const playtest = validateGenesis(session);
-  const summary = metrics(trace, performance.now() - started, playtest);
+  const boot = validateGenesis(session);
+  const summary = metrics(trace, performance.now() - started, boot);
 
   // Save trace
   try {
@@ -352,7 +361,7 @@ async function runCliGenesis(): Promise<void> {
   }
 
   console.log(`${ANSI.gray}Metrics: ${JSON.stringify(summary)}${ANSI.reset}`);
-  if (!session.genesisComplete || runError || !playtest.success) {
+  if (!session.genesisComplete || runError || !boot.success) {
     console.error(`\n${ANSI.red}${ANSI.bold}Genesis authoring failed to complete.${ANSI.reset}`);
     process.exit(1);
   } else {
@@ -382,7 +391,7 @@ export async function runProviderGenesis(
         ? createGeminiConversation(config)
         : createOpenAiConversation(config);
   let message: string | undefined = prompt;
-  let spent = 0;
+  let spent = args.spentUsd ?? 0;
   let turn = 0;
   while (turn < args.maxTurns && !session.genesisComplete) {
     turn++;

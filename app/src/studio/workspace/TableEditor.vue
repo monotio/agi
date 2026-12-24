@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EditorFrame from "./EditorFrame.vue";
 import UiInput from "../../ui/UiInput.vue";
 import { numberedLabel, numberedSlot } from "../../../../src/logic/numberedLabels.ts";
 import { useProjectLabels } from "../../shell/useProjectLabels.ts";
@@ -12,15 +13,17 @@ const props = defineProps<{
   source: string;
   readOnly?: boolean;
   location?: { row?: number; serial: number } | undefined;
+  /** Objects that lie in a room where nothing shows them. */
+  unseen?: readonly { item: number }[];
 }>();
-const emit = defineEmits<{ edit: [source: string] }>();
-const root = useTemplateRef("root");
+const emit = defineEmits<{ edit: [source: string]; show: [item: number] }>();
+const table = useTemplateRef("table");
 watch(
   () => props.location,
   async (location) => {
     if (location?.row === undefined) return;
     await nextTick();
-    const row = root.value?.querySelectorAll("tbody tr")[location.row];
+    const row = table.value?.querySelectorAll("tbody tr")[location.row];
     const field =
       row?.querySelector<HTMLInputElement>('input[type="number"]') ??
       row?.querySelector<HTMLInputElement>("input") ??
@@ -55,8 +58,8 @@ function write(next: [string, number][]): void {
 }
 let pendingFocusRow: number | undefined;
 function focusRowInput(index: number): void {
-  if (!root.value || root.value.offsetParent === null) return;
-  const row = root.value.querySelectorAll("tbody tr").item(index);
+  if (!table.value || table.value.offsetParent === null) return;
+  const row = table.value.querySelectorAll("tbody tr").item(index);
   const field = row?.querySelector<HTMLInputElement>("input");
   field?.focus();
   field?.select();
@@ -75,24 +78,28 @@ function add(): void {
   pendingFocusRow = rows.value.length;
   write([
     ...rows.value.map((row) => [...row] as [string, number]),
-    [VOCABULARY.objectColumn.label, 255],
+    [VOCABULARY.objectColumn.label, 0],
   ]);
 }
 </script>
 <template>
-  <div ref="root" class="workspace-table" data-testid="workspace-table-editor">
-    <div v-if="kind === 'inventory'" class="workspace-table__actions">
+  <EditorFrame
+    data-testid="workspace-table-editor"
+    :empty="rows.length ? undefined : 'No objects in the game yet.'"
+  >
+    <template #actions>
       <UiButton
         :disabled="readOnly"
         :title="
           readOnly ? 'Editing is paused. Download your unsaved edits, then reload.' : undefined
         "
         size="sm"
+        icon="plus"
         @click="add"
-        >+ Add object</UiButton
+        >Add object</UiButton
       >
-    </div>
-    <table v-if="rows.length">
+    </template>
+    <table v-if="rows.length" ref="table">
       <thead>
         <tr>
           <th>{{ VOCABULARY.objectColumn.label }}</th>
@@ -122,6 +129,13 @@ function add(): void {
               :value="row[1]"
               @change="update(index, 1, String($event))"
             />
+            <UiButton
+              v-if="!readOnly && unseen?.some(({ item }) => item === index)"
+              size="sm"
+              variant="ghost"
+              @click="emit('show', index)"
+              >Show it in the room…</UiButton
+            >
           </td>
           <td class="table-remove">
             <UiIconButton
@@ -142,43 +156,11 @@ function add(): void {
         </tr>
       </tbody>
     </table>
-    <p v-else class="workspace-table__empty">No objects in the game yet.</p>
-  </div>
+  </EditorFrame>
 </template>
 <style scoped>
-.workspace-table {
-  height: 100%;
-  box-sizing: border-box;
-  overflow: auto;
-  padding: var(--space-4) var(--space-5);
-  color: var(--ink-2);
-}
-.workspace-table__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
-}
-.workspace-table__empty {
-  margin: 0;
-  color: var(--ink-3);
-  font-size: var(--text-sm);
-}
-
-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-th {
-  text-align: left;
-  font: var(--weight-semibold) var(--text-xs) / var(--leading) var(--font-sans);
-  padding: var(--space-1) var(--space-3) var(--space-1) 0;
-  color: var(--ink-3);
-  letter-spacing: var(--tracking-caps);
-}
 td {
-  padding: var(--space-2) var(--space-3) var(--space-2) 0;
-  border-top: 1px solid var(--hairline);
+  padding-block: var(--space-2);
 }
 .table-slot {
   white-space: nowrap;
@@ -204,11 +186,13 @@ td {
   tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    border-top: 1px solid var(--hairline);
     padding-block: var(--space-2);
   }
+  tr + tr {
+    border-top: 1px solid var(--hairline);
+  }
   td {
-    border-top: 0;
+    border: 0;
     min-width: 0;
     padding: var(--space-1) var(--space-2) var(--space-1) 0;
   }

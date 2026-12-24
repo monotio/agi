@@ -81,10 +81,10 @@ function keptReply(content: readonly BetaContentBlock[]): BetaContentBlock[] {
  *
  * Transcript history is strictly append-only and carries no cache
  * annotations — markers are transport metadata applied to the outbound
- * request only. Nothing rewrites an earlier message: a rewrite invalidates
- * every cached block after it, and on models with preserved thinking it is
- * a history edit the API may reject. evals/cache-probe.ts measures the prefix
- * each request shares with its predecessor.
+ * request only. Nothing rewrites a message that has a reply after it: a rewrite
+ * invalidates every cached block after it, and on models with preserved thinking
+ * it is a history edit the API may reject. Only a refusal takes back the end.
+ * evals/cache-probe.ts measures the prefix each request shares with its predecessor.
  */
 export function createAnthropicConversation(
   config: LlmConfig,
@@ -173,6 +173,26 @@ export function createAnthropicConversation(
       });
   }
 
+  /**
+   * A model declines every later request that still holds the turn it declined, so what that
+   * request added is taken back and the reply is never kept. A tool call must keep a result, so
+   * a result loses its content only. Everything up to the last reply stays as it was, which
+   * keeps the reasoning in it valid.
+   * https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/handle-streaming-refusals
+   */
+  function takeBackTurn(): void {
+    const lastReply = messages.findLastIndex((message) => message.role === "assistant");
+    const results = messages
+      .slice(lastReply + 1)
+      .flatMap(({ content }) => (Array.isArray(content) ? content : []))
+      .filter((block) => block.type === "tool_result");
+    for (const result of results)
+      result.content =
+        "The result of this call was left out. Read the game to see what it holds now.";
+    const last = messages.at(-1)?.content;
+    if (!Array.isArray(last) || !last.some((block) => block.type === "tool_result")) messages.pop();
+  }
+
   async function step(textOnly = false): Promise<LlmTurnResult> {
     validateTranscript(messages, "anthropic");
     const requestIndex = ++requestCount;
@@ -235,7 +255,7 @@ export function createAnthropicConversation(
                 thinking: {
                   type: "adaptive" as const,
                   block_binding: { prefix_mismatch_behavior: "drop_block" as const },
-                  // The notes Opus 5.5 and Sonnet 5.5 write between tool calls arrive as
+                  // The notes Opus and Sonnet write between tool calls arrive as
                   // thinking blocks, empty without a display; the agent panel shows them.
                   ...(anthropicCapability.summarizedThinking
                     ? { display: "updates" as const }
@@ -318,35 +338,36 @@ export function createAnthropicConversation(
       imagePixels: toolContent.imagePixels,
     };
 
+    if (response.stop_reason === "refusal") {
+      takeBackTurn();
+      const category = response.stop_details?.category;
+      const explanation = response.content
+        .filter((block) => block.type === "text")
+        .map((block) => block.text)
+        .join("\n");
+      throw new LlmRefusalError(
+        cleanProviderText(
+          `The model declined this request${category ? ` (${category})` : ""}. Rephrase the request or choose another model; nothing was executed. ${explanation || response.stop_details?.explanation || ""}`.trim(),
+          config.apiKey,
+        ),
+        usage,
+        telemetry,
+      );
+    }
+
     // Save assistant response to conversation history
     const content = keptReply(response.content);
     if (content.some((block) => block.type === "compaction" && block.content !== null))
       contextStart = messages.length;
-    // A refusal can arrive without a word, and an empty message would spoil every later request.
+    // A reply can arrive empty, and an empty message would spoil every later request.
     if (content.length) messages.push({ role: "assistant", content });
 
     if (!["end_turn", "tool_use", "stop_sequence"].includes(response.stop_reason ?? "")) {
       const reason =
         response.stop_reason === "max_tokens"
           ? "The provider response reached its output limit before completion. Partial tool arguments were not executed."
-          : response.stop_reason === "refusal"
-            ? `The model declined this request${response.stop_details?.category ? ` (${response.stop_details.category})` : ""}. Rephrase the request or choose another model; nothing was executed.`
-            : `The model stopped before completing the turn (${response.stop_reason}).`;
+          : `The model stopped before completing the turn (${response.stop_reason}).`;
       closePending(reason);
-      if (response.stop_reason === "refusal") {
-        const explanation = response.content
-          .filter((block) => block.type === "text")
-          .map((block) => block.text)
-          .join("\n");
-        throw new LlmRefusalError(
-          cleanProviderText(
-            `${reason} ${explanation || response.stop_details?.explanation || ""}`.trim(),
-            config.apiKey,
-          ),
-          usage,
-          telemetry,
-        );
-      }
       throw new LlmResponseError(reason, usage, telemetry);
     }
     let text = "";

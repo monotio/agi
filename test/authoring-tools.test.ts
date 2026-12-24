@@ -408,11 +408,11 @@ test("assembler errors point at the line the agent wrote, with or without named 
   const source = "assignn(v40, 1);\nassignn(v41, 300);\nreturn;";
   const state = createAgentSessionState();
   const bare = executeAgentTool(state, "write_logic", { room: 1, source });
-  assert.match(bare.error ?? "", /AssemblerError: 2:\d+: byte value out of range/);
+  assert.match(bare.error ?? "", /Line 2: This number is too high/);
   for (const name of ["gate_open", "lamp_lit"])
     executeAuthoringTool(state, "reserve_name", { kind: "flag", name, id: null });
   const bound = executeAgentTool(state, "write_logic", { room: 1, source });
-  assert.match(bound.error ?? "", /AssemblerError: 2:\d+: byte value out of range/);
+  assert.match(bound.error ?? "", /Line 2: This number is too high/);
 });
 
 test("a room's name is its title, and other unknown fields list the ones accepted", () => {
@@ -447,6 +447,43 @@ test("a room's name is its title, and other unknown fields list the ones accepte
   assert.match(
     labelled.error ?? "",
     /rooms\[0\]\.label is not a known field \(fields: [^)]*\btitle\b/,
+  );
+});
+
+test("a direction and its letter are one word in a new game, and a game that uses the letter keeps it", () => {
+  const words = (list: string[]) => {
+    const state = createAgentSessionState();
+    const written = executeAgentTool(state, "write_words", { words: list, groups: null });
+    assert.equal(written.success, true, written.error ?? "");
+    return state;
+  };
+  const pairs = [
+    ["north", "n"],
+    ["south", "s"],
+    ["east", "e"],
+    ["west", "w"],
+    ["up", "u"],
+    ["down", "d"],
+  ] as const;
+  // The model may name no direction, the word alone, or the letter alone.
+  for (const list of [["lamp"], ["lamp", ...pairs.map(([word]) => word)], ["n", "s", "e"]]) {
+    const { words: dictionary } = words(list).sources;
+    for (const [word, letter] of pairs) assert.equal(dictionary.get(letter), dictionary.get(word));
+    assert.equal(new Set(pairs.map(([word]) => dictionary.get(word))).size, pairs.length);
+  }
+  // S already saves the game here, so SOUTH stays a word of its own.
+  const saving = words(["save/s"]).sources.words;
+  assert.equal(saving.get("s"), saving.get("save"));
+  assert.notEqual(saving.get("south"), saving.get("save"));
+
+  // A game from before keeps its two numbers; the refusal says how both words can work.
+  const older = createAgentSessionState();
+  older.sources.words.set("north", 102).set("n", 103);
+  const joined = executeAgentTool(older, "write_words", { words: ["north/n"], groups: null });
+  assert.equal(joined.success, false);
+  assert.match(
+    joined.error ?? "",
+    /'north' is word 102 and 'n' is word 103\..*said\("north"\) \|\| said\("n"\)/,
   );
 });
 

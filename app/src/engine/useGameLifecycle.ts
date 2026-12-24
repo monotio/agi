@@ -724,7 +724,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
         session &&
         !storageMovedPast(game) &&
         !needsReload(game) &&
-        (!game.installed || options.authoring?.isRemixNeedsSave())
+        !game.installed
       ) {
         const files = await link.query("exportFiles");
         if (!files)
