@@ -30,6 +30,8 @@ For a subpath such as `/agi/`, build with:
 npm --prefix app run build -- --base=/agi/
 ```
 
+and point the link in `app/public/404.html` to `/agi/`.
+
 Check worker loading, ZIP import and provider connections on the actual host.
 Production calls providers directly; only the development server proxies those
 requests locally.
