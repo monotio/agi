@@ -14,7 +14,8 @@ This release is about not losing work.
   tab open.
 - An undone Agent change says **Undone** and offers **Redo**; these replace
   **Restore to before this**.
-- A new AI key is checked when you save it.
+- A new AI key is checked when you save it. A wrong key for a provider you do not
+  use is left out and does not stop the others.
 - A link to a game in the site’s list adds it and starts playing.
 - Help links to the project’s guides and says where games are kept.
 - After you save your first game, the app asks the browser not to delete your
@@ -59,9 +60,13 @@ This release is about not losing work.
 - An edit left by a closed tab can be downloaded or discarded.
 - Typing the moment a game opens in Create no longer replaces an unsaved edit from
   your last visit.
+- An edit made while a game closes is saved. If the browser refuses it, the game
+  stays open and says so.
 - **Undo** and **Redo** pressed while an update saves now run after it.
 - Opening Create while the game is saving keeps the last moments of play.
 - Create opens games that list a few missing resources, such as King’s Quest IV.
+- The Agent can finish its work in a game that lists a missing LOGIC, such as
+  Space Quest II.
 - When you press a key the game has not read yet and type on, the letters keep
   their order.
 - In LOGIC, **Add** uses what you typed a moment ago, and Tab in **Answer a
