@@ -12,6 +12,8 @@ Choose a guide for the task you want to do.
 
 - [The Create workspace](create.md): editors, Launches, debugging and keys.
 - [LOGIC cookbook](logic-cookbook.md): recipes to paste, from picking up an object to a timer.
+- [Existing games and troubleshooting](existing-games.md): look inside a game, and fix sound, storage
+  or a refused key.
 - [Building with AI](ai.md): providers, budgets, Create with AI and the agent.
 
 ## How-to

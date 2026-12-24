@@ -105,7 +105,12 @@ restart** puts them in the game, and **Undo** works across every part.
 _PICTURE, LOGIC with Problems, Agent review, and VIEW with cels from an image. The
 [media gallery](docs/media/README.md) shows more._
 
-- [Build your first game](docs/first-game.md) walks through a first edit in each editor.
+- [Build your first game](docs/first-game.md) makes a small adventure by hand, with two rooms to walk
+  between, a key to find and a locked door.
+- [The LOGIC cookbook](docs/logic-cookbook.md) has recipes to paste, and what the original games teach
+  about pacing, puzzles and pictures.
+- [Open an existing game](docs/existing-games.md) to see how it was made, and find help when
+  something is wrong.
 - [The Create workspace](docs/create.md) covers every editor, Launches, the debugger and the
   keyboard shortcuts.
 
