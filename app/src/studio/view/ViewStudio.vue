@@ -93,7 +93,6 @@ const {
   stagedReference = undefined,
   readOnly = false,
   lessonSession = undefined,
-  workspaceFocus = false,
   active = true,
   location = undefined,
 } = defineProps<{
@@ -101,8 +100,6 @@ const {
   lessonSession?: LessonSession | undefined;
   /** Accepted while the dev harness mounts the editor outside the workspace. */
   embedded?: boolean;
-  /** The editor has the whole frame: in Focus, and always on a phone. */
-  workspaceFocus?: boolean;
   /** Whether this tab is showing: its status bar and keys join the frame's. */
   active?: boolean;
   location?: AgentTarget | undefined;
@@ -144,18 +141,13 @@ watch([draft.bytes, draft.gesturing], ([next, gesturing]) => {
     emit("edit", next.slice());
   if (!gesturing) lesson.check({ kind: "view", num: viewNumber, after: next, profile });
 });
+/** The frame's editor when the studio mounts in the workspace (the harness has none). */
+const workspaceEditor = useMaybeWorkspaceEditor();
 /**
- * A phone has no column for the side panel: it opens over the editor, and the
- * colours dock under the cel. Focus on a wider screen keeps the panel where it is.
+ * An upright phone has no column for the side panel: it opens over the cel's stage, and the
+ * tools and colours dock under the cel.
  */
-const phoneQuery = window.matchMedia("(max-width: 600px)");
-const phoneWidth = ref(phoneQuery.matches);
-const onPhoneChange = (event: MediaQueryListEvent): void => {
-  phoneWidth.value = event.matches;
-};
-phoneQuery.addEventListener("change", onPhoneChange);
-onBeforeUnmount(() => phoneQuery.removeEventListener("change", onPhoneChange));
-const compact = computed(() => workspaceFocus && phoneWidth.value);
+const compact = computed(() => workspaceEditor?.phoneUpright.value === true);
 /** A Help guide lesson the editor opened from: every settled edit runs its challenge. */
 const contextOpen = ref(false);
 const lesson = useStudioLesson(() => lessonSession);
@@ -420,8 +412,6 @@ function history(which: "undo" | "redo"): void {
 }
 
 const calm = useStudioCalm();
-/** The frame's editor when the studio mounts in the workspace (the harness has none). */
-const workspaceEditor = useMaybeWorkspaceEditor();
 const keepFocus = useStudioFocus(
   useTemplateRef("root"),
   () => `view:${viewNumber}`,
@@ -906,37 +896,46 @@ const status = computed(() => {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* On a phone the cel takes the screen's width; its options, tools, colours and loops follow. */
 .view-studio.is-compact {
-  grid-template-columns: 44px minmax(0, 1fr) 0;
-  grid-template-rows: 0 40px minmax(0, 1fr) minmax(52px, auto) 120px 28px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(220px, 1fr) repeat(3, max-content) 120px;
+  overflow: hidden auto;
 }
-.view-studio.is-compact.is-in-workspace {
-  grid-template-rows: 0 40px minmax(0, 1fr) minmax(52px, auto) 120px;
+.view-studio.is-compact > * {
+  grid-area: auto / 1;
+}
+.view-studio.is-compact .view-studio__frame {
+  grid-row: 1;
+}
+.view-studio.is-compact .view-studio__options {
+  order: -2;
+  border-top: 1px solid var(--hairline);
+}
+.view-studio.is-compact .view-studio__rail {
+  order: -1;
+}
+/* The pressed tool and the marked colour right below say the same. */
+.view-studio.is-compact .view-options {
+  display: none;
 }
 .view-studio.is-compact .view-studio__panel {
   display: none;
 }
+/* The previews open beside the cel, over the rest of its stage. */
 .view-studio.is-context-open.is-compact .view-studio__panel {
   display: block;
-  grid-column: 1 / -1;
-  grid-row: 1 / -1;
-  position: absolute;
+  grid-row: 1;
   z-index: 3;
-  right: 0;
-  top: 40px;
-  bottom: 28px;
+  justify-self: end;
   width: min(300px, calc(100% - 44px));
   background: var(--surface-1);
-  border-left: 1px solid var(--hairline);
   box-shadow: var(--shadow-pop);
 }
-.view-studio.is-context-open.is-compact.is-in-workspace .view-studio__panel {
-  bottom: 0;
-}
 /* A window as short as a phone held sideways scrolls the timeline out of the way of the cel. */
-@media (max-height: 480px) {
+@media (min-width: 601px) and (max-height: 480px) {
   .view-studio.is-in-workspace {
-    grid-template-rows: 0 40px minmax(200px, 1fr) 120px;
+    grid-template-rows: 0 auto minmax(200px, 1fr) 120px;
     overflow: hidden auto;
   }
 }
@@ -950,24 +949,18 @@ const status = computed(() => {
     padding: var(--space-1);
   }
 }
-/* The palette docks under the canvas, beside the rail, in two rows of eight as in the side panel. */
-.view-workspace-palette {
-  grid-column: 2;
-  grid-row: 4;
+/* The palette docks under the tools, in two rows of eight as in the side panel. */
+.view-studio .view-workspace-palette {
+  padding: var(--space-3) var(--space-1);
 }
 .view-studio .view-workspace-palette :deep(.workspace-palette__choices) {
   display: grid;
   flex: 1;
+  gap: var(--space-2) var(--space-1);
   grid-template-columns: repeat(8, 1fr);
 }
 .view-studio .view-workspace-palette :deep(.workspace-palette__choices button) {
   width: auto;
-  height: var(--control-h-sm);
-}
-.view-studio.is-compact .view-studio__timeline {
-  grid-row: 5;
-}
-.view-studio.is-compact .view-studio__status {
-  grid-row: 6;
+  height: var(--control-h-touch);
 }
 </style>
