@@ -344,6 +344,13 @@ function roomLabel(room: number): string {
     .find((row) => row.id === `room:${room}`);
   return numberedLabel("room", room, { name: row?.title ?? "" });
 }
+/** A room opens its picture, as it does on the map; one without a picture opens its LOGIC. */
+function openRow(row: WorkspacePartGroup["entries"][number]): void {
+  const picture = props.groups
+    .find((group) => group.label === "ROOMS")
+    ?.entries.find((part) => part.id.startsWith(`${row.id}:picture:`));
+  emit("open", picture?.key ?? row.key, row.room);
+}
 function startRoomRename(room: number): void {
   roomTitle.value = roomLabel(room);
   editingRoomLocal.value = room;
@@ -652,7 +659,7 @@ function onKey(event: KeyboardEvent): void {
             :data-part-row="row.id"
             :data-testid="`part-${row.id}`"
             @focus="focused = row.id"
-            @click="emit('open', row.key, row.room)"
+            @click="openRow(row)"
             @dblclick.stop.prevent="
               row.id === `room:${row.room}`
                 ? !readOnly && startRoomRename(row.room!)

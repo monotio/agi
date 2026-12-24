@@ -628,6 +628,37 @@ describe("guided connect door", () => {
     assert.match(docText(draft, "logic:2"), /new\.room\(1\)/);
   });
 
+  test("a door into a room without a hero puts one where it leads", () => {
+    const { ctx } = workspace("starter");
+    mustPrepare(prepareGuidedAddRoom(ctx, { title: "Cave" })).apply();
+    const door = {
+      room: 1,
+      destination: 2,
+      box: { x1: 140, y1: 100, x2: 159, y2: 160 },
+    };
+    const op = mustPrepare(
+      prepareGuidedConnectDoor(ctx, { ...door, arrival: { x: 20, y: 130, view: 0 } }),
+    );
+    const cave = op.changes.find((c) => c.key === "logic:2")!.content as string;
+    assert.match(
+      cave,
+      / {2}load\.view\(0\);\n {2}set\.view\(o0, 0\);\n {2}position\(o0, 20, 130\);\n {2}draw\(o0\);/,
+    );
+    assert.doesNotMatch(cave, /prev_room/, "the arrival is the room's own start");
+    // The room has its hero now: a second door leaves the hero alone and lands beside it.
+    op.apply();
+    const second = mustPrepare(
+      prepareGuidedConnectDoor(ctx, {
+        ...door,
+        box: { x1: 0, y1: 100, x2: 10, y2: 160 },
+        arrival: { x: 90, y: 130, view: 0 },
+      }),
+    );
+    const again = second.changes.find((c) => c.key === "logic:2")!.content as string;
+    assert.equal(again.match(/draw\(o0\);/g)?.length, 1);
+    assert.match(again, /if \(equaln\(prev_room, 1\)\) \{\n {4}position\(o0, 90, 130\);/);
+  });
+
   test("connects arbitrary resource ids", () => {
     const ws = workspace("boilerplate");
     mustPrepare(prepareGuidedAddRoom(ws.ctx, { logicId: 37, pictureId: 40 })).apply();

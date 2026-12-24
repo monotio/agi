@@ -7,6 +7,7 @@ import {
 import { gameRoomMenu } from "../../play/roomActionMenu.ts";
 import UiDialog from "../../ui/UiDialog.vue";
 import GuidedAdd from "./GuidedAdd.vue";
+import { ROOM_ACTION_LABELS } from "./guidedActions.ts";
 import ContextActions from "./ContextActions.vue";
 import { emptyCommandContext, useOptionalCommands } from "../../shell/commands/commandContext.ts";
 import { keyLabel } from "../../ui/keyLabel.ts";
@@ -246,6 +247,7 @@ const {
   guidedSounds,
   guidedKind,
   guidedCommand,
+  guidedAdded,
   guidedSnapshot,
   pickRoomAction,
   unknownSentence,
@@ -254,6 +256,8 @@ const {
   revealProblem,
   openWordLogic,
   revealFigure,
+  unseenObjects,
+  showObject,
   wordResponse,
   wordChange,
   guidedAction,
@@ -772,6 +776,7 @@ onBeforeUnmount(() => {
         type="button"
         class="workspace-game-keys"
         :class="{ on: gameFocused }"
+        :title="gameFocused ? 'Shift+Tab leaves the game' : undefined"
         data-testid="workspace-game-keys"
         @click="focusGameInput"
       >
@@ -899,6 +904,7 @@ onBeforeUnmount(() => {
           selectedRoom !== undefined &&
           snapshot
         "
+        :key="guidedAdded"
         v-model:action="guidedKind"
         :room="selectedRoom"
         :initial-command="guidedCommand"
@@ -1025,8 +1031,8 @@ onBeforeUnmount(() => {
         engine.state.takeBack !== 'unsaved'
       "
       defer
-      :to="editor.history.value ? '#workspace-history-errors' : undefined"
-      :disabled="!editor.history.value"
+      :to="editor.history.value ? '#workspace-history-errors' : '#workspace-status-left'"
+      :disabled="!editor.history.value && !buildErrorNotice"
     >
       <p
         class="workspace-error"
@@ -1034,7 +1040,7 @@ onBeforeUnmount(() => {
         role="alert"
       >
         {{ editor.error.value }}
-        <UiButton v-if="buildErrorNotice" @click="goToBuildError">Go to error</UiButton>
+        <UiButton v-if="buildErrorNotice" size="sm" @click="goToBuildError">Go to error</UiButton>
         <UiButton v-else-if="missingRoomNotice" @click="editor.startFromBeginning"
           >From the beginning</UiButton
         >
@@ -1212,9 +1218,11 @@ onBeforeUnmount(() => {
         :read-only="editingPaused || actionBusy"
         v-else-if="key === 'inventory' && !textTables.includes(key) && text(key) !== undefined"
         :kind="key"
+        :unseen="unseenObjects"
         :location="documentLocation?.key === key ? documentLocation : undefined"
         :source="text(key)!"
         @edit="edit(key, $event)"
+        @show="showObject"
       />
       <SoundPanel
         :read-only="editingPaused || actionBusy"
@@ -1372,13 +1380,14 @@ onBeforeUnmount(() => {
       :style="{ left: `${gameRoomMenu.x}px`, top: `${gameRoomMenu.y}px` }"
       @click.stop
     >
-      <button type="button" role="menuitem" @click="pickRoomAction('door')">Door</button>
-      <button type="button" role="menuitem" @click="pickRoomAction('response')">
-        Answer a sentence
-      </button>
-      <button type="button" role="menuitem" @click="pickRoomAction('place-ego')">Place hero</button>
-      <button type="button" role="menuitem" @click="pickRoomAction('play-sound')">
-        Sound when…
+      <button
+        v-for="(label, action) in ROOM_ACTION_LABELS"
+        :key="action"
+        type="button"
+        role="menuitem"
+        @click="pickRoomAction(action)"
+      >
+        {{ label }}
       </button>
     </div>
   </div>

@@ -68,7 +68,9 @@ import {
   type TestExpr,
   type Token,
 } from "../logic/syntax.ts";
+import { decodeLogicInsns } from "../logic/disassembler.ts";
 import { actionSpec, conditionSpec, SAID_ANY_WORD, SAID_REST } from "../logic/opcodes.ts";
+import { readInventoryObjects } from "./inventory.ts";
 import {
   compileProjectDocuments,
   inventoryLimit,
@@ -98,7 +100,8 @@ export type GuidedOperationKind =
   | "respond-to-command"
   | "connect-door"
   | "play-sound"
-  | "add-boilerplate";
+  | "add-boilerplate"
+  | "add-item";
 
 /** What the operations need beyond their arguments: draft, kept image, profile. */
 export interface GuidedContext {
@@ -907,7 +910,12 @@ function recognizeEgoSetup(room: ParsedRoom): EgoRecognition {
   };
 }
 
-/** An untouched entry has no object setup, even in nested hand-written branches. */
+/** Another screen object than the hero, named by its number. */
+function otherObject(ref: Ref | undefined): boolean {
+  return (ref?.kind === "o" && ref.index > 0) || (numRef(ref) ?? 0) > 0;
+}
+
+/** An untouched entry has no hero setup, even in nested hand-written branches. */
 function actorFreeEntry(stmts: readonly Stmt[], profile: AgiProfile): boolean {
   for (const stmt of stmts) {
     if (stmt.type === "if") {
@@ -916,9 +924,8 @@ function actorFreeEntry(stmts: readonly Stmt[], profile: AgiProfile): boolean {
     } else if (stmt.type === "action") {
       const spec = actionSpec(stmt.name, profile);
       if (
-        spec?.operands.includes("object") ||
+        spec?.operands.some((kind, at) => kind === "object" && !otherObject(stmt.args[at])) ||
         [
-          "animate.obj",
           "unanimate.all",
           "discard.view",
           "discard.view.v",
@@ -932,6 +939,20 @@ function actorFreeEntry(stmts: readonly Stmt[], profile: AgiProfile): boolean {
     }
   }
   return true;
+}
+
+/** A room whose LOGIC draws its picture and puts nobody in it, such as one just added. */
+export function roomWithoutEgo(
+  source: string,
+  bindings: string | undefined,
+  profile: AgiProfile,
+): boolean {
+  try {
+    const { program } = parseRoomSource(source, readBindings(bindings));
+    return initBlocks(program).length === 1 && actorFreeEntry(program, profile);
+  } catch {
+    return false;
+  }
 }
 
 /** Widest/tallest cel of a parsed view: the footprint ego can occupy. */
@@ -999,6 +1020,12 @@ function pictureSurface(img: GuidedImage, num: number): Uint8Array | null {
   }
 }
 
+/** Whether a walk barrier of the picture runs under a cel this wide. */
+function onBarrier(img: GuidedImage, pic: number, x: number, y: number, width: number): boolean {
+  const row = pictureSurface(img, pic)?.subarray(y * 160 + x, y * 160 + Math.min(x + width, 160));
+  return row?.some((value) => value <= 1) ?? false;
+}
+
 // ---------- Command words ----------
 
 /** Command text → bounded lowercase dictionary tokens (the write_room spelling). */
@@ -1044,6 +1071,16 @@ function commandWordIds(
   }
   if (retained.length === 0) return "ignored";
   return { retained, added };
+}
+
+const UNSAYABLE = "Response must be 1 to 512 displayable characters.";
+function sayable(text: unknown): text is string {
+  return (
+    typeof text === "string" &&
+    text.trim().length > 0 &&
+    text.length <= 512 &&
+    ![...text].some((ch) => ch.codePointAt(0)! > 0xff)
+  );
 }
 
 // ---------- Emission helpers ----------
@@ -1225,11 +1262,15 @@ function resourceRef(
   return { num: value, text: String(value) };
 }
 
+interface RoomSource {
+  readonly ok: true;
+  readonly key: string;
+  readonly source: string;
+  readonly room: ParsedRoom;
+}
+
 /** Room source from the consulted documents; refusal-carrying helper. */
-function roomSourceOf(
-  env: Env,
-  num: number,
-): { ok: true; key: string; source: string; room: ParsedRoom } | GuidedRefusal {
+function roomSourceOf(env: Env, num: number): RoomSource | GuidedRefusal {
   const key = `logic:${num}`;
   const doc = env.documents[key];
   if (doc === undefined)
@@ -1257,11 +1298,7 @@ function roomSourceOf(
   }
 }
 
-function roomTitle(
-  env: Env,
-  num: number,
-  srcFound?: { ok: true; key: string; source: string; room: ParsedRoom },
-): string {
+function roomTitle(env: Env, num: number, srcFound?: RoomSource): string {
   const planned = env.world.rooms[String(num)]?.title;
   if (planned && planned.trim()) return planned.trim();
   const src = srcFound?.key === `logic:${num}` ? srcFound : roomSourceOf(env, num);
@@ -1605,6 +1642,36 @@ export function prepareGuidedPlaceEgo(
 
   const found = roomSourceOf(env, input.room);
   if (!found.ok) return found;
+  const edits = egoEdits(env, found, input);
+  if (!Array.isArray(edits)) return edits;
+  const result = spliceText(found.source, edits);
+  return finish(
+    ctx,
+    env,
+    [{ key: found.key, content: result.text }],
+    new Map([[found.key, result.spans]]),
+    new Map([[found.key, result.text]]),
+  );
+}
+
+/** A VIEW keeps cycling its cels until LOGIC stops it. */
+const EGO_LEGS = [
+  "// Move the hero's legs only while the hero walks.",
+  "if (equaln(ego_direction, 0)) {",
+  "  stop.cycling(o0);",
+  "  set.cel(o0, 0);",
+  "} else {",
+  "  start.cycling(o0);",
+  "}",
+];
+
+/** The source edits that put the hero in one room, or move and redress the hero it has. */
+function egoEdits(
+  env: Env,
+  found: RoomSource,
+  input: Omit<GuidedPlaceEgoInput, "room">,
+): TextEdit[] | GuidedRefusal {
+  const { kind, label } = env;
   const { key, source, room } = found;
   const recognized = recognizeEgoSetup(room);
   if (!recognized.ok)
@@ -1765,19 +1832,13 @@ export function prepareGuidedPlaceEgo(
         );
       const pic = roomPicture(room, setup.init);
       if (pic !== null) {
-        const surface = pictureSurface(env, pic);
-        if (surface) {
-          let blocked = false;
-          for (let x = px; x < Math.min(px + foot.width, 160) && !blocked; x++)
-            if (surface[py * 160 + x] === 0 || surface[py * 160 + x] === 1) blocked = true;
-          if (blocked)
-            return refuse(
-              kind,
-              label,
-              "invalid-input",
-              `The hero cannot stand on the picture's walk barrier at (${px}, ${py}).`,
-            );
-        }
+        if (onBarrier(env, pic, px, py, foot.width))
+          return refuse(
+            kind,
+            label,
+            "invalid-input",
+            `The hero cannot stand on the picture's walk barrier at (${px}, ${py}).`,
+          );
       }
     }
   }
@@ -1807,7 +1868,8 @@ export function prepareGuidedPlaceEgo(
       insertion =
         indent.trim() === "" ? insertLinesEdit(source, lineStart, indent, lines) : "shared-line";
     } else insertion = insertAtThenEnd(room, setup.init, lines);
-    if (insertion === "shared-line")
+    const legs = insertBeforeFinalReturn(room, EGO_LEGS);
+    if (insertion === "shared-line" || legs === "shared-line")
       return refuse(
         kind,
         label,
@@ -1815,13 +1877,9 @@ export function prepareGuidedPlaceEgo(
         "Studio cannot safely change this room's starting lines. Edit the room's LOGIC by hand.",
         key,
       );
-    edits.push(insertion);
+    edits.push(insertion, legs);
   }
-
-  const result = spliceText(source, edits);
-  const texts = new Map([[key, result.text]]);
-  const previews = new Map([[key, result.spans]]);
-  return finish(ctx, env, [{ key, content: result.text }], previews, texts);
+  return edits;
 }
 
 // ---------- 3. Respond to command ----------
@@ -1943,18 +2001,7 @@ export function prepareGuidedRespondToCommand(
       "Use 1 to 10 words with lowercase letters and digits for the sentence.",
     );
   const response = input.response;
-  if (
-    typeof response !== "string" ||
-    response.trim().length === 0 ||
-    response.length > 512 ||
-    [...response].some((ch) => ch.codePointAt(0)! > 0xff)
-  )
-    return refuse(
-      kind,
-      label,
-      "invalid-input",
-      "Response must be 1 to 512 displayable characters.",
-    );
+  if (!sayable(response)) return refuse(kind, label, "invalid-input", UNSAYABLE);
 
   const found = roomSourceOf(env, input.room);
   if (!found.ok) return found;
@@ -2114,8 +2161,11 @@ export interface GuidedConnectDoorInput {
     /** Where ego stands back in this room after returning; defaults to the room's own spawn. */
     readonly arrival?: { readonly x: number; readonly y: number };
   };
-  /** Where ego stands in the destination after walking through (for the return). */
-  readonly arrival?: { readonly x: number; readonly y: number };
+  /**
+   * Where ego stands in the destination after walking through. A destination without a hero gets
+   * one there, wearing `view`.
+   */
+  readonly arrival?: { readonly x: number; readonly y: number; readonly view?: number };
 }
 
 function doorRuleLines(id: string, labelText: string, box: RuleBox, destination: number): string[] {
@@ -2346,6 +2396,15 @@ export function prepareGuidedConnectDoor(
     // stops ego's carried direction, so walking momentum cannot drift ego
     // back into a doorway after landing.
     const destSetup = recognizeEgoSetup(dest.room);
+    const newEgo =
+      input.arrival?.view !== undefined &&
+      destSetup.ok &&
+      actorFreeEntry(dest.room.program, env.profile);
+    if (newEgo) {
+      const placed = egoEdits(env, dest, input.arrival!);
+      if (!Array.isArray(placed)) return placed;
+      edits.push(...placed);
+    }
     let arrival: { x: number; y: number } | null = null;
     if (input.arrival !== undefined) {
       if (!intIn(input.arrival.x, 0, 159) || !intIn(input.arrival.y, 0, 167))
@@ -2361,7 +2420,7 @@ export function prepareGuidedConnectDoor(
     const spawnY = destSpawn ? numRef(destSpawn.args[2]) : null;
     const mustLand =
       input.returnDoor !== undefined ||
-      (arrival !== null && (arrival.x !== spawnX || arrival.y !== spawnY));
+      (!newEgo && arrival !== null && (arrival.x !== spawnX || arrival.y !== spawnY));
     if (input.returnDoor !== undefined) {
       if (arrival === null)
         return refuse(
@@ -2836,4 +2895,233 @@ export function prepareGuidedPlaySound(
   ]);
   const texts = new Map([[key, result.text]]);
   return finish(ctx, env, changes, previews, texts);
+}
+
+// ---------- 6. A thing to pick up ----------
+
+export interface GuidedItemInput {
+  /** The room it lies in. */
+  readonly room: number;
+  /** What the player calls it: its name in OBJECTS and the words after "get". */
+  readonly name: string;
+  readonly view: number;
+  /** The VIEW was made for this thing, and takes its name. */
+  readonly newView?: boolean;
+  readonly x: number;
+  readonly y: number;
+  /** What the game says when the player takes it. */
+  readonly response: string;
+}
+
+/** Every statement of a LOGIC, at any depth. */
+function everyStatement(stmts: readonly Stmt[]): Stmt[] {
+  return stmts.flatMap((stmt) =>
+    stmt.type === "if"
+      ? [stmt, ...everyStatement(stmt.then), ...everyStatement(stmt.else_ ?? [])]
+      : [stmt],
+  );
+}
+
+/** The actions of a LOGIC, each with its first number, from its source or from its bytes. */
+function numberedActions(env: Env, num: number): { name?: string; first: number }[] {
+  const document = env.documents[`logic:${num}`];
+  if (document === undefined) return [];
+  try {
+    if (typeof document !== "string")
+      return decodeLogicInsns(document, { profile: env.profile }).map(({ name, args }) => ({
+        ...(name ? { name } : {}),
+        first: args?.[0] ?? 0,
+      }));
+    return everyStatement(parseRoomSource(document, env.bindings).program).flatMap((stmt) => {
+      if (stmt.type !== "action") return [];
+      const ref = stmt.args[0];
+      return [{ name: stmt.name, first: ref?.kind === "o" ? ref.index : (numRef(ref) ?? 0) }];
+    });
+  } catch {
+    return []; // An unfinished LOGIC cannot run yet.
+  }
+}
+
+/** A screen object that nothing animates in this room, in LOGIC 0 or in a LOGIC they call. */
+function freeScreenObject(env: Env, room: number): number {
+  const running = new Set([0, room]);
+  const taken = new Set<number>();
+  for (const logic of running)
+    for (const { name, first } of numberedActions(env, logic)) {
+      if (name === "animate.obj") taken.add(first);
+      else if (name === "call") running.add(first);
+    }
+  let free = 1;
+  while (taken.has(free)) free++;
+  return free;
+}
+
+/** Whether a LOGIC names an object, by its slot or by its own name. */
+export function namesItem(source: string, bindings: Bindings, item: number): boolean {
+  const words = new Set(source.match(/\w+/g));
+  return (
+    words.has(`i${item}`) ||
+    Object.entries(bindings).some(
+      ([name, binding]) => binding.kind === "inventory" && binding.num === item && words.has(name),
+    )
+  );
+}
+
+/**
+ * An object that lies in a room until the player takes it: its row in OBJECTS, the lines that
+ * draw it and the answer to "get" and its name, as the LOGIC cookbook writes them.
+ */
+export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): GuidedOutcome {
+  const kind: GuidedOperationKind = "add-item";
+  const label = "Thing to pick up";
+  const consulted = consult(ctx, kind, label);
+  if ("code" in consulted) return consulted;
+  const env: Env = { ...consulted, kind, label };
+
+  const found = roomSourceOf(env, input.room);
+  if (!found.ok) return found;
+  const { key, source, room } = found;
+  if (
+    initBlocks(room.program).some(({ then }) =>
+      everyStatement(then).some((stmt) => stmt.type === "return"),
+    )
+  )
+    return refuse(
+      kind,
+      label,
+      "custom-code",
+      "This room's LOGIC stops early when the hero enters. Add the thing in the LOGIC.",
+      key,
+    );
+  const tokens = normalizeCommand(input.name);
+  if (!tokens || tokens.length > 4)
+    return refuse(
+      kind,
+      label,
+      "invalid-input",
+      "Name the thing with one to four plain words, such as key.",
+    );
+  const name = tokens.join(" ");
+  if (!sayable(input.response)) return refuse(kind, label, "invalid-input", UNSAYABLE);
+
+  const objects = env.documents["inventory"];
+  // A game opened from its AGI files keeps OBJECT as bytes until somebody edits it.
+  const items: { name: string; startingRoom: number }[] =
+    typeof objects === "string" ? JSON.parse(objects) : readInventoryObjects(objects, env.profile);
+  const same = items.findIndex((item) => normalizeCommand(item.name)?.join(" ") === name);
+  // An object that lies here already, and that the room never names, is the one meant.
+  const lying = items[same]?.startingRoom === input.room && !namesItem(source, env.bindings, same);
+  if (same >= 0 && !lying)
+    return refuse(
+      kind,
+      label,
+      "conflict",
+      `OBJECTS already has a ${name}. Choose another name.`,
+      "inventory",
+    );
+  if (!lying && items.length > 255)
+    return refuse(kind, label, "occupied", "OBJECTS is full. Edit an existing object.");
+
+  const entries: WordEntry[] = env.words.map((entry) => ({ ...entry }));
+  const dictionary = new Map(env.dictionary);
+  const verb = !dictionary.has("get") && dictionary.has("take") ? "take" : "get";
+  const resolved = commandWordIds([verb, ...tokens], entries, dictionary);
+  if (resolved === "exhausted")
+    return refuse(kind, label, "occupied", "The dictionary has no free word ids left.");
+  if (resolved === "ignored" || resolved.retained.length < 2)
+    return refuse(kind, label, "invalid-input", "The game ignores that word. Choose another name.");
+  for (const word of ["get", "take", "pick up"])
+    if (!dictionary.has(word)) entries.push({ word, id: dictionary.get(verb)! });
+  const { retained } = resolved;
+  const sentence = retained.map((word) => dictionary.get(word)!);
+  const earlier = commandHandlers(room, dictionary).find((handler) =>
+    handler.seqs.some((seq) =>
+      saidSeqConsumes(seq, sentence, env.profile.wordSequenceTailTerminator),
+    ),
+  );
+  if (earlier)
+    return refuse(
+      kind,
+      label,
+      "conflict",
+      `The room already answers '${retained.join(" ")}'. Choose another name or edit the LOGIC.`,
+      key,
+      {
+        start: lineOf(source, earlier.stmt.tok.start - room.base),
+        end: lineOf(source, earlier.stmt.end - room.base),
+      },
+    );
+
+  const { view, x, y } = input;
+  const cel = env.documents[`view:${view}`] === undefined ? null : viewOf(env, view);
+  const foot = cel && footprint(cel);
+  if (!foot)
+    return refuse(kind, label, "missing", `VIEW ${view} has no drawable cel.`, `view:${view}`);
+  if (!intIn(x, 0, 160 - foot.width) || !intIn(y, foot.height - 1, 167))
+    return refuse(
+      kind,
+      label,
+      "invalid-input",
+      `The ${name} is ${foot.width} × ${foot.height} pixels and does not fit at (${x}, ${y}).`,
+    );
+  const entry = recognizeEgoSetup(room);
+  const pic = entry.ok ? roomPicture(room, entry.setup.init) : null;
+  if (pic !== null && onBarrier(env, pic, x, y, foot.width))
+    return refuse(
+      kind,
+      label,
+      "invalid-input",
+      `The picture has a walk barrier at (${x}, ${y}). Drag the ${name} to another spot.`,
+    );
+
+  const object = `o${freeScreenObject(env, input.room)}`;
+  const viewName = freeBindingName(env.bindings, `${tokens.join("_")}_view`);
+  const drawing = input.newView ? viewName : view;
+  const item = `i${lying ? same : items.length}`;
+  const lies = `obj.in.room(${item}, current_room)`;
+  const high = !entry.ok || entry.setup.horizon === "dynamic" || y <= entry.setup.horizon;
+  const inserted = insertBeforeFinalReturn(room, [
+    `// The ${name} lies here until the player takes it.`,
+    `if (isset(new_room) && ${lies}) {`,
+    `  load.view(${drawing});`,
+    `  animate.obj(${object});`,
+    `  set.view(${object}, ${drawing});`,
+    `  position(${object}, ${x}, ${y});`,
+    `  ignore.objs(${object});`,
+    ...(high ? [`  ignore.horizon(${object});`] : []),
+    `  draw(${object});`,
+    `}`,
+    `if (said(${retained.map((word) => quoteLogicString(word)).join(", ")})) {`,
+    `  if (${lies}) {`,
+    `    get(${item});`,
+    `    erase(${object});`,
+    `    print(${quoteLogicString(input.response)});`,
+    `  } else {`,
+    `    print(${quoteLogicString(`You see no ${name} here.`)});`,
+    `  }`,
+    `}`,
+  ]);
+  if (inserted === "shared-line")
+    return refuse(
+      kind,
+      label,
+      "custom-code",
+      "The room's closing `return;` does not stand on its own line; edit the source first.",
+      key,
+    );
+  const result = spliceText(source, [inserted]);
+  const changes: GuidedChange[] = [{ key, content: result.text }];
+  if (!lying)
+    changes.push({
+      key: "inventory",
+      content: JSON.stringify([...items, { name, startingRoom: input.room }]),
+    });
+  if (input.newView)
+    changes.push({
+      key: "bindings",
+      content: bindingsDocument({ ...env.bindings, [viewName]: { kind: "view", num: view } }),
+    });
+  if (entries.length > env.words.length)
+    changes.push({ key: "words", content: wordsDocument(entries) });
+  return finish(ctx, env, changes, new Map([[key, result.spans]]), new Map([[key, result.text]]));
 }
