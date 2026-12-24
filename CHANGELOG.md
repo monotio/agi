@@ -45,7 +45,8 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 ### Fixed
 
 - Older Claude chats keep working after an app update.
-- A game that was stuck in a LOGIC goes on where it was once you repair it.
+- After you repair a LOGIC that repeated forever, Play returns to the moment you
+  opened Create and runs the room’s LOGIC again.
 - **Download unsaved edits** names the parts you had deleted.
 - **Reload** for a new release stores your play history first.
 - Projects with unsaved edits no longer open read-only after the game changed

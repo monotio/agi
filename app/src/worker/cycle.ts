@@ -1,5 +1,4 @@
 import { observeSentence } from "./missedSentences.ts";
-import { followStuckGame } from "./resumePoint.ts";
 /**
  * The worker's timers: the 60 Hz host-poll interval and the sound clock
  * interval, plus the functions a logic cycle is made of. Pure functions of
@@ -309,7 +308,6 @@ export function createCycle(ctx: WorkerContext) {
     // arrived between two polls.
     ctx.fns.releaseTyping();
     reportRepeatingLogic(now, ctx.run.engine);
-    followStuckGame(ctx);
     if (now - ctx.run.cycle.lastCycleReportAt >= CYCLE_REPORT_MS) {
       ctx.run.cycle.lastCycleReportAt = now;
       const scalars = ctx.run.engine.readState();

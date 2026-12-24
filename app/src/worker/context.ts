@@ -235,6 +235,8 @@ interface AutosaveState {
   lastPatchGeneration: number;
   /** A forced checkpoint the boundary refused; each host poll retries it. */
   checkpointDue: boolean;
+  /** Play took a stuck game's moment back at this cycle; progress is saved from the next one on. */
+  heldCycle: number;
 }
 
 /** worker/presentation.ts — the frame sameness cache. */
@@ -637,11 +639,8 @@ export interface CreateProgress {
   cycle: number;
   tick: number;
   room: number;
-  /**
-   * Play's own game, which Create runs on when a pass that never returned held it, and how many
-   * such passes had been cut short by then.
-   */
-  stuck?: { engine: Engine; cut: number };
+  /** The game was stuck in a pass when Create opened, and its moment leaves that pass out. */
+  stuck?: boolean;
 }
 
 /** All authority whose lifetime follows the running interpreter. */
