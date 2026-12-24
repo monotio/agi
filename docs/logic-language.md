@@ -53,8 +53,8 @@ and a LOGIC read back from a game shows the command.
 | `#define ego o0` then `draw(ego);`              | `draw(o0);`                                    |
 
 `v30++;` stops at 255 and `v30--;` stops at 0. `v30 += 1;` goes from 255 to 0.
-Dividing by zero gives 0 here, and the original interpreters have no defined
-answer, so `v30 /= 0;` gets a warning.
+Dividing by zero gives 0 here. Original interpreters may do something else, so
+`v30 /= 0;` gets a warning.
 
 These spellings from the same tools are not read. The compiler skips an
 `#include` line with a warning. The others are mistakes, and most messages say
