@@ -188,7 +188,7 @@ test("reported usage below budget never pauses, even after an expensive input", 
   assert.equal(run.snapshot().spent, 0.27);
 });
 
-test("streamed cumulative usage updates live and crossing pauses only after the request", async () => {
+test("streamed cumulative usage updates live and crossing pauses only the next request", async () => {
   const states: { spent: number; status: string }[] = [];
   const run = new AgentRun("gpt-6-sol", (state) => states.push(state), 1);
   let finish!: () => void;
@@ -196,8 +196,9 @@ test("streamed cumulative usage updates live and crossing pauses only after the 
     finish = resolve;
   });
   let sent = 0;
-  const pending = run.run(() =>
-    run.request(async (signal) => {
+  let used = "";
+  const pending = run.run(async () => {
+    used = await run.request(async (signal) => {
       sent++;
       run.recordStreamUsage({ input: 0, cachedInput: 0, cacheWriteInput: 0, output: 47_000 });
       assert.equal(run.snapshot().spent, 0.47);
@@ -207,16 +208,18 @@ test("streamed cumulative usage updates live and crossing pauses only after the 
       assert.equal(signal.aborted, false);
       await streamEnd;
       return "kept";
-    }),
-  );
+    });
+    return run.request(async () => `next ${++sent}`);
+  });
   await new Promise((resolve) => setImmediate(resolve));
   finish();
   await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(used, "kept");
+  assert.equal(sent, 1);
   assert.equal(run.snapshot().status, "paused");
   assert.equal(states.filter((state) => state.status === "paused").length, 1);
   run.resume();
-  assert.equal(await pending, "kept");
-  assert.equal(sent, 1);
+  assert.equal(await pending, "next 2");
   assert.equal(run.snapshot().budget, 2);
 });
 

@@ -123,6 +123,24 @@ test("a reply that was paid for before the crash still counts, and at the budget
   session.dispose();
 });
 
+test("the reply that crossed the budget is used before the pause, so a closed page does not pay for it again", async (t) => {
+  const { projectId, agent: first } = await newGame({}, "anthropic", 0.5);
+  const script = scriptProvider(t, "anthropic", [write(1, LOOK), finish], { outputTokens: 30_000 });
+  void first.send("Describe the room").catch(() => {});
+  await waitUntil(() => first.task?.pause === "budget", "the budget never paused the task");
+  await waitUntil(() => record()?.changes.length === 1, "the paid step was not stored");
+  await browser.crash();
+  const { session, agent } = await visit(projectId, "anthropic", 0.5);
+  await waiting(agent);
+  const work = agent.continue()!;
+  await waitUntil(() => agent.task?.pause === "budget", "Continue spent past the budget");
+  void agent.continue();
+  await work;
+  assert.equal(script.requests.length, 2);
+  assert.deepEqual(changed(agent), ["logic:1"]);
+  session.dispose();
+});
+
 test("Discard after a reload removes the task for good, and the chat stays", async (t) => {
   const { projectId } = await crashAfterStep(t, []);
   const { session, agent } = await visit(projectId);

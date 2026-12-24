@@ -467,12 +467,16 @@ export class AgentRun {
     const admittedRunId = this.lifecycle.kind === "idle" ? null : this.lifecycle.runId;
     await this.checkpointForRun(admittedRunId, billable);
   }
-  private async checkpointForRun(admittedRunId: number | null, billable: boolean): Promise<void> {
-    for (;;) {
+  /** Resolves once the run may go on, with whether it had to wait. */
+  private async checkpointForRun(
+    admittedRunId: number | null,
+    billable: boolean,
+  ): Promise<boolean> {
+    for (let waited = false; ; waited = true) {
       const current = this.lifecycle as RunLifecycle;
       if (current.kind === "cancelled") throw new AgentCancelledError();
-      if (current.kind === "idle") return;
-      if (admittedRunId !== null && current.runId !== admittedRunId) return;
+      if (current.kind === "idle") return waited;
+      if (admittedRunId !== null && current.runId !== admittedRunId) return waited;
       if (billable && this.account && providerBudgetReached(this.account)) {
         const budgetReason =
           "Budget reached. Continue adds another task budget. Your work is kept.";
@@ -490,7 +494,7 @@ export class AgentRun {
           continue;
         }
       }
-      if (current.kind === "running") return;
+      if (current.kind === "running") return waited;
       if (current.kind === "stopping") {
         let resolve!: () => void;
         const promise = new Promise<void>((r) => {
@@ -513,10 +517,11 @@ export class AgentRun {
   }
   async request<T>(send: (signal: AbortSignal, maxTokens: number) => Promise<T>): Promise<T> {
     const admittedRunId = this.lifecycle.kind === "idle" ? null : this.lifecycle.runId;
-    let stopped = false;
+    let waited = false;
     for (;;) {
-      await this.checkpointForRun(admittedRunId, true);
-      if (stopped && this.hasNewMessage()) throw new RequestReplacedError();
+      waited = (await this.checkpointForRun(admittedRunId, true)) || waited;
+      // A message sent while this request waited goes first, so the next reply knows it.
+      if (waited && this.hasNewMessage()) throw new RequestReplacedError();
       // Synchronous admission gate after checkpoint(): cancellation, run exit,
       // or a newer stop that arrived in the microtask window must never admit send().
       const beforeSend = this.lifecycle as RunLifecycle;
@@ -585,7 +590,7 @@ export class AgentRun {
         )
           throw error;
         // An aborted provider request may still be billed; do not call this total exact.
-        stopped = true;
+        waited = true;
         continue;
       } finally {
         this.activeControllers.delete(controller);
@@ -596,7 +601,8 @@ export class AgentRun {
         }
       }
       if (!this.ownsRun(admittedRunId)) return response;
-      await this.checkpointForRun(admittedRunId, true);
+      // The reply is paid for, so its work counts before a reached budget pauses the next request.
+      await this.checkpointForRun(admittedRunId, false);
       return response;
     }
   }

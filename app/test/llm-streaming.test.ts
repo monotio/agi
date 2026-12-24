@@ -507,7 +507,7 @@ for (const provider of ["openai", "anthropic"] as const) {
 }
 
 for (const provider of ["openai", "anthropic"] as const) {
-  test(`${provider} reports cumulative stream usage live and pauses after completion`, async (t) => {
+  test(`${provider} reports cumulative stream usage live and pauses the request after it`, async (t) => {
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     let ready!: () => void;
     const opened = new Promise<void>((resolve) => {
@@ -533,7 +533,12 @@ for (const provider of ["openai", "anthropic"] as const) {
       provider === "openai"
         ? createOpenAiConversation(config, undefined, undefined, run)
         : createAnthropicConversation(config, undefined, run);
-    const work = run.run(() => conversation.sendUserMessage("Build the hall."));
+    let replied = false;
+    const work = run.run(async () => {
+      await conversation.sendUserMessage("Build the hall.");
+      replied = true;
+      await run.checkpoint();
+    });
     void work.catch(() => {});
     await opened;
     const emit = (event: Record<string, unknown>) =>
@@ -596,8 +601,9 @@ for (const provider of ["openai", "anthropic"] as const) {
       controller.close();
       await waitUntil(
         () => run.snapshot().status === "paused",
-        "the completed request did not pause",
+        "the request after the completed one did not pause",
       );
+      assert.equal(replied, true, "the completed reply was used");
       assert.equal(run.snapshot().spent, 1.12);
       run.resume();
       await work;
