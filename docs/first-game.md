@@ -53,8 +53,9 @@ when you open another room. **Undo**, the arrow to the right of it, takes back a
 ## 3. Draw a second room
 
 1. Point at **ROOMS** and click **+**. Type `Garden` and press Enter. A white picture opens.
-2. The tools stand beside the picture. Point at one to see its name. Choose **Line**, the pencil. Click the left edge of the picture and then the right edge, a bit above the middle.
-   Click **Done**. This is where the sky meets the grass.
+2. The tools stand beside the picture. Point at one to see its name. Choose **Line**, the pencil.
+   Click the left edge of the picture and then the right edge, a bit above the middle. Click
+   **Done**. This is where the sky meets the grass.
 3. Choose **Fill**, the paint bucket. Pick light blue under the picture and click above the line.
    Pick light green and click below it.
 4. Choose **Rectangle**, the square, and tick **Filled**. Pick brown and drag a small flower pot on
