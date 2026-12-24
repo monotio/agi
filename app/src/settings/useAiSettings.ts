@@ -170,7 +170,7 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
       settings.profiles[name].apiKey = "";
       await storeAiSettings(aiSettings.value, settings, taskBudget.value, true);
     } catch (error) {
-      aiSettingsError.value = `Could not remove the key: ${String(error).replace(/^Error: /, "")}`;
+      aiSettingsError.value = `Could not remove the key. Try again. (${String(error).replace(/^Error: /, "")})`;
     } finally {
       aiSettingsSaving.value = false;
     }
