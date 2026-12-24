@@ -218,12 +218,14 @@ test("a thing that cannot work is refused with the reason, and nothing changes",
 
 test("an object that lies unseen in the room gets its drawing, and no second object", () => {
   const ctx = workspace();
-  const objects = JSON.stringify([{ name: "Key", startingRoom: 1 }]);
-  ctx.draft.apply(
-    ctx.draft.propose(ctx.draft.capture(), "Key", [{ key: "inventory", content: objects }]),
-  );
-  const room = add(ctx, prepareGuidedItem(ctx, KEY));
-  assert.match(room, /get\(i0\);/);
+  const objects = JSON.stringify([
+    { name: "Key", startingRoom: 1 },
+    { name: "Wizard's staff", startingRoom: 1 },
+  ]);
+  write(ctx, "inventory", objects);
+  add(ctx, prepareGuidedItem(ctx, KEY));
+  const room = add(ctx, prepareGuidedItem(ctx, { ...KEY, name: "Wizard's staff" }));
+  assert.match(room, /get\(i0\);[^]*get\(i1\);/);
   assert.equal(ctx.draft.capture().read("inventory")?.content, objects);
   const again = prepareGuidedItem(ctx, KEY);
   assert.equal(again.ok ? "" : again.message, "OBJECTS already has a key. Choose another name.");

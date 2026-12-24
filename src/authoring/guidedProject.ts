@@ -2959,10 +2959,6 @@ function freeScreenObject(env: Env, room: number): number {
   return free;
 }
 
-/**
- * An object that lies in a room until the player takes it: its row in OBJECTS, the lines that
- * draw it and the answer to "get" and its name, as the LOGIC cookbook writes them.
- */
 /** Whether a LOGIC names an object, by its slot or by its own name. */
 export function namesItem(source: string, bindings: Bindings, item: number): boolean {
   const words = new Set(source.match(/\w+/g));
@@ -2974,6 +2970,10 @@ export function namesItem(source: string, bindings: Bindings, item: number): boo
   );
 }
 
+/**
+ * An object that lies in a room until the player takes it: its row in OBJECTS, the lines that
+ * draw it and the answer to "get" and its name, as the LOGIC cookbook writes them.
+ */
 export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): GuidedOutcome {
   const kind: GuidedOperationKind = "add-item";
   const label = "Thing to pick up";
@@ -2999,7 +2999,7 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
   // A game opened from its AGI files keeps OBJECT as bytes until somebody edits it.
   const items: { name: string; startingRoom: number }[] =
     typeof objects === "string" ? JSON.parse(objects) : readInventoryObjects(objects, env.profile);
-  const same = items.findIndex((item) => item.name.toLowerCase() === name);
+  const same = items.findIndex((item) => normalizeCommand(item.name)?.join(" ") === name);
   // An object that lies here already, and that the room never names, is the one meant.
   const lying = items[same]?.startingRoom === input.room && !namesItem(source, env.bindings, same);
   if (same >= 0 && !lying)
