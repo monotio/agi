@@ -68,7 +68,7 @@ test("timeout cancels a production session and marks its usage incomplete", asyn
     // An unfinished run still keeps what it built, as a Project archive.
     const entries = await readZipEntries(readFileSync(report.artifacts.project!));
     assert.ok(entries.has("PROJECT.JSON"));
-    assert.match(new TextDecoder().decode(entries.get("GAME.JSON")), /"timeout"/);
+    assert.match(new TextDecoder().decode(entries.get("GAME.JSON")), /"title":"timeout /);
   } finally {
     rmSync(outputRoot, { recursive: true, force: true });
   }
