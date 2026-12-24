@@ -5,7 +5,7 @@ import {
   workspaceSaved,
   waitForRoom,
   canvasColors,
-  openLibraryActions,
+  editFromCard,
   savedGameCard,
 } from "./engineProbe.ts";
 
@@ -25,8 +25,7 @@ for (const [width, height] of [
         await prepareLocalProject({ title: "My adventure", kind: "starter" }).save();
       });
       await page.reload();
-      await openLibraryActions(page, savedGameCard(page, "My adventure"));
-      await page.getByTestId("edit-library-game").click();
+      await editFromCard(page, savedGameCard(page, "My adventure"));
       await waitForRoom(page, 1);
       await expect(page.getByTestId("game-canvas")).toBeAttached();
       await expect.poll(() => canvasColors(page)).toBeGreaterThan(8);

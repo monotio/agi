@@ -45,6 +45,7 @@ export function newRunSession(now: number): RunSession {
       paused: false,
       pendingClock: null,
       repeating: { since: null, patchGeneration: 0, logic: null },
+      unbuiltRoom: null,
     },
     autosave: {
       autosaveIntervalMs: 5_000,

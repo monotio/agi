@@ -70,16 +70,10 @@ test("a stored 1.0 tutorial is its own saved-game card that resumes the 1.0 copy
   const remix = savedGameCard(page, "Adventure Department Remix");
   await expect(remix).toBeVisible();
 
-  // Older archives without a stored preview show their monogram on Home.
-  for (const card of [older, remix]) {
-    await expect(
-      card
-        .getByTestId("library-thumbnail")
-        .or(card.getByTestId("thumbnail-placeholder"))
-        .or(card.locator(".game-card__monogram")),
-    ).toBeVisible();
-    await expect(card.locator(".game-card__monogram")).toBeVisible();
-  }
+  // Without a stored preview an older archive shows its monogram on Home, and
+  // the person's own remix shows its first room.
+  await expect(older.locator(".game-card__monogram")).toBeVisible();
+  await expect(remix.getByTestId("library-thumbnail")).toBeVisible();
   await expectOnlyTheTutorialIsCurrent(page);
   await page.screenshot({ path: test.info().outputPath("home-older-release.png") });
 

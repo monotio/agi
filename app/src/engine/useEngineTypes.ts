@@ -262,6 +262,8 @@ export interface EngineState {
    */
   takeBack: "" | "busy" | "unsaved";
   returnProblem: string;
+  /** The room without LOGIC that keeps the game from returning to Play; a change clears it. */
+  returnRoom: number | null;
   /** Play's note that its room started fresh to show changes made in Create. */
   returnNote: number | null;
   entryProblem: string;

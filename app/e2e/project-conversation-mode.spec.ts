@@ -1,6 +1,7 @@
 import type { WorkerInbound, WorkerQueryFn } from "../src/worker/workerProtocol.ts";
 import { expect, test } from "./test.ts";
 import {
+  editFromCard,
   isolateStorage,
   observe,
   savePlayProgress,
@@ -181,8 +182,7 @@ for (const boundary of ["direct", "initial", "conversation"] as const)
     await page.unroute("**/src/engine/mainProjectAdmission.ts");
     await page.goto("/");
     const card = page.getByTestId("saved-game-gallery").locator(`[data-project-id="${projectId}"]`);
-    await card.getByRole("button", { name: "Game actions", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Edit in Create", exact: true }).click();
+    await editFromCard(page, card);
     await waitForRoom(page, 1, { coldBoot: true });
     await expect(page.getByTestId("workspace-saved")).toBeVisible();
     await expect(page.getByTestId("entry-notice")).toHaveCount(0);

@@ -6,7 +6,7 @@ import {
   waitForRoom,
   workspaceUpdated,
   workspaceSaved,
-  openLibraryActions,
+  editFromCard,
   savedGameCard,
 } from "./engineProbe.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
@@ -122,8 +122,7 @@ test("Views are static at 0, 50 and 100; dragging drafts LOGIC and Update places
   await expect.poll(() => artPixel(studio, 80, 84)).not.toEqual([170, 0, 170]);
   await workspaceSaved(page);
   await page.goto("/");
-  await openLibraryActions(page, savedGameCard(page, "My adventure"));
-  await page.getByTestId("edit-library-game").click();
+  await editFromCard(page, savedGameCard(page, "My adventure"));
   const latest = page.getByRole("button", { name: "Start latest", exact: true });
   const heading = page.getByRole("heading", { name: "My adventure", exact: true, level: 1 });
   await expect(heading.or(latest)).toBeVisible();

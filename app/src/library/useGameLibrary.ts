@@ -63,7 +63,7 @@ import type { OpenedGame } from "../archive/gameZip.ts";
 import { readGameProgress, autosaveKey, type GameProgress } from "../saves/gameProgress.ts";
 import { autosaveRecordRestores, checkpointBasisMatches } from "./exportCheckpoint.ts";
 import { downloadName, type DownloadKind } from "./downloadName.ts";
-import { askToKeepFirstGame } from "./keepGames.ts";
+import { askToKeepFirstGame, askToKeepOwnGames } from "./keepGames.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import { PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
 import { captureDropHandles } from "./gameDropCapture.ts";
@@ -502,6 +502,13 @@ export function createGameLibrary(
     (copy) => {
       const id = copy === undefined ? null : projectId(copy);
       if (id !== null) void askToKeepFirstGame(id, listCachedGames());
+    },
+  );
+  watch(
+    () => state.phase,
+    (phase) => {
+      const id = phase === "running" ? currentGame()?.projectId : undefined;
+      if (id !== undefined) void askToKeepOwnGames(id, listCachedGames());
     },
   );
 
@@ -1542,10 +1549,25 @@ export function createGameLibrary(
     }
   }
 
+  /** What a first game waits for on its way to the screen, asked for together. */
+  function loadPlayParts(): void {
+    void Promise.allSettled([
+      import("./gamePreview.ts"),
+      import("./gameLibrary.ts"),
+      import("../world/useRoomMap.ts"),
+      import("../history/useHistoryController.ts"),
+      import("../history/useHistoryView.ts"),
+      import("../history/historyStorage.ts"),
+      import("../audio/AgiAudio.ts"),
+      import("../play/PlayArea.vue"),
+    ]);
+  }
+
   async function playCatalogGame(id: string): Promise<void> {
     if (libraryActionBusy.value) return;
     const entry = catalogEntries.value.find((item) => item.id === id);
     if (!entry) return;
+    loadPlayParts();
     if (!state.paused) gameplayAudioGesture.unlock();
     libraryActionError.value = "";
     libraryActionBusy.value = true;

@@ -99,3 +99,24 @@ test("a link to a game in the site's own list waits for the list and plays it", 
     release();
   }
 });
+
+test("a link opens an installed game in Create with its parts, also after a reload", async ({
+  page,
+}) => {
+  const { files } = await readGameZip(buildPublicGameZip(buildTutorial()));
+  await isolateStorage(page);
+  await page.route("**/fixtures/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/fixtures/") return route.fulfill({ json: ["workshop"] });
+    if (path === "/fixtures/workshop/") return route.fulfill({ json: Object.keys(files) });
+    const bytes = files[path.split("/").at(-1)!];
+    return route.fulfill(bytes ? { body: Buffer.from(bytes) } : { status: 404 });
+  });
+  await page.goto("/#create/workshop");
+  await waitForRoom(page, 1, { coldBoot: true });
+  const room = page.getByTestId("parts-list").getByText("Room 1", { exact: true });
+  await expect(room).toBeVisible();
+  await page.reload();
+  await waitForRoom(page, 1, { coldBoot: true });
+  await expect(room).toBeVisible();
+});

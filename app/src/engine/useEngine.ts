@@ -152,6 +152,8 @@ export function useEngine(
   const pendingProjectRestart = shallowRef<PendingProjectRestart | null>(null);
   /** The LOGIC whose pass never returns, so the game stands still; null while it plays. */
   const repeatingLogic = shallowRef<number | null>(null);
+  /** The room without LOGIC the game walked into and stopped at; null while it plays. */
+  const unbuiltRoom = shallowRef<number | null>(null);
   let audio: AgiAudio | null = null;
   let detachAudioGesture: (() => void) | null = null;
   let engineDisposed = false;
@@ -213,6 +215,7 @@ export function useEngine(
     otherTab: false,
     takeBack: "",
     returnProblem: "",
+    returnRoom: null,
     returnNote: null,
     entryProblem: "",
     conversationTransitioning: false,
@@ -630,9 +633,13 @@ export function useEngine(
     executionDebugLoader.peek()?.reset();
     pendingProjectRestart.value = null;
     repeatingLogic.value = null;
+    unbuiltRoom.value = null;
   };
   link.deps.repeatingLogic = (logic) => {
     repeatingLogic.value = logic;
+  };
+  link.deps.unbuiltRoom = (room) => {
+    unbuiltRoom.value = room;
   };
   link.deps.playOwnershipRetained = () => {
     const active = progressOwnership.generation() !== undefined;
@@ -1247,6 +1254,10 @@ export function useEngine(
     triedProject = "";
     loadTried();
     syncSentenceObservation();
+    // A link can start an installed game in Create, where the switch to Create opens its parts.
+    const game = lifecycle.getBootedGame();
+    if (sessionMode.mode === "create" && game?.installed && !game.authoredGame)
+      void setProjectMode("create");
   };
 
   // Another tab committing a newer revision of the running project marks it
@@ -1525,6 +1536,16 @@ export function useEngine(
   // An Agent that opens or closes on its own, as a finished map build closes
   // it, follows the same rule; only the Agent's own hold changes.
   watch(() => state.powerUp.open, holdAgentPause);
+  // The change may have built the room, so choosing Play asks again.
+  watch(
+    () => state.patchTick,
+    () => {
+      if (state.returnRoom === null) return;
+      state.returnRoom = null;
+      state.returnProblem = "";
+    },
+    { flush: "sync" },
+  );
 
   let powerUpVisibilityGeneration = 0;
   const openPowerUp: ReturnType<typeof useAuthoringController>["openPowerUp"] = async (...args) => {
@@ -1815,6 +1836,43 @@ export function useEngine(
     return runPreparationLoader.load();
   }
 
+  async function setProjectMode(mode: ProjectMode, restart = false): Promise<boolean> {
+    const game = lifecycle.getBootedGame();
+    const worker = link.getWorker();
+    const existing = matchConversationTransition(sessionMode, mode, game, worker);
+    if (existing) return existing;
+    applySessionMode(stepSessionMode(sessionMode, { type: "beginModeChange" }));
+    const change = sessionMode.modeEpoch;
+    if (
+      mode !== "create" ||
+      !(game?.installed || game?.authoredGame) ||
+      activeProjectSession(sessionMode)
+    )
+      return transitionProjectMode(mode, restart, change);
+    const retired = Promise.withResolvers<boolean>();
+    const task = Promise.race([transitionProjectMode(mode, restart, change), retired.promise]);
+    applySessionMode(
+      stepSessionMode(sessionMode, {
+        type: "startConversationTransition",
+        game,
+        worker,
+        modeEpoch: change,
+        task,
+        retire: () => retired.resolve(false),
+      }),
+    );
+    try {
+      return await task;
+    } finally {
+      applySessionMode(
+        stepSessionMode(sessionMode, {
+          type: "finishConversationTransition",
+          modeEpoch: change,
+        }),
+      );
+    }
+  }
+
   async function transitionProjectMode(
     mode: ProjectMode,
     restart: boolean,
@@ -1851,12 +1909,14 @@ export function useEngine(
         return false;
       if (!reply.ok) {
         state.returnProblem = reply.reason ?? "Your game needs a restart.";
+        state.returnRoom = reply.unbuiltRoom ?? null;
         return false;
       }
       state.returnNote = reply.restartedRoom ?? null;
     }
     if (mode === "play") {
       state.returnProblem = "";
+      state.returnRoom = null;
       if (state.status === CONVERSATION_TRANSFER_STATUS) state.status = "";
     }
     applySessionMode(stepSessionMode(sessionMode, { type: "commitMode", modeEpoch: change, mode }));
@@ -2145,42 +2205,7 @@ export function useEngine(
       if (unknownSentence.value?.text === entry.text) unknownSentence.value = undefined;
       if (triedProject) tools.savePlayerSentences(triedProject, playerSentences.value);
     },
-    async setProjectMode(mode: ProjectMode, restart = false): Promise<boolean> {
-      const game = lifecycle.getBootedGame();
-      const worker = link.getWorker();
-      const existing = matchConversationTransition(sessionMode, mode, game, worker);
-      if (existing) return existing;
-      applySessionMode(stepSessionMode(sessionMode, { type: "beginModeChange" }));
-      const change = sessionMode.modeEpoch;
-      if (
-        mode !== "create" ||
-        !(game?.installed || game?.authoredGame) ||
-        activeProjectSession(sessionMode)
-      )
-        return transitionProjectMode(mode, restart, change);
-      const retired = Promise.withResolvers<boolean>();
-      const task = Promise.race([transitionProjectMode(mode, restart, change), retired.promise]);
-      applySessionMode(
-        stepSessionMode(sessionMode, {
-          type: "startConversationTransition",
-          game,
-          worker,
-          modeEpoch: change,
-          task,
-          retire: () => retired.resolve(false),
-        }),
-      );
-      try {
-        return await task;
-      } finally {
-        applySessionMode(
-          stepSessionMode(sessionMode, {
-            type: "finishConversationTransition",
-            modeEpoch: change,
-          }),
-        );
-      }
-    },
+    setProjectMode,
     /**
      * The other tab may have typed since it took the game. This tab saves its own unsaved edits
      * first, then opens the project as storage holds it, which also returns control. If its
@@ -2245,6 +2270,7 @@ export function useEngine(
     },
     pendingProjectRestart,
     repeatingLogic,
+    unbuiltRoom,
     restartWithChanges() {
       unknownSentence.value = undefined;
       return mountedProjectSession(sessionMode)?.restartWithChanges();

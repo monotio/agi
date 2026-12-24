@@ -652,7 +652,8 @@ export type WorkerControl =
       id: number | null;
       observation: ReplayObservation;
     }
-  | { type: "error"; message: string; id?: number }
+  /** `unbuiltRoom`: the game stopped because it moved to this room, which has no LOGIC. */
+  | { type: "error"; message: string; id?: number; unbuiltRoom?: number }
   | { type: "frames"; id: number; source: "history" | "recent"; frames: RingFrame[] }
   | { type: "engineState"; id: number; state: WorkerStateReport | null }
   | { type: "objects"; id: number; objects: ScreenObjectState[] }
@@ -936,6 +937,8 @@ export type WorkerControl =
       reason?: string;
       /** The room Play re-entered because a change touched what it had in use. */
       restartedRoom?: number;
+      /** The refusal's cause: Play's game stands in this room, which has no LOGIC. */
+      unbuiltRoom?: number;
     }
   | {
       type: "projectCreated";

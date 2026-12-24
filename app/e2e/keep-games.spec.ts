@@ -119,3 +119,30 @@ test("the first own copy of the tutorial asks the browser to keep it", async ({ 
   await expect(page.getByTestId("copy-created-note")).toBeVisible();
   await expect.poll(asked).toBe(1);
 });
+
+test("a person whose games are older than the question is asked once, when they open one", async ({
+  page,
+  context,
+}) => {
+  const asked = await refusingBrowser(page);
+  await importGame(page);
+  await expect.poll(asked).toBe(1);
+  // The library as an earlier version left it: games, and no record of a question.
+  await page.evaluate(() => localStorage.removeItem("monotio_agi.askedToKeep"));
+  await page.reload();
+  await expect(savedGameCard(page, "forest")).toBeVisible();
+  expect(asked(), "Home asks nothing by itself").toBe(1);
+  await savedGameCard(page, "forest").getByTestId("btn-resume-cached").click();
+  await waitForRoom(page, 1);
+  await expect.poll(asked).toBe(2);
+
+  await page.getByTestId("btn-exit").click();
+  await savedGameCard(page, "forest").getByTestId("btn-resume-cached").click();
+  await waitForRoom(page, 1);
+  const second = await context.newPage();
+  const askedInSecond = await refusingBrowser(second);
+  await savedGameCard(second, "forest").getByTestId("btn-resume-cached").click();
+  await waitForRoom(second, 1);
+  expect(asked(), "a refusal is an answer").toBe(2);
+  expect(askedInSecond(), "in every tab").toBe(0);
+});
