@@ -64,13 +64,14 @@ function focusRowInput(index: number): void {
 }
 watch(
   () => rows.value.length,
-  (length) => {
+  async (length) => {
     if (pendingFocusRow === undefined || length <= pendingFocusRow) return;
     const index = pendingFocusRow;
     pendingFocusRow = undefined;
+    // A new field gets its text last. Selecting waits for it, so typing replaces the name.
+    await nextTick();
     focusRowInput(index);
   },
-  { flush: "post" },
 );
 function add(): void {
   pendingFocusRow = rows.value.length;
