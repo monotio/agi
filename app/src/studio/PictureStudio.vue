@@ -426,7 +426,7 @@ const undoOrder = useUndoOrder([
 
 const stage = useTemplateRef("stage");
 const panes = computed(() => panesFor(lens.value, mode.value));
-const { viewport, zoom, dpr, fitted, zoomBy, zoomToFit } = useStudioViewport(
+const { viewport, zoom, dpr, fitted, stageWidth, zoomBy, zoomToFit } = useStudioViewport(
   stage,
   () => panes.value.length,
   undefined,
@@ -649,6 +649,10 @@ const fillAdvice = computed(() => {
   return { notice: fillNotice(why, owner) };
 });
 
+/** Only the editor's width joins the two bars, so nothing you pick moves the picture. */
+const merged = computed(
+  () => active && !!workspaceEditor?.contextTarget.value && stageWidth.value >= 800,
+);
 /** The options bar folds what it cannot fit: see StudioSelectionBar and StudioToolOptions. */
 const optionsBar = useTemplateRef("optionsBar");
 const optionsFold = useFold(optionsBar, 4, (bar) =>
@@ -897,6 +901,7 @@ function onKeyup(event: KeyboardEvent): void {
     :class="{
       'has-reference': !!underlay,
       'is-visual-idle': lens === 'visual' && !draft.gesturing.value,
+      'is-merged': merged,
     }"
     data-testid="picture-studio"
     tabindex="-1"
@@ -933,94 +938,102 @@ function onKeyup(event: KeyboardEvent): void {
       />
     </div>
 
-    <div
-      ref="optionsBar"
-      class="studio__options"
-      role="group"
-      aria-label="Tool and view options"
-      data-testid="studio-options-bar"
-    >
-      <StudioSelectionBar
-        v-if="selectionBar && selectedRow"
-        v-model:open="priorityOpen"
-        :label="selectedRow.display"
-        :several="editing.several.value"
-        :priority="single('priority')"
-        :priority-locked="itemLocks.priority"
-        :edit="editing"
-        :grouped="editing.grouped.value"
-        :fold="optionsFold.level.value"
-        @combine="openCombine"
-        @ungroup="editing.ungroup()"
-      />
-      <StudioToolOptions
-        v-else
-        v-model:filled="tools.filled.value"
-        v-model:radius="tools.radius.value"
-        v-model:stipple="tools.stipple.value"
-        v-model:seed="tools.seed.value"
-        :tool="tools.tool.value"
-        :notice="fillAdvice?.notice ?? null"
-        :fold="optionsFold.level.value"
-      />
-      <!-- In the frame, where new shapes draw and an open path ride the context row above. -->
-      <Teleport
-        :disabled="!active || !workspaceEditor?.contextTarget.value"
-        defer
-        :to="workspaceEditor?.contextTarget.value"
+    <!-- A wide editor has one bar: these join the frame's row, after Add and Generate. -->
+    <Teleport :disabled="!merged" defer :to="workspaceEditor?.contextTarget.value">
+      <div
+        ref="optionsBar"
+        class="studio__options"
+        :class="{ 'is-merged': merged }"
+        role="group"
+        aria-label="Tool and view options"
+        data-testid="studio-options-bar"
+        @keydown="onKeydown"
+        @keyup="onKeyup"
+        @keypress.stop
+        @click="keepFocus"
       >
-        <StudioDrawingAt :at="position" @end="seek(total)" />
-        <StudioPathBar
-          v-if="tools.path.value"
-          :name="ROOM_TOOL_NAMES[tools.path.value.tool]"
-          :points="tools.path.value.points.length"
-          @undo="
-            tools.backspace();
-            keepFocus();
-          "
-          @done="
-            tools.finish();
-            keepFocus();
-          "
+        <StudioSelectionBar
+          v-if="selectionBar && selectedRow"
+          v-model:open="priorityOpen"
+          :label="selectedRow.display"
+          :several="editing.several.value"
+          :priority="single('priority')"
+          :priority-locked="itemLocks.priority"
+          :edit="editing"
+          :grouped="editing.grouped.value"
+          :fold="optionsFold.level.value"
+          @combine="openCombine"
+          @ungroup="editing.ungroup()"
         />
-      </Teleport>
-      <span class="studio__spacer"></span>
-      <label v-if="figures.length > 0" class="studio__views-slider"
-        >Views
-        <input
-          v-model.number="viewOverlayOpacity"
-          type="range"
-          min="0"
-          max="100"
-          aria-label="Views"
+        <StudioToolOptions
+          v-else
+          v-model:filled="tools.filled.value"
+          v-model:radius="tools.radius.value"
+          v-model:stipple="tools.stipple.value"
+          v-model:seed="tools.seed.value"
+          :tool="tools.tool.value"
+          :notice="fillAdvice?.notice ?? null"
+          :fold="optionsFold.level.value"
         />
-        <output>{{ viewOverlayOpacity }}%</output>
-      </label>
-      <UiSegmented
-        v-model="lens"
-        size="sm"
-        :label="VOCABULARY.lens.label"
-        :options="[
-          {
-            value: 'visual',
-            label: LENS_NAMES.visual.label,
-            title: `${LENS_NAMES.visual.help} (1)`,
-          },
-          {
-            value: 'priority',
-            label: LENS_NAMES.priority.label,
-            title: `${LENS_NAMES.priority.help} (2)`,
-          },
-        ]"
-      />
-      <StudioViewBar
-        v-model:mode="mode"
-        v-model:bands="showBands"
-        v-model:filter="priorityFilter"
-        :lens
-        :fold="optionsFold.level.value"
-      />
-    </div>
+        <!-- In the frame, where new shapes draw and an open path ride the context row above. -->
+        <Teleport
+          :disabled="!active || !workspaceEditor?.contextTarget.value"
+          defer
+          :to="workspaceEditor?.contextTarget.value"
+        >
+          <StudioDrawingAt :at="position" @end="seek(total)" />
+          <StudioPathBar
+            v-if="tools.path.value"
+            :name="ROOM_TOOL_NAMES[tools.path.value.tool]"
+            :points="tools.path.value.points.length"
+            @undo="
+              tools.backspace();
+              keepFocus();
+            "
+            @done="
+              tools.finish();
+              keepFocus();
+            "
+          />
+        </Teleport>
+        <span class="studio__spacer"></span>
+        <label v-if="figures.length > 0" class="studio__views-slider"
+          >Views
+          <input
+            v-model.number="viewOverlayOpacity"
+            type="range"
+            min="0"
+            max="100"
+            aria-label="Views"
+          />
+          <output>{{ viewOverlayOpacity }}%</output>
+        </label>
+        <UiSegmented
+          v-model="lens"
+          size="sm"
+          :label="VOCABULARY.lens.label"
+          :options="[
+            {
+              value: 'visual',
+              label: LENS_NAMES.visual.label,
+              title: `${LENS_NAMES.visual.help} (1)`,
+            },
+            {
+              value: 'priority',
+              label: LENS_NAMES.priority.label,
+              title: `${LENS_NAMES.priority.help} (2)`,
+            },
+          ]"
+        />
+        <StudioViewBar
+          v-model:mode="mode"
+          v-model:bands="showBands"
+          v-model:filter="priorityFilter"
+          :lens
+          :fold="optionsFold.level.value"
+        />
+      </div>
+    </Teleport>
 
     <StudioToolRail
       :tool="tools.tool.value"
@@ -1399,6 +1412,19 @@ function onKeyup(event: KeyboardEvent): void {
   padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--hairline);
   background: var(--surface-1);
+}
+.studio.is-merged {
+  grid-template-rows: 0 minmax(160px, 1fr) auto;
+}
+/* An open path hides the row's own actions and stands in their place; these stay. */
+.studio__options.is-merged {
+  flex: 4 1 0;
+  order: 1;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  font: var(--text-sm) / var(--leading) var(--font-sans);
+  visibility: visible;
 }
 .studio__options > :is(.ui-seg, .view-bar) {
   flex: none;
