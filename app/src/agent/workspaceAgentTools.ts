@@ -8,7 +8,7 @@ const NOTES_TOOL: ToolDefinition = {
   name: "write_notes",
   description: toolDescription(
     "write_notes",
-    "Replace the game notes with one lesson per line. Update existing lessons rather than duplicating them. Include the notes in the coordinated change set.",
+    "Replace the game notes with `text`, one lesson per line. Update existing lessons rather than duplicating them. Include the notes in the coordinated change set.",
   ),
   parameters: parameterDescriptions("write_notes", {
     type: "object",

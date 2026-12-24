@@ -179,9 +179,7 @@ describe("accessible picture authoring", () => {
     const shape = (tool.parameters.properties["shapes"] as { items: Record<string, unknown> })
       .items;
     const props = shape["properties"] as Record<string, unknown>;
-    const { description, ...nameSchema } = props["name"] as Record<string, unknown>;
-    assert.deepEqual(nameSchema, { type: ["string", "null"], maxLength: 48 });
-    assert.match(String(description), /Input name: string or null; maxLength 48/);
+    assert.deepEqual(props["name"], { type: ["string", "null"], maxLength: 48 });
     assert.ok((shape["required"] as readonly string[]).includes("name"));
     const args = normalizeToolArguments(tool.parameters, {
       room: 6,

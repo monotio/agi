@@ -60,7 +60,7 @@ ${PICTURE_SOURCE_DOC}
 
 ## Working with the tools
 
-Every tool's own description states what it does, what it returns and how it fails. These rules span tools:
+Every tool's own description states what it does, what it returns and how it fails. A null field takes its default or is left out. These rules span tools:
 
 - Always read before you patch and preserve unrelated content and IDs. Inspect shared LOGIC and connected rooms before introducing shared state. Confirm a resource number is free. Prefer named bindings and record durable world facts and quest dependencies.
 - Batch independent reads in one response; prefer bundled inspections over per-part calls.

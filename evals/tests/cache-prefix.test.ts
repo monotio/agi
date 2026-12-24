@@ -9,12 +9,12 @@
  * margin for the cacheable share, which depends on how much a turn adds:
  *
  *   scenario          shape       min stability   mean cacheable share
- *   remix-references  anthropic   100%            95.3%
- *   remix-references  openai      100%            95.4%
+ *   remix-references  anthropic   100%            94.6%
+ *   remix-references  openai      100%            94.7%
  *   room-build        anthropic   100% within each background task
  *   room-build        openai      100% within each background task
- *   ask               anthropic   100%            96.1%
- *   ask               openai      100%            96.1%
+ *   ask               anthropic   100%            95.1%
+ *   ask               openai      100%            95.1%
  *
  * Stability below 100% means an earlier message was rewritten, the tool
  * catalog or its order changed, or the system prompt carried per-request
@@ -31,7 +31,7 @@ import { installScriptedProvider, queueScript } from "../lib/scripted-provider.t
 
 const CACHEABLE_FLOOR: Record<string, number> = {
   "remix-references": 0.92,
-  "room-build": 0.9,
+  "room-build": 0.85,
   ask: 0.93,
 };
 

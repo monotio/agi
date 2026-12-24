@@ -3,11 +3,11 @@ import { test } from "node:test";
 import {
   VOCABULARY,
   VOCABULARY_ACTIONS,
-  toolDescription,
-  parameterHelp,
+  parameterDescriptions,
   type VocabularyAction,
 } from "../src/vocabulary.ts";
 import { AGENT_TOOLS } from "../src/agent/tools.ts";
+import { AGI_SYSTEM_PROMPT } from "../src/agent/prompt.ts";
 import { WORKSPACE_AGENT_TOOLS } from "../app/src/agent/workspaceAgentTools.ts";
 import { PROJECT_AGENT_TOOLS } from "../app/src/agent/projectAgentTools.ts";
 import { STUDIO_TERMS } from "../app/src/studio/studioTerms.ts";
@@ -62,25 +62,16 @@ test("vocabulary records have stable ids, plain help and technical hover", () =>
   assert.match(VOCABULARY.gate.technical, /ignore\.blocks/);
 });
 
-test("each tool catalog uses the action name and technical help", () => {
+test("each tool has a named action and its own written description", () => {
   const tools = [...AGENT_TOOLS, ...PROJECT_AGENT_TOOLS, ...WORKSPACE_AGENT_TOOLS];
   for (const action of Object.values(VOCABULARY_ACTIONS) as readonly VocabularyAction[]) {
     assert.equal(action.label.toLowerCase().replaceAll(" ", "_"), action.tool);
     const definitions = tools.filter((tool) => tool.name === action.tool);
     assert.ok(definitions.length > 0, action.tool);
-    for (const definition of definitions) {
-      assert.ok(
-        definition.description.startsWith((action.technical || action.help) + " "),
-        action.tool,
-      );
+    for (const definition of definitions)
       assert.ok(definition.description.length > action.help.length + 20, action.tool);
-    }
   }
   for (const tool of tools) assert.ok(tool.name in VOCABULARY_ACTIONS, tool.name);
-  assert.equal(
-    toolDescription("add_priority", "Uses the selected item."),
-    VOCABULARY.addPriority.technical + " Uses the selected item.",
-  );
 });
 
 test("UI explainers use the canonical help lines", () => {
@@ -102,25 +93,27 @@ test("UI explainers use the canonical help lines", () => {
   }
 });
 
-test("every tool parameter opens with shared help and retains its input contract", () => {
-  function check(tool: keyof typeof VOCABULARY_ACTIONS, fields: Record<string, unknown>): void {
-    for (const [field, value] of Object.entries(fields)) {
-      const schema = value as Record<string, unknown>;
-      assert.equal(typeof schema["description"], "string", `${tool}.${field}`);
-      assert.ok(
-        (schema["description"] as string).startsWith(parameterHelp(tool, field) + " Input "),
-        `${tool}.${field}`,
-      );
-      if (schema["properties"]) check(tool, schema["properties"] as Record<string, unknown>);
-      const items = schema["items"] as Record<string, unknown> | undefined;
-      if (items?.["properties"]) check(tool, items["properties"] as Record<string, unknown>);
-    }
-  }
-  for (const tool of [...AGENT_TOOLS, ...PROJECT_AGENT_TOOLS, ...WORKSPACE_AGENT_TOOLS])
-    check(tool.name as keyof typeof VOCABULARY_ACTIONS, tool.parameters.properties);
-  const sound = AGENT_TOOLS.find((tool) => tool.name === "read_sound")!;
-  assert.deepEqual(
-    (sound.parameters.properties["representation"] as Record<string, unknown>)["enum"],
-    ["auto", "music", "sound", null],
-  );
+test("a tool parameter carries text only where its schema cannot say what a value means", () => {
+  const { properties } = parameterDescriptions("read_view", {
+    properties: {
+      num: { type: "integer", minimum: 0, maximum: 255 },
+      rows: { type: ["boolean", "null"], description: "Written here." },
+      cels: {
+        type: ["array", "null"],
+        items: { type: "object", properties: { loop: { type: "integer" } } },
+      },
+    },
+  });
+  assert.deepEqual(properties, {
+    num: { type: "integer", minimum: 0, maximum: 255 },
+    rows: { type: ["boolean", "null"], description: "Written here." },
+    cels: {
+      type: ["array", "null"],
+      items: {
+        type: "object",
+        properties: { loop: { type: "integer", description: VOCABULARY.loop.technical } },
+      },
+    },
+  });
+  assert.match(AGI_SYSTEM_PROMPT, /null field takes its default or is left out/);
 });

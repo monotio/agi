@@ -56,7 +56,7 @@ export const PROJECT_AGENT_TOOLS: readonly ToolDefinition[] = [
     name: "read_document",
     description: toolDescription(
       "read_document",
-      "Read one captured document exactly as authored: current draft text including comments and invalid syntax, never a decompiled substitute. Text pages by zero-based UTF-16 offset and limit (default and maximum 131072 code units). A byte document reports its length and SHA-256 plus a base64 window (default and maximum 65536 bytes).",
+      "Read one captured document by `key`, exactly as authored: current draft text including comments and invalid syntax, never a decompiled substitute. Text pages by zero-based UTF-16 offset and limit (default and maximum 131072 code units). A byte document reports its length and SHA-256 plus a base64 window (default and maximum 65536 bytes).",
     ),
     parameters: parameterDescriptions("read_document", {
       type: "object",
@@ -79,7 +79,12 @@ export const PROJECT_AGENT_TOOLS: readonly ToolDefinition[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        label: { type: "string", minLength: 1, maxLength: 160 },
+        label: {
+          type: "string",
+          minLength: 1,
+          maxLength: 160,
+          description: "What the change does, as its name in review and History.",
+        },
         changes: {
           type: "array",
           minItems: 1,
@@ -101,7 +106,7 @@ export const PROJECT_AGENT_TOOLS: readonly ToolDefinition[] = [
     name: "withdraw_changes",
     description: toolDescription(
       "withdraw_changes",
-      "Discard this request's pending proposal so the reviewer is never offered it. Use when you conclude your own candidate should not be accepted.",
+      "Discard this request's pending proposal so the reviewer is never offered it. Use when you conclude your own candidate should not be accepted, and give the `reason`.",
     ),
     parameters: parameterDescriptions("withdraw_changes", {
       type: "object",
