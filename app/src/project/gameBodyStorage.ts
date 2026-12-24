@@ -68,7 +68,11 @@ export class StorageFullError extends DOMException {
   }
 }
 
-/** Opening and every write reject with this, so no reader has to know the browser's error names. */
+/**
+ * Opening and every write reject with this, so no reader has to know the browser's error names.
+ * Transactions answer in `onabort` alone: WebKit calls `onerror` first, while `transaction.error`
+ * is still empty, and an abort always follows.
+ */
 export function storageError<T>(error: T): T | StorageFullError {
   return error instanceof DOMException && error.name === "QuotaExceededError"
     ? new StorageFullError()
@@ -84,7 +88,6 @@ export async function bodyTransaction<T>(
     const transaction = db.transaction("projects", mode);
     const request = operation(transaction.objectStore("projects"));
     transaction.oncomplete = () => resolve(request.result);
-    transaction.onerror = () => reject(storageError(transaction.error ?? request.error));
     transaction.onabort = () =>
       reject(storageError(transaction.error) ?? new Error("Project storage transaction aborted."));
   });
@@ -204,8 +207,6 @@ export async function updateBodyRecords<T>(
       if (outcome === undefined) reject(new Error("Project storage transaction closed early."));
       else resolve(outcome.result);
     };
-    transaction.onerror = () =>
-      reject(contractError ?? storageError(transaction.error ?? request.error));
     transaction.onabort = () =>
       reject(
         contractError ??
@@ -292,7 +293,6 @@ export async function readBodyRecords(
       if (head !== undefined) queue(() => follow(head));
     };
     transaction.oncomplete = () => resolve({ head, records });
-    transaction.onerror = () => reject(contractError ?? transaction.error ?? request.error);
     transaction.onabort = () =>
       reject(
         contractError ?? transaction.error ?? new Error("Project storage transaction aborted."),
@@ -319,7 +319,6 @@ export async function readBodyRecordSet(keys: readonly string[]): Promise<Map<st
       };
     }
     transaction.oncomplete = () => resolve(records);
-    transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () =>
       reject(transaction.error ?? new Error("Project storage transaction aborted."));
   });

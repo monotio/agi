@@ -96,15 +96,13 @@ async function taskTransaction(
       failure ??= error;
       transaction.abort();
     };
-    const stop = () =>
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () =>
       reject(
         failure ??
           storageError(transaction.error) ??
           new Error("Project storage transaction aborted."),
       );
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = stop;
-    transaction.onabort = stop;
     try {
       work(transaction.objectStore("projects"), fail);
     } catch (error) {
