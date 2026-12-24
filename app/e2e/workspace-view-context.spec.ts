@@ -62,7 +62,11 @@ for (const [width, height] of [
     await expect.poll(async () => (await cel.boundingBox())!.height).toBeGreaterThanOrEqual(72);
     const before = (await cel.boundingBox())!;
     expect(before.y + before.height).toBeLessThanOrEqual(height);
-    await page.mouse.click(before.x + before.width / 2, before.y + before.height / 2);
+    // The middle of one pixel of the 10 by 32 cel, whose colour the pencil changes.
+    await page.mouse.click(
+      before.x + (5.5 * before.width) / 10,
+      before.y + (16.5 * before.height) / 32,
+    );
     const notice = page.getByTestId("studio-notice");
     await expect(notice).toBeVisible();
     expect(await cel.boundingBox()).toEqual(before);
