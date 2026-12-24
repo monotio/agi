@@ -101,6 +101,7 @@ const {
   lessonSession?: LessonSession | undefined;
   /** Accepted while the dev harness mounts the editor outside the workspace. */
   embedded?: boolean;
+  /** The editor has the whole frame: in Focus, and always on a phone. */
   workspaceFocus?: boolean;
   /** Whether this tab is showing: its status bar and keys join the frame's. */
   active?: boolean;
@@ -143,6 +144,18 @@ watch([draft.bytes, draft.gesturing], ([next, gesturing]) => {
     emit("edit", next.slice());
   if (!gesturing) lesson.check({ kind: "view", num: viewNumber, after: next, profile });
 });
+/**
+ * A phone has no column for the side panel: it opens over the editor, and the
+ * colours dock under the cel. Focus on a wider screen keeps the panel where it is.
+ */
+const phoneQuery = window.matchMedia("(max-width: 600px)");
+const phoneWidth = ref(phoneQuery.matches);
+const onPhoneChange = (event: MediaQueryListEvent): void => {
+  phoneWidth.value = event.matches;
+};
+phoneQuery.addEventListener("change", onPhoneChange);
+onBeforeUnmount(() => phoneQuery.removeEventListener("change", onPhoneChange));
+const compact = computed(() => workspaceFocus && phoneWidth.value);
 /** A Help guide lesson the editor opened from: every settled edit runs its challenge. */
 const contextOpen = ref(false);
 const lesson = useStudioLesson(() => lessonSession);
@@ -516,7 +529,7 @@ const status = computed(() => {
     ref="root"
     class="view-studio"
     :class="{
-      'is-workspace-focus': workspaceFocus,
+      'is-compact': compact,
       'is-context-open': contextOpen,
       'is-in-workspace': inWorkspace,
     }"
@@ -564,7 +577,7 @@ const status = computed(() => {
         >Use VIEW</UiButton
       >
       <UiButton
-        v-if="workspaceFocus"
+        v-if="compact"
         size="sm"
         variant="ghost"
         :aria-pressed="contextOpen"
@@ -646,7 +659,7 @@ const status = computed(() => {
     </main>
 
     <PaletteStrip
-      v-if="workspaceFocus"
+      v-if="compact"
       :value="color"
       @choose="color = $event as number"
       class="view-workspace-palette"
@@ -672,7 +685,7 @@ const status = computed(() => {
       />
       <ViewPalette
         v-model="color"
-        :data-testid="workspaceFocus ? undefined : 'view-palette'"
+        :data-testid="compact ? undefined : 'view-palette'"
         :transparent="currentCel?.transparent ?? 0"
         @erase="
           tools.setTool('eraser');
@@ -893,17 +906,17 @@ const status = computed(() => {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.view-studio.is-workspace-focus {
+.view-studio.is-compact {
   grid-template-columns: 44px minmax(0, 1fr) 0;
   grid-template-rows: 0 40px minmax(0, 1fr) minmax(52px, auto) 120px 28px;
 }
-.view-studio.is-workspace-focus.is-in-workspace {
+.view-studio.is-compact.is-in-workspace {
   grid-template-rows: 0 40px minmax(0, 1fr) minmax(52px, auto) 120px;
 }
-.view-studio.is-workspace-focus .view-studio__panel {
+.view-studio.is-compact .view-studio__panel {
   display: none;
 }
-.view-studio.is-context-open.is-workspace-focus .view-studio__panel {
+.view-studio.is-context-open.is-compact .view-studio__panel {
   display: block;
   grid-column: 1 / -1;
   grid-row: 1 / -1;
@@ -917,7 +930,7 @@ const status = computed(() => {
   border-left: 1px solid var(--hairline);
   box-shadow: var(--shadow-pop);
 }
-.view-studio.is-context-open.is-workspace-focus.is-in-workspace .view-studio__panel {
+.view-studio.is-context-open.is-compact.is-in-workspace .view-studio__panel {
   bottom: 0;
 }
 @media (max-height: 780px) {
@@ -930,30 +943,24 @@ const status = computed(() => {
     padding: var(--space-1);
   }
 }
-/* The palette docks under the canvas, beside the rail. */
+/* The palette docks under the canvas, beside the rail, in two rows of eight as in the side panel. */
 .view-workspace-palette {
   grid-column: 2;
   grid-row: 4;
-  container: view-palette / inline-size;
 }
-/* Too narrow for one row of 16 (a phone): two rows of eight, as in the side panel. */
-@container view-palette (max-width: 540px) {
-  .view-studio .view-workspace-palette :deep(.workspace-palette__choices) {
-    display: grid;
-    grid-template-columns: repeat(8, 1fr);
-    width: 100%;
-    max-width: none;
-  }
-  .view-studio .view-workspace-palette :deep(.workspace-palette__choices button) {
-    width: auto;
-    max-width: none;
-    height: var(--control-h-sm);
-  }
+.view-studio .view-workspace-palette :deep(.workspace-palette__choices) {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(8, 1fr);
 }
-.view-studio.is-workspace-focus .view-studio__timeline {
+.view-studio .view-workspace-palette :deep(.workspace-palette__choices button) {
+  width: auto;
+  height: var(--control-h-sm);
+}
+.view-studio.is-compact .view-studio__timeline {
   grid-row: 5;
 }
-.view-studio.is-workspace-focus .view-studio__status {
+.view-studio.is-compact .view-studio__status {
   grid-row: 6;
 }
 </style>

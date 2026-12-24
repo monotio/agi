@@ -24,6 +24,24 @@ test("VIEW context is reachable in Focus with room preview and game pacing", asy
   await page.screenshot({ path: test.info().outputPath("view-context.png") });
 });
 
+test("Focus never makes a VIEW's cel smaller or hides its preview", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/");
+  await page.getByTestId("catalog-play-adventure-department").click();
+  await waitForRoom(page, 1, { coldBoot: true });
+  const studio = await openWorkspaceView(page, 0);
+  const cel = studio.locator(".view-studio__canvas canvas").first();
+  const beside = (await cel.boundingBox())!;
+  const focus = page.getByTestId("workspace-focus");
+  await focus.click();
+  await expect(focus).toHaveAttribute("aria-pressed", "true");
+  await expect(studio.getByTestId("view-preview")).toBeVisible();
+  await expect
+    .poll(async () => (await cel.boundingBox())!.height)
+    .toBeGreaterThanOrEqual(beside.height);
+});
+
 test("a cel sheet opens its staged changes in the workspace VIEW editor", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await isolateStorage(page);
