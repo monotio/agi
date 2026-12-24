@@ -18,7 +18,7 @@ set.
 
 ## Frame the candidate once
 
-Read the release PR description, `AGENTS.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `docs/hosting.md`
+Read the release PR description, `AGENTS.md`, `docs/architecture.md`, `CHANGELOG.md`, `docs/hosting.md`
 and any whole-change review notes. Write one shared framing (`work/shared-framing.md`): what the
 candidate is for, what each change promises players and creators, key product decisions and why
 they were made, what is already known and fixed, and what was deliberately accepted. Every

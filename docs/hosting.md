@@ -100,7 +100,7 @@ autosaves, save slots and visited-room maps into storage identities tied to the
 project lifetime or installed release, and retains the legacy records. Projects
 and private archives retain version 1 with optional workspace and History data;
 released recordings and recorded game tests remain readable through their
-version migrations. See [project storage and archives](../CONTRIBUTING.md#how-it-fits-together)
+version migrations. See [project storage and archives](architecture.md#how-it-fits-together)
 for the format boundaries.
 
 ## Production releases
@@ -213,7 +213,7 @@ GitHub's vulnerability alerts stay on. Read the
 starts. An alert that affects the deployed site gets its own hotfix.
 
 Take a new TypeScript version only when `typescript-eslint` supports it. A
-Playwright update also moves its [container image](../CONTRIBUTING.md#ci-verification).
+Playwright update also moves its [container image](testing.md#ci-verification).
 
 npm 10, which comes with Node 22, drops the `libc` fields each time it writes a
 lockfile. Linux then installs two builds of every native package. Put the fields
@@ -232,3 +232,20 @@ the evidence and disclose any gaps. Resolve outstanding product questions
 with the maintainer before recommending a merge. When publishing the GitHub
 Release, copy only the release notes section. Omit verification, review
 history and automated badges.
+
+### Pull requests from forks
+
+1. **Provenance and release contract:** verify there are no commercial game
+   assets, copied interpreter code, or personal paths, and confirm any stored
+   or archive format changes follow the [release contract](../AGENTS.md#release-contract).
+2. **Cross-vendor review:** run an independent `--read-only` review (see
+   [Parallel agent lanes](agent-lanes.md#run-and-wait)) against the full PR
+   diff and check failure paths before running fork workflows.
+3. **Merge forward without rewriting history:** if the target branch moved on
+   and the contributor kept **Allow edits by maintainers** enabled, merge the
+   target branch forward into the PR branch rather than force-pushing, keeping
+   the contributor's commits intact.
+4. **Approve CI:** approve the fork's GitHub Actions workflow runs once the diff
+   is audited and wait for all required checks to pass.
+5. **Squash-merge and credit:** squash-merge with the contributor's authorship
+   preserved and credit the contributor in `CHANGELOG.md`.

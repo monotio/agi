@@ -31,6 +31,8 @@ test("public documentation local links resolve", () => {
     ...markdownFiles(join(ROOT, ".claude", "skills")),
     ...[
       "README.md",
+      "AGENTS.md",
+      "CLAUDE.md",
       "CONTRIBUTING.md",
       "SECURITY.md",
       "CODE_OF_CONDUCT.md",
@@ -85,9 +87,9 @@ test("the changelog dates every release, starting with the package version", () 
 });
 
 test("Terminology table matches every glossary entry exactly", () => {
-  const source = readFileSync(join(ROOT, "CONTRIBUTING.md"), "utf8");
+  const source = readFileSync(join(ROOT, "docs", "architecture.md"), "utf8");
   const section = source.split("### Terminology\n")[1]?.split("\n### ")[0];
-  assert.ok(section, "CONTRIBUTING has a Terminology section");
+  assert.ok(section, "docs/architecture.md has a Terminology section");
   const rows = section
     .split("\n")
     .filter((line) => line.startsWith("|"))

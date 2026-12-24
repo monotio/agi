@@ -369,6 +369,53 @@ met so far, each with its cure.
 | "Nothing happens" is checked after a fixed sleep, or before it could happen  | Wait for the event that could cause it, then watch with `observe()`, which counts the page's own frames.                                                             |
 | The server reloads the page during a test                                    | Give each run its own port, and so its own dependency cache. The suites already run without a file watcher.                                                          |
 
+### CI verification
+
+Before pushing application, engine, dependency or unit-test changes, run `npm run check`
+and the affected browser specs. Browser-test-only edits need the affected browser
+runs, app typecheck, lint and formatting; unchanged unit suites retain their prior
+green result. Documentation needs formatting and consistency
+checks. CI-only follow-ups after a green integration gate need helper tests,
+workflow validation and formatting; unchanged game suites keep their prior result.
+Open a pull request for CI's Linux verdict; local browser results establish
+behavior on your local platform. Release lanes commit locally without pushing;
+the owner or integrator pushes the fully gated integration head. CI runs on
+`main`, `rc/**` and pull requests. A push with an open pull request
+leaves the full run to that pull request. New pushes cancel older runs for the
+same ref.
+
+In a fork, GitHub Actions stay off until you turn them on. With them on, a push to
+your fork's `main` runs every check and browser suite and never deploys. A pull
+request to this repository runs the same checks here, so you can leave them off.
+
+| CI job                       | Coverage                                                                                                                                                                                                         |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Prepare CI                   | Changed-file classification, CI helper tests and one installation of both package roots, cached by lockfiles                                                                                                     |
+| Static checks and unit tests | Full `npm run check` for code; formatting for docs and covered CI helpers (helper tests run in Prepare)                                                                                                          |
+| Build production artifact    | One production build, bundle boundaries and budgets, site and chunk-graph artifacts                                                                                                                              |
+| Playwright                   | Ten Chromium shards and four tagged WebKit desktop shards balanced by measured spec durations, three WebKit phone shards, and separate jobs for performance measurements and the storage benchmark on one worker |
+| Production browser           | Chromium and WebKit against the shared production artifact                                                                                                                                                       |
+| Browser diagnostics          | Manual full browser run, one pass by default; repetitions are selected explicitly when investigating a failure                                                                                                   |
+
+The required contexts stay `Typecheck, lint, unit tests, build`,
+`Playwright (play, remix and export)` and the repository-managed `CodeQL`.
+The first two aggregate their jobs and fail if an applicable job fails. Changes
+confined to root Markdown files or `docs/` prose and images/PDFs use formatting and consistency
+checks. Covered CI Python helpers and duration weights use helper tests and
+formatting. Both skip browsers and development branch builds. Workflows, browser
+images, dependencies, tests, capture code and unknown paths retain full coverage.
+PR suites run once with zero retries; manual diagnostics provide explicit
+repetitions. Main builds and publishes each checked commit. CodeQL keeps its repository-managed policy.
+Browser jobs use the official Playwright Noble container pinned by digest in
+`scripts/ci/playwright-image.txt`. Setup checks its version against the restored
+`node_modules/playwright-core` package and the container metadata. When
+upgrading Playwright, update the image tag and digest together with the lockfile.
+The image supplies browsers, fonts and system packages; setup restores the shared
+Node dependency cache. Browser JSON reports, screenshots and failure traces are
+retained as run artifacts. See
+[CI browser checks](#ci-browser-checks) for worker counts and
+repeat-run commands.
+
 ### CI browser checks
 
 Run the local checks above before pushing a branch covered by CI. CI prints `nproc` and memory and uses two
@@ -472,7 +519,7 @@ dependencies, tests, documentation capture code and unknown paths use the full
 gate. Classification uses the whole PR diff, so a later documentation push cannot
 hide an earlier code change. Required CI contexts still verify every applicable
 job. Main builds and publishes each checked commit. See
-[CI job coverage](../CONTRIBUTING.md#ci-verification) for the complete gate.
+[CI job coverage](#ci-verification) for the complete gate.
 
 ### Input and phone checks
 
