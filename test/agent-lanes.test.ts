@@ -820,6 +820,11 @@ test("new-lane.sh copies a matching primary node_modules install", () => {
     "-m",
     "Add packages",
   );
+  // The primary checkout may be on another branch: its version and scripts do not matter.
+  writeFileSync(
+    join(repo, "package.json"),
+    '{"name":"root","private":true,"version":"9.0.0","scripts":{"new":"node -v"}}\n',
+  );
   mkdirSync(join(repo, "node_modules", "left-pad"), { recursive: true });
   writeFileSync(join(repo, "node_modules", "left-pad", "index.js"), "fast\n");
   writeFileSync(
@@ -832,6 +837,8 @@ test("new-lane.sh copies a matching primary node_modules install", () => {
   const cache = join("node_modules", ".cache", "eslint.json");
   mkdirSync(join(repo, "node_modules", ".cache"));
   writeFileSync(join(repo, cache), JSON.stringify([join(repo, "src", "a.ts"), "clean"]));
+  // The dev server keeps its own cache here; it is no package.
+  mkdirSync(join(repo, "app", "node_modules", ".vite"), { recursive: true });
   const installs = join(sandbox, "installs.txt");
   rmSync(installs, { force: true });
   fakeNpm();
