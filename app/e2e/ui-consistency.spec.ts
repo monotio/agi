@@ -170,7 +170,7 @@ test("library details stay concise and Add game is a secondary action", async ({
   const card = savedGameCard(page, "Adventure Department");
   const height = (await card.boundingBox())!.height;
   const details = await openSavedGameDetails(card);
-  await expect(details).toContainText("Monotio");
+  await expect(details).toContainText("AGI IS HERE");
   await expect(details).toContainText("Interpreter");
   await expect(details).toContainText("Opening checked");
   await expect(details).not.toContainText(/Later rooms|Project keeps|Ready to play/);
