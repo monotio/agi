@@ -539,7 +539,7 @@ Returns the compiled contact sheet (a large view shows 32 sampled cels). Prefer 
     name: "write_sound",
     description: toolDescription(
       "write_sound",
-      "Compile and replace four-channel SOUND `num` from `tracks`: three tone voices and one noise voice. Durations use 60 Hz ticks; attenuation 0 is loudest and 15 silent. Notes accept MIDI, names, rest, or raw frequency divisors.",
+      "Compile and replace four-channel SOUND `num` from `tracks`: three tone voices and one noise voice. The PC speaker plays the first track alone. Durations use 60 Hz ticks; attenuation 0 is loudest and 15 silent. Notes accept MIDI, names, rest, or raw frequency divisors.",
     ),
     parameters: parameterDescriptions("write_sound", {
       type: "object",

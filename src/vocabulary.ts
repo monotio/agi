@@ -1006,6 +1006,8 @@ export function toolDescription(_name: keyof typeof VOCABULARY_ACTIONS, contract
 const PARAMETER_MEANINGS: Readonly<Record<string, string>> = {
   loop: VOCABULARY.loop.technical,
   baseY: VOCABULARY.baseLine.help,
+  spawn: VOCABULARY.feet.help,
+  spawnY: VOCABULARY.feet.help,
 };
 
 /** Say what a field's value means where the schema's type, range and choices do not. */

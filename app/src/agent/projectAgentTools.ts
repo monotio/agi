@@ -93,7 +93,11 @@ export const PROJECT_AGENT_TOOLS: readonly ToolDefinition[] = [
             additionalProperties: false,
             properties: {
               key: { type: "string", maxLength: 64 },
-              content: { type: ["string", "null"], maxLength: MAX_PROPOSE_TEXT_CHARS },
+              content: {
+                type: ["string", "null"],
+                maxLength: MAX_PROPOSE_TEXT_CHARS,
+                description: "The document's whole new text. Null deletes the document.",
+              },
             },
             required: ["key", "content"],
           },
