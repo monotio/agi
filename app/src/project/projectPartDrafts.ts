@@ -10,7 +10,12 @@ import {
   readProjectWorkspace,
   writeProjectWorkspace,
 } from "../../../src/authoring/projectWorkspace.ts";
-import { historyLifetimeGuard, readBodyRecords, updateBodyRecords } from "./gameBodyStorage.ts";
+import {
+  historyLifetimeGuard,
+  readBodyRecords,
+  StorageFullError,
+  updateBodyRecords,
+} from "./gameBodyStorage.ts";
 import { claimProjectSaveJournal, withUnownedJournal } from "./projectSaveJournal.ts";
 import {
   partDraftManifest,
@@ -1658,9 +1663,17 @@ export function openProjectDrafts(input: {
     currentRetirement.previous.dispose();
   }
   /** The editor shows a failed save while `error` has text, and a browser's own error may have none. */
-  function fail(cause: unknown): void {
-    error = (cause instanceof Error && cause.message) || String(cause);
-    refused = cause instanceof PartDraftConflict;
+  function fail(cause: unknown): unknown {
+    // Leaving Create would discard the edit, so the advice leads to a new tab and back.
+    const refusal =
+      cause instanceof StorageFullError
+        ? new StorageFullError(
+            "Your browser has no space left. Open this site in a new tab and remove a game you are done with. Then press Retry here.",
+          )
+        : cause;
+    error = (refusal instanceof Error && refusal.message) || String(refusal);
+    refused = refusal instanceof PartDraftConflict;
+    return refusal;
   }
   function flush(): Promise<void> {
     clearTimeout(timer);
@@ -1682,8 +1695,7 @@ export function openProjectDrafts(input: {
         error = "";
         refused = false;
       } catch (cause) {
-        fail(cause);
-        throw cause;
+        throw fail(cause);
       } finally {
         busy = false;
         notify();

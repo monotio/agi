@@ -368,8 +368,11 @@ test("an edit the browser has no room for shows as not saved until it is stored"
     if (key === "part-drafts/draft-no-room/notes") throw new DOMException("", "QuotaExceededError");
     return set(key, value);
   });
-  await assert.rejects(drafts.flush());
-  assert.notEqual(drafts.status().error, "", "the refusal is an error a person can see");
+  // Leaving Create would discard the edit, so the advice leads to a new tab and back.
+  const message =
+    "Your browser has no space left. Open this site in a new tab and remove a game you are done with. Then press Retry here.";
+  await assert.rejects(drafts.flush(), { name: "QuotaExceededError", message });
+  assert.equal(drafts.status().error, message);
   assert.equal(drafts.status().pending, true);
 
   refuse.mock.restore();

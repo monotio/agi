@@ -58,7 +58,13 @@ test("an edit made on a full browser is shown as not saved until there is room",
   await notes.fill("Written on a full browser");
   await expect(page.getByTestId("workspace-saved")).toHaveText("Could not save. Retry");
   const problem = page.getByRole("alert").filter({ hasText: "Your browser has no space left." });
-  await expect(problem).toBeVisible();
+  await expect(problem).toContainText("Open this site in a new tab");
+  // Leaving would discard the edit, so it stops and gives the same advice.
+  await page.getByRole("button", { name: "Back to library", exact: true }).click();
+  const leaving = page.getByTestId("eject-refusal");
+  await expect(leaving).toContainText("Open this site in a new tab");
+  await leaving.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(leaving).toBeHidden();
 
   await page.evaluate(
     () =>

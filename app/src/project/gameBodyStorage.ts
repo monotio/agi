@@ -57,11 +57,10 @@ export function openDatabase(): Promise<IDBDatabase> {
  * under the browser's own name, which tells a full browser from a damaged record.
  */
 export class StorageFullError extends DOMException {
-  constructor() {
-    super(
-      "Your browser has no space left. Free some space on this device, or remove a game you are done with, and try again.",
-      "QuotaExceededError",
-    );
+  constructor(
+    message = "Your browser has no space left. Free some space on this device, or remove a game you are done with, and try again.",
+  ) {
+    super(message, "QuotaExceededError");
   }
   override toString(): string {
     return this.message;
