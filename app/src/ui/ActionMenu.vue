@@ -4,6 +4,10 @@ import UiButton from "./UiButton.vue";
 import UiIconButton from "./UiIconButton.vue";
 import type { IconName } from "./icons.ts";
 
+/**
+ * A button that opens a menu of actions. The items are the slot. Arrow keys move through them, and
+ * Esc or an outside click closes the menu.
+ */
 const {
   testId = undefined,
   iconOnly = false,
