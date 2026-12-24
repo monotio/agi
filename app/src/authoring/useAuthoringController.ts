@@ -28,17 +28,6 @@ import {
 } from "../agent/providerFailure.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import {
-  createResourceCommit,
-  pictureEdit,
-  roomEdit,
-  stagedViewEdit,
-  viewEdit,
-  type PictureEdit,
-  type RoomEdit,
-  type ResourceCommitResult,
-  type ViewEdit,
-} from "../project/resourceCommit.ts";
-import {
   getCachedGameMeta,
   loadAuthoredGame,
   applyConversationSnapshot,
@@ -301,32 +290,6 @@ export interface AuthoringController {
   ): Promise<StoredReference>;
   /** Remove a stored reference; its bytes leave the project record. */
   detachReference(id: string): Promise<void>;
-  /**
-   * Commit a staged VIEW to the running game and the project record. Refuses
-   * when the game's identity moved since the reference was attached.
-   * `repaired` keeps VIEW editor's repair of the candidate instead.
-   */
-  commitStagedView(
-    id: string,
-    repaired?: Pick<ViewEdit, "bytes" | "baseRevision" | "baseAuthoring">,
-  ): Promise<ResourceCommitResult>;
-  /**
-   * Commit PICTURE editor's picture edit — bytes plus the source that compiles
-   * to them — to storage and the running game as one transaction. Throws a
-   * ResourceCommitError; "unchanged" when there was nothing to write.
-   */
-  commitPictureEdit(edit: PictureEdit): Promise<ResourceCommitResult>;
-  /**
-   * Commit the PICTURE editor's picture and room LOGIC edits
-   * (door rules and the bindings they reserved) in one transaction.
-   */
-  commitRoomEdit(edit: RoomEdit): Promise<ResourceCommitResult>;
-  /** Commit VIEW editor's VIEW edit the same way. */
-  commitViewEdit(edit: ViewEdit): Promise<ResourceCommitResult>;
-  /**
-   * Ask the game's session about a Studio selection. Resolves with the
-   * candidate (or none) and the model's sentence; rejects when stopped.
-   */
 }
 
 function askBeforeLeaving(event: BeforeUnloadEvent): void {
@@ -385,17 +348,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
   let roomDelivery: { resolve: () => void; reject: (error: Error) => void } | null = null;
   let publishAnsweredRoom: (() => Promise<void>) | null = null;
   let answeredRoomTurn: object | null = null;
-
-  const commitResourceEdit = createResourceCommit({
-    ...options,
-    loadAuthoring,
-    getSession: () => session,
-    postSessionSnapshot: (author) => postSessionSnapshot(author),
-    onCommitted: (author) => {
-      remixNeedsSave = false;
-      if (author) reportPlanSaved(planRevisionOf(author));
-    },
-  });
 
   const engineSource = {
     objects: () => query("objects"),
@@ -2371,41 +2323,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     removePendingReference(id);
   }
 
-  /** Keep resources, source and the consumed offer in one conditional durable write. */
-  async function commitStagedView(
-    id: string,
-    repaired?: Pick<ViewEdit, "bytes" | "baseRevision" | "baseAuthoring">,
-  ): Promise<ResourceCommitResult> {
-    return commitResourceEdit(stagedViewEdit(requireAuthoredBoot(), id, repaired));
-  }
-
-  async function commitPictureEdit(edit: PictureEdit): Promise<ResourceCommitResult> {
-    const result = await commitResourceEdit(pictureEdit(edit));
-    if (result.status === "committed")
-      logAgent(
-        "log",
-        `Saved picture ${edit.pictureNumber}${edit.reason ? `: ${edit.reason}` : ""}.`,
-      );
-    return result;
-  }
-
-  async function commitRoomEdit(edit: RoomEdit): Promise<ResourceCommitResult> {
-    const result = await commitResourceEdit(roomEdit(edit));
-    if (result.status === "committed")
-      logAgent(
-        "log",
-        `Saved room ${edit.room}${edit.picture ? ` and picture ${edit.picture.pictureNumber}` : ""}${edit.reason ? `: ${edit.reason}` : ""}.`,
-      );
-    return result;
-  }
-
-  async function commitViewEdit(edit: ViewEdit): Promise<ResourceCommitResult> {
-    const result = await commitResourceEdit(viewEdit(edit));
-    if (result.status === "committed")
-      logAgent("log", `Saved view ${edit.viewNumber}${edit.reason ? `: ${edit.reason}` : ""}.`);
-    return result;
-  }
-
   return {
     getConversationAgent,
     prepareConversationTransfer,
@@ -2450,9 +2367,5 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     attachCharacterReference,
     attachStudioReference,
     detachReference,
-    commitStagedView,
-    commitPictureEdit,
-    commitRoomEdit,
-    commitViewEdit,
   };
 }

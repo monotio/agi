@@ -1,9 +1,9 @@
 import type { PortableProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts";
 /**
  * The project transaction boundary. Every write that puts a running game's
- * work into browser storage — a Studio commit, an AI remix, a room built from
- * the map or written mid-play, a conversation, settings or history-adoption
- * save, an autosave — depends on four answers, and this module owns them:
+ * work into browser storage — an AI remix, a room built from the map or
+ * written mid-play, a conversation, settings or history-adoption save, an
+ * autosave — depends on four answers, and this module owns them:
  *
  * 1. What base was the edit made from? The resource revision the running
  *    game confirmed (`BootedGame.revision`), and the authoring fingerprint
@@ -33,9 +33,8 @@ import type { PortableProjectWorkspace } from "../../../src/authoring/projectWor
  * - the history lifetime tells a deleted-and-recreated project apart.
  *
  * The authoring base belongs to the booted game, not to a session: the tab
- * holds one authoring state per game at a time — its live session, or,
- * without one, the booted record PICTURE editor opens a draft on — and every
- * session a game gets hydrates from the same record.
+ * holds one authoring state per game at a time, and every session a game gets
+ * hydrates from the same record.
  */
 import { resourceCacheHint } from "../../../src/agent/authoringState.ts";
 import type { ProjectId, ResourceRevision } from "../../../src/gameIdentity.ts";
@@ -62,14 +61,8 @@ export const STALE_SAVE_MESSAGE =
 
 /** Why a project transaction refused or failed; `code` picks the UI's wording. */
 export type ResourceCommitErrorCode =
-  /** An agent turn, a history adoption or another commit owns the session. */
-  | "busy"
   /** The booted, stored or running game is not at the edit's base. */
   | "stale"
-  /** The edit itself is unusable (its source does not compile to its bytes). */
-  | "invalid"
-  /** Browser storage refused the conditional write; nothing changed. */
-  | "storage"
   /** The edit is saved, but the running game did not install it. */
   | "install";
 
@@ -151,11 +144,6 @@ export function advanceAuthoring(
   else base.fingerprint = fingerprint;
 }
 
-/** The fingerprint of the authoring state the tab holds for `game`, once it read one. */
-export function authoringBaseOf(game: BootedGame): AuthoringFingerprint | undefined {
-  return authoringBases.get(game)?.fingerprint;
-}
-
 /** The conversation a game's in-tab session hydrated from, and whether another tab changed it. */
 interface ConversationBase {
   fingerprint: ConversationFingerprint;
@@ -191,19 +179,6 @@ export function hydrateConversation(
 /** The tab freshly hydrated or saved `data`'s conversation for `game`: the base moves with it. */
 export function advanceConversation(game: BootedGame, data: ConversationFields | undefined): void {
   conversationBases.set(game, { fingerprint: conversationFingerprint(data), stale: false });
-}
-
-/**
- * A Studio draft opens on the authoring content the tab holds for `game` —
- * its live session's, or the booted record's — and keeps against it: the
- * draft's own base, which its Keeps carry and advance (resourceCommit.ts).
- * Undefined for a game with no authoring read yet, such as an installed
- * edition's, whose draft opens on no authored text.
- */
-export function openDraft(game: BootedGame): AuthoringFingerprint | undefined {
-  if (!authoringBases.has(game) && game.authoredGame)
-    hydrateAuthoring(game, game.authoredGame.authoringState);
-  return authoringBaseOf(game);
 }
 
 // ---------- 2. what was saved ----------
@@ -254,7 +229,7 @@ const installing = new WeakMap<BootedGame, Promise<unknown>>();
  * bytes, is replaced (the link drains its waiters) or stays silent past
  * `timeoutMs` — a silent install may still land later.
  */
-export async function installPatch(
+async function installPatch(
   worker: Worker,
   awaitPatched: AwaitPatchedFn,
   resources: readonly PatchResource[],
