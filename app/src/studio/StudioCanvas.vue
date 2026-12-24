@@ -382,6 +382,8 @@ function onLeave(): void {
   flex: none;
   box-shadow: var(--shadow-stage);
   cursor: default;
+  /* One finger draws; two still zoom the page, which drops the shape they began. */
+  touch-action: pinch-zoom;
 }
 .studio-pane.is-movable {
   cursor: move;
