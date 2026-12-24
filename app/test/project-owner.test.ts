@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { requireProjectId } from "../../src/gameIdentity.ts";
 import type * as ProjectOwner from "../src/project/projectOwner.ts";
+import { waitUntil } from "./async.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 
 // One page at a time has a project open. The page that opens it waits until the page before it
 // saved and closed it, and gets the project after a few seconds when that page does not answer.
 const PROJECT = requireProjectId("garden");
+/** Time for what must not happen between the pages. */
 const settled = () => new Promise((resolve) => setTimeout(resolve, 20)); // wall-clock: messages between pages
 let pages: { keepOnly(): void }[] = [];
 let opened = 0;
@@ -41,6 +43,10 @@ function watch(opening: Promise<void>) {
   void opening.then(() => (seen.open = true));
   return seen;
 }
+const opens = (opening: { open: boolean }) =>
+  waitUntil(() => opening.open, "the project never opened");
+const asked = ({ events }: { events: string[] }) =>
+  waitUntil(() => events.length > 0, "the page was not asked for the project");
 
 beforeEach(() => installWebLocksFixture());
 afterEach(() => {
@@ -53,12 +59,12 @@ test("a page opens a project once the page before it saved and closed it", async
   await first.take(PROJECT);
   const saved = first.holdSave();
   const opening = watch(second.take(PROJECT));
+  await asked(first);
   await settled();
   assert.deepEqual(first.events, ["saving"]);
   assert.equal(opening.open, false);
   saved();
-  await settled();
-  assert.equal(opening.open, true);
+  await opens(opening);
   assert.deepEqual(first.events, ["saving", "closed"]);
   assert.deepEqual(second.events, []);
 });
@@ -70,11 +76,11 @@ test("of two pages that open a project while it is saved, the last one has it an
   void second.take(PROJECT);
   // The second page is still waiting itself when the third one asks.
   const opening = watch(third.take(PROJECT));
+  await asked(first);
   await settled();
   assert.equal(opening.open, false);
   saved();
-  await settled();
-  assert.equal(opening.open, true);
+  await opens(opening);
   assert.deepEqual(second.events, ["saving", "closed"]);
   assert.deepEqual(third.events, []);
 });
@@ -115,8 +121,7 @@ test("a page that opened a project without an answer still hands it on", async (
   await new Promise(setImmediate);
   assert.equal(opening.open, true);
   t.mock.timers.reset();
-  void third.take(PROJECT);
-  await settled();
+  await third.take(PROJECT);
   assert.deepEqual(second.events, ["saving", "closed"]);
 });
 
@@ -126,11 +131,11 @@ test("a page that stopped waiting takes the project from nobody", async () => {
   const saved = first.holdSave();
   const opening = watch(second.take(PROJECT));
   void left.take(PROJECT);
+  await asked(first);
   await settled();
   left.keepOnly();
   saved();
-  await settled();
-  assert.equal(opening.open, true);
+  await opens(opening);
   assert.deepEqual(second.events, []);
 });
 
@@ -145,6 +150,9 @@ test("a project changes from outside its editor only while no other page has it 
   // The page that has the project open may change it, and closing the project ends the refusal.
   assert.equal(await rename(editor), "renamed");
   editor.keepOnly();
-  await settled();
+  await waitUntil(
+    async () => (await navigator.locks.query()).held!.length === 0,
+    "the closed page still holds the project",
+  );
   assert.equal(await rename(home), "renamed");
 });
