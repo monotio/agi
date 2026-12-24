@@ -874,7 +874,7 @@ test("keyboard authors all three parts, undoes across them and reloads @webkit-d
   await expect.poll(() => page.evaluate(() => window.__AGI_STATE__?.phase)).toBe("idle");
 });
 
-test("Quick open moves focus from Game command into PICTURE and VIEW @webkit-desktop", async ({
+test("Quick open moves focus from Game command into PICTURE, VIEW and LOGIC @webkit-desktop", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -891,6 +891,11 @@ test("Quick open moves focus from Game command into PICTURE and VIEW @webkit-des
     await expect(page.getByTestId(studio)).toBeVisible();
     await expect(page.getByTestId(studio)).toBeFocused();
   }
+  // Tab stays in the game while the game has the keyboard, so LOGIC takes it too.
+  await focusWorkspaceGame(page);
+  await keyboardOpen(page, "LOGIC 1");
+  await expect(page.getByTestId("workspace-logic-editor")).toBeVisible();
+  await expect(page.getByTestId("workspace-editor")).toBeFocused();
 });
 
 test("Quick open survives passive focus loss and respects later typing @webkit-desktop", async ({
