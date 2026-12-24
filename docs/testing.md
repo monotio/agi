@@ -350,6 +350,25 @@ they measure. To compare against main, repeat on the exact base commit with its 
 install, lockfile, browser version and build, using the same machine and fixtures. Compare
 matching workloads. Added tests and missing fixtures change suite time.
 
+### Flaky tests
+
+A test that fails once and passes on the next run has found something: a fault in the
+product or in the test. Find out which before changing either. To see it again, use
+`--repeat-each=20` beside other work or with `AGI_E2E_LATENCY_MS=70`. These are the causes
+met so far, each with its cure.
+
+| Cause                                                                        | Cure                                                                                                                                                                 |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A late answer to a view that has closed changes the one that opened after it | Fix the product: give each opening its own number and drop answers to an older one. The debugger lost its first events this way when it was closed and opened again. |
+| A key is pressed before the game takes keys                                  | Wait until `input-line` is enabled. The room number on the page comes earlier.                                                                                       |
+| Two inputs race, such as a click that returns focus and also walks the hero  | Do one thing: focus the element without a click.                                                                                                                     |
+| A key pressed to be safe closes the next message too                         | Press it once, after the message it answers is visible.                                                                                                              |
+| A value that still changes is read once                                      | Use `expect.poll`, or stop the game first and then read it.                                                                                                          |
+| A box is measured during an animation or before its font has loaded          | Wait for `getAnimations()` to finish and for `document.fonts.ready`.                                                                                                 |
+| The first load of an editor or a game takes longer on a busy computer        | Use the deadline for that kind of work from `app/e2e/deadlines.ts`. When the steps are fine and only their sum is too long, raise the limit of the whole test.       |
+| "Nothing happens" is checked after a fixed sleep, or before it could happen  | Wait for the event that could cause it, then watch with `observe()`, which counts the page's own frames.                                                             |
+| The server reloads the page during a test                                    | Give each run its own port, and so its own dependency cache. The suites already run without a file watcher.                                                          |
+
 ### CI browser checks
 
 Run the local checks above before pushing a branch covered by CI. CI prints `nproc` and memory and uses two
