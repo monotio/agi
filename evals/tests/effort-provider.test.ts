@@ -8,6 +8,7 @@ import { AGENT_TOOLS } from "../../src/agent/tools.ts";
 import { anthropicToolDefinitions } from "../../src/agent/toolTransport.ts";
 import { requestParts } from "../lib/agent-snapshot.ts";
 import { bodyText, requestWithBody, runGenesisSession } from "../providers/genesis-session.ts";
+import { readZipEntries } from "../../app/src/archive/gameZip.ts";
 
 test("captures and reconstructs a Request body without losing request metadata", async () => {
   const original = new Request("https://example.test/v1/responses", {
@@ -65,9 +66,9 @@ test("timeout cancels a production session and marks its usage incomplete", asyn
     assert.ok(captured.includes("Tiny template"));
     assert.ok(!captured.includes("test-placeholder"));
     // An unfinished run still keeps what it built, as a Project archive.
-    const project = readFileSync(report.artifacts.project!);
-    assert.ok(project.includes("PROJECT.JSON"));
-    assert.ok(project.includes("timeout"));
+    const entries = await readZipEntries(readFileSync(report.artifacts.project!));
+    assert.ok(entries.has("PROJECT.JSON"));
+    assert.match(new TextDecoder().decode(entries.get("GAME.JSON")), /"title":"timeout /);
   } finally {
     rmSync(outputRoot, { recursive: true, force: true });
   }

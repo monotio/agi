@@ -25,6 +25,7 @@ import {
   writeProjectWorkspace,
 } from "../../../src/authoring/projectWorkspace.ts";
 import { projectDocumentId } from "../../../src/authoring/projectContent.ts";
+import { readProjectDocumentKey } from "../../../src/authoring/projectDocumentKey.ts";
 import { sha256Hex } from "../../../src/crypto.ts";
 import { bytesToBase64 } from "../project/bytes.ts";
 import { OperationRecorder } from "../../../src/agent/recordedReplay.ts";
@@ -70,10 +71,7 @@ function executableProject(project: NonNullable<HistoryBoot["project"]>) {
   const documents = readProjectWorkspace({
     ...project.documents,
     documents: project.documents.documents.filter(
-      ({ key }) =>
-        (/^(logic|picture|view|sound):(0|[1-9]\d{0,2})$/.test(key) &&
-          Number(key.slice(key.indexOf(":") + 1)) <= 255) ||
-        ["words", "inventory", "bindings"].includes(key),
+      ({ key }) => (readProjectDocumentKey(key)?.type ?? "metadata") !== "metadata",
     ),
   });
   return {

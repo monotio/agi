@@ -824,17 +824,7 @@ export function captureAgentWorkspace(input: {
       // bytes drifted without a verified claim refuses rather than degrade.
       const keys = new Set([...Object.keys(documents), ...Object.keys(read.documents)]);
       for (const key of [...keys].sort()) {
-        if (
-          key === "bindings" ||
-          key === "world" ||
-          key === "tests" ||
-          key === "references" ||
-          key === "music" ||
-          key === "notes" ||
-          key === "images" ||
-          key.startsWith("attachment:")
-        )
-          continue;
+        if (["bindings", "metadata"].includes(checkProjectDocumentKey(key).type)) continue;
         const base = documents[key];
         const candidate = read.documents[key];
         const staged = stagedPayload(key);

@@ -2,7 +2,8 @@
  * The source files download: the playable game with a `src` folder of text beside it, the
  * layout AGI Studio's own template has. One `logicN.txt` per LOGIC, `globals.txt` with the
  * names the LOGICs share, and plain lists of the words, objects and room names. The game
- * files stay the truth: a LOGIC gets its text only where that text compiles to its bytes.
+ * files stay the truth: a LOGIC gets its text only where that text compiles to its bytes, by
+ * today's compiler or as releases before 1.3.5 compiled a rule that repeats a test.
  * This is a way out for other tools and for git, not a saved format; nothing reads it back.
  */
 import { expandProjectLogic } from "../../../src/authoring/projectLogic.ts";
@@ -88,8 +89,12 @@ export function buildSourceZip(data: CachedGameData): {
   /** A file is read as another tool reads it: the names it includes or lists are all it has. */
   const compiles = (payload: Uint8Array, file: string, included = ""): boolean => {
     try {
-      const { payload: built } = assembleLogic(included + file, { profile, dictionary });
-      return sameProjectContent(built, payload);
+      return [false, true].some((repeatTests) =>
+        sameProjectContent(
+          assembleLogic(included + file, { profile, dictionary, repeatTests }).payload,
+          payload,
+        ),
+      );
     } catch {
       return false;
     }

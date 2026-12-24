@@ -148,19 +148,34 @@ async function closeCreateSection(): Promise<void> {
 function onHashChange(): void {
   if (open.value && location.hash !== HASH) open.value = false;
 }
+/** In one column the box for one's own idea stands under its card, on the screen and in the page. */
+const narrowQuery = matchMedia("(max-width: 760px)");
+const narrow = ref(narrowQuery.matches);
+function onWidthChange(): void {
+  narrow.value = narrowQuery.matches;
+}
 onMounted(() => {
+  narrowQuery.addEventListener("change", onWidthChange);
   window.addEventListener("hashchange", onHashChange);
   // A game that AI could not finish comes back to its filled-in form.
   if (engine.state.phase === "error" && engine.state.genesisStarter) open.value = true;
 });
 onBeforeUnmount(() => window.removeEventListener("hashchange", onHashChange));
+onBeforeUnmount(() => narrowQuery.removeEventListener("change", onWidthChange));
 
 bridge.openCreateSection = (updateHash) => void openCreateSection(updateHash);
 bridge.createButtonEl = () =>
   panel.value?.querySelector<HTMLButtonElement>('[data-testid="boot-game"]');
 
 function chooseAi(): void {
-  if (!selectedTemplateId.value) selectedTemplateId.value = BUILTIN_TEMPLATES[0]!.id;
+  selectedTemplateId.value ||= "custom";
+}
+/** The cursor would open a phone's keyboard, so there the box comes into sight and waits for a tap. */
+async function onPicked(value: NewGameChoice): Promise<void> {
+  await nextTick();
+  if (value !== "ai" || selectedTemplateId.value !== "custom") return;
+  outlineInput.value?.scrollIntoView({ block: "nearest" });
+  if (!matchMedia("(pointer: coarse)").matches) outlineInput.value?.focus();
 }
 watch(selectedTemplateId, (id) => {
   if (id) form.value?.select("ai");
@@ -182,10 +197,10 @@ async function toggleOutline(): Promise<void> {
   else outlinePreview.value?.querySelector<HTMLElement>("article")?.focus();
 }
 
-/** One's own idea starts with writing it, and on a phone the box lies below the other outlines. */
 async function chooseOwnIdea(): Promise<void> {
   selectedTemplateId.value = "custom";
   await nextTick();
+  outlineInput.value?.scrollIntoView({ block: "nearest" });
   outlineInput.value?.focus();
 }
 
@@ -250,56 +265,62 @@ async function onAiCreated(title: string): Promise<void> {
       @created="onLocalCreated"
       @ai="onAiCreated"
       @choice="onChoice"
+      @picked="onPicked"
       @connect="openAiSettings($event, 'create')"
     >
       <template #ai>
         <div class="ai-pick">
-          <div class="ai-list" role="listbox" aria-label="Adventure">
+          <div class="ai-list" role="group" aria-label="Adventure">
             <button
               type="button"
-              role="option"
-              :aria-selected="selectedTemplateId === 'custom'"
+              :aria-pressed="selectedTemplateId === 'custom'"
               data-testid="template-custom"
               @click="chooseOwnIdea"
             >
               <strong>Your own idea</strong
               ><span>One or two lines are enough. AI plans the rest.</span>
             </button>
+            <div id="own-idea-place" />
             <button
               v-for="template in BUILTIN_TEMPLATES"
               :key="template.id"
               type="button"
-              role="option"
-              :aria-selected="selectedTemplateId === template.id"
+              :aria-pressed="selectedTemplateId === template.id"
               :data-testid="`template-${template.id}`"
               @click="selectedTemplateId = template.id"
             >
               <strong>{{ template.title }}</strong><span>{{ template.description }}</span>
             </button>
           </div>
-          <div class="ai-brief">
-            <div class="ai-brief-h">
-              <span class="outline-label">{{
-                selectedTemplateId === "custom" ? "Your idea" : "Outline"
-              }}</span>
-              <UiButton v-if="selectedTemplateId !== 'custom'" size="sm" @click="toggleOutline">
-                {{ editingOutline ? "View outline" : "Edit as text" }}
-              </UiButton>
+          <Teleport
+            defer
+            to="#own-idea-place"
+            :disabled="!narrow || selectedTemplateId !== 'custom'"
+          >
+            <div class="ai-brief">
+              <div class="ai-brief-h">
+                <span class="outline-label">{{
+                  selectedTemplateId === "custom" ? "Your idea" : "Outline"
+                }}</span>
+                <UiButton v-if="selectedTemplateId !== 'custom'" size="sm" @click="toggleOutline">
+                  {{ editingOutline ? "View outline" : "Edit as text" }}
+                </UiButton>
+              </div>
+              <div v-if="selectedTemplateId !== 'custom' && !editingOutline" ref="outlinePreview">
+                <AdventureOutline :source="adventureDraft.brief" />
+              </div>
+              <textarea
+                v-else
+                id="adventure-brief"
+                ref="outlineInput"
+                v-model="adventureDraft.brief"
+                :aria-label="selectedTemplateId === 'custom' ? 'Your idea' : 'Adventure outline'"
+                :placeholder="selectedTemplateId === 'custom' ? IDEA_EXAMPLE : undefined"
+                spellcheck="false"
+                data-testid="custom-adventure-input"
+              />
             </div>
-            <div v-if="selectedTemplateId !== 'custom' && !editingOutline" ref="outlinePreview">
-              <AdventureOutline :source="adventureDraft.brief" />
-            </div>
-            <textarea
-              v-else
-              id="adventure-brief"
-              ref="outlineInput"
-              v-model="adventureDraft.brief"
-              :aria-label="selectedTemplateId === 'custom' ? 'Your idea' : 'Adventure outline'"
-              :placeholder="selectedTemplateId === 'custom' ? IDEA_EXAMPLE : undefined"
-              spellcheck="false"
-              data-testid="custom-adventure-input"
-            />
-          </div>
+          </Teleport>
         </div>
       </template>
       <template v-if="!imagesReady" #ai-note>
@@ -364,6 +385,9 @@ async function onAiCreated(title: string): Promise<void> {
   gap: var(--space-2);
   align-content: start;
 }
+#own-idea-place {
+  display: contents;
+}
 .ai-list button {
   color: var(--ink);
   font: inherit;
@@ -380,7 +404,7 @@ async function onAiCreated(title: string): Promise<void> {
   color: var(--ink-2);
   font-size: var(--text-xs);
 }
-.ai-list button[aria-selected="true"] {
+.ai-list button[aria-pressed="true"] {
   border-color: var(--action);
   box-shadow: 0 0 0 1px var(--action);
 }

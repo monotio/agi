@@ -2,7 +2,7 @@ import { test, expect } from "./test.ts";
 import { readFile } from "node:fs/promises";
 import { configureAi, isolateStorage, openCreateAdventure, textHook } from "./engineProbe.ts";
 
-test("templates expose editable Markdown and genesis receives the edited brief", async ({
+test("one's own idea comes selected and empty, templates expose editable Markdown, and genesis receives the edited brief", async ({
   page,
 }) => {
   await isolateStorage(page);
@@ -14,8 +14,9 @@ test("templates expose editable Markdown and genesis receives the edited brief",
   await expect(page.getByTestId("create-adventure-disclosure")).not.toHaveAttribute("open");
   await openCreateAdventure(page);
   await expect(page.getByTestId("create-adventure-disclosure")).toHaveAttribute("open", "");
-  await expect(page.getByTestId("template-knights-trial")).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByTestId("boot-game")).toBeEnabled();
+  await expect(page.getByTestId("template-custom")).toHaveAttribute("aria-pressed", "true");
+  await expect(brief).toHaveValue("");
+  await expect(page.getByTestId("boot-game")).toBeDisabled();
   for (const templateId of [
     "knights-trial",
     "badge-of-millhaven",

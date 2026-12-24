@@ -2716,7 +2716,7 @@ for (const [part, call, mistake] of [
       name: "write_logic",
       input: { room: 1, source: 'if (said("pick")) { sparkle(1); }\nreturn;' },
     },
-    /^The agent stopped after this error: Assembler error in logic 1\. 1:10: word 'pick' is not in the dictionary\. Ask again, /,
+    /^The agent stopped after this error: Assembler error in logic 1\. Line 1: The word 'pick' is not in the dictionary\. Add it to WORDS\. Ask again, /,
   ],
 ] as const)
   test(`a task that ends on a refused ${part} tells the creator the mistake`, async () => {
