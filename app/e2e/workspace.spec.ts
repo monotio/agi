@@ -1244,7 +1244,7 @@ for (const size of [{ width: 1440, height: 900 }]) {
     await workspaceUpdated(page);
     await shot("words");
     await page.getByTestId("part-inventory").click();
-    await expect(page.getByRole("button", { name: "+ Add object", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add object", exact: true })).toBeVisible();
     await expect(page.getByText("No objects in the game yet.")).toBeVisible();
     await page.getByTestId("part-view:0").click();
     await page.getByTestId("part-words").click();

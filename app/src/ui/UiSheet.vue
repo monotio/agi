@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { useTemplateRef, watch } from "vue";
+import { nextTick, useTemplateRef, watch } from "vue";
+import { returnFocusTarget } from "./returnFocus.ts";
 import UiIconButton from "./UiIconButton.vue";
 
 /**
  * An edge-docked sheet inside a positioned host. The header stays above the
- * scrolling body, its × reads Close, Escape from inside dismisses the sheet,
- * and dismissal returns focus to the control that opened it. A host can drag
- * the sheet through the header pointer events, and can replace restoration
- * with a function when the opening control itself disappears.
+ * scrolling body, its × reads Close, and focus moves into the sheet as it
+ * opens, so Escape dismisses it at once. Dismissal returns focus to where it
+ * last came from: the control that opened the sheet, or the game or editor used
+ * beside it since. A host can drag the sheet through the header pointer events.
  */
 const {
   title,
@@ -16,7 +17,6 @@ const {
   closeTestid = undefined,
   closeLabel = "Close",
   headerTestid = undefined,
-  restoreFocus = true,
   flush = false,
   headerTitle = undefined,
 } = defineProps<{
@@ -26,7 +26,6 @@ const {
   closeTestid?: string | undefined;
   closeLabel?: string;
   headerTestid?: string | undefined;
-  restoreFocus?: boolean | (() => HTMLElement | null);
   flush?: boolean;
   /** Tooltip over the dragging or resizing header. */
   headerTitle?: string | undefined;
@@ -42,24 +41,27 @@ const open = defineModel<boolean>("open", { required: true });
 const sheet = useTemplateRef("sheet");
 let returnFocus: HTMLElement | null = null;
 
-watch(
-  open,
-  (value, was) => {
-    if (value) {
-      returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    } else if (was) {
-      restore();
-      returnFocus = null;
-    }
-  },
-  { immediate: true },
-);
-
-function restore(): void {
-  if (restoreFocus === false) return;
-  const target = typeof restoreFocus === "function" ? restoreFocus() : returnFocus;
-  if (target?.isConnected) target.focus({ preventScroll: true });
+function onFocusin(event: FocusEvent): void {
+  const from = event.relatedTarget;
+  if (from instanceof Element && !sheet.value?.contains(from))
+    returnFocus = returnFocusTarget(from);
 }
+
+/** Only a sheet that has the keyboard gives it back. */
+function restore(): void {
+  if (sheet.value?.contains(document.activeElement)) returnFocus?.focus({ preventScroll: true });
+}
+
+// A sheet that is open as the page around it appears leaves the keyboard to that page.
+watch(open, async (value) => {
+  if (!value) {
+    restore();
+    return;
+  }
+  returnFocus = null;
+  await nextTick();
+  sheet.value?.focus({ preventScroll: true });
+});
 
 function close(): void {
   if (!open.value) return;
@@ -90,7 +92,9 @@ defineExpose({
     class="ui-sheet"
     :class="[`ui-sheet--${edge}`, `ui-sheet--${density}`]"
     :aria-label="title"
+    tabindex="-1"
     v-bind="$attrs"
+    @focusin="onFocusin"
     @keydown="onKeydown"
   >
     <header
@@ -134,6 +138,8 @@ defineExpose({
   background: var(--surface-overlay);
   box-shadow: var(--shadow-pop);
   font: var(--text-md) / var(--leading) var(--font-sans);
+  /* Focus rests here only as the sheet opens; its controls draw their own ring. */
+  outline: 0;
 }
 .ui-sheet--left,
 .ui-sheet--right {
@@ -179,6 +185,7 @@ defineExpose({
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+  margin-right: auto;
 }
 .ui-sheet__title {
   margin: 0;

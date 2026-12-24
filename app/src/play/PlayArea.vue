@@ -1720,7 +1720,8 @@ defineExpose({
   bottom: calc(100% * 3 / 25);
   z-index: 3;
   display: flex;
-  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
   max-width: calc(100% - 2 * var(--space-2));
   pointer-events: none;
 }

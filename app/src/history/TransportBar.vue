@@ -169,27 +169,48 @@ onUnmounted(() => {
           <span v-if="model.play.label" class="transport-play-label">{{ model.play.label }}</span>
         </button>
 
-        <div
-          ref="timelineEl"
-          class="transport-timeline"
-          :data-testid="model.timelineTestid"
-          role="slider"
-          tabindex="0"
-          :aria-label="model.timelineLabel"
-          aria-valuemin="0"
-          aria-valuemax="100"
-          :aria-valuenow="Math.round(model.scrubPercent ?? model.percent)"
-          @pointerdown="onTimelinePointerDown"
-          @pointermove="onTimelineHover"
-          @pointerleave="onTimelinePointerLeave"
-          @keydown="onTimelineKeydown"
-        >
-          <div class="transport-track">
+        <div class="transport-lane" @keydown="onTimelineKeydown">
+          <div
+            ref="timelineEl"
+            class="transport-timeline"
+            :data-testid="model.timelineTestid"
+            role="slider"
+            tabindex="0"
+            :aria-label="model.timelineLabel"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-valuenow="Math.round(model.scrubPercent ?? model.percent)"
+            @pointerdown="onTimelinePointerDown"
+            @pointermove="onTimelineHover"
+            @pointerleave="onTimelinePointerLeave"
+          >
+            <div class="transport-track">
+              <div
+                class="transport-progress-fill"
+                :data-testid="model.fillTestid"
+                :style="{ width: `${model.scrubPercent ?? model.percent}%` }"
+              ></div>
+              <div
+                class="transport-thumb"
+                :data-testid="model.thumbTestid"
+                :style="{ left: `${model.scrubPercent ?? model.percent}%` }"
+              ></div>
+              <div v-if="model.live" class="transport-live-tick" aria-hidden="true"></div>
+            </div>
             <div
-              class="transport-progress-fill"
-              :data-testid="model.fillTestid"
-              :style="{ width: `${model.scrubPercent ?? model.percent}%` }"
-            ></div>
+              v-if="model.hover"
+              class="transport-tooltip"
+              :class="model.tooltipClass"
+              :style="{ left: `${model.hover.percent}%` }"
+            >
+              <span class="transport-tooltip-label">{{ model.hover.label }}</span>
+              <span v-if="model.hover.details" class="transport-tooltip-details">{{
+                model.hover.details
+              }}</span>
+            </div>
+          </div>
+          <!-- A slider holds no buttons, so the marks lie over it. -->
+          <div class="transport-marks" role="group" aria-label="Marks on the timeline">
             <button
               v-for="mark in model.marks"
               :key="mark.key"
@@ -210,23 +231,6 @@ onUnmounted(() => {
               :title="mark.details ? `${mark.label} (${mark.details})` : mark.label"
               @click.stop="onMarkClick(mark, $event)"
             ></button>
-            <div
-              class="transport-thumb"
-              :data-testid="model.thumbTestid"
-              :style="{ left: `${model.scrubPercent ?? model.percent}%` }"
-            ></div>
-            <div v-if="model.live" class="transport-live-tick" aria-hidden="true"></div>
-          </div>
-          <div
-            v-if="model.hover"
-            class="transport-tooltip"
-            :class="model.tooltipClass"
-            :style="{ left: `${model.hover.percent}%` }"
-          >
-            <span class="transport-tooltip-label">{{ model.hover.label }}</span>
-            <span v-if="model.hover.details" class="transport-tooltip-details">{{
-              model.hover.details
-            }}</span>
           </div>
         </div>
 
@@ -519,12 +523,20 @@ onUnmounted(() => {
   border-color: var(--action-line);
   background: var(--action-soft);
 }
+.transport-lane {
+  position: relative;
+  flex: 1;
+  min-width: 96px;
+}
+.transport-marks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
 .transport-timeline {
   position: relative;
   display: flex;
-  flex: 1;
   align-items: center;
-  min-width: 96px;
   height: var(--control-h-sm);
   cursor: pointer;
   touch-action: none;

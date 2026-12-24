@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, useTemplateRef, watch } from "vue";
+import { returnFocusTarget } from "./returnFocus.ts";
 import UiIconButton from "./UiIconButton.vue";
 
 /**
@@ -41,7 +42,7 @@ watch(
     const element = dialog.value;
     if (!element) return;
     if (value && !element.open) {
-      returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      returnFocus = returnFocusTarget();
       element.showModal();
     } else if (!value && element.open) {
       closeDialog(element);
@@ -149,8 +150,16 @@ function onClose(): void {
   margin-left: auto;
 }
 .ui-dialog__title {
+  /* The first line of the title is level with the × beside it. */
+  --close-h: var(--control-h-sm);
   margin: 0;
+  padding-top: calc((var(--close-h) - 1lh) / 2);
   font: var(--weight-semibold) var(--text-xl) / var(--leading-tight) var(--font-sans);
+}
+@media (pointer: coarse) {
+  .ui-dialog__title {
+    --close-h: var(--control-h-touch);
+  }
 }
 .ui-dialog__desc {
   margin: var(--space-1) 0 0;

@@ -893,8 +893,10 @@ function onKey(event: KeyboardEvent): void {
 .parts-toggle {
   display: inline-grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  width: var(--control-h-xs);
+  height: var(--control-h-xs);
+  /* The arrow keeps its place beside the heading while the target around it is a full one. */
+  margin-inline: -3px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);

@@ -229,7 +229,7 @@ export async function replaceWorkspaceDocument(
     // Table edits retain existing entries and append the requested vocabulary/objects.
     for (const [index, row] of rows.entries()) {
       if ((await table.locator("tbody tr").count()) <= index) {
-        await table.getByRole("button", { name: "+ Add object", exact: true }).click();
+        await table.getByRole("button", { name: "Add object", exact: true }).click();
         await workspaceSaved(page);
       }
       const name = table.locator("tbody tr").nth(index).getByRole("textbox");

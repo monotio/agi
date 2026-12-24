@@ -1,6 +1,13 @@
 import { test, expect } from "./test.ts";
 import type { Page } from "@playwright/test";
-import { isolateStorage, waitForRoom, openGameOptions } from "./engineProbe.ts";
+import {
+  enterPlayMode,
+  isolateStorage,
+  openGameOptions,
+  openWorkspaceAgent,
+  screenText,
+  waitForRoom,
+} from "./engineProbe.ts";
 
 for (const viewport of [
   { width: 1063, height: 815 },
@@ -89,6 +96,7 @@ async function start(page: Page) {
   await page.getByTestId("local-create-kind-starter").click();
   await page.getByTestId("local-create-submit").click();
   await waitForRoom(page, 1);
+  await expect(page.getByTestId("parts-list")).toBeVisible();
 }
 test("name details closes with Escape from its Close control", async ({ page }) => {
   await start(page);
@@ -133,7 +141,6 @@ test("History and Inspector dismiss with × and Escape; Problems closes with its
   await openGameOptions(page, "settings-menu");
   await page.getByTestId("settings-advanced").click();
   await page.getByTestId("settings-inspect").click();
-  await page.keyboard.press("Escape");
   const inspector = page.getByRole("complementary", { name: "Game inspector", exact: true });
   await expect(inspector).toBeVisible();
   const inspectorClose = inspector.locator("header > button");
@@ -143,6 +150,90 @@ test("History and Inspector dismiss with × and Escape; Problems closes with its
   await inspectorClose.focus();
   await page.keyboard.press("Escape");
   await expect(inspector).toBeHidden();
+  await expect(page.getByTestId("settings-menu")).toBeFocused();
+});
+
+test("Esc closes History as soon as it opens, and the keyboard goes back to its menu @webkit-desktop", async ({
+  page,
+}) => {
+  await start(page);
+  await page.getByTestId("part-notes").click();
+  const more = page.getByTestId("workspace-more");
+  await more.click();
+  await page.getByTestId("workspace-more-history").click();
+  const history = page.getByRole("complementary", { name: "History", exact: true });
+  await expect(history).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(history).toBeHidden();
+  await expect(more).toBeFocused();
+
+  // A dialog opened from the same menu gives the keyboard back to the menu's button too.
+  await more.click();
+  await page.getByTestId("workspace-more-details").click();
+  await expect(page.getByTestId("workspace-game-details")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("workspace-game-details")).toBeHidden();
+  await expect(more).toBeFocused();
+});
+
+async function openInspector(page: Page) {
+  await openGameOptions(page, "settings-menu");
+  await page.getByTestId("settings-advanced").click();
+  await page.getByTestId("settings-inspect").click();
+  const inspector = page.getByRole("complementary", { name: "Game inspector", exact: true });
+  await expect(inspector).toBeVisible();
+  return inspector;
+}
+for (const mode of ["Create", "Play"] as const) {
+  test(`the sentence typed in ${mode} goes on in the game after the Inspector's × @webkit-desktop`, async ({
+    page,
+  }) => {
+    await start(page);
+    if (mode === "Play") await enterPlayMode(page);
+    const inspector = await openInspector(page);
+    await page.locator("canvas.game-surface:visible").click();
+    await page.keyboard.type("look");
+    await inspector.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(inspector).toBeHidden();
+    await page.keyboard.type(" at tree");
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("settings-menu")).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => screenText(page)).toMatch(/big\s+leafy\s+tree/);
+  });
+}
+
+// They share the right edge, where one would hide the other and keep the keyboard.
+test("History and the Inspector take each other's place, and each takes the keyboard @webkit-desktop", async ({
+  page,
+}) => {
+  await start(page);
+  const history = page.getByRole("complementary", { name: "History", exact: true });
+  await page.getByTestId("workspace-saved").click();
+  await expect(history).toBeFocused();
+  const inspector = await openInspector(page);
+  await expect(history).toBeHidden();
+  await expect(inspector).toBeFocused();
+  await page.getByTestId("workspace-saved").click();
+  await expect(inspector).toBeHidden();
+  await expect(history).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(history).toBeHidden();
+});
+
+test("History and the Inspector open in view beside the Agent @webkit-desktop", async ({
+  page,
+}) => {
+  await start(page);
+  await openWorkspaceAgent(page);
+  await page.getByTestId("workspace-saved").click();
+  const history = page.getByRole("complementary", { name: "History", exact: true });
+  // A click reaches × only where nothing covers it.
+  await history.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(history).toBeHidden();
+  const inspector = await openInspector(page);
+  await inspector.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(inspector).toBeHidden();
+  await expect(page.getByTestId("workspace-agent-panel")).toBeVisible();
 });
 
 test("Share preview offers Cancel beside Download and its menu dismisses outside", async ({

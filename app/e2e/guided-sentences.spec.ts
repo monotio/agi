@@ -323,6 +323,9 @@ test("unknown play sentences open Answer and Players tried teaches beside its ro
     "look at moon",
   );
   await form.getByRole("button", { name: "Cancel", exact: true }).click();
+  // A restarted game has missed no sentence yet. Players tried keeps the list.
+  await page.getByTestId("workspace-update").click();
+  await expect(teachThis).toHaveCount(0);
   await page.getByTestId("part-words").click();
   const words = page.getByTestId("workspace-words-editor").filter({ visible: true });
   await expect(words).toBeVisible();
