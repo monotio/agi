@@ -272,3 +272,41 @@ test("a quit replayed from a recording plays to its end instead of sending the p
   assert.equal(ctx.run.engine!.readLeanState().terminated, true);
   assert.equal(presentation.filter((m) => m.type === "quit").length, 0);
 });
+
+for (const [name, room] of [
+  ["a room nobody has made", undefined],
+  ["a room without its picture", "if(isset(f5)){load.pic(v0);draw.pic(v0);show.pic();}return;"],
+] as const)
+  test(`a game that stopped at ${name} keeps the save from before it`, (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const { ctx, control, presentation } = workerHarness(
+      gameContainer(
+        [
+          "if(equaln(v0,0)){new.room(1);}call.v(v0);return;",
+          "if(isset(f5)){load.pic(v0);draw.pic(v0);show.pic();}if(isset(f200)){new.room(2);}return;",
+          ...(room ? [room] : []),
+        ],
+        (game) => game.putResource("picture", 1, PICTURE_1),
+      ),
+    );
+    t.after(() => ctx.fns.stopTimers());
+    let now = 0;
+    ctx.ports.now = () => now;
+    const run = (ms: number): void => {
+      now += ms;
+      t.mock.timers.tick(ms);
+    };
+    const savedRooms = () =>
+      presentation.flatMap((message) => (message.type === "autosave" ? [message.room] : []));
+    ctx.fns.startTimers();
+    run(500);
+    // Switching to another tab or app asks for a save.
+    ctx.fns.onFlush({ type: "flush", id: 1 });
+    assert.deepEqual(savedRooms(), [1]);
+
+    ctx.run.engine!.flags[200] = 1;
+    run(500);
+    assert.equal(control.filter((message) => message.type === "error").length, 1);
+    ctx.fns.onFlush({ type: "flush", id: 2 });
+    assert.deepEqual(savedRooms(), [1]);
+  });

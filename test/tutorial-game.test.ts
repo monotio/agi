@@ -250,7 +250,7 @@ test("Adventure Department is a self-contained, editable AGI 2.936 game", async 
   assert.equal(game.roomGeneration, false);
   assert.deepEqual(game.metadata, {
     description: "Learn pictures, views and priority in a three-room museum.",
-    author: "Monotio",
+    author: "AGI IS HERE",
     license: "MIT",
   });
   assert.ok(game.files["LOGDIR"]);
@@ -266,7 +266,7 @@ test("Adventure Department is a self-contained, editable AGI 2.936 game", async 
 
   const catalogEntry = GAME_CATALOG.find(({ id }) => id === "adventure-department");
   assert.equal(catalogEntry?.version, "1.2.0");
-  assert.equal(catalogEntry?.author, "Monotio");
+  assert.equal(catalogEntry?.author, "AGI IS HERE");
   const catalogGame = await catalogEntry!.load();
   assert.ok(catalogGame.project?.authoringState?.["sources"]);
 });

@@ -225,6 +225,23 @@ test("read_edit_context is bounded to the selection and its neighbours", async (
   );
 });
 
+test("read_edit_context names a room's pictures beside parts the game lists and does not have", async () => {
+  const state = session();
+  for (const [name, args] of [
+    ["write_picture", { room: 1, source: BRIDGE_SOURCE }],
+    ["write_logic", { room: 1, source: "load.pic(v0); draw.pic(v0); show.pic(); return;" }],
+  ] as const) {
+    const written = executeAgentTool(state, name, args);
+    assert.equal(written.success, true, written.error);
+  }
+  // Entry 0 points to VOL.3, which the game does not have.
+  for (const name of ["LOGDIR", "PICDIR"]) state.container.files.get(name)!.set([0x30, 0, 0], 0);
+  const agent = createSelectionEdit({ ...bridgeAgent().focus, room: 1 });
+  const result = await run(state, agent, "read_edit_context", { images: false });
+  assert.equal(result.success, true, result.error);
+  assert.deepEqual(result.details!["roomContext"], { room: 1, pictures: [1] });
+});
+
 test("edit_selection works on a detached copy and returns a before | after | diff candidate", async () => {
   const state = session();
   const files = [...state.getFiles()].map(([name, bytes]) => [name, [...bytes]]);

@@ -190,8 +190,10 @@ test("the Project file and the library answer while the loop runs", async ({ pag
   await expectPlaysOn(page);
 });
 
-/** A starter that scores 7 points and gets stuck when the player types "open tree". */
-const TYPED_LOOP = `\nif (said("open", "tree")) {\n  assignn(v3, 7);${LOOP}}\n`;
+/** A starter that scores 7 points and is stuck for good when the player types "open tree". */
+const TYPED_LOOP =
+  '\nif (said("open", "tree")) {\n  assignn(v3, 7);\n  set(f98);\n}\n' +
+  `if (isset(f98)) {${LOOP}}\n`;
 
 async function getStuckInPlay(page: Page): Promise<void> {
   await waitForCycles(page, 60);
@@ -242,7 +244,7 @@ test("a stuck game resumes from an earlier moment and keeps its timeline and dra
   expect(await workspaceDocument(page, "logic:1")).toBe(draft);
 });
 
-test("Play is as the player left it after a look in Create, and goes on once the loop is fixed", async ({
+test("Play returns to the moment Create opened, and a reload to the one before the loop", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -253,8 +255,14 @@ test("Play is as the player left it after a look in Create, and goes on once the
   await enterCreateMode(page);
   await expectStuck(page, IN_CREATE);
   await playFromCreate(page);
+  await expect(notice(page)).toBeHidden();
   await expectStuck(page, IN_PLAY);
   await reviewShot(page, "endless-loop-back-in-play-1280");
+  await page.reload();
+  await expectPlaysOn(page);
+  expect((await textHook(page)).rows[0]).toContain("Score:0");
+
+  await getStuckInPlay(page);
   await enterCreateMode(page);
   await replaceWorkspaceDocument(page, "logic:1", healthy);
   await playFromCreate(page);

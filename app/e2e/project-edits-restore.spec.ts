@@ -26,6 +26,8 @@ async function downloadedEdits(page: Page) {
   await expect(page.getByTestId("parts-list")).toBeVisible();
   await workspaceSaved(page);
   await page.getByRole("button", { name: "Back to library", exact: true }).click();
+  // The edit below opens its own session, which would close the game's while it is still leaving.
+  await expect(page.getByTestId(/^saved-game-card-/)).toBeVisible();
   const original = await page.evaluate(async () => {
     const { listCachedGames, loadAuthoredGameWithHistoryLifetime } =
       await import("/src/project/gameStorage.ts");
