@@ -4545,8 +4545,8 @@ ax,[si+2]`; `A2 1C 00 mov [0x1c],al`; `83 3E D3 05 00 cmp word [0x5d3],0`;
   the f13-set interactive path normalizes keys and filters CR/ESC/DIR. Engine:
   the acknowledgement-only list closes on any queued event across all twenty
   profiles, while the interactive path
-  keeps the CR/ESC/DIR filter. On the PC profiles the app also closes either list with a mouse
-  click, as it does a message window; the interactive one closes as with ESC (v25 = 255).
+  keeps the CR/ESC/DIR filter. On the PC profiles the app also closes the acknowledgement-only
+  list with a mouse click, as it does a message window; the interactive one stays open.
 - **F-IN-15 (fact; engine matches on verified profile `2.936`).** Menu Home/End (2.936 kq3 DoMenu
   0x9517): value 8 loads menuBase (root heading) and value 6 loads
   menuBase->prev (rightmost) UNCONDITIONALLY — disabled edge headings are

@@ -2199,7 +2199,10 @@ export class Engine {
     return this.modal?.serial ?? 0;
   }
 
-  /** A PC mouse click may close only the message or Inventory visible when the press began. */
+  /**
+   * A PC mouse click may close only the window visible when the press began, and only one that
+   * shows something: a window that asks, such as an Inventory to choose from, stays open.
+   */
   get pcDismissibleModalSerial(): number | null {
     const modal = this.modal;
     if (
@@ -2210,7 +2213,9 @@ export class Engine {
       this.executionFault !== null ||
       this.pendingInteraction !== null ||
       !modal ||
-      !["print", "showObj", "showPri", "inventory"].includes(modal.kind) ||
+      !(modal.kind === "inventory"
+        ? !modal.interactive
+        : ["print", "showObj", "showPri"].includes(modal.kind)) ||
       modal.serial === this.joyCalibratingModalSerial
     )
       return null;
