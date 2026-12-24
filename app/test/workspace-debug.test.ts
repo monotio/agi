@@ -11,6 +11,10 @@ import { buildLogicResource } from "../../src/logic/resource.ts";
 import { buildWordsTok } from "../../src/logic/words.ts";
 import { ProjectModel } from "../../src/authoring/projectModel.ts";
 import { createContainer } from "../../src/container/container.ts";
+import {
+  createDebugBreakpointPlan,
+  type DebugBreakpointSpec,
+} from "../../src/runtime/debugBreakpoints.ts";
 import { sha256Hex } from "../../src/crypto.ts";
 import type {
   DebugStopReason,
@@ -41,14 +45,22 @@ function setup({
     digest: sha256Hex,
     build: compiled,
   });
+  let plan = createDebugBreakpointPlan({ build: compiled.build });
   const requests: { type: WorkerQueryType; extra: Record<string, unknown> }[] = [];
   const link = createExecutionDebugLink((async (type, extra) => {
     requests.push({ type, extra: structuredClone(extra ?? {}) });
     if (type === "debugAttach") {
       if (leaveDuringAttach) creating = false;
+      plan = createDebugBreakpointPlan({ build: compiled.build });
       return { epoch: 1, buildId: compiled.build.identity.buildId };
     }
-    if (type === "debugConfigure") return { breakpoints: [] };
+    if (type === "debugConfigure") {
+      plan.configure({
+        revision: extra!["revision"] as number,
+        breakpoints: extra!["breakpoints"] as readonly DebugBreakpointSpec[],
+      });
+      return { breakpoints: plan.status() };
+    }
     return {};
   }) as WorkerQueryFn);
   const debug = createWorkspaceDebug({
@@ -217,4 +229,41 @@ test("a breakpoint in a LOGIC with a waiting edit waits for the Update that brin
   await setImmediate();
   assert.equal(h.requests.at(-1)?.type, "debugConfigure");
   h.debug.dispose();
+});
+
+test("a breakpoint stands on a line where the game stops, wherever the cursor was", async () => {
+  const source = [
+    "// inspect", // 1
+    "assignn(v40, 1); increment(v41); // twice", // 2
+    "if (isset(f40) &&", // 3
+    "    isset(f41)) {", // 4
+    "  // both", // 5
+    "", // 6
+    "  increment(v42);", // 7
+    "}", // 8
+    "return;", // 9
+    "// the end", // 10
+  ];
+  const place = async (line: number, column?: number) => {
+    const h = setup({ documents: { "logic:0": source.join("\n") } });
+    await h.debug.start();
+    await h.debug.run(() => h.debug.toggle(0, line, column));
+    assert.equal(h.debug.state.error, "");
+    const { breakpoints, statuses } = h.debug.state;
+    h.debug.dispose();
+    assert.deepEqual(
+      statuses.map(({ id, binding }) => [id, binding.bound]),
+      [[breakpoints[0]!.id, true]],
+    );
+    const { line: at, column: kept } = breakpoints[0]!;
+    return kept === undefined ? at : `${at}:${kept}`;
+  };
+  assert.equal(await place(2, 20), "2:20", "the statement at the cursor");
+  assert.equal(await place(2, source[1]!.length + 1), 2, "the end of the line");
+  assert.equal(await place(2, source[1]!.indexOf("twice") + 1), 2, "a comment behind the code");
+  assert.equal(await place(1), 2, "a comment above the code");
+  assert.equal(await place(4, 6), 3, "the if that a line of its condition belongs to");
+  assert.equal(await place(5, 3), 7, "a comment and an empty line");
+  assert.equal(await place(8), 9, "a closing bracket");
+  assert.equal(await place(10), 9, "after the last instruction");
 });

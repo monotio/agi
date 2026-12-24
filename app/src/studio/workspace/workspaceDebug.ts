@@ -39,6 +39,30 @@ export function runningPosition(
     line: entry.authored.slice(0, chosen.start - entry.authoredStart).split("\n").length,
   };
 }
+/** The line a breakpoint on a line without a statement of its own belongs to. */
+function statementLine(build: Build | null, logic: number, line: number): number | undefined {
+  const entry = build?.logics.find((row) => row.num === logic);
+  if (entry?.authored === undefined || entry.authoredStart === undefined) return undefined;
+  const lines = entry.authored.split("\n");
+  const from = entry.authoredStart + lines.slice(0, line - 1).join("\n").length;
+  const to = from + (lines[line - 1]?.length ?? 0) + 1;
+  const rows = entry.sourceMap?.entries ?? [];
+  // A test on a line of its own belongs to its if, and the rest of a long call to the call.
+  const inside = rows.find(({ kind, start, end }) =>
+    kind === "predicate"
+      ? start >= from && start <= to
+      : kind === "action" && start < from && end > to,
+  );
+  const starts = rows
+    .filter(({ kind }) => kind !== "predicate" && kind !== "generated-jump")
+    .filter((row) => !inside || row.statementId === inside.statementId)
+    .map(({ start }) => start);
+  if (!starts.length) return undefined;
+  // The next line that runs, or the last one when nothing runs below.
+  const below = starts.filter((start) => inside || start >= from);
+  const start = below.length ? Math.min(...below) : Math.max(...starts);
+  return entry.authored.slice(0, start - entry.authoredStart).split("\n").length;
+}
 export function createWorkspaceDebug(input: {
   link: ReturnType<typeof createExecutionDebugLink>;
   snapshot(): ProjectSnapshot | undefined;
@@ -138,6 +162,31 @@ export function createWorkspaceDebug(input: {
       })),
     });
     state.statuses = [...reply.breakpoints];
+    if (settle()) await configure();
+  }
+  /** Each dot stands where the game stops, also when nothing runs at the cursor. */
+  function settle(): boolean {
+    const placed = new Map<string, DebugBreakpointSpec>();
+    let changed = false;
+    for (const point of state.breakpoints) {
+      const { column, ...place } = point;
+      const binding = state.statuses.find((row) => row.id === point.id)?.binding;
+      const reason = binding?.bound === false ? binding.reason : "";
+      let line = point.line;
+      if (reason === "non-executable-line")
+        line = statementLine(build.value, point.logic, line) ?? line;
+      if (line === point.line && (column === undefined || reason !== "no-statement-at-position")) {
+        placed.set(point.id, point);
+        continue;
+      }
+      changed = true;
+      const id = `${point.logic}:${line}`;
+      if (!placed.has(id)) placed.set(id, { ...place, id, line });
+    }
+    if (!changed) return false;
+    state.breakpoints = [...placed.values()];
+    input.remember?.(state.breakpoints, state.breakpointsDisabled);
+    return true;
   }
   let starting: Promise<void> | undefined;
   function start(): Promise<void> {
@@ -182,6 +231,9 @@ export function createWorkspaceDebug(input: {
   async function stop(): Promise<void> {
     if (state.epoch) await input.link.query("debugDetach", { epoch: state.epoch });
   }
+  function report(error: unknown): void {
+    state.error = error instanceof Error ? error.message : String(error);
+  }
   let waiting = false;
   /** Breakpoints act on the game that runs now. Without any, play is recorded in History again. */
   async function arm(): Promise<void> {
@@ -193,9 +245,7 @@ export function createWorkspaceDebug(input: {
   }
   /** The breakpoint is set; reading a large game for it must not hold up the next one. */
   function armSoon(): void {
-    void arm().catch((error: unknown) => {
-      state.error = error instanceof Error ? error.message : String(error);
-    });
+    void arm().catch(report);
   }
   async function toggle(logic: number, line: number, column?: number): Promise<void> {
     const id = `${logic}:${line}`;
@@ -298,6 +348,7 @@ export function createWorkspaceDebug(input: {
       pendingSources = undefined;
       const at = position.value;
       if (at) input.reveal(at);
+      if (settle()) void configure().catch(report);
     },
     start,
     resume,

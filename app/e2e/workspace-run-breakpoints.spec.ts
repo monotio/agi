@@ -216,3 +216,33 @@ test("a new breakpoint pauses the game that is running, without a restart", asyn
   await expect(page.getByTestId("workspace-pending")).toBeHidden();
   await expect(status).toContainText("Paused at first_room · LOGIC 1");
 });
+
+test("F9 anywhere on a line stops the game at it, or at the next line that runs", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await starterLogic(page);
+  const editor = page.getByTestId("workspace-logic-editor");
+  const status = page.getByTestId("workspace-debug-status");
+  const dots = editor.locator(".workspace-breakpoint");
+  const lines = (await runningWorkspaceDocument(page, "logic:1")).split("\n");
+  const lineOf = (text: string) => lines.findIndex((line) => line.includes(text)) + 1;
+  // This line runs in every cycle.
+  await findWorkspaceLogic(page, "get.posn(o0");
+  await page.keyboard.press("End");
+  await page.keyboard.press("F9");
+  await expect(status).toHaveText(`Paused at first_room · LOGIC 1, line ${lineOf("get.posn(o0")}`);
+  await findWorkspaceLogic(page, "get.posn(o0");
+  await page.keyboard.press("F9");
+  await expect(dots).toHaveCount(0);
+  await page.getByTestId("debug-stop").click();
+  await expect(status).toHaveCount(0);
+  // Nothing runs on a comment, so the dot goes to the line below it.
+  await findWorkspaceLogic(page, "// Reply to the commands");
+  await page.keyboard.press("F9");
+  await expect(status).toHaveText(
+    `Paused at first_room · LOGIC 1, line ${lineOf("// Reply to the commands") + 1}`,
+  );
+  await expect(dots).toHaveCount(1);
+  await reviewShot(page, "breakpoint-below-comment");
+});
