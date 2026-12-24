@@ -39,6 +39,7 @@ on a phone.
   Focus is remembered from one PICTURE to the next.
 - **Create with AI** starts on your own idea and gives the form back when a build
   fails.
+- Claude starts with Claude Opus 5.6. A Claude model you saved before stays.
 - The Agent chat offers requests that fit the open game, says when a change waits
   for **Apply**, and says what to do when a task stops.
 - A reply that crosses the budget is used before the Agent pauses.
