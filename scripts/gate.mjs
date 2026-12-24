@@ -180,6 +180,9 @@ async function main() {
         }))
     : all;
 
+  // Results kept by earlier runs save lanes time. The gate checks every file afresh.
+  for (const kept of ["tsc", "knip", "eslint.json", "prettier.json"])
+    rmSync(`node_modules/.cache/${kept}`, { recursive: true, force: true });
   const before = inputs();
   const id = before.commit.slice(0, 12);
   const folder = `.local/gate/${id}`;

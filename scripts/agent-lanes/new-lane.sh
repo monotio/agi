@@ -92,6 +92,16 @@ NODE
     return 1
   fi
   mv "$tmp" "$worktree/node_modules"
+  # ESLint and Prettier name the checked files by their full path in the caches that came along.
+  node - "$root" "$worktree" <<'NODE'
+const { existsSync, readFileSync, writeFileSync } = require("node:fs");
+const [from, to] = process.argv.slice(2);
+for (const name of ["eslint.json", "prettier.json"]) {
+  const file = `${to}/node_modules/.cache/${name}`;
+  if (existsSync(file))
+    writeFileSync(file, readFileSync(file, "utf8").replaceAll(`"${from}/`, `"${to}/`));
+}
+NODE
 }
 
 [ "$#" -ge 1 ] && [ "$#" -le 2 ] || fail 'Usage: new-lane.sh <name> [base]'

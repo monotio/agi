@@ -46,6 +46,7 @@
     "skills:sync": "node scripts/sync-skills.mjs",
     "skills:check": "node scripts/sync-skills.mjs --check",
     "skills:extract-context": "node .claude/skills/ask-expert/scripts/extract-context.mjs",
+    "test:changed": "node scripts/changed-tests.mjs",
     "test:docs": "node --import ./test/no-network.ts --test --test-reporter=./scripts/test-reporter.mjs --experimental-strip-types test/docs.test.ts test/doc-citations.test.ts test/public-provenance.test.ts test/repository-policy.test.ts app/test/vocabulary-copy.test.ts",
     "test:skills": "node --import ./test/no-network.ts --test --test-reporter=./scripts/test-reporter.mjs \".claude/skills/**/scripts/*.test.mjs\"",
     "test:app": "node --import ./test/no-network.ts --test --test-reporter=./scripts/test-reporter.mjs --experimental-strip-types \"app/test/*.test.ts\"",
@@ -73,8 +74,8 @@
     "eval:replay": "node --import ./test/no-network.ts --test --test-reporter=./scripts/test-reporter.mjs --experimental-strip-types \"evals/tests/**/*.test.ts\"",
     "eval": "npm --prefix evals run eval --",
     "language-server": "node --experimental-strip-types scripts/agi-language-server.ts",
-    "lint": "eslint . --max-warnings 0 --cache --cache-strategy content --cache-location node_modules/.cache/eslint/",
-    "lint:dead": "knip",
+    "lint": "eslint . --max-warnings 0 --cache --cache-strategy content --cache-location node_modules/.cache/eslint.json",
+    "lint:dead": "knip --cache",
     "lint:deps": "node scripts/lint-deps.mjs",
     "mutation": "stryker run",
     "mutation:test": "node --import ./test/no-network.ts --test --experimental-strip-types \"test/picture*.test.ts\" \"test/studio*.test.ts\"",
@@ -82,7 +83,7 @@
     "lint:tokens": "node scripts/check-design-tokens.mjs",
     "lint:ast": "node scripts/check-ast-grep-suppressions.mjs && ast-grep scan -c .ast-grep/sgconfig.yml --error && ast-grep test -c .ast-grep/sgconfig.yml",
     "format": "prettier --write .",
-    "format:check": "prettier --check --cache --cache-strategy content ."
+    "format:check": "prettier --check --cache --cache-strategy content --cache-location node_modules/.cache/prettier.json ."
   },
   "overrides": {
     "typed-rest-client": {

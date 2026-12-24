@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -89,7 +97,9 @@ test("the last line says when files were not committed, and an edit during the r
   try {
     cpSync(join(root, "scripts/gate.mjs"), join(cwd, "scripts/gate.mjs"));
     cpSync(join(root, "scripts/rework.mjs"), join(cwd, "scripts/rework.mjs"));
-    writeFileSync(join(cwd, ".gitignore"), ".local\n");
+    writeFileSync(join(cwd, ".gitignore"), ".local\nnode_modules\n");
+    mkdirSync(join(cwd, "node_modules/.cache"), { recursive: true });
+    writeFileSync(join(cwd, "node_modules/.cache/eslint.json"), "[]");
     writeFileSync(join(cwd, "note.txt"), "committed\n");
     const edit = `node -e "require('fs').appendFileSync('note.txt', 'more')"`;
     const scripts = { check: "npm run lint && npm run edit", lint: "node -v", edit };
@@ -102,6 +112,8 @@ test("the last line says when files were not committed, and an edit during the r
     git("commit", "-q", "-m", "start");
     const clean = gate("lint");
     assert.match(clean.last!, /^Passed for [0-9a-f]{12}: lint\./);
+    // Lint, type and format results that an earlier run kept are not taken over.
+    assert.deepEqual(readdirSync(join(cwd, "node_modules/.cache")), []);
     writeFileSync(join(cwd, "note.txt"), "edited\n");
     const dirty = gate("lint");
     assert.equal(dirty.status, 0);

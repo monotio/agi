@@ -1,5 +1,6 @@
 {
   "extends": "./tsconfig.json",
+  "compilerOptions": { "tsBuildInfoFile": "../node_modules/.cache/tsc/app.tsbuildinfo" },
   "include": [
     "src/**/*.ts",
     "src/**/*.vue",

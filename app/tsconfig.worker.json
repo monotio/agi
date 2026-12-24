@@ -5,7 +5,8 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "lib": ["ES2024", "WebWorker"],
-    "types": []
+    "types": [],
+    "tsBuildInfoFile": "../node_modules/.cache/tsc/worker.tsbuildinfo"
   },
   "include": [
     "src/worker/engine.worker.ts",

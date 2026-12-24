@@ -829,6 +829,9 @@ test("new-lane.sh copies a matching primary node_modules install", () => {
       packages: { "node_modules/left-pad": dependency("1.0.0") },
     })}\n`,
   );
+  const cache = join("node_modules", ".cache", "eslint.json");
+  mkdirSync(join(repo, "node_modules", ".cache"));
+  writeFileSync(join(repo, cache), JSON.stringify([join(repo, "src", "a.ts"), "clean"]));
   const installs = join(sandbox, "installs.txt");
   rmSync(installs, { force: true });
   fakeNpm();
@@ -845,6 +848,11 @@ test("new-lane.sh copies a matching primary node_modules install", () => {
     "fast\n",
   );
   assert.equal(readFileSync(installs, "utf8"), `${repo}:ls --all --silent\n`);
+  // A lane starts with the lint results of the files it has in common with the primary checkout.
+  assert.deepEqual(JSON.parse(readFileSync(join(copied, cache), "utf8")), [
+    join(copied, "src", "a.ts"),
+    "clean",
+  ]);
 
   mkdirSync(join(repo, "node_modules", "extraneous"));
   writeFileSync(

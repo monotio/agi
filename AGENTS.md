@@ -36,6 +36,7 @@ npm run check                                 # types, lint, structure, engine +
 npm run gate                                  # everything before a push, with one result
 node --import ./test/no-network.ts --test --experimental-strip-types test/<file>.test.ts   # one engine test file
 npm run test:app                              # app unit tests
+npm run test:changed -- <base>                # only the unit tests that the changes since <base> can reach
 npm --prefix app run e2e -- e2e/<file>.spec.ts     # one browser spec
 npm --prefix app run build && npm run check:bundle # build and bundle boundaries
 ```

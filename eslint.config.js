@@ -93,7 +93,8 @@ export default defineConfig([
     name: "monotio_agi/browser-specs",
     files: ["app/e2e/**/*.ts", "app/production/**/*.ts"],
     languageOptions: {
-      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+      // No `tsconfigRootDir`: a folder in the settings would void the cache of a copied checkout.
+      parserOptions: { projectService: true },
     },
     rules: { "@typescript-eslint/no-floating-promises": "error" },
   },
