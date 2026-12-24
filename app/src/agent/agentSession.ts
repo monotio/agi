@@ -269,8 +269,9 @@ export class AgentSession implements AgentHandler {
     transcript: unknown[],
     sessionId: string | undefined,
     config = this.config,
+    keyRemoved = false,
   ): UnifiedConversation | null {
-    if (config.provider === "stub" || !config.apiKey.trim()) return null;
+    if (config.provider === "stub" || !(keyRemoved || config.apiKey.trim())) return null;
     return createLlmConversation({
       config,
       transcript,
@@ -289,6 +290,7 @@ export class AgentSession implements AgentHandler {
   private conversationFor(
     config: LlmConfig,
     conversation: UnifiedConversation | null,
+    keyRemoved: boolean,
   ): UnifiedConversation | null {
     const context = this.getProviderContext();
     const same = context.provider === config.provider && context.model === config.model;
@@ -303,19 +305,22 @@ export class AgentSession implements AgentHandler {
       ) ?? [],
       same ? (conversation?.getSessionId?.() ?? this.retainedSessionId) : undefined,
       config,
+      keyRemoved,
     );
   }
 
   /**
    * Give a paused room or new game new AI settings; its next request uses them. `commit` stores
-   * the settings, so a refused write leaves the pause as it was.
+   * the settings, so a refused write leaves the pause as it was. Settings without a key are
+   * refused, except when the person removed it: then the work waits until there is a new one.
    */
-  changeSettings(config: LlmConfig, commit?: () => void): void {
+  changeSettings(config: LlmConfig, commit?: () => void, keyRemoved = false): void {
     if (this.task.snapshot().status !== "paused")
       throw new Error("Wait for the current agent task to finish before changing AI settings.");
-    const next = this.conversationFor(config, this.conversation);
+    const next = this.conversationFor(config, this.conversation, keyRemoved);
     if (!next) throw new Error("Connect an API key in AI settings before using the agent.");
-    const outer = this.outerConversation && this.conversationFor(config, this.outerConversation);
+    const outer =
+      this.outerConversation && this.conversationFor(config, this.outerConversation, keyRemoved);
     commit?.();
     this.config = { ...config };
     this.conversation = next;
@@ -574,7 +579,9 @@ export class AgentSession implements AgentHandler {
 
   /** True for the deterministic stub or a provider client with a current key. */
   isConfigured(): boolean {
-    return this.stubFallback !== null || this.conversation !== null;
+    return (
+      this.stubFallback !== null || (this.conversation !== null && !!this.config.apiKey.trim())
+    );
   }
 
   /**

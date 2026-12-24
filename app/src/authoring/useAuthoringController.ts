@@ -205,7 +205,8 @@ export interface AuthoringController {
   stopAgent(): void;
   continueAgent(requestLimit?: number): void;
   discardAgent(): void;
-  updateAiConfig(config: LlmConfig, commit?: () => void): Promise<void>;
+  /** `keyRemoved` lets paused work keep waiting without a key; otherwise it needs one. */
+  updateAiConfig(config: LlmConfig, commit?: () => void, keyRemoved?: boolean): Promise<void>;
   /**
    * Persist files the running game already holds (Exit) with the session
    * describing them; the booted game follows. Rejects as stale when storage
@@ -828,7 +829,11 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
   }
 
   /** Apply shared AI settings to the next turn without replacing authored game state. */
-  async function updateAiConfig(config: LlmConfig, commit?: () => void): Promise<void> {
+  async function updateAiConfig(
+    config: LlmConfig,
+    commit?: () => void,
+    keyRemoved = false,
+  ): Promise<void> {
     const generation = requestGeneration;
     const game = getBootedGame();
     const currentSession = session;
@@ -879,7 +884,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     requireConfigOwner();
     const current = session;
     if (current?.task.snapshot().status === "paused") {
-      current.changeSettings(config, commit);
+      current.changeSettings(config, commit, keyRemoved);
       return;
     }
     let replacement: AgentSession;

@@ -1,7 +1,7 @@
 /**
- * BYOK LLM client supporting Anthropic (Claude Opus 5.5 / Sonnet 5.5 / Fable 5.2 / Haiku 5.5),
- * OpenAI (GPT-6.2 Sol / Astra / Terra / Luna), and Google Gemini (Gemini 4 Neon / Carbon /
- * Hydrogen) directly from the browser with prompt caching.
+ * BYOK LLM client supporting Anthropic (Claude Opus and Sonnet 5.6 and 5.5 / Fable 5.2 /
+ * Haiku 5.5), OpenAI (GPT-6.2 Sol / Astra / Terra / Luna), and Google Gemini (Gemini 4 Neon /
+ * Carbon / Hydrogen) directly from the browser with prompt caching.
  */
 import type { AgentRun } from "./agentRun.ts";
 import type { ToolDefinition } from "../../../src/agent/tools.ts";

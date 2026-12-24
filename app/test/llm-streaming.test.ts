@@ -316,11 +316,13 @@ for (const provider of ["openai", "anthropic"] as const) {
   });
 }
 
-test("Opus 5.5 and Sonnet 5.5 show their thinking between tool calls instead of going quiet", async (t) => {
-  // Opus 5.5 returns the notes it writes between tool calls as thinking
+test("Opus and Sonnet show their thinking between tool calls instead of going quiet", async (t) => {
+  // Opus and Sonnet return the notes they write between tool calls as thinking
   // blocks, empty unless a display is requested; the agent panel showed
   // nothing during long turns. The player opens that panel by choice.
   for (const [model, displayed] of [
+    ["claude-opus-5-6", true],
+    ["claude-sonnet-5-6", true],
     ["claude-opus-5-5", true],
     ["claude-sonnet-5-5", true],
     ["unlisted-model", false],
@@ -643,7 +645,8 @@ test("a Claude chat goes on after a release or a tool change: reasoning that no 
   const models = Object.keys(MODEL_CAPABILITIES).filter(
     (model) => MODEL_CAPABILITIES[model]!.provider === "anthropic",
   );
-  assert.ok(models.includes("claude-haiku-5-5"));
+  for (const model of ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"])
+    assert.ok(models.includes(model), model);
   for (const model of models) {
     await createAnthropicConversation({
       provider: "anthropic",
@@ -659,6 +662,43 @@ test("a Claude chat goes on after a release or a tool change: reasoning that no 
     assert.equal((thinking as { type?: string }).type, "adaptive");
     assert.match(betas, /thinking-binding-controls-2026-08-01/);
   }
+});
+
+test("reasoning that Claude cut off to decline a request is not sent again", async (t) => {
+  // https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/responses
+  const replies = [
+    {
+      stop_reason: "refusal",
+      stop_details: { type: "refusal", category: "general_harms" },
+      content: [
+        { type: "thinking", thinking: "", signature: "" },
+        { type: "text", text: "I will start" },
+        { type: "tool_use", id: "declined", name: "read_room", input: { room: 1 } },
+      ],
+    },
+    { stop_reason: "end_turn", content: [{ type: "text", text: "Here is a gate." }] },
+  ];
+  const sent: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    sent.push((JSON.parse(String(init.body)) as { messages: unknown }).messages);
+    return new Response(
+      providerSse("anthropic", { id: "r", type: "message", role: "assistant", ...replies.shift() }),
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  });
+  const conversation = createAnthropicConversation({
+    provider: "anthropic",
+    apiKey: "placeholder",
+    model: "claude-opus-5-6",
+  });
+  await assert.rejects(conversation.sendUserMessage("Build a trap."), /declined this request/);
+  assert.equal((await conversation.sendUserMessage("Build a gate.")).text, "Here is a gate.");
+  assert.deepEqual(
+    (sent[1] as { role: string; content: { type: string }[] }[]).map(({ role, content }) =>
+      typeof content === "string" ? content : [role, ...content.map((block) => block.type)],
+    ),
+    ["Build a trap.", ["assistant", "text", "tool_use"], ["user", "tool_result"], "Build a gate."],
+  );
 });
 
 test("a Claude reply that another model finished keeps the chat usable", async (t) => {

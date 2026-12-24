@@ -2404,10 +2404,15 @@ export function createWorkspaceAgent(options: Options) {
     return store.chats.find((chat) => chat.id === store.active)!;
   }
   const isPaused = () => activeRun?.snapshot().status === "paused";
-  /** Whether a paused edit task would go on with AI settings that are no longer the saved ones. */
+  /**
+   * Whether a paused edit task would go on with AI settings that are no longer the saved ones.
+   * A question goes on as it began, unless its key was removed.
+   */
   function settingsChanged(): boolean {
-    if (!runConfig || activeRequest?.capability !== "edit") return false;
+    if (!runConfig) return false;
     const now = options.config();
+    if (activeRequest?.capability !== "edit")
+      return !!runConfig.apiKey.trim() && !now.apiKey.trim();
     return (["provider", "model", "apiKey", "effort"] as const).some(
       (name) => now[name] !== runConfig![name],
     );
