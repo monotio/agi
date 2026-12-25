@@ -352,6 +352,7 @@ for (const size of sizes) {
   test(`entry and header boxes ${size.width}${suites(size.width)}`, async ({ page }) => {
     await page.setViewportSize(size);
     await isolateStorage(page);
+    await agentAsksFirst(page);
     await page.goto("/");
     await configureAi(page, { provider: "stub" });
     await shot(page, `home-${size.width}`);
