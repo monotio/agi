@@ -131,7 +131,7 @@ your changes in it.
 
 One tab at a time has a game open. When you open it in another tab, the first tab saves its unsaved
 edits and closes the game, and the new tab opens it with all of them. A task in the Agent chat
-pauses, and **Continue** goes on with it in the new tab. The first tab still shows its text and
+pauses, and **Continue** resumes it in the new tab. The first tab still shows its text and
 cannot change it. **Take back** opens the game in that tab again, as it was last saved. If the first
 tab cannot save an edit, it keeps showing it. **Take back** then offers **Download unsaved edits**
 and **Retry**. Home can rename a game, or change its computer profile or room setting, once no
@@ -284,7 +284,7 @@ selected room and Launch; **F5** runs the same action, or continues while paused
 - **Disable breakpoints**, in the Breakpoints panel or the Launch menu, lets runs pass them. Both
   settings are saved per project, so a game you open in Create stops at its breakpoints again. The
   dots are grey rings while breakpoints are disabled.
-- While a breakpoint can stop the game, the timeline under the game does not record. It goes on when
+- While a breakpoint can stop the game, the timeline under the game does not record. It resumes when
   breakpoints are cleared or disabled.
 
 Stopped runs show their exact running source. **Update** waits until you continue; **Update and restart room** starts a fresh room entry at once.

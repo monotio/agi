@@ -898,7 +898,7 @@ export function useWorkspaceSession(input: {
               : restarted
                 ? `Updated · ${roomName} restarted`
                 : deferred
-                  ? "Updated · applies when the game goes on"
+                  ? "Updated · applies when the game resumes"
                   : waiting
                     ? "Updated · applies after this message"
                     : "Updated · kept your place";

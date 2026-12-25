@@ -18,7 +18,7 @@ covers storage and data flow.
 
 You can change AI settings at any time, also while the agent works. The current task keeps its model
 and effort; the next one uses the new ones, and so does a paused task that changes your game when
-you choose **Continue**. With a new key the same conversation goes on; a new model starts from a
+you choose **Continue**. With a new key the same conversation resumes; a new model starts from a
 summary of it, and the earlier chat stays in the list. When a newer model takes the place of the one
 you chose, yours stays in the menu until you choose another.
 Claude starts with Claude Opus 5.6. It and Claude Fable 5.2 are available only to accounts where

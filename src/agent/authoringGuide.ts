@@ -205,7 +205,7 @@ if (greatern(v40, 0)) {
     print("BOOM!");
   }
 }`,
-    how: "A room's LOGIC runs about ten times a second. `v40` counts down from 50 by one each time, so this waits five seconds while the game goes on.",
+    how: "A room's LOGIC runs about ten times a second. `v40` counts down from 50 by one each time, so this waits five seconds while the game keeps running.",
   },
   {
     title: "Walk the hero in a scene",
@@ -225,7 +225,7 @@ if (isset(f41)) {
     title: "Tell a story on a black screen",
     topic: "text-and-captions",
     needs:
-      "A new room for the story, with this as its whole LOGIC, and a door or `new.room` in another room that leads to it. The game goes on in Room 2.",
+      "A new room for the story, with this as its whole LOGIC, and a door or `new.room` in another room that leads to it. The game continues in Room 2.",
     code: `if (isset(new_room)) {
   prevent.input();
   text.screen();
