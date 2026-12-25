@@ -47,14 +47,26 @@ function setup({
   });
   let plan = createDebugBreakpointPlan({ build: compiled.build });
   const requests: { type: WorkerQueryType; extra: Record<string, unknown> }[] = [];
+  let attached = false;
   const link = createExecutionDebugLink((async (type, extra) => {
     requests.push({ type, extra: structuredClone(extra ?? {}) });
+    if (type === "debugDetach") {
+      attached = false;
+      // The worker lets go as it reads the request; the page hears of it later.
+      await setImmediate();
+      link.handle({ type: "debugDetached", epoch: 1 } as Extract<
+        WorkerControl,
+        { type: "debugDetached" }
+      >);
+    }
     if (type === "debugAttach") {
+      attached = true;
       if (leaveDuringAttach) creating = false;
       plan = createDebugBreakpointPlan({ build: compiled.build });
       return { epoch: 1, buildId: compiled.build.identity.buildId };
     }
     if (type === "debugConfigure") {
+      if (!attached) throw new Error("the debugger is not attached");
       plan.configure({
         revision: extra!["revision"] as number,
         breakpoints: extra!["breakpoints"] as readonly DebugBreakpointSpec[],
@@ -158,6 +170,7 @@ test("disabling breakpoints preserves their locations and disables the worker pl
     { id: "0:2", enabled: false, logic: 0, line: 2, mode: "statement" },
   ]);
   await h.debug.setDisabled(false);
+  await setImmediate();
   assert.equal(
     (
       h.requests.findLast((r) => r.type === "debugConfigure")?.extra["breakpoints"] as {
@@ -259,6 +272,27 @@ test("breakpoint changes made faster than the game answers all count, in their o
   await Promise.all(changes);
   assert.deepEqual(lines(), [2, 3]);
   assert.equal(steps, 0);
+  h.debug.dispose();
+});
+
+test("a breakpoint set while the game lets go of the last one is kept and stops it", async () => {
+  const h = setup();
+  await h.debug.runNext(() => h.debug.toggle(0, 2));
+  await setImmediate();
+  await h.debug.runNext(() => h.debug.toggle(0, 2));
+  assert.equal(h.requests.at(-1)?.type, "debugDetach");
+  await h.debug.runNext(() => h.debug.toggle(0, 2));
+  await setImmediate();
+  assert.equal(h.debug.state.error, "");
+  assert.deepEqual(
+    h.debug.state.breakpoints.map((point) => point.line),
+    [2],
+  );
+  assert.equal(h.requests.at(-1)?.type, "debugConfigure");
+  assert.deepEqual(
+    (h.requests.at(-1)!.extra["breakpoints"] as { line: number }[]).map((point) => point.line),
+    [2],
+  );
   h.debug.dispose();
 });
 

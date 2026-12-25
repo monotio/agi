@@ -152,6 +152,7 @@ export function createWorkspaceDebug(input: {
     return build.value?.logics.find((row) => row.num === logic)?.authored;
   }
   async function configure(): Promise<void> {
+    await letGo();
     if (!state.epoch) return;
     const reply = await input.link.query("debugConfigure", {
       epoch: state.epoch,
@@ -195,6 +196,7 @@ export function createWorkspaceDebug(input: {
     }));
   }
   async function attach(): Promise<void> {
+    await letGo();
     if (input.current?.() === false) return;
     if (state.epoch) return;
     capture();
@@ -230,8 +232,16 @@ export function createWorkspaceDebug(input: {
     // The last breakpoint may have gone while the game was paused.
     if (action === "continue") await arm();
   }
+  let leaving: Promise<unknown> | undefined;
   async function stop(): Promise<void> {
-    if (state.epoch) await input.link.query("debugDetach", { epoch: state.epoch });
+    if (!state.epoch) return;
+    await (leaving ??= input.link.query("debugDetach", { epoch: state.epoch }).finally(() => {
+      leaving = undefined;
+    }));
+  }
+  /** A run that is being let go of refuses breakpoints, so they wait and go to the next one. */
+  async function letGo(): Promise<void> {
+    await leaving?.catch(() => {});
   }
   function report(error: unknown): void {
     state.error = error instanceof Error ? error.message : String(error);
