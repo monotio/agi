@@ -48,9 +48,10 @@ async function seedOwnedGame(
   key: string,
   title: string,
   imported = true,
+  colour = 1,
 ): Promise<void> {
   const game = createContainer();
-  game.putResource("picture", 1, new Uint8Array([0xf0, 1, 0xf8, 0, 0, 0xff]));
+  game.putResource("picture", 1, new Uint8Array([0xf0, colour, 0xf8, 0, 0, 0xff]));
   game.putResource(
     "logic",
     0,
@@ -496,4 +497,31 @@ test("Home's main button continues the game used last, also one made but never p
   // A change to the played game is using it, too.
   await seedOwnedGame(page, "given", "Given");
   await expect(button).toHaveText("Continue Given");
+});
+
+test("Home continues a person's own game that was played and then changed", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const button = page.getByTestId("intro-primary");
+  const hero = page.getByTestId("home-continue");
+  await seedOwnedGame(page, "changed", "Changed", false);
+  const card = savedGameCard(page, "Changed");
+  await card.getByTestId("btn-resume-cached").click();
+  await expect(page.getByTestId("input-line")).toBeVisible();
+  await waitForAutosaveAfter(page, 0);
+  await page.getByTestId("btn-exit").click();
+  await expect(button).toHaveText("Continue Changed");
+  await expect(hero.getByText("Autosaved")).toBeVisible();
+
+  await seedOwnedGame(page, "changed", "Changed", false, 4);
+  await expect(button).toHaveText("Continue Changed");
+  await expect(hero).toContainText("Edited just now");
+  // Both cards show the game as it is now, not the screen that was played.
+  await expect(hero.getByRole("img", { name: "Changed, first room" })).toBeVisible();
+  await expect(card).toContainText("Updated · starts fresh");
+  await expect(card.getByRole("img", { name: "Changed, first room" })).toBeVisible();
+  await reviewShot(page, "home-continue-changed-1280");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await reviewShot(page, "home-continue-changed-390");
+  await button.click();
+  await expect(page.getByRole("radio", { name: "Create", exact: true })).toBeChecked();
 });

@@ -104,7 +104,8 @@ const image = computed<CardImage | undefined>(() => {
     };
   const opening = game.library?.preview;
   if (opening) return { src: opening, alt: `${title.value} opening room`, kind: "opening" };
-  if (rawAutosave.value?.preview)
+  // An own game shows its first room as it is now, never a screen from before a change.
+  if (rawAutosave.value?.preview && !own.value)
     return {
       src: rawAutosave.value.preview,
       alt: `${title.value} preview`,

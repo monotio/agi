@@ -4,7 +4,7 @@ import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
  * The top of the Home screen: the wordmark, one line about the app and two
  * calls to action, beside a "Continue" card. The primary action continues the
  * game used last: one that was played, from its autosave, whose preview the
- * card shows, or one that was made here and never played, in Create. Without
+ * card shows, or one that was made or changed here since, in Create. Without
  * either it plays the tutorial and the card shows the tutorial's opening screen.
  * When the last game ended by quitting, one line says so, with Play again and,
  * if it saved progress before the quit, Continue — which is the primary
@@ -103,17 +103,14 @@ const last = computed(() => {
   };
 });
 
-/** The newest game made here and never played, unless the last game played was used after it. */
+/** The newest game made here, unless the last game played was used after it. */
 const made = computed(() => {
-  const game = savedGames.value.find((entry) => {
-    const progress = savedProgress(entry.projectId);
-    return (
+  const game = savedGames.value.find(
+    (entry) =>
       isOwnGame(entry) &&
       !isUnreadable(entry.projectId) &&
-      progress.status === "ready" &&
-      progress.autosave === null
-    );
-  });
+      savedProgress(entry.projectId).status === "ready",
+  );
   if (!game) return undefined;
   const editedAt = Date.parse(game.authoredAt);
   if (last.value && !(editedAt > last.value.usedAt)) return undefined;
