@@ -45,6 +45,7 @@ import { resourceSetHint } from "../../src/agent/authoringState.ts";
 import type { HistoryBoot } from "../../src/agent/history.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";
 import type { AwaitPatchedFn } from "../src/engine/workerQueries.ts";
+import type { WorkerInbound } from "../src/worker/workerProtocol.ts";
 
 installWebLocksFixture();
 
@@ -1746,6 +1747,148 @@ test("buildRoomFromMap refuses when the stored project moved mid-build", async (
   assert.equal(game.files, files);
   await clearCachedGame(projectId);
 });
+
+for (const source of ["own", "catalog"] as const)
+  test(`a finished World map room that storage refuses waits, and only Discard loses it (${source} game)`, async (t) => {
+    installLocalStorageMock(t);
+    const projectId = testProjectId(`map-room-refused-${source}`);
+    const files = createTestFiles();
+    const revision = await gameRevision(files);
+    await saveAuthoredGame(projectId, {
+      title: "Map room",
+      provider: "stub",
+      model: "test-model",
+      files,
+      words: [],
+      roomGeneration: true,
+      ...(source === "catalog"
+        ? {
+            library: {
+              version: 1,
+              revision,
+              source: "catalog" as const,
+              validation: { status: "ready" as const, message: "Ready" },
+            },
+          }
+        : {}),
+    });
+    let game: BootedGame = {
+      installed: false,
+      projectId,
+      title: "Map room",
+      revision,
+      files,
+      words: [],
+    };
+    const ui = {
+      roomGeneration: null as RoomGenerationUiState | null,
+      phase: "running" as const,
+      powerUp: createMockPowerUp(),
+      agentTask: null,
+      agentLog: [],
+      profile: "2.936",
+      worldTick: 0,
+      planDurableRev: "",
+    };
+    const running = openContainer(new Map(Object.entries(files)));
+    const worker = {
+      postMessage(message: WorkerInbound) {
+        if (message.type === "patchMetadata")
+          for (const name of ["WORDS.TOK", "OBJECT", "TESTS.JSON"] as const)
+            if (message.files[name]) running.putFile(name, message.files[name]);
+        if (message.type === "patch")
+          for (const { kind, num, payload } of message.resources)
+            running.putResource(kind, num, payload);
+      },
+    } as unknown as Worker;
+    const holds = new Set<string>();
+    const controller = useAuthoringController({
+      state: ui,
+      getWorker: () => worker,
+      query: async <T>(type: string) =>
+        (type === "exportFiles"
+          ? Object.fromEntries(running.files)
+          : type === "state"
+            ? { room: 1 }
+            : []) as T,
+      logAgent: () => {},
+      readFrames: async () => [],
+      pauseEngine: (owner) => holds.add(owner),
+      resumeEngine: (owner) => holds.delete(owner),
+      getBootedGame: () => game,
+      setBootedGame: (next) => {
+        game = next!;
+      },
+      flushAutosave: async () => {},
+      getAutosaveWrite: async () => true,
+      clearAutosave: () => {},
+      awaitPatched: ackPatch,
+      configForGame: (_p, config) => config,
+      getLlmConfig: () => mockConfig,
+    });
+    const author = await controller.getOrCreateSession(game, mockConfig);
+    const handle = author.handle.bind(author);
+    let asked = 0;
+    author.handle = (...args) => {
+      asked++;
+      return handle(...args);
+    };
+    const storageRefuses = (refuses: boolean) => {
+      if (refuses)
+        records.set = () => {
+          throw new DOMException("Full storage", "QuotaExceededError");
+        };
+      else Reflect.deleteProperty(records, "set");
+    };
+    t.after(() => storageRefuses(false));
+    const waits = async () => {
+      await waitUntil(() => !!ui.roomGeneration?.error, "the finished room never waited");
+      assert.equal(
+        ui.roomGeneration?.error,
+        "Browser storage could not save the room. Retry or stop.",
+      );
+      assert.equal(controller.unsavedRoom(), "waiting");
+      assert.deepEqual([...holds], ["mapBuild"], "the game stands still");
+      // Neither the game nor the plan the map edits holds a room that is not saved.
+      assert.equal(running.getResource("logic", 2), null);
+      assert.equal(author.state.container.getResource("logic", 2), null);
+    };
+
+    storageRefuses(true);
+    const discarded = controller.buildRoomFromMap(2, 1, []);
+    await waits();
+    controller.stopRoomGeneration();
+    await discarded;
+    assert.equal(controller.unsavedRoom(), null);
+    assert.equal(holds.size, 0);
+    assert.equal(asked, 1);
+    storageRefuses(false);
+    assert.equal(await controller.persistSessionState(), true, "the plan saves without the room");
+    assert.equal(await gameRevision((await loadAuthoredGame(projectId))!.files), revision);
+
+    storageRefuses(true);
+    const built = controller.buildRoomFromMap(2, 1, []);
+    await waits();
+    assert.equal(asked, 2);
+    const refused = ui.roomGeneration;
+    controller.retryRoomGeneration();
+    await waitUntil(() => refused?.error === "", "Retry never started");
+    await waits();
+    storageRefuses(false);
+    controller.retryRoomGeneration();
+    await built;
+    assert.equal(asked, 2, "Retry saves the finished room and never asks the model again");
+    assert.equal(controller.unsavedRoom(), null);
+    assert.equal(holds.size, 0);
+    assert.ok(running.getResource("logic", 2), "the running game holds the room");
+    assert.ok(author.state.container.getResource("logic", 2), "the session holds the room");
+    assert.equal(game.projectId === projectId, source === "own", "a catalog game becomes a copy");
+    const stored = (await loadAuthoredGame(game.projectId!))!;
+    assert.ok(openContainer(new Map(Object.entries(stored.files))).getResource("logic", 2));
+    assert.equal(game.revision, await gameRevision(stored.files));
+    await clearCachedGame(projectId);
+    if (game.projectId !== projectId) await clearCachedGame(game.projectId!);
+  });
 
 for (const when of ["before the turn", "mid-turn"] as const) {
   test(`a room written mid-play is refused when the stored project moved ${when}`, async (t) => {

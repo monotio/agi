@@ -722,6 +722,8 @@ export function useEngine(
         confirmedRevision?: string;
       }
     | undefined;
+  /** A World map room in the making. A project that opens waits for it, as for a walked room. */
+  let mapBuild: Promise<void> | undefined;
 
   function playRoomFor(game: BootedGame, worker: Worker | null) {
     return playRoom?.game === game && playRoom.worker === worker ? playRoom : undefined;
@@ -809,6 +811,7 @@ export function useEngine(
       if (loadingSession?.epoch === epoch) loadingSession = undefined;
       const room = playRoomFor(game, worker);
       if (room?.pending) await room.pending;
+      await mapBuild;
       if (!current()) {
         applySessionMode(stepSessionMode(sessionMode, { type: "abortSessionOpen", epoch }));
         return { status: "stale" };
@@ -1870,10 +1873,19 @@ export function useEngine(
           resumeWalkthrough: walkthrough.resumeWalkthrough,
           onWorldEdited: () =>
             loadAuthoringController().then((controller) => controller.persistSessionState()),
-          buildRoomFromMap: (room, from, notes, exitName) =>
-            loadAuthoringController().then((controller) =>
-              controller.buildRoomFromMap(room, from, notes, exitName),
-            ),
+          buildRoomFromMap: async (room, from, notes, exitName) => {
+            // A project that is opening takes the room, so it comes first.
+            const opening = currentSessionState();
+            if (opening.phase === "opening") await opening.task;
+            const built = Promise.withResolvers<void>();
+            mapBuild = built.promise;
+            try {
+              const controller = await loadAuthoringController();
+              await controller.buildRoomFromMap(room, from, notes, exitName);
+            } finally {
+              built.resolve();
+            }
+          },
         }),
       );
       if (engineDisposed || !nextRoomMap)

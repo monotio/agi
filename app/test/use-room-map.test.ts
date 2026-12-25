@@ -818,13 +818,19 @@ test("a build that pauses hands the bubble's place to its card, also when the ma
   map.closeMap();
   assert.equal(state.powerUp.open, false);
 
-  // Continue, and the room cannot be saved: the closed map leaves it to the bubble to say so.
-  state.agentTask = { status: "running" } as EngineState["agentTask"];
-  build.reject(new Error("Browser storage could not save the room."));
+  // Continue, and the finished room cannot be saved: it waits on the same card for Retry.
+  state.agentTask = { status: "idle" } as EngineState["agentTask"];
+  assert.equal(map.buildWaits.value, false);
+  state.roomGeneration = { room: 2, busy: false, error: "Not saved." };
+  assert.equal(map.buildWaits.value, true);
+
+  // A build that ends with an error has no card: the closed map leaves it to the bubble to say so.
+  state.roomGeneration = null;
+  build.reject(new Error("The running game could not load the room."));
   await building;
   assert.equal(state.powerUp.open, true);
   assert.equal(state.powerUp.busy, false);
-  assert.match(state.powerUp.error, /could not save the room/);
+  assert.match(state.powerUp.error, /could not load the room/);
 });
 
 test("live edits commit through the session's revision check", async () => {
