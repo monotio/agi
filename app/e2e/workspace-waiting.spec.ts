@@ -103,7 +103,7 @@ for (const [width, height] of [
   });
 }
 
-test("keep-playing Update settles during a message and Restart clears the old continuation @webkit-desktop", async ({
+test("Update leaves a message open for a change it does not show, and restarts the room for its new text @webkit-desktop", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -128,22 +128,22 @@ test("keep-playing Update settles during a message and Restart clears the old co
   });
   await expect.poll(() => screenText(page)).toContain("Message before update");
   await open(page, "part-room:1:logic");
-  const source = await runningWorkspaceDocument(page, "logic:1");
-  await focusWorkspaceLogic(page);
-  await page.keyboard.press("ControlOrMeta+a");
-  await page.keyboard.insertText(source.replace("Message before update", "Message after update"));
-  await page.keyboard.press("Escape");
-  await workspaceSaved(page);
-  await page.getByTestId("workspace-update-menu").click();
-  const keep = page.getByRole("menuitem", { name: "Update and keep playing", exact: true });
-  await expect(keep).toBeVisible();
-  await keep.click();
+  const source = `${await runningWorkspaceDocument(page, "logic:1")}\nif (isset(f231)) { set(f232); }\n`;
+  const write = async (text: string) => {
+    await focusWorkspaceLogic(page);
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.insertText(text);
+    await page.keyboard.press("Escape");
+    await workspaceSaved(page);
+    await page.getByTestId("workspace-update").click();
+  };
+  await write(source);
   await expect(page.getByTestId("workspace-updated")).toBeVisible();
   await expect(page.getByTestId("workspace-updated")).toContainText(
     "Updated · applies after this message",
   );
   await expect(page.getByTestId("workspace-pending")).toBeHidden();
   expect(await screenText(page)).toContain("Message before update");
-  await page.getByTestId("workspace-update").click();
+  await write(source.replace("Message before update", "Message after update"));
   await expect.poll(() => screenText(page)).toContain("Message after update");
 });

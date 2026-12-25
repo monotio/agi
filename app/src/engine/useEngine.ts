@@ -859,6 +859,11 @@ export function useEngine(
           : {}),
         admission,
         current,
+        // An edit that waits for Continue waits here, so that Undo and Update can still run.
+        async boundary() {
+          await executionDebugLoader.peek()?.waitForContinue();
+          await new Promise<void>((resolve) => setTimeout(resolve, 50));
+        },
         ...createProjectPublication({
           getGame: () => game,
           setGame(next) {

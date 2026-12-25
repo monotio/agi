@@ -153,7 +153,7 @@ test("the drawing of a new thing belongs to its room before the update", async (
   await form.getByLabel("What is it called?", { exact: true }).fill("lamp");
   await form.getByRole("button", { name: "Add", exact: true }).click();
   await expect(page.getByRole("tab", { selected: true })).toContainText("lamp_view");
-  await expect(page.getByTestId("workspace-update")).toContainText("Meadow");
+  await expect(page.getByTestId("workspace-update")).toHaveAccessibleName("Update and play Meadow");
   await expect(page.getByText(/^Not used by/)).toBeHidden();
   await reviewShot(page, "item-other-room");
   await workspaceUpdated(page);

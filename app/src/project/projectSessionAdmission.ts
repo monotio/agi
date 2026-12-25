@@ -40,7 +40,7 @@ export interface ApplySessionEditOptions {
   readonly action?: ProjectHistoryAction | undefined;
   readonly preparedRoom?: boolean | undefined;
   readonly beforeCommit?: (() => void) | undefined;
-  readonly updateMode?: "keep" | "reenter" | undefined;
+  readonly updateMode?: "keep" | "reenter" | "update" | undefined;
   readonly launch?: RoomLaunchRequest | undefined;
   readonly reviewedRenumbering?: ReviewedRenumbering | undefined;
   readonly beforeRenumber?: readonly ProjectChange[] | undefined;
@@ -111,6 +111,7 @@ export function createProjectSessionAdmission(input: {
       compiled: ProjectDocumentsCompile,
       versions: { key: string; version: number }[],
       mode?: "keep",
+      launch?: RoomLaunchRequest,
     ): Promise<PreviewUpdateOutcome>;
     admitPreparedRoom?(
       compiled: ProjectDocumentsCompile,
@@ -306,10 +307,10 @@ export function createProjectSessionAdmission(input: {
       },
       admit: (compiled, documents) => {
         beforeCommit?.();
-        if (updateMode !== undefined) {
+        if (updateMode === "keep" || updateMode === "reenter") {
           const admit = updateMode === "reenter" ? input.admission.reenter : input.admission.admit;
           if (admit === undefined)
-            throw new Error("This game cannot restart its room. Use Update and keep playing.");
+            throw new Error("This game cannot restart its room. Choose Update.");
           return (async () => {
             if (prepareDrafts !== undefined) await prepareDrafts();
             let outcome: PreviewUpdateOutcome;
@@ -329,7 +330,7 @@ export function createProjectSessionAdmission(input: {
         }
         return preparedRoom && input.admission.admitPreparedRoom
           ? input.admission.admitPreparedRoom(compiled, documents)
-          : input.admission.admit(compiled, documents);
+          : input.admission.admit(compiled, documents, undefined, launch);
       },
     }).catch((cause: unknown) => {
       if (prepareDrafts !== undefined) renumberStore?.cancelRenumber();
@@ -345,7 +346,9 @@ export function createProjectSessionAdmission(input: {
     if (
       updateMode !== undefined &&
       (prepared.compiled === undefined ||
-        (outcome !== undefined && !["committed", "unchanged"].includes(outcome.status)))
+        (outcome !== undefined &&
+          !["committed", "unchanged"].includes(outcome.status) &&
+          !(updateMode === "update" && outcome.status === "deferred")))
     ) {
       if (prepareDrafts !== undefined) renumberStore?.cancelRenumber();
       input.setDiagnostics(prepared.diagnostics);
@@ -402,6 +405,7 @@ export function createProjectSessionAdmission(input: {
       ...(outcome?.status === "restartRequired" && outcome.reason
         ? { reason: restartReason(outcome.reason) }
         : {}),
+      restarted: outcome?.replacementRunToken !== undefined,
       diagnostics: prepared.diagnostics,
     };
   }
@@ -519,6 +523,7 @@ export function createProjectSessionAdmission(input: {
     apply,
     retryAdmission,
     activate,
+    /** Without a restart, the room (or the launch) starts only when the changes need it to. */
     update(
       changes: readonly ProjectChange[],
       restartRoom = false,
@@ -532,7 +537,7 @@ export function createProjectSessionAdmission(input: {
         apply({
           proposal: input.model.propose(input.model.capture(), "Update game", changes),
           metadata: { label: "Update game", origin: "logic", author: "creator", time: Date.now() },
-          updateMode: restartRoom ? "reenter" : "keep",
+          updateMode: restartRoom ? "reenter" : reviewedRenumbering ? "keep" : "update",
           launch,
           reviewedRenumbering,
           beforeRenumber,

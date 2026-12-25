@@ -153,12 +153,14 @@ export function useWorkspaceDebug(input: {
     if (debug.value) await debug.value.setDisabled(disabled);
     else remember(points, disabled);
   };
+  /** A breakpoint may stop the game. */
+  const breakpoints = () =>
+    !editor.breakpointsDisabled.value && points.some((point) => point.enabled);
   /** Without the debugger's files the game still updates; its breakpoints wait for a reload. */
   async function armRun(current: () => boolean): Promise<void> {
     if (loading) await loading.catch(() => {});
     if (retired || !current()) return;
-    const active = !editor.breakpointsDisabled.value && points.some((point) => point.enabled);
-    const controller = debug.value ?? (active ? await loadQuietly(current) : undefined);
+    const controller = debug.value ?? (breakpoints() ? await loadQuietly(current) : undefined);
     if (controller && !retired && current()) await controller.start();
   }
   watch(
@@ -227,5 +229,5 @@ export function useWorkspaceDebug(input: {
     editor.debugging.value = false;
     editor.debugStatus.value = "";
   });
-  return { debug, logicEditors, reveal, toggleBreakpoint, armRun };
+  return { debug, logicEditors, reveal, toggleBreakpoint, breakpoints, armRun };
 }

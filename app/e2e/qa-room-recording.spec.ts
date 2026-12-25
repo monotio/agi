@@ -136,8 +136,8 @@ for (const [width, height] of [
     }
     await expect(page.getByTestId("record-result")).toBeHidden();
     await shot(page, `restart-label-${width}`);
-    await expect(page.getByTestId("workspace-update")).toHaveText(
-      "Update and restart · From the beginning",
+    await expect(page.getByTestId("workspace-update")).toHaveAccessibleName(
+      "Update and restart from the beginning",
     );
     await page.getByTestId("workspace-update").click();
     await expect.poll(async () => (await textHook(page)).room).toBe(1);
@@ -220,7 +220,10 @@ test("a fresh-room notice uses the room's name", async ({ page }) => {
     world.rooms["1"] = { title: "Meadow", description: "A meadow.", exits: {} };
     await session.stage([
       { key: "world", content: JSON.stringify(world) },
-      { key: "picture:1", content: "vis 3\nfill 0,0\nend\n" },
+      {
+        key: "logic:1",
+        content: `if (isset(f5)) { set(f230); }\n${String(session.workingSnapshot().read("logic:1")!.content)}`,
+      },
     ]);
   });
   await page.getByTestId("workspace-update").click();

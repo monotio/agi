@@ -1730,7 +1730,7 @@ test("progress entry preparation returns not ready before a future admission bou
   }
 });
 
-test("a missing room restart names Update and keep playing", async () => {
+test("a missing room restart names Update", async () => {
   const documents = { "logic:0": "return;" };
   const compiled = compileProjectDocuments({
     files: Object.fromEntries(createContainer().files),
@@ -1763,7 +1763,7 @@ test("a missing room restart names Update and keep playing", async () => {
   try {
     await assert.rejects(
       session.update([{ key: "logic:0", content: "// Changed\nreturn;" }], true),
-      /Use Update and keep playing/,
+      /Choose Update\./,
     );
   } finally {
     session.dispose();

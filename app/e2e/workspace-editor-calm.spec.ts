@@ -245,8 +245,7 @@ test("a failed build can be repaired from its error notice", async ({ page }) =>
   await page.keyboard.insertText("return;");
   // Repair clears the new errors and the game builds cleanly again.
   await expect(problems).toHaveCount(0);
-  await page.getByTestId("workspace-update-menu").click();
-  await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
+  await page.getByTestId("workspace-update").click();
   await expect.poll(() => runningWorkspaceDocument(page, "logic:8")).toBe("return;");
   await expect(notice).toHaveCount(0);
 });

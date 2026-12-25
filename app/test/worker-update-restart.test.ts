@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   create,
+  DOCUMENTS,
   game,
   image,
   NEW_PICTURE,
@@ -206,4 +207,40 @@ for (const [what, launch] of own)
     h.cycles(3);
     assert.ok(h.segments()[0]!.end, "the next stretch starts from the game it left");
     assert.equal(picture(h.ctx), 4);
+  });
+
+// A room that draws a sign into its picture once, when it starts.
+const SIGN = {
+  ...DOCUMENTS,
+  "logic:1": DOCUMENTS["logic:1"]!.replace(
+    "  show.pic();",
+    "  load.view(3);\n  add.to.pic(3, 0, 0, 60, 100, 15, 4);\n  show.pic();",
+  ),
+  "view:3": JSON.stringify({
+    loops: [{ cels: [{ width: 4, height: 4, pixels: Array<number>(16).fill(12) }] }],
+  }),
+};
+for (const way of ["reenter", "ordinary"] as const)
+  test(`the timeline plays ${way === "reenter" ? "Update and restart" : "Update"} to the same game where a room draws a sign into its changed picture`, async (t) => {
+    const h = await create(t, { documents: SIGN });
+    // A key and some play first, so that the timeline has a middle point on each side.
+    h.send({ type: "key", code: 0x4800 });
+    h.tick(650);
+    h.update({ ...SIGN, "picture:1": NEW_PICTURE["picture:1"] }, restart(), way);
+    h.cycles(1);
+    const seen = () => h.ctx.run.engine!.getPictureSurface().visual[100 * 160 + 61];
+    assert.deepEqual([picture(h.ctx), seen()], [4, 12]);
+    assert.equal(h.ctx.run.engine!.vars[83], way === "reenter" ? 2 : 1, "times the room started");
+    h.tick(700);
+    const recorded = h.segments();
+    assert.equal(recorded.length, 1, "the timeline goes on in the same stretch");
+    const { anchors, events } = recorded[0]!;
+    const at = events.find(({ cause }) => cause.kind === "projectImage")!.seq;
+    assert.ok(anchors.some(({ seq }) => seq <= at) && anchors.some(({ seq }) => seq > at));
+    for (const anchor of [undefined, ...anchors.keys()]) {
+      const drive = replayHistorySegment(recorded[0]!, anchor === undefined ? {} : { anchor });
+      assert.deepEqual([drive.error, drive.diverged, drive.incompatible], [null, null, null]);
+      assert.deepEqual(game(drive.ctx), game(h.ctx));
+      assert.deepEqual(image(drive.ctx), image(h.ctx));
+    }
   });

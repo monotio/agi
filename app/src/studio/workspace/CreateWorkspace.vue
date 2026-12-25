@@ -155,6 +155,7 @@ const {
   logicEditors,
   reveal: revealDebug,
   toggleBreakpoint,
+  breakpoints,
   armRun,
 } = useWorkspaceDebug({
   creating: () => props.creating,
@@ -163,6 +164,7 @@ const {
   snapshot: project.snapshot,
   profile: () => profile.value.id,
 });
+updateHooks.breakpoints = breakpoints;
 updateHooks.armRun = armRun;
 updateHooks.debugStopped = () => !!debug.value?.stopped.value;
 const parts = useWorkspaceParts({

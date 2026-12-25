@@ -194,14 +194,11 @@ test.describe("Play continuation", () => {
       );
       if (result.status !== "committed") throw new Error(result.status);
     });
+    // The room no longer shows its message when it starts, so Play starts it again.
     await page.getByRole("radio", { name: "Play", exact: true }).click();
-    const notice = page.getByTestId("return-notice");
-    await expect(notice).toContainText("LOGIC 1 changed");
-    await expect(page.getByRole("radio", { name: "Create", exact: true })).toHaveAttribute(
-      "aria-checked",
-      "true",
+    await expect(page.getByTestId("return-note")).toHaveText(
+      "Home started fresh with your changes.",
     );
-    await notice.getByRole("button", { name: "Restart", exact: true }).click();
     await expect(page.getByRole("radio", { name: "Play", exact: true })).toHaveAttribute(
       "aria-checked",
       "true",

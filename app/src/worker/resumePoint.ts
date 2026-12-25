@@ -1,22 +1,21 @@
 import { Engine } from "../../../src/runtime/engine.ts";
 import { openContainer } from "../../../src/container/container.ts";
-import { decodeHostImage, decodeSave } from "../../../src/runtime/persistence.ts";
 import { fingerprintMatchesRecorded } from "./releasedHostImage.ts";
-import { fnv1a32 } from "../../../src/runtime/hash.ts";
 import {
   HISTORY_FINGERPRINT_VERSION,
   historyBootSemantic,
   stampBoot,
   type HistoryBoot,
 } from "../../../src/agent/history.ts";
+import type { GameContainer } from "../../../src/types.ts";
 import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
-import { stageDictionary } from "../../../src/runtime/previewAdmission.ts";
-import { prepareRoomLaunch, runRoomLaunch } from "./roomLaunch.ts";
+import { filesIdentical, stageDictionary } from "../../../src/runtime/previewAdmission.ts";
+import { compareRoomStart } from "./roomArrival.ts";
+import { detachedEngine, enterFrom, prepareRoomLaunch, runRoomLaunch } from "./roomLaunch.ts";
 import { detachedHost, replaceRun, type PreparedRun } from "./runSession.ts";
 import { newRunSession } from "./runState.ts";
 import { configureSessionTiming } from "./session.ts";
 import { createHistory } from "./history.ts";
-import { commitRoomReentry } from "./hostRequests.ts";
 import { roomResourcesChanged } from "./roomChange.ts";
 import { UnbuiltRoomError } from "./gameStop.ts";
 import type { CreateProgress, WorkerContext } from "./context.ts";
@@ -80,6 +79,7 @@ export function enterCreateRun(ctx: WorkerContext): void {
   // stays such a one until Play has run a cycle from it.
   const stuck = gameStuck(ctx) || ctx.run.autosave.heldCycle === ctx.run.cycle.cycleCount;
   const returnPoint = ctx.fns.historySnapshot(unstarted, !unstarted, stuck);
+  const { held } = ctx.run.progress;
   let progress: CreateProgress;
   if (returnPoint) {
     ctx.fns.autosave(true);
@@ -96,6 +96,12 @@ export function enterCreateRun(ctx: WorkerContext): void {
       tick: ctx.run.cycle.tickCount,
       room: engine.vars[0]!,
     };
+  } else if (
+    held?.engine === engine &&
+    held.message === engine.modalSerial &&
+    held.progress.cycle === ctx.run.cycle.cycleCount
+  ) {
+    progress = held.progress;
   } else {
     if (!stuck) throw new Error("Continue the game, then open Create.");
     // A text screen or a window left up keeps no moment, and this game cannot go on to one.
@@ -113,7 +119,23 @@ export function enterCreateRun(ctx: WorkerContext): void {
   ctx.previewVisitSerial++;
 }
 
-/** Adopt the captured continuation on committed files, or an exact historical image. */
+/** Name a loaded part that the committed files no longer have. */
+function removedPart(moment: Engine, current: GameContainer): string | undefined {
+  const { viewCache, sound } = moment.captureReplayState(true);
+  for (const [kind, nums] of [
+    ["view", viewCache.loaded],
+    ["sound", sound ? [sound.num] : []],
+  ] as const)
+    for (const num of nums)
+      if (!current.getResource(kind, num)) return `${kind.toUpperCase()} ${num} was removed.`;
+  return undefined;
+}
+
+/**
+ * Adopt the captured continuation on committed files, or an exact historical image. The moment
+ * always opens on the files it was captured with; the committed files then go in where it stands.
+ * For Play, a room that starts differently on them starts again; the result says so.
+ */
 export function adoptResumePoint(
   ctx: WorkerContext,
   boot: HistoryBoot,
@@ -124,31 +146,24 @@ export function adoptResumePoint(
     tick?: number;
     debug?: boolean;
     returnToPlay?: boolean;
-    /**
-     * Restore the moment on the files it was captured with, then enter its
-     * room on the current ones: for a picture whose replay names parts the
-     * edited files no longer have, when the room's own parts changed.
-     */
-    freshEntry?: boolean;
     from?: { segment: string; seq: number; tick: number } | null;
   },
 ): boolean {
   if (!ctx.run.owner.active) throw new Error("Take back to play this game.");
-  const recordedFiles = new Map(
-    Object.entries(boot.files).map(([name, data]) => [name, base64ToBytes(data)]),
-  );
-  const live = options.currentFiles ? ctx.run.engine!.containerFiles : recordedFiles;
-  const files = options.freshEntry ? recordedFiles : live;
-  const profile = options.currentFiles ? ctx.run.engine!.profile : boot.profile;
-  if (
-    options.currentFiles &&
-    boot.profile !== undefined &&
-    boot.profile !== ctx.run.engine!.profile.id
-  )
+  const current = options.currentFiles ? ctx.run.engine! : null;
+  if (current && boot.profile !== undefined && boot.profile !== current.profile.id)
     throw new Error("The interpreter profile changed.");
-  const dictionary = options.currentFiles
-    ? live.get("WORDS.TOK")
-      ? stageDictionary(live.get("WORDS.TOK")!)
+  const profile = current?.profile ?? boot.profile;
+  const cold = boot.image === undefined;
+  // A game that has not begun starts on the committed files.
+  const files =
+    current && cold
+      ? current.containerFiles
+      : new Map(Object.entries(boot.files).map(([name, data]) => [name, base64ToBytes(data)]));
+  const words = current?.containerFiles.get("WORDS.TOK");
+  const dictionary = current
+    ? words
+      ? stageDictionary(words)
       : new Map<string, number>()
     : new Map(boot.dictionary);
   const facade = detachedHost(ctx, boot.soundDevice);
@@ -162,68 +177,16 @@ export function adoptResumePoint(
       ctx.boot.adoptDeclaredScriptSize || boot.adoptDeclaredScriptSize === true,
     legacyRoomMemory: ctx.boot.legacyRoomMemory || boot.legacyRoomMemory === true,
   });
-
-  if (options.currentFiles && boot.image !== undefined) {
-    const state = decodeSave(decodeHostImage(base64ToBytes(boot.image)).image, candidate.profile);
-    const after = openContainer(files, { profile: candidate.profile });
-    if (!after.getResource("logic", state.vars[0]!)) throw new UnbuiltRoomError(state.vars[0]!);
-    // Native replay loads are required even when a later pair discards the resource.
-    for (const pair of state.replay) {
-      const kind = pair.kind === 1 ? "view" : pair.kind === 3 ? "sound" : null;
-      if (kind && !after.getResource(kind, pair.value))
-        throw new Error(`${kind.toUpperCase()} ${pair.value} was removed.`);
-    }
-    for (const num of boot.replay?.viewCache.loaded ?? [])
-      if (!after.getResource("view", num)) throw new Error(`VIEW ${num} was removed.`);
-    if (boot.replay?.sound && !after.getResource("sound", boot.replay.sound.num))
-      throw new Error(`SOUND ${boot.replay.sound.num} was removed.`);
-    const old = new Engine(
-      openContainer(recordedFiles, { profile: candidate.profile }),
-      facade.host,
-      new Map(),
-      // Inventory comparison only; the recorded files' display does not matter.
-      { profile: candidate.profile },
-    );
-    if (candidate.readState().inventory.length < old.readState().inventory.length)
-      throw new Error("OBJECT has fewer items.");
-    const before = openContainer(recordedFiles, { profile: candidate.profile });
-    for (const entry of state.logicResume) {
-      if (
-        entry.offset !== 0 &&
-        fnv1a32(before.getResource("logic", entry.logic) ?? new Uint8Array()) !==
-          fnv1a32(after.getResource("logic", entry.logic) ?? new Uint8Array())
-      )
-        throw new Error(`LOGIC ${entry.logic} changed after scan.start.`);
-    }
-  }
-  if (options.currentFiles) {
-    // A message still waiting keeps refusing a changed LOGIC, fresh entry or not.
-    const after = openContainer(live, { profile: candidate.profile });
-    const imageContinuation =
-      boot.image === undefined ? null : decodeHostImage(base64ToBytes(boot.image)).continuation;
-    for (const continuation of [imageContinuation, boot.replay?.continuation]) {
-      for (const frame of continuation?.frames ?? []) {
-        const logic = after.getResource("logic", frame.logic);
-        if (!logic || fnv1a32(logic) !== frame.hash)
-          throw new Error(`LOGIC ${frame.logic} changed while the game waited.`);
-      }
-    }
-  }
-  const restoreOnto = (engine: Engine) => {
-    if (boot.image !== undefined)
-      engine.restoreImage(base64ToBytes(boot.image), { preservePresentation: true });
-    else engine.flags[9] = 1;
-    if (boot.menus !== undefined) engine.restoreMenuState(boot.menus);
-    if (boot.replay !== undefined)
-      engine.restoreReplayState({
-        ...boot.replay,
-        patchGeneration: options.currentFiles
-          ? ctx.run.engine!.patchGeneration
-          : boot.replay.patchGeneration,
-      });
-  };
-  restoreOnto(candidate);
-  if (!options.currentFiles) {
+  if (boot.image !== undefined)
+    candidate.restoreImage(base64ToBytes(boot.image), { preservePresentation: true });
+  else candidate.flags[9] = 1;
+  if (boot.menus !== undefined) candidate.restoreMenuState(boot.menus);
+  if (boot.replay !== undefined)
+    candidate.restoreReplayState({
+      ...boot.replay,
+      ...(current ? { patchGeneration: current.patchGeneration } : {}),
+    });
+  if (!current) {
     if (boot.fingerprint.v !== HISTORY_FINGERPRINT_VERSION)
       throw new Error(`History fingerprint ${boot.fingerprint.v} is unavailable.`);
     const recordedSemantic = historyBootSemantic(boot);
@@ -270,44 +233,38 @@ export function adoptResumePoint(
     candidate.restoreMenuState(menus);
     candidate.restoreReplayState(replay);
   }
-  const roomReentry =
-    options.freshEntry === true ||
-    (options.returnToPlay === true &&
-      boot.image !== undefined &&
-      roomResourcesChanged(candidate, recordedFiles, live));
-  const cold = boot.image === undefined && !roomReentry;
-  if (roomReentry) {
-    if (!roomResourcesChanged(candidate, recordedFiles, live))
-      throw new Error("The room's own parts did not change.");
-    // Re-entry must validate the captured picture against the edited files.
-    // Restoring directly on live hides that diff behind an unchanged plan.
-    if (files !== recordedFiles) {
-      candidate = new Engine(
-        openContainer(recordedFiles, { profile: candidate.profile }),
-        facade.host,
-        dictionary,
-        {
-          profile: candidate.profile,
-          amigaRegion: boot.amigaRegion ?? "ntsc",
-          pcDisplay: candidate.pcDisplay,
-          adoptDeclaredScriptSize: candidate.adoptsDeclaredScriptSize,
-          replayBehavior: candidate.replayBehavior,
-          legacyRoomMemory: candidate.legacyRoomMemory,
-        },
+  let restarted = false;
+  if (current && !cold) {
+    const room = candidate.vars[0]!;
+    const { containerFiles } = current;
+    const container = openContainer(containerFiles, { profile: current.profile });
+    if (!container.getResource("logic", room)) throw new UnbuiltRoomError(room);
+    const edited = !filesIdentical(candidate.containerFiles, containerFiles);
+    const start = options.returnToPlay
+      ? compareRoomStart(candidate, containerFiles, boot.soundDevice, boot.rng)
+      : "same";
+    // When nobody can tell how the room starts, a change to a part it has in use restarts it.
+    restarted =
+      start === "different" ||
+      (start === "unsure" &&
+        roomResourcesChanged(candidate, candidate.containerFiles, containerFiles));
+    if (edited && !restarted) {
+      const taken = candidate.commitPreviewUpdate(
+        candidate.preparePreviewUpdate({ files: containerFiles }, { refit: true }),
+        { messageWaiting: true },
       );
-      restoreOnto(candidate);
+      if (taken.status !== "committed") {
+        const removed = removedPart(candidate, container);
+        if (start === "broken" || (removed && !options.returnToPlay))
+          throw new Error(removed ?? "The room cannot start.");
+        restarted = true;
+      }
     }
-    // The detached candidate takes the current files and owes its room entry
-    // before anything is replaced: a refusal leaves Create as it was, and the
-    // admission, boot files and debugger below all bind to the final image.
-    const entered = commitRoomReentry(
-      ctx,
-      candidate,
-      candidate.prepareRoomReentry({ files: live }),
-      "replacement",
-    );
-    if (entered.status !== "committed")
-      throw new Error(entered.reason ?? "The room could not start fresh.");
+    if (restarted) {
+      const fresh = detachedEngine(candidate, containerFiles, candidate.profile, facade.host);
+      enterFrom(candidate, fresh);
+      candidate = fresh;
+    }
   }
   const project = options.currentFiles ? ctx.boot.project : boot.project;
   const admission = ctx.projectLoader.prepareReplacement?.(candidate, project) ?? null;
@@ -358,20 +315,19 @@ export function adoptResumePoint(
   ctx.fns.setKeyWaiting(candidate.awaitingKey);
   // The owed entry is the room's next transition; the resumed segment boots
   // once that entry has drawn the room on the current files.
-  if (roomReentry) {
+  if (restarted) {
     // The detached host could not drain the captured queues at new.room.
     ctx.host.roomInputBoundary?.();
     ctx.fns.markReenter();
   }
   ctx.fns.historyResume();
   ctx.fns.postFrame(true);
-  return roomReentry;
+  return restarted;
 }
 
 /**
  * Play continues from the moment Create captured, on the current files. A
- * change to what that room has in use re-enters it, so Play shows the change;
- * the result names the room that started fresh.
+ * change that shows only when the room starts restarts it; the result names it.
  */
 export function returnToPlay(ctx: WorkerContext, restart = false): { restartedRoom?: number } {
   const progress = ctx.run.progress;
@@ -398,34 +354,28 @@ export function returnToPlay(ctx: WorkerContext, restart = false): { restartedRo
   }
   if (progress.stuck && progress.returnPoint.image === undefined)
     throw new Error("Your game needs a fresh start. Choose Restart.");
-  // The pause holds belong to the page, not to the captured moment, and the
-  // page never hears of a restored pause.
-  const options = {
-    currentFiles: true,
-    paused: ctx.livePause,
-    cycle: progress.cycle,
-    tick: progress.tick,
-    returnToPlay: true,
-  };
   let restarted: boolean;
   try {
-    restarted = adoptResumePoint(ctx, progress.returnPoint, options);
+    restarted = adoptResumePoint(ctx, progress.returnPoint, {
+      currentFiles: true,
+      // The pause holds belong to the page, not to the captured moment, and the
+      // page never hears of a restored pause.
+      paused: ctx.livePause,
+      cycle: progress.cycle,
+      tick: progress.tick,
+      returnToPlay: true,
+    });
   } catch (cause) {
-    // The captured picture may not replay on the edited files. When the room's
-    // own parts changed, it starts fresh from the captured moment instead.
-    try {
-      if (progress.returnPoint.image === undefined) throw cause;
-      restarted = adoptResumePoint(ctx, progress.returnPoint, { ...options, freshEntry: true });
-    } catch {
-      throw new Error(
-        `${cause instanceof Error ? cause.message : String(cause)} Choose Restart to play from the beginning.`,
-        { cause },
-      );
-    }
+    throw new Error(
+      `${cause instanceof Error ? cause.message : String(cause)} Choose Restart to play from the beginning.`,
+      { cause },
+    );
   }
   const engine = ctx.run.engine!;
   ctx.previewVisitSerial++;
   if (progress.stuck) ctx.run.autosave.heldCycle = progress.cycle;
+  if (!restarted && engine.modalKind !== null)
+    ctx.run.progress = { mode: "play", held: { engine, message: engine.modalSerial, progress } };
   ctx.fns.autosave(true);
   return restarted ? { restartedRoom: engine.vars[0]! } : {};
 }

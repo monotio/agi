@@ -239,7 +239,8 @@ function admissionFor(h: Awaited<ReturnType<typeof main>>) {
   });
 }
 const UPDATES = [
-  ["Update and keep playing", (a, b) => a.admit(b, [], "keep")],
+  ["Update", (a, b) => a.admit(b, [], undefined, { room: 0 })],
+  ["a changed number", (a, b) => a.admit(b, [], "keep")],
   ["a change from the Agent", (a, b) => a.admit(b, [])],
   ["Update and re-enter the room", (a, b) => a.reenter(b, [])],
   ["Update and restart the room", (a, b) => a.reenter(b, [], { room: 0 })],
@@ -338,6 +339,45 @@ for (const [way, update] of UPDATES)
     assert.equal(h.last("debugSessionReset").breakpoints[0]?.binding.bound, true);
     assert.ok(h.ctx.run.debugger.epoch > 0);
   });
+
+test("Update leaves a game that stands at a breakpoint there, and goes in after Continue", async (t) => {
+  const h = await main();
+  t.after(() => h.ctx.fns.stopTimers());
+  h.ctx.fns.stepHostTick(10, { cycle: true, sound: 0 });
+  h.send({
+    type: "debugConfigure",
+    id: 2,
+    epoch: h.last("debugAttached").epoch,
+    revision: 1,
+    breakpoints: [{ id: "call", enabled: true, logic: 1, line: 2, mode: "statement" }],
+  });
+  h.ctx.fns.stepHostTick(10, { cycle: true, sound: 0 });
+  const stop = h.last("debugStopped");
+  const next = compileProjectDocuments({
+    files: Object.fromEntries(h.build.files()),
+    documents: {
+      ...h.documents,
+      "logic:1": `${h.documents["logic:1"].replace("return;", "")}if (said("look")) { print("New"); }\nreturn;`,
+      words: '[["look",10]]',
+    },
+    profileId: "2.936",
+  });
+  const admission = admissionFor(h);
+  const press = () => admission.admit(next, [], undefined, { room: 0 });
+  assert.equal((await press()).status, "deferred");
+  assert.equal(h.ctx.run.engine, h.engine);
+  assert.equal(h.last("debugStopped").stopId, stop.stopId);
+  h.send({
+    type: "debugResume",
+    id: 3,
+    epoch: stop.epoch,
+    stopId: stop.stopId,
+    action: "continue",
+  });
+  assert.equal((await press()).status, "committed");
+  assert.equal(h.ctx.run.engine, h.engine);
+  assert.equal(h.last("debugSessionReset").breakpoints[0]?.binding.bound, true);
+});
 
 for (const beginning of [false, true]) {
   test(`Launch replacement keeps armed breakpoints on an updated engine (beginning=${beginning})`, async (t) => {

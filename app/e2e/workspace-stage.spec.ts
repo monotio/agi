@@ -16,12 +16,12 @@ async function playRoom(page: Page): Promise<void> {
 async function updateKeepPlaying(page: Page): Promise<void> {
   const pending = page.getByTestId("workspace-pending");
   if (!(await pending.isVisible())) return;
+  // Update enters the open part's room, so press it from the running one.
+  await open(page, `part-room:${(await textHook(page)).room}:logic`);
   await workspaceSaved(page);
-  await expect(page.getByTestId("workspace-update")).toHaveAccessibleName(/^Update and restart /);
-  await expect(page.getByTestId("workspace-update-menu")).toBeEnabled();
-  await page.getByTestId("workspace-update-menu").click();
-  const action = page.getByRole("menuitem", { name: "Update and keep playing", exact: true });
-  await expect(action).toBeVisible();
+  const action = page.getByTestId("workspace-update");
+  await expect(action).toHaveText("Update");
+  await expect(action).toBeEnabled();
   await action.click();
   await expect(pending).toBeHidden();
 }

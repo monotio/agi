@@ -156,8 +156,7 @@ for (const [width, height] of [
       await expect.poll(() => draftDocument(page, "sound:1")).not.toBeNull();
       const before = await draftDocument(page, "sound:1");
       expect(before).not.toBeNull();
-      await page.getByTestId("workspace-update-menu").click();
-      await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
+      await page.getByTestId("workspace-update").click();
       await expect
         .poll(() =>
           page.evaluate(() => {

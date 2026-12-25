@@ -162,9 +162,7 @@ test("Update and every built-in Launch keep breakpoints on the replacement run",
   await page.getByTestId("workspace-logic-editor").locator("textarea.inputarea").focus();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.insertText(source.replace("set.horizon(74)", "set.horizon(75)"));
-  await expect(page.getByTestId("workspace-update")).toHaveAccessibleName(
-    "Update and restart Meadow",
-  );
+  await expect(page.getByTestId("workspace-update")).toHaveAccessibleName("Update");
   await runTop();
   await expect(page.getByRole("button", { name: "Show running source", exact: true })).toHaveCount(
     0,
@@ -226,8 +224,7 @@ test("a new breakpoint pauses the game that is running, without a restart", asyn
   await findWorkspaceLogic(page, "assignv(hero_previous_direction");
   await page.keyboard.press("F9");
   await expect(editor.locator(".workspace-breakpoint")).toHaveCount(2);
-  await page.getByTestId("workspace-update-menu").click();
-  await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
+  await page.getByTestId("workspace-update").click();
   await expect(page.getByTestId("workspace-pending")).toBeHidden();
   await expect(status).toContainText("Paused at first_room · LOGIC 1");
 });
@@ -318,8 +315,7 @@ test("breakpoints go along when a catalog game becomes your own copy", async ({ 
   await workspaceDocumentEnd(page);
   await page.keyboard.type(" // Mine.");
   await workspaceSaved(page);
-  await page.getByTestId("workspace-update-menu").click();
-  await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
+  await page.getByTestId("workspace-update").click();
   await expect(page.getByTestId("play-origin")).toHaveText("Your copy of Adventure Department");
   await workspaceSaved(page);
   await page.reload();

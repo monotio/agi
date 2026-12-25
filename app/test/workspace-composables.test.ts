@@ -1144,7 +1144,7 @@ test("a failed launch pause clears busy and reports the error in the current gam
   );
   try {
     await saveDraft(owner, "// first\nreturn;");
-    await h.editor.update.value!();
+    await h.editor.update.value!(true);
     assert.equal(h.editor.busy.value, false);
     assert.equal(h.editor.error.value, failure.message);
   } finally {

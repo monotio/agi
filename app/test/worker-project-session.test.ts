@@ -134,8 +134,7 @@ test("one MAIN run admits PICTURE, LOGIC, WORDS and Undo; autosave reopens exact
     });
   assert.equal((await edit("picture:0", "vis 4\nfill 1,1\nend\n", "picture")).status, "committed");
   assert.equal(engine.getPictureSurface().visual[161], 4);
-  // The picture on screen changed, so the room re-entered; its entry pass runs first.
-  assert.ok(!presentation.some((message) => message.type === "autosave"));
+  // The room starts the same, so the picture changed where the game stands.
   tick();
   assert.ok(
     presentation.some((message) => message.type === "autosave"),

@@ -94,7 +94,15 @@ export function compile(documents: Readonly<Record<string, string>>, profile: Pr
 /** The game open in Create, a while into room 1. */
 export async function create(
   t: Pick<TestContext, "after">,
-  { authorRooms = false, profile = "2.936" }: { authorRooms?: boolean; profile?: Profile } = {},
+  {
+    authorRooms = false,
+    profile = "2.936",
+    documents = DOCUMENTS,
+  }: {
+    authorRooms?: boolean;
+    profile?: Profile;
+    documents?: Readonly<Record<string, string>>;
+  } = {},
 ) {
   const control: WorkerControl[] = [];
   let now = 0;
@@ -116,7 +124,7 @@ export async function create(
   ctx.host = createEngineHost(ctx);
   t.after(() => ctx.fns.stopTimers());
   const send = (message: WorkerInbound) => onWorkerMessage(ctx, message);
-  const first = compile(DOCUMENTS, profile);
+  const first = compile(documents, profile);
   send({
     type: "boot",
     files: first.files,
@@ -137,7 +145,11 @@ export async function create(
   tick(40);
   assert.equal(ctx.run.engine!.vars[0], 1);
   let id = 100;
-  const update = (documents: Readonly<Record<string, string>>, launch?: RoomLaunchRequest) => {
+  const update = (
+    documents: Readonly<Record<string, string>>,
+    launch?: RoomLaunchRequest,
+    mode: "reenter" | "keep" | "ordinary" = launch ? "reenter" : "keep",
+  ) => {
     const lane = ctx.run.projectAdmission!;
     send({
       type: "previewUpdate",
@@ -145,7 +157,7 @@ export async function create(
       runToken: lane.runToken,
       expected: projectAdmissionIdentity(ctx, lane)!,
       candidate: compile(documents, profile),
-      mode: launch ? "reenter" : "keep",
+      ...(mode === "ordinary" ? {} : { mode }),
       ...(launch ? { launch } : {}),
     });
     ctx.fns.stopTimers();

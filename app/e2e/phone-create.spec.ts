@@ -271,10 +271,16 @@ test.describe("every action", () => {
     await expect(waiting).toBeVisible();
     await play.tap();
     await expect(waiting).toBeVisible();
-    await expect(page.getByTestId("workspace-update")).toBeVisible();
+    const update = page.getByTestId("workspace-update");
+    await expect(update).toBeVisible();
     const title = bar(page).getByRole("heading", { name: "My adventure" });
     expect((await title.boundingBox())!.width).toBeGreaterThanOrEqual(72);
     expect((await page.locator(".play-bar").boundingBox())!.height).toBe(height);
+    // A narrow phone shows the whole word too.
+    await page.setViewportSize({ width: 360, height: 740 });
+    const word = update.getByText("Update", { exact: true });
+    await expect(word).toBeVisible();
+    expect(await word.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   });
 
   test("a long launch name leaves the game its own name", async ({ page }) => {
