@@ -337,7 +337,7 @@ function createSession(
       previous.isReady() &&
       (previous.isBlocked() ||
         (previous.changes().length === 0 &&
-          previous.waiting().length === 0 &&
+          !previous.status().canUndo &&
           !previous.hasPendingRenumber()))
     ) {
       previous.dispose();
@@ -522,6 +522,7 @@ function createSession(
       return { status: "draft" as const, diagnostics: [] };
     },
     update: admission.update,
+    discardDrafts: admission.discardDrafts,
     get closed() {
       return !current();
     },

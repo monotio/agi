@@ -315,7 +315,14 @@ export async function createOrders() {
           const dropped = [...mine].filter((entry) => !kept.has(entry));
           for (const entry of dropped) discarded.add(entry);
           start("Discard", () =>
-            editor.discardDrafts.value!().then(() => release(project, dropped)),
+            editor.discardDrafts.value!()
+              // Without a way back the creator is asked, and says yes.
+              .then(() => {
+                if (!editor.discardAsked.value) return undefined;
+                editor.discardAsked.value = false;
+                return editor.discardDrafts.value!(true);
+              })
+              .then(() => release(project, dropped)),
           );
           return;
         }

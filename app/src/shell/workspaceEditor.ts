@@ -122,8 +122,8 @@ export function createWorkspaceEditor(engine: EngineApi) {
   async function startFromBeginning(): Promise<void> {
     await update.value?.(true, "beginning");
   }
-  const discardDrafts = shallowRef<() => Promise<void>>();
-  /** Discard changes is asked for and waits for the creator's confirmation. */
+  const discardDrafts = shallowRef<(sure?: boolean) => Promise<void>>();
+  /** Undo could not bring the edits back, so Discard changes waits for the creator's yes. */
   const discardAsked = ref(false);
   const changeCount = ref(0);
   const problemCount = ref(0);

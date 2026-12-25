@@ -107,7 +107,8 @@ across every part and open the part they change. Typing is one step until you pa
 another line. After you reopen a game, Undo starts with the pending edits, the open part's first.
 Pressed while an update is saving, Undo and Redo run right after it. **Saved** opens **History**,
 which shows the parts each version changed and when. You can name a version or restore it.
-**Discard changes…** returns parts to the last update.
+**Discard changes** in the button's menu returns every part to the last update, as one step that
+Undo takes back.
 
 ## Launches
 

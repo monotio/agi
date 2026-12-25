@@ -375,17 +375,19 @@ async function saveDraft(owner: ProjectSession, content: string): Promise<void> 
   await owner.flush();
 }
 
-function blockDraftAction(owner: ProjectSession, key: "flush" | "clear") {
+function blockDraftAction(owner: ProjectSession, key: "flush" | "clear" | "discard") {
   const entered = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<Error | undefined>();
   const store = owner.drafts();
-  const original = store[key].bind(store);
-  store[key] = async () => {
-    await original();
+  const original: () => Promise<unknown> = store[key].bind(store);
+  const blocked = async () => {
+    const result = await original();
     entered.resolve();
     const failure = await resume.promise;
     if (failure) throw failure;
+    return result;
   };
+  Object.assign(store, { [key]: blocked });
   return {
     async waitFor(operation: Promise<unknown>) {
       await Promise.race([
@@ -557,7 +559,7 @@ test("a press of Undo waits only while an Update runs, and the toolbar is told s
     assert.equal(h.editor.stepsWait.value, false);
 
     await saveDraft(owner, "// second\nreturn;");
-    const clearing = blockDraftAction(owner, "clear");
+    const clearing = blockDraftAction(owner, "discard");
     const discard = h.editor.discardDrafts.value!();
     await clearing.waitFor(discard);
     assert.equal(h.editor.busy.value, true);
@@ -565,6 +567,49 @@ test("a press of Undo waits only while an Update runs, and the toolbar is told s
     clearing.release();
     await discard;
     assert.equal(h.editor.stepsWait.value, false);
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+test("Discard changes acts at once, and asks only where Undo could not bring the edits back", async () => {
+  const owner = openSession("workspace-discard-at-once");
+  const h = harness(owner);
+  const mine = "// mine\nreturn;";
+  try {
+    await saveDraft(owner, mine);
+    await h.editor.discardDrafts.value!();
+    assert.equal(h.editor.discardAsked.value, false);
+    assert.equal(h.editor.changeCount.value, 0);
+    assert.equal(h.editor.updateResult.value, "Changes discarded");
+    assert.equal(h.workspace.content(logicKey), originalLogic);
+    await h.editor.step("undo");
+    assert.equal(h.editor.changeCount.value, 1);
+    assert.equal(h.editor.updateResult.value, "");
+    assert.equal(h.workspace.content(logicKey), mine);
+    await h.editor.step("redo");
+    assert.equal(h.workspace.content(logicKey), originalLogic);
+
+    await saveDraft(owner, mine);
+    owner.drafts().discard = async () => false;
+    await h.editor.discardDrafts.value!();
+    assert.equal(h.editor.discardAsked.value, true);
+    assert.equal(h.workspace.content(logicKey), mine);
+    await h.editor.discardDrafts.value!(true);
+    assert.equal(h.workspace.content(logicKey), originalLogic);
+    assert.equal(h.editor.updateResult.value, "", "no Undo beside it");
+    await saveDraft(owner, mine);
+
+    // A menu that was open when an Update began discards nothing.
+    const saving = blockDraftAction(owner, "flush");
+    const update = h.editor.update.value!(false);
+    await saving.waitFor(update);
+    await h.editor.discardDrafts.value!(true);
+    assert.equal(owner.workingSnapshot().read(logicKey)?.content, mine);
+    saving.release();
+    await update;
+    assert.equal(owner.model.capture().read(logicKey)?.content, mine);
   } finally {
     h.scope.stop();
     owner.dispose();

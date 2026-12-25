@@ -118,10 +118,12 @@ interface DraftEdit {
   place: Place | undefined;
   /** The part whose two versions this step chose between. */
   choice?: string | undefined;
+  /** The edits that this step discarded, as they stood on this version and on those before. */
+  discarded?: (EditsOnVersion & { left: Map<string | null, EditsOnVersion> }) | undefined;
 }
 /** The unsaved edits as they stood on one version of the game. */
 interface EditsOnVersion {
-  drafts: PartDraft[];
+  readonly drafts: readonly PartDraft[];
   readonly held: ReadonlyMap<string, "waiting" | "removed">;
   readonly combined: ReadonlyMap<string, CombinedText>;
   readonly overlapped: ReadonlySet<string>;
@@ -970,7 +972,8 @@ export function openProjectDrafts(input: {
   if (
     initialTransfer !== undefined &&
     !initialTransfer.blocked &&
-    (initialTransfer.entries.length > 0 || initialTransfer.renumber !== undefined) &&
+    (initialTransfer.entries.length + initialTransfer.past.length > 0 ||
+      initialTransfer.renumber !== undefined) &&
     initialTransfer.entries.every(carries)
   ) {
     renumber = initialTransfer.renumber;
@@ -1854,6 +1857,20 @@ export function openProjectDrafts(input: {
       place: opened,
     };
   }
+  const lastDiscard = () => past.findLastIndex((step) => step.discarded);
+  /**
+   * Discard the unsaved edits up to `through` as one step, which Undo brings back. False, with the
+   * edits left as they are, while Undo could not: another tab's edit or a number change is unsettled.
+   */
+  async function discard(
+    through = creatorEditVersion,
+    again: Partial<DraftEdit> = {},
+  ): Promise<boolean> {
+    await ready;
+    if (blocked || (renumber ?? recoveredRenumber) !== undefined) return false;
+    await clear(through, undefined, undefined, undefined, again);
+    return true;
+  }
   /** An edit waits, so Undo is about that edit, also when it can only say what is in the way. */
   function editWaits(): boolean {
     return past.length > 0 || blocked || recoveredRenumber !== undefined || unsaved().length > 0;
@@ -1879,8 +1896,9 @@ export function openProjectDrafts(input: {
     requestedMove?: DraftMove,
     recovering?: RenumberReceipt,
     appliedKeys?: readonly string[],
+    asStep?: Partial<DraftEdit>,
   ): Promise<void> {
-    const explicitDiscard = appliedThrough === undefined;
+    const explicitDiscard = appliedThrough === undefined || asStep !== undefined;
     const expectedEditVersion = appliedThrough ?? creatorEditVersion;
     const later = (key: string) => (creatorVersions.get(key) ?? 0) > expectedEditVersion;
     const applied = appliedKeys === undefined ? undefined : new Set(appliedKeys);
@@ -2076,6 +2094,8 @@ export function openProjectDrafts(input: {
         if (destination && pending.has(destination.key) && !cleared.includes(destination.key))
           writeRecoveryCopy(destination);
       }
+      const late = past.filter((step) => step.version > expectedEditVersion);
+      const discarded = asStep ? { ...editsBefore(late), left: new Map(left) } : undefined;
       for (const key of cleared) {
         const latest = drafts[key];
         // Typing after the sample keeps its original parent and the normal write conflict check.
@@ -2089,6 +2109,7 @@ export function openProjectDrafts(input: {
         } else {
           delete drafts[key];
           held.delete(key);
+          overlapped.delete(key);
           creatorVersions.delete(key);
           pending.delete(key);
         }
@@ -2121,10 +2142,21 @@ export function openProjectDrafts(input: {
       }
       // An edit that waits for a choice is no part of an Update, so its steps stay as well.
       const waits = ({ key }: { key: string }) => heldAs(key) === "waiting";
-      for (const was of left.values()) was.drafts = was.drafts.filter(waits);
-      for (const history of [past, future]) {
-        const remaining = history.flatMap((edit) => {
-          if (edit.version > expectedEditVersion) return [edit];
+      if (asStep !== undefined) {
+        const version = expectedEditVersion;
+        const step = { place, ...asStep, before: [], after: [], version, discarded };
+        past.splice(past.length - late.length, 0, step);
+        // Done again by Redo, it leaves the steps that came after it.
+        future.length = future.at(-1) === asStep ? future.length - 1 : 0;
+      }
+      for (const [version, was] of left)
+        left.set(version, { ...was, drafts: was.drafts.filter(waits) });
+      // A Discard can be undone after a later Update too, so it stays with the steps before it.
+      const kept = explicitDiscard || move ? -1 : lastDiscard();
+      for (const history of asStep ? [] : [past, future]) {
+        const remaining = history.flatMap((edit, index) => {
+          if (edit.version > expectedEditVersion || (history === past && index <= kept))
+            return [edit];
           const [before, after] = [edit.before.filter(waits), edit.after.filter(waits)];
           return before.length || after.length ? [{ ...edit, before, after }] : [];
         });
@@ -2254,7 +2286,8 @@ export function openProjectDrafts(input: {
       for (const steps of follows) {
         const carried = steps.flatMap((step) => {
           const sides = { before: onGame(step.before), after: onGame(step.after) };
-          return sides.before.length || sides.after.length ? [{ ...step, ...sides }] : [];
+          const stays = sides.before.length || sides.after.length || step.discarded;
+          return stays ? [{ ...step, ...sides }] : [];
         });
         steps.splice(0, steps.length, ...carried);
       }
@@ -2358,12 +2391,23 @@ export function openProjectDrafts(input: {
     carrySteps();
     notify();
   }
+  /** The unsaved edits as they stood before the `late` steps. */
+  function editsBefore(late: readonly DraftEdit[]): EditsOnVersion {
+    const edits = Object.values(drafts).filter(({ key }) => held.get(key) !== "removed");
+    const drafted = new Map(edits.map((draft) => [draft.key, draft]));
+    for (const { key, content } of late.flatMap((step) => step.before).reverse())
+      if (drafted.has(key)) drafted.set(key, { ...drafted.get(key)!, content });
+    return {
+      drafts: settledReady ? [...drafted.values()] : [],
+      held: new Map(held),
+      combined: new Map(combined),
+      overlapped: new Set(overlapped),
+    };
+  }
   /** The game went back a version. Its edits stand again as they stood on it, but for `late` ones. */
   function putBack(was: EditsOnVersion, late: readonly DraftEdit[]): void {
     const typed = new Set(late.flatMap(({ after }) => after.map(({ key }) => key)));
-    const edits = was.drafts.filter(
-      ({ key }) => was.held.get(key) !== "removed" && !typed.has(key),
-    );
+    const edits = was.drafts.filter(({ key }) => !typed.has(key));
     const bases = new Map(edits.map(({ key, basePart }) => [key, basePart]));
     stage(edits, false, undefined, bases);
     for (const { key } of edits) {
@@ -2556,6 +2600,12 @@ export function openProjectDrafts(input: {
       const edit = past.at(-1) ?? reopenedEdit(part);
       if (!edit) return false;
       stage(edit.before, true);
+      if (edit.discarded) {
+        // The edits come back with what was known about each, such as the parts edited together.
+        for (const draft of edit.discarded.drafts) drafts[draft.key] = draft;
+        putBack(edit.discarded, []);
+        for (const [version, was] of edit.discarded.left) left.set(version, was);
+      }
       edit.version = creatorEditVersion;
       typing = undefined;
       past.pop();
@@ -2563,9 +2613,10 @@ export function openProjectDrafts(input: {
       notify();
       return true;
     },
-    redo(): boolean {
+    redo(): boolean | Promise<boolean> {
       const edit = future.at(-1);
       if (!edit) return false;
+      if (edit.discarded) return discard(undefined, edit);
       const { choice } = edit;
       if (choice !== undefined) held.delete(choice);
       const base = choice === undefined ? [] : [[choice, partBaseOf(readPart(choice))] as const];
@@ -2701,16 +2752,7 @@ export function openProjectDrafts(input: {
       const follows = [late];
       const was = left.get(place.version);
       if (!back) {
-        const drafted = new Map(Object.values(drafts).map((draft) => [draft.key, draft]));
-        for (const { key, content } of late.flatMap((step) => step.before).reverse())
-          if (drafted.has(key)) drafted.set(key, { ...drafted.get(key)!, content });
-        const edits = settledReady ? [...drafted.values()] : [];
-        left.set(from.version, {
-          drafts: edits,
-          held: new Map(held),
-          combined: new Map(combined),
-          overlapped: new Set(overlapped),
-        });
+        left.set(from.version, editsBefore(late));
         if (place.version !== from.next) {
           // Edits taken back on the version before a new one come back on top of the new one.
           const kept = future.filter((step) => step.place?.version === from.version);
@@ -2775,6 +2817,7 @@ export function openProjectDrafts(input: {
     clear(appliedThrough?: number, move?: DraftMove, applied?: readonly string[]) {
       return clear(appliedThrough, move, undefined, applied);
     },
+    discard,
     dispose() {
       disposed = true;
       liveJournals.delete(clientKey);

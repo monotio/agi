@@ -28,10 +28,10 @@ const other = computed(() => {
   const { text, launch } = actionFor(!editor.changeCount.value);
   return launch ? `${text} · ${launch}` : text;
 });
-async function discardChanges(): Promise<void> {
+async function discardChanges(sure = false): Promise<void> {
   try {
-    await editor.discardDrafts.value?.();
-    discardOpen.value = false;
+    await editor.discardDrafts.value?.(sure);
+    if (sure) discardOpen.value = false;
   } catch (cause) {
     editor.error.value = cause instanceof Error ? cause.message : String(cause);
   }
@@ -109,7 +109,7 @@ async function discardChanges(): Promise<void> {
         <button type="button" role="menuitem" @click="editor.update.value?.(true)">
           Update and restart room
         </button>
-        <button type="button" role="menuitem" @click="discardOpen = true">Discard changes…</button>
+        <button type="button" role="menuitem" @click="discardChanges()">Discard changes</button>
       </template>
     </ActionMenu>
     <UiDialog
@@ -119,7 +119,7 @@ async function discardChanges(): Promise<void> {
     >
       <template #footer
         ><UiButton variant="ghost" @click="discardOpen = false">Cancel</UiButton
-        ><UiButton :disabled="editor.busy.value" @click="discardChanges"
+        ><UiButton :disabled="editor.busy.value" @click="discardChanges(true)"
           >Discard changes</UiButton
         ></template
       >

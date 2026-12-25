@@ -194,7 +194,7 @@ const shortcutsBlocked = computed(
         class="play-bar__pending"
         data-testid="workspace-updated"
         >{{ editor.updateResult.value }} ·
-        <button type="button" aria-label="Undo update" @click="editor.step('undo')">
+        <button type="button" aria-label="Undo change" @click="editor.step('undo')">
           Undo
         </button></span
       >

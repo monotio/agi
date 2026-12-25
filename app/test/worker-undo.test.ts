@@ -377,6 +377,13 @@ test("a deleted room comes back whole with one Undo, also after a reopen before 
   assert.equal(shown()["logic:2"], undefined);
 });
 
+const CATALOG = {
+  version: 1,
+  source: "catalog",
+  revision: computeResourceRevision({}),
+  catalog: { id: "proof", version: "1" },
+  validation: { status: "ready", message: "Ready" },
+} as const;
 /** An Agent's change, which goes into the game by itself or with Apply. */
 const agentChange = ({ session }: Page, ...changes: readonly ProjectChange[]) =>
   session.submit({
@@ -643,23 +650,191 @@ test("an edit from an earlier visit is older than what the Agent does in this on
   assert.deepEqual(await press(page, "redo", "logic:10"), ["a version", undefined, mine]);
 });
 
+test("Discard changes is one step: Undo brings every edit back as it stood, and Redo discards again", async (t) => {
+  const page = await open(await originalGame("discard-is-a-step"));
+  t.after(() => page.session.dispose());
+  const { session } = page;
+  const notes = (first: string, last: string) => [first, "two", "three", last].join("\n");
+  await agentChange(
+    page,
+    { key: "logic:10", content: logic("Game") },
+    { key: "notes", content: notes("one", "four") },
+    { key: "view:10", content: view(1) },
+  );
+  const drafts = session.drafts();
+  drafts.stageTransaction([{ key: "logic:10", content: logic("Mine") }]);
+  drafts.stageTransaction([{ key: "notes", content: notes("mine", "four") }]);
+  // The Agent changes the same line of the LOGIC, and another line of the Notes.
+  await agentChange(
+    page,
+    { key: "logic:10", content: logic("Agent") },
+    { key: "notes", content: notes("one", "Agent") },
+  );
+  drafts.stageTransaction([{ key: "view:10", content: null }]);
+  drafts.stageTransaction([
+    { key: "picture:10", content: picture(3) },
+    { key: "images", content: '{"traces":{}}' },
+  ]);
+  drafts.stageTransaction([{ key: "picture:11", content: picture(4) }]);
+  const edits = () => ({
+    shown: screen(page),
+    waiting: drafts.waiting(),
+    combined: drafts.status().combined,
+    together: drafts.editedWith("picture:10"),
+    alone: drafts.editedWith("picture:11"),
+  });
+  const before = edits();
+  assert.deepEqual(before.waiting, [{ key: "logic:10", content: logic("Mine") }]);
+  assert.deepEqual(before.combined, ["notes"]);
+  assert.deepEqual(before.together, ["images"]);
+  const game = page.documents();
+
+  assert.equal(await session.discardDrafts(), true);
+  assert.deepEqual(screen(page), game);
+  assert.deepEqual([drafts.changes(), drafts.waiting()], [[], []]);
+  assert.equal((await press(page, "undo", "notes"))[0], "an edit");
+  assert.deepEqual(edits(), before);
+  assert.deepEqual(page.documents(), game);
+  assert.equal((await press(page, "redo", "notes"))[0], "an edit");
+  assert.deepEqual(screen(page), game);
+  assert.deepEqual([drafts.changes(), drafts.waiting()], [[], []]);
+  assert.equal(drafts.status().canRedo, false);
+
+  // Undo goes on from there, over each step that the discarded edits were made of.
+  assert.equal((await press(page, "undo", "notes"))[0], "an edit");
+  assert.deepEqual(edits(), before);
+  assert.deepEqual(await press(page, "undo", "picture:11"), ["an edit", undefined, undefined]);
+  assert.deepEqual(await press(page, "undo", "picture:10"), ["an edit", undefined, undefined]);
+  assert.deepEqual(await press(page, "undo", "view:10"), ["an edit", view(1), view(1)]);
+  const [over, inGame, shown] = await press(page, "undo", "logic:10");
+  assert.deepEqual([over, inGame, shown], ["a version", logic("Game"), logic("Mine")]);
+});
+
+test("Redo discards again over a change that the Agent made since", async (t) => {
+  const page = await open(await originalGame("discard-again-over-the-agent"));
+  t.after(() => page.session.dispose());
+  page.session.drafts().stageTransaction([{ key: "logic:10", content: logic("Mine") }]);
+  await page.session.discardDrafts();
+  assert.deepEqual(await press(page, "undo", "logic:10"), ["an edit", undefined, logic("Mine")]);
+  await agentChange(page, { key: "notes", content: "Agent" });
+  assert.deepEqual(await press(page, "redo", "logic:10"), ["an edit", undefined, undefined]);
+});
+
+test("a line typed while Discard changes waits its turn stays, and Undo brings the others back", async (t) => {
+  const page = await open(await originalGame("discard-while-the-agent-saves"));
+  t.after(() => page.session.dispose());
+  const { session } = page;
+  session.drafts().stageTransaction([{ key: "logic:10", content: logic("Mine") }]);
+  session.drafts().stageTransaction([{ key: "picture:10", content: picture(1) }]);
+  const agent = agentChange(page, { key: "view:10", content: view(1) });
+  const discard = session.discardDrafts();
+  session.drafts().stageTransaction([{ key: "logic:10", content: logic("Mine and more") }]);
+  assert.equal((await agent).status, "committed");
+  assert.equal(await discard, true);
+  assert.deepEqual(session.drafts().changes(), [
+    { key: "logic:10", content: logic("Mine and more") },
+  ]);
+  assert.equal((await press(page, "undo", "logic:10"))[0], "an edit");
+  assert.equal(screen(page)["picture:10"], undefined);
+  assert.deepEqual(await press(page, "undo", "logic:10"), ["an edit", undefined, logic("Mine")]);
+  assert.equal(screen(page)["picture:10"], picture(1));
+});
+
+test("a new edit says nothing of an overlap that its discarded edit had", async (t) => {
+  const page = await open(await originalGame("discard-an-overlap"));
+  t.after(() => page.session.dispose());
+  const drafts = page.session.drafts();
+  const room = (title: string) => ({
+    key: "world",
+    content: JSON.stringify({ rooms: { "10": { title } }, facts: {} }),
+  });
+  await agentChange(page, room("Hall"));
+  drafts.stageTransaction([room("Cave")]);
+  await agentChange(page, room("Tower"));
+  assert.deepEqual(drafts.status().overlapping, ["world"]);
+  await page.session.discardDrafts();
+  drafts.stageTransaction([room("Lake")]);
+  assert.deepEqual(drafts.status().overlapping, []);
+});
+
+test("an Update after Discard changes keeps the way back to the discarded edits", async (t) => {
+  const page = await open(await originalGame("discard-then-update"));
+  t.after(() => page.session.dispose());
+  const { session } = page;
+  const stage = (key: string, content: ProjectContent) =>
+    session.drafts().stageTransaction([{ key, content }]);
+  stage("logic:10", logic("One"));
+  stage("logic:10", logic("Two"));
+  await session.discardDrafts();
+  stage("picture:10", picture(1));
+  assert.equal((await page.update()).status, "committed");
+  assert.deepEqual(await press(page, "undo", "picture:10"), ["a version", undefined, undefined]);
+  for (const shown of [logic("Two"), logic("One"), undefined])
+    assert.deepEqual(await press(page, "undo", "logic:10"), ["an edit", undefined, shown]);
+  assert.deepEqual(await press(page, "undo", "logic:10"), ["nothing", undefined, undefined]);
+});
+
+test("Undo past a Discard and an Agent change shows the edit as it stood before both", async (t) => {
+  const page = await open(await originalGame("discard-over-an-earlier-version"));
+  t.after(() => page.session.dispose());
+  const stage = (key: string, content: ProjectContent) =>
+    page.session.drafts().stageTransaction([{ key, content }]);
+  await agentChange(page, { key: "logic:10", content: logic("Game") });
+  stage("logic:10", logic("Mine"));
+  await agentChange(page, { key: "logic:10", content: logic("Agent") });
+  page.session.drafts().choose("logic:10", "game");
+  stage("logic:10", logic("Later"));
+  await page.session.discardDrafts();
+  stage("picture:10", picture(1));
+  assert.equal((await page.update()).status, "committed");
+  assert.deepEqual((await press(page, "undo", "logic:10"))[0], "a version");
+  const seen = [logic("Later"), logic("Agent"), logic("Mine")];
+  for (const shown of seen)
+    assert.deepEqual(await press(page, "undo", "logic:10"), ["an edit", logic("Agent"), shown]);
+  const mine = ["a version", logic("Game"), logic("Mine")];
+  assert.deepEqual(await press(page, "undo", "logic:10"), mine);
+});
+
+test("discarded edits are gone after a reopen, and Undo goes on with the game", async (t) => {
+  const projectId = await originalGame("discard-reopen");
+  let page = await open(projectId);
+  await agentChange(page, { key: "notes", content: "Agent" });
+  page.session.drafts().stageTransaction([{ key: "logic:10", content: logic("Mine") }]);
+  await page.session.drafts().flush();
+  await page.session.discardDrafts();
+  const game = page.documents();
+  await page.session.flush();
+  page.session.dispose();
+  page = await open(projectId);
+  t.after(() => page.session.dispose());
+  assert.deepEqual(screen(page), game);
+  assert.deepEqual(page.session.drafts().changes(), []);
+  assert.deepEqual(await press(page, "undo", "notes"), ["a version", undefined, undefined]);
+});
+
+test("the first save of a catalog game as a copy keeps the way back to discarded edits", async (t) => {
+  const page = await open(await originalGame("copy-discarded"), CATALOG);
+  t.after(() => page.session.dispose());
+  const { session } = page;
+  session.drafts().stageTransaction([{ key: "logic:10", content: logic("Mine") }]);
+  await session.discardDrafts();
+  await agentChange(page, { key: "notes", content: "Agent" });
+  await session.flush();
+  await session.drafts().ready;
+  assert.deepEqual(await press(page, "undo", "notes"), ["a version", undefined, undefined]);
+  assert.deepEqual(await press(page, "undo", "logic:10"), ["an edit", undefined, logic("Mine")]);
+});
+
 for (const visit of ["this", "an earlier"] as const)
   test(`the first save of a catalog game as a copy keeps the order of an edit from ${visit} visit`, async (t) => {
     const projectId = await originalGame(`copy-${visit.replaceAll(" ", "-")}`);
-    const catalog = {
-      version: 1,
-      source: "catalog",
-      revision: computeResourceRevision({}),
-      catalog: { id: "proof", version: "1" },
-      validation: { status: "ready", message: "Ready" },
-    } as const;
     const mine = logic("Mine");
-    let page = await open(projectId, catalog);
+    let page = await open(projectId, CATALOG);
     page.session.drafts().stageTransaction([{ key: "logic:10", content: mine }]);
     if (visit === "an earlier") {
       await page.session.drafts().flush();
       page.session.dispose();
-      page = await open(projectId, catalog);
+      page = await open(projectId, CATALOG);
     }
     t.after(() => page.session.dispose());
     const { session } = page;
@@ -690,12 +865,12 @@ function randomFrom(seed: number) {
 
 /**
  * The creator edits, the Agent's changes go in over the edits that wait, and the creator chooses
- * between two versions and updates. Undo must show every earlier state again, and Redo every later
+ * between two versions, discards and updates. Undo must show every earlier state again, and Redo every later
  * one: the game, the parts in the editors and the parts that wait for a choice.
  */
 test("no order of edits, Agent changes and choices loses an edit on the way back or forward", async () => {
-  const met = { combined: 0, waiting: 0, chosen: 0, typing: 0 };
-  for (let seed = 1; seed <= 12; seed++) {
+  const met = { combined: 0, waiting: 0, chosen: 0, typing: 0, discarded: 0 };
+  for (let seed = 1; seed <= 16; seed++) {
     const random = randomFrom(seed);
     const pick = <T>(list: readonly T[]) => list[random(list.length)]!;
     const projectId = await originalGame(`undo-agent-${seed}`);
@@ -748,6 +923,14 @@ test("no order of edits, Agent changes and choices loses an edit on the way back
       assert.deepEqual([...now.combined].sort(), [...wanted.combined].sort(), at());
       assert.deepEqual([...now.overlapping].sort(), [...wanted.overlapping].sort(), at());
     };
+    /** A choice that was open before a reopen has to be made first. */
+    const chooseFirst = (cause: unknown) => {
+      const drafts = page.session.drafts();
+      const [key] = drafts.status().waiting;
+      assert.ok(/reopen|late/.test(at()) && key, `${String(cause)} ${at()}`);
+      drafts.choose(key, "edit");
+      return { status: `choose ${key}` };
+    };
     /** The creator types on in a text while something else runs. The line must be there after. */
     const typing = async <T>(run: () => Promise<T>, not = "") => {
       const line = `// late ${log.length}`;
@@ -776,7 +959,7 @@ test("no order of edits, Agent changes and choices loses an edit on the way back
       const waiting = session.drafts().waiting();
       const action = pick([
         ...["edit", "edit", "edit", "agent", "agent"],
-        ...["choose", "steps", "steps", "update", "reopen"],
+        ...["choose", "steps", "steps", "update", "reopen", "discard"],
       ]);
       if (action === "edit") {
         const next = change(screen(page));
@@ -814,6 +997,13 @@ test("no order of edits, Agent changes and choices loses an edit on the way back
         // Undo of a choice shows one of the two versions, not the question again.
         const { version: now } = session.history.place;
         for (const entry of line) entry.loose ||= entry.version === now;
+      } else if (action === "discard") {
+        if (random(2) || (!waiting.length && !differences(screen(page), documents()).length))
+          continue;
+        log.push("discard");
+        met.discarded++;
+        assert.equal(await session.discardDrafts(), true);
+        assert.deepEqual([session.drafts().changes(), session.drafts().waiting()], [[], []]);
       } else if (action === "reopen") {
         if (random(3)) continue;
         log.push("reopen");
@@ -840,7 +1030,7 @@ test("no order of edits, Agent changes and choices loses an edit on the way back
         if (!random(4)) {
           const direction = pick(["undo", "redo"] as const);
           log.push(direction);
-          await typing(() => session[direction]());
+          await typing(() => session[direction]().catch(chooseFirst));
           line = [state()];
           continue;
         }
@@ -862,15 +1052,8 @@ test("no order of edits, Agent changes and choices loses an edit on the way back
     // Forward as far as it goes, then all the way back to the game as it was at first.
     const { session } = page;
     while (await session.redo().catch(() => undefined)) log.push("redo");
-    const undo = () =>
-      session.undo().catch((cause: unknown) => {
-        // A choice that was open before a reopen has to be made first.
-        const [key] = session.drafts().status().waiting;
-        assert.ok(/reopen|late/.test(at()) && key, `${String(cause)} ${at()}`);
-        session.drafts().choose(key, "edit");
-        return { status: `choose ${key}` };
-      });
-    for (let result; (result = await undo());) log.push(`undo ${result.status}`);
+    for (let result; (result = await session.undo().catch(chooseFirst));)
+      log.push(`undo ${result.status}`);
     same(first!);
     session.dispose();
   }

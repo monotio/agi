@@ -626,7 +626,8 @@ export function createProjectSessionAdmission(input: {
         const drafts = input.draftStore();
         await drafts?.ready;
         const next = drafts === undefined ? "version" : drafts.next("redo");
-        if (next === "edit" && drafts?.redo()) return { status: "draft" as const, diagnostics: [] };
+        if (next === "edit" && (await drafts?.redo()))
+          return { status: "draft" as const, diagnostics: [] };
         const action = next === "version" ? input.history.redo(input.model) : undefined;
         return action === undefined
           ? undefined
@@ -636,6 +637,10 @@ export function createProjectSessionAdmission(input: {
               action,
             });
       });
+    },
+    /** Discard the edits made until now, after what is under way. False when Undo could not. */
+    discardDrafts() {
+      return schedule(async () => (await input.draftStore()?.discard(pressed)) ?? true);
     },
     restore(id: string) {
       return schedule(() => {

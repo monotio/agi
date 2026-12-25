@@ -690,6 +690,46 @@ test("discard refuses a different tab's newer draft receipt", async () => {
   }
 });
 
+test("a Discard that the browser refuses leaves the edits and their Undo steps", async (t) => {
+  const storage = journal();
+  const drafts = open("draft-discard-refused", storage, undefined, () => "game");
+  t.after(() => drafts.dispose());
+  await drafts.ready;
+  drafts.stageTransaction([{ key: "notes", content: "one" }]);
+  drafts.stageTransaction([{ key: "logic:1", content: "two" }]);
+  await drafts.flush();
+  const set = records.set.bind(records);
+  const refuse = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+    if (String(key).startsWith("part-drafts/draft-discard-refused"))
+      throw new Error("Storage full");
+    return set(key, value);
+  });
+  const edits = drafts.changes();
+  await assert.rejects(drafts.discard(), /Storage full/);
+  assert.deepEqual(drafts.changes(), edits);
+  refuse.mock.restore();
+  assert.equal(drafts.undo(), true);
+  assert.equal(drafts.changes().find(({ key }) => key === "logic:1")!.content, "game");
+  assert.equal(await drafts.redo(), true);
+
+  // Redo of a Discard that is refused leaves the edits, and can be pressed again.
+  assert.equal(await drafts.discard(), true);
+  assert.deepEqual(drafts.changes(), []);
+  assert.equal(drafts.undo(), true);
+  await drafts.flush();
+  const again = t.mock.method(records, "delete", () => {
+    throw new Error("Storage full");
+  });
+  await assert.rejects(async () => drafts.redo(), /Storage full/);
+  assert.deepEqual(drafts.changes(), edits);
+  again.mock.restore();
+  assert.equal(await drafts.redo(), true);
+  assert.deepEqual(drafts.changes(), []);
+  assert.equal(drafts.undo(), true);
+  assert.deepEqual(drafts.changes(), edits);
+  await drafts.flush();
+});
+
 // Two tabs edited the same part and both closed. The project then opened locked every time,
 // because Discard refused the closed tab's edit. A tab that is still open keeps its protection.
 test("Discard works once the tab that left another version of an edit is closed", async (t) => {
@@ -731,6 +771,10 @@ test("Discard works once the tab that left another version of an edit is closed"
   assert.deepEqual(reopened.changes(), [{ key: "notes", content: "first, then the second tab" }]);
   assert.deepEqual(reopened.leftovers(), [{ key: "notes", content: "first, then the first tab" }]);
   assert.throws(() => reopened.undo(), /tab that is now closed\. Download your unsaved edits/);
+  // Undo could not bring back both versions, so this Discard waits for the creator's yes.
+  assert.equal(await reopened.discard(), false);
+  assert.equal(reopened.leftovers().length, 1);
+  assert.equal(reopened.changes().length, 1);
 
   await reopened.clear();
   assert.deepEqual(reopened.changes(), []);
@@ -1752,6 +1796,9 @@ test("a refused number change reopens the world draft with its original room num
       { from: "logic:1", to: "logic:7", commit: "number-change", before: "before", after: "after" },
       drafts.editVersion(),
     );
+    // The edits move together until the number change is saved, so Discard asks first.
+    assert.equal(await drafts.discard(), false);
+    assert.deepEqual(drafts.changes(), [{ key: "world", content: local }]);
     documentId = "after";
     drafts.rebase(gameStep("before", before), gameStep("after", after));
     await drafts.flush();
