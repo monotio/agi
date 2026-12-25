@@ -46,7 +46,7 @@ export function createPlayHere(ctx: WorkerContext) {
           tick: progress.tick,
           ...(msg.launch?.debug ? { debug: true } : {}),
         });
-        if (restarted) ctx.fns.poll(true);
+        if (restarted && ctx.livePause) ctx.fns.poll(true);
         return reply(true);
       } catch (cause) {
         return reply(

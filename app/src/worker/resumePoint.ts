@@ -374,6 +374,7 @@ export function returnToPlay(ctx: WorkerContext, restart = false): { restartedRo
   ctx.fns.autosave(true);
   if (!restarted) return {};
   const restartedRoom = engine.vars[0]!;
-  ctx.fns.poll(true);
+  // A paused game has no next cycle to draw the room.
+  if (ctx.livePause) ctx.fns.poll(true);
   return { restartedRoom };
 }
