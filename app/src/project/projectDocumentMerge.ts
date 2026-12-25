@@ -92,8 +92,9 @@ export function mergeDocumentDraft(
     if (n === absent) {
       // Only the creator has it, unless the game removed an entry the creator left alone.
       if (b === absent || base === undefined) return l;
-      if (same(b, l)) return absent;
-      overlap = true;
+      if (!same(b, l)) overlap = true;
+      // Over a game without the document, its own fields stay: a World without facts is refused.
+      else if (game !== undefined || path.length > 1 || travelsWhole(key, path)) return absent;
       return l;
     }
     if (same(n, l)) return n;

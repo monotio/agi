@@ -304,7 +304,7 @@ test("a quota failure retains the previous recovery journal and Saving awaits In
     await edit(owner, 'print("latest"); return;');
     paint();
     assert.equal(journals()[0]?.[1], before);
-    assert.equal(owner.saveStatus().state, "pending");
+    assert.equal(owner.saveStatus().state, "saving");
   } finally {
     storage.setItem = setItem;
     owner.dispose();

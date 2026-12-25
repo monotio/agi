@@ -52,11 +52,11 @@ use of a part stops them; a game that cannot follow keeps running until its rest
 beside an Agent message takes back that one change by the same rule. A step of an unsaved edit names
 the version it was made on, so Undo and Redo walk edits and versions in one order, and a return to a
 version puts the edits back as they stood on it. An edit made while a version is on its way comes
-after that version, unless the two meet in one part: then it comes before. A step follows a new
-version with its parts brought up to date, or it is left out, so no step brings back a part without
-a change that the game holds. Undo and Redo step over an edit that waits for a choice. The steps
-live in memory: after a reopen, an unsaved edit counts as one step, later than every version made
-before. **Discard changes** removes the stored edits and keeps them in its step. It asks first only
+after that version, unless the two meet in one part: then it comes before. Its step takes the
+version's change along, so no step brings back a part without a change that the game holds. A new
+version ends Redo, whoever made it. Undo and Redo step over an edit that waits for a choice. The
+steps live in memory: after a reopen, an unsaved edit counts as one step, later than every version
+made before. **Discard changes** removes the stored edits and keeps them in its step. It asks first only
 where no step can hold them: an edit left by a closed tab, or a number change that is not saved yet.
 
 Editor buffers stay in memory until accepted and saved, or explicitly discarded.
@@ -69,7 +69,8 @@ Exit, and every start that takes the open game's place, save the project once mo
 session closes; when that save is refused, the session stays open with the change.
 
 The journal carries accepted project captures whose storage acknowledgement could
-be interrupted. Recovery validates lifetime and base, then rebuilds the accepted
+be interrupted. When the browser refuses it, the save starts at once instead of
+waiting for a pause. Recovery validates lifetime and base, then rebuilds the accepted
 image and History with an idempotent commit identity. The v1/v2 readers also retain
 older captures. Journals behind a newer write retain their original bytes with
 Download edits and Discard edits. Stale and removed sessions are

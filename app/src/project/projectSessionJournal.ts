@@ -377,6 +377,11 @@ export function createProjectSessionJournal(input: {
       };
     }
   }
+  /** Keep a copy for a page that closes. When the browser refuses one, the save starts at once. */
+  function keepPending() {
+    if (persistPending().status === "failed" && autosave.status().state === "pending")
+      void autosave.flush();
+  }
   function scheduleJournal() {
     if (
       input.write !== undefined ||
@@ -387,22 +392,16 @@ export function createProjectSessionJournal(input: {
       journalFrame !== undefined
     )
       return;
-    const flush = () => {
-      persistPending();
-    };
     journalFrame =
       typeof requestAnimationFrame === "undefined"
-        ? (setTimeout(flush, 0) as unknown as number)
-        : requestAnimationFrame(flush);
-  }
-  function pageHideJournal() {
-    persistPending();
+        ? (setTimeout(keepPending, 0) as unknown as number)
+        : requestAnimationFrame(keepPending);
   }
   function hiddenJournal() {
-    if (document.visibilityState === "hidden") persistPending();
+    if (document.visibilityState === "hidden") keepPending();
   }
   if (input.write === undefined && typeof addEventListener !== "undefined") {
-    addEventListener("pagehide", pageHideJournal);
+    addEventListener("pagehide", keepPending);
     document.addEventListener("visibilitychange", hiddenJournal);
   }
   const autosave = createProjectAutosave<SessionSave, ProjectCommitReceipt | undefined>({
@@ -866,7 +865,7 @@ export function createProjectSessionJournal(input: {
     cancelScheduledJournal();
     persistPending();
     if (input.write === undefined && typeof removeEventListener !== "undefined") {
-      removeEventListener("pagehide", pageHideJournal);
+      removeEventListener("pagehide", keepPending);
       document.removeEventListener("visibilitychange", hiddenJournal);
     }
     beforeClose?.();
