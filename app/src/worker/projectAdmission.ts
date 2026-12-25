@@ -741,6 +741,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
               candidate.files,
               ctx.boot.selectedSoundDevice,
               ctx.run.rng.word,
+              ctx.ports.now,
             ) === "same")
         );
     /** Replace the run: the whole game, or the room of a launch, on the new files. */

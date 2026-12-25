@@ -1,6 +1,7 @@
-/** Player rule: every change that can go in does. */
+/** Player rule: every change that can go in does, and nobody waits while the app looks at how the room starts. */
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
+import { Engine } from "../../src/runtime/engine.ts";
 import { create, DOCUMENTS, game, image, picture, restart } from "./updated-game.ts";
 import { replayHistorySegment } from "./worker-ctx.ts";
 
@@ -62,3 +63,47 @@ for (const who of ["the Agent", "the creator"])
         assert.deepEqual(game(drive.ctx), game(h.ctx));
         assert.deepEqual(image(drive.ctx), image(h.ctx));
       });
+
+/** Count the passes that every engine runs, the hidden copies' included. */
+function passes(t: TestContext, each: () => void = () => {}): () => number {
+  const { tick } = Engine.prototype;
+  const counted = t.mock.method(Engine.prototype, "tick", function (this: Engine) {
+    each();
+    return tick.call(this);
+  });
+  return () => counted.mock.callCount();
+}
+
+const LOOP = DOCUMENTS["logic:1"]!.replace("  show.pic();", "  show.pic();\n  again: goto again;");
+for (const [what, from, to] of [
+  ["gets a start that never returns", DOCUMENTS["logic:1"]!, LOOP],
+  ["loses a start that never returns", LOOP, DOCUMENTS["logic:1"]!],
+] as const)
+  test(`an Update of a room that ${what} goes in without a wait`, async (t) => {
+    const h = await create(t);
+    if (from === LOOP) h.update({ ...DOCUMENTS, "logic:1": LOOP }, restart());
+    const count = passes(t);
+    h.update({ ...DOCUMENTS, "logic:1": to }, restart(), "ordinary");
+    // A pass that never returns takes as long as sixty that do.
+    assert.ok(count() < 10, `${count()} passes`);
+    h.tick(10);
+    assert.equal(h.ctx.run.engine!.repeatingLogic, to === LOOP ? 1 : null);
+  });
+
+test("on a slow computer the room starts again instead of a long look at how it starts", async (t) => {
+  const h = await create(t);
+  let time = h.ctx.ports.now();
+  t.mock.method(h.ctx.ports, "now", () => time);
+  const count = passes(t, () => (time += 200));
+  // The room takes a second of play to start.
+  const slow = DOCUMENTS["logic:1"]!.replace("  show.pic();", '  show.pic();\n  print("Hello");');
+  h.update({ ...DOCUMENTS, "logic:1": slow }, restart(), "ordinary");
+  assert.ok(count() < 10, `${count()} passes`);
+  assert.equal(h.ctx.run.engine!.vars[83], 2, "times the room started");
+  h.update(
+    { ...DOCUMENTS, "logic:1": slow, words: '[["look",10],["sparkle",11]]' },
+    restart(),
+    "ordinary",
+  );
+  assert.equal(h.ctx.run.engine!.vars[83], 3, "nobody could tell in time");
+});
