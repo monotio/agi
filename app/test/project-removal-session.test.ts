@@ -50,8 +50,7 @@ test("a SOUND that a LOGIC still plays stays in the saved game, and the refusal 
   assert.equal(outcome.status, "diagnostics");
   assert.ok(
     outcome.diagnostics.some(
-      ({ document, message }) =>
-        document === "logic:1" && /sound:42 is still used by logic:1/.test(message),
+      ({ document, message }) => document === "logic:1" && /^There is no SOUND 42\./.test(message),
     ),
     JSON.stringify(outcome.diagnostics),
   );

@@ -142,7 +142,10 @@ for (const [width, height] of [
       const problems = page.getByTestId("workspace-problems");
       await expect(problems).toContainText("There is no PICTURE 1. Add it, or change this number.");
       await reviewShot(page, `used-part-problems-${width}`);
-      await problems.getByRole("button", { name: /picture:1.*draw.pic/ }).click();
+      await problems
+        .getByRole("button", { name: /There is no PICTURE 1/ })
+        .last()
+        .click();
       await expect(editor).toBeVisible();
       await page.getByTestId("workspace-undo").click();
       await expect(page.getByTestId("workspace-status-problems")).toBeHidden();

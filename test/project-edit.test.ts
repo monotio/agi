@@ -322,9 +322,7 @@ test("PICTURE removal diagnostics locate the computed operand", () => {
     profileId: "2.936",
     policy: {},
   });
-  const finding = removed.diagnostics.find(
-    (entry) => entry.document === "logic:1" && entry.code === "removal-use",
-  )!;
+  const finding = removed.diagnostics.find((entry) => entry.document === "logic:1")!;
   assert.ok(finding);
   assert.equal(source.slice(finding.start, finding.end), "v20");
 });

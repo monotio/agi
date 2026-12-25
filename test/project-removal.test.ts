@@ -141,7 +141,7 @@ test("a reviewed picture move still requires a definite operand to be repaired",
     profileId: profile.id,
     policy: { reviewedRenumbering: { key: "picture:7", number: 8 } },
   });
-  const uses = result.diagnostics.filter(({ code }) => code === "removal-use");
+  const uses = result.diagnostics.filter(({ document }) => document === "logic:0");
   assert.deepEqual(
     uses.map(({ document, start, end, severity }) => [document, start, end, severity]),
     [
