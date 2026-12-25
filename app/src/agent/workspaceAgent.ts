@@ -1987,7 +1987,7 @@ export function createWorkspaceAgent(options: Options) {
                       );
                 stageChanges(candidate.label, candidate, changes);
                 selection = undefined;
-                result = { success: true, message: "Image changes staged for review." };
+                result = { success: true, message: "Image changes staged." };
               } else if (PROJECT_AGENT_TOOLS.some((tool) => tool.name === call.name)) {
                 result = driver.execute(
                   call.name,
