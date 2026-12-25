@@ -198,7 +198,8 @@ names open their editors, and flags and variables show where they are set and ch
 beside **ROOMS** in the parts list adds a room, and **Add** writes common pieces of its LOGIC:
 
 - **Place hero** puts the hero where you point. The hero stands still until the player walks.
-- **Answer a sentence** replies to what the player types.
+- **Answer a sentence** replies to what the player types, with or without small words such as
+  **at** and **the**.
 - **Door** is a box you draw. The hero who walks into it goes to another room. **Hero arrives here**
   shows where he comes in, and you can move him. He stands beside a door, never in one.
 - **Thing to pick up** adds an object with its drawing. It lies where you put it until the player

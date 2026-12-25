@@ -1056,6 +1056,9 @@ function normalizeCommand(raw: string): string[] | null {
   return tokens;
 }
 
+/** Words without a meaning of their own: a game that does not know them yet learns to skip them. */
+const SMALL_WORDS = /^(a|an|at|my|of|the|to)$/;
+
 /**
  * Resolve command tokens to retained word text, registering unknown words at
  * the next free id (from 100, skipping 0/1/9999 and every existing id).
@@ -1072,17 +1075,20 @@ function commandWordIds(
   for (let index = 0; index < tokens.length;) {
     const match = matchDictionaryPhrase(tokens, index, dictionary);
     index += match.length;
-    if (match.id === undefined) {
-      while (nextWord <= 65535 && usedIds.has(nextWord)) nextWord++;
-      if (nextWord > 65535) return "exhausted";
-      dictionary.set(match.text, nextWord);
-      usedIds.add(nextWord);
-      const entry = { word: match.text, id: nextWord };
+    let { id } = match;
+    if (id === undefined) {
+      if (SMALL_WORDS.test(match.text)) id = 0;
+      else {
+        while (nextWord <= 65535 && usedIds.has(nextWord)) nextWord++;
+        if (nextWord > 65535) return "exhausted";
+        id = nextWord++;
+      }
+      dictionary.set(match.text, id);
+      const entry = { word: match.text, id };
       entries.push(entry);
       added.push(entry);
-      nextWord++;
     }
-    if (match.id !== 0) retained.push(match.text);
+    if (id !== 0) retained.push(match.text);
   }
   if (retained.length === 0) return "ignored";
   return { retained, added };

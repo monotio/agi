@@ -102,7 +102,7 @@ for (const width of [1280, 390] as const)
     await hero.getByRole("button", { name: "Cancel", exact: true }).click();
 
     const answer = await openForm(page, "response");
-    await answer.getByLabel("When the player types…", { exact: true }).fill("look moon");
+    await answer.getByLabel("When the player types…", { exact: true }).fill("look at the moon");
     await answer.getByLabel("The game says…", { exact: true }).fill("The moon is full.");
     await expect(answer.getByTestId("guided-parser-check")).toContainText("look moon");
     await shot("answer");
@@ -116,7 +116,7 @@ for (const width of [1280, 390] as const)
     await shot("added");
 
     await focusWorkspaceGame(page);
-    await page.keyboard.type("look moon");
+    await page.keyboard.type("look at moon");
     await page.keyboard.press("Enter");
     await expect.poll(() => screenText(page)).toContain("The moon is full.");
     await page.keyboard.press("Enter");

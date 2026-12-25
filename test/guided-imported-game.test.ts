@@ -195,3 +195,21 @@ test("a LOGIC whose text does not give its bytes back is left alone, in plain wo
     "Studio cannot read all of LOGIC 1, so it cannot add lines there. Choose another room.",
   );
 });
+
+test("a sentence with a small word is answered with and without it", () => {
+  const prepared = prepareGuidedRespondToCommand(imported(), {
+    room: 1,
+    command: "look at the moon",
+    response: "It is full.",
+  });
+  assert.ok(prepared.ok, prepared.ok ? "" : prepared.message);
+  const words = new Map(
+    JSON.parse(prepared.changes.find(({ key }) => key === "words")!.content as string) as [
+      string,
+      number,
+    ][],
+  );
+  assert.equal(words.get("at"), 0);
+  assert.equal(words.get("the"), 0);
+  assert.match(prepared.changes[0]!.content as string, /said\("look", "moon"\)/);
+});
