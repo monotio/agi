@@ -39,6 +39,39 @@ export function runningPosition(
     line: entry.authored.slice(0, chosen.start - entry.authoredStart).split("\n").length,
   };
 }
+type Image = NonNullable<ProjectSnapshot["lastAdmissibleBuild"]>;
+function readBuild(
+  image: Image,
+  profileId: ProfileId,
+  sources: Record<string, string>,
+  bindings: ReturnType<typeof readBindingsDocument>,
+): Build {
+  const files = Object.fromEntries(image.files());
+  return readableBuild(captureProjectBuild({ files, profileId, sources, bindings }));
+}
+function imageText(image: Image) {
+  const documents = image.documents();
+  return {
+    documents,
+    bindings:
+      typeof documents["bindings"] === "string" ? readBindingsDocument(documents["bindings"]) : {},
+    sources: Object.fromEntries(
+      Object.entries(documents)
+        .filter(([key, text]) => key.startsWith("logic:") && typeof text === "string")
+        .map(([key, text]) => [key.slice(6), text as string]),
+    ),
+  };
+}
+/** The line of the updated game's LOGIC that holds the command at this byte. */
+export function imageLine(
+  image: Image,
+  profile: ProfileId,
+  logic: number,
+  pc: number,
+): number | undefined {
+  const { sources, bindings } = imageText(image);
+  return runningPosition(readBuild(image, profile, sources, bindings), logic, pc)?.line;
+}
 /** The line a breakpoint on a line without a statement of its own belongs to. */
 function statementLine(build: Build | null, logic: number, line: number): number | undefined {
   const entry = build?.logics.find((row) => row.num === logic);
@@ -127,25 +160,11 @@ export function createWorkspaceDebug(input: {
   function capture(override?: Record<string, string>): void {
     const image = input.snapshot()?.lastAdmissibleBuild;
     if (!image) throw new Error("Build the project before debugging.");
-    const documents = image.documents();
-    bindings.value =
-      typeof documents["bindings"] === "string" ? readBindingsDocument(documents["bindings"]) : {};
-    sources.value =
-      override ??
-      Object.fromEntries(
-        Object.entries(documents)
-          .filter(([key, text]) => key.startsWith("logic:") && typeof text === "string")
-          .map(([key, text]) => [key.slice(6), text as string]),
-      );
-    logicText.value = projectLogicReader(documents, PROFILES[input.profile()]).text;
-    build.value = readableBuild(
-      captureProjectBuild({
-        files: Object.fromEntries(image.files()),
-        profileId: input.profile(),
-        sources: sources.value,
-        bindings: bindings.value,
-      }),
-    );
+    const text = imageText(image);
+    bindings.value = text.bindings;
+    sources.value = override ?? text.sources;
+    logicText.value = projectLogicReader(text.documents, PROFILES[input.profile()]).text;
+    build.value = readBuild(image, input.profile(), sources.value, bindings.value);
   }
   /** The text that the running LOGIC came from, or reads back as. */
   function runningSource(logic: number): string | undefined {

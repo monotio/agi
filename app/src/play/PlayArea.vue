@@ -32,7 +32,7 @@ import { displayAspect, stageScreenWidth } from "./viewportLayout.ts";
 import UiButton from "../ui/UiButton.vue";
 import { FRAME_HEIGHT, FRAME_WIDTH } from "../render/composite.ts";
 import { amigaPointerCursor } from "./amigaPointer.ts";
-import UnbuiltRoomNote from "./UnbuiltRoomNote.vue";
+import GameStoppedNote from "./GameStoppedNote.vue";
 import type { ModalKind } from "../engine/useEngine.ts";
 import { modalWaitsOnClock } from "../engine/useEngineTypes.ts";
 import { movementDirection, touchKeyLabels } from "./gameControls.ts";
@@ -1487,7 +1487,7 @@ defineExpose({
           @pointerdown.stop
         >
           <slot name="screen-notes" />
-          <UnbuiltRoomNote />
+          <GameStoppedNote />
         </div>
 
         <!-- Draggable visual/priority wipe for the dock's Split mode. -->

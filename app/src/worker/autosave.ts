@@ -45,8 +45,8 @@ export function createAutosave(ctx: WorkerContext) {
     if (ctx.fns.debugCaptureBlocked()) return false;
     // A game that quit has ended: its image would resume a stopped
     // interpreter. The autosave taken before the quit stays the one to continue.
-    // Neither can a game go on from a room that was never built.
-    if (ctx.run.engine.readLeanState().terminated || ctx.run.cycle.unbuiltRoom !== null) {
+    // Neither can a game go on from a room that was never built, or from an error.
+    if (ctx.run.engine.readLeanState().terminated || ctx.run.cycle.stopped !== null) {
       ctx.run.autosave.checkpointDue = false;
       return false;
     }

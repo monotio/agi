@@ -94,6 +94,10 @@ original project.
 entry LOGIC. Until then the game keeps running your last update. A source error keeps the game on
 its last working build, and **Saved** confirms the updated project.
 
+Some mistakes show only when the game reaches them, such as a number that no PICTURE has. The game
+then stops, and a note over it names the LOGIC and the line. **Go to error** opens that line, and
+**Restart** starts the room again.
+
 **Undo** and **Redo** step across edits to every part. Pressed while an update is saving, they run
 right after it. **Saved** opens **History**, which shows the parts each version changed and when. You
 can name a version or restore it. **Discard changes…** returns parts to the last update.

@@ -18,6 +18,7 @@ import type { OperationRecorder } from "../../../src/agent/recordedReplay.ts";
 import type { RecordedEvent } from "../authoring/gameRecording.ts";
 import type {
   DebugEvent,
+  GameStop,
   HostRequestOp,
   StampedTrace,
   WorkerControl,
@@ -224,8 +225,8 @@ interface CycleState {
   pendingClock: { remainder: number; increments: number; paused: boolean } | null;
   /** A pass that never returns: since when, for which image, and what the page was told. */
   repeating: { since: number | null; patchGeneration: number; logic: number | null };
-  /** The room without LOGIC this run walked into: it neither runs nor saves from there. */
-  unbuiltRoom: number | null;
+  /** What the page was told when this run stopped: it neither runs nor saves from there. */
+  stopped: GameStop | null;
 }
 
 /** worker/autosave.ts */

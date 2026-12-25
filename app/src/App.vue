@@ -556,8 +556,11 @@ shellBridge.startWalkthrough = (target) => void onStartWalkthrough(target);
 let logicProjectGeneration = 0;
 async function openLogicProject(projectId: ProjectId): Promise<void> {
   const generation = ++logicProjectGeneration;
-  if (!(await engine.setProjectMode("create")) || generation !== logicProjectGeneration) return;
-  if (engine.currentGame()?.projectId !== projectId) {
+  // A game that stopped on an error is still the current one, and starts anew.
+  const stopped = state.phase === "error";
+  if (!stopped && !(await engine.setProjectMode("create"))) return;
+  if (generation !== logicProjectGeneration) return;
+  if (stopped || engine.currentGame()?.projectId !== projectId) {
     const stored = lib.savedGames.value.find((game) => game.projectId === projectId);
     if (!stored) return;
     shell.expectCreate(projectId);
