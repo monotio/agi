@@ -189,7 +189,8 @@ keeps mirrored loops together; editing one gives it its own cels.
 3. Try the animation on the running hero, then **Add cels** adds the frames and the image in one
    History step.
 
-**Find cels again** asks before replacing boxes you have edited.
+**Find cels again** keeps the boxes you have edited and finds the other figures. Delete a box to
+have its figure found again.
 
 ### LOGIC
 
