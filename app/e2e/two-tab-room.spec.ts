@@ -56,8 +56,12 @@ async function expectKept(tab: Page): Promise<void> {
   await expect(tab.locator(".game-surface")).toHaveCount(0);
 }
 
-const tryAgain = (tab: Page) =>
-  savedGameCard(tab, "Room overlay").getByTestId("btn-resume-cached").click();
+/** Press the game's button again. The message about the last attempt goes as the new one starts. */
+async function tryAgain(tab: Page): Promise<void> {
+  await tab.getByTestId("error-panel").evaluate((panel) => panel.setAttribute("data-last", ""));
+  await savedGameCard(tab, "Room overlay").getByTestId("btn-resume-cached").click();
+  await expect(tab.locator("[data-last]")).toHaveCount(0);
+}
 
 test("a tab that builds a room keeps its game until the room is there @webkit-desktop", async ({
   page,

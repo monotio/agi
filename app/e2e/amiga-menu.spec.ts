@@ -99,6 +99,7 @@ async function bootMenuGame(page: Page, name: string, crtAmount = 0): Promise<vo
   await expect.poll(async () => (await textHook(page)).profile).toBe(PROFILE);
   await expect.poll(async () => (await textHook(page)).rows[2] ?? "").toContain("READY");
   await waitForCycles(page, 2);
+  await settleScreen(page);
 }
 
 /** The page position of frame pixel (x, y), offset by half a pixel so the floor lands on it. */
@@ -112,11 +113,11 @@ async function framePoint(page: Page, x: number, y: number): Promise<{ x: number
 }
 
 /**
- * The canvas reaches its new size a pass after a viewport change — the
- * stage's fit lands through a resize observer — so a point computed from a
- * box read mid-pass lands on the wrong frame pixel and the strip opens on
- * no title. Settled means the screen's box held still across two animation
- * frames.
+ * The canvas reaches its size a pass after the game opens or the viewport
+ * changes — the stage's fit lands through a resize observer — so a point
+ * computed from a box read mid-pass lands on the wrong frame pixel and the
+ * strip opens on no title. Settled means the screen's box held still across
+ * two animation frames.
  */
 async function settleScreen(page: Page): Promise<void> {
   await page.evaluate(
