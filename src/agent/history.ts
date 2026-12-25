@@ -21,6 +21,7 @@ import { isJoystickSample, type JoystickSample } from "../runtime/keys.ts";
  */
 import {
   MAX_PARSER_INPUT_LENGTH,
+  RecordingVersionError,
   validateEngineReplayState,
   type EngineReplayState,
 } from "../runtime/replayState.ts";
@@ -1121,8 +1122,7 @@ function anchor(value: unknown, options?: { allowWindow?: boolean }): HistoryAnc
       try {
         return validateEngineReplayState(value["replay"], options);
       } catch (error) {
-        if (error instanceof Error && error.message.includes("requires recording version 3"))
-          return fail(error.message);
+        if (error instanceof RecordingVersionError) return fail(error.message);
         return fail("anchor.replay must be a valid engine replay state.");
       }
     })(),
@@ -1237,8 +1237,7 @@ export function validateHistoryBoot(
     try {
       out.replay = validateEngineReplayState(value["replay"], options);
     } catch (error) {
-      if (error instanceof Error && error.message.includes("requires recording version 3"))
-        fail(error.message);
+      if (error instanceof RecordingVersionError) fail(error.message);
       fail("boot.replay must be a valid engine replay state.");
     }
   }

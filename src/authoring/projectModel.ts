@@ -64,6 +64,9 @@ function captureImage(
   });
 }
 
+/** The project changed after this proposal was made: propose again from the project as it is. */
+export class StaleProposalError extends Error {}
+
 export class ProjectModel {
   private readonly digest: ProjectDigest;
   private documents: Readonly<Record<string, ProjectContent>>;
@@ -225,7 +228,8 @@ export class ProjectModel {
   private checkProposal(proposal: ProjectProposal): ReadonlySet<string> {
     const changed = this.proposals.get(proposal);
     if (!changed) throw new Error("Project proposal must be issued by this model.");
-    if (proposal.baseRevision !== this.revision) throw new Error("Project changes are stale.");
+    if (proposal.baseRevision !== this.revision)
+      throw new StaleProposalError("Project changes are stale.");
     return changed;
   }
 }

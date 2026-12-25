@@ -9,7 +9,7 @@ import {
   type ProviderFailureKind,
   type ProviderName,
 } from "./providerFailure.ts";
-import { LlmRefusalError, LlmResponseError } from "./llmShared.ts";
+import { LlmLengthError, LlmRefusalError } from "./llmShared.ts";
 
 export type PauseKind =
   | ProviderFailureKind
@@ -24,11 +24,6 @@ export type PauseKind =
 export interface TaskPause {
   readonly kind: PauseKind;
   readonly reason: string;
-}
-
-/** A reply the model cut short at its own length limit; the work before it stands. */
-export function reachedLengthLimit(error: unknown): boolean {
-  return error instanceof LlmResponseError && /output limit/i.test(error.message);
 }
 
 export const STOPPED = "Stopped. Your work is kept.";
@@ -56,7 +51,7 @@ export function newChatPause({ kind, provider }: ProviderRequestError): TaskPaus
  * and a new game have no message field, so their card never asks for a message.
  */
 export function pauseAfter(error: unknown, provider: string, inChat = true): TaskPause {
-  if (reachedLengthLimit(error)) return LENGTH_PAUSE;
+  if (error instanceof LlmLengthError) return LENGTH_PAUSE;
   if (error instanceof LlmRefusalError)
     return {
       kind: "refused",

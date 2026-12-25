@@ -569,6 +569,45 @@ test("Update and launch refuses invalid entry inputs before changing resources o
   assert.deepEqual(projectAdmissionIdentity(ctx, ctx.run.projectAdmission), identity);
 });
 
+test("an Update that enters a room without LOGIC names that room beside the refusal", async (t) => {
+  const control: WorkerControl[] = [];
+  const ctx = createWorkerContext({
+    control: (msg) => control.push(msg),
+    presentation() {},
+    now: () => 0,
+  });
+  ctx.host = createEngineHost(ctx);
+  t.after(() => ctx.fns.stopTimers());
+  const initial = candidate("return;");
+  onWorkerMessage(ctx, {
+    type: "boot",
+    files: initial.files,
+    words: [],
+    projectMode: "create",
+    projectDocuments: initial.documents!,
+  });
+  await ctx.projectLoader.loading;
+  ctx.fns.stopTimers();
+  ctx.fns.tickEngine();
+  const update = (id: number, launch?: { room: number }) => {
+    onWorkerMessage(ctx, {
+      type: "previewUpdate",
+      id,
+      mode: "reenter",
+      runToken: ctx.run.projectAdmission!.runToken,
+      expected: projectAdmissionIdentity(ctx, ctx.run.projectAdmission)!,
+      candidate: candidate("assignn(v70,99);return;", "{}", initial.files),
+      ...(launch ? { launch } : {}),
+    });
+    const result = control.findLast((m) => m.type === "previewUpdateResult");
+    assert.ok(result?.type === "previewUpdateResult");
+    return [result.status, result.reason, result.unbuiltRoom];
+  };
+  assert.deepEqual(update(304, { room: 9 }), ["refused", "Room 9 needs a LOGIC to enter", 9]);
+  ctx.run.engine!.vars[0] = 8;
+  assert.deepEqual(update(305), ["refused", "The current room needs a LOGIC to re-enter.", 8]);
+});
+
 test("Update and launch uses the new LOGIC 0 with carried state, pause holds and random state", async (t) => {
   const ctx = createWorkerContext({ control() {}, presentation() {}, now: () => 0 });
   ctx.host = createEngineHost(ctx);

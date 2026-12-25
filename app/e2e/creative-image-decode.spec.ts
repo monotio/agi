@@ -81,7 +81,7 @@ async function offer(
     ...(opts.behindB64 !== undefined ? { behindB64: opts.behindB64 } : {}),
   };
   return page.evaluate(async (args: OfferArgs) => {
-    const { decodeCreativeImage, CreativeImageError } =
+    const { decodeCreativeImage, CreativeImageIntakeError } =
       await import("/src/references/creativeImageDecode.ts");
     const raw = Uint8Array.from(atob(args.b64), (c) => c.charCodeAt(0));
     const controller = new AbortController();
@@ -120,9 +120,11 @@ async function offer(
     });
     const refuse = (error: unknown) => ({
       ok: false,
-      reason: error instanceof CreativeImageError ? error.reason : "foreign",
+      reason: error instanceof CreativeImageIntakeError ? error.reason : "foreign",
       message: error instanceof Error ? error.message : String(error),
-      ...(error instanceof CreativeImageError && error.header ? { header: error.header } : {}),
+      ...(error instanceof CreativeImageIntakeError && error.header
+        ? { header: error.header }
+        : {}),
     });
     if (args.abortBefore) {
       controller.abort();
@@ -159,7 +161,7 @@ async function offer(
 /** A plain Blob offer for the over-size refusal (no bytes cross the wire). */
 async function offerEmptyBlob(page: Page, size: number): Promise<IntakeOutcome> {
   return page.evaluate(async (size) => {
-    const { decodeCreativeImage, CreativeImageError } =
+    const { decodeCreativeImage, CreativeImageIntakeError } =
       await import("/src/references/creativeImageDecode.ts");
     try {
       await decodeCreativeImage(new Blob([new Uint8Array(size)]));
@@ -167,7 +169,7 @@ async function offerEmptyBlob(page: Page, size: number): Promise<IntakeOutcome> 
     } catch (error) {
       return {
         ok: false,
-        reason: error instanceof CreativeImageError ? error.reason : "foreign",
+        reason: error instanceof CreativeImageIntakeError ? error.reason : "foreign",
         message: error instanceof Error ? error.message : String(error),
       };
     }

@@ -21,14 +21,7 @@ import {
   type AgentRunState,
   type TaskSpend,
 } from "./agentRun.ts";
-import {
-  LENGTH_PAUSE,
-  pauseAfter,
-  newChatPause,
-  reachedLengthLimit,
-  STOPPED,
-  type TaskPause,
-} from "./taskPause.ts";
+import { LENGTH_PAUSE, pauseAfter, newChatPause, STOPPED, type TaskPause } from "./taskPause.ts";
 import {
   endsWithReply,
   restageChanges,
@@ -49,6 +42,7 @@ import {
 import { gameNotesBlock, imageGenerationPromptNote } from "../../../src/agent/prompt.ts";
 import {
   createLlmConversation,
+  LlmLengthError,
   LlmResponseError,
   LlmRefusalError,
   type LlmConfig,
@@ -79,7 +73,7 @@ import {
 import { createProjectInspection } from "../../../src/agent/projectInspection.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import { compileProjectDocuments } from "../../../src/authoring/projectDocuments.ts";
-import { ProjectModel } from "../../../src/authoring/projectModel.ts";
+import { ProjectModel, StaleProposalError } from "../../../src/authoring/projectModel.ts";
 import {
   diffProjectDocuments,
   projectDocumentId,
@@ -922,12 +916,7 @@ export function createWorkspaceAgent(options: Options) {
           });
         } catch (error) {
           if (error instanceof CreatorTestReviewRequired) return;
-          if (
-            attempt === 0 &&
-            error instanceof Error &&
-            error.message === "Project changes are stale."
-          )
-            continue;
+          if (attempt === 0 && error instanceof StaleProposalError) continue;
           throw error;
         }
         // A change that leaves errors is in the project all the same, so its message keeps Undo.
@@ -1769,7 +1758,7 @@ export function createWorkspaceAgent(options: Options) {
               return await next();
             } catch (cause) {
               if (cause instanceof RequestReplacedError) return reply(() => receiveNextSteps());
-              if (!reachedLengthLimit(cause) || validatedHandover) throw cause;
+              if (!(cause instanceof LlmLengthError) || validatedHandover) throw cause;
               markReceived();
               run.pause(LENGTH_PAUSE.reason, LENGTH_PAUSE.kind);
               await run.checkpoint();

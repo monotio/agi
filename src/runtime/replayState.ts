@@ -11,6 +11,9 @@ import {
 } from "./textSurface.ts";
 import type { PackedViewState } from "../view/view.ts";
 
+/** The state holds something that a recording of its version cannot carry. */
+export class RecordingVersionError extends Error {}
+
 /**
  * A modal's covered cells, serialized. `cells` are the row-major [char, attr]
  * pairs of the inclusive rect; `written` its per-cell write stamps — together
@@ -303,7 +306,7 @@ function savedRect(value: unknown, options?: ContinuationValidationOptions): Ser
   const pixelCover = s["pixelCover"];
   if (hasPixelCover) {
     if (options?.allowWindow === false)
-      throw new Error(
+      throw new RecordingVersionError(
         "Replay state saved pixel cover requires recording version 3 or host image version 2.",
       );
     validatePixelCover(unpackPixelCover(pixelCover, written.length), cells);
@@ -314,7 +317,7 @@ function savedRect(value: unknown, options?: ContinuationValidationOptions): Ser
   let window: WindowOverlay | undefined;
   if (hasWindow && s["window"] !== undefined) {
     if (options?.allowWindow === false)
-      throw new Error(
+      throw new RecordingVersionError(
         "Replay state saved.window requires recording version 3 or host image version 2.",
       );
     const hasErased =

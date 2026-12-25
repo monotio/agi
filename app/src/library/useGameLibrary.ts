@@ -50,6 +50,7 @@ import {
   updateGamePreview,
   type CachedGameMeta,
 } from "../project/gameStorage.ts";
+import { StorageFullError } from "../project/gameBodyStorage.ts";
 import { bindSavedProgressTarget } from "../project/progressBinding.ts";
 import { earlierProgressReceiptKey } from "../project/earlierProgressReceipt.ts";
 import { readEarlierProgress } from "../project/earlierProgress.ts";
@@ -171,6 +172,26 @@ export function createGameLibrary(
       }
     }
     return target;
+  }
+
+  /**
+   * The live target, or null when nothing that this version can read stands under the id. After
+   * the browser itself failed to read it is undefined: the caller stops and the card says why.
+   */
+  async function bindStored(project: string): Promise<ProjectProgressTarget | null | undefined> {
+    const context = selectionContext;
+    try {
+      return await bindSaved(project);
+    } catch (error) {
+      const unreadable = await listUnsupportedStoredProjects().catch(() => []);
+      if (unreadable.some((entry) => entry.projectId === project)) return null;
+      if (selectionContext === context)
+        libraryActionError.value =
+          error instanceof DOMException && !(error instanceof StorageFullError)
+            ? "Browser storage could not read this game. Reload the page and try again."
+            : String(error).replace(/^Error: /, "");
+      return undefined;
+    }
   }
 
   // Game and LLM state
@@ -984,8 +1005,9 @@ export function createGameLibrary(
     const id = selectedProjectId.value;
     if (!id) return undefined;
     const context = selectionContext;
-    const target = await bindSaved(id).catch(() => null);
-    if (selectionContext !== context) return undefined;
+    libraryActionError.value = "";
+    const target = await bindStored(id);
+    if (selectionContext !== context || target === undefined) return undefined;
     let recoveryId: string | null = null;
     try {
       if (target === null) {
@@ -1120,8 +1142,8 @@ export function createGameLibrary(
     // The checkpoint answers to the live body incarnation: its target is
     // re-bound atomically with the body at admission, so a click between a
     // delete and a recreate can never resume the removed epoch's record.
-    let target = await bindSaved(selected).catch(() => null);
-    if (selectionContext !== context) return;
+    let target = await bindStored(selected);
+    if (selectionContext !== context || target === undefined) return;
     // A caller carrying the binding it proved — an ended note's own target —
     // accepts only the live body bound to that exact instance: the id may
     // resolve a body recreated under another epoch, and that replacement
@@ -1139,8 +1161,9 @@ export function createGameLibrary(
       // over. When it keeps the game, the opening below says why.
       libraryActionBusy.value = true;
       await takeProject(selected).catch(() => {});
-      target = await bindSaved(selected).catch(() => null);
+      target = await bindStored(selected);
       libraryActionBusy.value = false;
+      if (target === undefined) return;
       if (selectionContext !== context || (isCurrent !== undefined && !isCurrent())) return;
       autosave = target === null ? null : projectCheckpoint(target);
     }
@@ -1602,8 +1625,8 @@ export function createGameLibrary(
       const context = selectionContext;
       // The stored body's own address: an imported checkpoint lands under
       // the live epoch's locator, and nothing else may name it.
-      const target = await bindSaved(projectId).catch(() => null);
-      if (selectionContext !== context) return;
+      const target = await bindStored(projectId);
+      if (selectionContext !== context || target === undefined) return;
       const autosave = target === null ? null : readGameProgress(localStorage, target).autosave;
       if (target !== null && autosave !== null) {
         await resumeAudio();

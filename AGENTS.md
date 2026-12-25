@@ -158,6 +158,9 @@ identifiers, comments, tests, docs and copy, based on actual AGI usage and neutr
 holds rename history; omit "formerly" notes. Keep stored and wire formats and deep links compatible;
 `FORMAT_LITERALS` lists preserved stored spellings.
 
+Tell errors apart by class, never by message text; only text from an AI service is matched as text.
+A failed read is not an empty result: never turn it into nothing before a delete or a write.
+
 Pointer drags, moves, resizes and wheel gestures stay smooth. A handler records the latest pointer
 state and applies it at most once per animation frame. Expensive work waits until the gesture ends
 or runs throttled: image preparation, hashing, thumbnails, worker messages, live game previews and

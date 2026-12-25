@@ -1,9 +1,10 @@
 import type { PortableProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts";
 /**
- * The project transaction boundary. Every write that puts a running game's
- * work into browser storage — an AI remix, a room built from the map or
- * written mid-play, a conversation, settings or history-adoption save, an
- * autosave — depends on four answers, and this module owns them:
+ * The project transaction boundary for AI turns and for what a running game
+ * saves without an open ProjectSession: a remix, a room built from the map or
+ * written mid-play, a conversation, settings or a history adoption. (A session's
+ * commits and an autosave check their base in gameStorage.ts.) They depend on
+ * four answers, and this module owns them:
  *
  * 1. What base was the edit made from? The resource revision the running
  *    game confirmed (`BootedGame.revision`), and the authoring fingerprint
