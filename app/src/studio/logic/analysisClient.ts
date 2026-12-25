@@ -38,6 +38,9 @@ export class LogicAnalysisSupersededError extends Error {
   }
 }
 
+/** The worker crashed or did not answer in time; the next request starts another. */
+class AnalysisWorkerError extends Error {}
+
 /**
  * One Studio workspace lifetime. Saved context replaces the consulted snapshot;
  * typing updates its document. Old results lose authority immediately, including after undo.
@@ -268,11 +271,24 @@ export class LogicAnalysisClient {
     if (this.project) this.setProject(this.project);
   }
 
+  /** Answer one request. A worker that fails is replaced, and the request goes to the next one. */
   async request<K extends keyof LspOperations>(
     key: string,
     method: K,
     params: Record<string, unknown> = {},
     signal?: AbortSignal,
+  ): Promise<LspOperations[K]> {
+    return this.send(key, method, params, signal).catch((error: unknown) => {
+      if (!(error instanceof AnalysisWorkerError)) throw error;
+      return this.send(key, method, params, signal);
+    });
+  }
+
+  private async send<K extends keyof LspOperations>(
+    key: string,
+    method: K,
+    params: Record<string, unknown>,
+    signal: AbortSignal | undefined,
   ): Promise<LspOperations[K]> {
     if (this.closed) throw new Error("Logic analysis workspace is closed.");
     if (signal?.aborted) throw new Error("Logic analysis was cancelled.");
@@ -297,8 +313,7 @@ export class LogicAnalysisClient {
         this.rejectOne(id, new Error("Logic analysis was cancelled."));
       };
       const timer = setTimeout(
-        () =>
-          this.failWorker(new Error("Logic analysis timed out. Try again to restart the worker.")),
+        () => this.failWorker(new AnalysisWorkerError("Logic analysis took too long. Try again.")),
         this.timeoutMs,
       );
       this.pending.set(id, {
@@ -362,7 +377,7 @@ export class LogicAnalysisClient {
     };
     worker.onerror = worker.onmessageerror = () => {
       if (this.worker === worker)
-        this.failWorker(new Error("Logic analysis worker failed. Try again to restart it."));
+        this.failWorker(new AnalysisWorkerError("Logic analysis stopped. Try again."));
     };
     worker.postMessage({
       jsonrpc: "2.0",
