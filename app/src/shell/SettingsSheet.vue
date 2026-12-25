@@ -209,9 +209,8 @@ function openDownload(): void {
   downloadOpen.value = true;
   const seq = ++downloadScanSeq;
   void inspectUnbuiltExits()
-    .then((scan) => {
-      if (seq === downloadScanSeq && downloadOpen.value)
-        downloadUnbuiltExits.value = [...scan.exits];
+    .then((exits) => {
+      if (seq === downloadScanSeq && downloadOpen.value) downloadUnbuiltExits.value = exits;
     })
     .catch(() => undefined);
 }
