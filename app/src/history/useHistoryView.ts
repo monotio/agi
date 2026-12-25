@@ -1082,6 +1082,15 @@ export function useHistoryView(deps: HistoryViewDeps) {
       let departing;
       try {
         departing = keepDeparting ? await deps.query("historyRetain", {}, 10_000) : null;
+        const stoppedIn = departing?.reason === "stopped" && departing.from?.segment;
+        if (stoppedIn && !v.active) {
+          // Its last good moment ends a timeline that is not open: read it from storage.
+          await deps.drainHistoryCommits();
+          const tape = await storage.loadGameHistory(target.locator).catch(() => null);
+          const segment = tape?.segments.find(({ id }) => id === stoppedIn);
+          if (segment && stillOwned(owner))
+            departing = await deps.query("historyRetain", { segment }, 10_000);
+        }
       } catch (error) {
         session?.releaseAdoption();
         throw error;

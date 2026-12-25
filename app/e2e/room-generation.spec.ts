@@ -525,8 +525,7 @@ test("a room the hero waits for stays on its card after Undo in Create, and Redo
   await page.setViewportSize({ width: 1280, height: 720 });
   await openGame(page, "Create");
   await addLine(page, 0, "assignn(v201, 7);");
-  await page.getByTestId("workspace-update-menu").click();
-  await page.getByText("Update and keep playing", { exact: true }).click();
+  await page.getByTestId("workspace-update").click();
   await expect(page.getByTestId("workspace-updated")).toBeVisible();
   const room = await heldRoom(page);
   await walkEast(page);
