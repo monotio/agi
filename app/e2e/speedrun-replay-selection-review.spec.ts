@@ -1,5 +1,5 @@
 import { expect, test } from "./test.ts";
-import { buildSyntheticGame } from "../../src/games/syntheticGame.ts";
+import { buildSyntheticGame } from "../../test/syntheticGame.ts";
 import { KNOWN_GAME_HASH } from "../../test/fixtures.ts";
 import { BrowserReplay } from "./speedrunReplay.ts";
 

@@ -69,12 +69,10 @@ import {
   gameNotesBlock,
 } from "../../../src/agent/prompt.ts";
 import {
-  commitWorld,
   commitWorldDraft,
   worldRevision,
   type WorldCommit,
   type WorldDraft,
-  type WorldPlan,
 } from "../../../src/agent/worldPlan.ts";
 import {
   createLlmConversation,
@@ -705,17 +703,6 @@ export class AgentSession implements AgentHandler {
     const result = commitWorldDraft(this.state.authoring, draft);
     if (result.status === "committed") this.state.authoring = result.authoring;
     return result;
-  }
-
-  /** Adopt a plan wholesale — a stored draft restoring into a fresh session. */
-  adoptWorldPlan(world: WorldPlan): void {
-    this.assertAdoptable();
-    if (this.task.snapshot().status !== "idle")
-      throw new Error("The agent is mid-turn — the plan can be adopted when it finishes.");
-    const result = commitWorld(this.state.authoring, world);
-    if (result.status !== "committed")
-      throw new Error(result.status === "invalid" ? result.error : "Plan conflict");
-    this.state.authoring = result.authoring;
   }
 
   private emitGenesisToolArtifacts(

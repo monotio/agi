@@ -1119,7 +1119,6 @@ onBeforeUnmount(() => {
         v-else-if="key.startsWith('view:') && (native(key) || stagedRequest(key)) && profile"
         v-show="imagePanel !== key"
         :active="creating && key === editor.selected.value && imagePanel !== key"
-        embedded
         :usage="viewUsages[key] ?? { rooms: [], logics: [], dynamic: false }"
         :rooms="viewContexts[key]?.rooms ?? []"
         :speed="livePreview.state?.vars[10] ?? 2"

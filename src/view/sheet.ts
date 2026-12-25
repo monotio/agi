@@ -51,14 +51,7 @@
  * Zero dependencies; runs in browser, worker and Node.
  */
 
-import {
-  buildView,
-  type BuildCelInput,
-  type BuildLoopInput,
-  type BuildViewInput,
-  type ViewCapabilities,
-} from "./view.ts";
-import { DEFAULT_V2_PROFILE } from "../runtime/profile.ts";
+import type { BuildCelInput, BuildLoopInput, BuildViewInput } from "./view.ts";
 import { EGA_TABLE } from "../runtime/colourTables.ts";
 
 /** The authentic 16-colour EGA palette, RGB, indexed by colour nibble (the shared table in colourTables.ts). */
@@ -388,18 +381,6 @@ export function sheetViewInput(
     loops.push({ cels: loopCels });
   }
   return layout.description === undefined ? { loops } : { loops, description: layout.description };
-}
-
-/**
- * Pack cut cels into a VIEW payload. See `sheetViewInput` for the packing
- * contract — this is the input built and immediately encoded.
- */
-export function buildViewFromSheet(
-  sheetCels: readonly SheetCel[],
-  layout: SheetViewLayout,
-  profile: ViewCapabilities = DEFAULT_V2_PROFILE,
-): Uint8Array {
-  return buildView(sheetViewInput(sheetCels, layout), profile);
 }
 
 function celFromSheetCel(cel: SheetCel, prefer: number | undefined): BuildCelInput {

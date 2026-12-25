@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AGI_KEY, DIRECTION_KEYS } from "../src/runtime/keys.ts";
-import type { TraversalRequest } from "../src/agent/navigationTraversal.ts";
+import type { TraversalRequest } from "./navigationTraversal.ts";
 import type { Target } from "../src/agent/navigation.ts";
 import { fixtureSkip, KNOWN_GAME_HASH } from "./fixtures.ts";
 import { Speedrun } from "./speedrun/runner.ts";

@@ -2,13 +2,13 @@
  * Synthetic AGI game fixture and route for zero-skip offline CI verification.
  * Zero external runtime dependencies, authentic AGI 2.936 bytecode.
  */
-import { createContainer } from "../container/container.ts";
-import { assembleLogic } from "../logic/assembler.ts";
-import { buildWordsTok } from "../logic/words.ts";
-import { compilePictureSource } from "../picture/source.ts";
-import { buildView } from "../view/view.ts";
-import { buildObjectFile } from "../agent/agentState.ts";
-import { buildSound } from "../agent/tools.ts";
+import { createContainer } from "../src/container/container.ts";
+import { assembleLogic } from "../src/logic/assembler.ts";
+import { buildWordsTok } from "../src/logic/words.ts";
+import { compilePictureSource } from "../src/picture/source.ts";
+import { buildView } from "../src/view/view.ts";
+import { buildObjectFile } from "../src/agent/agentState.ts";
+import { buildSound } from "../src/agent/tools.ts";
 
 const SYNTHETIC_WORDS: [string, number][] = [
   ["go", 0],

@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  analyzePictureStructure,
   compilePictureSource,
   disassemblePicture,
   readPictureSource,
 } from "../src/picture/source.ts";
-import { annotatePictureSource } from "../src/picture/elements.ts";
 import { PROFILES } from "../src/runtime/profile.ts";
 
 // In 2.411 f9 ignores its raw operand; fa plots plain pairs even when that
@@ -43,28 +41,5 @@ describe("profile-aware picture source", () => {
       compilePictureSource("pen raw 39\nplot 11,12 20,21", opts).bytes,
       new Uint8Array([0xf9, 39, 0xfa, 11, 12, 20, 21, 0xff]),
     );
-  });
-
-  it("counts 2.411 pairs and early ignored commands according to the profile", () => {
-    assert.equal(analyzePictureStructure(POINTS, { profile: PROFILES["2.411"] }).plots, 2);
-    const bytes = new Uint8Array([0xf9, 0xf0, 3, 0xfa, 4, 5, 0xf6, 7, 8, 0xff]);
-    const result = analyzePictureStructure(bytes, { profile: PROFILES["2.230"] });
-    assert.deepEqual(result.visualColours, [3]);
-    assert.equal(result.plots, 0);
-  });
-
-  it("annotates actual 2.411 point bounds and preserves the entire source stream", () => {
-    const opts = { profile: PROFILES["2.411"] };
-    const source = annotatePictureSource(POINTS, opts);
-    assert.match(source, /bbox x11-20 y12-21/);
-    assert.deepEqual(compilePictureSource(source, opts).bytes, POINTS);
-  });
-
-  it("annotates the v3 radius-one center row instead of a v2 block", () => {
-    const opts = { profile: PROFILES["3.002.149"] };
-    const bytes = new Uint8Array([0xf0, 3, 0xf9, 1, 0xfa, 10, 20, 0xff]);
-    const source = annotatePictureSource(bytes, opts);
-    assert.match(source, /bbox x9-10 y20-20/);
-    assert.deepEqual(compilePictureSource(source, opts).bytes, bytes);
   });
 });

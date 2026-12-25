@@ -39,19 +39,6 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Detects whether the engine is currently displaying a story dialogue modal
- * (such as a print window or showObj description) or a full-screen waitkey screen.
- */
-export function isStoryDialogue(obs: ReplayObservation | null): boolean {
-  if (!obs) return false;
-  return (
-    obs.state.modalKind === "print" ||
-    obs.state.modalKind === "showObj" ||
-    obs.blocked === "waitkey"
-  );
-}
-
-/**
  * Identity of the dialogue an observation shows. A modal window gets a fresh
  * serial every time the interpreter pushes it, so two back-to-back print
  * windows are two beats even when no observation ever reports modal=null

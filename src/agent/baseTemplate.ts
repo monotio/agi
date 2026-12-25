@@ -6,16 +6,8 @@
  * paths and the existing import surface.
  */
 
-import {
-  BASE_TEMPLATE_DEATH_LOGIC_SOURCE,
-  BASE_TEMPLATE_LOGIC0_SOURCE,
-  compileBaseTemplate,
-  TEMPLATE_DEATH_LOGIC,
-  TEMPLATE_DEATH_SOUND,
-} from "../authoring/baseTemplate.ts";
 import { createStarterProject, type StarterProject } from "../authoring/starterProject.ts";
 import { INITIAL_DIRECTORY_ENTRIES, openContainer } from "../container/container.ts";
-import type { AgiProfile } from "../runtime/profile.ts";
 import { RESOURCE_KINDS } from "../types.ts";
 import { createAgentSessionState, type AgentSessionState } from "./agentState.ts";
 
@@ -26,21 +18,6 @@ export {
   TEMPLATE_DEATH_LOGIC,
   TEMPLATE_DEATH_SOUND,
 } from "../authoring/baseTemplate.ts";
-
-/**
- * Compile and install just the boot/death boilerplate into a session state.
- * Genesis seeds the complete Boilerplate with installBoilerplateSeed; this
- * narrower install stays for callers that ask specifically for logic 0, the
- * shared death logic and its cue — nothing else.
- */
-export function installBaseTemplate(state: AgentSessionState, profile: AgiProfile): void {
-  const built = compileBaseTemplate({ dictionary: state.sources.words, profile });
-  state.container.putResource("logic", 0, built.logic0.payload);
-  state.sources.logics.set(0, BASE_TEMPLATE_LOGIC0_SOURCE);
-  state.container.putResource("logic", TEMPLATE_DEATH_LOGIC, built.deathLogic.payload);
-  state.sources.logics.set(TEMPLATE_DEATH_LOGIC, BASE_TEMPLATE_DEATH_LOGIC_SOURCE);
-  state.container.putResource("sound", TEMPLATE_DEATH_SOUND, built.deathSound);
-}
 
 function sameFiles(
   a: ReadonlyMap<string, Uint8Array>,

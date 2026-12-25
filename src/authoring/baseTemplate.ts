@@ -7,10 +7,8 @@
  * The default bytecode is asserted by hand in test/base-template.test.ts.
  */
 
-import { assembleLogic, type AssembleResult } from "../logic/assembler.ts";
 import { AUTHORED_SCRIPT_BUFFER_PAIRS } from "../runtime/authoredScriptBuffer.ts";
-import type { AgiProfile } from "../runtime/profile.ts";
-import { buildSound, type SoundTrackInput } from "../sound/build.ts";
+import type { SoundTrackInput } from "../sound/build.ts";
 import {
   deathInputSource,
   deathSetupSource,
@@ -105,24 +103,3 @@ export const BASE_TEMPLATE_DEATH_TRACKS: readonly SoundTrackInput[] = [
   { notes: [{ note: "rest", duration: 42 }] },
   { notes: [{ note: "rest", duration: 42 }] },
 ];
-
-export interface BaseTemplateBuild {
-  readonly logic0: AssembleResult;
-  readonly deathLogic: AssembleResult;
-  readonly deathSound: Uint8Array;
-}
-
-/**
- * Compile the boilerplate resources for one dictionary/profile pair. Pure:
- * same inputs give the same payloads; nothing is stored or mutated here.
- */
-export function compileBaseTemplate(options: {
-  dictionary: ReadonlyMap<string, number>;
-  profile: AgiProfile;
-}): BaseTemplateBuild {
-  return {
-    logic0: assembleLogic(BASE_TEMPLATE_LOGIC0_SOURCE, options),
-    deathLogic: assembleLogic(BASE_TEMPLATE_DEATH_LOGIC_SOURCE, options),
-    deathSound: buildSound(BASE_TEMPLATE_DEATH_TRACKS),
-  };
-}

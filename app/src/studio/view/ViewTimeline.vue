@@ -37,9 +37,9 @@ const { document, loop, cel, frozen } = defineProps<{
 }>();
 const emit = defineEmits<{
   select: [loop: number, cel: number];
-  edit: [op: ViewEdit, label: string];
+  edit: [op: ViewEdit];
   /** Edits made as one undo step. */
-  edits: [ops: ViewEdit[], label: string];
+  edits: [ops: ViewEdit[]];
 }>();
 
 const root = useTemplateRef("root");
@@ -67,50 +67,46 @@ function select(target: number, index: number, focus = false): void {
 
 // ---- edits ---------------------------------------------------------------
 
-function edit(op: ViewEdit, label: string): void {
-  if (!frozen) emit("edit", op, label);
+function edit(op: ViewEdit): void {
+  if (!frozen) emit("edit", op);
 }
 const duplicateCel = (l: number, c: number) => {
-  edit({ type: "addCel", loop: l, at: c + 1, from: { loop: l, cel: c } }, "Duplicate cel");
+  edit({ type: "addCel", loop: l, at: c + 1, from: { loop: l, cel: c } });
   select(l, c + 1, true);
 };
 const addBlank = (l: number, at: number) => {
-  edit({ type: "addCel", loop: l, at, from: "blank" }, "Add cel");
+  edit({ type: "addCel", loop: l, at, from: "blank" });
   select(l, at, true);
 };
 const addLoop = () => {
   const at = document.loops.length;
-  edit({ type: "addLoop", at, from: "blank" }, "Add loop");
+  edit({ type: "addLoop", at, from: "blank" });
   void nextTick(() => {
     if (document.loops.length > at) select(at, 0, true);
   });
 };
 const deleteCel = (l: number, c: number) => {
-  edit({ type: "deleteCel", loop: l, cel: c }, "Delete cel");
+  edit({ type: "deleteCel", loop: l, cel: c });
   select(l, Math.max(0, Math.min(c, (document.loops[l]?.cels.length ?? 1) - 2)), true);
 };
 const moveCel = (l: number, c: number, to: number) => {
   const count = document.loops[l]?.cels.length ?? 0;
   if (to < 0 || to >= count || to === c) return;
-  edit({ type: "moveCel", loop: l, cel: c, to }, "Move cel");
+  edit({ type: "moveCel", loop: l, cel: c, to });
   select(l, to, true);
 };
 const copyCel = (from: { loop: number; cel: number }, l: number, at: number) => {
-  edit({ type: "addCel", loop: l, at, from }, "Copy cel");
+  edit({ type: "addCel", loop: l, at, from });
   select(l, at, true);
 };
 /** Move a cel to the end of another loop: its copy there, then the delete here. */
 const moveToLoop = (l: number, c: number, target: number) => {
   if (frozen || target === l) return;
   const at = document.loops[target]?.cels.length ?? 0;
-  emit(
-    "edits",
-    [
-      { type: "addCel", loop: target, at, from: { loop: l, cel: c } },
-      { type: "deleteCel", loop: l, cel: c },
-    ],
-    "Move cel to loop",
-  );
+  emit("edits", [
+    { type: "addCel", loop: target, at, from: { loop: l, cel: c } },
+    { type: "deleteCel", loop: l, cel: c },
+  ]);
   select(target, at, true);
 };
 
@@ -328,7 +324,7 @@ const menuItems = computed<MenuItem[][]>(() => {
       },
       {
         label: "Flip cel horizontally",
-        run: () => edit({ type: "flipCel", loop: l, cel: c, axis: "h" }, "Flip cel"),
+        run: () => edit({ type: "flipCel", loop: l, cel: c, axis: "h" }),
       },
       {
         label: "Delete cel",
@@ -343,22 +339,21 @@ const menuItems = computed<MenuItem[][]>(() => {
   const loopItems: MenuItem[] = [
     {
       label: "Add loop after",
-      run: () => edit({ type: "addLoop", at: l + 1, from: "blank" }, "Add loop"),
+      run: () => edit({ type: "addLoop", at: l + 1, from: "blank" }),
     },
     {
       label: "Duplicate loop",
-      run: () => edit({ type: "addLoop", at: l + 1, from: l }, "Duplicate loop"),
+      run: () => edit({ type: "addLoop", at: l + 1, from: l }),
     },
     {
       label: "Add mirror of this loop",
-      run: () =>
-        edit({ type: "addLoop", at: document.loops.length, mirrorOf: l }, "Add mirror loop"),
+      run: () => edit({ type: "addLoop", at: document.loops.length, mirrorOf: l }),
     },
   ];
   if (aliasGroup(document, l).length > 1)
     loopItems.push({
       label: "Stop mirroring",
-      run: () => edit({ type: "unlinkMirror", loop: l }, "Stop mirroring"),
+      run: () => edit({ type: "unlinkMirror", loop: l }),
     });
   for (const other of document.loops.keys()) {
     if (other === l || aliasGroup(document, l).includes(other)) continue;
@@ -368,7 +363,7 @@ const menuItems = computed<MenuItem[][]>(() => {
       entry.cels.every((one, index) => sameDisplay(one, mirrored[index]!));
     loopItems.push({
       label: exact ? `Mirror loop ${other}` : `Replace with loop ${other} flipped`,
-      run: () => edit({ type: "linkMirror", loop: l, of: other, force: !exact }, "Mirror loop"),
+      run: () => edit({ type: "linkMirror", loop: l, of: other, force: !exact }),
     });
   }
   loopItems.push({
@@ -377,7 +372,7 @@ const menuItems = computed<MenuItem[][]>(() => {
     disabled: document.loops.length === 1,
     why: "A view keeps at least one loop",
     run: () => {
-      edit({ type: "deleteLoop", loop: l }, "Delete loop");
+      edit({ type: "deleteLoop", loop: l });
       select(Math.max(0, Math.min(l, document.loops.length - 2)), 0, true);
     },
   });

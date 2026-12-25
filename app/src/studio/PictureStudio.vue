@@ -24,7 +24,7 @@ import type { BindingKind } from "../../../src/agent/authoringState.ts";
 import type { RuleSession } from "../../../src/studio/rules/ruleEdit.ts";
 import { engineKey } from "../engine/engineContext.ts";
 import { projectLabelContext } from "../shell/projectLabelContext.ts";
-import { useMaybeWorkspaceEditor } from "../shell/workspaceEditor.ts";
+import { useWorkspaceEditor } from "../shell/workspaceEditor.ts";
 import type { StudioRoomSource } from "../world/studioSource.ts";
 import type { LessonSession } from "../lessons/lessonCheck.ts";
 import LessonCard from "../lessons/LessonCard.vue";
@@ -98,7 +98,6 @@ import { useStudioTools } from "./useStudioTools.ts";
 import { useStudioViewport } from "./useStudioViewport.ts";
 import { useRoomLogicDraft } from "./useRoomLogicDraft.ts";
 import { DEFAULT_EGO, useStudioWalk, type EgoShape } from "./useStudioWalk.ts";
-import { useUndoOrder } from "./useUndoOrder.ts";
 import { usePictureCanvasMenu } from "./usePictureCanvasMenu.ts";
 import { usePictureCanvasInput } from "./usePictureMarginPointer.ts";
 import { usePictureTraceUnderlay, type PictureTraceUnderlay } from "./usePictureTraceUnderlay.ts";
@@ -249,9 +248,7 @@ const probeLabels = computed(() => {
       )
     : { bindings: walk?.authoring.bindings ?? {} };
 });
-const workspaceEditor = useMaybeWorkspaceEditor();
-/** In the frame this tab reports its sheet and shares to the frame's bars. */
-const inWorkspace = workspaceEditor !== null;
+const workspaceEditor = useWorkspaceEditor();
 /**
  * Share's caption and file name: the game, and the room by its title in the
  * world plan or on the map (Studio's title, unless it only names the
@@ -326,8 +323,8 @@ const savedDocument = computed(() => parsePictureDocument(draft.saved.value.sour
 watch([draft.source, draft.gesturing], ([source, gesturing]) => {
   if (readOnly || gesturing) return;
   // Receiving native bytes resets an untouched draft; it is not a drawing edit.
-  // Undo back to saved text still has a future step and must reach the queue.
-  if (!draft.dirty.value && !draft.canUndo.value && !draft.canRedo.value) return;
+  // The Undo of a recolour can bring the saved text back, and that must reach the queue.
+  if (!draft.edited.value) return;
   // The saved source can still match an Undo while a newer write is pending.
   localPictureSource = source;
   emit("edit", source);
@@ -399,28 +396,10 @@ function unlockNow(patch: Partial<LensUnlocks>): void {
   editing.say({ tone: "ok", text: "Unlocked until you close the editor. Try it again." });
   keepFocus();
 }
-/** Cmd+Z undoes the newest change of the picture or the doors. */
-const undoOrder = useUndoOrder([
-  {
-    past: () => draft.history.value.past.length,
-    future: () => draft.history.value.future.length,
-    dropped: () => draft.dropped.value,
-    undo: editing.undo,
-    redo: editing.redo,
-  },
-  {
-    past: () => logic.past.value,
-    future: () => logic.future.value,
-    dropped: () => logic.dropped.value,
-    undo: () => !frozen() && logic.undo(),
-    redo: () => !frozen() && logic.redo(),
-  },
-]);
-
 const stage = useTemplateRef("stage");
 const panes = computed(() => panesFor(lens.value, mode.value));
 /** Enough to start a selection box beside the picture; on a phone the picture takes it all. */
-const pictureInset = computed(() => (workspaceEditor?.phoneFrame.value ? 0 : 12));
+const pictureInset = computed(() => (workspaceEditor.phoneFrame.value ? 0 : 12));
 const { viewport, zoom, dpr, fitted, stageWidth, zoomBy, zoomToFit } = useStudioViewport(
   stage,
   () => panes.value.length,
@@ -650,7 +629,7 @@ const fillAdvice = computed(() => {
 
 /** Only the editor's width joins the two bars, so nothing you pick moves the picture. */
 const merged = computed(
-  () => active && !!workspaceEditor?.contextTarget.value && stageWidth.value >= 800,
+  () => active && !!workspaceEditor.contextTarget.value && stageWidth.value >= 800,
 );
 /** The options bar folds what it cannot fit: see StudioSelectionBar and StudioToolOptions. */
 const optionsBar = useTemplateRef("optionsBar");
@@ -755,40 +734,38 @@ const keepFocus = useStudioFocus(
 exposeStudioDraft(draft, () => logic.source.value);
 
 /** The workspace's one Keys sheet: `?` opens it at this editor's section. */
-const sheetOpen = workspaceEditor?.keysOpen ?? ref(false);
+const sheetOpen = workspaceEditor.keysOpen;
 const keySheet = computed(() => roomKeySheet(tools.tool.value));
-if (workspaceEditor)
-  onBeforeUnmount(
-    workspaceEditor.registerKeySheet(`picture:${pictureNumber}`, () => ({
-      name: "PICTURE",
-      sections: keySheet.value,
-    })),
-  );
+onBeforeUnmount(
+  workspaceEditor.registerKeySheet(`picture:${pictureNumber}`, () => ({
+    name: "PICTURE",
+    sections: keySheet.value,
+  })),
+);
 
 /** Share sits behind the frame's ⋯ menu; the menu asks the menu component to run. */
 const shareMenu = useTemplateRef("shareMenu");
-if (workspaceEditor)
-  onBeforeUnmount(
-    workspaceEditor.registerFrameActions(`picture:${pictureNumber}`, () => [
-      {
-        id: "share-clip",
-        label: "Share a clip…",
-        testId: "studio-share-clip",
-        disabled: !(shareMenu.value?.clipAvailable() ?? true),
-        title:
-          (shareMenu.value?.clipAvailable() ?? true)
-            ? undefined
-            : "Video recording is unavailable in this browser",
-        run: () => shareMenu.value?.start("clip"),
-      },
-      {
-        id: "share-still",
-        label: "Share a still…",
-        testId: "studio-share-still",
-        run: () => shareMenu.value?.start("still"),
-      },
-    ]),
-  );
+onBeforeUnmount(
+  workspaceEditor.registerFrameActions(`picture:${pictureNumber}`, () => [
+    {
+      id: "share-clip",
+      label: "Share a clip…",
+      testId: "studio-share-clip",
+      disabled: !(shareMenu.value?.clipAvailable() ?? true),
+      title:
+        (shareMenu.value?.clipAvailable() ?? true)
+          ? undefined
+          : "Video recording is unavailable in this browser",
+      run: () => shareMenu.value?.start("clip"),
+    },
+    {
+      id: "share-still",
+      label: "Share a still…",
+      testId: "studio-share-still",
+      run: () => shareMenu.value?.start("still"),
+    },
+  ]),
+);
 /** A door's link handle on the move: the item it is over lights up, and the status bar names it. */
 const doorLink = shallowRef<{ item: string | undefined } | null>(null);
 function linkDoor(target: { item: string | undefined } | null): void {
@@ -849,8 +826,8 @@ const keys: StudioKeyActions = {
   group: openCombine,
   ungroup: () => void editing.ungroup(),
   reorder: editing.reorder,
-  undo: () => (workspaceEditor ? void workspaceEditor.step("undo") : undoOrder.undo()),
-  redo: () => (workspaceEditor ? void workspaceEditor.step("redo") : undoOrder.redo()),
+  undo: () => void workspaceEditor.step("undo"),
+  redo: () => void workspaceEditor.step("redo"),
   tool: toolKey,
   finish: tools.finish,
   insertPoint: insertPointAtCursor,
@@ -942,7 +919,7 @@ function onKeyup(event: KeyboardEvent): void {
     </div>
 
     <!-- A wide editor has one bar: these join the frame's row, after Add and Generate. -->
-    <Teleport :disabled="!merged" defer :to="workspaceEditor?.contextTarget.value">
+    <Teleport :disabled="!merged" defer :to="workspaceEditor.contextTarget.value">
       <div
         ref="optionsBar"
         class="studio__options"
@@ -980,9 +957,9 @@ function onKeyup(event: KeyboardEvent): void {
         />
         <!-- In the frame, where new shapes draw and an open path ride the context row above. -->
         <Teleport
-          :disabled="!active || !workspaceEditor?.contextTarget.value"
+          :disabled="!active || !workspaceEditor.contextTarget.value"
           defer
-          :to="workspaceEditor?.contextTarget.value"
+          :to="workspaceEditor.contextTarget.value"
         >
           <StudioDrawingAt :at="position" @end="seek(total)" />
           <StudioPathBar
@@ -1289,7 +1266,7 @@ function onKeyup(event: KeyboardEvent): void {
       </PixelInspector>
     </aside>
 
-    <Teleport :disabled="!active || !inWorkspace" defer to="#workspace-status-left">
+    <Teleport :disabled="!active" defer to="#workspace-status-left">
       <footer
         class="studio__status"
         aria-label="Status bar"

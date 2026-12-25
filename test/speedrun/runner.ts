@@ -19,7 +19,7 @@ import {
   type TraversalRequest,
   type TraversalOptions,
   type TraversalOutcome,
-} from "../../src/agent/navigationTraversal.ts";
+} from "../navigationTraversal.ts";
 import type { Plan, PlanOptions, Target } from "../../src/agent/navigation.ts";
 
 import {

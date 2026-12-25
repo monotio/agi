@@ -56,19 +56,6 @@ export const VIEW_TOOL_KEYS: Record<string, ViewTool | "flip"> = {
   h: "flip",
 };
 
-/** Shift+arrow moves this far. */
-
-const LABELS: Record<ViewTool, string> = {
-  pencil: "Pencil",
-  eraser: "Erase",
-  fill: "Fill",
-  line: "Line",
-  rect: "Rect",
-  select: "Move selection",
-  pipette: "Pick colour",
-  recolor: "Recolour",
-};
-
 export interface ViewToolsOptions {
   readonly draft: ViewDraft;
   /** The cel being edited. */
@@ -189,7 +176,7 @@ export function useViewTools(options: ViewToolsOptions) {
     previewFrame.cancel();
     previewCel.value = undefined;
     const op = gestureOp(to);
-    const outcome = draft.endGesture(op && change(op), LABELS[tool.value]);
+    const outcome = draft.endGesture(op && change(op));
     if (op) options.report(outcome);
   }
 
@@ -245,13 +232,13 @@ export function useViewTools(options: ViewToolsOptions) {
           y: point.y,
           color: color.value,
         };
-        options.report(draft.apply(change(op), LABELS.fill));
+        options.report(draft.apply(change(op)));
         return;
       }
       case "pencil":
       case "eraser":
         if (blocked()) return;
-        draft.beginGesture(LABELS[tool.value]);
+        draft.beginGesture();
         stroke.value = { tool: tool.value, points: [point] };
         preview(point);
         return;
@@ -263,7 +250,7 @@ export function useViewTools(options: ViewToolsOptions) {
           anchor.value = null;
           return;
         }
-        draft.beginGesture(LABELS[tool.value]);
+        draft.beginGesture();
         anchor.value = point;
         preview(point);
         return;
@@ -275,7 +262,7 @@ export function useViewTools(options: ViewToolsOptions) {
         }
         if (inside(selection.value, point)) {
           if (blocked()) return;
-          draft.beginGesture(LABELS.select);
+          draft.beginGesture();
           move.value = { from: point, copy: alt, offset: { x: 0, y: 0 } };
           return;
         }
@@ -373,7 +360,7 @@ export function useViewTools(options: ViewToolsOptions) {
     const op: ViewEdit = area
       ? pixels(flipSelectionChanges(base, area))
       : { type: "flipCel", ...at(), axis: "h" };
-    options.report(draft.apply(change(op), "Flip"));
+    options.report(draft.apply(change(op)));
   }
 
   /** Delete: clear the selection to transparent; false without one. */
@@ -382,7 +369,7 @@ export function useViewTools(options: ViewToolsOptions) {
     const area = selection.value;
     if (!base || !area) return false;
     if (blocked()) return true;
-    options.report(draft.apply(change(pixels(clearSelectionChanges(base, area))), "Delete"));
+    options.report(draft.apply(change(pixels(clearSelectionChanges(base, area)))));
     return true;
   }
 
@@ -392,10 +379,7 @@ export function useViewTools(options: ViewToolsOptions) {
     const area = selection.value;
     if (tool.value !== "select" || !base || !area || anchor.value || move.value) return false;
     if (blocked()) return true;
-    const outcome = draft.apply(
-      change(pixels(moveSelectionChanges(base, area, dx, dy, copy))),
-      copy ? "Copy selection" : LABELS.select,
-    );
+    const outcome = draft.apply(change(pixels(moveSelectionChanges(base, area, dx, dy, copy))));
     options.report(outcome);
     if (outcome.ok) selection.value = { ...area, x: area.x + dx, y: area.y + dy };
     return true;
