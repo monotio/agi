@@ -1694,6 +1694,11 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
       );
       return { status: "refused" };
     }
+    // Another tab that keeps the project keeps its place too: nothing is
+    // deleted here, and the boot below says why.
+    let kept = false;
+    if (selected.kind === "project")
+      await ctx.takeProject?.(selected.project).catch(() => (kept = true));
     // Immediately after the last awaited binding step, before any clear or
     // boot: the operation that captured this selection must still own the
     // slot, and the incarnation that just resolved must be the one it named.
@@ -1725,7 +1730,7 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
         },
       });
     }
-    await discardCheckpoint(selected.locator);
+    if (!kept) await discardCheckpoint(selected.locator);
     await ctx.bootAuthoredGame("", ctx.configForGame(selected.project, config), {
       projectId: selected.project,
       useCached: true,
