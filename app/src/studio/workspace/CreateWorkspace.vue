@@ -382,6 +382,12 @@ const waitingChoices = computed(() => {
     ]),
   );
 });
+const editorShown = computed(
+  () =>
+    props.creating && !!editor.selected.value && !(phoneFrame.value && editor.phonePlaytest.value),
+);
+/** With no editor to show it, an error stands under the game. */
+const errorHome = computed(() => (editorShown.value ? "#workspace-status-left" : ".play-area"));
 /** The open editor hides the game: in Focus, or on a phone showing Edit. */
 const gameHidden = computed(
   () =>
@@ -799,7 +805,7 @@ onBeforeUnmount(() => {
     />
   </UiDialog>
   <section
-    v-show="creating && editor.selected.value && (!phoneFrame || !editor.phonePlaytest.value)"
+    v-show="editorShown"
     class="workspace-editor"
     :class="{ 'workspace-editor--focus': editor.focus.value }"
     data-testid="workspace-editor"
@@ -1031,12 +1037,12 @@ onBeforeUnmount(() => {
         engine.state.takeBack !== 'unsaved'
       "
       defer
-      :to="editor.history.value ? '#workspace-history-errors' : '#workspace-status-left'"
-      :disabled="!editor.history.value && !buildErrorNotice"
+      :to="editor.history.value ? '#workspace-history-errors' : errorHome"
+      :disabled="!editor.history.value && editorShown && !buildErrorNotice"
     >
       <p
         class="workspace-error"
-        :class="{ 'workspace-build-error': buildErrorNotice }"
+        :class="{ 'workspace-build-error': buildErrorNotice && editorShown }"
         role="alert"
       >
         {{ editor.error.value }}

@@ -281,6 +281,12 @@ p.workspace-error,
   background: var(--warn-soft);
   font-size: var(--text-sm);
 }
+/* Under the game an error stays in sight on a phone that scrolls. */
+.play-area > p.workspace-error {
+  position: sticky;
+  bottom: 0;
+  background: linear-gradient(var(--warn-soft) 0 0) var(--surface-0);
+}
 /* A refused update stands in the status bar, clear of the part that is open. */
 p.workspace-build-error {
   display: flex;
