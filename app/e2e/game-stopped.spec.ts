@@ -235,3 +235,34 @@ test("a game that stopped in Play goes back in its timeline, and Undo rewind ret
   await expect(note).toBeVisible();
   await expect(page.getByTestId("history-error")).toHaveCount(0);
 });
+
+test("after a mistake in the way a room starts, Undo start over returns to the game from before, with the change", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await addGame(page);
+  await editFromCard(page, savedGameCard(page, "mistakes"));
+  await waitForRoom(page, 1);
+  await waitForCycles(page, 20);
+  const broken = `if (isset(f5)) {\n  random(8, 8, v50);\n  load.pic(v50);\n}\nreturn;`;
+  await replaceWorkspaceDocument(page, "logic:1", broken, false);
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const stopped = page.getByTestId("game-stopped-note");
+  await expect(stopped).toContainText("PICTURE 8 is missing.");
+
+  // The mistake is still there, so a game that starts over stops in the same room.
+  await page.getByTestId("settings-menu").click();
+  await page.getByTestId("btn-start-over").click();
+  const undo = page.getByRole("button", { name: "Undo start over", exact: true });
+  await expect(undo).toBeVisible();
+  await expect(stopped).toBeVisible();
+
+  await undo.click();
+  await expect.poll(async () => (await textHook(page)).rows.join("\n")).toContain("Room one.");
+  await waitForCycles(page, 5);
+  await expect(stopped).toBeHidden();
+  await expect(page.getByTestId("history-error")).toHaveCount(0);
+  const editor = page.getByTestId("workspace-logic-editor").filter({ visible: true });
+  await expect(editor.locator(".view-lines")).toContainText("load.pic(v50)");
+  await reviewShot(page, "game-stopped-start-over-undone");
+});
