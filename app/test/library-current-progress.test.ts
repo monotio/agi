@@ -650,36 +650,37 @@ test("the pending offer follows the pointed-at domain when both spell the same i
   assert.equal(pointedSaved?.locator, savedTarget.locator);
 });
 
-test("a record stored under a locator but owned by another identity never offers", async (t) => {
-  const cleanup = cleanupAfter(t);
-  installLocalStorage(t);
-  const engine = fakeEngine();
-  const id = testProjectId("identity-mismatch-game");
-  assert.equal(
-    await saveAuthoredGame(id, savedProjectBody({ "dir.vol": new Uint8Array([1, 2]) })),
-    true,
-  );
-  const target = await bindSavedProgressTarget(id);
-  assert.ok(target !== null);
-  cleanup.later(() => removeProjectWithProgress(target, []));
-  // Bytes at the pointer's own key, but the record claims another game.
-  const intruder: AutosaveRecord = {
-    ...autosaveFor(target, 3),
-    game: {
-      installed: false,
-      identity: { project: testProjectId("other-project"), revision: target.identity.revision },
-    },
-  };
-  localStorage.setItem(autosaveKey(target.locator), JSON.stringify(intruder));
-  assert.equal(writeResumePointer(localStorage, target.locator), true);
+for (const [owner, change] of [
+  ["another game", { project: testProjectId("other-project") }],
+  ["an earlier version of the game", { revision: testRevision("earlier-native-build") }],
+] as const)
+  test(`progress of ${owner}, stored under a game's address, is not what Home continues`, async (t) => {
+    const cleanup = cleanupAfter(t);
+    installLocalStorage(t);
+    const engine = fakeEngine();
+    const id = testProjectId("identity-mismatch-game");
+    assert.equal(
+      await saveAuthoredGame(id, savedProjectBody({ "dir.vol": new Uint8Array([1, 2]) })),
+      true,
+    );
+    const target = await bindSavedProgressTarget(id);
+    assert.ok(target !== null);
+    cleanup.later(() => removeProjectWithProgress(target, []));
+    // Bytes at the pointer's own key, but the record claims another identity.
+    const intruder: AutosaveRecord = {
+      ...autosaveFor(target, 3),
+      game: { installed: false, identity: { ...target.identity, ...change } },
+    };
+    localStorage.setItem(autosaveKey(target.locator), JSON.stringify(intruder));
+    assert.equal(writeResumePointer(localStorage, target.locator), true);
 
-  const lib = library(engine.api);
-  await flush();
-  lib.refreshPendingAutosave();
-  assert.ok(lib.pendingAutosave.value === undefined);
-  assert.ok(lib.pendingProgressTarget.value === undefined);
-  assert.notEqual(localStorage.getItem(autosaveKey(target.locator)), null);
-});
+    const lib = library(engine.api);
+    await flush();
+    lib.refreshPendingAutosave();
+    assert.ok(lib.pendingAutosave.value === undefined);
+    assert.ok(lib.pendingProgressTarget.value === undefined);
+    assert.notEqual(localStorage.getItem(autosaveKey(target.locator)), null);
+  });
 
 test("a saved bind still in flight holds the offer until the cache lands", async (t) => {
   const cleanup = cleanupAfter(t);

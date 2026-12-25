@@ -87,19 +87,15 @@ const last = computed(() => {
             installedProgressTarget(game, game.revision)?.locator === target.locator,
         )
       : undefined;
-  const older =
-    target.kind === "project" && record.game.identity.revision !== target.identity.revision;
   return {
     record,
-    older,
     usedAt: Math.max(record.savedAt, Date.parse(saved?.authoredAt ?? "") || 0),
     title:
       (saved ? shelfTitle(saved, catalogEntries.value) : undefined) ??
       installed?.title ??
       getKnownGameByRevision(record.game.identity.revision)?.title ??
       record.game.identity.project,
-    screen:
-      (older ? saved?.library?.preview : undefined) ?? record.preview ?? saved?.library?.preview,
+    screen: record.preview ?? saved?.library?.preview,
   };
 });
 
@@ -327,11 +323,11 @@ const offer = computed(() => {
     };
   }
   if (last.value) {
-    const { title, older, record } = last.value;
+    const { title, record } = last.value;
     const room = numberedLabel("room", record.room);
     return {
       title,
-      verb: older ? "Play" : "Continue",
+      verb: "Continue",
       meta: `${room} · played ${formatRelativeTime(record.savedAt, now.value)}`,
       screen: last.value.screen,
       alt: `${title}, current screen in room ${record.room}`,
