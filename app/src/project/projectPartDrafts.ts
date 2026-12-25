@@ -66,7 +66,9 @@ export function preparePartDraftRemoval(
       world: JSON.parse(documents["world"]),
     }).world;
     const next = pruneRoomLaunches(world, removedRoom);
-    erased.push(world.rooms[removedRoom], world.launches?.[removedRoom]);
+    const place = world.rooms[removedRoom];
+    // Keeping the suggested name is not work, so its mark does not count.
+    erased.push(place && { ...place, titleIsDefault: undefined }, world.launches?.[removedRoom]);
     if (Object.hasOwn(world.rooms, String(removedRoom)) || next !== world) {
       delete next.rooms[String(removedRoom)];
       changes.push({ key: "world", content: JSON.stringify(next, null, 2) });
