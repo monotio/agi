@@ -1902,3 +1902,33 @@ test("Update of a combined text ends the notice", async () => {
     drafts.dispose();
   }
 });
+
+test("an edit whose version is gone from History goes back to the game's text, not to an older one", async () => {
+  const storage = journal();
+  const saved = game({ "logic:1": "// one\n// two\nreturn;" });
+  let version = "first";
+  const drafts = openProjectDrafts({
+    projectId: "parts-pruned-version",
+    lifetime: "initial",
+    journal: storage,
+    currentImage: saved.image,
+    read: saved.read,
+    place: () => ({ version, next: undefined }),
+  });
+  await drafts.ready;
+  try {
+    drafts.stageTransaction([{ key: "logic:1", content: "// mine\n// two\nreturn;" }]);
+    version = "second";
+    changeLive(drafts, saved, { "logic:1": "// one\n// two\nreturn; // the Agent's" });
+    assert.equal(drafts.next("undo"), "version");
+    // History has no version to go back to, so Undo is about the edit after all.
+    assert.equal(drafts.undo(undefined, true), true);
+    assert.equal(drafts.changes()[0]!.content, "// one\n// two\nreturn; // the Agent's");
+    assert.equal(drafts.undo(), false);
+    assert.equal(drafts.next("redo"), "edit");
+    assert.equal(drafts.redo(), true);
+    assert.equal(drafts.changes()[0]!.content, "// mine\n// two\nreturn; // the Agent's");
+  } finally {
+    drafts.dispose();
+  }
+});

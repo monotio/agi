@@ -101,7 +101,7 @@ test("Update saves a change that the game cannot take yet, and it goes in when t
   assert.equal(result.status, "committed");
   assert.equal(session.model.capture().read("notes")?.content, "Pending");
   assert.equal(session.capture().pendingAdmission, true);
-  while (session.capture().pendingAdmission) await new Promise((resolve) => setTimeout(resolve));
+  while (session.capture().pendingAdmission) await new Promise((resolve) => setImmediate(resolve));
   assert.equal(admissions, 2);
   assert.equal(session.pendingRestart, null);
   session.dispose();
@@ -116,7 +116,7 @@ test("a game that refuses a saved change when it goes on asks for a restart", as
     patchGeneration: 0,
   }));
   await session.update([{ key: "notes", content: "Pending" }]);
-  while (session.capture().pendingAdmission) await new Promise((resolve) => setTimeout(resolve));
+  while (session.capture().pendingAdmission) await new Promise((resolve) => setImmediate(resolve));
   assert.equal(session.model.capture().read("notes")?.content, "Pending");
   assert.equal(session.pendingRestart?.action, "restart");
   session.dispose();

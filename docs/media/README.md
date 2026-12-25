@@ -74,7 +74,7 @@ picture. Validation, compiling and resource previews run through the real app.
 
 ![The action menu lists Carry over, From my game, From the beginning and the room's Launches above the Launch editor](launch-menu-1.2.png)
 
-![The action button as Restart Home, Play Garden and Update and restart Garden](action-states-1.2.png)
+![The action button as Restart Home, Play Garden and Update](action-states-1.2.png)
 
 ![The agent drawer with a PICTURE item as context](agent-drawer-1.2.png)
 

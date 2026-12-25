@@ -43,9 +43,7 @@ test("a deleted SOUND marks every surviving use at its own operand", () => {
     policy: {},
   });
   assert.equal(prepared.status, "diagnostics");
-  const uses = prepared.diagnostics.filter(
-    (entry) => entry.document === "logic:2" && entry.code === "removal-use",
-  );
+  const uses = prepared.diagnostics.filter((entry) => entry.document === "logic:2");
   assert.deepEqual(
     uses.map(({ start, end }) => ({ start, end })),
     [
@@ -103,7 +101,7 @@ test("draft room deletion keeps incoming code and exits, prunes Launches, and Un
     drafts.dispose();
   }
 });
-test("deleting a used PICTURE leaves the last build and code intact, and Problems names each use", () => {
+test("deleting a used PICTURE leaves the last build and code intact, and Problems names each use once", () => {
   const model = project();
   const before = model.capture();
   const { changes } = preparePartDraftRemoval(before, "picture:1", profile);
@@ -116,7 +114,7 @@ test("deleting a used PICTURE leaves the last build and code intact, and Problem
       profileId: profile.id,
       policy: {},
     }).diagnostics.filter(({ severity }) => severity === "error");
-  const uses = problems(null).filter(({ code }) => code === "removal-use");
+  const uses = problems(null);
   assert.deepEqual(
     uses.map(({ message, start, end }) => [
       message,
@@ -124,8 +122,8 @@ test("deleting a used PICTURE leaves the last build and code intact, and Problem
       source.slice(start, end),
     ]),
     [
-      ["picture:1 is still used by logic:1 (load.pic).", 2, "v50"],
-      ["picture:1 is still used by logic:1 (draw.pic).", 3, "v50"],
+      ["There is no PICTURE 1. Add it, or change this number.", 2, "v50"],
+      ["There is no PICTURE 1. Add it, or change this number.", 3, "v50"],
     ],
   );
   assert.deepEqual(problems("end\n"), []);

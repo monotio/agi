@@ -88,7 +88,12 @@ import type { LlmRequest } from "../agent/hostRequests.ts";
 import type { ReplayObservation } from "../walkthrough/replay.ts";
 import type { RingFrame } from "./frameRing.ts";
 import type { PortableProjectHistory } from "../../../src/authoring/projectHistoryCodec.ts";
-import type { HistoryBatch, HistoryBoot, HistoryRecording } from "../../../src/agent/history.ts";
+import type {
+  HistoryBatch,
+  HistoryBoot,
+  HistoryRecording,
+  HistorySegment,
+} from "../../../src/agent/history.ts";
 import type { ProfileDetectionKind, ProfileId } from "../../../src/runtime/profile.ts";
 import type { PreviewUpdateStatus } from "../../../src/runtime/previewAdmission.ts";
 import type { BindingKind } from "../../../src/agent/authoringState.ts";
@@ -572,8 +577,11 @@ export type WorkerInbound =
       seq: number;
       generation: number;
     }
-  /** Snapshot the parked live session as the retained original. */
-  | { type: "historyRetain"; id: number }
+  /**
+   * Snapshot the parked live session as the retained original. `segment` is the stored timeline
+   * of a stopped game, whose last good moment ends it, while no timeline is open.
+   */
+  | { type: "historyRetain"; id: number; segment?: HistorySegment }
   /**
    * Close the live segment with an "eject" end marker and post its final
    * batch before the host terminates the worker — the tape ends where play

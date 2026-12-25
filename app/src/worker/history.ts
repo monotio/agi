@@ -185,7 +185,6 @@ export function createHistory(ctx: WorkerContext) {
     else recorded!.record(cause);
     h.open.events.push({ seq: h.seq++, tick: tick(), cycle: cycle(), cause });
     h.openBytes += JSON.stringify(cause).length + 64;
-    if (h.open.events.length >= BATCH_EVENT_MAX || h.openBytes >= BATCH_BYTE_MAX) closeBatch();
   }
 
   /**
@@ -527,9 +526,15 @@ export function createHistory(ctx: WorkerContext) {
     h.segment = null;
   }
 
-  /** A poll begins, or something from outside that may set off a pass at once. */
+  /**
+   * A poll begins, or something from outside that may set off a pass at once. Only here does a
+   * batch close for its size: what comes next may still leave the timeline (historyStop).
+   */
   function historyMoment(): void {
-    ctx.history.moment = { seq: ctx.history.seq, tick: ctx.run.cycle.tickCount };
+    const h = ctx.history;
+    if (live() && (h.open.events.length >= BATCH_EVENT_MAX || h.openBytes >= BATCH_BYTE_MAX))
+      closeBatch();
+    h.moment = { seq: h.seq, tick: ctx.run.cycle.tickCount };
   }
 
   /** The game stopped inside a pass, and replay would stop there too: end at the moment before. */

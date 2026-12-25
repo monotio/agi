@@ -101,7 +101,7 @@ for (const [width, height] of [
             const model = editor.getModel()!;
             return monaco.editor
               .getModelMarkers({ resource: model.uri })
-              .filter((marker) => marker.message.includes("picture:1"))
+              .filter((marker) => marker.message.includes("There is no PICTURE 1."))
               .map((marker) => ({
                 operand: model.getValueInRange(marker),
                 startLineNumber: marker.startLineNumber,
@@ -119,8 +119,11 @@ for (const [width, height] of [
       await parts(page);
       await page.getByTestId("part-problems").click();
       const problems = page.getByTestId("workspace-problems");
-      await expect(problems).toContainText("picture:1");
-      await problems.getByRole("button", { name: /picture:1.*load.pic/ }).click();
+      await expect(problems).toContainText("There is no PICTURE 1.");
+      await problems
+        .getByRole("button", { name: /There is no PICTURE 1\./ })
+        .first()
+        .click();
       await expect.poll(selection).toBe("v50");
       await parts(page);
       await page.getByRole("button", { name: "Add a picture", exact: true }).click();
@@ -142,10 +145,42 @@ for (const [width, height] of [
       const problems = page.getByTestId("workspace-problems");
       await expect(problems).toContainText("There is no PICTURE 1. Add it, or change this number.");
       await reviewShot(page, `used-part-problems-${width}`);
-      await problems.getByRole("button", { name: /picture:1.*draw.pic/ }).click();
+      await problems
+        .getByRole("button", { name: /There is no PICTURE 1/ })
+        .last()
+        .click();
       await expect(editor).toBeVisible();
       await page.getByTestId("workspace-undo").click();
       await expect(page.getByTestId("workspace-status-problems")).toBeHidden();
+    });
+    test(`a room that a LOGIC may jump to by number deletes with a note, and Update goes on${width === 390 ? " @phone" : ""}`, async ({
+      page,
+    }) => {
+      await start(page);
+      await page.evaluate(async () => {
+        const session = (
+          window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
+        ).__AGI_PROJECT__.getSession();
+        const world = JSON.parse(String(session.workingSnapshot().read("world")!.content));
+        world.rooms["2"] = { title: "Lake", description: "", exits: {} };
+        await session.stage([
+          { key: "logic:2", content: "return;" },
+          { key: "logic:99", content: 'get.num("Room",v20);\nnew.room.v(v20);\nreturn;' },
+          { key: "world", content: JSON.stringify(world) },
+        ]);
+      });
+      await workspaceUpdated(page);
+      await remove(page, "part-room:2", true);
+      await noQuestion(page);
+      await expect(page.getByTestId("workspace-problems")).toContainText(
+        "Room 2 can still be reached by a computed room jump in LOGIC 99 (the debug teleport).",
+      );
+      await reviewShot(page, `computed-jump-problems-${width}`);
+      await workspaceUpdated(page);
+      await expect(runningWorkspaceDocument(page, "logic:2")).rejects.toThrow("Missing text");
+      await expect.poll(async () => (await textHook(page)).room).toBe(1);
+      await undo(page);
+      await expect(page.getByTestId("part-room:2")).toBeVisible();
     });
     test(`an unused SOUND deletes immediately and Undo restores it${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,

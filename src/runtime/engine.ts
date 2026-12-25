@@ -1454,7 +1454,7 @@ export class Engine {
    * record; they never throw and never write.
    *
    * `refit` keeps the running moment where the plain update asks for a restart:
-   * actors take a changed cel's new size, items take new names and starting
+   * screen objects take a changed cel's new size, items take new names and starting
    * rooms, parts nothing uses may go, and a picture with add.to.pic cels is
    * drawn again from its recorded draws.
    */
@@ -1934,7 +1934,7 @@ export class Engine {
     }
   }
 
-  /** Actors on a VIEW whose loops or cels changed take a cel it has, at its new size. */
+  /** Screen objects on a VIEW whose loops or cels changed take a cel it has, at its new size. */
   private refitObjects(num: number): void {
     const view = this.views.get(num)!;
     for (const o of this.objects) {
