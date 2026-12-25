@@ -27,6 +27,7 @@ import { requireProjectId } from "../../../src/gameIdentity.ts";
 import { importedChats } from "../../../src/agent/chats.ts";
 import { rebindStagedReferences } from "../references/referenceArt.ts";
 import type { OpenedGame } from "../archive/gameZip.ts";
+import type { CachedGameData } from "../project/gameTypes.ts";
 import type { ProfileDetectionKind } from "../../../src/runtime/profile.ts";
 
 /** Publication must use the contract that passed inspection, even if another page changes the library. */
@@ -101,6 +102,22 @@ export async function resolveLibraryImport(
     }
   }
   return { known, revision, compatibility, parent, existing: null };
+}
+
+/** Whether a Project file holds source for every LOGIC, as a game made in this app does. */
+async function holdsItsSource(data: CachedGameData): Promise<boolean> {
+  const { inspectEditableProject } = await import("../project/projectWorkspaceSource.ts");
+  try {
+    const { documents, rejectedSources } = inspectEditableProject(data);
+    return Object.keys(documents).every(
+      (key) =>
+        !key.startsWith("logic:") ||
+        typeof documents[key] === "string" ||
+        typeof rejectedSources[key] === "string",
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** Import only after inspection. Re-importing bytes never replaces a remix or private project. */
@@ -199,6 +216,14 @@ export async function addLibraryGame(
     words: game.words,
     imported: true,
   };
+  if (
+    game.project &&
+    !known &&
+    !remix &&
+    source !== "catalog" &&
+    (await holdsItsSource({ ...data, projectId: targetProjectId, authoredAt: "" }))
+  )
+    library.source = "authored";
   const importedDraft =
     source !== "catalog" && data.recoveryDraft !== undefined
       ? (await import("../project/projectDraftBackup.ts")).prepareImportedPartDraft({

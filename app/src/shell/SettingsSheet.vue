@@ -202,23 +202,18 @@ function onInspectorToggle(next: boolean): void {
 /** Download… asks which file before the sheet's export-zip goes out. */
 const downloadOpen = ref(false);
 const downloadUnbuiltExits = ref<UnbuiltRoomExit[]>([]);
-const downloadScanStatus = ref<"pending" | "complete" | "incomplete" | "failed">("pending");
 let downloadScanSeq = 0;
 function openDownload(): void {
   close("stay");
   downloadUnbuiltExits.value = [];
-  downloadScanStatus.value = "pending";
   downloadOpen.value = true;
   const seq = ++downloadScanSeq;
   void inspectUnbuiltExits()
     .then((scan) => {
-      if (seq !== downloadScanSeq || !downloadOpen.value) return;
-      downloadUnbuiltExits.value = [...scan.exits];
-      downloadScanStatus.value = scan.status;
+      if (seq === downloadScanSeq && downloadOpen.value)
+        downloadUnbuiltExits.value = [...scan.exits];
     })
-    .catch(() => {
-      if (seq === downloadScanSeq && downloadOpen.value) downloadScanStatus.value = "failed";
-    });
+    .catch(() => undefined);
 }
 /** The dialog replaced the sheet; its close returns focus to the gear. */
 function onDownloadClosed(): void {
@@ -531,7 +526,6 @@ defineExpose({ toggle, close, open });
     :title="currentGame()?.title ?? 'This game'"
     :busy="exportBusy"
     :unbuilt-exits="downloadUnbuiltExits"
-    :scan-status="downloadScanStatus"
     :can-seal-exits="currentGame()?.installed === false"
     test-id="settings-download-dialog"
     @choose="(kind) => emit('export-zip', kind)"
