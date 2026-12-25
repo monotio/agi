@@ -44,7 +44,7 @@ import { bytesToBase64 } from "../src/project/bytes.ts";
 import { resourceSetHint } from "../../src/agent/authoringState.ts";
 import type { HistoryBoot } from "../../src/agent/history.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";
-import type { AwaitPatchedFn } from "../src/engine/workerQueries.ts";
+import { WorkerQueryTimeoutError, type AwaitPatchedFn } from "../src/engine/workerQueries.ts";
 import type { WorkerInbound } from "../src/worker/workerProtocol.ts";
 
 installWebLocksFixture();
@@ -1748,7 +1748,10 @@ test("buildRoomFromMap refuses when the stored project moved mid-build", async (
   await clearCachedGame(projectId);
 });
 
-/** A game in Play without an open project, whose browser storage can refuse to save a room. */
+/**
+ * A game in Play without an open project, whose browser storage can refuse to save a room, and
+ * whose worker can fail to hand over the game's files.
+ */
 async function gameWithRefusingStorage(t: TestContext, name: string, source: "own" | "catalog") {
   installLocalStorageMock(t);
   const projectId = testProjectId(`room-refused-${name}`);
@@ -1802,15 +1805,12 @@ async function gameWithRefusingStorage(t: TestContext, name: string, source: "ow
     },
   } as unknown as Worker;
   const holds = new Set<string>();
+  let readFiles: () => unknown = () => Object.fromEntries(running.files);
   const controller = useAuthoringController({
     state: ui,
     getWorker: () => worker,
     query: async <T>(type: string) =>
-      (type === "exportFiles"
-        ? Object.fromEntries(running.files)
-        : type === "state"
-          ? { room: 1 }
-          : []) as T,
+      (type === "exportFiles" ? readFiles() : type === "state" ? { room: 1 } : []) as T,
     logAgent: () => {},
     readFrames: async () => [],
     pauseEngine: (owner) => holds.add(owner),
@@ -1841,12 +1841,12 @@ async function gameWithRefusingStorage(t: TestContext, name: string, source: "ow
     else Reflect.deleteProperty(records, "set");
   };
   t.after(() => storageRefuses(false));
-  const waits = async (pausedBy = ["mapBuild"]) => {
+  const waits = async (
+    pausedBy = ["mapBuild"],
+    because = "Browser storage could not save the room. Retry or discard.",
+  ) => {
     await waitUntil(() => !!ui.roomGeneration?.error, "the finished room never waited");
-    assert.equal(
-      ui.roomGeneration?.error,
-      "Browser storage could not save the room. Retry or discard.",
-    );
+    assert.equal(ui.roomGeneration?.error, because);
     assert.equal(controller.unsavedRoom(), "waiting");
     assert.deepEqual([...holds], pausedBy, "the game stands still");
     // Neither the game nor the plan the map edits holds a room that is not saved.
@@ -1862,6 +1862,9 @@ async function gameWithRefusingStorage(t: TestContext, name: string, source: "ow
     ui,
     holds,
     storageRefuses,
+    readFilesWith: (read: () => unknown = () => Object.fromEntries(running.files)) => {
+      readFiles = read;
+    },
     waits,
     game: () => game,
     asked: () => asked,
@@ -1909,6 +1912,32 @@ for (const source of ["own", "catalog"] as const)
     await clearCachedGame(projectId);
     if (game().projectId !== projectId) await clearCachedGame(game().projectId!);
   });
+
+test("a finished World map room waits for Retry when the game does not hand over its files", async (t) => {
+  const { projectId, running, controller, readFilesWith, waits, game, asked } =
+    await gameWithRefusingStorage(t, "read", "own");
+  const because = "The game did not answer. Retry or discard.";
+  let reads = 0;
+  readFilesWith(() => {
+    if (++reads === 1) throw new WorkerQueryTimeoutError(1, "exportFiles");
+    return null;
+  });
+  const built = controller.buildRoomFromMap(2, 1, []);
+  void built.catch(() => {});
+  await waits(["mapBuild"], because);
+  controller.retryRoomGeneration();
+  await waitUntil(() => reads === 2, "Retry never read the files again");
+  await waits(["mapBuild"], because);
+  readFilesWith();
+  controller.retryRoomGeneration();
+  await built;
+  assert.equal(asked(), 1, "Retry never asks the model again");
+  assert.ok(running.getResource("logic", 2), "the running game holds the room");
+  const stored = (await loadAuthoredGame(projectId))!;
+  assert.ok(openContainer(new Map(Object.entries(stored.files))).getResource("logic", 2));
+  assert.equal(game().revision, await gameRevision(stored.files));
+  await clearCachedGame(projectId);
+});
 
 for (const kind of ["walked", "World map"] as const)
   test(`AI settings saved while a finished ${kind} room waits leave the room to Retry`, async (t) => {

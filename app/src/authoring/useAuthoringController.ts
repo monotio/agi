@@ -293,6 +293,7 @@ export interface AuthoringController {
 }
 
 const ROOM_NOT_SAVED = "Browser storage could not save the room. Retry or discard.";
+const GAME_SILENT = "The game did not answer. Retry or discard.";
 
 function askBeforeLeaving(event: BeforeUnloadEvent): void {
   event.preventDefault();
@@ -1667,7 +1668,16 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       const staged = { ...author.state };
       if (previous) Object.assign(author.state, previous);
       const priorWorld = worldRevision(author.state.authoring.world);
-      const files = await query("exportFiles");
+      // The finished room waits for the game's files too, with an open project or without.
+      const files = await untilRoomLands(
+        progress,
+        () => !discarded(),
+        async () => {
+          const read = await query("exportFiles").catch(() => null);
+          if (!read && getBootedGame() === game) throw new Error(GAME_SILENT);
+          return read;
+        },
+      );
       if (!files || getBootedGame() !== game)
         throw new Error("The game changed while the room was being authored.");
       const container = openContainer(new Map(Object.entries(files)), {
