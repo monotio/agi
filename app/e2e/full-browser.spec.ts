@@ -155,6 +155,12 @@ test("a finished new game that a full browser refuses says so and can be downloa
   await problem.getByRole("button", { name: "Download game", exact: true }).click();
   const game = await readGameZip(new Uint8Array(await readFile(await (await saved).path())));
   expect(Object.keys(game.files)).toContain("LOGDIR");
+  // Nothing was removed: the answer names only what this ZIP leaves out.
+  expect(game.progress?.autosave).toBeTruthy();
+  expect(game.map).toBeUndefined();
+  await expect(page.getByTestId("export-refusal")).toHaveText(
+    "Downloaded the game. The ZIP has a recovery file for recent play history. Reopening the game will not restore that history. This ZIP leaves out the map of visited rooms and its notes.",
+  );
   await expect(problem).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("new-game-downloaded.png") });
 

@@ -465,7 +465,8 @@ function liveEngine(opts: {
       files: opts.files,
       words: opts.words ?? [],
       progressTarget: opts.target,
-      historyLifetime: null,
+      // A saved game keeps the lifetime it was stored in, also after its removal.
+      historyLifetime: opts.target?.kind === "project" ? opts.target.bodyEpoch : null,
       ...(opts.parent ? { parent: opts.parent } : {}),
       ...(opts.installed
         ? { folder: opts.installed.folder, hash: opts.installed.hash, alias: opts.installed.alias }
@@ -2033,6 +2034,11 @@ for (const scenario of ["removed stored owner", "blocked stored owner"] as const
     assert.equal(opened.map, undefined);
     assert.equal(opened.history, undefined);
     assert.ok(opened.backupWarning);
+    if (scenario === "removed stored owner")
+      assert.match(
+        lib.exportRefusal.value,
+        /Saved play positions, the map and saved play history were removed with the project\./,
+      );
   });
 }
 

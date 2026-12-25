@@ -1828,7 +1828,9 @@ export function createGameLibrary(
       if (live && project && ownerTarget === undefined)
         notes.push(
           liveRemoved
-            ? "Saved play positions, the map and saved play history were removed with the project."
+            ? game?.historyLifetime === null
+              ? "This ZIP leaves out the map of visited rooms and its notes."
+              : "Saved play positions, the map and saved play history were removed with the project."
             : "This ZIP leaves out saved play positions, the map and play history. Download them from the tab with the latest game.",
         );
       // The reply owns a current checkpoint independently of browser storage.
