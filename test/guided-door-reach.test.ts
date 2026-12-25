@@ -319,3 +319,16 @@ test("a rule without its end in the other room does not stop a door that leads t
   assert.equal(walk(game, "right", 2), 2);
   assert.deepEqual(staysIn(game, 2), { x: 15, y: 140 });
 });
+
+test("a door drawn back over the hero whom the first door put in a new room lets him stay", () => {
+  const ctx = workspace();
+  apply(prepareGuidedAddRoom(ctx, { title: "Cave" }));
+  const arrival = { x: 8, y: 140, view: 0 };
+  apply(prepareGuidedConnectDoor(ctx, { room: 1, destination: 3, box: RIGHT, arrival }));
+  apply(prepareGuidedConnectDoor(ctx, { room: 3, destination: 1, box: LEFT }));
+  const game = play(ctx);
+  assert.equal(walk(game, "right", 3), 3);
+  for (let cycle = 0; cycle < 20; cycle++) game.engine.tick();
+  assert.equal(game.engine.readState().room, 3, "he walks on into the cave");
+  assert.equal(walk(game, "left", 1), 1);
+});
