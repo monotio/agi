@@ -288,6 +288,7 @@ async function onEjectGame(
   }
 }
 bridge.leaveGame = () => void onEjectGame();
+bridge.roomKeepsGame = roomKeepsGame;
 /**
  * Exit's question about work that is not saved. While it stands it is the one message about that
  * work: a notice whose ways out it holds steps back, and returns with Cancel.

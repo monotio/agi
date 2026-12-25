@@ -7,6 +7,7 @@ import {
   openWorldMap,
   openWorldRoom,
   textHook,
+  waitForCycles,
   workspaceSaved,
 } from "./engineProbe.ts";
 import { openGame, refuseSaves, roomReply, walkEast } from "./roomGenerationShared.ts";
@@ -328,6 +329,10 @@ test("a World map room that waits behind an editor shows its card there, and Dis
 async function openWithoutSpace(page: Page) {
   await page.setViewportSize({ width: 1280, height: 720 });
   await openGame(page, "Play");
+  return finishRoomsWithoutSpace(page);
+}
+
+async function finishRoomsWithoutSpace(page: Page) {
   let requests = 0;
   await page.route("**/api/openai/v1/responses", (route) => {
     requests++;
@@ -446,6 +451,36 @@ for (const kind of ["walked", "World map"] as const)
     await startOver(page);
     await expect.poll(async () => (await textHook(page)).room).toBe(1);
   });
+
+test("Undo start over keeps a finished room that waits for Retry, and says why", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openGame(page, "Play");
+  await waitForCycles(page, 10);
+  await startOver(page);
+  const undo = page.getByTestId("btn-undo-start-over");
+  await expect(undo).toBeVisible();
+  await expect.poll(async () => (await textHook(page)).modal).toBe("print");
+  await page.getByTestId("input-line").press("Enter");
+  await expect.poll(async () => (await textHook(page)).modal).toBe(null);
+  const { storage, requests } = await finishRoomsWithoutSpace(page);
+  await walkEast(page);
+  const retry = page.getByTestId("room-generation-retry");
+  await expect(retry).toBeVisible();
+  await storage.makeSpace();
+  // The card covers the note for a pointer; Tab still reaches its button.
+  await undo.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("room-stays")).toHaveText(
+    "The next room is waiting for you. Finish or discard it, then leave.",
+  );
+  await expect(retry).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("undo-start-over-room-stays.png") });
+  await retry.click();
+  await expect.poll(async () => (await textHook(page)).room).toBe(2);
+  expect(requests()).toBe(1);
+});
 
 test("leaving the page while a room is built asks first", async ({ page }) => {
   await openGame(page, "Create");

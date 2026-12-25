@@ -21,6 +21,11 @@ export interface ShellBridge {
   openCreateSection(updateHash?: boolean): void;
   /** Save and leave the game, as the arrow in the top bar does (registered by GameHeader). */
   leaveGame(): void;
+  /**
+   * Whether a room that AI makes keeps the running game, which a note then says (registered by
+   * GameHeader). Ask before anything replaces that game.
+   */
+  roomKeepsGame(): boolean;
   /** Close the header's open nav menus (registered by GameHeader). */
   closeNavMenus(restoreFocus?: boolean): void;
   /** Start the recorded walkthrough for a game alias (registered by App.vue). */
@@ -66,6 +71,7 @@ export function createShellBridge(): ShellBridge {
     startPlaytest: () => {},
     openCreateSection: () => {},
     leaveGame: () => {},
+    roomKeepsGame: () => false,
     closeNavMenus: () => {},
     startWalkthrough: () => {},
     createButtonEl: () => null,
