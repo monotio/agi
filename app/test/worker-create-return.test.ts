@@ -355,6 +355,48 @@ for (const [what, [kind, open]] of Object.entries(WINDOWS))
     assert.equal(historySyncDigest(replayed.ctx.run.engine!), historySyncDigest(ctx.run.engine!));
   });
 
+for (const way of ["Play", "From my game"] as const)
+  test(`${way} shows a room that starts again at once while the game is paused`, (t) => {
+    const files = (color: number, items: { name: string; startingRoom: number }[]) =>
+      gameContainer(
+        [MOMENT[0]!, "if(isset(f5)){load.pic(v0);draw.pic(v0);show.pic();}return;", "return;"],
+        (c) => {
+          c.putResource("picture", 1, Uint8Array.of(0xf0, color, 0xf8, 10, 10, 0xff));
+          c.putFile("OBJECT", buildObjectFile(items));
+        },
+      );
+    const clock = { now: 0 };
+    const { ctx, control, presentation } = workerHarness(
+      files(1, [{ name: "key", startingRoom: 1 }]),
+      () => clock.now,
+    );
+    t.after(() => ctx.fns.stopTimers());
+    ctx.fns.tickEngine();
+    enter(ctx);
+    // The moment holds an item that is gone, so its room starts again.
+    installProjectRestart(ctx, new Engine(files(4, []), ctx.host, new Map(), {}));
+    onWorkerMessage(ctx, { type: "pause", paused: true });
+    if (way === "Play") onWorkerMessage(ctx, { type: "projectPlay", id: 3 });
+    else {
+      const launch = { fromMyGame: true };
+      ctx.fns.onPlayHere({ type: "playHere", id: 3, room: 1, x: 0, y: 0, launch });
+    }
+    const frame = presentation.findLast((m) => m.type === "frame");
+    assert.equal(frame?.type === "frame" && frame.visual[100 * 160 + 10], 4);
+    assert.equal(ctx.run.cycle.paused, true);
+    const poll = () => {
+      clock.now += 50;
+      ctx.fns.hostTick();
+    };
+    poll();
+    onWorkerMessage(ctx, { type: "pause", paused: false });
+    for (let i = 0; i < 10; i++) poll();
+    onWorkerMessage(ctx, { type: "flush", id: 4 });
+    const replayed = replayHistorySegment(collectSegments(control).at(-1)!);
+    assert.deepEqual([replayed.error, replayed.diverged], [null, null]);
+    assert.equal(historySyncDigest(replayed.ctx.run.engine!), historySyncDigest(ctx.run.engine!));
+  });
+
 test("Create entry refuses a pending host question before granting edits", (t) => {
   const { ctx, control } = workerHarness(gameContainer(['get.num("Number?",v80);return;']));
   t.after(() => ctx.fns.stopTimers());

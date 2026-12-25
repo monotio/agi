@@ -38,7 +38,7 @@ export function createPlayHere(ctx: WorkerContext) {
     if (msg.visit === "back" || msg.launch?.fromMyGame) {
       if (progress.mode !== "create") return reply(false, "Open Create to return to your game.");
       try {
-        adoptResumePoint(ctx, progress.returnPoint, {
+        const restarted = adoptResumePoint(ctx, progress.returnPoint, {
           currentFiles: true,
           // The page owns the pause; the captured moment's pause is not restored.
           paused: ctx.livePause,
@@ -46,6 +46,7 @@ export function createPlayHere(ctx: WorkerContext) {
           tick: progress.tick,
           ...(msg.launch?.debug ? { debug: true } : {}),
         });
+        if (restarted) ctx.fns.poll(true);
         return reply(true);
       } catch (cause) {
         return reply(

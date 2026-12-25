@@ -372,5 +372,8 @@ export function returnToPlay(ctx: WorkerContext, restart = false): { restartedRo
   if (!restarted && engine.modalKind !== null)
     ctx.run.progress = { mode: "play", held: { engine, message: engine.modalSerial, progress } };
   ctx.fns.autosave(true);
-  return restarted ? { restartedRoom: engine.vars[0]! } : {};
+  if (!restarted) return {};
+  const restartedRoom = engine.vars[0]!;
+  ctx.fns.poll(true);
+  return { restartedRoom };
 }
