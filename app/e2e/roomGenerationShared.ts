@@ -103,6 +103,24 @@ export async function walkEast(page: Page) {
   await input.press("Enter");
 }
 
+/** From now on the running game does not hand over its files to this page, until `answer`. */
+export async function loseFileReads(page: Page) {
+  await page.evaluate(() => {
+    const post = Worker.prototype.postMessage;
+    const silent = window as unknown as { answersReads?: boolean };
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+      const message = args[0] as { type?: string } | undefined;
+      if (silent.answersReads || message?.type !== "exportFiles") Reflect.apply(post, this, args);
+    };
+  });
+  return {
+    answer: () =>
+      page.evaluate(() => {
+        (window as unknown as { answersReads?: boolean }).answersReads = true;
+      }),
+  };
+}
+
 type FullStorage = { refusedSaves?: number; hasSpace?: boolean };
 
 /** From now on the browser has no space left for this page's games, until `makeSpace`. */

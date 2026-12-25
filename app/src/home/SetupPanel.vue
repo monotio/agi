@@ -149,6 +149,7 @@ function onDrop(event: DragEvent): void {
       <AgentTaskControls
         v-if="state.agentTask"
         :task="state.agentTask"
+        new-game
         @stop="stopAgent"
         @resume="continueAgent"
         @discard="discardAgent"

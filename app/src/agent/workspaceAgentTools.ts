@@ -22,7 +22,7 @@ const IMAGE_TOOLS: readonly ToolDefinition[] = [
     name: "trace_an_image",
     description: toolDescription(
       "trace_an_image",
-      "Reuse an image attached to this project as a PICTURE tracing layer. Read the images document for its encoded SHA-256 handle. Supply target picture:N and opacity from 0 to 1. The complete attachment/reference change joins the coordinated proposal for review and one History commit.",
+      "Reuse an image attached to this project as a PICTURE tracing layer. Read the images document for its encoded SHA-256 handle. Supply target picture:N and opacity from 0 to 1. The complete attachment/reference change joins the task's other changes and one History commit.",
     ),
     parameters: parameterDescriptions("trace_an_image", {
       type: "object",
@@ -39,7 +39,7 @@ const IMAGE_TOOLS: readonly ToolDefinition[] = [
     name: "make_cels_from_an_image",
     description: toolDescription(
       "make_cels_from_an_image",
-      "Reuse an image attached to this project to append native VIEW cels while retaining existing loops and cels. Read the images document for its encoded SHA-256 handle. Supply target view:N and explicit cel regions, output sizes and loop numbers; the frames field set to null suggests separated strips or a four-column grid. The complete art/attachment change joins the coordinated proposal for review and one History commit.",
+      "Reuse an image attached to this project to append native VIEW cels while retaining existing loops and cels. Read the images document for its encoded SHA-256 handle. Supply target view:N and explicit cel regions, output sizes and loop numbers; the frames field set to null suggests separated strips or a four-column grid. The complete art/attachment change joins the task's other changes and one History commit.",
     ),
     parameters: parameterDescriptions("make_cels_from_an_image", {
       type: "object",
@@ -84,17 +84,7 @@ export const WORKSPACE_AGENT_TOOLS: readonly ToolDefinition[] = [
       !(["withdraw_selection"] as readonly string[]).includes(tool.name) &&
       !PROJECT_AGENT_TOOLS.some((other) => other.name === tool.name),
   ),
-  ...PROJECT_AGENT_TOOLS.map((tool) =>
-    tool.name === "propose_changes"
-      ? {
-          ...tool,
-          description: toolDescription(
-            "propose_changes",
-            "Offer one coordinated change set of complete document replacements or deletions. Include all affected references. Native resource tools and game notes are combined with these changes and the whole project is validated. The proposal waits for the creator's Apply; when changes apply automatically, valid game edits and new tests are admitted immediately as their own History commits. Edits or deletions of existing tests always require creator review. Later tools read the admitted project.",
-          ),
-        }
-      : tool,
-  ),
+  ...PROJECT_AGENT_TOOLS,
   NAMING_TOOL,
   NOTES_TOOL,
   ...IMAGE_TOOLS,

@@ -108,6 +108,8 @@ const IMPORTED_FORMS: Record<string, WorkspaceAction> = {
     command: "ring bell",
     preset: "discovery",
   },
+  "Add a room": { kind: "add-room", title: "Attic" },
+  "Menus and Save/Restore": { kind: "boilerplate", part: "menus" },
 };
 for (const [form, action] of Object.entries(IMPORTED_FORMS))
   test(`one Undo gives an imported LOGIC its own bytes back after ${form}`, () => {
@@ -142,8 +144,9 @@ for (const [form, action] of Object.entries(IMPORTED_FORMS))
     record("Import", 0);
     const prepared = prepareWorkspaceAction(model.capture(), "2.936", action);
     assert.ok(prepared.ok, JSON.stringify(prepared));
-    const accept = (proposal: ReturnType<typeof model.propose>) => {
-      const edit = prepareProjectEdit({ model, proposal, profileId: "2.936", policy: {} });
+    const accept = (proposal: ReturnType<typeof model.propose>, returning?: "version") => {
+      const policy = { returning };
+      const edit = prepareProjectEdit({ model, proposal, profileId: "2.936", policy });
       assert.equal(edit.status, "ready", JSON.stringify(edit.diagnostics));
       model.apply(edit.application);
     };
@@ -153,7 +156,7 @@ for (const [form, action] of Object.entries(IMPORTED_FORMS))
       prepared.changes.some(({ key }) => typeof model.capture().read(key)?.content === "string"),
     );
     const undo = history.undo(model)!;
-    accept(undo.proposal);
+    accept(undo.proposal, "version");
     history.accept(undo);
     assert.deepEqual(model.capture().documents(), documents);
     assert.deepEqual(model.capture().read("logic:1")!.content, original);

@@ -1,15 +1,15 @@
 /**
  * What a finished download says: a file named after the game that Windows and
- * macOS both accept, and an exits note only for LOGIC the scan could not
- * follow in the creator's own work.
+ * macOS both accept, and an exits note only for exits to rooms the game does
+ * not have.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createStarterProject } from "../../src/authoring/starterProject.ts";
 import { openContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
-import { inspectDownloadExits } from "../src/library/downloadExits.ts";
 import { downloadName } from "../src/library/downloadName.ts";
+import { findUnbuiltExitsInFiles } from "../src/world/unbuiltExits.ts";
 
 test("a download is named after the game", () => {
   assert.equal(downloadName("My adventure", "project"), "My adventure-project.zip");
@@ -65,40 +65,18 @@ function edited(
   return Object.fromEntries(game.files);
 }
 
+const exits = (files: Record<string, Uint8Array>): number[][] =>
+  findUnbuiltExitsInFiles(files, profile).map(({ from, to }) => [from, to]);
+
 for (const kind of ["starter", "boilerplate"] as const)
   test(`the ${kind} starting code gives no exits note`, () => {
-    assert.deepEqual(inspectDownloadExits(edited(kind, {}), profile), {
-      status: "complete",
-      exits: [],
-      unresolvedCount: 0,
-    });
-    assert.equal(
-      inspectDownloadExits(edited(kind, { 2: "return;", 1: "new.room(2); return;" }), profile)
-        .status,
-      "complete",
-      "a room the scan can follow does not bring the note back",
-    );
+    assert.deepEqual(exits(edited(kind, {})), []);
+    assert.deepEqual(exits(edited(kind, { 2: "return;", 1: "new.room(2); return;" })), []);
   });
 
-test("the exits note stays for code the creator wrote or changed", () => {
-  const status = (logics: Record<number, string | null>) =>
-    inspectDownloadExits(edited("starter", logics), profile).status;
-  assert.equal(status({ 1: "new.room.v(v40); return;" }), "incomplete", "a room of their own");
-  assert.equal(
-    status({ 0: "new.room.v(v0); call.v(v0); return;" }),
-    "incomplete",
-    "a changed LOGIC 0",
-  );
-  assert.equal(status({ 1: null }), "incomplete", "the starting code opens room 1");
-});
-
-test("an exit to an unbuilt room is still listed beside the starting code", () => {
-  const scan = inspectDownloadExits(
-    edited("starter", { 1: "if (isset(f5)) { new.room(7); } return;" }),
-    profile,
-  );
-  assert.deepEqual(
-    scan.exits.map(({ from, to }) => [from, to]),
-    [[1, 7]],
-  );
+test("an exit to an unbuilt room is listed beside the starting code", () => {
+  assert.deepEqual(exits(edited("starter", { 1: "if (isset(f5)) { new.room(7); } return;" })), [
+    [1, 7],
+  ]);
+  assert.deepEqual(exits(edited("starter", { 1: null })), [[0, 1]], "the game opens in room 1");
 });

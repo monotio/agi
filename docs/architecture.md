@@ -597,6 +597,17 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   have met it. Most original games set some flags by a number in a variable, so none is provably
   free, and the Add forms take the highest that no LOGIC names. One Undo takes it back. The Agent's
   tools refuse instead. `src/authoring/resourceAllocation.ts`, `freeStateId`.
+- **A line that a form adds also runs when the room jumps to its last label.** A creator meets it in
+  a room that ends in `done: return;`: a new answer works even where the room skips its own. Before
+  the label, a new door or thing would not work in a room that jumps there when nothing is typed. One
+  Undo takes it back. `src/authoring/guidedSource.ts`, `insertBeforeFinalReturn`.
+- **A step that failed and was then corrected holds no Agent change.** A creator can meet it: the
+  Agent's first try at one part fails, a later one works, and the change goes in by itself. Asking
+  each time would stop most tasks, and Undo beside the message takes the whole change back.
+  `app/src/agent/workspaceAgent.ts`, `hadFollowupFailure`.
+- **A new image provider counts from the next picture, also in the middle of a task.** A creator who
+  changes it in AI settings meets it. Often the old one just refused, and waiting for the next task
+  would keep the pictures failing. `app/src/agent/agentImageGenerator.ts`.
 - **A LOGIC that replays a sound for ever is not named.** A creator meets it: the game stands still
   without a note, and in Play the Create button asks to continue the game first. An Update to that
   LOGIC mends it. Naming it would also name healthy waits for a sound. No known game does this.

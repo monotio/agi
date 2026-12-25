@@ -25,6 +25,8 @@ import {
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
+import { createSoundDocument } from "../../src/sound/document.ts";
+import { soundProjectChanges } from "../src/studio/sound/soundEdits.ts";
 import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
 import {
   loadAuthoredGameWithHistoryLifetime,
@@ -581,7 +583,7 @@ test("a second delete cannot enter the same flush and apply the part twice", asy
   try {
     await owner.ready;
     await owner.drafts().ready;
-    h.workspace.edit("picture:1", "end\n");
+    await owner.update([{ key: "picture:1", content: "end\n" }]);
     const parts = mountParts(h);
     const store = owner.drafts();
     const stage = t.mock.method(store, "stageTransaction");
@@ -598,6 +600,132 @@ test("a second delete cannot enter the same flush and apply the part twice", asy
     assert.equal(stage.mock.callCount(), 1);
     assert.equal(owner.workingSnapshot().read("picture:1"), undefined);
     assert.equal(h.editor.busy.value, false);
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+/** A game with a room that shows a picture, a second room and a song, each in the running game. */
+async function gameToDeleteFrom(projectId: string) {
+  const owner = openSession(projectId);
+  await owner.ready;
+  await owner.drafts().ready;
+  const room = (title: string) => ({ title, description: "", exits: {} });
+  const world = JSON.stringify({
+    rooms: { "1": room("Home"), "2": room("Lake"), "3": room("Cave") },
+    facts: {},
+    quests: {},
+  });
+  const tests = JSON.stringify({
+    format: "monotio.agi.tests.v2",
+    tests: [{ name: "Swim", room: 2, steps: [] }],
+  });
+  const cue = createSoundDocument().encode();
+  const outcome = await owner.update([
+    { key: logicKey, content: "load.pic(1); draw.pic(1); return;" },
+    { key: "logic:2", content: "return;" },
+    { key: "logic:3", content: "return;" },
+    { key: "picture:1", content: "vis 1\nend\n" },
+    { key: "world", content: world },
+    { key: "tests", content: tests },
+    ...soundProjectChanges("sound:1", cue, 90),
+  ]);
+  assert.equal(outcome.status, "committed", JSON.stringify(outcome));
+  return { owner, world, tests, cue };
+}
+
+// Undo returns the game's version after a reload, so only edits that the game lacks need a question.
+for (const { name, key, room, edits } of [
+  { name: "a picture", key: "picture:1", edits: () => [["picture:1", "vis 4\nend\n"]] },
+  { name: "an unused picture", key: "picture:2", edits: () => [["picture:2", "vis 4\nend\n"]] },
+  {
+    name: "a picture while another LOGIC is unfinished",
+    key: "picture:1",
+    edits: () => [
+      ["picture:1", "vis 4\nend\n"],
+      ["logic:2", "if ("],
+    ],
+  },
+  {
+    name: "a room's code",
+    key: "logic:2",
+    room: 2,
+    edits: () => [["logic:2", "// Swim\nreturn;"]],
+  },
+  {
+    name: "a room's name",
+    key: "logic:2",
+    room: 2,
+    edits: ({ world }) => [["world", world.replace("Lake", "Sea")]],
+  },
+  {
+    name: "a room's test",
+    key: "logic:2",
+    room: 2,
+    edits: ({ tests }) => [["tests", tests.replace("Swim", "Dive")]],
+  },
+  {
+    name: "a song's tempo",
+    key: "sound:1",
+    edits: ({ cue }) =>
+      soundProjectChanges("sound:1", cue, 150)
+        .filter(({ key }) => key === "music")
+        .map(({ key, content }) => [key, String(content)]),
+  },
+] satisfies {
+  name: string;
+  key: string;
+  room?: number;
+  edits: (game: { world: string; tests: string; cue: Uint8Array }) => string[][];
+}[])
+  test(`a deletion asks first when it holds unsaved edits: ${name}`, async () => {
+    const { owner, ...game } = await gameToDeleteFrom(
+      `workspace-delete-unsaved-${name.replaceAll(/\W/g, "-")}`,
+    );
+    const h = harness(owner);
+    try {
+      const parts = mountParts(h);
+      await owner.stage(edits(game).map(([key, content]) => ({ key: key!, content: content! })));
+      await nextTick();
+      const before = owner.workingSnapshot().documents();
+      await parts.deletePart(key, room);
+      assert.equal(h.editor.error.value, "");
+      assert.deepEqual(parts.removalQuestion.value, { key, room });
+      assert.deepEqual(owner.workingSnapshot().documents(), before);
+      await parts.deletePart(key, room, true);
+      assert.equal(parts.removalQuestion.value, undefined);
+      assert.equal(owner.workingSnapshot().read(key), undefined);
+    } finally {
+      h.scope.stop();
+      owner.dispose();
+    }
+  });
+
+test("a deletion without unsaved edits of its own never asks, whatever else is unsaved", async () => {
+  const { owner, world } = await gameToDeleteFrom("workspace-delete-saved");
+  const h = harness(owner);
+  try {
+    const parts = mountParts(h);
+    // Another room has a new name and unfinished code, and each deletion leaves an unsaved change.
+    await owner.stage([
+      { key: "world", content: world.replace("Cave", "Grotto") },
+      { key: "logic:3", content: "if (" },
+    ]);
+    await nextTick();
+    for (const [key, room] of [
+      ["logic:2", 2],
+      ["picture:1"],
+      ["sound:1"],
+      ["logic:1", 1],
+    ] as const) {
+      await parts.deletePart(key, room);
+      assert.equal(h.editor.error.value, "");
+      assert.equal(parts.removalQuestion.value, undefined, key);
+      assert.equal(owner.workingSnapshot().read(key), undefined, key);
+    }
+    await parts.deletePart("logic:3", 3);
+    assert.deepEqual(parts.removalQuestion.value, { key: "logic:3", room: 3 });
   } finally {
     h.scope.stop();
     owner.dispose();

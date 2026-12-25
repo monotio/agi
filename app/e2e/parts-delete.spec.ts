@@ -227,6 +227,7 @@ for (const [width, height] of [
         ).__AGI_PROJECT__.getSession();
         await session.stage([{ key: "tests", content: tests }]);
       }, tests);
+      await workspaceUpdated(page);
       const before = await draftDocument(page, "logic:1");
       await remove(page, "part-room:1", true);
       await expect(page.getByTestId("part-room:1")).toHaveCount(0);
@@ -297,26 +298,39 @@ for (const [width, height] of [
       await expect(page.getByTestId("part-room:2")).toBeVisible();
       expect(await draftDocument(page, "world")).toBe(world);
     });
-    test(`a room or a used part asks first when it holds edits that a reload would lose${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
+    test(`a deletion asks first when it holds edits that a reload would lose${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,
     }) => {
       await start(page);
-      const edits = { "logic:1": "// My work\nreturn;", "picture:1": "vis 4\nend\n" };
-      const stage = (changes: { key: string; content: string }[]) =>
-        page.evaluate(async (changes) => {
-          const session = (
-            window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
-          ).__AGI_PROJECT__.getSession();
-          await session.stage(changes);
-        }, changes);
       const question = page.getByRole("dialog", { name: /^Delete / });
-      await stage([{ key: "picture:1", content: edits["picture:1"] }]);
+      const picture = "vis 4\nend\n";
+      await page.evaluate(async (picture) => {
+        const session = (
+          window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
+        ).__AGI_PROJECT__.getSession();
+        await session.stage([
+          { key: "picture:1", content: picture },
+          { key: "logic:2", content: "if (" },
+        ]);
+      }, picture);
       await remove(page, "part-picture:1");
       await expect(question).toContainText("Delete PICTURE 1?");
       await question.getByRole("button", { name: "Cancel", exact: true }).click();
-      expect(await draftDocument(page, "picture:1")).toBe(edits["picture:1"]);
-      await stage([{ key: "logic:1", content: edits["logic:1"] }]);
+      await expect(question).toBeHidden();
+      expect(await draftDocument(page, "picture:1")).toBe(picture);
+      // The new name is all that the game does not have of this room.
+      await parts(page);
+      const room = page.getByTestId("part-room:1");
+      await room
+        .locator("..")
+        .getByRole("button", { name: /^Actions for / })
+        .click();
+      await page.getByRole("menuitem", { name: /^Rename / }).click();
+      await page.getByTestId("room-rename-input").fill("Lake house");
+      await page.getByTestId("room-rename-input").press("Enter");
+      await expect(room).toContainText("Lake house");
       await remove(page, "part-room:1", true);
+      await expect(question).toContainText("Lake house");
       await expect(question).toContainText(
         "It has edits that your game does not have yet. Undo cannot bring them back after you close or reload this page.",
       );
@@ -324,12 +338,8 @@ for (const [width, height] of [
       await question.getByRole("button", { name: "Delete", exact: true }).click();
       await expect(question).toBeHidden();
       expect(await draftDocument(page, "logic:1")).toBeNull();
-      await page.getByTestId("workspace-undo").click();
-      expect(await draftDocument(page, "logic:1")).toBe(edits["logic:1"]);
-      // Room 1 no longer draws the picture, so nothing uses it.
-      await remove(page, "part-picture:1");
-      await expect(page.getByTestId("part-picture:1")).toHaveCount(0);
-      await noQuestion(page);
+      await undo(page);
+      await expect(room).toContainText("Lake house");
     });
     test(`a committed edit requests one progress entry${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,
