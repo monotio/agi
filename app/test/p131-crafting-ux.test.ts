@@ -11,10 +11,12 @@ import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { createStarterProject } from "../../src/authoring/starterProject.ts";
 import { prepareGuidedPlaceEgo, type GuidedContext } from "../../src/authoring/guidedProject.ts";
 import { requireProjectId } from "../../src/gameIdentity.ts";
+import type { Engine } from "../../src/runtime/engine.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 import { buildSound } from "../../src/sound/build.ts";
 import { createWorkerContext } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
+import { createPlayHere } from "../src/worker/playHere.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
 import { createMainProjectAdmission } from "../src/engine/mainProjectAdmission.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
@@ -89,6 +91,7 @@ async function renumberFixture(
     now: () => now,
   });
   ctx.host = createEngineHost(ctx);
+  Object.assign(ctx.fns, createPlayHere(ctx));
   onWorkerMessage(ctx, {
     type: "boot",
     files: Object.fromEntries(compiled.files()),
@@ -151,7 +154,16 @@ async function renumberFixture(
     onWorkerMessage(ctx, { type, id: ++id });
     return messages.findLast((message) => "id" in message && message.id === id)!;
   };
-  return { ctx, session, messages, tick, ask, retry: () => retry() };
+  /** Create runs the moment that Play stands at, or leaves it for a room. */
+  const runs = (from: Pick<WorkerInbound & { type: "playHere" }, "launch" | "visit">, room = 1) => {
+    onWorkerMessage(ctx, { type: "playHere", id: ++id, room, x: 0, y: 0, ...from });
+    ctx.fns.stopTimers();
+    const reply = messages.findLast((message) => message.type === "playedHere");
+    assert.ok(reply?.type === "playedHere" && reply.ok, JSON.stringify(reply));
+    tick();
+    return reply.returnRoom;
+  };
+  return { ctx, session, messages, tick, ask, runs, retry: () => retry() };
 }
 
 /** Change number as its window sends it; says whether the room started again. */
@@ -217,11 +229,17 @@ test("a new number for a part that the room does not use leaves the running game
   }
 });
 
-for (const [kind, from, to, enter, documents] of [
+const IN_USE = [
   ["VIEW", 1, 0, DRAW_HERO, {}],
   ["PICTURE", 0, 1, "", {}],
   ["SOUND", 1, 0, "set(f9); load.sound(1); sound(1, f60);", SOUND_1],
-] as const)
+] as const;
+const partInUse = (engine: Engine, kind: (typeof IN_USE)[number][0]) =>
+  kind === "SOUND"
+    ? engine.captureReplayState(true).sound?.num
+    : engine.roomResources()[kind === "VIEW" ? "view" : "picture"][0];
+
+for (const [kind, from, to, enter, documents] of IN_USE)
   test(`a new number for a ${kind} in use starts the room again with it and keeps the game's state`, async () => {
     const fixture = await renumberFixture(
       `number-used-${kind.toLowerCase()}`,
@@ -231,12 +249,7 @@ for (const [kind, from, to, enter, documents] of [
       documents,
     );
     const { ctx, session } = fixture;
-    const used = () => {
-      const engine = ctx.run.engine!;
-      return kind === "SOUND"
-        ? engine.captureReplayState(true).sound?.num
-        : engine.roomResources()[kind === "VIEW" ? "view" : "picture"][0];
-    };
+    const used = () => partInUse(ctx.run.engine!, kind);
     try {
       assert.equal(used(), from);
       ctx.run.engine!.vars[120] = 5;
@@ -249,6 +262,42 @@ for (const [kind, from, to, enter, documents] of [
       fixture.tick();
       assert.equal(used(), from);
       assert.deepEqual([ctx.run.engine!.vars[0], ctx.run.engine!.vars[120]], [1, 5]);
+    } finally {
+      session.dispose();
+      ctx.fns.stopTimers();
+    }
+  });
+
+for (const [kind, from, to, enter, documents] of IN_USE)
+  test(`From my game, Back and Play start the room again when its ${kind} got a new number`, async () => {
+    const fixture = await renumberFixture(
+      `number-back-${kind.toLowerCase()}`,
+      ROOM_ENTRY(enter),
+      {},
+      undefined,
+      { "logic:2": ROOM_ENTRY(), ...documents },
+    );
+    const { ctx, session, ask, runs } = fixture;
+    const stands = () => {
+      const { vars } = ctx.run.engine!;
+      return [vars[0], vars[120], partInUse(ctx.run.engine!, kind)];
+    };
+    try {
+      ctx.run.engine!.vars[120] = 5;
+      assert.ok(ask("projectCreate").type === "projectCreated");
+      ctx.run.engine!.vars[120] = 6;
+      await renumber(fixture, `${kind.toLowerCase()}:${from}`, to);
+      runs({ launch: { fromMyGame: true } });
+      assert.deepEqual(stands(), [1, 5, to]);
+      runs({ visit: "start" }, 2);
+      assert.deepEqual(stands().slice(0, 2), [2, 5]);
+      runs({ visit: "back" });
+      assert.deepEqual(stands(), [1, 5, to]);
+      const played = ask("projectPlay");
+      ctx.fns.stopTimers();
+      assert.ok(played.type === "projectPlayed" && played.ok, JSON.stringify(played));
+      fixture.tick();
+      assert.deepEqual(stands(), [1, 5, to]);
     } finally {
       session.dispose();
       ctx.fns.stopTimers();

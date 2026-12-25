@@ -148,7 +148,7 @@ function removedPart(moment: Engine, current: GameContainer): string | undefined
 /**
  * Adopt the captured continuation on committed files, or an exact historical image. The moment
  * always opens on the files it was captured with; the committed files then go in where it stands.
- * For Play, a room that starts differently on them starts again; the result says so.
+ * A room that starts differently on them starts again; the result says so.
  */
 export function adoptResumePoint(
   ctx: WorkerContext,
@@ -260,9 +260,7 @@ export function adoptResumePoint(
     const start =
       moved !== undefined
         ? "different"
-        : options.returnToPlay
-          ? compareRoomStart(candidate, containerFiles, boot.soundDevice, boot.rng, ctx.ports.now)
-          : "same";
+        : compareRoomStart(candidate, containerFiles, boot.soundDevice, boot.rng, ctx.ports.now);
     restarted = start !== "broken" && roomStartsAgain(start, candidate, containerFiles);
     if (edited && !restarted) {
       const taken = candidate.commitPreviewUpdate(
@@ -270,9 +268,8 @@ export function adoptResumePoint(
         { messageWaiting: true, anyWindow: true },
       );
       if (taken.status !== "committed") {
-        const removed = removedPart(candidate, container);
-        if (start === "broken" || (removed && !options.returnToPlay))
-          throw new Error(removed ?? "The room cannot start.");
+        if (start === "broken")
+          throw new Error(removedPart(candidate, container) ?? "The room cannot start.");
         restarted = true;
       }
     }
