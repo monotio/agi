@@ -1,6 +1,11 @@
 import { expect, test } from "./test.ts";
 import { buildTutorial } from "../../games/adventure-department/game.ts";
-import { agentActivity, isolateStorage, openSavedGameDetails, textHook } from "./engineProbe.ts";
+import {
+  isolateStorage,
+  openDeveloperActivity,
+  openSavedGameDetails,
+  textHook,
+} from "./engineProbe.ts";
 import { buildPublicGameZip } from "../src/archive/projectArchive.ts";
 import { readGameZip } from "../src/archive/gameZip.ts";
 
@@ -217,8 +222,12 @@ test("a game list that cannot be fetched says so in plain words and loads on Ret
   );
   await problem.scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("game-list-not-loaded.png") });
-  // The browser's own words are kept for a report.
-  await expect.poll(() => agentActivity(page)).toContain("Failed to fetch");
+  // The browser's own words are kept for a report (production bundle runs this too).
+  await openDeveloperActivity(page);
+  const activity = page.getByTestId("developer-activity-sheet");
+  await expect(activity).toContainText("Failed to fetch");
+  await page.keyboard.press("Escape");
+  await expect(activity).toBeHidden();
 
   online = true;
   await problem.getByRole("button", { name: "Retry game list", exact: true }).click();
