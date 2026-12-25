@@ -35,8 +35,8 @@ back every step, also the ones the Agent made.
 - Undo goes one step back and Redo the same step forward, also when the Agent made
   one of the steps. While you type, a step is one correction instead of everything
   you wrote, and the screen shows the part that changes.
-- Deleting a room or a part, removing a picture item or a cel, and other steps that
-  Undo takes back no longer ask first. A deletion asks only when it holds edits
+- Deleting a room or a part, removing a picture item or a cel, **Discard changes** and
+  other steps that Undo takes back no longer ask first. A deletion asks only when it holds edits
   that your game does not have yet.
 - A room can be deleted although a LOGIC picks its rooms by a variable, as every
   original game does. Problems says where to look.

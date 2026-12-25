@@ -122,6 +122,8 @@ export async function createOrders() {
     /** What each page is on its way to open. */
     const openings = new Map<number, ProjectId>();
     const steppedBack = new Set<string>();
+    /** Typing into a part that waits for a choice is refused, also while Undo runs. */
+    let typingRefused = 0;
     /** Pages left after a question or a notice: what they showed and what storage held then. */
     const departures: {
       readonly project: ProjectId;
@@ -251,7 +253,10 @@ export async function createOrders() {
             made.get(project)!.set(typed, { mark: typed, key: step.part, by: "typing" });
           else if (!editor.error.value)
             failures.push(`Typing ${typed} into ${step.part} vanished without a word.`);
-          else say(`typing refused: ${editor.error.value}`);
+          else {
+            typingRefused++;
+            say(`typing refused: ${editor.error.value}`);
+          }
           return;
         }
         case "rename":
@@ -304,7 +309,14 @@ export async function createOrders() {
           if (paused || !can || (busy && !editor.stepsWait.value)) return;
           presses.set(project, (presses.get(project) ?? 0) + 1);
           steppedBack.add(`${step.page} ${project}`);
-          start(step.do, () => editor.historyStep.value!(step.do as "undo" | "redo"));
+          start(step.do, async () => {
+            const refused = typingRefused;
+            await editor.historyStep.value!(step.do as "undo" | "redo");
+            if (/Choose which/.test(editor.error.value) && typingRefused === refused)
+              failures.push(
+                `A question about another edit locks ${step.do}: ${editor.error.value}`,
+              );
+          });
           return;
         }
         case "discard": {
@@ -315,7 +327,14 @@ export async function createOrders() {
           const dropped = [...mine].filter((entry) => !kept.has(entry));
           for (const entry of dropped) discarded.add(entry);
           start("Discard", () =>
-            editor.discardDrafts.value!().then(() => release(project, dropped)),
+            editor.discardDrafts.value!()
+              // Without a way back the creator is asked, and says yes.
+              .then(() => {
+                if (!editor.discardAsked.value) return undefined;
+                editor.discardAsked.value = false;
+                return editor.discardDrafts.value!(true);
+              })
+              .then(() => release(project, dropped)),
           );
           return;
         }

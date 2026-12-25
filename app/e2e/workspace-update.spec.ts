@@ -105,18 +105,88 @@ test("invalid drafts report a problem and discard restores the editor @webkit-de
   await page.getByRole("button", { name: "Go to error", exact: true }).click();
   await expect(page.getByTestId("workspace-logic-editor").locator("textarea")).toBeFocused();
   await page.getByTestId("workspace-update-menu").click();
-  await expect(page.getByRole("menuitem", { name: "Discard changes…", exact: true })).toBeVisible();
-  await page.getByRole("menuitem", { name: "Discard changes…", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Discard changes?", exact: true });
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Discard changes", exact: true }).click();
-  await expect(dialog).toBeHidden();
+  // Undo brings the edit back, so nothing is asked.
+  await page.getByRole("menuitem", { name: "Discard changes", exact: true }).click();
+  await expect(page.getByTestId("workspace-updated")).toHaveText("Changes discarded · Undo");
+  await expect(page.getByRole("dialog").filter({ visible: true })).toHaveCount(0);
   await expect(page.getByTestId("workspace-pending")).toBeHidden();
-  await expect(page.getByTestId("workspace-logic-editor").locator(".view-lines")).toBeVisible();
-  await expect(page.getByTestId("workspace-logic-editor").locator(".view-lines")).toContainText(
-    "draw.pic",
-  );
+  const lines = page.getByTestId("workspace-logic-editor").locator(".view-lines");
+  await expect(lines).toBeVisible();
+  await expect(lines).toContainText("draw.pic");
+  await page.getByRole("button", { name: "Undo change", exact: true }).click();
+  await expect(page.getByTestId("workspace-pending")).toHaveText("1 pending");
+  await expect(lines).toHaveText("if (");
 });
+
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+] as const)
+  test(`one Undo brings discarded edits back on every part at ${width}${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await starter(page);
+    const source = await runningWorkspaceDocument(page, "logic:1");
+    const read = (key: string) =>
+      page.evaluate((key) => {
+        const session = (
+          window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
+        ).__AGI_PROJECT__.getSession();
+        const content = session.workingSnapshot().read(key)?.content;
+        return content === undefined ? null : String(content);
+      }, key);
+    const parts = async () => {
+      if (!(await page.getByTestId("parts-list").isVisible()))
+        await page.getByTestId("workspace-parts").click();
+    };
+    const picture = await read("picture:1");
+    await parts();
+    await page
+      .getByTestId("part-room:1:picture:1")
+      .locator("..")
+      .getByRole("button", { name: /^Actions for / })
+      .click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await expect.poll(() => read("picture:1")).toBeNull();
+    await parts();
+    await page.getByTestId("part-notes").click();
+    const notes = page.getByLabel("Game notes", { exact: true });
+    await notes.fill("A plan for the cave.");
+    const pending = page.getByTestId("workspace-pending");
+    await expect(pending).toHaveText("2 pending");
+
+    const discard = async () => {
+      await page.getByTestId("workspace-update-menu").click();
+      const item = page.getByRole("menuitem", { name: "Discard changes", exact: true });
+      await expect(item).toBeVisible();
+      await reviewShot(page, `discard-menu-${width}`);
+      await item.click();
+      await expect(pending).toBeHidden();
+    };
+    await discard();
+    await expect(notes).toHaveValue("");
+    expect(await read("picture:1")).toBe(picture);
+    expect(await read("logic:1")).toBe(source);
+    await expect(page.getByRole("dialog").filter({ visible: true })).toHaveCount(0);
+    await reviewShot(page, `discarded-${width}`);
+
+    await page.getByTestId("workspace-undo").click();
+    await expect(pending).toHaveText("2 pending");
+    expect(await read("notes")).toBe("A plan for the cave.");
+    expect(await read("picture:1")).toBeNull();
+    await page.getByTestId("workspace-redo").click();
+    await expect(pending).toBeHidden();
+    expect(await read("picture:1")).toBe(picture);
+    await workspaceSaved(page);
+
+    // Closing the page right after leaves the game as it was, without the edits.
+    await page.reload();
+    await waitForRoom(page, 1, { coldBoot: true });
+    await expect.poll(() => runningWorkspaceDocument(page, "logic:1")).toBe(source);
+    expect(await read("picture:1")).toBe(picture);
+    await expect(pending).toBeHidden();
+  });
 
 for (const [width, height] of [
   [1063, 815],

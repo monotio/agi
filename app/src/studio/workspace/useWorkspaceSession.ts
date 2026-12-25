@@ -926,11 +926,18 @@ export function useWorkspaceSession(input: {
       }
     }
   }
-  async function discardDrafts(active: WorkspaceConnection): Promise<void> {
+  /** Discard the edits as one step that Undo brings back, or for good once the creator is `sure`. */
+  async function discardDrafts(active: WorkspaceConnection, sure = true): Promise<void> {
     const finish = beginAction(active);
     try {
-      await active.owner.drafts().clear();
+      if (sure) await active.owner.drafts().clear();
+      else if (!(await active.owner.discardDrafts())) {
+        editor.discardAsked.value = true;
+        return;
+      }
       requireConnection(active);
+      editor.updatedParts.value = 0;
+      editor.updateResult.value = sure ? "" : "Changes discarded";
       clearDraftOverlay();
       coordinatedChanges.clear();
       placementPreviews.value = {};
@@ -944,11 +951,11 @@ export function useWorkspaceSession(input: {
       finish();
     }
   }
-  async function discardChanges(): Promise<void> {
+  async function discardChanges(sure = false): Promise<void> {
     const active = getConnection();
-    if (!active) return;
+    if (!active || editor.busy.value) return;
     try {
-      await discardDrafts(active);
+      await discardDrafts(active, sure);
     } catch (cause) {
       if (ownsConnection(active)) throw cause;
     }

@@ -327,6 +327,43 @@ for (const version of ["edit", "game"] as const)
     ).toBe(mine);
   });
 
+// The rule: Undo and Redo step over a part that waits for a choice, also while its two versions
+// are on the screen after a reload. The choice stays until the creator makes it.
+test("Undo takes back another part's edit while LOGIC 1 has two versions", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const projectId = await starter(page, "Two versions and Undo");
+  const notes = page.getByLabel("Game notes", { exact: true });
+  await page.getByTestId("part-notes").click();
+  await notes.fill("The plan");
+  await workspaceSaved(page);
+  await page.getByTestId("workspace-update").click();
+  await expect
+    .poll(() => storedDocument(page, projectId, "notes"), { timeout: DEADLINES.save })
+    .toBe("The plan");
+  await typeInLogic(page, 1, "\n// TYPED_IN_133");
+  expect(await storeAsReleased(page, projectId, ["logic:1"], true)).toBe(1);
+  await page.reload();
+  await workspaceSaved(page);
+  await page.getByTestId("part-notes").click();
+  await notes.fill("Typed while LOGIC 1 waits");
+  await workspaceSaved(page);
+  await openChoice(page, "LOGIC 1");
+  await page.reload();
+  await workspaceSaved(page);
+  await expect(page.getByTestId("waiting-edit-choice").filter({ visible: true })).toBeVisible();
+
+  await page.getByTestId("workspace-undo").click();
+  await expect(notes).toBeVisible();
+  await expect(notes).toHaveValue("The plan");
+  await expect(page.getByTestId("kept-edits")).toContainText("LOGIC 1 has two versions");
+  await expect(page.getByText(/keep first/)).toHaveCount(0);
+  expect((await unsavedEdits(page)).waiting["logic:1"]).toContain("TYPED_IN_133");
+  await page.screenshot({ path: test.info().outputPath("undo-beside-a-choice-1280.png") });
+  await page.getByTestId("workspace-redo").click();
+  await expect(notes).toHaveValue("Typed while LOGIC 1 waits");
+  await openChoice(page, "LOGIC 1");
+});
+
 // The choice shows what each kind of part can show: text in two columns, or one column on a
 // phone; a PICTURE through its preview; and a deleted part in words with the version left.
 for (const layout of [

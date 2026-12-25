@@ -444,8 +444,9 @@ test("an applied Agent edit leaves an open edit of the same part waiting, and Un
     changeLive(drafts, saved, { "logic:1": "the Agent's edit" });
     assert.deepEqual(drafts.waiting(), [{ key: "logic:1", content: "my edit" }]);
     assert.deepEqual(drafts.changes(), [{ key: "notes", content: "new plan" }]);
-    assert.throws(() => drafts.undo(), /Choose which LOGIC 1 to keep first/);
-    assert.equal(drafts.status().canUndo, true);
+    assert.equal(drafts.undo(), true);
+    assert.deepEqual(contents(drafts.changes())["notes"], "plan", "Undo steps over the question");
+    assert.equal(drafts.status().canUndo, false);
     assert.deepEqual(drafts.waiting(), [{ key: "logic:1", content: "my edit" }]);
     await drafts.flush();
     assert.equal(row(projectId, "logic:1")?.content, "my edit");

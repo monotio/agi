@@ -64,7 +64,8 @@ as Game state and World combine both sides, and your entry stays where the two d
 
 Changes to the same lines, or to any other kind of part, show both versions in place of the part's
 editor. **Keep my edit** keeps your edit on the game's part. **Use the game's version** takes the
-game's part, and Undo brings your edit back. Every other part stays editable while you choose.
+game's part, and Undo brings your edit back. Every other part stays editable while you choose, and
+Undo and Redo step over this one.
 
 When an Agent change clashes with a pending edit, **Apply** asks first. **Apply and choose** applies
 the change and shows both versions; **Cancel** leaves the review and your edit as they were.
@@ -107,7 +108,8 @@ across every part and open the part they change. Typing is one step until you pa
 another line. After you reopen a game, Undo starts with the pending edits, the open part's first.
 Pressed while an update is saving, Undo and Redo run right after it. **Saved** opens **History**,
 which shows the parts each version changed and when. You can name a version or restore it.
-**Discard changes…** returns parts to the last update.
+**Discard changes** in the button's menu returns every part to the last update, as one step that
+Undo takes back.
 
 ## Launches
 
