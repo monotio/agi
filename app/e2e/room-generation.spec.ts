@@ -18,6 +18,12 @@ import {
   roomReply,
   walkEast,
 } from "./roomGenerationShared.ts";
+import {
+  focusWorkspaceLogic,
+  openWorkspaceLogic,
+  pasteWorkspaceLogic,
+  runningWorkspaceDocument,
+} from "./workspaceShared.ts";
 
 for (const size of [
   { width: 1063, height: 815 },
@@ -412,6 +418,132 @@ test("a finished World map room waits in Create when the game does not answer, a
   await expect(page.getByTestId("part-room:2:logic")).toBeVisible();
   await workspaceSaved(page);
   expect(requests).toBe(1);
+});
+
+/** Ask for room 2 and hold the model's reply until `finish`. */
+async function heldRoom(page: Page, ...also: Parameters<typeof roomReply>[1] & object) {
+  let requests = 0;
+  const gate = Promise.withResolvers<void>();
+  await page.route("**/api/openai/v1/responses", async (route) => {
+    requests++;
+    await gate.promise;
+    return route.fulfill(roomReply("held", also));
+  });
+  return { requests: () => requests, finish: () => gate.resolve() };
+}
+
+/** Type a line at the top of a LOGIC. */
+async function addLine(page: Page, logic: number, line: string) {
+  await openWorkspaceLogic(page, logic);
+  await focusWorkspaceLogic(page);
+  await page.keyboard.press("ControlOrMeta+Home");
+  await pasteWorkspaceLogic(page, `${line}\n`);
+  await expect(page.getByTestId("workspace-pending")).toHaveText("1 pending");
+}
+
+/** The part as the game has it; empty while it holds the original bytes and no text. */
+const partText = (page: Page, key: string) => runningWorkspaceDocument(page, key).catch(() => "");
+
+test("a room from the World map goes in beside a part changed in Create meanwhile, and Undo takes back the room alone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openGame(page, "Create");
+  const room = await heldRoom(page);
+  await openWorldMap(page, "create");
+  const map = page.getByTestId("world-map");
+  await openWorldRoom(map, 2);
+  await map.getByTestId("map-build-room").click();
+  await expect.poll(room.requests).toBe(1);
+  await map.getByTestId("map-close").click();
+  await addLine(page, 1, "assignn(v201, 7);");
+  await page.getByTestId("workspace-update").click();
+  await expect(page.getByTestId("workspace-updated")).toBeVisible();
+  room.finish();
+  await expect(page.getByTestId("part-room:2:logic")).toBeVisible();
+  await expect(page.getByTestId("room-generation")).toHaveCount(0);
+  expect(await partText(page, "logic:1")).toContain("assignn(v201, 7);");
+  await workspaceSaved(page);
+  await page.screenshot({ path: test.info().outputPath("both-in.png") });
+  await page.getByTestId("workspace-undo").click();
+  await expect(page.getByTestId("part-room:2:logic")).toHaveCount(0);
+  expect(await partText(page, "logic:1")).toContain("assignn(v201, 7);");
+  expect(room.requests()).toBe(1);
+});
+
+test("a World map room that changes the same part as the creator waits, and Retry adds it after Undo", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openGame(page, "Create");
+  const room = await heldRoom(page, {
+    name: "write_logic",
+    arguments: JSON.stringify({
+      room: 1,
+      source: `if (isset(f5)) {
+  load.pic(v0); draw.pic(v0); show.pic(); accept.input();
+  animate.obj(o0); set.view(o0,0); position(o0,20,120); draw(o0);
+}
+if (said("east")) { assignn(v202, 8); new.room(2); }
+return;`,
+    }),
+  });
+  await openWorldMap(page, "create");
+  const map = page.getByTestId("world-map");
+  await openWorldRoom(map, 2);
+  await map.getByTestId("map-build-room").click();
+  await expect.poll(room.requests).toBe(1);
+  await map.getByTestId("map-close").click();
+  await addLine(page, 1, "assignn(v201, 7);");
+  await page.getByTestId("workspace-update").click();
+  await expect(page.getByTestId("workspace-updated")).toBeVisible();
+  room.finish();
+  const says =
+    "You and the room both changed LOGIC 1. Your version stays. Undo it and Retry, or discard.";
+  await expect(page.getByTestId("room-generation-error")).toHaveText(says);
+  await page.screenshot({ path: test.info().outputPath("same-part.png") });
+  await page.getByTestId("room-generation-retry").click();
+  await expect(page.getByTestId("room-generation-error")).toHaveText(says);
+  await expect(page.getByTestId("part-room:2:logic")).toHaveCount(0);
+  expect(await partText(page, "logic:1")).toContain("assignn(v201, 7);");
+  await page.getByTestId("workspace-undo").click();
+  await expect.poll(() => partText(page, "logic:1")).not.toContain("assignn(v201, 7);");
+  await page.getByTestId("room-generation-retry").click();
+  await expect(page.getByTestId("part-room:2:logic")).toBeVisible();
+  await expect(page.getByTestId("room-generation")).toHaveCount(0);
+  expect(await partText(page, "logic:1")).toContain("assignn(v202, 8);");
+  // The running game has the room and its new way in.
+  await walkEast(page);
+  await expect.poll(async () => (await textHook(page)).room).toBe(2);
+  expect(room.requests()).toBe(1);
+});
+
+test("a room the hero waits for stays on its card after Undo in Create, and Redo lets it in", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openGame(page, "Create");
+  await addLine(page, 0, "assignn(v201, 7);");
+  await page.getByTestId("workspace-update-menu").click();
+  await page.getByText("Update and keep playing", { exact: true }).click();
+  await expect(page.getByTestId("workspace-updated")).toBeVisible();
+  const room = await heldRoom(page);
+  await walkEast(page);
+  await expect.poll(room.requests).toBe(1);
+  await page.getByTestId("workspace-undo").click();
+  await expect.poll(() => partText(page, "logic:0")).not.toContain("assignn(v201, 7);");
+  room.finish();
+  await expect(page.getByTestId("room-generation-error")).toHaveText(
+    "You changed the game while it waited for this room. Undo or Redo that change and Retry, or discard.",
+  );
+  await page.screenshot({ path: test.info().outputPath("at-the-door.png") });
+  await page.getByTestId("workspace-redo").click();
+  await expect.poll(() => partText(page, "logic:0")).toContain("assignn(v201, 7);");
+  await page.getByTestId("room-generation-retry").click();
+  await expect.poll(async () => (await textHook(page)).room).toBe(2);
+  await expect(page.getByTestId("part-room:2:logic")).toBeVisible();
+  await workspaceSaved(page);
+  expect(room.requests()).toBe(1);
 });
 
 test("a World map room that waits for Retry keeps the game open after the map closes, and Create opens with it", async ({

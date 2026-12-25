@@ -74,6 +74,10 @@ it in **Details…**, from Home's **Game actions** or the editor tab's **More ac
 **World map** renames rooms, edits their briefs and pins notes the agent reads when it builds that
 part of the world.
 
+You can keep editing in Create while AI makes a room. Your changes and the room both go in. If both
+changed the same part, your version stays and the room waits. Undo your change and choose **Retry**,
+or choose **Discard**.
+
 ## Working with the agent
 
 The same conversation follows you between Play and Create.

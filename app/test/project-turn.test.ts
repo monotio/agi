@@ -5,7 +5,12 @@ import { requireProjectId } from "../../src/gameIdentity.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ProjectModel, type ProjectProposal } from "../../src/authoring/projectModel.ts";
+import {
+  ProjectModel,
+  type ProjectProposal,
+  type ProjectSnapshot,
+} from "../../src/authoring/projectModel.ts";
+import type { ProjectChange } from "../../src/authoring/projectContent.ts";
 import { ProjectDraft } from "../../src/authoring/projectDraft.ts";
 import { captureAgentWorkspace } from "../../src/authoring/projectAgentCandidate.ts";
 import { createStarterProject } from "../../src/authoring/starterProject.ts";
@@ -15,17 +20,21 @@ import {
 } from "../../src/authoring/projectDocuments.ts";
 import { sha256Hex } from "../../src/crypto.ts";
 import { executeAgentTool } from "../../src/agent/tools.ts";
-import { submitAgentState } from "../src/agent/projectTurn.ts";
+import { submitAgentState, validateAgentState } from "../src/agent/projectTurn.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 
 const document = (tests: readonly unknown[]) =>
   JSON.stringify({ format: "monotio.agi.tests.v2", tests });
 const entry = (name: string, room = 1) => ({ name, room, steps: [] });
-function fixture() {
+function fixture(
+  extra: Record<string, string> = {},
+  tests: readonly unknown[] = [entry("Echo"), entry("Change")],
+) {
   const files = Object.fromEntries(createStarterProject("starter").files());
   const documents = {
     ...readProjectDocuments({ files, profileId: "2.936" }).documents,
-    tests: document([entry("Echo"), entry("Change")]),
+    tests: document(tests),
+    ...extra,
   };
   const build = compileProjectDocuments({ files, documents, profileId: "2.936" });
   const model = new ProjectModel({ documents, build, digest: sha256Hex });
@@ -49,6 +58,42 @@ function fixture() {
     },
   } as unknown as ProjectSession;
   return { model, base, state, session, apply, save };
+}
+
+/** A project session with its real queue, history and admission; the game takes every change. */
+function openRealSession(id: string, base: ProjectSnapshot): ProjectSession {
+  return openProjectSession({
+    data: {
+      projectId: requireProjectId(id),
+      title: "Tests",
+      authoredAt: "",
+      files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
+      words: [],
+      workspace: writeProjectWorkspace(base.documents()),
+      roomGeneration: true,
+    },
+    lifetime: "test",
+    admission: {
+      runToken: "test",
+      admit: async () => ({
+        status: "committed",
+        expected: null,
+        current: null,
+        patchGeneration: 0,
+      }),
+    },
+    write: async (request) => ({
+      commitId: request.commitId,
+      workspaceId: request.workspaceId,
+      candidateHash: "a",
+      documents: request.documents,
+      saved: {
+        ...request.expected!,
+        generation: request.expected!.generation + 1,
+        buildId: request.buildId,
+      },
+    }),
+  });
 }
 
 for (const retry of [false, true])
@@ -96,7 +141,7 @@ for (const retry of [false, true])
     );
   });
 
-test("Tests merge by name: game document changes still refuse a stale background Agent", async () => {
+test("a game change made meanwhile refuses every Agent result that is not a finished room", async () => {
   const f = fixture();
   executeAgentTool(f.state, "write_game_tests", {
     mode: "replace",
@@ -118,6 +163,183 @@ test("Tests merge by name: game document changes still refuse a stale background
     }),
     /project changed/,
   );
+});
+
+const AT_MAP = { atDoor: false };
+const DRAW = "vis 3\nfill 0,0\nend\n";
+const enter = (text: string) =>
+  `if (isset(f5)) {\n  load.pic(v0);\n  draw.pic(v0);\n  show.pic();\n  print("${text}");\n}\nreturn;\n`;
+/** The world as the map and the Agent write it. */
+const world = (rooms: Record<string, unknown>, rest: Record<string, unknown> = {}) =>
+  JSON.stringify({ rooms, facts: {}, quests: {}, ...rest });
+
+/** A project with a finished room 2 that waits to go in, and what the creator does meanwhile. */
+function finishedRoom(id: string) {
+  const f = fixture(
+    {
+      world: world({ 1: { title: "Meadow", description: "Green.", exits: {} } }),
+      "logic:9": "return;\n",
+    },
+    [],
+  );
+  const session = openRealSession(id, f.base);
+  const base = session.model.capture();
+  const tool = (name: string, args: Record<string, unknown>) => {
+    const result = executeAgentTool(f.state, name, args);
+    assert.equal(result.success, true, JSON.stringify(result));
+  };
+  tool("write_picture", { room: 2, source: DRAW });
+  tool("write_logic", { room: 2, source: enter("The hall.") });
+  const plan = { num: 2, title: "Hall", description: "A long hall.", exits: [] };
+  tool("update_plan", { rooms: [plan], facts: [], quests: [] });
+  const read = (key: string) => session.model.capture().read(key)?.content;
+  return {
+    session,
+    tool,
+    read,
+    rooms: () =>
+      (JSON.parse(String(read("world"))) as { rooms: Record<string, { description: string }> })
+        .rooms,
+    creator: (...changes: ProjectChange[]) =>
+      session.submit({
+        proposal: session.model.propose(session.model.capture(), "Creator", changes),
+        label: "Creator",
+        author: "creator",
+        origin: "guided",
+      }),
+    land: async (how: { atDoor: boolean; checkOnly?: boolean } = AT_MAP) => {
+      const changes = validateAgentState(base, f.state, "2.936", true);
+      const room = { changes, ...how };
+      return submitAgentState({
+        session,
+        base,
+        state: f.state,
+        profileId: "2.936",
+        label: "Hall",
+        room,
+      });
+    },
+  };
+}
+
+test("a finished room goes in beside a change to another part, and Undo takes back the room alone", async () => {
+  const { session, creator, land, read, rooms } = finishedRoom("room-beside");
+  try {
+    await session.ready;
+    const plan = JSON.parse(String(read("world"))) as { rooms: Record<string, unknown> };
+    const launches = [{ id: "start", name: "Start", room: 1 }];
+    await creator(
+      { key: "logic:3", content: enter("The creator's own room.") },
+      { key: "picture:3", content: DRAW },
+      {
+        key: "world",
+        content: world(
+          { ...plan.rooms, 1: { title: "Meadow", description: "Blue.", exits: {} } },
+          { launches },
+        ),
+      },
+    );
+    assert.equal((await land())?.status, "committed");
+    assert.match(String(read("logic:2")), /The hall\./);
+    assert.match(String(read("logic:3")), /creator's own room/);
+    assert.equal(rooms()["1"]!.description, "Blue.", "the plan keeps the creator's text");
+    assert.equal(rooms()["2"]!.description, "A long hall.", "the plan has the room's text too");
+    assert.deepEqual(JSON.parse(String(read("world"))).launches, launches);
+    await session.undo();
+    assert.equal(read("logic:2"), undefined);
+    assert.equal(rooms()["2"], undefined);
+    assert.match(String(read("logic:3")), /creator's own room/);
+    assert.equal(rooms()["1"]!.description, "Blue.");
+  } finally {
+    session.dispose();
+  }
+});
+
+test("a finished room waits when the creator changed the same part, and goes in once that change is undone", async () => {
+  const { session, creator, land, read } = finishedRoom("room-same-part");
+  try {
+    await session.ready;
+    // The creator made a room of their own with the same number.
+    await creator({ key: "logic:2", content: enter("Mine.") }, { key: "picture:2", content: DRAW });
+    const before = session.model.capture().documentId;
+    await assert.rejects(
+      land(),
+      /^Error: You and the room both changed LOGIC 2\. Your version stays\. Undo it and Retry, or discard\.$/,
+    );
+    assert.equal(session.model.capture().documentId, before, "nothing of the room went in");
+    // Another part changed between two tries.
+    await session.undo();
+    await creator({ key: "notes", content: "A note." });
+    assert.equal((await land())?.status, "committed");
+    assert.match(String(read("logic:2")), /The hall\./);
+    assert.equal(read("notes"), "A note.");
+  } finally {
+    session.dispose();
+  }
+});
+
+test("a finished room waits when it and the creator named the same flag", async () => {
+  const { session, tool, creator, land, read } = finishedRoom("room-same-flag");
+  try {
+    await session.ready;
+    const flag = (name: string, id: number) => ({ bindings: null, name, kind: "flag", id });
+    tool("reserve_name", flag("hall_seen", 60));
+    await creator({
+      key: "bindings",
+      content: JSON.stringify({ lamp_lit: { num: 60, kind: "flag" } }),
+    });
+    await assert.rejects(land(), /both changed Game state\. Your version stays/);
+    assert.equal(read("logic:2"), undefined);
+    await creator({
+      key: "bindings",
+      content: JSON.stringify({ lamp_lit: { kind: "flag", num: 61 } }),
+    });
+    assert.equal((await land())?.status, "committed");
+    assert.deepEqual(JSON.parse(String(read("bindings"))), {
+      hall_seen: { kind: "flag", num: 60 },
+      lamp_lit: { kind: "flag", num: 61 },
+    });
+  } finally {
+    session.dispose();
+  }
+});
+
+test("a finished room that no longer fits the game waits whole", async () => {
+  const { session, tool, creator, land, read } = finishedRoom("room-misfit");
+  try {
+    await session.ready;
+    // The room calls a LOGIC that the creator deletes meanwhile.
+    tool("write_logic", { room: 2, source: "call(9);\n" + enter("The hall.") });
+    await creator({ key: "logic:9", content: null });
+    const before = session.model.capture().documentId;
+    await assert.rejects(land(), /refers to a part this game does not have/);
+    assert.equal(session.model.capture().documentId, before);
+    await session.undo();
+    assert.equal((await land())?.status, "committed");
+    assert.match(String(read("logic:2")), /call\(/);
+  } finally {
+    session.dispose();
+  }
+});
+
+test("a room that the game waits for goes in only while the game's bytes are those it stands on", async () => {
+  const { session, creator, land, read, rooms } = finishedRoom("room-door");
+  try {
+    await session.ready;
+    const door = { atDoor: true, checkOnly: true };
+    await creator({ key: "notes", content: "A note." });
+    assert.equal(await land(door), undefined);
+    assert.equal(read("logic:2"), undefined, "a check changes nothing");
+    await creator({ key: "logic:1", content: enter("Changed.") });
+    await assert.rejects(land(door), /changed the game while it waited for this room/);
+    await session.undo();
+    await land(door);
+    assert.equal((await land({ atDoor: true }))?.status, "committed");
+    assert.equal(rooms()["2"]!.description, "A long hall.");
+    assert.equal(read("notes"), "A note.");
+  } finally {
+    session.dispose();
+  }
 });
 
 for (const queued of [false, true])
@@ -153,38 +375,7 @@ for (const queued of [false, true])
 for (const preparedRoom of [false, true])
   test(`Only the creator changes existing tests: the real ${preparedRoom ? "prepared room" : "normal"} queue refuses a late same-name collision`, async () => {
     const f = fixture();
-    const session = openProjectSession({
-      data: {
-        projectId: requireProjectId(`real-collision-${preparedRoom}`),
-        title: "Tests",
-        authoredAt: "",
-        files: Object.fromEntries(f.base.lastAdmissibleBuild!.files()),
-        words: [],
-        workspace: writeProjectWorkspace(f.base.documents()),
-        roomGeneration: true,
-      },
-      lifetime: "test",
-      admission: {
-        runToken: "test",
-        admit: async () => ({
-          status: "committed",
-          expected: null,
-          current: null,
-          patchGeneration: 0,
-        }),
-      },
-      write: async (request) => ({
-        commitId: request.commitId,
-        workspaceId: request.workspaceId,
-        candidateHash: "a",
-        documents: request.documents,
-        saved: {
-          ...request.expected!,
-          generation: request.expected!.generation + 1,
-          buildId: request.buildId,
-        },
-      }),
-    });
+    const session = openRealSession(`real-collision-${preparedRoom}`, f.base);
     try {
       await session.ready;
       const base = session.model.capture();
@@ -207,7 +398,9 @@ for (const preparedRoom of [false, true])
         state: f.state,
         profileId: "2.936",
         label: "Added tests",
-        preparedRoom,
+        ...(preparedRoom
+          ? { room: { changes: validateAgentState(base, f.state, "2.936", true), atDoor: true } }
+          : {}),
       });
       await creator;
       await assert.rejects(attempted, /creator review/i);
