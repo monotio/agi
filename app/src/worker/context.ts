@@ -650,6 +650,8 @@ export interface CreateProgress {
   cycle: number;
   tick: number;
   room: number;
+  /** Rooms of that moment that Create gave another number since. */
+  rooms?: Map<number, number>;
   /** The game was stuck in a pass when Create opened, and its moment leaves that pass out. */
   stuck?: boolean;
 }

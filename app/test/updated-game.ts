@@ -155,7 +155,7 @@ export async function create(
   const update = (
     documents: Readonly<Record<string, string>>,
     launch?: RoomLaunchRequest,
-    mode: "reenter" | "keep" | "ordinary" = launch ? "reenter" : "keep",
+    mode: "reenter" | "ordinary" = launch ? "reenter" : "ordinary",
   ) => {
     const lane = ctx.run.projectAdmission!;
     send({

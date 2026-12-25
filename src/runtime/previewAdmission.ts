@@ -104,6 +104,8 @@ export interface InventoryAppend {
 export interface StagedPreviewUpdate {
   /** The update keeps the running moment, so loaded objects follow the new resources. */
   readonly refit: boolean;
+  /** Rooms that get another number, by their old one. */
+  readonly rooms: ReadonlyMap<number, number>;
   readonly container: GameContainer;
   readonly changed: readonly ResourceChange[];
   readonly logicParses: ReadonlyMap<
@@ -371,6 +373,30 @@ export function diffResources(
     }
   }
   return { changes, removals };
+}
+
+const onlyIn = (one: GameContainer, other: GameContainer, kind: ResourceKind): number[] =>
+  Array.from({ length: 256 }, (_, num) => num).filter(
+    (num) => one.hasResource(kind, num) && !other.hasResource(kind, num),
+  );
+
+/** The room that a change gives another number, by its old one: one LOGIC leaves, one comes. */
+export function renumberedRooms(
+  before: GameContainer,
+  after: GameContainer,
+): ReadonlyMap<number, number> {
+  const [left, ...others] = onlyIn(before, after, "logic");
+  const came = onlyIn(after, before, "logic");
+  return new Map(
+    left !== undefined && !others.length && came.length === 1 ? [[left, came[0]!]] : [],
+  );
+}
+
+/** Whether a part leaves while one of its kind comes, as when it gets another number. */
+export function replacesPart(before: GameContainer, after: GameContainer): boolean {
+  return RESOURCE_KINDS.some(
+    (kind) => onlyIn(before, after, kind).length && onlyIn(after, before, kind).length,
+  );
 }
 
 export interface ValidatedResource {

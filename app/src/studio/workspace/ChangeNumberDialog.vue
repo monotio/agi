@@ -9,19 +9,15 @@ import UiButton from "../../ui/UiButton.vue";
 import { prepareProjectRenumber } from "../../../../src/authoring/projectRenumber.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
 import type { AgiProfile } from "../../../../src/runtime/profile.ts";
-const { snapshot, resource, profile, busy, error, restartRequired } = defineProps<{
+const { snapshot, resource, profile, busy, error } = defineProps<{
   snapshot: ProjectSnapshot;
   resource: string;
   profile: AgiProfile;
   busy: boolean;
   error: string;
-  restartRequired: boolean;
 }>();
 const emit = defineEmits<{
-  change: [
-    plan: Extract<ReturnType<typeof prepareProjectRenumber>, { ok: true }>,
-    restart: boolean,
-  ];
+  change: [plan: Extract<ReturnType<typeof prepareProjectRenumber>, { ok: true }>];
 }>();
 const open = defineModel<boolean>("open", { required: true });
 const labels = computed(() => projectLabelContext(snapshot.documents(), profile));
@@ -42,7 +38,7 @@ function preview(): void {
       return;
     }
     plan.value = result;
-    if (!result.computed.length) emit("change", result, false);
+    if (!result.computed.length) emit("change", result);
   } catch (cause) {
     problem.value = cause instanceof Error ? cause.message : String(cause);
   }
@@ -84,9 +80,7 @@ function preview(): void {
     <template #footer>
       <UiButton variant="ghost" :disabled="busy" @click="open = false">Cancel</UiButton>
       <UiButton v-if="!plan" type="submit" form="change-number" :disabled="busy">Continue</UiButton>
-      <UiButton v-else :disabled="busy" @click="emit('change', plan, restartRequired)">{{
-        restartRequired ? "Update and restart" : "Change number"
-      }}</UiButton>
+      <UiButton v-else :disabled="busy" @click="emit('change', plan)">Change number</UiButton>
     </template>
   </UiDialog>
 </template>

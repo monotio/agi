@@ -619,7 +619,7 @@ export type WorkerInbound =
       runToken: string;
       expected: PreviewLaneIdentity;
       candidate: PreviewUpdateCandidateMessage;
-      mode?: "restart" | "reenter" | "keep" | "adoptRoom";
+      mode?: "restart" | "reenter" | "adoptRoom";
       launch?: RoomLaunchRequest;
     }
   /**

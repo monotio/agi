@@ -45,6 +45,8 @@ export { canonicalResourceName } from "./container/playableFiles.ts";
  * Browser-compatible: no filesystem access. Adapters persist/restore the byte maps.
  */
 export interface GameContainer {
+  /** Whether the directory names a record, readable or not. */
+  hasResource(kind: ResourceKind, num: number): boolean;
   /**
    * Expanded payload of a resource, or null if absent.
    * For the v2 uncompressed profile the stored payload IS the expanded payload.

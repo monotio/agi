@@ -766,6 +766,20 @@ export function useWorkspaceSession(input: {
         }));
     await saveWorkspace();
   }
+  /** What became of the running game; `waiting` says that it waited at a message or for a key. */
+  const updateNote = (
+    owner: ProjectSession,
+    result: Awaited<ReturnType<ProjectSession["update"]>>,
+    room: string,
+    waiting: boolean,
+  ): string =>
+    "restarted" in result && result.restarted
+      ? `Updated · ${room} restarted`
+      : owner.capture().pendingAdmission
+        ? "Updated · applies when the game resumes"
+        : waiting
+          ? "Updated · applies after this message"
+          : "Updated · kept your place";
   /**
    * Put the waiting edits in the game. The room it is in starts again only when they change how it
    * starts; `restartRoom`, another room or another Launch always starts one.
@@ -852,8 +866,6 @@ export function useWorkspaceSession(input: {
       const saveUpdate = prepareUpdateSave(active);
       const result = await owner.update(changes, starts, launch);
       requireConnection(active);
-      const restarted = "restarted" in result && result.restarted;
-      const deferred = owner.capture().pendingAdmission;
       if (!["committed", "unchanged", "draft"].includes(result.status)) {
         // A change that needs a fresh room is no problem in the game: Problems has no row for it.
         const errors = result.diagnostics.filter((entry) => entry.severity === "error");
@@ -895,13 +907,7 @@ export function useWorkspaceSession(input: {
             ? "Restart from the beginning to see it"
             : fromMyGame
               ? "Updated · returned to my game"
-              : restarted
-                ? `Updated · ${roomName} restarted`
-                : deferred
-                  ? "Updated · applies when the game resumes"
-                  : waiting
-                    ? "Updated · applies after this message"
-                    : "Updated · kept your place";
+              : updateNote(owner, result, roomName, waiting);
       editor.problemCount.value = 0;
       editor.error.value = "";
       placementPreviews.value = {};
@@ -1531,5 +1537,6 @@ export function useWorkspaceSession(input: {
     clearNativeTextCaches,
     prepareUpdateSave,
     saveRenumber,
+    updateNote,
   };
 }

@@ -188,7 +188,7 @@ const launches = useWorkspaceLaunches({
   debug,
 });
 updateHooks.runSelectedLaunch = launches.runSelectedLaunch;
-const numbering = useWorkspaceRenumber({ engine, editor, project, parts, launches });
+const numbering = useWorkspaceRenumber({ engine, editor, project, parts });
 const {
   session,
   snapshot,
@@ -310,7 +310,6 @@ const {
   numberResource,
   numberSnapshot,
   numberError,
-  numberRestart,
   numberedPart,
   changeNumber,
   applyNumber,
@@ -863,7 +862,6 @@ onBeforeUnmount(() => {
       :profile
       :busy="actionBusy || editingPaused"
       :error="numberError"
-      :restart-required="numberRestart"
       @change="applyNumber"
     />
     <div

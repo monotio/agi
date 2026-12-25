@@ -172,9 +172,10 @@ test("the timeline plays every restart in a row to the same game, byte for byte"
   const h = await create(t);
   h.update(NEW_PICTURE, restart());
   h.cycles(7);
-  h.update(NEW_ROOM);
+  const elsewhere = { "picture:2": "vis 5\nfill 1,1\nend\n" };
+  h.update({ ...NEW_PICTURE, ...elsewhere });
   h.cycles(3);
-  h.update({ ...NEW_ROOM, "picture:2": "vis 5\nfill 1,1\nend\n" }, restart(2));
+  h.update({ ...NEW_ROOM, ...elsewhere }, restart(2));
   h.cycles(90);
   const recorded = h.segments();
   assert.equal(recorded.length, 1);
