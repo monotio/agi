@@ -3,7 +3,7 @@
 Changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Released notes are also available on [GitHub Releases](https://github.com/monotio/agi/releases).
 
-## [1.3.5] - 2026-12-24
+## [1.3.5] - 2026-12-25
 
 This release makes Create easier to start with, easier to read and easier to use
 on a phone.
@@ -798,6 +798,7 @@ See the [1.1.0 release notes](https://github.com/monotio/agi/releases/tag/v1.1.0
 
 See the [1.0.0 release notes](https://github.com/monotio/agi/releases/tag/v1.0.0).
 
+[1.3.5]: https://github.com/monotio/agi/releases/tag/v1.3.5
 [1.3.4]: https://github.com/monotio/agi/releases/tag/v1.3.4
 [1.3.3]: https://github.com/monotio/agi/releases/tag/v1.3.3
 [1.3.2]: https://github.com/monotio/agi/releases/tag/v1.3.2
