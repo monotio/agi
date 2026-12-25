@@ -592,7 +592,9 @@ async function onRecordSave(): Promise<void> {
         <p>Discard and exit removes pending edits and unsaved play progress.</p>
       </template>
       <div class="notice-actions">
+        <!-- A game that was never saved has no place to save to, so Retry cannot help it. -->
         <UiButton
+          v-if="!neverSaved"
           variant="primary"
           size="sm"
           data-testid="eject-retry"
@@ -602,6 +604,7 @@ async function onRecordSave(): Promise<void> {
           {{ ejectBusy ? "Saving…" : "Retry" }}
         </UiButton>
         <UiButton
+          :variant="neverSaved ? 'primary' : 'secondary'"
           size="sm"
           data-testid="eject-download-project"
           :disabled="exportBusy"

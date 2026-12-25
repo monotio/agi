@@ -166,12 +166,13 @@ test("a finished new game that a full browser refuses says so and can be downloa
   await expect(leaving).toContainText("Download this new game to keep it.");
   await expect(leaving).toContainText("Discard and exit removes the game.");
   await expect(leaving).not.toContainText("previously saved progress");
+  // Retry can never save a game that has no place in this browser, so it is not offered.
   await expect(leaving.getByRole("button")).toHaveText([
-    "Retry",
     "Download game",
     "Discard and exit",
     "Cancel",
   ]);
+  await expect(leaving.locator(".ui-btn--primary")).toHaveText("Download game");
   await expect(problem).toBeHidden();
   await expect(page.getByText("Create needs a saved game.")).toBeHidden();
   await page.screenshot({ path: testInfo.outputPath("new-game-exit-asks.png") });
