@@ -17,6 +17,7 @@ import { Engine, type EngineHost } from "../src/runtime/engine.ts";
 import { buildView } from "../src/view/view.ts";
 
 const ARROW = { up: 0x4800, left: 0x4b00, right: 0x4d00, down: 0x5000 };
+const DIRECTION = { up: 1, right: 3, down: 5, left: 7 };
 
 class Host implements EngineHost {
   keys: number[] = [];
@@ -96,7 +97,8 @@ function play(ctx: GuidedContext): { host: Host; engine: Engine } {
 }
 
 function walk({ host, engine }: ReturnType<typeof play>, key: keyof typeof ARROW, room: number) {
-  host.keys.push(ARROW[key]);
+  // The arrow of the way he already walks would stop him.
+  if (engine.readState().egoDirection !== DIRECTION[key]) host.keys.push(ARROW[key]);
   for (let cycle = 0; cycle < 400 && engine.readState().room !== room; cycle++) engine.tick();
   return engine.readState().room;
 }
@@ -147,10 +149,36 @@ test("a door behind a wall is refused in a sentence that says what to do", () =>
   );
 });
 
-test("a door behind a wall is taken in a room whose LOGIC moves the hero itself", () => {
+// Only the LOGIC that alone settles where the hero stands can rule a box out.
+const START = "  position(o0, 80, 140);\n";
+const UNSETTLED: readonly [does: string, from: string, to: string][] = [
+  ["moves the hero itself", "", "if (isset(f200)) { reposition.to(o0, 22, 90); }\n"],
+  ["lowers the horizon later", "", "if (isset(f200)) { set.horizon(20); }\n"],
+  ["leaves before it places the hero", START, `  if (equaln(v1, 2)) { return; }\n${START}`],
+  ["calls another LOGIC on entry", START, `${START}  if (equaln(v1, 2)) { call(255); }\n`],
+];
+for (const [does, from, to] of UNSETTLED)
+  test(`a door behind a wall is taken in a room whose LOGIC ${does}`, () => {
+    const ctx = workspace();
+    const room = source(ctx, "logic:1");
+    const at = room.lastIndexOf(from);
+    assert.notEqual(at, -1);
+    change(ctx, "logic:1", room.slice(0, at) + to + room.slice(at + from.length));
+    apply(door(ctx, box(18, 70, 27, 96)));
+    assert.equal(written(ctx), "18, 70, 27, 96");
+  });
+
+test("a door opens in the half of a room that the hero enters over a screen edge", () => {
   const ctx = workspace();
-  const room = source(ctx, "logic:1");
-  change(ctx, "logic:1", `${room}if (isset(f200)) { reposition.to(o0, 22, 90); }\n`);
-  apply(door(ctx, box(18, 70, 27, 96)));
-  assert.equal(written(ctx), "18, 70, 27, 96");
+  const picture = source(ctx, "picture:1");
+  change(ctx, "picture:1", picture.replace("line 0,74 159,74", "$&\nline 70,74 70,167"));
+  const edge = "if (equaln(v2, 2)) { new.room(";
+  const meadow = source(ctx, "logic:1").replace(START, `if (!equaln(v1, 2)) { ${START.trim()} }\n`);
+  change(ctx, "logic:1", `${edge}2); }\n${meadow}`);
+  change(ctx, "logic:2", `${edge}1); }\n${source(ctx, "logic:2")}`);
+  apply(door(ctx, box(20, 120, 50, 160)));
+  const game = play(ctx);
+  assert.equal(walk(game, "right", 2), 2, "over the right edge of the Meadow");
+  assert.equal(walk(game, "right", 1), 1, "and in again over its left edge");
+  assert.equal(walk(game, "right", 2), 2, "through the door behind the wall");
 });
