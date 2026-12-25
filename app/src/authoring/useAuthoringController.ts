@@ -292,7 +292,7 @@ export interface AuthoringController {
   detachReference(id: string): Promise<void>;
 }
 
-const ROOM_NOT_SAVED = "Browser storage could not save the room. Retry or stop.";
+const ROOM_NOT_SAVED = "Browser storage could not save the room. Retry or discard.";
 
 function askBeforeLeaving(event: BeforeUnloadEvent): void {
   event.preventDefault();

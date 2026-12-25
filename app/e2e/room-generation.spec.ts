@@ -332,7 +332,7 @@ async function finishUnsavedFromMap(page: Page) {
   await openWorldRoom(map, 2);
   await map.getByTestId("map-build-room").click();
   await expect(map.getByTestId("room-generation-error")).toHaveText(
-    "Browser storage could not save the room. Retry or stop.",
+    "Browser storage could not save the room. Retry or discard.",
   );
   return { map, storage, requests: () => requests };
 }

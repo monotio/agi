@@ -1845,7 +1845,7 @@ for (const source of ["own", "catalog"] as const)
       await waitUntil(() => !!ui.roomGeneration?.error, "the finished room never waited");
       assert.equal(
         ui.roomGeneration?.error,
-        "Browser storage could not save the room. Retry or stop.",
+        "Browser storage could not save the room. Retry or discard.",
       );
       assert.equal(controller.unsavedRoom(), "waiting");
       assert.deepEqual([...holds], ["mapBuild"], "the game stands still");
