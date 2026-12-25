@@ -614,6 +614,10 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   have met it. Most original games set some flags by a number in a variable, so none is provably
   free, and the Add forms take the highest that no LOGIC names. One Undo takes it back. The Agent's
   tools refuse instead. `src/authoring/resourceAllocation.ts`, `freeStateId`.
+- **`+` beside PICTURES, VIEWS or SOUNDS can take the number of a damaged part.** Nobody is known to
+  have met it. An imported game can list a part whose file is missing, and `+` takes the lowest number
+  that shows no part. One Undo takes it back, and the forms avoid such numbers.
+  `app/src/studio/workspace/useWorkspaceParts.ts`, `add`.
 - **A line that a form adds also runs when the room jumps to its last label.** A creator meets it in
   a room that ends in `done: return;`: a new answer works even where the room skips its own. Before
   the label, a new door or thing would not work in a room that jumps there when nothing is typed. One
