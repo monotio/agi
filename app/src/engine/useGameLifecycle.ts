@@ -10,6 +10,7 @@ import { migrateAgentChats } from "../../../src/agent/chats.ts";
  */
 import { continuationTranscript } from "../archive/projectConversation.ts";
 import { detectKnownGame, gameRevision } from "../project/gameMetadata.ts";
+import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import { parseWordsTok } from "../../../src/logic/words.ts";
 import type { AgentSession, BootResources } from "../agent/agentSession.ts";
 import type { AuthoringLoader } from "../agent/authoringLoader.ts";
@@ -1457,6 +1458,11 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     );
   }
 
+  /** The saved update is newer than the running game: it waits for a restart, or another tab saved it. */
+  function isSavedAhead(game: BootedGame, saved: CachedGameData): boolean {
+    return !game.installed && computeResourceRevision(saved.files) !== game.revision;
+  }
+
   /** The game currently in the slot, or null when nothing is booted. */
   function currentGame(): CurrentGame | null {
     return booted
@@ -1488,11 +1494,14 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
    * saved body is gone (a removed project) still exports its in-memory
    * bytes, but carries no binding: `progressKey` is then only the
    * historical storage spelling, and grants no progress write or adoption.
+   * A saved update that the running game has not taken yet is offered whole
+   * instead (`savedAhead`): a download holds the last update.
    */
   async function exportCurrentGame(privateProject = false): Promise<{
     data: CachedGameData;
     progressKey: string;
     progressTarget: ProgressTarget | undefined;
+    savedAhead: boolean;
     notes: string[];
     readDraftOwner?: PartDraftJournalReader;
     ownsDraftCapture?: () => boolean;
@@ -1567,21 +1576,26 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       bound?.identity.revision !== progressTarget?.identity.revision
     )
       throw new DownloadMovedError();
-    // The download is the running game as it stands; storage is not written.
-    // Every resource write already saved its files before installing them,
-    // so a running game that differs from the record is behind it (a commit
-    // it never loaded, a save from another tab), and writing its files back
-    // would roll that newer save back.
+    // Storage is not written: a running game that differs from the record is
+    // behind it, and writing its files back would roll that newer save back.
     const words = files["WORDS.TOK"]
       ? parseWordsTok(files["WORDS.TOK"]).map(({ word, id }) => [word, id] as [string, number])
       : game.words;
-    const authoring = options.authoring ?? (await options.ensureAuthoring!());
-    const assembled = authoring.assembleExportData(data, { ...game, words }, session, files);
+    const savedAhead = isSavedAhead(game, data);
+    const assembled = savedAhead
+      ? data
+      : (options.authoring ?? (await options.ensureAuthoring!())).assembleExportData(
+          data,
+          { ...game, words },
+          session,
+          files,
+        );
     const progressKey = progressTarget?.locator ?? gameStorageKey(game);
     return {
       data: assembled,
       progressKey,
       progressTarget,
+      savedAhead,
       notes,
       ...(draftOwner && progressTarget?.kind === "project"
         ? {
@@ -1601,13 +1615,15 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
   }
 
   /**
-   * Scan the live booted game's compiled LOGIC bytecode for exits targeting
+   * Scan the compiled LOGIC bytecode a download would hold for exits targeting
    * rooms that do not exist yet. Loaded lazily so Home/Play startup stays lean.
    */
   async function inspectUnbuiltExits(): Promise<UnbuiltRoomExit[]> {
     const game = booted;
     if (!game) return [];
-    const files = await link.query("exportFiles");
+    const saved = game.authoredGame;
+    const files =
+      saved && isSavedAhead(game, saved) ? saved.files : await link.query("exportFiles");
     if (!files || booted !== game) return [];
     const { findUnbuiltExitsInFiles } = await import("../world/unbuiltExits.ts");
     return findUnbuiltExitsInFiles(files, game.authoredGame?.library?.profile);

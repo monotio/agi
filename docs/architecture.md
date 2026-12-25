@@ -117,6 +117,10 @@ goes on in the open rewind segment, as the changed image and a room entry
 (`restartInSegment`, `app/src/worker/hostRequests.ts`). Every other action opens a segment with
 the admitted image, retaining the preceding run and its queued recording batches.
 
+A game that stops on an error ends its segment at the last moment outside the pass that threw
+(`historyStop`, `app/src/worker/history.ts`), so the timeline plays to its end, and a rewind keeps
+that moment for Undo rewind.
+
 The timeline keeps an Update by the resources and project parts it changed, against what its
 segment recorded before it. `app/src/worker/recordedImage.ts` writes that short form and rebuilds
 the game from it, for a replay from the start and from the middle alike, and checks the project's

@@ -124,6 +124,40 @@ test("Resume from here works before and after an Update that restarted the room"
   }
 });
 
+// The sources kept with the timeline belong to one version of the game. A later version without its
+// own must not get them, or they would replace what the creator wrote for it.
+for (const segment of [0, 1])
+  test(`Resume from here never takes older sources than its Update${segment ? " in a timeline of its own" : ""}`, async (t) => {
+    const h = await create(t);
+    h.send({ type: "authoring", snapshot: { sources: "first" } });
+    h.cycles(20);
+    const before = h.ctx.run.cycle.tickCount - h.ctx.history.tickBase;
+    h.cycles(20);
+    h.update(NEW_ROOM, segment ? { ...restart(), state: { flags: { "70": true } } } : restart());
+    h.cycles(20);
+    const after = h.ctx.run.cycle.tickCount - h.ctx.history.tickBase;
+    h.cycles(20);
+    h.send({ type: "authoring", snapshot: { sources: "second" } });
+    h.cycles(20);
+    const own = h.ctx.run.cycle.tickCount - h.ctx.history.tickBase;
+    h.send({ type: "pause", paused: true });
+    const recording = stored(h.segments());
+    assert.equal(recording.segments.length, segment + 1);
+    const taken = ([0, segment, segment] as const).map((at, index) => {
+      const tick = [before, after, own][index]!;
+      h.send({ type: "historyViewStart", id: 10, recording, segment: at, tick });
+      const view = h.control.findLast((message) => message.type === "historyView");
+      assert.ok(view?.type === "historyView" && view.canResume, JSON.stringify(view?.error));
+      const { generation, seq } = view;
+      h.send({ type: "historyViewTake", id: 20, generation, segment: at, tick: view.tick, seq });
+      h.ctx.fns.stopTimers();
+      const reply = h.control.findLast((message) => message.type === "historyTaken");
+      assert.ok(reply?.type === "historyTaken" && reply.ok, JSON.stringify(reply));
+      return reply.session;
+    });
+    assert.deepEqual(taken, [{ sources: "first" }, undefined, { sources: "second" }]);
+  });
+
 const own: [string, (h: Awaited<ReturnType<typeof create>>) => RoomLaunchRequest][] = [
   ["its own flags", () => ({ ...restart(), state: { flags: { "70": true } } })],
   ["its own items", () => ({ ...restart(), state: { items: { "1": 255 } } })],

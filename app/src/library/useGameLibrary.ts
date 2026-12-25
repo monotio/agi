@@ -1758,9 +1758,12 @@ export function createGameLibrary(
       const liveBehindStorage = game?.behindStorage;
       const liveStale = state.staleTab;
       const notes: string[] = [...(exportResult?.notes ?? [])];
+      // The running game's position and interpreter belong to its own version.
+      const savedAhead = exportResult?.savedAhead === true;
       if (
         live &&
         project &&
+        !savedAhead &&
         !liveRemoved &&
         !liveBehindStorage &&
         !liveStale &&
@@ -1775,7 +1778,7 @@ export function createGameLibrary(
         // different owner, not fresher bytes.
         if (
           (liveRemoved !== true && exportResult.progressTarget !== liveTarget) ||
-          computeResourceRevision(exportResult.data.files) !== liveRevision
+          (!savedAhead && computeResourceRevision(exportResult.data.files) !== liveRevision)
         )
           throw new DownloadMovedError();
       }
@@ -1790,7 +1793,7 @@ export function createGameLibrary(
       let data = exportResult ? exportResult.data : (stored?.data ?? null);
       if (!data) throw new Error("No saved game is available.");
       if (live && game !== null) {
-        const exportProfile = liveProfileToProfileId(liveProfile);
+        const exportProfile = savedAhead ? undefined : liveProfileToProfileId(liveProfile);
         const library =
           data.library ??
           normalizeLibraryMetadata(undefined, {
@@ -1807,6 +1810,12 @@ export function createGameLibrary(
         };
       }
       let storedTarget: ProjectProgressTarget | null = null;
+      if (savedAhead && liveTarget?.kind === "project")
+        storedTarget = projectProgressTarget(
+          liveTarget.project,
+          computeResourceRevision(data.files),
+          liveTarget.bodyEpoch,
+        );
       if (!live) {
         if (!stored || stored.lifetime === null) throw new Error("The saved project was removed.");
         // The physical owner is the loaded body's own full native revision;
@@ -1826,7 +1835,7 @@ export function createGameLibrary(
       const ownerTarget: ProgressTarget | undefined = live
         ? liveRemoved === true || liveBehindStorage === true || liveStale
           ? undefined
-          : liveTarget
+          : (storedTarget ?? liveTarget)
         : (storedTarget ?? undefined);
       if (live && project) await engine.drainHistoryCommits();
       let recovery: Awaited<ReturnType<EngineApi["recoverHistory"]>> | null = null;
@@ -1886,10 +1895,15 @@ export function createGameLibrary(
       const snapshot = recovery as Awaited<ReturnType<EngineApi["recoverHistory"]>> | null;
       // The runtime's actual interpreter choice is the override the archive
       // declares for reimport — independent of whether a checkpoint shipped.
-      const bootProfile = live && project ? snapshot?.boot?.profile : undefined;
+      const bootProfile = live && project && !savedAhead ? snapshot?.boot?.profile : undefined;
       if (data.library && bootProfile !== undefined && data.library.profile !== bootProfile)
         data = { ...data, library: { ...data.library, profile: bootProfile } };
-      if (live && project && progress && snapshot?.boot?.image) {
+      if (savedAhead) {
+        if (progress && ownerTarget && !progress.autosave)
+          notes.push(
+            "Your play position is from before the last update, so this ZIP leaves it out.",
+          );
+      } else if (live && project && progress && snapshot?.boot?.image) {
         const boot = snapshot.boot;
         // The checkpoint embeds the physical target's own identity — the
         // logical project and the full native revision — never a locator
