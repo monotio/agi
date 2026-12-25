@@ -9,7 +9,11 @@ import {
 } from "../../../src/agent/history.ts";
 import type { GameContainer } from "../../../src/types.ts";
 import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
-import { filesIdentical, stageDictionary } from "../../../src/runtime/previewAdmission.ts";
+import {
+  filesIdentical,
+  replacesPart,
+  stageDictionary,
+} from "../../../src/runtime/previewAdmission.ts";
 import { compareRoomStart, roomStartsAgain } from "./roomArrival.ts";
 import { detachedEngine, enterFrom, prepareRoomLaunch, runRoomLaunch } from "./roomLaunch.ts";
 import { detachedHost, replaceRun, type PreparedRun } from "./runSession.ts";
@@ -262,11 +266,11 @@ export function adoptResumePoint(
   let restarted = false;
   if (current && !cold) {
     const { containerFiles } = current;
-    const container = openContainer(containerFiles, { profile: current.profile });
-    const rooms = movedRooms(ctx.run.progress, container);
+    const next = openContainer(containerFiles, { profile: current.profile });
+    const rooms = movedRooms(ctx.run.progress, next);
     const moved = rooms.get(candidate.vars[0]!);
     const room = moved ?? candidate.vars[0]!;
-    if (!container.getResource("logic", room)) throw new UnbuiltRoomError(room);
+    if (!next.getResource("logic", room)) throw new UnbuiltRoomError(room);
     const edited = !filesIdentical(candidate.containerFiles, containerFiles);
     const start =
       moved !== undefined
@@ -279,9 +283,9 @@ export function adoptResumePoint(
         { messageWaiting: true, anyWindow: true },
       );
       if (taken.status !== "committed") {
-        const removed = removedPart(candidate, container);
+        const removed = removedPart(candidate, next);
         // In Create the room starts and its mistake is named there, or another room is visited.
-        if (start === "broken" && (removed || options.returnToPlay))
+        if (options.returnToPlay ? start === "broken" : removed && !replacesPart(container, next))
           throw new Error(removed ?? "The room cannot start.");
         restarted = true;
       }

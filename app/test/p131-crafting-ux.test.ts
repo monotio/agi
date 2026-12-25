@@ -304,6 +304,32 @@ for (const [kind, from, to, enter, documents] of IN_USE)
     }
   });
 
+test("From my game and Back start the room again when a VIEW it loaded later got a new number", async () => {
+  const room = ROOM_ENTRY().replace("return;", "if (isset(f121)) { load.view(1); } return;");
+  const fixture = await renumberFixture("number-later", room, {}, undefined, {
+    "logic:2": ROOM_ENTRY(),
+  });
+  const { ctx, session, tick, ask, runs } = fixture;
+  try {
+    ctx.run.engine!.flags[121] = 1;
+    ctx.run.engine!.vars[120] = 5;
+    tick();
+    assert.ok(ask("projectCreate").type === "projectCreated");
+    await renumber(fixture, "view:1", 9);
+    for (const [from, at, stands] of [
+      [{ launch: { fromMyGame: true } }, 1, 1],
+      [{ visit: "start" }, 2, 2],
+      [{ visit: "back" }, 1, 1],
+    ] as const) {
+      runs(from, at);
+      assert.deepEqual([ctx.run.engine!.vars[0], ctx.run.engine!.vars[120]], [stands, 5]);
+    }
+  } finally {
+    session.dispose();
+    ctx.fns.stopTimers();
+  }
+});
+
 test("Create visits another room while a mistake keeps the game's own from starting", async () => {
   const room = (line: string) =>
     ROOM_ENTRY(line).replace("return;", "set.scan.start(); increment(v121); return;");
