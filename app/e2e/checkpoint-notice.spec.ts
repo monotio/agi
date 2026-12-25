@@ -110,8 +110,9 @@ async function openCreateDuringSave(
   const input = page.getByTestId("input-line");
   await input.fill("look");
   await input.press("Enter");
-  await waitForCycles(page, 1);
+  await expect.poll(async () => (await textHook(page)).modal).toBe("print");
   await input.press("Enter");
+  await expect.poll(async () => (await textHook(page)).modal).toBeNull();
   await waitForCycles(page, 2);
   await page.evaluate(() => {
     (window as unknown as { holdSaves: boolean }).holdSaves = true;

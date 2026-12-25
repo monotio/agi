@@ -225,7 +225,7 @@ test("a game list that cannot be fetched says so in plain words and loads on Ret
   // The browser's own words are kept for a report (production bundle runs this too).
   await openDeveloperActivity(page);
   const activity = page.getByTestId("developer-activity-sheet");
-  await expect(activity).toContainText("Failed to fetch");
+  await expect(activity).toContainText(/did not load: TypeError: (Failed to fetch|Load failed)/);
   await page.keyboard.press("Escape");
   await expect(activity).toBeHidden();
 
