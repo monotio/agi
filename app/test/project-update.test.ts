@@ -89,19 +89,35 @@ test("an invalid part refuses the whole Update, preserving documents, game and h
   session.dispose();
 });
 
-test("Update waits for a safe point and a subsequent refusal publishes nothing", async () => {
+test("Update saves a change that the game cannot take yet, and it goes in when the game goes on", async () => {
   let admissions = 0;
-  const { session, publishes } = opened("update-safe", async () => ({
+  const { session } = opened("update-later", async () => ({
+    status: ++admissions === 1 ? "deferred" : "committed",
+    expected: null,
+    current: null,
+    patchGeneration: 1,
+  }));
+  const result = await session.update([{ key: "notes", content: "Pending" }]);
+  assert.equal(result.status, "committed");
+  assert.equal(session.model.capture().read("notes")?.content, "Pending");
+  assert.equal(session.capture().pendingAdmission, true);
+  while (session.capture().pendingAdmission) await new Promise((resolve) => setTimeout(resolve));
+  assert.equal(admissions, 2);
+  assert.equal(session.pendingRestart, null);
+  session.dispose();
+});
+
+test("a game that refuses a saved change when it goes on asks for a restart", async () => {
+  let admissions = 0;
+  const { session } = opened("update-refused-later", async () => ({
     status: ++admissions === 1 ? "deferred" : "refused",
     expected: null,
     current: null,
     patchGeneration: 0,
   }));
-  const before = session.model.capture();
-  const result = await session.update([{ key: "notes", content: "Pending" }]);
-  assert.equal(admissions, 2);
-  assert.equal(result.status, "refused");
-  assert.equal(publishes(), 0);
-  assert.equal(session.model.capture().documentId, before.documentId);
+  await session.update([{ key: "notes", content: "Pending" }]);
+  while (session.capture().pendingAdmission) await new Promise((resolve) => setTimeout(resolve));
+  assert.equal(session.model.capture().read("notes")?.content, "Pending");
+  assert.equal(session.pendingRestart?.action, "restart");
   session.dispose();
 });

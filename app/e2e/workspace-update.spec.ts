@@ -88,9 +88,7 @@ test("invalid drafts report a problem and discard restores the editor @webkit-de
   const before = await runningWorkspaceDocument(page, "logic:1");
   await replaceWorkspaceDocument(page, "logic:1", "if (", false);
   await expect(page.getByTestId("workspace-update")).toBeVisible();
-  await expect(page.getByTestId("workspace-update")).toHaveAccessibleName(
-    "Update and restart Meadow",
-  );
+  await expect(page.getByTestId("workspace-update")).toHaveAccessibleName("Update");
   await expect(page.locator(".workspace-build-error")).toBeHidden();
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(page.locator(".workspace-build-error")).toHaveCount(1);
@@ -98,9 +96,7 @@ test("invalid drafts report a problem and discard restores the editor @webkit-de
     "LOGIC 1 has errors. Fix them to update the game.",
   );
   await expect(page.getByTestId("workspace-update")).toBeVisible();
-  await expect(page.getByTestId("workspace-update")).toHaveAccessibleName(
-    "Update and restart Meadow",
-  );
+  await expect(page.getByTestId("workspace-update")).toHaveAccessibleName("Update");
   expect(await runningWorkspaceDocument(page, "logic:1")).toBe(before);
   await page.getByTestId("workspace-update").click();
   await expect(page.locator(".workspace-build-error")).toHaveCount(1);
@@ -265,7 +261,7 @@ test("Help explains Update game after the retired live-edit tips are removed", a
   await expect(help).toBeVisible();
   await page.getByTestId("help-section-creating").click();
   await expect(help).toContainText(
-    "Update and restart puts the changed parts in the game together and starts the open room.",
+    "Update puts the changed parts in the running game. The room starts again only when your change needs it.",
   );
   for (const [width, height] of [
     [1440, 900],
@@ -303,7 +299,7 @@ test("reopening restores a saved draft and its dot while the game keeps its last
   );
 });
 
-test("Update shortcuts restart the room and the keep-playing menu preserves its moment @webkit-desktop", async ({
+test("Update starts the room again only for a change it needs, and its menu and ⇧⌘Enter always do @webkit-desktop", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -315,71 +311,83 @@ test("Update shortcuts restart the room and the keep-playing menu preserves its 
     before.replace("position(o0, 80, 140)", "position(o0, 42, 140)"),
     false,
   );
-  await page.keyboard.press("ControlOrMeta+Shift+Enter");
-  await expect(page.getByTestId("workspace-updated")).toBeVisible();
-  await expect.poll(async () => (await textHook(page)).egoX).toBe(42);
-  await replaceWorkspaceDocument(
-    page,
-    "logic:1",
-    before.replace("position(o0, 80, 140)", "position(o0, 64, 140)"),
-    false,
-  );
+  const result = page.getByTestId("workspace-updated");
+  const egoX = async () => (await textHook(page)).egoX;
+  // The new place shows only when the room starts again, so Update starts it.
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(result).toContainText("Updated · Meadow restarted");
+  await expect.poll(egoX).toBe(42);
+  const placed = await runningWorkspaceDocument(page, "logic:1");
+  await page.locator(".game-surface:visible").click();
+  await page.keyboard.down("ArrowRight");
+  await expect.poll(egoX).toBeGreaterThan(50);
+  await page.keyboard.up("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  const answer = async (text: string) =>
+    replaceWorkspaceDocument(page, "logic:1", placed.replace("You stand", text), false);
+  // An answer reaches the game where the hero stands.
+  await answer("Now you stand");
+  await page.getByTestId("workspace-update").click();
+  await expect(result).toContainText("Updated · kept your place");
+  expect(await egoX()).toBeGreaterThan(50);
+  await reviewShot(page, "update-kept-place");
+  await answer("Here you stand");
   await page.getByTestId("workspace-update-menu").click();
-  const keep = page.getByRole("menuitem", { name: "Update and keep playing", exact: true });
-  await expect(keep).toBeVisible();
-  await keep.click();
-  await expect(page.getByTestId("workspace-updated")).toBeVisible();
-  await expect.poll(async () => (await textHook(page)).egoX).toBe(42);
-  await expect
-    .poll(() => runningWorkspaceDocument(page, "logic:1"))
-    .toContain("position(o0, 64, 140)");
-  const restart = page.getByTestId("workspace-update");
-  await expect(restart).toBeVisible();
-  await restart.click();
-  await expect.poll(async () => (await textHook(page)).egoX).toBe(64);
+  await reviewShot(page, "update-menu");
+  await page.getByRole("menuitem", { name: "Update and restart room", exact: true }).click();
+  await expect(result).toContainText("Updated · Meadow restarted");
+  await expect.poll(egoX).toBe(42);
+  await answer("There you stand");
+  await page.keyboard.press("ControlOrMeta+Shift+Enter");
+  await expect(result).toContainText("Updated · Meadow restarted");
 });
 
-test("a change the running game cannot take offers Update and restart", async ({ page }) => {
+test("Update never asks: a new item name keeps the moment, and a removed item starts the room again", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await starter(page);
   const pending = page.getByTestId("workspace-pending");
-  const nameObject = async (name: string) => {
-    await page.evaluate(async (object) => {
+  const result = page.getByTestId("workspace-updated");
+  const nameObjects = async (...names: string[]) => {
+    await page.evaluate(async (objects) => {
       const session = (
         window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
       ).__AGI_PROJECT__.getSession();
       await session.stage([
-        { key: "inventory", content: JSON.stringify([{ name: object, startingRoom: 1 }]) },
+        {
+          key: "inventory",
+          content: JSON.stringify(objects.map((name) => ({ name, startingRoom: 1 }))),
+        },
       ]);
-    }, name);
+    }, names);
     await expect(pending).toHaveText("1 pending");
   };
-  await nameObject("lantern");
-  await page.getByTestId("workspace-update").click();
-  await expect(pending).toBeHidden();
-  await nameObject("brass lantern");
-  await page.getByTestId("workspace-update-menu").click();
-  await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
-  const notice = page.getByRole("alert").filter({ hasText: "Choose Update and restart." });
-  await expect(notice).toContainText("This change reorders or renames OBJECT entry");
-  await expect(notice.getByRole("button")).toHaveText(["Update and restart"]);
-  await expect(page.getByTestId("workspace-status-problems")).toBeHidden();
-  await reviewShot(page, "fresh-room");
-  await notice.getByRole("button", { name: "Update and restart", exact: true }).click();
-  await expect(notice).toBeHidden();
-  await expect(pending).toBeHidden();
-  await expect.poll(() => runningWorkspaceDocument(page, "inventory")).toContain("brass lantern");
+  for (const [names, text] of [
+    [["lantern", "rope"], "Updated · kept your place"],
+    [["brass lantern", "rope"], "Updated · kept your place"],
+    [["brass lantern"], "Updated · Meadow restarted"],
+  ] as const) {
+    await nameObjects(...names);
+    await page.getByTestId("workspace-update").click();
+    await expect(result).toContainText(text);
+    await expect(pending).toBeHidden();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect
+      .poll(async () => JSON.parse(await runningWorkspaceDocument(page, "inventory")).length)
+      .toBe(names.length);
+  }
 });
 
 test("a download holds the last update whole while the game waits to restart", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await starter(page);
-  const submit = (name: string) =>
-    page.evaluate(async (object) => {
+  const submit = (...names: string[]) =>
+    page.evaluate(async (objects) => {
       const session = (
         window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
       ).__AGI_PROJECT__.getSession();
-      const content = JSON.stringify([{ name: object, startingRoom: 1 }]);
+      const content = JSON.stringify(objects.map((name) => ({ name, startingRoom: 1 })));
       const result = await session.submit({
         proposal: session.model.propose(session.model.capture(), "Name object", [
           { key: "inventory", content },
@@ -390,8 +398,9 @@ test("a download holds the last update whole while the game waits to restart", a
       });
       await session.flush();
       return result.status;
-    }, name);
-  expect(await submit("lantern")).toBe("committed");
+    }, names);
+  expect(await submit("lantern", "coin")).toBe("committed");
+  // The game goes on with a new name, but an item that is gone needs a restart.
   expect(await submit("brass lantern")).toBe("restartRequired");
   await expect(page.getByTestId("project-restart-notice")).toBeVisible();
 

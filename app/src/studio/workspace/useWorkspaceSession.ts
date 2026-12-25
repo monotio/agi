@@ -53,6 +53,7 @@ export interface WorkspaceSessionHooks {
     entry: { room: number; beginning: boolean; fromMyGame: boolean; state?: Launch } | undefined,
     current: () => boolean,
   ) => Promise<void>;
+  breakpoints?: () => boolean;
   armRun?: (current: () => boolean) => Promise<void>;
   revealProblem?: (problem: ProjectEditDiagnostic) => void;
   showStep?: (direction: "undo" | "redo", before: Record<string, ProjectContent>) => void;
@@ -375,8 +376,12 @@ export function useWorkspaceSession(input: {
         content: JSON.stringify({ ...(current ? readBindingsDocument(current) : {}), ...bindings }),
       });
     }
-    coordinatedChanges.set(`${key}\0${value}`, changes);
+    // LOGIC that waits for the creator's choice takes no edit: the art moves, and its doors stay.
+    if (pictureSource === undefined || !waitingEdits.value.includes(`logic:${room}`))
+      coordinatedChanges.set(`${key}\0${value}`, changes);
     edit(key, value);
+    // The other parts belong to this edit only: the same text later must not bring them back.
+    coordinatedChanges.delete(`${key}\0${value}`);
   }
   function editView(key: string, bytes: Uint8Array): void {
     const staged = stagedRequest(key);
@@ -761,15 +766,18 @@ export function useWorkspaceSession(input: {
         }));
     await saveWorkspace();
   }
-  async function updateGame(restartRoom = true, launchOverride?: "beginning"): Promise<void> {
+  /**
+   * Put the waiting edits in the game. The room it is in starts again only when they change how it
+   * starts; `restartRoom`, another room or another Launch always starts one.
+   */
+  async function updateGame(restartRoom = false, launchOverride?: "beginning"): Promise<void> {
     const active = getConnection();
     if (!active || actionBusy.value || imageBusy.value || editingPaused.value) return;
     const { owner } = active;
     const pendingWorldEdits = [...active.pendingWorldEdits];
     const firstError = diagnostics.value.find(
       (entry) =>
-        entry.severity === "error" &&
-        (entry.code !== "launch-input" || (restartRoom && !pendingLaunches.value)),
+        entry.severity === "error" && (entry.code !== "launch-input" || !pendingLaunches.value),
     );
     if (editor.problemCount.value && firstError) {
       refuseBuild(firstError);
@@ -783,19 +791,32 @@ export function useWorkspaceSession(input: {
     const beginning =
       editor.actionBeginning.value || launchOverride === "beginning" || launchId === "beginning";
     const fromMyGame = !beginning && launchId === "my-game";
+    const elsewhere =
+      beginning ||
+      launchId !== "carry" ||
+      (room !== undefined && room !== engine.roomMap.currentRoom.value);
     const finish = beginAction(active, true);
     let failed = true;
     let pause: RuntimePauseLease | undefined;
     try {
-      if (restartRoom) {
+      await flushWriteBuffers(active, pendingWorldEdits);
+      requireConnection(active);
+      const starts =
+        restartRoom ||
+        elsewhere ||
+        !(
+          owner.pendingRestart ||
+          pendingParts.changes(snapshot.value, owner.drafts().changes()).length
+        );
+      // The new LOGIC gets its breakpoints first, and the old one must not stop at them.
+      const arms = starts || updateHooks.breakpoints?.() === true;
+      if (arms) {
         pause = await engine.acquireRuntimePauseLease("debugLaunch");
         requireConnection(active);
       }
-      await flushWriteBuffers(active, pendingWorldEdits);
-      requireConnection(active);
       if (editingPaused.value) return;
       let state: Launch | undefined;
-      if (restartRoom && room !== undefined && !beginning && !fromMyGame && launchId !== "carry") {
+      if (room !== undefined && !beginning && !fromMyGame && launchId !== "carry") {
         const source = owner.workingSnapshot().read("world")?.content;
         const world = JSON.parse(String(source ?? "{}")) as { launches?: unknown };
         state = readWorldLaunches(world.launches ?? {})[room]?.entries.find(
@@ -808,14 +829,14 @@ export function useWorkspaceSession(input: {
         room === undefined
           ? undefined
           : { room, ...(state ? { state } : {}), beginning, fromMyGame };
-      if (restartRoom && updateHooks.armRun) {
+      if (arms && updateHooks.armRun) {
         await updateHooks.armRun(() => ownsConnection(active) && !editingPaused.value);
         requireConnection(active);
         if (editingPaused.value) return;
       }
       const changes = pendingParts.changes(snapshot.value, owner.drafts().changes());
       if (!changes.length && !owner.pendingRestart) {
-        if (restartRoom) {
+        if (starts) {
           await runSelectedLaunch(active, launch);
           requireConnection(active);
         }
@@ -829,8 +850,10 @@ export function useWorkspaceSession(input: {
       const waiting = engine.state.modal !== null || engine.state.waitingForKey;
       const objects = snapshot.value?.read("inventory")?.content;
       const saveUpdate = prepareUpdateSave(active);
-      const result = await owner.update(changes, restartRoom, restartRoom ? launch : undefined);
+      const result = await owner.update(changes, starts, launch);
       requireConnection(active);
+      const restarted = "restarted" in result && result.restarted;
+      const deferred = owner.capture().pendingAdmission;
       if (!["committed", "unchanged", "draft"].includes(result.status)) {
         // A change that needs a fresh room is no problem in the game: Problems has no row for it.
         const errors = result.diagnostics.filter((entry) => entry.severity === "error");
@@ -855,28 +878,30 @@ export function useWorkspaceSession(input: {
       }
       await saveUpdate();
       requireConnection(active);
-      if (restartRoom && fromMyGame) {
+      if (fromMyGame) {
         await runSelectedLaunch(active, launch);
         requireConnection(active);
       }
       editor.updatedParts.value = updatedParts;
-      editor.updateResult.value = updatedParts
-        ? restartRoom
-          ? beginning
-            ? "Updated · started from beginning"
-            : movesObjects(
-                  profile.value,
-                  objects,
-                  changes.find(({ key }) => key === "inventory")?.content,
-                )
-              ? "Restart from the beginning to see it"
-              : fromMyGame
-                ? "Updated · returned to my game"
-                : `Updated · ${roomName} restarted`
-          : waiting
-            ? "Updated · applies after this message"
-            : "Updated · kept your place"
-        : "";
+      editor.updateResult.value = !updatedParts
+        ? ""
+        : beginning
+          ? "Updated · started from beginning"
+          : movesObjects(
+                profile.value,
+                objects,
+                changes.find(({ key }) => key === "inventory")?.content,
+              )
+            ? "Restart from the beginning to see it"
+            : fromMyGame
+              ? "Updated · returned to my game"
+              : restarted
+                ? `Updated · ${roomName} restarted`
+                : deferred
+                  ? "Updated · applies when the game resumes"
+                  : waiting
+                    ? "Updated · applies after this message"
+                    : "Updated · kept your place";
       editor.problemCount.value = 0;
       editor.error.value = "";
       placementPreviews.value = {};

@@ -57,7 +57,7 @@ async function leave(way: () => Promise<unknown>): Promise<void> {
 /** A game that stopped before its first room has no room to start. */
 function restart(): void {
   if (editor.actionRoom.value === undefined) void editor.startFromBeginning();
-  else void editor.update.value?.();
+  else void editor.update.value?.(true);
 }
 </script>
 

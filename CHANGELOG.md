@@ -3,6 +3,82 @@
 Changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Released notes are also available on [GitHub Releases](https://github.com/monotio/agi/releases).
 
+## [1.3.6] - 2026-12-25
+
+This release lets you build with fewer questions and fewer restarts. Undo takes
+back every step, also the ones the Agent made.
+
+### Added
+
+- The Agent's changes go into your game by themselves, and **Undo this** beside a
+  message takes them back. Turn off **Apply changes automatically** in the Agent's
+  settings to see every change first.
+- AI settings open while the Agent works. The current task keeps its model and
+  budget.
+- **Answer a sentence**, **Sound when…**, **Thing to pick up**, **Door** and the
+  other ready-made forms work in games you import, and a form says when another
+  line can already answer the sentence. A form also works while another LOGIC is
+  half typed.
+- LOGIC warns about a `said` that can never be true, and about a plain number
+  where a command reads a variable, such as `cycle.time(o3, 5)`. Both have a quick
+  fix.
+- The game names a LOGIC that never lets it go on, instead of standing still.
+
+### Changed
+
+- **Update** puts your changes in the running game where it stands: the hero, an
+  open message and the music stay as they are. The room starts again only when your
+  change needs it. Going back to Play keeps your moment in the same way. **Update
+  and restart room** is in the button's menu.
+- When a game stops on an error in Create, you stay in Create. A note names the
+  LOGIC, the line and what was missing. In Play, Home says it in plain words.
+- Undo goes one step back and Redo the same step forward, also when the Agent made
+  one of the steps. While you type, a step is one correction instead of everything
+  you wrote, and the screen shows the part that changes.
+- Deleting a room or a part, removing a picture item or a cel, and other steps that
+  Undo takes back no longer ask first. A deletion asks only when it holds edits
+  that your game does not have yet.
+- A room can be deleted although a LOGIC picks its rooms by a variable, as every
+  original game does. Problems says where to look.
+- A breakpoint stops the game wherever its dot stands, also after an Update, a
+  reload, a game test or a visit to Play. A game you open again stops there too,
+  and **Disable breakpoints** turns the dots grey.
+- The timeline keeps many more Updates, because it stores only what each one
+  changed.
+- A game that the browser does not recognize plays at once.
+- Downloads and questions to the game try again by themselves.
+- Home continues your own game after you change it, and **Edit** brings back the
+  parts you had open.
+- **Help** opens on Creating in Create and on Playing in Play.
+- In Words, a click selects a word instead of removing it.
+
+### Fixed
+
+- A hero who would arrive in a door now comes in beside it, instead of going to and
+  fro between two rooms. A door may cover the spot where its room starts the hero.
+- A room that AI makes goes in beside changes you made
+  meanwhile. If both changed the same part, the room waits.
+- A room that AI makes from the World map waits with **Retry** and **Discard** when
+  the browser has no space to save it, or the game's files cannot be read. Saving
+  AI settings no longer drops it.
+- **Start over** no longer ends a room that AI makes or that waits for you.
+- A door that follows a picture item moves with it.
+- Your own edit stays when the Agent changes the same lines, until you choose.
+- Replacing one answer in an imported room no longer changes another one that shares
+  its message.
+- A download always holds one version of your game, the last one that was saved.
+- **Play** and **Remove** stop when the browser cannot read a game, instead of
+  starting it from the beginning or counting it as empty.
+- When a request to the AI is lost on the way, the total shows a plus sign, because
+  the lost one may cost something too.
+- Removing the AI key that a task uses stops that task, also after you chose another
+  provider.
+- Exit asks once when a game cannot be saved, and offers **Download game** first
+  when it never was.
+- A name you are still typing is kept when the tab closes.
+- When a game asks for text on a phone, the screen says how to type.
+- The Agent button's tooltip names your own keyboard's keys.
+
 ## [1.3.5] - 2026-12-25
 
 This release makes Create easier to start with, easier to read and easier to use
@@ -805,6 +881,7 @@ See the [1.1.0 release notes](https://github.com/monotio/agi/releases/tag/v1.1.0
 
 See the [1.0.0 release notes](https://github.com/monotio/agi/releases/tag/v1.0.0).
 
+[1.3.6]: https://github.com/monotio/agi/releases/tag/v1.3.6
 [1.3.5]: https://github.com/monotio/agi/releases/tag/v1.3.5
 [1.3.4]: https://github.com/monotio/agi/releases/tag/v1.3.4
 [1.3.3]: https://github.com/monotio/agi/releases/tag/v1.3.3

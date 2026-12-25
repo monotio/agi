@@ -92,9 +92,11 @@ project and keep their Undo history. The project must have the same saved versio
 removed or reimported project cannot receive them. Keep the file if the app asks for the unchanged
 original project.
 
-**Update and restart** applies all changed parts together as one Undo step and runs the open room's
-entry LOGIC. Until then the game keeps running your last update. A source error keeps the game on
-its last working build, and **Saved** confirms the updated project.
+**Update** puts all changed parts in the running game together, as one Undo step. The hero, the room
+and an open message stay as they are. A change to how the room starts, such as where a prop stands,
+starts the room again so that you see it. Until you press Update the game keeps running your last
+update. A source error keeps the game on its last working build, and **Saved** confirms the updated
+project. **Update and restart room**, in the button's menu, always starts the room again.
 
 Some mistakes show only when the game reaches them, such as a number that no PICTURE has. The game
 then stops, and a note over it names the LOGIC and the line. **Go to error** opens that line, and
@@ -109,8 +111,9 @@ which shows the parts each version changed and when. You can name a version or r
 
 ## Launches
 
-The top-bar action shows an icon whose tooltip names **Update and restart**, **Restart** or **Play**
-for the selected room. Its menu selects **Carry over**, **From my game**, **From the beginning** or
+While changes wait, the top-bar action says **Update**. Otherwise it names the selected room, and its
+tooltip says **Restart** or **Play**. With a part of another room open, or another Launch selected,
+Update also starts that room or Launch. The menu selects **Carry over**, **From my game**, **From the beginning** or
 one of the room's saved Launches. **From my game** restores the moment you left Play, on your
 updated files.
 
@@ -122,12 +125,14 @@ applying drafts. Restart runs a Launch again, so a death can be tuned over and o
 
 ![The action menu lists Carry over, From my game, From the beginning and the room's Launches above the Launch editor](media/launch-menu-1.2.png)
 
-**Update and keep playing** preserves the game's moment; a waiting message finishes before its
-changed LOGIC runs. Create uses temporary progress and save slots.
+A waiting message finishes before its changed LOGIC runs. Something that enters some time after the
+room starts, or only by chance, can need a restart of the room before you see a change to it. Create
+uses temporary progress and save slots, and **Play** takes you back to where you left the game, with
+your changes in it.
 
 One tab at a time has a game open. When you open it in another tab, the first tab saves its unsaved
 edits and closes the game, and the new tab opens it with all of them. A task in the Agent chat
-pauses, and **Continue** goes on with it in the new tab. The first tab still shows its text and
+pauses, and **Continue** resumes it in the new tab. The first tab still shows its text and
 cannot change it. **Take back** opens the game in that tab again, as it was last saved. If the first
 tab cannot save an edit, it keeps showing it. **Take back** then offers **Download unsaved edits**
 and **Retry**. Home can rename a game, or change its computer profile or room setting, once no
@@ -283,10 +288,10 @@ selected room and Launch; **F5** runs the same action, or continues while paused
 - **Disable breakpoints**, in the Breakpoints panel or the Launch menu, lets runs pass them. Both
   settings are saved per project, so a game you open in Create stops at its breakpoints again. The
   dots are grey rings while breakpoints are disabled.
-- While a breakpoint can stop the game, the timeline under the game does not record. It goes on when
+- While a breakpoint can stop the game, the timeline under the game does not record. It resumes when
   breakpoints are cleared or disabled.
 
-Stopped runs show their exact running source. **Update and restart** starts a fresh room entry.
+Stopped runs show their exact running source. **Update** waits until you continue; **Update and restart room** starts a fresh room entry at once.
 
 When a LOGIC repeats forever, the game stands still and a note over it names the LOGIC, with a button
 that opens it. Fix the loop and update the game. The editor, **Undo**, History and the **Project file**
@@ -299,18 +304,19 @@ same variables. If the game was showing a text screen or a window, Play asks for
 Use Ctrl in place of ⌘ outside macOS. **Help → Keyboard shortcuts** in the app lists every
 registered command and key.
 
-| Keys              | Action                                                  |
-| ----------------- | ------------------------------------------------------- |
-| ⌘P                | Open a part of the game; type **>** to find commands    |
-| ⇧⌘P               | Command palette                                         |
-| ⌘B                | Show or hide the parts list                             |
-| ⌘I                | Open the agent                                          |
-| ⌘J                | Show or hide Problems                                   |
-| ⌘Enter or ⇧⌘Enter | Update and restart the open room                        |
-| ⌘K Z              | Focus; press Escape twice to return                     |
-| F6 / Shift+F6     | Move between focus zones; Shift+F6 also leaves the game |
-| Ctrl+backtick     | Focus the game                                          |
-| Escape            | Close the chooser and return focus                      |
+| Keys          | Action                                                  |
+| ------------- | ------------------------------------------------------- |
+| ⌘P            | Open a part of the game; type **>** to find commands    |
+| ⇧⌘P           | Command palette                                         |
+| ⌘B            | Show or hide the parts list                             |
+| ⌘I            | Open the agent                                          |
+| ⌘J            | Show or hide Problems                                   |
+| ⌘Enter        | Update the game                                         |
+| ⇧⌘Enter       | Update and restart the room                             |
+| ⌘K Z          | Focus; press Escape twice to return                     |
+| F6 / Shift+F6 | Move between focus zones; Shift+F6 also leaves the game |
+| Ctrl+backtick | Focus the game                                          |
+| Escape        | Close the chooser and return focus                      |
 
 The game takes keys while its zone has focus. **F5** then saves, and **Tab** and **F6** belong to the
 game. **Shift+Tab** leaves it.

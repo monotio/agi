@@ -35,21 +35,19 @@ test("the action names the room and, past Carry over, the selected Launch", () =
   );
 });
 
-test("pending changes show the update icon and restart the room", () => {
+test("waiting changes say Update, and the full name tells which room or Launch starts", () => {
+  const update = { icon: "update", text: "Update", launch: "" };
+  assert.deepEqual(launchAction({ ...base, here: true, pending: true }), {
+    ...update,
+    label: "Update",
+  });
   assert.deepEqual(launchAction({ ...base, here: false, pending: true }), {
-    icon: "update",
-    text: "Meadow",
-    launch: "",
-    label: "Update and restart Meadow",
+    ...update,
+    label: "Update and play Meadow",
   });
   assert.deepEqual(
     launchAction({ ...base, here: true, pending: true, launch: "key", launchName: "Has key" }),
-    {
-      icon: "update",
-      text: "Meadow",
-      launch: "Has key",
-      label: "Update and restart Meadow with the launch Has key",
-    },
+    { ...update, label: "Update and restart Meadow with the launch Has key" },
   );
 });
 
@@ -63,7 +61,7 @@ test("From my game returns to the player's own game", () => {
   });
   assert.deepEqual(launchAction({ ...mine, pending: true }), {
     icon: "update",
-    text: "My game",
+    text: "Update",
     launch: "",
     label: "Update and return to my game",
   });
@@ -79,8 +77,8 @@ test("From the beginning names the action without guessing an opening room", () 
       launch: "beginning",
       launchName: "From the beginning",
     });
-    assert.equal(action.text, "Update and restart · From the beginning");
+    assert.equal(action.text, "Update");
     assert.equal(action.launch, "");
-    assert.equal(action.label, "Update and restart · From the beginning");
+    assert.equal(action.label, "Update and restart from the beginning");
   }
 });

@@ -241,8 +241,7 @@ test("a first catalog edit claims the copy before another page takes it over @we
   await page.getByTestId("part-notes").click();
   await page.getByLabel("Game notes", { exact: true }).fill("My first change");
   await workspaceSaved(page);
-  await page.getByTestId("workspace-update-menu").click();
-  await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
+  await page.getByTestId("workspace-update").click();
   await expect(page.getByTestId("workspace-pending")).toBeHidden();
   await workspaceSaved(page);
   const copy = await page.evaluate(async () => {

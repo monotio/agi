@@ -242,7 +242,7 @@ if (greatern(v40, 0)) {
 }
 ```
 
-A room's LOGIC runs about ten times a second. `v40` counts down from 50 by one each time, so this waits five seconds while the game goes on.
+A room's LOGIC runs about ten times a second. `v40` counts down from 50 by one each time, so this waits five seconds while the game keeps running.
 
 ### Walk the hero in a scene
 
@@ -264,7 +264,7 @@ if (isset(f41)) {
 
 ### Tell a story on a black screen
 
-**You need:** A new room for the story, with this as its whole LOGIC, and a door or `new.room` in another room that leads to it. The game goes on in Room 2.
+**You need:** A new room for the story, with this as its whole LOGIC, and a door or `new.room` in another room that leads to it. The game continues in Room 2.
 
 ```agi
 if (isset(new_room)) {

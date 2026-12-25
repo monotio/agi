@@ -29,11 +29,11 @@ export function createMainProjectAdmission(input: {
     image: ProjectDocumentsCompile | ProjectImage,
     origins: { key: string; version: number }[],
     mode?: "restart" | "reenter" | "keep",
-    preparedRoom = false,
     launch?: RoomLaunchRequest,
+    preparedRoom = false,
   ): Promise<PreviewUpdateOutcome> {
     // A Launch validates a replacement without executing the abandoned stopped run.
-    const continuation = mode === "reenter" && launch ? undefined : input.waitForContinue?.();
+    const continuation = launch ? undefined : input.waitForContinue?.();
     if (continuation) await continuation;
     if (!current()) throw new Error("Project run was replaced.");
     const documents = image.documents();
@@ -147,7 +147,7 @@ export function createMainProjectAdmission(input: {
       image: ProjectDocumentsCompile | ProjectImage,
       origins: { key: string; version: number }[],
     ) {
-      return admit(image, origins, undefined, true);
+      return admit(image, origins, undefined, undefined, true);
     },
     restart(compiled: ProjectDocumentsCompile, origins: { key: string; version: number }[]) {
       return admit(compiled, origins, "restart");
@@ -157,7 +157,7 @@ export function createMainProjectAdmission(input: {
       origins: { key: string; version: number }[],
       launch?: RoomLaunchRequest,
     ) {
-      return admit(compiled, origins, "reenter", false, launch);
+      return admit(compiled, origins, "reenter", launch);
     },
     dispose() {
       disposed = true;

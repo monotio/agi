@@ -848,6 +848,73 @@ test("Undo takes back a door and a line in the order they were made @webkit-desk
   for (const state of states.slice(1)) await press("ControlOrMeta+Shift+z", state);
 });
 
+test("a door follows its item, and one Undo takes both back @webkit-desktop", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const studio = await picture(page);
+  const lens = (name: string) =>
+    studio
+      .getByRole("radiogroup", { name: "Lens", exact: true })
+      .getByRole("radio", { name, exact: true })
+      .click();
+  const drag = async (from: [number, number], to: [number, number]) => {
+    const start = await cell(page, ...from);
+    const end = await cell(page, ...to);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 4 });
+    await page.mouse.up();
+  };
+  /** The plaque in the drawing, the door in the room's LOGIC and the box on the picture. */
+  const state = async () => ({
+    art: /@item plaque [\s\S]*?rect (\d+),/.exec(await workspaceDocument(page, "picture:1"))?.[1],
+    door: /posn\(o0, (\d+), \d+, \d+, \d+\)/.exec(
+      (await workspaceDocument(page, "logic:1")).split("@rule door-1")[1] ?? "",
+    )?.[1],
+    box: await studio.locator('[data-door="door-1"] .walk-overlay__box').getAttribute("x"),
+  });
+  const settled = async (art: string, door: string) => {
+    await expect.poll(state).toEqual({ art, door, box: door });
+    await workspaceSaved(page);
+    expect(await state()).toEqual({ art, door, box: door });
+  };
+  await lens("Priority");
+  await studio.locator('button[data-tool="door"]').click();
+  await drag([120, 130], [145, 150]);
+  await studio.getByTestId("door-follows").selectOption("plaque");
+  await settled("72", "120");
+  await workspaceUpdated(page);
+
+  await lens("Visual");
+  await studio.getByRole("button", { name: "Select", exact: true }).click();
+  await clickPictureCell(studio, 72, 81);
+  await studio.locator(".studio__stage").focus();
+  // The second move starts before the first is saved.
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await lens("Priority");
+  await settled("70", "118");
+  await workspaceUpdated(page);
+  await settled("70", "118");
+
+  await lens("Visual");
+  await drag([70, 81], [65, 81]);
+  await lens("Priority");
+  await settled("65", "113");
+  await page.keyboard.press("ControlOrMeta+z");
+  await settled("70", "118");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await settled("65", "113");
+
+  // A door that follows nothing stays, also when the art is back where the door once followed it.
+  await studio.locator('[data-testid="walk-door"][data-door="door-1"]').click();
+  await studio.getByTestId("door-follows").selectOption("");
+  await lens("Visual");
+  await clickPictureCell(studio, 65, 81);
+  await drag([65, 81], [70, 81]);
+  await lens("Priority");
+  await settled("70", "113");
+});
+
 test("drawing cannot resubmit a door edit over a newer pending LOGIC draft", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const studio = await picture(page);

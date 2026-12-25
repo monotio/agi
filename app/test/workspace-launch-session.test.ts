@@ -49,7 +49,13 @@ async function openOwner(t: TestContext, name: string, onAdmit?: () => Promise<v
 
 function mountWorkspace(t: TestContext, first: ProjectSession) {
   let owner = first;
-  const state = reactive({ phase: "running", patchTick: 0, status: "ready", otherTab: false });
+  const state = reactive({
+    phase: "running",
+    patchTick: 0,
+    status: "ready",
+    otherTab: false,
+    recording: { active: false },
+  });
   const launched: Parameters<NonNullable<WorkspaceSessionHooks["runSelectedLaunch"]>>[0][] = [];
   const updateHooks: WorkspaceSessionHooks = {
     async runSelectedLaunch(entry) {

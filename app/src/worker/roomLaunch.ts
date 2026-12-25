@@ -1,4 +1,4 @@
-import { Engine } from "../../../src/runtime/engine.ts";
+import { Engine, type EngineHost } from "../../../src/runtime/engine.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import { roomEntryProblem, type RoomEntryState } from "../../../src/runtime/roomEntry.ts";
 import { stageDictionary } from "../../../src/runtime/previewAdmission.ts";
@@ -51,6 +51,55 @@ function dropMissingLaunchResources(
   }
 }
 
+/** A detached engine on these files, set up like the running one and not started yet. */
+export function detachedEngine(
+  prior: Engine,
+  files: ReadonlyMap<string, Uint8Array>,
+  profile: AgiProfile,
+  host: EngineHost,
+): Engine {
+  const words = files.get("WORDS.TOK");
+  const engine = new Engine(
+    openContainer(files, { profile }),
+    host,
+    words ? stageDictionary(words) : new Map(),
+    {
+      profile,
+      pcDisplay: prior.pcDisplay,
+      adoptDeclaredScriptSize: prior.adoptsDeclaredScriptSize,
+      replayBehavior: prior.replayBehavior,
+      legacyRoomMemory: prior.legacyRoomMemory,
+    },
+  );
+  engine.amigaRegion = prior.amigaRegion;
+  return engine;
+}
+
+/** Enter a room of a detached engine from the running game's state; its LOGIC runs next. */
+export function enterFrom(
+  prior: Engine,
+  engine: Engine,
+  room: number = prior.vars[0]!,
+  state: RoomEntryState = {},
+): void {
+  const { containerFiles: files, profile } = engine;
+  const priorItems = prior.readState().inventory.length;
+  const added = engine.readState().inventory.slice(priorItems);
+  const before = openContainer(prior.containerFiles, { profile: prior.profile });
+  const oldGlobal = before.getResource("logic", 0);
+  const global = openContainer(files, { profile }).getResource("logic", 0);
+  const sameGlobal =
+    oldGlobal?.length === global?.length &&
+    oldGlobal?.every((byte, index) => byte === global?.[index]);
+  const { image, replay } = prior.captureRoomLaunchState(!sameGlobal);
+  dropMissingLaunchResources(replay, files, profile);
+  engine.restoreImage(image, { preservePresentation: true });
+  engine.restoreReplayState(replay);
+  engine.abortInteraction();
+  for (const item of added) engine.setItemLocation(item.num, item.room);
+  engine.reenterRoom(room, state);
+}
+
 /** Prepare a detached entry before changing any live state or host presentation. */
 export function prepareRoomLaunch(
   ctx: WorkerContext,
@@ -84,45 +133,14 @@ export function prepareRoomLaunch(
     throw new Error("Open Debug before starting this launch");
   const state = request.state === undefined ? {} : request.state;
   const facade = detachedHost(ctx);
-  const replacement = new Engine(
-    openContainer(files, { profile }),
-    facade.host,
-    files.get("WORDS.TOK") ? stageDictionary(files.get("WORDS.TOK")!) : new Map(),
-    {
-      profile,
-      pcDisplay: prior.pcDisplay,
-      adoptDeclaredScriptSize: prior.adoptsDeclaredScriptSize,
-      replayBehavior: prior.replayBehavior,
-      legacyRoomMemory: prior.legacyRoomMemory,
-    },
-  );
+  const replacement = detachedEngine(prior, files, profile, facade.host);
   if (request.beginning) replacement.flags[9] = 1;
-  const inventory = replacement.readState().inventory;
-  const priorItems = prior.readState().inventory.length;
-  const problem = roomEntryProblem(state, inventory.length);
+  const problem = roomEntryProblem(state, replacement.readState().inventory.length);
   if (problem) throw new Error(problem);
   if (!request.beginning && !openContainer(files, { profile }).getResource("logic", request.room))
     throw new UnbuiltRoomError(request.room, `Room ${request.room} needs a LOGIC to enter`);
   try {
-    replacement.amigaRegion = prior.amigaRegion;
-    if (!request.beginning) {
-      const oldGlobal = openContainer(prior.containerFiles, { profile: prior.profile }).getResource(
-        "logic",
-        0,
-      );
-      const global = openContainer(files, { profile }).getResource("logic", 0);
-      const sameGlobal =
-        oldGlobal?.length === global?.length &&
-        oldGlobal?.every((byte, index) => byte === global?.[index]);
-      const { image, replay } = prior.captureRoomLaunchState(!sameGlobal);
-      dropMissingLaunchResources(replay, files, profile);
-      replacement.restoreImage(image, { preservePresentation: true });
-      replacement.restoreReplayState(replay);
-      replacement.abortInteraction();
-      for (const item of inventory.slice(priorItems))
-        replacement.setItemLocation(item.num, item.room);
-      replacement.reenterRoom(request.room, state);
-    }
+    if (!request.beginning) enterFrom(prior, replacement, request.room, state);
   } catch (cause) {
     throw new Error(
       `Launch could not start: ${cause instanceof Error ? cause.message : String(cause)}`,

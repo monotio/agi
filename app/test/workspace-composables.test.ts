@@ -257,6 +257,33 @@ test("Download unsaved edits holds an edit that waits beside the game", async ()
   }
 });
 
+test("art and the door that follows it are one change, and art moves alone while its LOGIC waits", async () => {
+  const session = fakeSession("followed-art", { "logic:1": "door 1", "picture:1": "art 1" });
+  const h = harness(session);
+  const staged = () => session.staged.map(({ key, content }) => `${key} ${String(content)}`);
+  try {
+    await nextTick();
+    h.workspace.editRoom("picture:1", 1, "door 2", {}, "art 2");
+    const together = ["logic:1 door 2", "picture:1 art 2"];
+    assert.deepEqual(staged(), together);
+    // The same drawing later is an edit of its own: it leaves the LOGIC written since alone.
+    h.workspace.edit("logic:1", "my own text");
+    h.workspace.edit("picture:1", "art 3");
+    h.workspace.edit("picture:1", "art 2");
+    const later = ["logic:1 my own text", "picture:1 art 3", "picture:1 art 2"];
+    assert.deepEqual(staged(), [...together, ...later]);
+
+    session.staged.length = 0;
+    session.waitingEdits.push({ key: "logic:1", content: "my edit" });
+    session.notifyDrafts();
+    await nextTick();
+    h.workspace.editRoom("picture:1", 1, "door 4", {}, "art 4");
+    assert.deepEqual(staged(), ["picture:1 art 4"]);
+  } finally {
+    h.scope.stop();
+  }
+});
+
 test("session switches clear drafts, overlays and session subscriptions", async () => {
   const first = fakeSession("first", { notes: "saved" });
   const second = fakeSession("second", { notes: "saved" });
@@ -1117,7 +1144,7 @@ test("a failed launch pause clears busy and reports the error in the current gam
   );
   try {
     await saveDraft(owner, "// first\nreturn;");
-    await h.editor.update.value!();
+    await h.editor.update.value!(true);
     assert.equal(h.editor.busy.value, false);
     assert.equal(h.editor.error.value, failure.message);
   } finally {

@@ -498,6 +498,15 @@ const PICTURE_WORK = 2_000;
 const CALL_DEPTH_LIMIT = 1_000;
 /** Debugger yields of one pass (1,024 steps each) before its clock and sound run on. */
 const UNENDING_YIELDS = 60;
+
+/** Detached copies of the engine run without a player, a screen or a speaker. */
+const SILENT_HOST: EngineHost = {
+  print() {},
+  displayAt() {},
+  statusLine() {},
+  takeInputLine: () => null,
+  takeKeys: () => [],
+};
 /** Pairs the host-only shadow record keeps for autosaves of a blocked script buffer. */
 const HOST_REPLAY_LIMIT = 4096;
 /** Hash basis for a frame whose logic resource is absent from the container. */
@@ -1443,8 +1452,16 @@ export class Engine {
    * installed-image generation it was prepared against. Candidate problems
    * become a terminal verdict recorded in this engine's private issuer
    * record; they never throw and never write.
+   *
+   * `refit` keeps the running moment where the plain update asks for a restart:
+   * actors take a changed cel's new size, items take new names and starting
+   * rooms, parts nothing uses may go, and a picture with add.to.pic cels is
+   * drawn again from its recorded draws.
    */
-  preparePreviewUpdate(candidate: PreviewUpdateCandidate): PreviewUpdatePlan {
+  preparePreviewUpdate(
+    candidate: PreviewUpdateCandidate,
+    options: { readonly refit?: boolean } = {},
+  ): PreviewUpdatePlan {
     const plan = new PreviewUpdatePlan();
     const issued: IssuedPreviewPlan = {
       generation: this.previewSerial,
@@ -1454,7 +1471,7 @@ export class Engine {
     };
     this.previewPlans.set(plan, issued);
     try {
-      issued.staged = this.stagePreviewUpdate(candidate);
+      issued.staged = this.stagePreviewUpdate(candidate, options.refit === true);
       if (issued.staged === null) {
         issued.terminal = { status: "unchanged", patchGeneration: this.patchGen };
       }
@@ -1628,7 +1645,10 @@ export class Engine {
    * native image (the "unchanged" outcome); throws PreviewBlock for every
    * refusing verdict so no partially staged work can reach live state.
    */
-  private stagePreviewUpdate(candidate: PreviewUpdateCandidate): StagedPreviewUpdate | null {
+  private stagePreviewUpdate(
+    candidate: PreviewUpdateCandidate,
+    refit: boolean,
+  ): StagedPreviewUpdate | null {
     if (candidate === null || typeof candidate !== "object" || candidate.files == null) {
       throw new PreviewBlock("refused", "preview candidate carries no file image");
     }
@@ -1657,11 +1677,20 @@ export class Engine {
     if (filesIdentical(canonical, this.container.files)) return null;
     const aux = analyzeAuxiliaryChanges(this.container.files, canonical, layout);
     const { changes, removals } = diffResources(this.container, staged);
-    if (removals.length > 0) {
-      const first = removals[0]!;
+    const loaded = {
+      logic: this.logics,
+      picture: this.pictures,
+      view: this.views,
+      sound: this.sounds,
+    };
+    const missed =
+      refit && removals.length > 0 && this.redraw(staged) !== null
+        ? removals.find(({ kind, num }) => loaded[kind].has(num))
+        : removals[0];
+    if (missed !== undefined) {
       throw new PreviewBlock(
         "restartRequired",
-        `preview candidate removes ${first.kind} resource ${first.num}`,
+        `preview candidate removes ${missed.kind} resource ${missed.num}`,
       );
     }
     const logicParses = new Map<number, { resource: LogicResource; codeChanged: boolean }>();
@@ -1700,6 +1729,7 @@ export class Engine {
         objectsFile,
         this.profile,
         this.maxDrawnObjectsCount,
+        refit,
       );
     }
     const composition = analyzePictureComposition(this.hostReplay, this.hostReplayOverflow);
@@ -1707,6 +1737,7 @@ export class Engine {
       (change) => change.kind === "picture" && composition.ops.some((op) => op.num === change.num),
     );
     let surface: PictureSurface | null = null;
+    let stampMask: Uint8Array | null = null;
     let compositionBlocked: string | null = null;
     const stampedViewChange = changes.find(
       (change) => change.kind === "view" && composition.stampedViews.includes(change.num),
@@ -1751,7 +1782,24 @@ export class Engine {
         }
       }
     }
+    if (refit && compositionBlocked !== null) {
+      // The record is trusted for the new files when it makes today's screen from the old ones.
+      const shown = this.redraw(this.container);
+      const next = this.redraw(staged);
+      const same = (a: Uint8Array, b: Uint8Array) => a.every((pixel, i) => pixel === b[i]);
+      if (
+        shown !== null &&
+        next !== null &&
+        same(shown.surface.visual, this.surface.visual) &&
+        same(shown.surface.priority, this.surface.priority) &&
+        same(shown.stampMask, this.stampMask)
+      ) {
+        ({ surface, stampMask } = next);
+        compositionBlocked = null;
+      }
+    }
     return {
+      refit,
       container: staged,
       changed: changes,
       logicParses,
@@ -1761,6 +1809,7 @@ export class Engine {
       composition,
       compositionAffected,
       surface,
+      stampMask,
       compositionBlocked,
       declaredScriptSize:
         this.adoptsDeclaredScriptSize &&
@@ -1867,6 +1916,42 @@ export class Engine {
     this.messageUpdatePending = false;
   }
 
+  /** A detached engine that ran the room's recorded loads, draws and stamps on these files. */
+  private redraw(container: GameContainer): Engine | null {
+    if (this.hostReplayOverflow) return null;
+    const copy = new Engine(container, SILENT_HOST, this.dictionary, {
+      profile: this.profile,
+      pcDisplay: this.pcDisplay,
+      replayBehavior: this.replayBehavior,
+      legacyRoomMemory: this.legacyRoomMemory,
+    });
+    copy.priorityBase = this.priorityBase;
+    try {
+      copy.replaySequence([], this.hostReplay, true);
+      return copy;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Actors on a VIEW whose loops or cels changed take a cel it has, at its new size. */
+  private refitObjects(num: number): void {
+    const view = this.views.get(num)!;
+    for (const o of this.objects) {
+      if (!o.active || o.view !== num) continue;
+      if (o.loop >= view.loops.length) o.loop = 0;
+      const cels = view.loops[o.loop]?.cels.length ?? 0;
+      if (o.cel >= cels) o.cel = 0;
+      const cel = readViewCel(view, o.loop, o.cel);
+      const resized = cel?.width !== o.width || cel.height !== o.height;
+      if (!resized && o.loopCount === view.loops.length && o.celCount === cels) continue;
+      if (this.profile.packedViewLoopHeader) selectViewCel(view, o.loop, o.cel);
+      this.updateCelSize(o, resized);
+      // The screen shows the new cel at once, so its next erase restores that rectangle.
+      if (o.drawnWidth > 0) this.stampDrawn(o);
+    }
+  }
+
   /** Whether entering the room again on the staged files draws its whole picture. */
   private entryRedraws(staged: StagedPreviewUpdate): boolean {
     try {
@@ -1881,25 +1966,14 @@ export class Engine {
         null,
         this.amigaRegion,
       );
-      const trial = new Engine(
-        this.container,
-        {
-          print() {},
-          displayAt() {},
-          statusLine() {},
-          takeInputLine: () => null,
-          takeKeys: () => [],
-        },
-        this.dictionary,
-        {
-          profile: this.profile,
-          amigaRegion: this.amigaRegion,
-          pcDisplay: this.pcDisplay,
-          adoptDeclaredScriptSize: this.adoptsDeclaredScriptSize,
-          replayBehavior: this.replayBehavior,
-          legacyRoomMemory: this.legacyRoomMemory,
-        },
-      );
+      const trial = new Engine(this.container, SILENT_HOST, this.dictionary, {
+        profile: this.profile,
+        amigaRegion: this.amigaRegion,
+        pcDisplay: this.pcDisplay,
+        adoptDeclaredScriptSize: this.adoptsDeclaredScriptSize,
+        replayBehavior: this.replayBehavior,
+        legacyRoomMemory: this.legacyRoomMemory,
+      });
       // Never call the live prepareRoom hook from a speculative entry: it
       // may start authoring or write resources. An entry that needs a missing
       // room therefore fails this trial and asks for a restart.
@@ -1958,7 +2032,12 @@ export class Engine {
             reason: `logic ${change.num} holds a nonzero scan.start resume offset`,
           };
         }
-      } else if (change.kind === "view" && this.views.has(change.num) && !roomReentry) {
+      } else if (
+        change.kind === "view" &&
+        this.views.has(change.num) &&
+        !staged.refit &&
+        !roomReentry
+      ) {
         const stagedView = staged.viewParses.get(change.num);
         const loadedView = this.views.get(change.num);
         if (stagedView === undefined || loadedView === undefined) continue;
@@ -2019,6 +2098,7 @@ export class Engine {
             change.num,
             this.pcDisplay === "cga-rgb" ? this.parseLoadedView(change.newPayload) : parsed,
           );
+          if (staged.refit) this.refitObjects(change.num);
           this.presentationDirty = true;
         }
       } else if (change.kind === "sound") {
@@ -2038,7 +2118,8 @@ export class Engine {
     if (staged.surface !== null) {
       this.surface.visual.set(staged.surface.visual);
       // A recomposed picture carries no add.to.pic stamps (previewPictureComposition.ts).
-      this.stampMask.fill(0);
+      if (staged.stampMask !== null) this.stampMask.set(staged.stampMask);
+      else this.stampMask.fill(0);
       this.surface.priority.set(staged.surface.priority);
       this.presentationDirty = true;
     }
@@ -5272,28 +5353,13 @@ export class Engine {
     // Run the same restore against disposable state and a silent host first.
     // This validates both packet grammar and referenced resources before the
     // live engine or host sees any mutation, without a second replay parser.
-    const candidate = new Engine(
-      this.container,
-      {
-        print() {},
-        displayAt() {},
-        statusLine() {},
-        takeInputLine() {
-          return null;
-        },
-        takeKeys() {
-          return [];
-        },
-      },
-      this.dictionary,
-      {
-        profile: this.profile,
-        pcDisplay: this.pcDisplay,
-        adoptDeclaredScriptSize: this.adoptsDeclaredScriptSize,
-        replayBehavior: this.replayBehavior,
-        legacyRoomMemory: this.legacyRoomMemory,
-      },
-    );
+    const candidate = new Engine(this.container, SILENT_HOST, this.dictionary, {
+      profile: this.profile,
+      pcDisplay: this.pcDisplay,
+      adoptDeclaredScriptSize: this.adoptsDeclaredScriptSize,
+      replayBehavior: this.replayBehavior,
+      legacyRoomMemory: this.legacyRoomMemory,
+    });
     try {
       candidate.applyRestore(image, screen);
     } catch (e) {
@@ -6103,6 +6169,10 @@ export class Engine {
   /** Record what the cel covers from this draw on: text written later lies on top of it. */
   private stampDraw(o: ScreenObject): void {
     o.drawSeq = this.text.seq;
+    this.stampDrawn(o);
+  }
+
+  private stampDrawn(o: ScreenObject): void {
     o.drawnX = o.x;
     o.drawnY = o.y;
     o.drawnWidth = o.width;

@@ -227,10 +227,7 @@ test("stopped edits keep the running source, value edits and watches inspect MAI
   await expect.poll(async () => (await textHook(page)).rows.join("\n")).toMatch(/sunny\s+clearing/);
   await page.keyboard.press("Control+`");
   await page.keyboard.press("Enter");
-  await page.getByTestId("workspace-update-menu").click();
-  const keep = page.getByRole("menuitem", { name: "Update and keep playing", exact: true });
-  await expect(keep).toBeVisible();
-  await keep.click();
+  await page.getByTestId("workspace-update").click();
   await expect(page.getByTestId("workspace-pending")).toBeHidden();
   await expect(page.getByRole("button", { name: "Show running source", exact: true })).toHaveCount(
     0,

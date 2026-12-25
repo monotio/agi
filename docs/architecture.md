@@ -102,8 +102,10 @@ compatible profile. An older position stays intact; Play and Create offer Start
 the latest version. Play publishes progress under the current tab's writer generation.
 The newest tab takes control, and each physical progress or slot write checks that generation.
 Create captures the Play moment before it executes and uses temporary progress and save slots.
-From my game, Back and returning to Play adopt that moment on the current files.
-A changed resource that prevents exact return offers Restart.
+From my game, Back and returning to Play open that moment on the files it was captured with, then
+take the current files where it stands. Play starts the room again when the changes show only there,
+and a room that cannot take the files where it stands starts again too. A removed part that the
+moment still needs, or another interpreter profile, offers Restart.
 On upgrade from 1.1, supported legacy progress loads automatically into the
 current physical storage identity. Autosaves, slots and maps use project lifetime
 or installed-release identities; the current resume pointer is `resumeTarget`.
@@ -267,7 +269,7 @@ runs apply the same merge to the Agent's proposed tests first.
 3. `useStudioDraft.ts` applies it as an edit operation (`src/studio/editOperations.ts`), which rewrites the source; several selected items take a batch (`applyEdits`), checked and undone as one edit.
 4. `compileEditDocument` (`src/studio/editValidation.ts`) compiles the source to bytes and decoded planes.
 5. `checkStudioEdit` (`studioLocks.ts`) checks the decoded pixels against the lens's locks (`validateEdit` in `editValidation.ts`, with the lens locks from `lensRules.ts`). What an accepted edit changes in other items' output, such as a fill that pours differently around a moved outline, is reported as a side effect (`src/studio/sideEffects.ts`), not refused; AI proposals report theirs the same way.
-6. A completed gesture emits its edited document to `studio/workspace/CreateWorkspace.vue` and saves a per-part draft through `projectPartDrafts.ts`. The editor previews the draft while MAIN keeps the last update. Update and restart submits all changed parts together through `project/projectSession.ts`, which validates the complete candidate, admits it at a safe boundary, records one History step and saves it conditionally.
+6. A completed gesture emits its edited document to `studio/workspace/CreateWorkspace.vue` and saves a per-part draft through `projectPartDrafts.ts`. The editor previews the draft while MAIN keeps the last update. Update submits all changed parts together through `project/projectSession.ts`, which validates the complete candidate, admits it at a safe boundary, records one History step and saves it conditionally.
 
 **An image becomes project art**
 
@@ -291,7 +293,7 @@ boxes connected figures across sheet gaps and derives cel width from one height.
 `src/creative/imageCelGeometry.ts` owns pixel snapping, bounded drawing,
 linked edge resizing, unlinking, ordering and loop assignment. The sheet editor
 asks before replacing edited boxes and renders thumbnails from prepared cels.
-The marks stay local until Add cels stages the VIEW. Update and restart submits the proposal. Editing a mirror loop gives it independent cels while
+The marks stay local until Add cels stages the VIEW. Update submits the proposal. Editing a mirror loop gives it independent cels while
 preserving its displayed frames.
 
 **A LOGIC edit becomes a saved project**
@@ -303,9 +305,13 @@ the edited part after a short pause and journals pending writes for recovery. Ea
 stored edit records the part it was typed over, so an edit whose part the game
 left alone stays ordinary, and a part both changed is combined or waits for the
 creator's choice.
-Invalid source remains a draft while the admitted game runs. Update and restart sends the changed parts together through `ProjectSession`
-admission, adds one History step, and launches the open room. Its menu offers
-Update and keep playing at a message or completed cycle boundary. Every editor shares the same update and history owner.
+Invalid source remains a draft while the admitted game runs. Update sends the changed parts together through `ProjectSession`
+admission and adds one History step. The worker compares two hidden arrivals in the running room
+(`app/src/worker/roomArrival.ts`), one on the new files and one that takes them after its first cycle.
+When both show, sound and set the same, the running game takes the files at its next message or
+completed cycle; otherwise, or when it cannot tell, the room starts again. Undo, Redo, Restore and
+an Agent change choose the same way. Any change that goes into a game that stopped on an error starts
+its room again. Every editor shares the same update and history owner.
 
 **Where authority lives.** Each of these is a check in code:
 
@@ -322,7 +328,7 @@ Update and keep playing at a message or completed cycle boundary. Every editor s
 - `editValidation.ts` checks Studio gestures by their decoded pixels. Workspace agent changes use `src/authoring/projectAgentCandidate.ts` to validate complete coordinated documents and native resources; `src/studio/agentScope.ts` holds a proposal for a selection to that selection.
 - `src/agent/projectInspection.ts` reads a detached native image for agent inspection, with resource-local failures and no candidate or admission capability. Exact document reads carry draft identity; native reads retain resource evidence origins and add the selected profile and resource revision. Admitted metadata accompanies live bytes only when their resource identities match. Agent inspection withholds authored world intent, retains pending reviews on interruption, and saves conversations through the ordinary ownership and storage checks.
 - `project/projectTransaction.ts` owns saved, installed and current: the base an edit was made from, what storage holds, and what the running game confirmed it installed. It refuses an AI turn, and a write without an open `ProjectSession` (a room built during Play, a chat), as stale unless storage still holds its base; a session's commits and an autosave check theirs as they are written (`gameStorage.ts`). Only an acknowledged install moves the booted game forward.
-- `project/projectSession.ts` owns Create’s current documents, diagnostics, live admission, autosave and History. Workspace editors store per-part drafts. Update and restart submits their complete change set; approved agent changes submit through the same admission pipeline. Apply takes a validated coordinated change set; while **Apply changes automatically** is on (`settings/autoApply.ts`, a browser setting that starts on), each valid proposal is recorded immediately. It waits for Apply when it edits a stored test, changes a part whose unsaved edit clashes or still waits for a choice, was made for a project that changed since, or has an uncertain result: a follow-up that failed or had a failing step, a continued task whose parts had changed, or anything after a change that waits; a step that failed and was corrected in the first request holds nothing. Chat checkpoints identify the change and its preceding History commit.
+- `project/projectSession.ts` owns Create’s current documents, diagnostics, live admission, autosave and History. Workspace editors store per-part drafts. Update submits their complete change set; approved agent changes submit through the same admission pipeline. Apply takes a validated coordinated change set; while **Apply changes automatically** is on (`settings/autoApply.ts`, a browser setting that starts on), each valid proposal is recorded immediately. It waits for Apply when it edits a stored test, changes a part whose unsaved edit clashes or still waits for a choice, was made for a project that changed since, or has an uncertain result: a follow-up that failed or had a failing step, a continued task whose parts had changed, or anything after a change that waits; a step that failed and was corrected in the first request holds nothing. Chat checkpoints identify the change and its preceding History commit.
 - The logic assembler and the container writer are the validators of last resort.
 
 Two words carry more than one meaning. `prepareRoom` is the engine's host hook,

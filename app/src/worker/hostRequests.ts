@@ -29,10 +29,9 @@ export function commitRoomReentry(
   ctx: WorkerContext,
   engine: Engine,
   plan: PreviewUpdatePlan,
-  segment: "continue" | "resume" | "replacement",
+  segment: "continue" | "resume",
   beforeEntry?: () => void,
 ): PreviewUpdateResult {
-  if (segment === "replacement") return engine.commitRoomReentry(plan, beforeEntry);
   return engine.commitRoomReentry(plan, () => {
     beginRoomReentry(ctx);
     if (segment === "resume") ctx.fns.historyEnd("resume");
@@ -62,7 +61,7 @@ export function restartInSegment(
   if (engine.vars[V_EDGE] !== 0 || ctx.run.cycle.stopped !== null) return null;
   const files = openContainer(image.files, { profile: engine.profile });
   if (!Number.isInteger(room) || files.getResource("logic", room) === null) return null;
-  const plan = engine.preparePreviewUpdate(image);
+  const plan = engine.preparePreviewUpdate(image, { refit: true });
   return engine.previewGoesInNow(plan) ? { room, plan } : null;
 }
 

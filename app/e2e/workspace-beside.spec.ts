@@ -123,7 +123,7 @@ test("the game's bar names the room whole beside a part and the Agent on a lapto
     ["room:2:picture:2", "Garden", 2],
   ] as const) {
     await page.getByTestId(`part-${part}`).click();
-    await expect(play).toContainText(name);
+    await expect(play).toHaveAccessibleName(new RegExp(name));
     await play.click();
     await expect.poll(async () => (await textHook(page)).room).toBe(room);
   }

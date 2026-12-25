@@ -568,9 +568,10 @@ export function openHistoryDrive(
       case "projectImage": {
         ctx.boot.project = image.project()!;
         const files = image.files();
-        const result = engine!.commitPreviewUpdate(engine!.preparePreviewUpdate({ files }), {
-          messageWaiting: true,
-        });
+        const result = engine!.commitPreviewUpdate(
+          engine!.preparePreviewUpdate({ files }, { refit: true }),
+          { messageWaiting: true },
+        );
         if (result.status !== "committed" && result.status !== "unchanged")
           throw new Error(`Recorded project image refused: ${result.status}`);
         ctx.boot.currentBootFiles = new Map(engine!.containerFiles);

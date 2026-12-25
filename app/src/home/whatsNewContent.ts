@@ -55,7 +55,7 @@ export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlight[] = [
     date: "2026-12-25",
     title: "Release 1.3.6",
     intro:
-      "Version 1.3.6 keeps you building. The game goes on while you change it, and fewer questions stand in the way.",
+      "Version 1.3.6 keeps you building. The game keeps running while you change it, and fewer questions stand in the way.",
     releaseUrl: "https://github.com/monotio/agi/releases/tag/v1.3.6",
     items: [
       {
@@ -67,7 +67,7 @@ export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlight[] = [
       {
         id: "one-undo",
         title: "One Undo for everything",
-        body: "Undo takes back the latest step, whether you or the Agent made it. That is why deleting a room or a part no longer asks first.",
+        body: "Undo takes back the latest step, whether you or the Agent made it. It also brings back a room or a part you deleted.",
       },
       {
         id: "agent-applies",

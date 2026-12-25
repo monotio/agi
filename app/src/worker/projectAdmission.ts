@@ -24,10 +24,15 @@ import { prepareProjectRestart } from "../../../src/runtime/projectRestart.ts";
 import { commitRoomReentry, restartInSegment } from "./hostRequests.ts";
 import { UnbuiltRoomError } from "./gameStop.ts";
 import { enterCreateRun } from "./resumePoint.ts";
-import { roomResourcesChanged } from "./roomChange.ts";
+import { compareRoomStart } from "./roomArrival.ts";
 import { installProjectRestart } from "./projectRestart.ts";
 import { detachedHost } from "./runSession.ts";
-import { prepareRoomLaunch, runRoomLaunch, type PreparedRoomLaunch } from "./roomLaunch.ts";
+import {
+  prepareRoomLaunch,
+  runRoomLaunch,
+  type PreparedRoomLaunch,
+  type RoomLaunchRequest,
+} from "./roomLaunch.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
 import type { PreviewPreparedSession } from "./debuggerState.ts";
 import type { Engine } from "../../../src/runtime/engine.ts";
@@ -697,26 +702,47 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       return;
     }
 
-    if (msg.launch && msg.mode !== "reenter") {
+    const ordinary = msg.mode === undefined && ctx.run.projectAdmission === lane;
+    if (msg.launch && msg.mode !== "reenter" && !ordinary) {
       settleRefused("Update and launch needs room-entry admission.");
       return;
     }
+    const room = engine.vars[0]!;
+    const roomStays =
+      openContainer(candidate.files, { profile }).getResource("logic", room) !== null;
     const removedCurrentRoom =
-      msg.mode === "reenter" &&
+      !roomStays &&
       openContainer(engine.containerFiles, { profile: engine.profile }).getResource(
         "logic",
-        engine.vars[0]!,
-      ) !== null &&
-      openContainer(candidate.files, { profile }).getResource("logic", engine.vars[0]!) === null;
-    const image =
-      candidate.profile === undefined
-        ? { files: candidate.files }
-        : { files: candidate.files, profile: candidate.profile };
-    const recorded =
-      msg.launch && !removedCurrentRoom && ctx.run.projectAdmission === lane
-        ? restartInSegment(ctx, engine, msg.launch, image)
-        : null;
-    if (msg.mode === "restart" || (msg.launch && !recorded) || removedCurrentRoom) {
+        room,
+      ) !== null;
+    // An ordinary update goes in where the game stands when its room starts the same on the new
+    // files, and starts the room again when it does not. A question waits for its answer first.
+    // A game that stopped has nothing to keep going: every change starts its room again.
+    const image = {
+      files: candidate.files,
+      ...(candidate.profile === undefined ? {} : { profile: candidate.profile }),
+    };
+    const stopped = ctx.run.cycle.stopped !== null && ctx.run.projectAdmission === lane;
+    const asked = engine.hostInteractionPending && !engine.awaitingKey;
+    const keeping =
+      ordinary && !launchMetadataOnly ? engine.preparePreviewUpdate(image, { refit: true }) : null;
+    const startsAgain = stopped
+      ? roomStays && !launchMetadataOnly
+      : keeping !== null &&
+        !(
+          engine.previewKeepsMoment(keeping) &&
+          (asked ||
+            engine.roomEntryPending ||
+            compareRoomStart(
+              engine,
+              candidate.files,
+              ctx.boot.selectedSoundDevice,
+              ctx.run.rng.word,
+            ) === "same")
+        );
+    /** Replace the run: the whole game, or the room of a launch, on the new files. */
+    const replaceRunWith = (request: RoomLaunchRequest | null): void => {
       let replacement;
       let launch: PreparedRoomLaunch | undefined;
       let debugSession: PreviewPreparedSession | undefined;
@@ -727,14 +753,8 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       };
       const facade = detachedHost(ctx);
       try {
-        if (msg.launch || removedCurrentRoom) {
-          launch = prepareRoomLaunch(
-            ctx,
-            msg.launch ?? { room: engine.vars[0]!, beginning: true },
-            candidate.files,
-            profile,
-            authority,
-          );
+        if (request) {
+          launch = prepareRoomLaunch(ctx, request, candidate.files, profile, authority);
           replacement = launch.engine;
           debugSession = launch.debugSession;
         } else {
@@ -809,6 +829,21 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
         patchGeneration: replacement.patchGeneration,
         replacementRunToken: next.runToken,
       });
+    };
+    // Undo, the Agent and Change number name no room, so a stopped game starts the one it is in.
+    const launch =
+      msg.launch ?? (stopped && startsAgain ? { room, beginning: room === 0 } : undefined);
+    const launches = launch && (msg.mode === "reenter" || (startsAgain && !asked));
+    const recorded =
+      launches && !removedCurrentRoom && ctx.run.projectAdmission === lane
+        ? restartInSegment(ctx, engine, launch, image)
+        : null;
+    if (
+      msg.mode === "restart" ||
+      (launches && !recorded) ||
+      (msg.mode === "reenter" && removedCurrentRoom)
+    ) {
+      replaceRunWith(msg.mode === "restart" ? null : (launch ?? { room, beginning: true }));
       return;
     }
 
@@ -853,7 +888,9 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
     // broke.
     let plan: PreviewUpdatePlan;
     try {
-      plan = recorded?.plan ?? engine.preparePreviewUpdate(image);
+      plan =
+        recorded?.plan ??
+        (keeping !== null && !startsAgain ? keeping : engine.preparePreviewUpdate(image));
     } catch (error) {
       settleRefused(
         `preview staging failed: ${String(error instanceof Error ? error.message : error)}`,
@@ -871,28 +908,16 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       );
       return;
     }
-    const explicitReentry =
-      (msg.mode === "reenter" && !recorded) ||
-      (msg.mode === undefined &&
-        !launchMetadataOnly &&
-        ctx.run.projectAdmission === lane &&
-        engine.continuationPending &&
-        (engine.modalKind === "print" || engine.awaitingKey));
-    const liveApply =
-      !explicitReentry &&
-      msg.mode === undefined &&
-      !launchMetadataOnly &&
-      ctx.run.projectAdmission === lane;
-    const needsReentry = liveApply && engine.previewNeedsRoomReentry(plan);
     // Applied changes to the room's own parts show through one admitted entry.
-    // A room entry already waiting to run picks up the new bytes by itself.
-    const roomReentry =
-      explicitReentry ||
-      needsReentry ||
-      (liveApply &&
-        !engine.roomEntryPending &&
-        roomResourcesChanged(engine, engine.containerFiles, candidate.files));
-    const segment = explicitReentry || needsReentry ? "resume" : "continue";
+    const roomReentry = !recorded && (msg.mode === "reenter" || startsAgain);
+    // The timeline replays an entry after its image only where that image went in by itself.
+    const segment =
+      msg.mode === "reenter" ||
+      engine.modalKind === "print" ||
+      engine.awaitingKey ||
+      engine.previewNeedsRoomReentry(plan)
+        ? "resume"
+        : "continue";
     const recordImage = (nativeChanged: boolean) =>
       ctx.fns.historyRecord({
         kind: "projectImage",
@@ -920,7 +945,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
         : engine.commitPreviewUpdate(plan, {
             // Adoption publishes sources for bytes the room answer installed.
             sourceAuthorityChanged: sourceAuthorityChanged && !adoptingRoom && !launchMetadataOnly,
-            messageWaiting: msg.mode === "keep" || recorded !== null,
+            messageWaiting: msg.mode === "keep" || ordinary || recorded !== null,
           });
     const result = options.commitAtBoundary ? options.commitAtBoundary(commit) : commit();
 
@@ -1004,6 +1029,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       expected,
       current: projectAdmissionIdentity(ctx, liveLane()),
       patchGeneration: engine.patchGeneration,
+      ...(recorded ? { replacementRunToken: lane.runToken } : {}),
       ...(result.reason !== undefined ? { reason: result.reason } : {}),
     });
   }
