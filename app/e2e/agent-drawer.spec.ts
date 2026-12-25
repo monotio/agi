@@ -531,12 +531,21 @@ for (const boundary of ["reopened", "closed", "departed"] as const) {
 
 async function clickLogicLine(logic: ReturnType<Page["getByTestId"]>, line: number) {
   const number = logic.locator(".line-numbers", { hasText: new RegExp(`^${line}$`) }).first();
-  await expect(number).toBeVisible();
-  const [lineBox, linesBox] = await Promise.all([
-    number.boundingBox(),
-    logic.locator(".view-lines").boundingBox(),
-  ]);
-  await logic.page().mouse.click(linesBox!.x + 24, lineBox!.y + lineBox!.height / 2);
+  // The editor draws its lines anew while the Agent takes its place beside it.
+  let at = { x: 0, y: 0 };
+  await expect
+    .poll(async () => {
+      const [lineBox, linesBox] = await Promise.all([
+        number.boundingBox(),
+        logic.locator(".view-lines").boundingBox(),
+      ]);
+      if (!lineBox || !linesBox) return false;
+      const last = at;
+      at = { x: linesBox.x + 24, y: lineBox.y + lineBox.height / 2 };
+      return at.x === last.x && at.y === last.y;
+    })
+    .toBe(true);
+  await logic.page().mouse.click(at.x, at.y);
 }
 
 test("drawer initialization preserves a new editor focus @webkit-desktop", async ({ page }) => {
