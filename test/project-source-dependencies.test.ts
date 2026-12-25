@@ -23,14 +23,13 @@ test("source dependencies use real statement and predicate operands, including u
   ]);
   assert.deepEqual(result.syntaxDiagnostics, []);
   assert.deepEqual(result.unresolved, []);
-  assert.deepEqual(result.bindings, []);
   assert.equal(
     result.references.find((entry) => entry.command === "load.view")?.start,
     source.indexOf("load.view"),
   );
 });
 
-test("only consulted project bindings join the selection; local definitions and text do not", () => {
+test("a name counts as the part it stands for; local definitions win and text does not count", () => {
   const source =
     '#define local 12\nload.view(local); call(destination); print("load.view(unused)"); // call(unused);\nreturn;';
   const result = inspect(source, {
@@ -38,8 +37,7 @@ test("only consulted project bindings join the selection; local definitions and 
     destination: { num: 4 },
     unused: { num: 3 },
   });
-  assert.deepEqual(result.dependencies, ["bindings", "logic:4", "view:12"]);
-  assert.deepEqual(result.bindings, ["destination"]);
+  assert.deepEqual(result.dependencies, ["logic:4", "view:12"]);
   assert.equal(
     result.references.find((entry) => entry.command === "call")?.start,
     source.indexOf("call(destination)"),
@@ -61,10 +59,9 @@ test("variable resource and inventory targets remain unresolved, never variable-
   );
 });
 
-test("incomplete drafts retain valid references and flag missing binding context without claiming a complete graph", () => {
+test("unfinished source keeps its valid references and says that it is incomplete", () => {
   const result = inspect('load.view(3);\ncall(next_room);\nload.view(4);\nprint("unfinished');
-  assert.deepEqual(result.dependencies, ["bindings", "view:3", "view:4"]);
-  assert.deepEqual(result.bindings, ["next_room"]);
+  assert.deepEqual(result.dependencies, ["view:3", "view:4"]);
   assert.ok(result.syntaxDiagnostics.length >= 2);
   assert.ok(result.syntaxDiagnostics.every((entry) => entry.start >= 0));
 });

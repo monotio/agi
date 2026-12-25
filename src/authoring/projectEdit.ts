@@ -29,7 +29,6 @@ import { occupiedProjectNumbers } from "./projectRenumber.ts";
 import type { ResourceKind } from "../types.ts";
 import { inspectProjectReferences } from "./projectReferences.ts";
 import { inspectProjectRemoval, PROJECT_RESOURCE_KEY } from "./projectRemoval.ts";
-import { inspectProjectDocumentDependencies } from "./projectSelection.ts";
 import { createProjectLogicLanguageSnapshot } from "./projectLanguage.ts";
 import { projectDictionary } from "./projectLogicText.ts";
 import { projectDiagnosticRanges } from "./projectDiagnosticRange.ts";
@@ -72,7 +71,6 @@ export interface PreparedProjectEdit {
   /** Present only when the complete image is admissible. */
   readonly compiled: ProjectDocumentsCompile | undefined;
   readonly diagnostics: readonly ProjectEditDiagnostic[];
-  readonly dependencies: Readonly<Record<string, readonly string[]>>;
 }
 
 type ReferenceDiagnostic = ReturnType<typeof inspectProjectReferences>["diagnostics"][number];
@@ -149,7 +147,6 @@ export function prepareProjectEdit(input: {
       : [...new Set([...Object.keys(before), ...proposal.base.keys])]
           .filter((key) => PROJECT_RESOURCE_KEY.test(key) && documents[key] === undefined)
           .sort();
-  let dependencies: Readonly<Record<string, readonly string[]>> = Object.freeze({});
   const diagnostics: ProjectEditDiagnostic[] = [];
   let compiled: ProjectDocumentsCompile | undefined;
   try {
@@ -298,7 +295,6 @@ export function prepareProjectEdit(input: {
         }
       }
     }
-    dependencies = inspectProjectDocumentDependencies({ documents, profileId: input.profileId });
     const references = inspectProjectReferences({
       container: openContainer(compiled.files(), { profile }),
       profile,
@@ -330,20 +326,6 @@ export function prepareProjectEdit(input: {
         preExisting,
       });
     }
-    dependencies = Object.freeze(
-      Object.fromEntries(
-        [...new Set([...Object.keys(dependencies), ...Object.keys(references.dependencies)])]
-          .sort()
-          .map((key) => [
-            key,
-            Object.freeze(
-              [
-                ...new Set([...(dependencies[key] ?? []), ...(references.dependencies[key] ?? [])]),
-              ].sort(),
-            ),
-          ]),
-      ),
-    );
     const renumbering = input.policy.reviewedRenumbering;
     const reviewedMove =
       renumbering !== undefined &&
@@ -449,6 +431,5 @@ export function prepareProjectEdit(input: {
         : input.model.issueApplication(proposal, compiled),
     compiled,
     diagnostics: Object.freeze(diagnostics.map((diagnostic) => Object.freeze(diagnostic))),
-    dependencies,
   });
 }
