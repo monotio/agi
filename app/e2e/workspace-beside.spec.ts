@@ -4,6 +4,7 @@ import {
   isolateStorage,
   openGameOptions,
   openWorkspaceAgent,
+  savePlayProgress,
   surfaceBox,
   textHook,
   waitForRoom,
@@ -104,6 +105,38 @@ for (const [width, height, game, edit] of [
       .poll(async () => (await box(parts(page))).right - (await surfaceBox(page)).x)
       .toBeLessThanOrEqual(1);
   });
+
+test("the game's bar names the room whole beside a part and the Agent on a laptop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await starter(page);
+  // A visit offers the way back to a game that was played.
+  await savePlayProgress(page);
+  await parts(page).getByRole("button", { name: "Add a room", exact: true }).click();
+  await page.getByTestId("room-rename-input").fill("Garden");
+  await page.getByTestId("room-rename-input").press("Enter");
+  const play = page.getByTestId("workspace-update");
+  for (const [part, name, room] of [
+    ["room:2:picture:2", "Garden", 2],
+    ["room:1:picture:1", "Meadow", 1],
+    ["room:2:picture:2", "Garden", 2],
+  ] as const) {
+    await page.getByTestId(`part-${part}`).click();
+    await expect(play).toContainText(name);
+    await play.click();
+    await expect.poll(async () => (await textHook(page)).room).toBe(room);
+  }
+  await openWorkspaceAgent(page);
+  await expect(bar(page).getByRole("button", { name: "Back to Meadow" })).toBeVisible();
+  const room = bar(page).getByTestId("workspace-room");
+  await expect(room).toHaveText("Garden · Room 2");
+  expect(await room.evaluate((text) => text.scrollWidth - text.clientWidth)).toBe(0);
+  await expect(bar(page).getByTestId("workspace-game-keys")).toBeInViewport({ ratio: 1 });
+  // Two rows: the room with the way back, then the keys.
+  expect((await box(bar(page))).height).toBeLessThanOrEqual(68);
+  await reviewShot(page, "beside-agent-visit-1280");
+});
 
 test("the SOUND bar takes one row beside the game on a laptop", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
