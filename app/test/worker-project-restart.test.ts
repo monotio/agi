@@ -893,7 +893,9 @@ test("an Update whose room stops at its first command has still updated the game
   );
   try {
     const source = "if (isset(f5)) { random(77,77,v201); load.pic(v201); } return;";
-    const result = await f.session.update([{ key: "logic:1", content: source }], true, { room: 1 });
+    // A launch with a state of its own replaces the run, and the room starts within the Update.
+    const launch = { room: 1, state: {} };
+    const result = await f.session.update([{ key: "logic:1", content: source }], true, launch);
     assert.equal(result.status, "committed");
     assert.equal(f.session.model.capture().read("logic:1")?.content, source);
     const stops = f.messages.filter((message) => message.type === "error");
