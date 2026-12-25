@@ -9,7 +9,11 @@ import {
 } from "../../../src/agent/history.ts";
 import type { GameContainer } from "../../../src/types.ts";
 import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
-import { filesIdentical, stageDictionary } from "../../../src/runtime/previewAdmission.ts";
+import {
+  filesIdentical,
+  replacesPart,
+  stageDictionary,
+} from "../../../src/runtime/previewAdmission.ts";
 import { compareRoomStart, roomStartsAgain } from "./roomArrival.ts";
 import { detachedEngine, enterFrom, prepareRoomLaunch, runRoomLaunch } from "./roomLaunch.ts";
 import { detachedHost, replaceRun, type PreparedRun } from "./runSession.ts";
@@ -118,18 +122,30 @@ export function enterCreateRun(ctx: WorkerContext): void {
   ctx.previewVisitSerial++;
 }
 
-/** The moment that Play returns to follows a room that gets another number. */
+/**
+ * Rooms of the moment that Play returns to that have another number in these files. A version from
+ * before the change has the first number again.
+ */
+export function movedRooms(
+  progress: RunSession["progress"],
+  files: GameContainer,
+): Map<number, number> {
+  const has = (room: number) => files.hasResource("logic", room);
+  const rooms = progress.mode === "create" ? [...(progress.rooms ?? [])] : [];
+  return new Map(rooms.filter(([from, to]) => from !== to && (has(to) || !has(from))));
+}
+
+/** That moment follows a room that gets another number; `files` still have the old one. */
 export function followRooms(
   progress: RunSession["progress"],
   numbers: ReadonlyMap<number, number>,
+  files: GameContainer,
 ): void {
-  if (progress.mode !== "create") return;
-  const rooms = (progress.rooms ??= new Map());
+  if (progress.mode !== "create" || !numbers.size) return;
+  progress.rooms = movedRooms(progress, files);
   for (const [from, to] of numbers) {
-    const then = [...rooms].find(([, now]) => now === from)?.[0];
-    if (then === to) rooms.delete(to);
-    else if (then !== undefined || !rooms.has(from)) rooms.set(then ?? from, to);
-    if (progress.room === from) progress.room = to;
+    const first = [...progress.rooms].find(([, now]) => now === from)?.[0];
+    if (first !== undefined || !progress.rooms.has(from)) progress.rooms.set(first ?? from, to);
   }
 }
 
@@ -148,7 +164,7 @@ function removedPart(moment: Engine, current: GameContainer): string | undefined
 /**
  * Adopt the captured continuation on committed files, or an exact historical image. The moment
  * always opens on the files it was captured with; the committed files then go in where it stands.
- * For Play, a room that starts differently on them starts again; the result says so.
+ * A room that starts differently on them starts again; the result says so.
  */
 export function adoptResumePoint(
   ctx: WorkerContext,
@@ -249,20 +265,17 @@ export function adoptResumePoint(
   }
   let restarted = false;
   if (current && !cold) {
-    const { progress } = ctx.run;
-    const rooms = (progress.mode === "create" && progress.rooms) || new Map<number, number>();
+    const { containerFiles } = current;
+    const next = openContainer(containerFiles, { profile: current.profile });
+    const rooms = movedRooms(ctx.run.progress, next);
     const moved = rooms.get(candidate.vars[0]!);
     const room = moved ?? candidate.vars[0]!;
-    const { containerFiles } = current;
-    const container = openContainer(containerFiles, { profile: current.profile });
-    if (!container.getResource("logic", room)) throw new UnbuiltRoomError(room);
+    if (!next.getResource("logic", room)) throw new UnbuiltRoomError(room);
     const edited = !filesIdentical(candidate.containerFiles, containerFiles);
     const start =
       moved !== undefined
         ? "different"
-        : options.returnToPlay
-          ? compareRoomStart(candidate, containerFiles, boot.soundDevice, boot.rng, ctx.ports.now)
-          : "same";
+        : compareRoomStart(candidate, containerFiles, boot.soundDevice, boot.rng, ctx.ports.now);
     restarted = start !== "broken" && roomStartsAgain(start, candidate, containerFiles);
     if (edited && !restarted) {
       const taken = candidate.commitPreviewUpdate(
@@ -270,8 +283,9 @@ export function adoptResumePoint(
         { messageWaiting: true, anyWindow: true },
       );
       if (taken.status !== "committed") {
-        const removed = removedPart(candidate, container);
-        if (start === "broken" || (removed && !options.returnToPlay))
+        const removed = removedPart(candidate, next);
+        // In Create the room starts and its mistake is named there, or another room is visited.
+        if (options.returnToPlay ? start === "broken" : removed && !replacesPart(container, next))
           throw new Error(removed ?? "The room cannot start.");
         restarted = true;
       }

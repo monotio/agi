@@ -11,10 +11,12 @@ import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { createStarterProject } from "../../src/authoring/starterProject.ts";
 import { prepareGuidedPlaceEgo, type GuidedContext } from "../../src/authoring/guidedProject.ts";
 import { requireProjectId } from "../../src/gameIdentity.ts";
+import type { Engine } from "../../src/runtime/engine.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 import { buildSound } from "../../src/sound/build.ts";
 import { createWorkerContext } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
+import { createPlayHere } from "../src/worker/playHere.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
 import { createMainProjectAdmission } from "../src/engine/mainProjectAdmission.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
@@ -89,6 +91,7 @@ async function renumberFixture(
     now: () => now,
   });
   ctx.host = createEngineHost(ctx);
+  Object.assign(ctx.fns, createPlayHere(ctx));
   onWorkerMessage(ctx, {
     type: "boot",
     files: Object.fromEntries(compiled.files()),
@@ -151,7 +154,16 @@ async function renumberFixture(
     onWorkerMessage(ctx, { type, id: ++id });
     return messages.findLast((message) => "id" in message && message.id === id)!;
   };
-  return { ctx, session, messages, tick, ask, retry: () => retry() };
+  /** Create runs the moment that Play stands at, or leaves it for a room. */
+  const runs = (from: Pick<WorkerInbound & { type: "playHere" }, "launch" | "visit">, room = 1) => {
+    onWorkerMessage(ctx, { type: "playHere", id: ++id, room, x: 0, y: 0, ...from });
+    ctx.fns.stopTimers();
+    const reply = messages.findLast((message) => message.type === "playedHere");
+    assert.ok(reply?.type === "playedHere" && reply.ok, JSON.stringify(reply));
+    tick();
+    return reply.returnRoom;
+  };
+  return { ctx, session, messages, tick, ask, runs, retry: () => retry() };
 }
 
 /** Change number as its window sends it; says whether the room started again. */
@@ -217,11 +229,17 @@ test("a new number for a part that the room does not use leaves the running game
   }
 });
 
-for (const [kind, from, to, enter, documents] of [
+const IN_USE = [
   ["VIEW", 1, 0, DRAW_HERO, {}],
   ["PICTURE", 0, 1, "", {}],
   ["SOUND", 1, 0, "set(f9); load.sound(1); sound(1, f60);", SOUND_1],
-] as const)
+] as const;
+const partInUse = (engine: Engine, kind: (typeof IN_USE)[number][0]) =>
+  kind === "SOUND"
+    ? engine.captureReplayState(true).sound?.num
+    : engine.roomResources()[kind === "VIEW" ? "view" : "picture"][0];
+
+for (const [kind, from, to, enter, documents] of IN_USE)
   test(`a new number for a ${kind} in use starts the room again with it and keeps the game's state`, async () => {
     const fixture = await renumberFixture(
       `number-used-${kind.toLowerCase()}`,
@@ -231,12 +249,7 @@ for (const [kind, from, to, enter, documents] of [
       documents,
     );
     const { ctx, session } = fixture;
-    const used = () => {
-      const engine = ctx.run.engine!;
-      return kind === "SOUND"
-        ? engine.captureReplayState(true).sound?.num
-        : engine.roomResources()[kind === "VIEW" ? "view" : "picture"][0];
-    };
+    const used = () => partInUse(ctx.run.engine!, kind);
     try {
       assert.equal(used(), from);
       ctx.run.engine!.vars[120] = 5;
@@ -254,6 +267,136 @@ for (const [kind, from, to, enter, documents] of [
       ctx.fns.stopTimers();
     }
   });
+
+for (const [kind, from, to, enter, documents] of IN_USE)
+  test(`From my game, Back and Play start the room again when its ${kind} got a new number`, async () => {
+    const fixture = await renumberFixture(
+      `number-back-${kind.toLowerCase()}`,
+      ROOM_ENTRY(enter),
+      {},
+      undefined,
+      { "logic:2": ROOM_ENTRY(), ...documents },
+    );
+    const { ctx, session, ask, runs } = fixture;
+    const stands = () => {
+      const { vars } = ctx.run.engine!;
+      return [vars[0], vars[120], partInUse(ctx.run.engine!, kind)];
+    };
+    try {
+      ctx.run.engine!.vars[120] = 5;
+      assert.ok(ask("projectCreate").type === "projectCreated");
+      ctx.run.engine!.vars[120] = 6;
+      await renumber(fixture, `${kind.toLowerCase()}:${from}`, to);
+      runs({ launch: { fromMyGame: true } });
+      assert.deepEqual(stands(), [1, 5, to]);
+      runs({ visit: "start" }, 2);
+      assert.deepEqual(stands().slice(0, 2), [2, 5]);
+      runs({ visit: "back" });
+      assert.deepEqual(stands(), [1, 5, to]);
+      const played = ask("projectPlay");
+      ctx.fns.stopTimers();
+      assert.ok(played.type === "projectPlayed" && played.ok, JSON.stringify(played));
+      fixture.tick();
+      assert.deepEqual(stands(), [1, 5, to]);
+    } finally {
+      session.dispose();
+      ctx.fns.stopTimers();
+    }
+  });
+
+test("From my game and Back start the room again when a VIEW it loaded later got a new number", async () => {
+  const room = ROOM_ENTRY().replace("return;", "if (isset(f121)) { load.view(1); } return;");
+  const fixture = await renumberFixture("number-later", room, {}, undefined, {
+    "logic:2": ROOM_ENTRY(),
+  });
+  const { ctx, session, tick, ask, runs } = fixture;
+  try {
+    ctx.run.engine!.flags[121] = 1;
+    ctx.run.engine!.vars[120] = 5;
+    tick();
+    assert.ok(ask("projectCreate").type === "projectCreated");
+    await renumber(fixture, "view:1", 9);
+    for (const [from, at, stands] of [
+      [{ launch: { fromMyGame: true } }, 1, 1],
+      [{ visit: "start" }, 2, 2],
+      [{ visit: "back" }, 1, 1],
+    ] as const) {
+      runs(from, at);
+      assert.deepEqual([ctx.run.engine!.vars[0], ctx.run.engine!.vars[120]], [stands, 5]);
+    }
+  } finally {
+    session.dispose();
+    ctx.fns.stopTimers();
+  }
+});
+
+test("Create visits another room while a mistake keeps the game's own from starting", async () => {
+  const room = (line: string) =>
+    ROOM_ENTRY(line).replace("return;", "set.scan.start(); increment(v121); return;");
+  const fixture = await renumberFixture("visit-broken", room(""), {}, undefined, {
+    "logic:2": ROOM_ENTRY(),
+  });
+  const { ctx, session, ask, runs } = fixture;
+  try {
+    // Only the running game knows that this picture is missing.
+    ctx.run.engine!.vars[122] = 77;
+    assert.ok(ask("projectCreate").type === "projectCreated");
+    const edit = [{ key: "logic:1", content: room("load.pic(v122);") }];
+    assert.equal((await session.update(edit, false)).status, "committed");
+    runs({ visit: "start" }, 2);
+    assert.equal(ctx.run.engine!.vars[0], 2);
+    const played = ask("projectPlay");
+    assert.ok(played.type === "projectPlayed" && !played.ok, "Play says so and stays in Create");
+  } finally {
+    session.dispose();
+    ctx.fns.stopTimers();
+  }
+});
+
+test("Play's moment is in the room's first number again after History brings that back", async () => {
+  const fixture = await renumberFixture("number-restored", ROOM_ENTRY(), {}, undefined, {
+    inventory: ITEMS,
+  });
+  const { ctx, session, ask, runs } = fixture;
+  const { history } = session;
+  const add = async (room: number) => {
+    const added = [{ key: `logic:${room}`, content: "return;" }];
+    assert.equal((await session.update(added, false)).status, "committed");
+    ctx.fns.stopTimers();
+  };
+  const back = () => [
+    runs({ visit: "back" }),
+    ctx.run.engine!.vars[0],
+    itemRooms(ctx.run.engine!)[0],
+  ];
+  try {
+    assert.ok(ask("projectCreate").type === "projectCreated");
+    const first = history.capture().cursor!;
+    await renumber(fixture, "logic:1", 9);
+    assert.deepEqual(back(), [9, 9, 9]);
+    await add(2);
+    const step = async (taken: Promise<unknown>) => {
+      await taken;
+      if (session.pendingRestart) await session.restartWithChanges();
+      ctx.fns.stopTimers();
+    };
+    await step(session.restore(first));
+    assert.deepEqual(back(), [1, 1, 1]);
+    await step(session.undo());
+    assert.deepEqual(back(), [9, 9, 9], "the number is not forgotten");
+    await step(session.redo());
+    await renumber(fixture, "logic:1", 5);
+    await add(9);
+    assert.deepEqual(back(), [5, 5, 5], "a later number counts, not the one that was taken back");
+    const played = ask("projectPlay");
+    ctx.fns.stopTimers();
+    assert.ok(played.type === "projectPlayed" && played.ok, JSON.stringify(played));
+    assert.equal(ctx.run.engine!.vars[0], 5);
+  } finally {
+    session.dispose();
+    ctx.fns.stopTimers();
+  }
+});
 
 for (const waiting of ["", 'print("Hello");'])
   test(`a new number for the room the hero stands in starts that room again under it${waiting ? ", also while a message waits" : ""}`, async () => {

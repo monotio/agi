@@ -7,13 +7,13 @@
 import { openContainer } from "../../../src/container/container.ts";
 import { placeEgo, playHereProblem } from "../../../src/runtime/playHere.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
-import { adoptResumePoint, enterCreateRun } from "./resumePoint.ts";
+import { adoptResumePoint, enterCreateRun, movedRooms } from "./resumePoint.ts";
 import { launchRoom } from "./roomLaunch.ts";
 
 export function createPlayHere(ctx: WorkerContext) {
   function onPlayHere(msg: Inbound<"playHere">): void {
     const reply = (ok: boolean, refusal?: string | ReturnType<typeof launchRoom>): void => {
-      const engine = ctx.run.engine;
+      const { engine, progress } = ctx.run;
       const ego = engine?.screenObjects[0];
       ctx.ports.control({
         type: "playedHere",
@@ -23,10 +23,17 @@ export function createPlayHere(ctx: WorkerContext) {
         x: ego?.x ?? 0,
         y: ego?.y ?? 0,
         ...(typeof refusal === "string" ? { reason: refusal } : refusal),
-        ...(ctx.run.progress.mode === "create" &&
-        ctx.run.progress.returnPoint.image !== undefined &&
+        ...(engine &&
+        progress.mode === "create" &&
+        progress.returnPoint.image !== undefined &&
         (msg.visit || msg.launch)
-          ? { returnRoom: ctx.run.progress.room }
+          ? {
+              returnRoom:
+                movedRooms(
+                  progress,
+                  openContainer(engine.containerFiles, { profile: engine.profile }),
+                ).get(progress.room) ?? progress.room,
+            }
           : {}),
       });
     };
