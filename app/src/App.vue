@@ -1124,16 +1124,19 @@ watch(
           </template>
           <template #screen-notes>
             <StartOverNote />
-            <UiToast
-              v-if="state.checkpointProblem && !creating"
-              tone="warn"
-              data-testid="checkpoint-notice"
-            >
-              {{ state.checkpointProblem }}
-            </UiToast>
-            <UiToast v-if="state.entryProblem" tone="warn" data-testid="entry-notice">
-              {{ state.entryProblem }}
-            </UiToast>
+            <!-- While Exit asks about unsaved work, its question stands in for these. -->
+            <template v-if="!workspaceEditor.exitRefusal.value">
+              <UiToast
+                v-if="state.checkpointProblem && !creating"
+                tone="warn"
+                data-testid="checkpoint-notice"
+              >
+                {{ state.checkpointProblem }}
+              </UiToast>
+              <UiToast v-if="state.entryProblem" tone="warn" data-testid="entry-notice">
+                {{ state.entryProblem }}
+              </UiToast>
+            </template>
             <OtherTabNotice v-if="state.otherTab && playAreaShown" />
             <UiToast
               v-if="state.returnNote !== null && !creating"

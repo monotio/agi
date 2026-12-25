@@ -29,6 +29,7 @@ import { useShell } from "./useShell.ts";
 import { useStudioLauncher } from "./useStudioLauncher.ts";
 import type { DownloadKind } from "../library/downloadName.ts";
 import { useGameLibrary } from "../library/useGameLibrary.ts";
+import { NEVER_SAVED_MESSAGE } from "../project/projectTransaction.ts";
 import { getCachedGameMeta } from "../project/gameStorage.ts";
 import { lessonCatalogId, lessonSetFor } from "../lessons/registry.ts";
 import type { LessonSet, StudioLesson } from "../lessons/types.ts";
@@ -278,14 +279,20 @@ async function onEjectGame(
     );
   } catch (error) {
     // Only the timeline is still owed: its own question, not a refusal.
-    if (error instanceof HistoryUnsavedError) historyExit.value = true;
-    else ejectRefusal.value = String(error).replace(/^Error: /, "");
+    historyExit.value = error instanceof HistoryUnsavedError;
+    ejectRefusal.value = historyExit.value ? "" : String(error).replace(/^Error: /, "");
   } finally {
     ejectBusy.value = false;
   }
 }
 bridge.leaveGame = () => void onEjectGame();
+/**
+ * Exit's question about work that is not saved. While it stands it is the one message about that
+ * work: a notice whose ways out it holds steps back, and returns with Cancel.
+ */
 const ejectRefusal = ref<string>("");
+/** Only this page has the game, so leaving loses all of it. */
+const neverSaved = computed(() => state.projectRemoved === NEVER_SAVED_MESSAGE);
 watch(ejectRefusal, (message) => {
   workspaceEditor.exitRefusal.value = message.length > 0;
 });
@@ -576,8 +583,14 @@ async function onRecordSave(): Promise<void> {
       <p>{{ exportRefusal }}</p>
     </div>
     <div v-if="ejectRefusal" class="export-refusal" data-testid="eject-refusal" role="alert">
-      <p>{{ ejectRefusal }}</p>
-      <p>Discard and exit removes pending edits and unsaved play progress.</p>
+      <template v-if="neverSaved">
+        <p>Browser storage could not save latest progress. Download this new game to keep it.</p>
+        <p>Discard and exit removes the game.</p>
+      </template>
+      <template v-else>
+        <p>{{ ejectRefusal }}</p>
+        <p>Discard and exit removes pending edits and unsaved play progress.</p>
+      </template>
       <div class="notice-actions">
         <UiButton
           variant="primary"
@@ -688,7 +701,7 @@ async function onRecordSave(): Promise<void> {
       </template>
     </div>
     <div
-      v-else-if="state.historyUnsaved || state.historyRetry"
+      v-else-if="(state.historyUnsaved || state.historyRetry) && !ejectRefusal && !historyStartOver"
       class="history-unsaved"
       data-testid="history-unsaved"
       role="status"
