@@ -110,14 +110,16 @@ export type FollowResult =
         readonly item: string;
         readonly reason: string;
       }[];
+      /** Why each rule that could not move with its item stays where it is. */
+      readonly stayed: readonly string[];
     }
   | { readonly ok: false; readonly error: string };
 
 /**
  * Move every rule bound to an item of the edited picture by that item's
  * translation, through the same moveRegionBox edit the UI uses, and assemble
- * the result. Refuses — so the whole commit can be refused — when a bound rule
- * is native or its box would leave the picture.
+ * the result. A bound rule that is native or whose box would leave the picture
+ * stays where it is, and `stayed` says why; the others still move.
  */
 export function followPictureEdit(
   logic: LogicDocument,
@@ -139,6 +141,7 @@ export function followPictureEdit(
   }
   const moved: { rule: string; item: string; dx: number; dy: number }[] = [];
   const detached: { rule: string; item: string; reason: string }[] = [];
+  const stayed: string[] = [];
   for (const { rule, model } of readRules(logic, {
     messages,
     bindings: session.authoring.bindings,
@@ -159,22 +162,22 @@ export function followPictureEdit(
     }
     const { dx, dy } = translation;
     if (dx === 0 && dy === 0) continue;
-    if (model === "native")
-      return {
-        ok: false,
-        error: `Rule '${rule.id}' follows '${item}' but is written directly in the room's LOGIC; move its box in the LOGIC text.`,
-      };
+    if (model === "native") {
+      stayed.push(
+        `Rule '${rule.id}' follows '${item}' but is written directly in the room's LOGIC; move its box in the LOGIC text.`,
+      );
+      continue;
+    }
     const box = ruleBox(model);
     if (box === null) {
       detached.push({ rule: rule.id, item, reason: "an edge exit has no box to move" });
       continue;
     }
     const next = { x1: box.x1 + dx, y1: box.y1 + dy, x2: box.x2 + dx, y2: box.y2 + dy };
-    if (next.x1 < 0 || next.y1 < 0 || next.x2 > 159 || next.y2 > 167)
-      return {
-        ok: false,
-        error: `Moving '${item}' by ${dx},${dy} would put rule '${rule.id}' off the picture.`,
-      };
+    if (next.x1 < 0 || next.y1 < 0 || next.x2 > 159 || next.y2 > 167) {
+      stayed.push(`Moving '${item}' by ${dx},${dy} would put rule '${rule.id}' off the picture.`);
+      continue;
+    }
     const result = applyRuleEdit(
       document,
       { op: "moveRegionBox", id: rule.id, box: next },
@@ -184,5 +187,5 @@ export function followPictureEdit(
     ({ document, source, bytes } = result);
     moved.push({ rule: rule.id, item, dx, dy });
   }
-  return { ok: true, document, source, bytes, moved, detached };
+  return { ok: true, document, source, bytes, moved, detached, stayed };
 }

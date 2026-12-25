@@ -394,6 +394,7 @@ function walkRig(
     sources: { logics: [[1, ROOM_1]] },
   });
   const kept = parsePictureDocument(PICTURE).document;
+  const settled = shallowRef<PictureDocument>(kept);
   const shown = shallowRef<PictureDocument>(kept);
   const notices: StudioNotice[] = [];
   const runs: RouteWorkerInbound[] = [];
@@ -418,7 +419,7 @@ function walkRig(
       files: () => files,
       profile: () => DEFAULT_V2_PROFILE,
       pictureNumber: () => 1,
-      savedPicture: () => kept,
+      settledPicture: () => settled.value,
       shownPicture: () => shown.value,
       pictureBytes: () => compileEditDocument(shown.value, DEFAULT_V2_PROFILE).bytes,
       priority: () => compileEditDocument(shown.value, DEFAULT_V2_PROFILE).priority,
@@ -438,7 +439,8 @@ function walkRig(
     });
     return { logic, walk };
   })!;
-  return { ...made, base, source, files, kept, shown, notices, runs, stop: () => scope.stop() };
+  const stop = () => scope.stop();
+  return { ...made, base, source, files, kept, settled, shown, notices, runs, stop };
 }
 
 describe("the room logic draft", () => {
@@ -543,7 +545,7 @@ describe("the room logic draft", () => {
     assert.deepEqual(walk.selectedDoor.value?.box, { x1: 102, y1: 124, x2: 113, y2: 130 });
     assert.match(logic.source.value, /posn\(o0, 122, 124, 133, 130\)/, "stored unmoved");
     const keep = logic.forCommit(rig.kept, moved.document);
-    assert.ok(keep.ok && "bytes" in keep);
+    assert.ok(keep.ok);
     assert.match(keep.source, /posn\(o0, 102, 124, 113, 130\)/);
     // Placing the box on screen stores it back in the kept frame.
     walk.moveDoor("door-1", { x1: 100, y1: 120, x2: 111, y2: 126 });
@@ -571,8 +573,87 @@ describe("the room logic draft", () => {
     const deleted = applyEdit(rig.kept, { type: "deleteItem", itemId: "doorway" });
     assert.ok(!("error" in deleted));
     const keep = logic.forCommit(rig.kept, deleted.document);
-    assert.ok(keep.ok && "bytes" in keep);
+    assert.ok(keep.ok);
     assert.match(keep.source, /\/\/ @rule door-1 "Door to room 2" exit\nif \(posn\(o0, 120, 125/);
+    // Only the edit that takes the art away changes the LOGIC, never a later one.
+    const later = applyEdit(deleted.document, { type: "moveItem", itemId: "rope", dx: 0, dy: 1 });
+    assert.ok(!("error" in later));
+    const same = logic.forCommit(deleted.document, later.document);
+    assert.ok(same.ok);
+    assert.equal(same.source, logic.source.value);
+    rig.stop();
+  });
+
+  it("moves a door with each finished edit, and Undo brings it back before any Update", async () => {
+    const text = shallowRef(ROOM_1);
+    const rig = walkRig({ currentSource: () => text.value });
+    const { logic, walk } = rig;
+    /** A finished move of the doorway: the workspace takes the picture and the LOGIC together. */
+    const move = async (dx: number) => {
+      const before = rig.settled.value;
+      const after = applyEdit(before, { type: "moveItem", itemId: "doorway", dx, dy: 0 });
+      assert.ok(!("error" in after));
+      rig.shown.value = after.document;
+      const dragged = walk.selectedDoor.value?.box;
+      const followed = logic.forCommit(before, after.document);
+      assert.ok(followed.ok);
+      rig.settled.value = after.document;
+      text.value = followed.source;
+      await nextTick();
+      assert.deepEqual(
+        walk.selectedDoor.value?.box,
+        dragged,
+        "the box stays where the drag left it",
+      );
+      return dragged?.x1;
+    };
+    walk.addDoor({ x1: 122, y1: 124, x2: 133, y2: 130 });
+    walk.setFollows("door-1", "doorway");
+    text.value = logic.source.value;
+    await nextTick();
+    assert.equal(await move(-20), 102);
+    const once = { text: text.value, picture: rig.settled.value };
+    // The game still runs the old LOGIC: nothing was updated between the two moves.
+    assert.equal(await move(-10), 92);
+    assert.equal(rig.base.value?.source, ROOM_1);
+
+    text.value = once.text;
+    rig.settled.value = rig.shown.value = once.picture;
+    await nextTick();
+    assert.equal(walk.selectedDoor.value?.box?.x1, 102, "Undo of the LOGIC reaches the screen");
+    text.value = ROOM_1;
+    await nextTick();
+    assert.equal(walk.doors.value.length, 0, "Undo of the door takes its box off the screen");
+    rig.stop();
+  });
+
+  it("never replaces LOGIC that does not assemble when followed art moves", async () => {
+    const text = shallowRef(ROOM_1);
+    const rig = walkRig({ currentSource: () => text.value });
+    const { logic, walk } = rig;
+    walk.addDoor({ x1: 122, y1: 124, x2: 133, y2: 130 });
+    walk.setFollows("door-1", "doorway");
+    text.value = logic.source.value;
+    await nextTick();
+    text.value += "\nprint(";
+    await nextTick();
+    assert.equal(
+      walk.doors.value.length,
+      1,
+      "the door stays on screen while its LOGIC is unfinished",
+    );
+    const move = (itemId: string) => {
+      const after = applyEdit(rig.kept, { type: "moveItem", itemId, dx: 0, dy: 1 });
+      assert.ok(!("error" in after));
+      return logic.forCommit(rig.kept, after.document);
+    };
+    assert.deepEqual(move("doorway"), {
+      ok: false,
+      error: "Fix the room’s LOGIC before changing its doors.",
+    });
+    const other = move("rope");
+    assert.ok(other.ok, "art that no door follows needs nothing from the LOGIC");
+    assert.equal(other.source, logic.source.value);
     rig.stop();
   });
 
@@ -946,7 +1027,7 @@ describe("test walks", () => {
         files: () => files,
         profile: () => DEFAULT_V2_PROFILE,
         pictureNumber: () => 2,
-        savedPicture: () => kept,
+        settledPicture: () => kept,
         shownPicture: () => kept,
         pictureBytes: () => compiled.bytes,
         priority: () => compiled.priority,
