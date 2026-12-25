@@ -119,9 +119,11 @@ when validation succeeds.
 Restart and re-entry publish the running identity only after worker acknowledgement. Re-entry
 preserves global state through `new.room`; room LOGIC controls subsequent actor
 placement and side effects. An Update that restarts a room with the game's own state
-goes on in the open rewind segment, as the changed image and a room entry
-(`restartInSegment`, `app/src/worker/hostRequests.ts`). Every other action opens a segment with
-the admitted image, retaining the preceding run and its queued recording batches.
+continues in the open rewind segment, as the changed image and a room entry
+(`restartInSegment`, `app/src/worker/hostRequests.ts`). The entry's first pass runs with the Update,
+also while the game is paused, so the page and the timeline show the new room from the start. Every
+other action opens a segment with the admitted image, retaining the preceding run and its queued
+recording batches.
 
 A game that stops on an error ends its segment at the last moment outside the pass that threw
 (`historyStop`, `app/src/worker/history.ts`), so the timeline plays to its end, and a rewind keeps
@@ -309,9 +311,10 @@ Invalid source remains a draft while the admitted game runs. Update sends the ch
 admission and adds one History step. The worker compares two hidden arrivals in the running room
 (`app/src/worker/roomArrival.ts`), one on the new files and one that takes them after its first cycle.
 When both show, sound and set the same, the running game takes the files at its next message or
-completed cycle; otherwise, or when it cannot tell, the room starts again. Undo, Redo, Restore and
-an Agent change choose the same way. Any change that goes into a game that stopped on an error starts
-its room again. Every editor shares the same update and history owner.
+completed cycle; otherwise, or when it cannot tell within half a second, the room starts again. A
+room that LOGIC 0 runs without a LOGIC of its own has no start, so the game takes the files where it
+stands. Undo, Redo, Restore and an Agent change choose the same way. Any change that goes into a game
+that stopped on an error starts its room again. Every editor shares the same update and history owner.
 
 **Where authority lives.** Each of these is a check in code:
 

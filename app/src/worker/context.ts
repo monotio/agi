@@ -483,7 +483,7 @@ export interface WorkerFns {
     committed?: HistoryCommittedPatch | null,
   ): HostAnswerOutcome | undefined;
   onHostAnswer(msg: Inbound<"hostAnswer">, committed?: HistoryCommittedPatch | null): void;
-  onReenter(msg: Inbound<"reenter">): void;
+  onReenter(msg: Inbound<"reenter">, atOnce?: boolean): void;
   // playHere.ts
   onPlayHere(msg: Inbound<"playHere">): void;
   // replay.ts
@@ -520,7 +520,8 @@ export interface WorkerFns {
    */
   stepHostTick(now: number, obs?: { sound?: number; cycle?: boolean }): boolean;
   /** One host-poll pass — the timer body, also driven directly by tests. */
-  hostTick(): void;
+  hostTick(entering?: boolean): void;
+  poll(entering?: boolean): void;
   finishCycle(): void;
   startTimers(): void;
   stopTimers(): void;

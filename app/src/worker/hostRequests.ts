@@ -509,7 +509,12 @@ export function createHostRequests(ctx: WorkerContext) {
       ctx.fns.postReplay(null, !ctx.replay.isSeeking);
   }
 
-  function onReenter(msg: Inbound<"reenter">): void {
+  /**
+   * Enter a room again, or another one. The entry's first pass draws the room: `atOnce` runs it
+   * as a poll the timeline records, so nobody sees, keeps or marks the screen before under the
+   * new room's name.
+   */
+  function onReenter(msg: Inbound<"reenter">, atOnce = false): void {
     if (!ctx.run.engine || !ctx.run.owner.active) return;
     const room = typeof msg.room === "number" ? msg.room : ctx.run.engine.vars[0]!;
     if (
@@ -565,7 +570,9 @@ export function createHostRequests(ctx: WorkerContext) {
       ...(typeof msg.room === "number" ? { room: msg.room } : {}),
     });
     ctx.fns.debugSessionReplaced();
-    ctx.fns.noteTransition();
+    if (atOnce) ctx.fns.poll(true);
+    // A room that stopped in that pass was never entered, as when the hero walks there.
+    if (ctx.run.cycle.stopped === null) ctx.fns.noteTransition();
     ctx.fns.postFrame(true);
   }
 

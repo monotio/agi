@@ -300,9 +300,10 @@ export function createCycle(ctx: WorkerContext) {
 
   /**
    * One host-poll pass — the timer body, also driven directly by Node tests
-   * with a controllable ports.now().
+   * with a controllable ports.now(). `entering` runs the cycle a room entry
+   * owes without waiting for the cycle clock.
    */
-  function hostTick(): void {
+  function hostTick(entering = false): void {
     const now = ctx.ports.now();
     if (!ctx.run.engine || ctx.run.cycle.stopped !== null) return;
     // The recorded tick axis is the host poll, not the sound tick: a poll
@@ -310,7 +311,7 @@ export function createCycle(ctx: WorkerContext) {
     // post-pause backlog burst replays inside this one boundary.
     ctx.fns.historyMoment();
     ctx.run.cycle.tickCount++;
-    const cycleFired = stepHostTick(now);
+    const cycleFired = stepHostTick(now, entering ? { cycle: true } : undefined);
     // The poll's clock observation: the sound ticks wall time discharged
     // since the previous poll plus whether its cycle poll fired — the tape
     // records the scheduler's output, never the wall clock itself.
@@ -349,6 +350,15 @@ export function createCycle(ctx: WorkerContext) {
     ctx.ports.control(report);
   }
 
+  /** One poll; an error stops the game, and the page hears why. */
+  function poll(entering = false): void {
+    try {
+      hostTick(entering);
+    } catch (error) {
+      stopOnError(error);
+    }
+  }
+
   function startTimers(): void {
     if (ctx.run.cycle.soundTimer === null) {
       ctx.run.cycle.soundTimer = setInterval(() => {
@@ -360,13 +370,7 @@ export function createCycle(ctx: WorkerContext) {
       }, 1000 / 60) as unknown as number;
     }
     if (ctx.run.cycle.timer === null) {
-      ctx.run.cycle.timer = setInterval(() => {
-        try {
-          hostTick();
-        } catch (e) {
-          stopOnError(e);
-        }
-      }, HOST_POLL_MS) as unknown as number;
+      ctx.run.cycle.timer = setInterval(() => poll(), HOST_POLL_MS) as unknown as number;
     }
   }
 
@@ -405,6 +409,7 @@ export function createCycle(ctx: WorkerContext) {
     advanceSoundClock,
     stepHostTick,
     hostTick,
+    poll,
     startTimers,
   };
 }
