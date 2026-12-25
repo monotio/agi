@@ -6,6 +6,7 @@ import { providerReply } from "../../test/provider-stream.ts";
 import { readGameZip } from "../src/archive/gameZip.ts";
 import { buildZip } from "../src/archive/zip.ts";
 import {
+  agentAsksFirst,
   configureAi,
   downloadFromSettings,
   enterCreateMode,
@@ -50,6 +51,7 @@ test("a friend opens an exported world in a fresh browser without a key @webkit-
   try {
     const friend = await context.newPage();
     await keepDetectedProfile(friend);
+    await agentAsksFirst(friend);
     let providerCalls = 0;
     await friend.route("**/api/**", (route) => {
       providerCalls++;
@@ -252,6 +254,7 @@ test("a v3 game can be imported, remixed, exported and opened in a fresh session
   container.putResource("logic", 0, assembleLogic(original, { dictionary: new Map() }).payload);
   const zip = buildZip([...container.files].map(([name, data]) => ({ name, data })));
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await page.getByTestId("game-zip-input").setInputFiles({
     name: "adventure.zip",

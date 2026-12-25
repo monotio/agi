@@ -1,4 +1,10 @@
-import { gameHint, openGameOptions, enterCreateMode, waitForRoom } from "./engineProbe.ts";
+import {
+  agentAsksFirst,
+  gameHint,
+  openGameOptions,
+  enterCreateMode,
+  waitForRoom,
+} from "./engineProbe.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { fixtureSkip, KNOWN_GAME_HASH } from "../../test/fixtures.ts";
 import { readFile } from "node:fs/promises";
@@ -886,6 +892,7 @@ test("KQ1 orientation accompanies the first question, Escape resumes", async ({ 
 });
 
 test("a locally loaded patched game can be downloaded and imported", async ({ page }) => {
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "stub" });
   await bootKq1(page);

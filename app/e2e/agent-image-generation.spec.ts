@@ -1,5 +1,10 @@
 import { expect, test } from "./test.ts";
-import { isolateStorage, openAiSettings, openWorkspaceAgent } from "./engineProbe.ts";
+import {
+  agentAsksFirst,
+  isolateStorage,
+  openAiSettings,
+  openWorkspaceAgent,
+} from "./engineProbe.ts";
 import { providerReply } from "../../test/provider-stream.ts";
 import { encodePngRgba } from "../../src/creative/composite.ts";
 
@@ -52,6 +57,7 @@ test("workspace agent autonomously generates room art with depth priority and tr
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/#create-adventure");
   await page
     .getByTestId("create-adventure-disclosure")

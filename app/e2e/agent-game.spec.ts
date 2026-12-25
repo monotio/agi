@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import type { WorkerQueryFn } from "../src/worker/workerProtocol.ts";
 import {
+  agentAsksFirst,
   gameHint,
   configureAi,
   openAiSettings,
@@ -38,6 +39,7 @@ test.beforeEach(async ({ page }) => {
   // Every test authors its world from scratch: no cached game, no
   // transcript and no save may carry in from a previous test or run.
   await isolateStorage(page);
+  await agentAsksFirst(page);
 });
 
 /** Interpreter cycle count; the worker heartbeats it four times a second. */

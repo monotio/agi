@@ -1,5 +1,11 @@
 import { test, expect } from "./test.ts";
-import { isolateStorage, configureAi, textHook, workspaceUpdated } from "./engineProbe.ts";
+import {
+  agentAsksFirst,
+  isolateStorage,
+  configureAi,
+  textHook,
+  workspaceUpdated,
+} from "./engineProbe.ts";
 import { providerReply } from "../../test/provider-stream.ts";
 import { encodePngRgba } from "../../src/creative/composite.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
@@ -9,6 +15,7 @@ test("agent image tools review PICTURE and VIEW previews before one saved commit
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await isolateStorage(page);
+  await agentAsksFirst(page);
   let image = "";
   let requests = 0;
   await page.route("**/api/openai/v1/responses", async (route) => {

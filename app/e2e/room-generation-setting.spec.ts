@@ -5,6 +5,7 @@ import { buildWordsTok } from "../../src/logic/words.ts";
 import { buildProjectZip } from "../src/archive/projectArchive.ts";
 import { testProjectId } from "../test/identity.ts";
 import {
+  agentAsksFirst,
   configureAi,
   isolateStorage,
   openCreateAdventure,
@@ -190,6 +191,7 @@ test("Create with AI edits room 2 while room 3 is unbuilt and seals its exits @w
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "stub" });
   await openCreateAdventure(page);

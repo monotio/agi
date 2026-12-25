@@ -2,6 +2,7 @@ import { expect, test } from "./test.ts";
 import { TUTORIAL_LOGIC_SOURCES } from "../../games/adventure-department/game.ts";
 import { providerReply } from "../../test/provider-stream.ts";
 import {
+  agentAsksFirst,
   configureAi,
   enterCreateMode,
   isolateStorage,
@@ -69,6 +70,7 @@ test("forking the tutorial keeps each card’s own progress entry", async ({ pag
     );
   });
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "openai", key: "test-placeholder" });
   await page.getByTestId("catalog-play-adventure-department").click();
