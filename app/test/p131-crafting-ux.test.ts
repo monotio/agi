@@ -8,7 +8,6 @@ import {
 import { diffProjectDocuments } from "../../src/authoring/projectContent.ts";
 import { prepareProjectRenumber } from "../../src/authoring/projectRenumber.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
-import { ProjectDraft } from "../../src/authoring/projectDraft.ts";
 import { createStarterProject } from "../../src/authoring/starterProject.ts";
 import { prepareGuidedPlaceEgo, type GuidedContext } from "../../src/authoring/guidedProject.ts";
 import { requireProjectId } from "../../src/gameIdentity.ts";
@@ -398,8 +397,9 @@ function guidedWorkspace(roomSource: string): GuidedContext {
     profileId: project.profileId,
   });
   return {
-    draft: new ProjectDraft(compiled.documents()),
+    documents: compiled.documents(),
     files: Object.fromEntries(compiled.files()),
+    built: compiled.documents(),
     profileId: project.profileId,
   };
 }

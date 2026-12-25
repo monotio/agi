@@ -180,6 +180,7 @@ export function createHistory(ctx: WorkerContext) {
     if (!live()) return;
     const h = ctx.history;
     flushSpill();
+    if (cause.kind !== "reseed") historyMoment();
     if (cause.kind === "projectImage") cause = recorded!.shorten(cause);
     else recorded!.record(cause);
     h.open.events.push({ seq: h.seq++, tick: tick(), cycle: cycle(), cause });
@@ -526,6 +527,22 @@ export function createHistory(ctx: WorkerContext) {
     h.segment = null;
   }
 
+  /** A poll begins, or something from outside that may set off a pass at once. */
+  function historyMoment(): void {
+    ctx.history.moment = { seq: ctx.history.seq, tick: ctx.run.cycle.tickCount };
+  }
+
+  /** The game stopped inside a pass, and replay would stop there too: end at the moment before. */
+  function historyStop(): void {
+    if (!live()) return;
+    const h = ctx.history;
+    ctx.run.cycle.tickCount = h.moment.tick;
+    while (h.open.events.length > 0 && h.open.events.at(-1)!.seq >= h.moment.seq)
+      h.seq = h.open.events.pop()!.seq;
+    h.pendingSound = 0;
+    historyEnd("quit");
+  }
+
   /**
    * The recording session's persisted identity. A fresh id per boot keeps
    * every session's segment ids unique across worker lifetimes — the
@@ -628,6 +645,7 @@ export function createHistory(ctx: WorkerContext) {
     h.segmentEvents = 0;
     h.open = { events: [], marks: [], sync: [], clock: [] };
     h.openBytes = 0;
+    historyMoment();
     closeBatch({ boot });
     if (h.segmentBytes >= HISTORY_SEGMENT_BYTE_LIMIT) {
       bootOverBudget = true;
@@ -822,6 +840,8 @@ export function createHistory(ctx: WorkerContext) {
     historyAnchor,
     historyBoundary,
     historyEnd,
+    historyMoment,
+    historyStop,
     historyResume,
     historyFlush,
     historySnapshot: snapshotBoot,

@@ -482,6 +482,18 @@ test("an unsupported orphan History blob is preserved when restoring its documen
   assert.deepEqual([...records], before);
 });
 
+test("pending edits from a newer app ask for a newer version and stay in their file", async () => {
+  const input = await pending("restore-newer-version");
+  const before = structuredClone([...records]);
+  const newer = JSON.stringify({ ...JSON.parse(input.raw), version: 3 });
+  const file = [...input.entries.keys()][0]!;
+  await assert.rejects(
+    restoreProjectEdits(new Map([[file, new TextEncoder().encode(newer)]])),
+    /open it with a newer version/,
+  );
+  assert.deepEqual([...records], before);
+});
+
 test("hash-valid unreadable operations explain the file problem instead of asking to retry storage", async () => {
   const input = await pending("restore-unreadable-operations");
   const entries = decodeProjectSaveJournal(input.raw);

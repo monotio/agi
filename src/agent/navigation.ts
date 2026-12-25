@@ -59,55 +59,6 @@ export interface PlanOptions {
   exitDirection?: number;
 }
 
-export function canWalkDirect(
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  step: number,
-  maxX: number,
-  minY: number,
-  valid: Uint8Array,
-  ego: { width: number; observeBlocks: boolean; observeObjects: boolean },
-  save: {
-    blockEnabled: boolean | number;
-    blockLeft: number;
-    blockRight: number;
-    blockTop: number;
-    blockBottom: number;
-  },
-  inside: (x: number, y: number) => boolean,
-  objects: { x: number; y: number; width: number; height: number }[],
-): boolean {
-  if (!Number.isInteger(step) || step < 1 || (x2 - x1) % step !== 0 || (y2 - y1) % step !== 0)
-    return false;
-  let cx = x1;
-  let cy = y1;
-  while (cx !== x2 || cy !== y2) {
-    const dx = Math.sign(x2 - cx);
-    const dy = Math.sign(y2 - cy);
-    const nx = cx + dx * step;
-    const ny = cy + dy * step;
-    if (nx < 0 || nx > maxX || ny < minY || ny > 167) return false;
-    if (!valid[ny * 160 + nx]) return false;
-    if (ego.observeBlocks && Boolean(save.blockEnabled) && inside(cx, cy) !== inside(nx, ny))
-      return false;
-    if (
-      ego.observeObjects &&
-      objects.some(
-        (o) =>
-          !(nx + ego.width < o.x || nx > o.x + o.width) &&
-          (ny === o.y || (ny > o.y && cy < o.y) || (ny < o.y && cy > o.y)),
-      )
-    ) {
-      return false;
-    }
-    cx = nx;
-    cy = ny;
-  }
-  return true;
-}
-
 function navigationModel(run: NavigationState, options?: PlanOptions) {
   const searchOptions: SearchOptions = {
     desiredClearance: options?.desiredClearance ?? 4,
@@ -392,30 +343,6 @@ function describePosition(run: NavigationState): unknown {
         : [],
     ),
   };
-}
-
-/** Execute only a found candidate through the existing ordinary-input driver. Errors propagate. */
-export function walkPlanned(run: NavigationRun, target: Target, options?: PlanOptions): Plan {
-  // The shared controller owns bounded state-driven replanning. A static failed
-  // snapshot yields no new information from repeating the same search here.
-  const plan = planWalk(run, target, options);
-  if (!plan.found)
-    throw new Error("No static path: " + JSON.stringify({ plan, state: describePosition(run) }));
-  for (const point of plan.waypoints) {
-    run.walkTo(point.x, point.y, Math.max(300, plan.steps * 12));
-    if (run.state().room !== plan.room)
-      throw new Error("Unexpected room transition during planned walk.");
-  }
-  const state = run.state();
-  if (
-    state.room === plan.room &&
-    state.x >= target.x0 &&
-    state.x <= target.x1 &&
-    state.y >= target.y0 &&
-    state.y <= target.y1
-  )
-    return plan;
-  throw new Error("Planned walk did not reach target: " + JSON.stringify({ state, target }));
 }
 
 export interface NavigationSnapshot {

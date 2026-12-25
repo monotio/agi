@@ -8,7 +8,6 @@ import { readFileSync } from "node:fs";
 import { openContainer } from "../src/container/container.ts";
 import { canonicalResourceName, isPlayableFileName } from "../src/container/playableFiles.ts";
 import { parseWordsTok } from "../src/logic/words.ts";
-import { buildTemplateWordEntries, parseAdventureTemplate } from "../src/template/template.ts";
 import {
   BASE_TEMPLATE_LOGIC0_SOURCE,
   BASE_TEMPLATE_DEATH_LOGIC_SOURCE,
@@ -139,20 +138,10 @@ test("formatter preserves every Starter and Boilerplate LOGIC and source-map sta
     }
   }
 });
-test("formatter preserves the shared seed LOGIC for all four adventure templates", () => {
-  for (const name of ["knights-trial", "badge-of-millhaven", "mop-jockey", "polyester-nights"]) {
-    const template = parseAdventureTemplate(
-      readFileSync(new URL(`../games/${name}/SKILL.md`, import.meta.url), "utf8"),
-    );
-    const dictionary = new Map(
-      buildTemplateWordEntries(template).map(({ word, id }) => [word, id]),
-    );
-    for (const source of [BASE_TEMPLATE_LOGIC0_SOURCE, BASE_TEMPLATE_DEATH_LOGIC_SOURCE])
-      prove(source, { dictionary });
-  }
-});
 test("formatter preserves every reusable boilerplate LOGIC part", () => {
   const sources = [
+    BASE_TEMPLATE_LOGIC0_SOURCE,
+    BASE_TEMPLATE_DEATH_LOGIC_SOURCE,
     menusSource({ menusLogic: "240", menusReady: "f240" }),
     gameOverSource({ gameOverLogic: "241", dead: "f241", sound: "255", done: "f242" }),
     scoreSource("242"),

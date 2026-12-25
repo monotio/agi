@@ -2,7 +2,7 @@ import { gameTestChanges } from "../../../src/agent/gameTestReview.ts";
 import { mergeAgentTestChanges } from "../../../src/authoring/projectTestsMerge.ts";
 import { beginProviderTask } from "./providerBudget.ts";
 import { providerFailureDetail } from "./providerFailure.ts";
-import { pauseAfter, reachedLengthLimit } from "./taskPause.ts";
+import { pauseAfter } from "./taskPause.ts";
 import { BUILD_REMINDERS, type AgentChat } from "../../../src/agent/chats.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import { AgentCancelledError, AgentRun, RequestReplacedError } from "./agentRun.ts";
@@ -69,15 +69,14 @@ import {
   gameNotesBlock,
 } from "../../../src/agent/prompt.ts";
 import {
-  commitWorld,
   commitWorldDraft,
   worldRevision,
   type WorldCommit,
   type WorldDraft,
-  type WorldPlan,
 } from "../../../src/agent/worldPlan.ts";
 import {
   createLlmConversation,
+  LlmLengthError,
   LlmResponseError,
   type LlmConfig,
   type UnifiedConversation,
@@ -478,9 +477,9 @@ export class AgentSession implements AgentHandler {
       // A room or a new game exists only in this turn, so once some of it is made any failure
       // waits here for Continue. Before that there is nothing to keep.
       const madeSomething = this.finishedBatches > 0;
-      if (this.conversation && (madeSomething || reachedLengthLimit(error))) {
+      if (this.conversation && (madeSomething || error instanceof LlmLengthError)) {
         const pause = pauseAfter(error, this.config.provider, false);
-        if (!reachedLengthLimit(error))
+        if (!(error instanceof LlmLengthError))
           this.onEvent("error", `[Request] ${providerFailureDetail(error)}`);
         this.task.pause(pause.reason, pause.kind);
         await this.task.checkpoint();
@@ -704,17 +703,6 @@ export class AgentSession implements AgentHandler {
     const result = commitWorldDraft(this.state.authoring, draft);
     if (result.status === "committed") this.state.authoring = result.authoring;
     return result;
-  }
-
-  /** Adopt a plan wholesale — a stored draft restoring into a fresh session. */
-  adoptWorldPlan(world: WorldPlan): void {
-    this.assertAdoptable();
-    if (this.task.snapshot().status !== "idle")
-      throw new Error("The agent is mid-turn — the plan can be adopted when it finishes.");
-    const result = commitWorld(this.state.authoring, world);
-    if (result.status !== "committed")
-      throw new Error(result.status === "invalid" ? result.error : "Plan conflict");
-    this.state.authoring = result.authoring;
   }
 
   private emitGenesisToolArtifacts(

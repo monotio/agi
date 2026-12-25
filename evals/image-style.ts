@@ -2,7 +2,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { decodePng } from "../scripts/png.ts";
-import { imageStylePrompt, scoreImageStyle } from "../src/creative/imageStyle.ts";
+import { imageStylePrompt } from "../src/creative/imageStyle.ts";
+import { scoreImageStyle } from "./lib/image-style-score.ts";
 const prompts = JSON.parse(
   readFileSync(new URL("./fixtures/image-style/prompts.json", import.meta.url), "utf8"),
 ) as { id: string; target: "picture" | "view"; intent: string }[];

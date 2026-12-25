@@ -15,7 +15,6 @@ import {
   ASK_TOOLS,
   executeAgentToolAsync,
   GENESIS_TOOLS,
-  REMIX_TOOLS,
   ROOM_AUTHORING_TOOLS,
   SELECTION_TASK_TOOLS,
   type AgentToolDeps,
@@ -96,7 +95,7 @@ test("a tool outside the task's list is refused before dispatch", async () => {
 
 test("every task type names its own allowlist", () => {
   // The Studio tools need a creator's selection: no writing task lists them.
-  for (const [task, list] of Object.entries({ GENESIS_TOOLS, ROOM_AUTHORING_TOOLS, REMIX_TOOLS })) {
+  for (const [task, list] of Object.entries({ GENESIS_TOOLS, ROOM_AUTHORING_TOOLS })) {
     assert.ok(list.includes("finish"), `${task} can finish its turn`);
     for (const studio of ["read_edit_context", "edit_selection", "withdraw_selection"])
       assert.ok(!list.includes(studio), `${task} lists ${studio}`);
@@ -110,7 +109,6 @@ test("read_reference_image is listed for the reference tasks and offered only wh
   for (const [task, list] of Object.entries({
     GENESIS_TOOLS,
     ROOM_AUTHORING_TOOLS,
-    REMIX_TOOLS,
     ASK_TOOLS,
     SELECTION_TASK_TOOLS,
   }))

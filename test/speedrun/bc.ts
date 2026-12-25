@@ -5,7 +5,7 @@ import { parseDirection, type DirectionInput, type Speedrun } from "./runner.ts"
 import { NavigationError } from "../../src/agent/navigationController.ts";
 import type { PlanOptions } from "../../src/agent/navigation.ts";
 import type { Walkthrough } from "./route.ts";
-import type { TraversalRequest } from "../../src/agent/navigationTraversal.ts";
+import type { TraversalRequest } from "../navigationTraversal.ts";
 
 /** Inventory numbers from the OBJECT file. */
 export const ITEM = {

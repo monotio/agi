@@ -1,8 +1,8 @@
 /**
- * Studio undo/redo over string snapshots: picture source text in the PICTURE editor, encoded VIEW payloads in the VIEW editor (viewHistory.ts). Pure:
- * every function returns a new history. A `begin`/`commit` gesture (a whole
- * drag) becomes one step; undo and redo refuse, rather than overwrite, a
- * document whose snapshot is no longer the one the history expects.
+ * The PICTURE editor's own undo steps over picture source text. Pure: every
+ * function returns a new history. A `begin`/`commit` gesture (a whole drag)
+ * becomes one step; undo refuses, rather than overwrites, a text that is no
+ * longer the one the history expects.
  */
 
 /** A snapshot to return to, named by the edit that left it. */
@@ -14,58 +14,39 @@ interface HistoryStep {
 export interface EditHistory {
   /** Oldest first; undo returns to the last one. */
   readonly past: readonly HistoryStep[];
-  /** Nearest first; redo returns to the first one. */
-  readonly future: readonly HistoryStep[];
   /** The text the document holds as far as the history knows. */
   readonly current: string;
   /** An open gesture: its label and the text it started from. */
   readonly gesture?: HistoryStep;
   /** The most steps `past` keeps; older ones are dropped. */
   readonly limit: number;
-  /**
-   * How many of the oldest steps `past` has dropped at `limit` so far, so a
-   * shared undo order can drop exactly their places (useUndoOrder `dropped`).
-   */
-  readonly dropped: number;
-  /** What the snapshots are, as refusals name it ("picture", "view"). */
-  readonly subject: string;
+  /** Whether a step was ever added, also one that undo took back. */
+  readonly edited: boolean;
 }
 
 export type HistoryResult =
   | { readonly ok: true; readonly history: EditHistory; readonly source: string }
   | { readonly ok: false; readonly reason: string };
 
-export const DEFAULT_HISTORY_LIMIT = 200;
+/** The most steps kept. */
+const DEFAULT_HISTORY_LIMIT = 200;
 
-export function createHistory(
-  source: string,
-  limit = DEFAULT_HISTORY_LIMIT,
-  subject = "picture",
-): EditHistory {
+export function createHistory(source: string, limit = DEFAULT_HISTORY_LIMIT): EditHistory {
   if (!Number.isInteger(limit) || limit < 1) throw new RangeError(`limit must be >= 1`);
-  return { past: [], future: [], current: source, limit, subject, dropped: 0 };
+  return { past: [], current: source, limit, edited: false };
 }
 
-/** The history with these stacks and text, no gesture, `past` capped at `limit`. */
-function settle(
-  history: EditHistory,
-  past: readonly HistoryStep[],
-  future: readonly HistoryStep[],
-  current: string,
-): EditHistory {
-  const over = Math.max(0, past.length - history.limit);
-  return {
-    past: past.slice(over),
-    future,
-    current,
-    limit: history.limit,
-    subject: history.subject,
-    dropped: history.dropped + over,
-  };
-}
+/** The history without its open gesture. */
+const settle = ({ past, current, limit, edited }: EditHistory): EditHistory => ({
+  past,
+  current,
+  limit,
+  edited,
+});
 
 function push(history: EditHistory, step: HistoryStep, current: string): EditHistory {
-  return settle(history, [...history.past, step], [], current);
+  const { limit } = history;
+  return { past: [...history.past, step].slice(-limit), current, limit, edited: true };
 }
 
 const stale = (history: EditHistory, actual: string, action: string): HistoryResult | null =>
@@ -73,12 +54,12 @@ const stale = (history: EditHistory, actual: string, action: string): HistoryRes
     ? null
     : {
         ok: false,
-        reason: `the ${history.subject} changed outside the edit history; ${action} would overwrite that change`,
+        reason: `the picture changed outside the edit history; ${action} would overwrite that change`,
       };
 
 /**
  * Record an edit from `before` to `after`. Inside a gesture it only advances
- * `current`; otherwise it adds one undo step and clears redo. Refused when
+ * `current`; otherwise it adds one undo step. Refused when
  * `before` is not the text the history expects.
  */
 export function record(
@@ -104,8 +85,7 @@ export function begin(history: EditHistory, label: string): EditHistory {
 export function commit(history: EditHistory): EditHistory {
   const { gesture } = history;
   if (!gesture) return history;
-  if (gesture.source === history.current)
-    return settle(history, history.past, history.future, history.current);
+  if (gesture.source === history.current) return settle(history);
   return push(history, gesture, history.current);
 }
 
@@ -118,31 +98,7 @@ export function undo(history: EditHistory, actual: string): HistoryResult {
   if (!step) return { ok: false, reason: "nothing to undo" };
   return {
     ok: true,
-    history: settle(
-      history,
-      history.past.slice(0, -1),
-      [{ label: step.label, source: history.current }, ...history.future],
-      step.source,
-    ),
-    source: step.source,
-  };
-}
-
-/** Step forward again. `actual` is the document's text now; it must equal `current`. */
-export function redo(history: EditHistory, actual: string): HistoryResult {
-  if (history.gesture) return { ok: false, reason: "an edit is in progress; commit it first" };
-  const refusal = stale(history, actual, "redo");
-  if (refusal) return refusal;
-  const [step, ...future] = history.future;
-  if (!step) return { ok: false, reason: "nothing to redo" };
-  return {
-    ok: true,
-    history: settle(
-      history,
-      [...history.past, { label: step.label, source: history.current }],
-      future,
-      step.source,
-    ),
+    history: { ...history, past: history.past.slice(0, -1), current: step.source },
     source: step.source,
   };
 }
@@ -155,7 +111,7 @@ export function cancel(history: EditHistory, actual: string): HistoryResult {
   if (refusal) return refusal;
   return {
     ok: true,
-    history: settle(history, history.past, history.future, gesture.source),
+    history: settle({ ...history, current: gesture.source }),
     source: gesture.source,
   };
 }

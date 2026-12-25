@@ -241,16 +241,15 @@ describe("audio command backend", () => {
     audio.output({ kind: "psg", bytes: [0x9f, 0xbf, 0xdf, 0xff] });
     assert.ok(gains.slice(1).every((node) => node.gain.value === 0));
   });
-  it("keeps mute and user volume separate from game attenuation", () => {
+  it("keeps mute separate from game attenuation", () => {
     const { audio, gains } = context();
     audio.output({ kind: "psg", bytes: [0x90] });
-    audio.setVolume(0.7);
     audio.setMuted(true);
     assert.equal(gains[0]!.gain.value, 0);
     assert.equal(gains[1]!.gain.value, 0.25);
     audio.output({ kind: "psg", bytes: [0x98] });
     audio.setMuted(false);
-    assert.equal(gains[0]!.gain.value, 0.7);
+    assert.equal(gains[0]!.gain.value, 0.5);
     assert.equal(gains[1]!.gain.value, Math.pow(10, -8 / 10) * 0.25);
   });
   it("pauses audible output without losing channel state or mute preference", () => {
@@ -538,7 +537,7 @@ it("a programmed PIT zero count sounds at the 65536-count period", () => {
   assert.equal(gains[1]!.gain.value, 0.4);
 });
 
-it("IIgs system volume uses its upper nibble on a separate bus from UI volume", () => {
+it("IIgs system volume uses its upper nibble on a separate bus from mute", () => {
   const { audio, gains } = context();
   audio.output({
     kind: "iigs",
@@ -551,8 +550,7 @@ it("IIgs system volume uses its upper nibble on a separate bus from UI volume", 
   });
   audio.output({ kind: "iigs", event: "system-volume", volume: 0x8f });
   assert.equal(gains[1]!.gain.value, 8 / 15);
-  audio.setVolume(0.25);
-  assert.equal(gains[0]!.gain.value, 0.25);
+  assert.equal(gains[0]!.gain.value, 0.5);
   assert.equal(gains[1]!.gain.value, 8 / 15);
   audio.output({ kind: "iigs", event: "all-off" });
   audio.output({ kind: "iigs", event: "system-volume", volume: 0xff });

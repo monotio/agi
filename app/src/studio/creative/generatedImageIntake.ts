@@ -15,7 +15,7 @@ import type { CreativeImageOffer } from "./imageProvider.ts";
  * Run a generated offer's exact encoded bytes through canonical intake:
  * header gate, single decode, orientation applied once, frozen RGBA8
  * snapshot with hashes. A defensive copy leaves the offer's own bytes
- * untouched. Refusals surface as CreativeImageError, same as an upload.
+ * untouched. Refusals surface as CreativeImageIntakeError, same as an upload.
  */
 export function intakeGeneratedImage(
   offer: CreativeImageOffer,

@@ -10,9 +10,8 @@
  * multi-selection's move, copy or delete): a batch is checked as one edit of
  * all its items and recorded as one undo step, or refused whole. A drag is one gesture: `move` previews each frame's
  * candidate from the text the gesture started on, and `end` records one undo
- * step or snaps back. commit rebases the draft but keeps its history. A draft
- * whose compiled bytes equal the saved ones differs only in its notes (labels,
- * kinds, locks, annotations): commit then saves the text without a patch.
+ * step or snaps back. The workspace has its own Undo; this one serves the
+ * notice of a recolour.
  */
 
 import { computed, onScopeDispose, shallowRef, toValue, watch, type MaybeRefOrGetter } from "vue";
@@ -24,16 +23,9 @@ import {
   commit,
   createHistory,
   record,
-  redo as redoStep,
   undo as undoStep,
   type EditHistory,
 } from "../../../src/studio/editHistory.ts";
-import {
-  agentRefusalText,
-  checkCandidate,
-  wholeTargets,
-  type PictureAgentScope,
-} from "../../../src/studio/agentScope.ts";
 import { applyEdits, type EditOperation } from "../../../src/studio/editOperations.ts";
 import { compileEditDocument, type CompiledDocument } from "../../../src/studio/editValidation.ts";
 import { editUnlocks, WHOLE_ITEM_OPERATIONS } from "../../../src/studio/lensRules.ts";
@@ -69,8 +61,6 @@ export interface StudioDraftOptions {
   readonly priorityBase?: MaybeRefOrGetter<number | undefined>;
   readonly lens: MaybeRefOrGetter<StudioLens>;
   readonly unlocks: MaybeRefOrGetter<LensUnlocks>;
-  /** The most undo steps the history keeps; DEFAULT_HISTORY_LIMIT when omitted. */
-  readonly historyLimit?: number;
 }
 
 /** Why an edit did not happen: `message` in plain words, `detail` the technical account. */
@@ -101,14 +91,6 @@ export type DraftOutcome =
 /** An accepted outcome, with its side effects when there are any. */
 const accepted = (sideEffects: SideEffectReport | null): DraftOutcome =>
   sideEffects ? { ok: true, sideEffects } : { ok: true };
-
-const sameBytes = (a: Uint8Array, b: Uint8Array): boolean =>
-  a.length === b.length && a.every((byte, i) => byte === b[i]);
-
-/** The draft's unsaved changes for a label: "1 change", "2 changes", "1 note change". */
-export function changeCount(changes: number, notesOnly: boolean): string {
-  return `${changes} ${notesOnly ? "note " : ""}${changes === 1 ? "change" : "changes"}`;
-}
 
 /** An id not used in `document`, derived from `base` ("bench-copy", "bench-copy-2"). */
 export function freshItemId(document: PictureDocument, base: string): string {
@@ -179,58 +161,28 @@ export function useStudioDraft(options: StudioDraftOptions) {
   const initial = toValue(options.base);
   /** The text and revision the game holds: the last commit, or what Studio opened. */
   const saved = shallowRef<DraftBase>(initial);
-  const history = shallowRef<EditHistory>(createHistory(initial.source, options.historyLimit));
+  const history = shallowRef<EditHistory>(createHistory(initial.source));
   /** The accepted candidate of the open gesture; null shows the draft itself. */
   const preview = shallowRef<DraftCandidate | null>(null);
-  /** The last refusal; cleared by the next accepted edit. */
-  const refusal = shallowRef<DraftRefusal | null>(null);
-  /** The last candidate's check. */
-  const validation = shallowRef<StudioCheck | null>(null);
 
   const source = computed(() => history.value.current);
   const document = computed(() => parsePictureDocument(source.value).document);
   const compiled = computed(() => compileEditDocument(document.value, profile()));
-  const dirty = computed(() => source.value !== saved.value.source);
-  /** How many undo steps the history held when the draft was last saved (or opened). */
-  const savedStepCount = shallowRef(0);
-  /** Undo or redo steps between the draft and the last commit, while they differ. */
-  const changes = computed(() =>
-    dirty.value ? Math.max(1, Math.abs(history.value.past.length - savedStepCount.value)) : 0,
-  );
-  /** The saved text's compiled bytes, compiled once per saved text and profile. */
-  let savedBytes: { source: string; profile: AgiProfile; bytes: Uint8Array } | undefined;
-  function baseBytes(): Uint8Array {
-    const { source: text } = saved.value;
-    if (savedBytes?.source !== text || savedBytes.profile !== profile()) {
-      const bytes = compileEditDocument(parsePictureDocument(text).document, profile()).bytes;
-      savedBytes = { source: text, profile: profile(), bytes };
-    }
-    return savedBytes.bytes;
-  }
-  /** The draft differs from the saved text only where the picture's bytes do not show it. */
-  const notesOnly = computed(() => dirty.value && sameBytes(compiled.value.bytes, baseBytes()));
   const gesturing = computed(() => history.value.gesture !== undefined);
-  const canUndo = computed(() => !gesturing.value && history.value.past.length > 0);
-  const canRedo = computed(() => !gesturing.value && history.value.future.length > 0);
-  /** Oldest undo steps the history limit dropped so far (useUndoOrder `dropped`). */
-  const dropped = computed(() => ({ past: history.value.dropped, future: 0 }));
+  /** Whether an edit was made here since the text was opened, also one that Undo took back. */
+  const edited = computed(() => history.value.edited);
 
   function reset(base: DraftBase): void {
     saved.value = base;
-    history.value = createHistory(base.source, options.historyLimit);
-    savedStepCount.value = 0;
+    history.value = createHistory(base.source);
     preview.value = null;
-    refusal.value = null;
-    validation.value = null;
   }
   watch(
     () => toValue(options.base),
     (base, old) => {
       if (base.source === old.source && base.revision === old.revision) return;
-      if (base.source === source.value) {
-        saved.value = base;
-        savedStepCount.value = history.value.past.length;
-      } else reset(base);
+      if (base.source === source.value) saved.value = base;
+      else reset(base);
     },
   );
 
@@ -264,7 +216,6 @@ export function useStudioDraft(options: StudioDraftOptions) {
       toValue(options.lens),
       editUnlocks(toValue(options.unlocks), whole),
     );
-    validation.value = check;
     if (!check.ok)
       return {
         kind: "lock",
@@ -283,10 +234,7 @@ export function useStudioDraft(options: StudioDraftOptions) {
   const refused = (candidate: DraftCandidate | DraftRefusal): candidate is DraftRefusal =>
     "kind" in candidate;
 
-  function refuse(reason: DraftRefusal): DraftOutcome {
-    refusal.value = reason;
-    return { ok: false, refusal: reason };
-  }
+  const refuse = (refusal: DraftRefusal): DraftOutcome => ({ ok: false, refusal });
 
   /** One edit (or batch), one undo step. */
   function apply(op: DraftEdit, label: string): DraftOutcome {
@@ -301,62 +249,7 @@ export function useStudioDraft(options: StudioDraftOptions) {
         detail: kernelDetail(recorded.reason, document.value),
       });
     history.value = recorded.history;
-    refusal.value = null;
     return accepted(candidate.sideEffects);
-  }
-
-  /**
-   * Adopt an accepted AI candidate's whole text as one undo step. The
-   * candidate passed its scope (agentScope.ts) when it was proposed; it
-   * must still pass it against the draft now, and the locks a manual edit
-   * passes under the lens and unlocks it was asked with (checkStudioEdit,
-   * with the targets and the items it creates as the edited items, and
-   * whole targets moved or copied passing the locks as a manual move): both
-   * verdicts must agree, or nothing changes. The outcome carries the side
-   * effects the proposal named, which the creator accepted with it.
-   */
-  function adopt(next: string, label: string, scope: PictureAgentScope): DraftOutcome {
-    if (gesturing.value) return refuse({ kind: "kernel", message: "Finish the drag first." });
-    const parsed = parsePictureDocument(next);
-    let after: CompiledDocument;
-    try {
-      after = compileEditDocument(parsed.document, profile());
-    } catch (error) {
-      return refuse({
-        kind: "kernel",
-        message: "The change doesn't compile any more.",
-        detail: String(error),
-      });
-    }
-    const scoped = checkCandidate(compiled.value, after, scope);
-    if (!scoped.ok)
-      return refuse({
-        kind: "kernel",
-        message: "The change now reaches outside its scope. Follow up.",
-        detail: agentRefusalText(scoped),
-      });
-    const known = new Set(document.value.items.map((item) => item.id));
-    const created = parsed.document.items.flatMap((item) => (known.has(item.id) ? [] : [item.id]));
-    const check = checkStudioEdit(
-      compiled.value,
-      after,
-      [...scope.targetIds, ...created],
-      scope.lens,
-      editUnlocks(scope.unlocks, wholeTargets(compiled.value, after, scope)),
-    );
-    validation.value = check;
-    if (!check.ok)
-      return refuse({ kind: "lock", ...refusalText(check), check, cells: violationCells(check) });
-    const recorded = record(history.value, label, source.value, next);
-    if (!recorded.ok)
-      return refuse({
-        kind: "kernel",
-        message: "The picture changed while the AI worked. Follow up.",
-        detail: recorded.reason,
-      });
-    history.value = recorded.history;
-    refusal.value = null;
-    return accepted(scoped.sideEffects ?? null);
   }
 
   /** Open a gesture (a drag); its edits undo as one step. */
@@ -373,7 +266,6 @@ export function useStudioDraft(options: StudioDraftOptions) {
       return refuse(candidate);
     }
     preview.value = candidate;
-    refusal.value = null;
     return { ok: true };
   }
 
@@ -389,7 +281,6 @@ export function useStudioDraft(options: StudioDraftOptions) {
     }
     const recorded = record(history.value, label, source.value, candidate.source);
     history.value = commit(recorded.ok ? recorded.history : history.value);
-    refusal.value = null;
     return accepted(candidate.sideEffects);
   }
 
@@ -398,28 +289,10 @@ export function useStudioDraft(options: StudioDraftOptions) {
     endGesture(null, "");
   }
 
-  function step(which: "undo" | "redo"): boolean {
-    const result = (which === "undo" ? undoStep : redoStep)(history.value, source.value);
-    if (!result.ok) return false;
-    history.value = result.history;
-    refusal.value = null;
-    return true;
-  }
-
-  /**
-   * The game now holds the draft at `revision`: it is the new base. The undo
-   * history stays, so undoing past a commit is an unsaved change like any other.
-   */
-  function markSaved(revision: ResourceRevision): void {
-    savedBytes = { source: source.value, profile: profile(), bytes: compiled.value.bytes };
-    saved.value = { source: source.value, revision };
-    savedStepCount.value = history.value.past.length;
-    refusal.value = null;
-  }
-
-  /** Throw the changes away: back to the last saved text. */
-  function discard(): void {
-    reset(saved.value);
+  function undo(): boolean {
+    const result = undoStep(history.value, source.value);
+    if (result.ok) history.value = result.history;
+    return result.ok;
   }
 
   return {
@@ -429,27 +302,15 @@ export function useStudioDraft(options: StudioDraftOptions) {
     document,
     compiled,
     preview,
-    refusal,
-    validation,
-    dirty,
-    changes,
-    notesOnly,
     gesturing,
-    canUndo,
-    canRedo,
-    dropped,
+    edited,
     apply,
-    adopt,
     evaluate,
     beginGesture,
     moveGesture,
     endGesture,
     cancelGesture,
-    undo: () => step("undo"),
-    redo: () => step("redo"),
-    markSaved,
-    discard,
-    reset,
+    undo,
   };
 }
 

@@ -5,7 +5,6 @@ import {
   commitWorldDraft,
   createWorldDraft,
   draftAddExit,
-  draftAddRoom,
   draftRemoveExit,
   draftRemoveRoom,
   draftRenameRoom,
@@ -105,11 +104,6 @@ test("draft edit ops validate through the shared limits", () => {
   assert.equal(draft.world.rooms["1"]!.description, "A marble parlor.");
   assert.match(draftSetBrief(draft, 9, "x") ?? "", /not in the plan/);
 
-  assert.equal(draftAddRoom(draft, 3, "Cellar", "Below."), null);
-  assert.equal(draft.world.rooms["3"]!.title, "Cellar");
-  assert.match(draftAddRoom(draft, 3, "Dup", "") ?? "", /already planned/);
-  assert.match(draftAddRoom(draft, 999, "Bad", "") ?? "", /room number/);
-
   assert.equal(draftAddExit(draft, 1, "east", 2), null);
   assert.equal(draft.world.rooms["1"]!.exits["east"], 2);
   assert.match(draftAddExit(draft, 1, "nowhere", 9) ?? "", /not in the plan/);
@@ -141,7 +135,6 @@ test("draftRemoveRoom keeps the world valid at the room-count limit", () => {
   > = {};
   for (let i = 1; i <= 255; i++) rooms[String(i)] = { title: `R${i}`, description: "", exits: {} };
   const draft = createWorldDraft(worldWith(rooms).world);
-  assert.match(draftAddRoom(draft, 300, "Over", "") ?? "", /room number/);
   assert.equal(lowestFreeRoom(draft.world.rooms), undefined);
   assert.equal(draftRemoveRoom(draft, 255), null);
   assert.equal(lowestFreeRoom(draft.world.rooms), 255);

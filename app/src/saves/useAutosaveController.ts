@@ -23,7 +23,6 @@ import {
 } from "./gameProgress.ts";
 import {
   getCachedGameMeta,
-  getStorageKey,
   loadAuthoredGameWithHistoryLifetime,
   readHistoryLifetime,
   updateAuthoredGameFilesAt,
@@ -64,13 +63,6 @@ import type { PreparedEarlierCheckpoint } from "./earlierCheckpoint.ts";
 import { isProgressPreview } from "./progressPreview.ts";
 import type { WorkerInbound } from "../worker/workerProtocol.ts";
 
-/**
- * The released last-game key, kept exported for the session bootstrap that
- * still recognizes it. New boots and checkpoints write only the dedicated
- * resumeTarget key (resumePointer.ts); this one stays legacy read context.
- * @public
- */
-export const LAST_GAME_KEY = LEGACY_LAST_GAME_KEY;
 const RESUME_CAPTION_MS = 10_000;
 /** A posted resume waits this long for the worker's restore acknowledgement. */
 const RESUME_ACK_TIMEOUT_MS = 15_000;
@@ -143,28 +135,6 @@ function clearCheckpointBytes(targetKey: string): void {
 
 export function clearAutosave(targetKey: string): Promise<void> {
   return withCheckpointLock(targetKey, () => clearCheckpointBytes(targetKey));
-}
-
-/**
- * The checkpoint Home may offer to continue: the last game played's, while
- * its game can still boot. An authored project's checkpoint without a
- * stored record is the removed project's own leftover under its own key:
- * it is cleared, pointer and all, never offered. An installed edition's
- * stays (its folder may only be missing for now); an index this release
- * cannot read is kept but not offered.
- */
-export function resumableAutosave(): AutosaveRecord | null {
-  const key = lastGameKey();
-  const record = key ? readAutosave(key) : null;
-  if (!key || !record || record.game.installed) return record;
-  const project = record.game.identity.project;
-  if (getCachedGameMeta(project)) return record;
-  try {
-    if (localStorage.getItem(getStorageKey(project)) === null) void clearAutosave(key);
-  } catch {
-    /* a store we cannot read offers nothing */
-  }
-  return null;
 }
 
 /**

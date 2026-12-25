@@ -9,7 +9,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildSyntheticGame } from "../../src/games/syntheticGame.ts";
+import { buildSyntheticGame } from "../../test/syntheticGame.ts";
 import { openContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { stampBoot } from "../../src/agent/history.ts";

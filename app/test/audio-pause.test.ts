@@ -294,9 +294,8 @@ describe("audio pause freezes the context clock", () => {
     assert.deepEqual(calls, []);
   });
 
-  it("keeps mute and volume across a suspended pause", async () => {
+  it("keeps mute across a suspended pause", async () => {
     const { audio, gains, settle: land } = context();
-    audio.setVolume(0.7);
     audio.output({ kind: "speaker", divisor: 2712 });
     audio.setPaused(true);
     land();
@@ -308,7 +307,7 @@ describe("audio pause freezes the context clock", () => {
     audio.setPaused(false);
     land();
     await settle();
-    assert.equal(gains[0]!.gain.value, 0.7);
+    assert.equal(gains[0]!.gain.value, 0.5);
   });
 });
 

@@ -50,6 +50,38 @@ interface ReleaseHighlight {
 
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlight[] = [
   {
+    version: "1.3.6",
+    tag: "v1.3.6",
+    date: "2026-12-25",
+    title: "Release 1.3.6",
+    intro:
+      "Version 1.3.6 keeps you building. The game goes on while you change it, and fewer questions stand in the way.",
+    releaseUrl: "https://github.com/monotio/agi/releases/tag/v1.3.6",
+    items: [
+      {
+        id: "change-while-it-runs",
+        title: "Change the game while it runs",
+        body: "Update puts your changes in the running game. The hero, an open message and the music stay as they are, and the room starts again only when your change needs it.",
+        action: { kind: "create", label: "Make a new game" },
+      },
+      {
+        id: "one-undo",
+        title: "One Undo for everything",
+        body: "Undo takes back the latest step, whether you or the Agent made it. That is why deleting a room or a part no longer asks first.",
+      },
+      {
+        id: "agent-applies",
+        title: "Let the Agent do its work",
+        body: "The Agent's changes go into your game by themselves, and Undo this takes them back. To see each change first, turn off Apply changes automatically in the Agent's settings.",
+      },
+      {
+        id: "imported-forms",
+        title: "Add to the games you open",
+        body: "Answer a sentence, Door, Thing to pick up and the other forms work in games you import, too.",
+      },
+    ],
+  },
+  {
     version: "1.3.5",
     tag: "v1.3.5",
     date: "2026-12-25",

@@ -1,15 +1,13 @@
 /**
  * Guided project operations: deterministic, provider-free edits a novice can
- * drive without typing code, over the one authoritative draft/document model.
+ * drive without typing code, over the project's documents.
  *
- * Each `prepare*` call reads the live draft once, computes complete detached
- * document changes against the exact current source, validates the merged
- * candidate through the shared compile/reference path, and returns a prepared
- * operation holding the consulted snapshot, the issued proposal, the affected
- * keys and the source ranges a "Show code" view reveals. Nothing is written:
- * the caller shows the preview, then `apply()` runs the issuing draft's own
- * atomic apply — one transaction, one undo step; stale, foreign and replayed
- * proposals are refused by the draft itself.
+ * Each `prepare*` call computes complete detached document changes against the
+ * exact source it is given, validates the merged candidate through the shared
+ * compile/reference path, and returns a prepared operation holding the changes,
+ * the affected keys and the source ranges a "Show code" view reveals. Nothing
+ * is written: the caller submits the changes as one project edit, which
+ * checks them again and takes them in or refuses them whole.
  *
  * Recognition is structural. A guided edit touches a room only when its
  * room-entry ego setup, command handler or annotated rule parses into exactly
@@ -35,6 +33,7 @@ import {
   standVerdict,
   walkableBounds,
   walkableMask,
+  type WalkableInput,
 } from "../runtime/walkable.ts";
 import { createPictureSurface, type GameContainer } from "../types.ts";
 import { buildView, parseView, type AgiView, type BuildViewInput } from "../view/view.ts";
@@ -42,7 +41,6 @@ import {
   createAuthoringState,
   validateAuthoringState,
   type AuthoringState,
-  type BindingKind,
 } from "./authoringState.ts";
 import {
   actionsNamed,
@@ -56,7 +54,6 @@ import {
   isEgo,
   lineOf,
   lineRanges,
-  lineStartOffset,
   linesText,
   messageDirectives,
   numRef,
@@ -68,13 +65,7 @@ import {
   type SplicedText,
   type TextEdit,
 } from "./guidedSource.ts";
-import {
-  analyzeLogicSyntax,
-  type Ref,
-  type Stmt,
-  type TestExpr,
-  type Token,
-} from "../logic/syntax.ts";
+import { analyzeLogicSyntax, type Ref, type Stmt, type TestExpr } from "../logic/syntax.ts";
 import { decodeLogicInsns } from "../logic/disassembler.ts";
 import { actionSpec, conditionSpec, SAID_ANY_WORD, SAID_REST } from "../logic/opcodes.ts";
 import { readInventoryObjects } from "./inventory.ts";
@@ -84,8 +75,8 @@ import {
   ProjectDocumentCompileError,
   readBindingsDocument,
 } from "./projectDocuments.ts";
-import type { ProjectDraft } from "./projectDraft.ts";
-import { expandProjectLogic } from "./projectLogic.ts";
+import { copyProjectDocuments, sameProjectContent } from "./projectContent.ts";
+import { compileProjectLogic, expandProjectLogic } from "./projectLogic.ts";
 import { projectLogicReader } from "./projectLogicText.ts";
 import { inspectProjectReferences } from "./projectReferences.ts";
 import { inspectProjectSourceDependencies } from "./projectSourceDependencies.ts";
@@ -111,11 +102,13 @@ export type GuidedOperationKind =
   | "add-boilerplate"
   | "add-item";
 
-/** What the operations need beyond their arguments: draft, kept image, profile. */
+/** What the operations need beyond their arguments: documents, kept image, profile. */
 export interface GuidedContext {
-  readonly draft: ProjectDraft;
-  /** The kept native file image this workspace's saved baseline reflects. */
+  /** The game's parts as they stand, with recent typing. */
+  readonly documents: Readonly<Record<string, string | Uint8Array>>;
+  /** The last game that built: its native files, and the parts they came from. */
   readonly files: Readonly<Record<string, Uint8Array>>;
+  readonly built: Readonly<Record<string, string | Uint8Array>>;
   readonly profileId: ProfileId;
 }
 
@@ -151,14 +144,11 @@ export interface GuidedChange {
   readonly content: string | Uint8Array | null;
 }
 
-/** A prepared guided operation: reviewed preview + the issued draft proposal. */
+/** A prepared guided operation: the changes and their preview. */
 export interface PreparedGuidedOperation {
   readonly ok: true;
   readonly kind: GuidedOperationKind;
   readonly label: string;
-  /** The consulted base; the proposal is bound to it. */
-  readonly snapshot: ReturnType<ProjectDraft["capture"]>;
-  readonly proposal: ReturnType<ProjectDraft["propose"]>;
   /** Detached copies of the proposed document contents. */
   readonly changes: readonly GuidedChange[];
   /** Resource and auxiliary document keys this operation writes. */
@@ -169,8 +159,6 @@ export interface PreparedGuidedOperation {
   readonly arrival?: Spot;
   /** What the form says beside its buttons; it stops nothing. */
   readonly note?: string;
-  /** Commit through the issuing draft's atomic apply: one undoable transaction. */
-  apply(): ReturnType<ProjectDraft["apply"]>;
 }
 
 /** A precise, typed reason an operation cannot be prepared. */
@@ -191,7 +179,6 @@ export type GuidedOutcome = PreparedGuidedOperation | GuidedRefusal;
 
 type Bindings = AuthoringState["bindings"];
 type World = AuthoringState["world"];
-type Snapshot = ReturnType<ProjectDraft["capture"]>;
 
 interface Spot {
   readonly x: number;
@@ -206,7 +193,6 @@ interface RuleBox {
 }
 
 const RULE_ID = /^[a-z][a-z0-9_-]{0,31}$/;
-const BINDING_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 const RULE_DIRECTIVE = /^\/\/\s*@(rule|end)(?=\s|$)(.*)$/;
 const RULE_LABEL = /^"(?:[^"\\]|\\.)*"/;
 
@@ -235,16 +221,20 @@ function intIn(value: unknown, min: number, max: number): value is number {
 
 // ---------- The consulted image ----------
 
-/** Everything a prepare step reads, decoded once from the consulted snapshot. */
+/** Everything a prepare step reads, decoded once. */
 interface GuidedImage {
-  readonly snapshot: Snapshot;
-  readonly documents: Record<string, string | Uint8Array>;
+  readonly documents: Readonly<Record<string, string | Uint8Array>>;
   readonly bindings: Bindings;
   readonly world: World;
   readonly words: WordEntry[];
   readonly dictionary: ReadonlyMap<string, number>;
   readonly profile: AgiProfile;
   readonly savedContainer: GameContainer;
+  /**
+   * The LOGICs that do not build as they stand, each with the names and numbers in its text.
+   * A form works on beside them: it takes none of those, and waits with them for Update.
+   */
+  readonly unfinished: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 function readJson(text: string): unknown {
@@ -285,9 +275,7 @@ function consult(
   const profile = PROFILES[ctx.profileId];
   if (!profile)
     return refuse(kind, label, "invalid-input", `Unknown build profile: ${ctx.profileId}`);
-  const snapshot = ctx.draft.capture();
-  const documents: Record<string, string | Uint8Array> = Object.create(null);
-  for (const key of snapshot.keys) documents[key] = snapshot.read(key)!.content;
+  const documents = copyProjectDocuments(ctx.documents);
   let bindings: Bindings;
   let world: World;
   let words: WordEntry[];
@@ -328,30 +316,50 @@ function consult(
     new Map(Object.entries(ctx.files).map(([name, bytes]) => [name, new Uint8Array(bytes)])),
     { profile },
   );
-  return {
-    snapshot,
-    documents,
-    bindings,
-    world,
-    words,
-    dictionary: new Map(words.map((entry) => [entry.word, entry.id])),
-    profile,
-    savedContainer,
-  };
+  const dictionary = new Map(words.map((entry) => [entry.word, entry.id]));
+  const typed = (key: string) => !sameProjectContent(documents[key], ctx.built[key]);
+  const renamed = typed("bindings") || typed("words");
+  const unfinished = new Map<string, ReadonlySet<string>>();
+  for (const [key, source] of Object.entries(documents)) {
+    if (!key.startsWith("logic:") || typeof source !== "string" || !(renamed || typed(key)))
+      continue;
+    try {
+      compileProjectLogic(source, { profile, dictionary, bindings });
+    } catch {
+      const names = source.match(/[a-z_]\w*/gi) ?? [];
+      const numbers = source.match(/\d+/g) ?? [];
+      const bound = names.flatMap((name) => bindings[name]?.num ?? []);
+      unfinished.set(key, new Set([...names, ...[...numbers, ...bound].map((n) => `${+n}`)]));
+    }
+  }
+  return { documents, bindings, world, words, dictionary, profile, savedContainer, unfinished };
 }
 
-// ---------- Allocation (draft-aware, real context) ----------
+/** Whether a LOGIC that somebody still types in has this name or number. */
+function inUnfinished(img: GuidedImage, word: string | number): boolean {
+  return [...img.unfinished.values()].some((text) => text.has(`${word}`));
+}
+
+/** The lowest number for a VIEW or a SOUND that a form makes. */
+export function freeDrawingNumber(ctx: GuidedContext, kind: "view" | "sound"): number | undefined {
+  const image = consult(ctx, "add-item", "");
+  for (let num = 1; num < 256; num++)
+    if (!ctx.documents[`${kind}:${num}`] && ("code" in image || !inUnfinished(image, num)))
+      return num;
+  return undefined;
+}
+
+// ---------- Allocation (real context) ----------
 
 /**
- * Numbers already spoken for: draft document keys, named binding reservations,
- * kept indexed resources, compiled references, and references inside in-flight
- * draft sources (scanned with the recoverable analyzer, so an unfinished room
- * cannot quietly lose an id another draft already names).
+ * Numbers already spoken for: document keys, named binding reservations, kept
+ * indexed resources, compiled references, and references inside sources
+ * (scanned with the recoverable analyzer).
  */
 function occupiedResourceIds(img: GuidedImage, kind: "logic" | "picture" | "view" | "sound") {
   const used = new Set<number>();
   const docRef = new RegExp(`^${kind}:(\\d+)$`);
-  for (const key of img.snapshot.keys) {
+  for (const key of Object.keys(img.documents)) {
     const match = docRef.exec(key);
     if (match) used.add(Number(match[1]));
   }
@@ -372,7 +380,7 @@ function occupiedResourceIds(img: GuidedImage, kind: "logic" | "picture" | "view
   for (const reference of analysis.references)
     if (reference.target.kind === kind && "num" in reference.target) used.add(reference.target.num);
   const numbers = img.bindings;
-  for (const key of img.snapshot.keys) {
+  for (const key of Object.keys(img.documents)) {
     if (!key.startsWith("logic:")) continue;
     const source = img.documents[key];
     if (typeof source !== "string") continue;
@@ -390,39 +398,18 @@ function occupiedResourceIds(img: GuidedImage, kind: "logic" | "picture" | "view
 }
 
 function allocateResourceId(
-  img: GuidedImage,
+  env: Env,
   kind: "logic" | "picture" | "sound",
-  requested: number | undefined,
-  label: string,
-  opKind: GuidedOperationKind,
   preferred?: number,
 ): { id: number } | GuidedRefusal {
-  const used = occupiedResourceIds(img, kind);
-  if (requested === undefined)
-    for (const number of occupiedProjectNumbers(img.documents, kind, img.profile)) used.add(number);
-  if (requested !== undefined) {
-    if (!intIn(requested, 1, 255))
-      return refuse(
-        opKind,
-        label,
-        "invalid-input",
-        `${kind.toUpperCase()} id must be an integer from 1 to 255.`,
-      );
-    if (used.has(requested))
-      return refuse(
-        opKind,
-        label,
-        "occupied",
-        `${kind.toUpperCase()} ${requested} is already a document, reservation or reference.`,
-        `${kind}:${requested}`,
-      );
-    return { id: requested };
-  }
-  if (preferred !== undefined && !used.has(preferred)) return { id: preferred };
+  const used = occupiedResourceIds(env, kind);
+  for (const number of occupiedProjectNumbers(env.documents, kind, env.profile)) used.add(number);
+  const free = (id: number) => !used.has(id) && !inUnfinished(env, id);
+  if (preferred !== undefined && free(preferred)) return { id: preferred };
   // Resources use the lowest free slot, including 255.
   for (let candidate = 1; candidate <= 255; candidate++)
-    if (!used.has(candidate)) return { id: candidate };
-  return refuse(opKind, label, "occupied", `No free ${kind.toUpperCase()} ids remain.`);
+    if (free(candidate)) return { id: candidate };
+  return refuse(env.kind, env.label, "occupied", `No free ${kind.toUpperCase()} ids remain.`);
 }
 
 const INDIRECT_VAR_OPS: Record<string, boolean> = {
@@ -442,25 +429,16 @@ interface SourceStateUse {
   readonly flags: Set<number>;
   readonly indirectVar: boolean;
   readonly indirectFlag: boolean;
-  /** A state operand could not be classified; the free-slot proof failed. */
-  readonly unprovable: boolean;
 }
 
 /**
- * Variable and flag slots a draft logic source actually uses, read through
- * the language's own operand semantics — never a spelling guess. The source
- * is expanded exactly like `compileProjectLogic` (external bindings become
- * `#define` lines that a local `#define` shadows) and parsed with the
- * recoverable strict parser, so references are resolved the way the assembler
- * resolves them: numbers, `v/f/o/m/s` sigils, and `#define` names. Each
- * operand position is then classified by the profile's opcode table —
- * `assignn(32, 7)` reserves variable 32 while the immediate `7`, a `posn`
- * coordinate, a `print(m32)` message slot, or a `v33` used as a resource
- * operand stays untouched; `%v`/`%o` reads inside message strings reserve
- * their variable. Indirect state ops keep their refusal. Whatever the strict
- * grammar could not recover (fragment operands, undeclared names, unclosed
- * calls, out-of-range indexes) marks the source unprovable, which the caller
- * turns into a precise refusal instead of a guess.
+ * Variable and flag slots that a LOGIC which builds uses, read through the language's own operand
+ * semantics — never a spelling guess. The source is expanded exactly like `compileProjectLogic`
+ * (external bindings become `#define` lines that a local `#define` shadows), so references are
+ * resolved the way the assembler resolves them. Each operand position is then classified by the
+ * profile's opcode table — `assignn(32, 7)` reserves variable 32 while the immediate `7`, a `posn`
+ * coordinate, a `print(m32)` message slot, or a `v33` used as a resource operand stays untouched;
+ * `%v`/`%o` reads inside message strings reserve their variable.
  */
 function sourceStateUse(
   source: string,
@@ -471,61 +449,19 @@ function sourceStateUse(
   const flags = new Set<number>();
   let indirectVar = false;
   let indirectFlag = false;
-  let unprovable = false;
-  const put = (into: Set<number>, num: number) => {
-    if (num <= 255) into.add(num);
-    else unprovable = true;
-  };
-  let analysis;
-  try {
-    const expansion = expandProjectLogic(source, bindings, true);
-    analysis = analyzeLogicSyntax(expansion.prelude + source);
-  } catch {
-    // Unlexable draft text: every slot is suspect.
-    const all = new Set([...Array(224).keys()].map((i) => i + 32));
-    return {
-      vars: all,
-      flags: new Set(all),
-      indirectVar: true,
-      indirectFlag: true,
-      unprovable: true,
-    };
-  }
+  const expansion = expandProjectLogic(source, bindings, true);
+  const analysis = analyzeLogicSyntax(expansion.prelude + source);
   const visitArgs = (name: string, args: readonly Ref[]) => {
     const spec = actionSpec(name, profile) ?? conditionSpec(name);
-    if (spec === undefined) {
-      // Unknown call: sigil refs still name state; positions for the rest
-      // cannot be proven.
-      for (const arg of args) {
-        if (arg.kind === "v") vars.add(arg.index);
-        else if (arg.kind === "f") flags.add(arg.index);
-        else unprovable = true;
-      }
-      return;
-    }
     // said() args are word ids/strings — emitted bytes, never state reads.
-    if (spec.name === "said") return;
+    if (spec === undefined || spec.name === "said") return;
     if (INDIRECT_VAR_OPS[name]) indirectVar = true;
     if (INDIRECT_FLAG_OPS[name]) indirectFlag = true;
     for (const [index, arg] of args.entries()) {
       const operand = spec.operands[index];
-      if (operand === "var" || operand === "flag") {
-        // refByte semantics: any non-string ref emits its index/value byte.
-        const into = operand === "var" ? vars : flags;
-        if (arg.kind === "num") put(into, arg.value);
-        else if (arg.kind === "str") unprovable = true;
-        else put(into, arg.index);
-      } else if (operand === undefined && (arg.kind === "v" || arg.kind === "f")) {
-        // Extra args never emit (the assembler rejects the count), but a
-        // sigil still names a slot.
-        (arg.kind === "v" ? vars : flags).add(arg.index);
-      }
-    }
-    // A short call that is missing a var/flag operand hides a slot the
-    // author has not finished typing.
-    for (let i = args.length; i < spec.operands.length; i++) {
-      const operand = spec.operands[i];
-      if (operand === "var" || operand === "flag") unprovable = true;
+      if ((operand !== "var" && operand !== "flag") || arg.kind === "str") continue;
+      // refByte semantics: any non-string ref emits its index/value byte.
+      (operand === "var" ? vars : flags).add(arg.kind === "num" ? arg.value : arg.index);
     }
   };
   const visitTest = (expr: TestExpr) => {
@@ -550,89 +486,7 @@ function sourceStateUse(
     if (token.type !== "string") continue;
     for (const match of token.text.matchAll(/%[vo](\d{1,3})/g)) vars.add(Number(match[1]));
   }
-  if (analysis.diagnostics.length > 0)
-    salvageStateUse(analysis.tokens, vars, flags, profile, () => (unprovable = true));
-  return { vars, flags, indirectVar, indirectFlag, unprovable };
-}
-
-/**
- * Second pass over a source the strict parser could not fully recover:
- * operand positions inside dropped fragments still contribute known state —
- * a truncated `assignn(32,` keeps variable 32 occupied and the unclosed call
- * marks the source unprovable. Names resolve through the `#define` entries
- * the expansion produced, exactly the parser's own rule (first definition
- * wins, number values only).
- */
-function salvageStateUse(
-  tokens: readonly Token[],
-  vars: Set<number>,
-  flags: Set<number>,
-  profile: AgiProfile,
-  markUnprovable: () => void,
-): void {
-  const defines = new Map<string, number>();
-  for (const [index, token] of tokens.entries()) {
-    if (
-      token.type === "directive" &&
-      token.text === "#define" &&
-      tokens[index + 1]?.type === "ident" &&
-      tokens[index + 2]?.type === "number" &&
-      !defines.has(tokens[index + 1]!.text)
-    ) {
-      const num = Number(tokens[index + 2]!.text);
-      if (num <= 255) defines.set(tokens[index + 1]!.text, num);
-    }
-  }
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i]!;
-    if (token.type !== "ident") continue;
-    const spec = actionSpec(token.text, profile) ?? conditionSpec(token.text);
-    if (spec === undefined || spec.operands.length === 0) continue;
-    if (tokens[i + 1]?.type !== "punct" || tokens[i + 1]!.text !== "(") continue;
-    let cursor = i + 2;
-    let index = 0;
-    let closed = false;
-    while (cursor < tokens.length) {
-      let depth = 0;
-      let end = cursor;
-      while (end < tokens.length) {
-        const t = tokens[end]!;
-        if (t.type === "punct" && t.text === "(") depth++;
-        else if (t.type === "punct" && t.text === ")") {
-          if (depth === 0) break;
-          depth--;
-        } else if (t.type === "punct" && t.text === "," && depth === 0) break;
-        end++;
-      }
-      const arg = tokens.slice(cursor, end);
-      const operand = spec.operands[index];
-      if (operand === "var" || operand === "flag") {
-        const into = operand === "var" ? vars : flags;
-        if (arg.length === 1) {
-          const only = arg[0]!;
-          if (only.type === "number") {
-            const num = Number(only.text);
-            if (num <= 255) into.add(num);
-            else markUnprovable();
-          } else if (only.type === "ident") {
-            const sigil = /^[vfoms](\d{1,3})$/.exec(only.text);
-            const num = sigil ? Number(sigil[1]) : defines.get(only.text);
-            if (num !== undefined && num <= 255) into.add(num);
-            else markUnprovable();
-          } else markUnprovable();
-        } else markUnprovable();
-      }
-      index++;
-      if (end >= tokens.length) break;
-      if (tokens[end]!.text === ")") {
-        closed = true;
-        i = end;
-        break;
-      }
-      cursor = end + 1;
-    }
-    if (!closed) markUnprovable();
-  }
+  return { vars, flags, indirectVar, indirectFlag };
 }
 
 /**
@@ -647,22 +501,17 @@ function allocateState(
   stateKind: "flag" | "variable",
   inFlight: Bindings,
 ): { num: number } | GuidedRefusal {
-  const named = new Set<number>();
-  let byNumber = false;
-  for (const key of img.snapshot.keys) {
-    if (!key.startsWith("logic:")) continue;
+  const named = new Set(
+    Array.from({ length: 256 }, (_, num) => num).filter((num) => inUnfinished(img, num)),
+  );
+  // Nothing is provably free while a LOGIC is half typed.
+  let byNumber = img.unfinished.size > 0;
+  for (const key of Object.keys(img.documents)) {
+    if (!key.startsWith("logic:") || img.unfinished.has(key)) continue;
     const source = img.documents[key];
     if (typeof source !== "string") continue;
     const found = sourceStateUse(source, inFlight, img.profile);
     for (const num of stateKind === "flag" ? found.flags : found.vars) named.add(num);
-    if (found.unprovable)
-      return refuse(
-        kind,
-        label,
-        "custom-code",
-        `LOGIC ${key.slice(6)} has a mistake. Fix it, then try again.`,
-        key,
-      );
     byNumber ||= stateKind === "flag" ? found.indirectFlag : found.indirectVar;
   }
   const context = {
@@ -687,37 +536,17 @@ function allocateState(
 
 // ---------- `// @rule` annotation scanning ----------
 
-interface RoomRule {
-  readonly id: string;
-  readonly label: string;
-  readonly kind: "exit" | "region";
-  readonly item: string | null;
-  /** 1-based line of the `@rule` directive. */
-  readonly openLine: number;
-  /** 1-based line of the `@end`; one past the last line when unterminated. */
-  readonly closeLine: number;
-  readonly terminated: boolean;
-}
-
-/** The room's annotated rules; a blocker message mirrors the document diagnostics. */
-function scanRules(source: string): { rules: RoomRule[]; blocker: string | null } {
+/** The ids of the room's annotated rules; a blocker message mirrors the document diagnostics. */
+function scanRules(source: string): { ids: ReadonlySet<string>; blocker: string | null } {
   const lines = source.split("\n");
-  const rules: RoomRule[] = [];
   const seen = new Set<string>();
   let blocker: string | null = null;
-  let open: Omit<RoomRule, "closeLine" | "terminated"> | null = null;
-  let rejectedOpen = false;
+  let open: { id: string; line: number } | null = null;
   for (let i = 0; i < lines.length; i++) {
     const match = RULE_DIRECTIVE.exec(lines[i]!.trim());
     if (!match) continue;
     if (match[1] === "end") {
-      if (match[2]!.trim() !== "") continue;
-      if (open) {
-        rules.push({ ...open, closeLine: i + 1, terminated: true });
-        open = null;
-      } else if (rejectedOpen) {
-        rejectedOpen = false;
-      }
+      if (match[2]!.trim() === "") open = null;
       continue;
     }
     const rest = match[2]!.trim();
@@ -745,36 +574,19 @@ function scanRules(source: string): { rules: RoomRule[]; blocker: string | null 
       blocker ??= `nested rule annotation inside '${open.id}' (line ${i + 1})`;
       continue;
     }
-    if (!valid) {
-      rejectedOpen = true;
-      continue;
-    }
+    if (!valid) continue;
     if (seen.has(id)) {
       blocker ??= `duplicate rule id '${id}' (line ${i + 1})`;
-      rejectedOpen = true;
       continue;
     }
     seen.add(id);
-    open = { id, label: labelText, kind: kindName as "exit" | "region", item, openLine: i + 1 };
+    open = { id, line: i + 1 };
   }
-  if (open !== null) {
-    blocker ??= `rule '${open.id}' has no @end (line ${open.openLine})`;
-    rules.push({ ...open, closeLine: lines.length + 1, terminated: false });
-  }
-  return { rules, blocker };
+  if (open !== null) blocker ??= `rule '${open.id}' has no @end (line ${open.line})`;
+  return { ids: seen, blocker };
 }
 
 // ---------- Structural recognizers on the parsed program ----------
-
-/** The top-level statement inside an annotated rule span, when exactly one. */
-function statementInRule(room: ParsedRoom, rule: RoomRule): Stmt | null {
-  const inSpan = room.program.filter(
-    (stmt) =>
-      lineOf(room.source, stmt.tok.start - room.base) > rule.openLine &&
-      lineOf(room.source, stmt.end - room.base) < rule.closeLine,
-  );
-  return inSpan.length === 1 ? inSpan[0]! : null;
-}
 
 /**
  * The canonical door-exit shape — `if (posn(o0,…)[ && isset(F)]) { new.room(D); }` —
@@ -808,41 +620,6 @@ function boxOf(test: TestExpr | undefined): RuleBox | null {
   const y2 = numRef(test.args[4]);
   if (x1 === null || y1 === null || x2 === null || y2 === null) return null;
   return { x1, y1, x2, y2 };
-}
-
-/**
- * The canonical region shape — `if (!isset(F) && posn(o0,…)[ && Cs]) { set(F); [print(…)] }` —
- * returning the latch flag number, or null for anything else.
- */
-function regionFlagOf(stmt: Stmt): number | null {
-  if (stmt.type !== "if" || stmt.else_ !== null) return null;
-  const [set, print, ...rest] = stmt.then;
-  if (rest.length > 0 || set?.type !== "action" || set.name !== "set" || set.args.length !== 1)
-    return null;
-  if (print !== undefined && (print.type !== "action" || print.name !== "print")) return null;
-  const flag = flagRef(set.args[0]) ?? numRef(set.args[0]);
-  if (flag === null) return null;
-  const terms = stmt.test.type === "and" ? stmt.test.parts : [stmt.test];
-  const latch = terms[0];
-  if (latch?.type !== "not" || latch.inner.type !== "cond" || latch.inner.name !== "isset")
-    return null;
-  const latchFlag = flagRef(latch.inner.args[0]) ?? numRef(latch.inner.args[0]);
-  if (latchFlag !== flag) return null;
-  if (boxOf(terms[1]!) === null) return null;
-  for (const term of terms.slice(2)) {
-    const inner = term.type === "not" ? term.inner : term;
-    if (inner.type !== "cond" || inner.name !== "isset" || inner.args.length !== 1) return null;
-    if ((flagRef(inner.args[0]) ?? numRef(inner.args[0])) === null) return null;
-  }
-  return flag;
-}
-
-/** A flag's source spelling: the single flag binding at its number, else fN. */
-function flagText(img: GuidedImage, num: number): string {
-  const names = Object.keys(img.bindings).filter(
-    (name) => img.bindings[name]!.kind === "flag" && img.bindings[name]!.num === num,
-  );
-  return names.length === 1 ? names[0]! : `f${num}`;
 }
 
 // ---------- Room-entry ego setup ----------
@@ -1194,36 +971,67 @@ function spotOf(position: ActionStmt | null): Spot | null {
   return x === null || y === null ? null : { x, y };
 }
 
+/** The ground of a room under its hero, or null when its starting lines do not tell. */
+function groundOf(env: Env, room: ParsedRoom, view?: number): WalkableInput | null {
+  const entry = recognizeEgoSetup(room);
+  if (!entry.ok) return null;
+  const { init, setView, horizon } = entry.setup;
+  const hero = viewOf(env, view ?? numRef(setView?.args[1]) ?? 0);
+  const { width, height } = (hero && footprint(hero)) ?? { width: 1, height: 1 };
+  const pic = roomPicture(room, init);
+  return {
+    egoWidth: width,
+    egoHeight: height,
+    horizon: horizon === "dynamic" ? null : horizon,
+    priority: (pic === null ? null : pictureSurface(env, pic)) ?? createPictureSurface().priority,
+    observeBlocks: true,
+    waterGate: null,
+  };
+}
+
+/** Whether a hero who walks through a door `by`, and on the same way from `spot`, meets one `back`. */
+function walksBack(
+  ground: WalkableInput | null,
+  by: readonly RuleBox[],
+  spot: Spot | null,
+  back: readonly RuleBox[],
+): boolean {
+  if (!ground || !spot) return false;
+  const { minY, maxX } = walkableBounds(ground);
+  const edge = 10; // Nobody comes out of a strip this narrow between a door and the screen's edge.
+  for (const dx of [-1, 0, 1])
+    for (const dy of [-1, 0, 1]) {
+      const enters = by.some(
+        ({ x1, y1, x2, y2 }) =>
+          (dx !== 0 || dy !== 0) &&
+          (dx <= 0 || x1 > edge) &&
+          (dx >= 0 || x2 < maxX - edge) &&
+          (dy <= 0 || y1 > minY + edge) &&
+          (dy >= 0 || y2 < 167 - edge),
+      );
+      let x = Math.min(spot.x, maxX);
+      let y = Math.max(spot.y, minY);
+      for (; enters && standVerdict(ground, x, y) === "ok"; x += dx, y += dy)
+        if (back.some((box) => insideBox(x, y, box))) return true;
+    }
+  return false;
+}
+
 /**
  * Where the hero comes in: the spot itself or, when he would stand in a door there and leave again
  * at once, straight out of the door to the side where he can walk furthest. `added` is a door the
  * LOGIC does not have yet, and then the only one that moves him.
  */
 function besideDoors(env: Env, room: ParsedRoom, spot: Spot, added?: RuleBox, view?: number): Spot {
-  const entry = recognizeEgoSetup(room);
-  if (!entry.ok) return spot;
-  const { init, setView, horizon } = entry.setup;
-  const hero = viewOf(env, view ?? numRef(setView?.args[1]) ?? 0);
-  const { width, height } = (hero && footprint(hero)) ?? { width: 1, height: 1 };
-  const feet = {
-    egoWidth: width,
-    egoHeight: height,
-    horizon: horizon === "dynamic" ? null : horizon,
-  };
+  const ground = groundOf(env, room, view);
+  if (!ground) return spot;
   // The engine moves a hero from beyond these lines onto them.
-  const { minY, maxX } = walkableBounds(feet);
+  const { minY, maxX } = walkableBounds(ground);
   const x = Math.min(spot.x, maxX);
   const y = Math.max(spot.y, minY);
   const doors = room.program.flatMap((stmt) => doorExitOf(stmt)?.box ?? []);
   if (!(added ? [added] : doors).some((box) => insideBox(x, y, box))) return spot;
   if (added) doors.push(added);
-  const pic = roomPicture(room, init);
-  const ground = {
-    ...feet,
-    priority: (pic === null ? null : pictureSurface(env, pic)) ?? createPictureSurface().priority,
-    observeBlocks: true,
-    waterGate: null,
-  };
   let beside = spot;
   let furthest = 0;
   for (const [dx, dy] of [
@@ -1247,8 +1055,7 @@ function besideDoors(env: Env, room: ParsedRoom, spot: Spot, added?: RuleBox, vi
 }
 
 /** A free rule id below the given stem (`stem`, `stem-2`, …). */
-function freeRuleId(rules: readonly RoomRule[], stem: string): string | null {
-  const taken = new Set(rules.map((rule) => rule.id));
+function freeRuleId(taken: ReadonlySet<string>, stem: string): string | null {
   if (!taken.has(stem)) return stem;
   for (let n = 2; n < 100; n++) if (!taken.has(`${stem}-${n}`)) return `${stem}-${n}`;
   return null;
@@ -1262,9 +1069,8 @@ interface Env extends GuidedImage {
 }
 
 /**
- * Build the merged candidate (kept ∪ selected-dirty, my changes overlaid),
- * compile it through the one real document path, refuse on diagnostics the
- * change introduced, then issue the proposal bound to the consulted snapshot.
+ * Overlay the changes on the documents, compile the result through the one
+ * real document path and refuse on diagnostics the change introduced.
  */
 function finish(
   ctx: GuidedContext,
@@ -1274,8 +1080,6 @@ function finish(
   sourceTexts: Map<string, string>,
 ): GuidedOutcome {
   const changedKeys = changes.map((change) => change.key);
-  // The selection carries the change's dependency closure: an in-flight view or
-  // vocabulary document the new source names comes along, never the kept copy.
   const mergedBindingsDoc = changes.find((change) => change.key === "bindings");
   const mergedBindings =
     mergedBindingsDoc !== undefined
@@ -1283,21 +1087,15 @@ function finish(
           typeof mergedBindingsDoc.content === "string" ? mergedBindingsDoc.content : undefined,
         )
       : env.bindings;
-  const dependencies: Record<string, string[]> = Object.create(null);
-  for (const change of changes) {
-    if (!change.key.startsWith("logic:") || typeof change.content !== "string") continue;
-    dependencies[change.key] = inspectProjectSourceDependencies({
-      source: change.content,
-      profile: env.profile,
-      bindings: mergedBindings,
-    }).dependencies;
-  }
-  const selection = ctx.draft.select(changedKeys, dependencies);
-  const merged: Record<string, string | Uint8Array> = { ...selection.documents() };
+  const merged: Record<string, string | Uint8Array> = { ...env.documents };
   for (const change of changes) {
     if (change.content === null) delete merged[change.key];
     else merged[change.key] = change.content;
   }
+  // An unfinished LOGIC that the form leaves alone takes part as it last built.
+  for (const key of env.unfinished.keys())
+    if (!changedKeys.includes(key))
+      merged[key] = env.savedContainer.getResource("logic", Number(key.slice(6))) ?? "return;";
   let compiled: ReturnType<typeof compileProjectDocuments>;
   try {
     compiled = compileProjectDocuments({
@@ -1350,44 +1148,14 @@ function finish(
       text: ranges.map((range) => linesText(text, range)).join("\n"),
     });
   }
-  const proposal = ctx.draft.propose(env.snapshot, env.label, detached);
-  const draft = ctx.draft;
   return {
     ok: true,
     kind: env.kind,
     label: env.label,
-    snapshot: env.snapshot,
-    proposal,
     changes: detached,
     affectedKeys: changedKeys,
     showCode,
-    apply() {
-      return draft.apply(proposal);
-    },
   };
-}
-
-/** Resolve a resource reference: a number, or a binding name of the right kind. */
-function resourceRef(
-  env: Env,
-  value: number | string,
-  kind: BindingKind,
-): { num: number; text: string } | GuidedRefusal {
-  if (typeof value === "string") {
-    const binding = env.bindings[value];
-    if (!binding || binding.kind !== kind)
-      return refuse(
-        env.kind,
-        env.label,
-        "missing",
-        `'${value}' needs a ${kind} binding.`,
-        "bindings",
-      );
-    return { num: binding.num, text: value };
-  }
-  if (!intIn(value, 0, 255))
-    return refuse(env.kind, env.label, "invalid-input", `A ${kind} id must be an integer 0..255.`);
-  return { num: value, text: String(value) };
 }
 
 interface RoomSource {
@@ -1458,22 +1226,9 @@ function roomTitle(env: Env, num: number, srcFound?: RoomSource): string {
 // ---------- 1. Add room ----------
 
 export interface GuidedAddRoomInput {
-  /**
-   * Explicit resource ids; defaults allocate the lowest free id 1..255. The PICTURE takes the
-   * room's number when it is free, as a room script that draws PICTURE v0 expects.
-   */
-  readonly logicId?: number;
-  readonly pictureId?: number;
   /** Use an existing picture as the room's art. */
   readonly existingPicture?: number;
-  /** Optional named bindings for the new room logic and picture. */
-  readonly roomName?: string;
-  readonly pictureName?: string;
   readonly title?: string;
-  readonly description?: string;
-  /** An existing view to place as the hero (number or view binding name). */
-  readonly egoView?: number | string;
-  readonly spawn?: { readonly x: number; readonly y: number; readonly horizon?: number };
 }
 
 export function prepareGuidedAddRoom(ctx: GuidedContext, input: GuidedAddRoomInput): GuidedOutcome {
@@ -1484,11 +1239,12 @@ export function prepareGuidedAddRoom(ctx: GuidedContext, input: GuidedAddRoomInp
   if ("code" in consulted) return consulted;
   const env: Env = { ...consulted, kind, label };
 
-  const logic = allocateResourceId(env, "logic", input.logicId, label, kind);
+  const logic = allocateResourceId(env, "logic");
   if (!("id" in logic)) return logic;
+  // The PICTURE takes the room's number when it is free, as a script that draws PICTURE v0 expects.
   const picture =
     input.existingPicture === undefined
-      ? allocateResourceId(env, "picture", input.pictureId, label, kind, logic.id)
+      ? allocateResourceId(env, "picture", logic.id)
       : intIn(input.existingPicture, 0, 255) &&
           env.documents[`picture:${input.existingPicture}`] !== undefined
         ? { id: input.existingPicture }
@@ -1498,110 +1254,31 @@ export function prepareGuidedAddRoom(ctx: GuidedContext, input: GuidedAddRoomInp
   const pictureId = picture.id;
 
   const bindings: Bindings = { ...env.bindings };
-  for (const [name, bindingKind, num] of [
-    [input.roomName, "logic", logicId],
-    [input.pictureName, "picture", pictureId],
-  ] as const) {
-    if (name === undefined) continue;
-    if (!BINDING_NAME.test(name))
-      return refuse(
-        kind,
-        label,
-        "invalid-input",
-        `Binding name '${name}' must be a lowercase identifier of at most 64 characters.`,
-      );
-    const existing = bindings[name];
-    if (existing && (existing.kind !== bindingKind || existing.num !== num))
-      return refuse(
-        kind,
-        label,
-        "occupied",
-        `'${name}' already names ${existing.kind} ${existing.num}, not ${bindingKind} ${num}.`,
-        "bindings",
-      );
-    bindings[name] = { kind: bindingKind, num };
-  }
-
-  let egoView: number | null = null;
-  let egoRef = "";
-  if (input.egoView !== undefined) {
-    const ref = resourceRef(env, input.egoView, "view");
-    if (!("num" in ref)) return ref;
-    egoView = ref.num;
-    egoRef = ref.text;
-    if (env.documents[`view:${egoView}`] === undefined)
-      return refuse(kind, label, "missing", `VIEW ${egoView} does not exist.`, `view:${egoView}`);
-  }
-
-  const spawn = input.spawn ?? { x: 80, y: 140 };
-  if (!intIn(spawn.x, 0, 159) || !intIn(spawn.y, 0, 167) || !intIn(spawn.horizon ?? 36, 0, 166))
-    return refuse(
-      kind,
-      label,
-      "invalid-input",
-      "spawn.x must be 0..159, spawn.y 0..167, spawn.horizon 0..166.",
-    );
-  const horizon = spawn.horizon ?? 36;
-
-  if (egoView !== null) {
-    const view = viewOf(env, egoView);
-    const foot = view && footprint(view);
-    if (!view || !foot)
-      return refuse(
-        kind,
-        label,
-        "missing",
-        `VIEW ${egoView} has no drawable cel.`,
-        `view:${egoView}`,
-      );
-    if (spawn.x + foot.width > 160 || spawn.y < foot.height - 1 || spawn.y <= horizon)
-      return refuse(
-        kind,
-        label,
-        "invalid-input",
-        `The hero is ${foot.width} × ${foot.height} pixels and does not fit at (${spawn.x}, ${spawn.y}) below the horizon (Y ${horizon}).`,
-      );
-  }
-
   const roomTitle = title || `Room ${logicId}`;
   if (roomTitle.length > 160)
     return refuse(kind, label, "invalid-input", "title must be at most 160 characters.");
-  const description = input.description ?? "";
-  if (description.length > 4000)
-    return refuse(kind, label, "invalid-input", "description must be at most 4000 characters.");
-
   // load.pic/draw.pic read the picture number from a variable. Allocate a
   // genuinely free slot — kept native operands, variable bindings and every
   // dirty logic source all count — under a readable name so no gameplay
   // variable is silently overwritten.
-  const picVarName = freeBindingName(bindings, "pic_num");
+  const picVarName = freeBindingName(env, bindings, "pic_num");
   const picVar = allocateState(env, label, kind, "variable", bindings);
   if (!("num" in picVar)) return picVar;
   bindings[picVarName] = { kind: "variable", num: picVar.num };
 
-  const picRef = input.pictureName !== undefined ? input.pictureName : String(pictureId);
-  const lines: string[] = [
-    `// ${roomTitle} — an empty room. The ${systemOperand("flag", 5, bindings)} block runs once on room entry: draw`,
-    `// the picture${egoView !== null ? ", place ego, then hand control to the player" : ""}.`,
-    `if (isset(${systemOperand("flag", 5, bindings)})) {`,
-    `  assignn(${picVarName}, ${picRef});`,
+  const newRoom = systemOperand("flag", 5, bindings);
+  const roomSource = [
+    `// ${roomTitle} — an empty room. The ${newRoom} block runs once on room entry: draw`,
+    `// the picture.`,
+    `if (isset(${newRoom})) {`,
+    `  assignn(${picVarName}, ${pictureId});`,
     `  load.pic(${picVarName});`,
     `  draw.pic(${picVarName});`,
     `  show.pic();`,
-  ];
-  if (egoView !== null) {
-    lines.push(
-      `  set.horizon(${horizon});`,
-      `  animate.obj(o0);`,
-      `  load.view(${egoRef});`,
-      `  set.view(o0, ${egoRef});`,
-    );
-    const view = viewOf(env, egoView)!;
-    if (view.loops.length > 2) lines.push(`  set.loop(o0, 2);`);
-    lines.push(`  position(o0, ${spawn.x}, ${spawn.y});`, `  draw(o0);`, `  player.control();`);
-  }
-  lines.push(`  accept.input();`, `}`, ``);
-  const roomSource = lines.join("\n");
+    `  accept.input();`,
+    `}`,
+    ``,
+  ].join("\n");
   const picSource = `# ${roomTitle} — an empty picture. Draw on it or replace it.\nend\n`;
 
   const world: World = JSON.parse(JSON.stringify(env.world)) as World;
@@ -1609,7 +1286,7 @@ export function prepareGuidedAddRoom(ctx: GuidedContext, input: GuidedAddRoomInp
   world.rooms[String(logicId)] = {
     title: roomTitle,
     ...(title ? {} : { titleIsDefault: true as const }),
-    description,
+    description: "",
     exits: planned?.exits ?? {},
   };
 
@@ -1671,14 +1348,14 @@ export function prepareGuidedBoilerplate(
   if ("code" in consulted) return consulted;
   const env: Env = { ...consulted, kind, label };
 
-  const logic = allocateResourceId(env, "logic", undefined, label, kind);
+  const logic = allocateResourceId(env, "logic");
   if (!("id" in logic)) return logic;
   const bindings: Bindings = { ...env.bindings };
-  const logicName = freeBindingName(bindings, BOILERPLATE_PART_STEMS[input.part][0]!);
+  const logicName = freeBindingName(env, bindings, BOILERPLATE_PART_STEMS[input.part][0]!);
   bindings[logicName] = { kind: "logic", num: logic.id };
 
   const state = (stateKind: "flag" | "variable", stem: string) => {
-    const name = freeBindingName(bindings, stem);
+    const name = freeBindingName(env, bindings, stem);
     const allocated = allocateState(env, label, kind, stateKind, bindings);
     if (!("num" in allocated)) return allocated;
     bindings[name] = { kind: stateKind, num: allocated.num };
@@ -1720,9 +1397,9 @@ export function prepareGuidedBoilerplate(
     if (!("name" in dead)) return dead;
     const done = state("flag", "death_done");
     if (!("name" in done)) return done;
-    const sound = allocateResourceId(env, "sound", undefined, label, kind);
+    const sound = allocateResourceId(env, "sound");
     if (!("id" in sound)) return sound;
-    const soundName = freeBindingName(bindings, "game_over_sound");
+    const soundName = freeBindingName(env, bindings, "game_over_sound");
     bindings[soundName] = { kind: "sound", num: sound.id };
     changes.push({ key: `sound:${sound.id}`, content: JSON.stringify(BASE_TEMPLATE_DEATH_TRACKS) });
     source = gameOverSource(
@@ -1755,10 +1432,9 @@ export function prepareGuidedBoilerplate(
 export interface GuidedPlaceEgoInput {
   /** The room LOGIC number whose entry block places ego. */
   readonly room: number;
-  /** A new existing view (number or view binding name); omit to keep it. */
-  readonly view?: number | string;
-  readonly x?: number;
-  readonly y?: number;
+  readonly view: number;
+  readonly x: number;
+  readonly y: number;
 }
 
 export function prepareGuidedPlaceEgo(
@@ -1773,8 +1449,6 @@ export function prepareGuidedPlaceEgo(
 
   if (!intIn(input.room, 1, 255))
     return refuse(kind, label, "invalid-input", "room must be a LOGIC id 1..255.");
-  if (input.view === undefined && input.x === undefined && input.y === undefined)
-    return refuse(kind, label, "invalid-input", "Nothing to change: give a view or a position.");
 
   const found = roomSourceOf(env, input.room);
   if (!found.ok) return found;
@@ -1820,67 +1494,73 @@ function egoEdits(
     );
   const setup = recognized.setup;
   const install = actorFreeEntry(room.program, env.profile);
-  if (install && (input.view === undefined || input.x === undefined || input.y === undefined))
-    return refuse(kind, label, "custom-code", "Choose a VIEW and a position for the hero.", key);
 
   const edits: TextEdit[] = [];
-  let viewNum: number | null = numRef(setup.setView?.args[1]);
-  const oldView = viewNum;
+  const oldView = numRef(setup.setView?.args[1]);
+  const { view: viewNum, x: px, y: py } = input;
 
-  if (input.view !== undefined) {
-    const ref = resourceRef(env, input.view, "view");
-    if (!("num" in ref)) return ref;
-    if (env.documents[`view:${ref.num}`] === undefined)
-      return refuse(kind, label, "missing", `VIEW ${ref.num} does not exist.`, `view:${ref.num}`);
-    if (!install && (!setup.setView || oldView === null))
-      return refuse(
-        kind,
-        label,
-        "custom-code",
-        "Studio cannot tell which VIEW the hero uses. Edit the room's LOGIC by hand.",
-        key,
-      );
-    const loads = setup.loadViews.filter(
-      (stmt) => stmt.args.length === 1 && numRef(stmt.args[0]) === oldView,
+  if (env.documents[`view:${viewNum}`] === undefined)
+    return refuse(kind, label, "missing", `VIEW ${viewNum} does not exist.`, `view:${viewNum}`);
+  if (!install && (!setup.setView || oldView === null))
+    return refuse(
+      kind,
+      label,
+      "custom-code",
+      "Studio cannot tell which VIEW the hero uses. Edit the room's LOGIC by hand.",
+      key,
     );
-    if (!install && loads.length === 0)
+  const loads = setup.loadViews.filter(
+    (stmt) => stmt.args.length === 1 && numRef(stmt.args[0]) === oldView,
+  );
+  if (!install && loads.length === 0)
+    return refuse(
+      kind,
+      label,
+      "custom-code",
+      `The room does not load VIEW ${oldView} in a way Studio can change. Edit the room's LOGIC by hand.`,
+      key,
+    );
+  const view = viewOf(env, viewNum);
+  const foot = view && footprint(view);
+  if (
+    !foot ||
+    (install &&
+      !view.loops.some((loop) =>
+        loop.cels.some((cel) => cel.pixels.some((pixel) => pixel !== cel.transparentColor)),
+      ))
+  )
+    return refuse(
+      kind,
+      label,
+      "missing",
+      `VIEW ${viewNum} has no drawable cel.`,
+      `view:${viewNum}`,
+    );
+  for (const loop of setup.setLoops) {
+    const loopNum = numRef(loop.args[1]);
+    if (loopNum !== null && loopNum >= view.loops.length)
+      return refuse(
+        kind,
+        label,
+        "invalid-input",
+        `VIEW ${viewNum} has ${view.loops.length} loop(s); the room asks for loop ${loopNum}.`,
+        `view:${viewNum}`,
+      );
+  }
+  if (!install) {
+    const setViewSpan = callArgSpan(room, setup.setView!, 1);
+    if (!setViewSpan)
       return refuse(
         kind,
         label,
         "custom-code",
-        `The room does not load VIEW ${oldView} in a way Studio can change. Edit the room's LOGIC by hand.`,
+        "Studio cannot safely change that line. Edit the room's LOGIC by hand.",
         key,
       );
-    const view = viewOf(env, ref.num);
-    if (
-      !view ||
-      !footprint(view) ||
-      (install &&
-        !view.loops.some((loop) =>
-          loop.cels.some((cel) => cel.pixels.some((pixel) => pixel !== cel.transparentColor)),
-        ))
-    )
-      return refuse(
-        kind,
-        label,
-        "missing",
-        `VIEW ${ref.num} has no drawable cel.`,
-        `view:${ref.num}`,
-      );
-    for (const loop of setup.setLoops) {
-      const loopNum = numRef(loop.args[1]);
-      if (loopNum !== null && loopNum >= view.loops.length)
-        return refuse(
-          kind,
-          label,
-          "invalid-input",
-          `VIEW ${ref.num} has ${view.loops.length} loop(s); the room asks for loop ${loopNum}.`,
-          `view:${ref.num}`,
-        );
-    }
-    if (!install) {
-      const setViewSpan = callArgSpan(room, setup.setView!, 1);
-      if (!setViewSpan)
+    edits.push({ ...setViewSpan, text: String(viewNum) });
+    for (const load of loads) {
+      const span = callArgSpan(room, load, 0);
+      if (!span)
         return refuse(
           kind,
           label,
@@ -1888,96 +1568,66 @@ function egoEdits(
           "Studio cannot safely change that line. Edit the room's LOGIC by hand.",
           key,
         );
-      edits.push({ ...setViewSpan, text: ref.text });
-      for (const load of loads) {
-        const span = callArgSpan(room, load, 0);
-        if (!span)
-          return refuse(
-            kind,
-            label,
-            "custom-code",
-            "Studio cannot safely change that line. Edit the room's LOGIC by hand.",
-            key,
-          );
-        edits.push({ ...span, text: ref.text });
-      }
+      edits.push({ ...span, text: String(viewNum) });
     }
-    viewNum = ref.num;
   }
 
-  let px: number | null = null;
-  let py: number | null = null;
-  if (input.x !== undefined || input.y !== undefined) {
-    if (!install && !setup.position)
+  if (!install && !setup.position)
+    return refuse(
+      kind,
+      label,
+      "custom-code",
+      "The room does not place the hero with plain numbers. Edit the room's LOGIC by hand.",
+      key,
+    );
+  const oldX = numRef(setup.position?.args[1]);
+  const oldY = numRef(setup.position?.args[2]);
+  if (!install && (oldX === null || oldY === null))
+    return refuse(
+      kind,
+      label,
+      "custom-code",
+      "The room does not place the hero with plain numbers. Edit the room's LOGIC by hand.",
+      key,
+    );
+  if (!intIn(px, 0, 159) || !intIn(py, 0, 167))
+    return refuse(kind, label, "invalid-input", "Choose X from 0 to 159 and Y from 0 to 167.");
+  if (!install) {
+    const xSpan = callArgSpan(room, setup.position!, 1);
+    const ySpan = callArgSpan(room, setup.position!, 2);
+    if (!xSpan || !ySpan)
       return refuse(
         kind,
         label,
         "custom-code",
-        "The room does not place the hero with plain numbers. Edit the room's LOGIC by hand.",
+        "Studio cannot safely change that line. Edit the room's LOGIC by hand.",
         key,
       );
-    const oldX = numRef(setup.position?.args[1]);
-    const oldY = numRef(setup.position?.args[2]);
-    if (!install && (oldX === null || oldY === null))
-      return refuse(
-        kind,
-        label,
-        "custom-code",
-        "The room does not place the hero with plain numbers. Edit the room's LOGIC by hand.",
-        key,
-      );
-    px = input.x ?? oldX;
-    py = input.y ?? oldY;
-    if (!intIn(px, 0, 159) || !intIn(py, 0, 167))
-      return refuse(kind, label, "invalid-input", "Choose X from 0 to 159 and Y from 0 to 167.");
-    if (!install) {
-      const xSpan = callArgSpan(room, setup.position!, 1);
-      const ySpan = callArgSpan(room, setup.position!, 2);
-      if (!xSpan || !ySpan)
-        return refuse(
-          kind,
-          label,
-          "custom-code",
-          "Studio cannot safely change that line. Edit the room's LOGIC by hand.",
-          key,
-        );
-      edits.push({ ...xSpan, text: String(px) }, { ...ySpan, text: String(py) });
-    }
-  } else if (setup.position) {
-    px = numRef(setup.position.args[1]);
-    py = numRef(setup.position.args[2]);
+    edits.push({ ...xSpan, text: String(px) }, { ...ySpan, text: String(py) });
   }
 
-  if (viewNum !== null && px !== null && py !== null) {
-    const view = viewOf(env, viewNum);
-    const foot = view && footprint(view);
-    if (foot) {
-      if (px + foot.width > 160 || py < foot.height - 1)
-        return refuse(
-          kind,
-          label,
-          "invalid-input",
-          `The hero is ${foot.width} × ${foot.height} pixels and does not fit at (${px}, ${py}).`,
-        );
-      if (setup.horizon !== "dynamic" && py <= setup.horizon)
-        return refuse(
-          kind,
-          label,
-          "invalid-input",
-          `The hero must stand lower than the horizon (Y ${setup.horizon}).`,
-        );
-      const pic = roomPicture(room, setup.init);
-      if (pic !== null) {
-        if (onBarrier(env, pic, px, py, foot.width))
-          return refuse(
-            kind,
-            label,
-            "invalid-input",
-            `The hero cannot stand on the picture's walk barrier at (${px}, ${py}).`,
-          );
-      }
-    }
-  }
+  if (px + foot.width > 160 || py < foot.height - 1)
+    return refuse(
+      kind,
+      label,
+      "invalid-input",
+      `The hero is ${foot.width} × ${foot.height} pixels and does not fit at (${px}, ${py}).`,
+    );
+  if (setup.horizon !== "dynamic" && py <= setup.horizon)
+    return refuse(
+      kind,
+      label,
+      "invalid-input",
+      `The hero must stand lower than the horizon (Y ${setup.horizon}).`,
+    );
+  const pic = roomPicture(room, setup.init);
+  if (pic !== null && onBarrier(env, pic, px, py, foot.width))
+    return refuse(
+      kind,
+      label,
+      "invalid-input",
+      `The hero cannot stand on the picture's walk barrier at (${px}, ${py}).`,
+    );
 
   if (install) {
     const lines = [
@@ -2026,11 +1676,6 @@ export interface GuidedRespondInput {
   readonly command: string;
   /** The message to print, plain text. */
   readonly response: string;
-  /**
-   * Rewrite an existing identical handler's reply instead of refusing.
-   * Only applies when the existing handler is a plain `said() → print`.
-   */
-  readonly replaceExisting?: boolean;
 }
 
 /**
@@ -2188,18 +1833,6 @@ export function prepareGuidedRespondToCommand(
 
   if (identical.length > 0) {
     const handler = identical[0]!;
-    if (!input.replaceExisting)
-      return refuse(
-        kind,
-        label,
-        "conflict",
-        `The room already answers '${retained.join(" ")}'. Choose another sentence or replace its answer.`,
-        key,
-        {
-          start: lineOf(source, handler.stmt.tok.start - room.base),
-          end: lineOf(source, handler.stmt.end - room.base),
-        },
-      );
     // Replace only the plain `if (said(…)) { print(…); }` shape.
     const only = handler.stmt.then[0];
     if (
@@ -2287,9 +1920,6 @@ export interface GuidedConnectDoorInput {
   readonly destination: number;
   /** The doorway region in the source room: ego baseline inside → walk through. */
   readonly box: RuleBox;
-  readonly label?: string;
-  /** Rule id; defaults to `door-<destination>` (suffixed if taken). */
-  readonly id?: string;
   /**
    * Where ego stands in the destination after walking through. A destination without a hero gets
    * one there, wearing `view`.
@@ -2373,25 +2003,14 @@ export function prepareGuidedConnectDoor(
 
   const srcSetup = recognizeEgoSetup(src.room);
 
-  const srcId = input.id ?? freeRuleId(srcScan.rules, `door-${input.destination}`);
-  if (srcId === null || !RULE_ID.test(srcId))
+  const srcId = freeRuleId(srcScan.ids, `door-${input.destination}`);
+  if (srcId === null)
     return refuse(
       kind,
       label,
       "occupied",
-      "No free rule id is available for this doorway (or the given id is invalid).",
+      "No free rule id is available for this doorway.",
       src.key,
-    );
-  if (srcScan.rules.some((rule) => rule.id === srcId))
-    return refuse(kind, label, "occupied", `Rule id '${srcId}' is already used.`, src.key);
-  const srcLabel =
-    (input.label ?? `To room ${input.destination}`).trim() || `To room ${input.destination}`;
-  if (srcLabel.length > 80 || /[\n"]/.test(srcLabel))
-    return refuse(
-      kind,
-      label,
-      "invalid-input",
-      "Door labels must be one line of up to 80 characters.",
     );
 
   const changes: GuidedChange[] = [];
@@ -2400,7 +2019,7 @@ export function prepareGuidedConnectDoor(
   const srcEdits: TextEdit[] = [];
 
   const inserted = insertBeforeFinalReturn(src.room, [
-    `// @rule ${srcId} ${JSON.stringify(srcLabel)} exit`,
+    `// @rule ${srcId} "To room ${input.destination}" exit`,
     `if (posn(o0, ${box.x1}, ${box.y1}, ${box.x2}, ${box.y2})) {`,
     `  new.room(${input.destination});`,
     `}`,
@@ -2431,6 +2050,7 @@ export function prepareGuidedConnectDoor(
   )
     return refuse(kind, label, "invalid-input", "arrival x must be 0..159 and y 0..167.");
   const dest = roomSourceOf(env, input.destination);
+  if (!dest.ok && env.unfinished.has(`logic:${input.destination}`)) return dest;
   const destSetup: EgoRecognition = dest.ok
     ? recognizeEgoSetup(dest.room)
     : { ok: false, problem: "" };
@@ -2438,7 +2058,26 @@ export function prepareGuidedConnectDoor(
   const asked = input.arrival ?? destStart;
   const arrival =
     dest.ok && asked ? besideDoors(env, dest.room, asked, undefined, input.arrival?.view) : asked;
-  if (input.arrival !== undefined || arrival !== asked) {
+  // The second of two doors between the same rooms stops a hero who would walk on into the other,
+  // unless the room already says how he comes in from there.
+  const from = (num: number) =>
+    `if (equaln(${systemOperand("variable", 1, env.bindings)}, ${num})) {`;
+  const stop = `  assignn(${systemOperand("variable", 6, env.bindings)}, 0);`;
+  const others = (dest.ok ? dest.room.program : []).flatMap((stmt) => doorExitOf(stmt) ?? []);
+  const back = others.filter((door) => door.destination === input.room).map((door) => door.box);
+  const stays =
+    dest.ok &&
+    !dest.source.includes(from(input.room)) &&
+    walksBack(groundOf(env, dest.room), [box], arrival, back);
+  if (srcSetup.ok && !src.source.includes(from(input.destination))) {
+    const start = spotOf(srcSetup.setup.position);
+    const home = start && besideDoors(env, src.room, start, box);
+    const lines = [from(input.destination), stop, `}`];
+    const guard = insertAtThenEnd(src.room, srcSetup.setup.init, lines);
+    if (guard !== "shared-line" && walksBack(groundOf(env, src.room), back, home, [box]))
+      srcEdits.push(guard);
+  }
+  if (input.arrival !== undefined || arrival !== asked || stays) {
     if (!dest.ok) return dest;
     const { blocker } = scanRules(dest.source);
     if (input.arrival !== undefined && blocker)
@@ -2451,19 +2090,21 @@ export function prepareGuidedConnectDoor(
       );
 
     const edits: TextEdit[] = [];
+    const view = input.arrival?.view;
     const newEgo =
-      input.arrival?.view !== undefined &&
+      view !== undefined &&
+      arrival !== null &&
       destSetup.ok &&
       actorFreeEntry(dest.room.program, env.profile);
     if (newEgo) {
-      const placed = egoEdits(env, dest, { ...input.arrival!, ...arrival });
+      const placed = egoEdits(env, dest, { ...arrival, view });
       if (!Array.isArray(placed)) return placed;
       edits.push(...placed);
     }
     const mustLand =
       arrival !== asked ||
       (!newEgo && (arrival?.x !== destStart?.x || arrival?.y !== destStart?.y));
-    if (mustLand && arrival !== null) {
+    if ((mustLand || stays) && arrival !== null) {
       if (!destSetup.ok)
         return refuse(
           kind,
@@ -2475,13 +2116,13 @@ export function prepareGuidedConnectDoor(
       // Only arrivals *from this source room* land at the override point. It also stops ego's
       // carried direction, so walking on cannot take ego back into a doorway after landing.
       const guard = insertAtThenEnd(dest.room, destSetup.setup.init, [
-        `if (equaln(${systemOperand("variable", 1, env.bindings)}, ${input.room})) {`,
-        `  position(o0, ${arrival.x}, ${arrival.y});`,
-        `  assignn(${systemOperand("variable", 6, env.bindings)}, 0);`,
+        from(input.room),
+        ...(mustLand ? [`  position(o0, ${arrival.x}, ${arrival.y});`] : []),
+        stop,
         `}`,
       ]);
       if (guard !== "shared-line") edits.push(guard);
-      else if (input.arrival !== undefined)
+      else if (input.arrival !== undefined && mustLand)
         return refuse(
           kind,
           label,
@@ -2512,28 +2153,18 @@ export function prepareGuidedConnectDoor(
 
 // ---------- 5. Play sound on event ----------
 
-export type GuidedCueTarget =
-  | { readonly type: "command"; readonly command: string }
-  | { readonly type: "region"; readonly rule: string };
-
 export interface GuidedPlaySoundInput {
   readonly room: number;
-  /** An existing SOUND resource (number or sound binding name). */
-  readonly sound: number | string;
-  readonly on: GuidedCueTarget;
-  /** Teach a new command and create its handler when it has no earlier answer. */
-  readonly createCommand?: boolean;
-  /** Optional message printed when the sound completes. */
-  readonly completionMessage?: string;
-  /** Completion flag binding name; defaults to a free `cue_done` variant. */
-  readonly flag?: string;
-  /** Region retrigger-guard binding name; defaults to a free `cue_started` variant. */
-  readonly startFlag?: string;
+  /** An existing SOUND. */
+  readonly sound: number;
+  /** The sentence that plays it. The room gets an answer to it when it has none. */
+  readonly command: string;
 }
 
-function freeBindingName(bindings: Bindings, stem: string): string {
-  if (!bindings[stem]) return stem;
-  for (let n = 2; n < 100; n++) if (!bindings[`${stem}_${n}`]) return `${stem}_${n}`;
+function freeBindingName(img: GuidedImage, bindings: Bindings, stem: string): string {
+  const free = (name: string) => !bindings[name] && !inUnfinished(img, name);
+  if (free(stem)) return stem;
+  for (let n = 2; n < 100; n++) if (free(`${stem}_${n}`)) return `${stem}_${n}`;
   return stem;
 }
 
@@ -2553,65 +2184,15 @@ export function prepareGuidedPlaySound(
   if (!found.ok) return found;
   const { key, source, room } = found;
 
-  const ref = resourceRef(env, input.sound, "sound");
-  if (!("num" in ref)) return ref;
-  if (env.documents[`sound:${ref.num}`] === undefined)
-    return refuse(kind, label, "missing", `SOUND ${ref.num} does not exist.`, `sound:${ref.num}`);
-
-  const message = input.completionMessage;
-  if (
-    message !== undefined &&
-    (typeof message !== "string" ||
-      message.trim().length === 0 ||
-      message.length > 512 ||
-      [...message].some((ch) => ch.codePointAt(0)! > 0xff))
-  )
-    return refuse(
-      kind,
-      label,
-      "invalid-input",
-      "completionMessage must be 1 to 512 displayable characters.",
-    );
+  const { sound } = input;
+  if (env.documents[`sound:${sound}`] === undefined)
+    return refuse(kind, label, "missing", `SOUND ${sound} does not exist.`, `sound:${sound}`);
 
   const bindings: Bindings = { ...env.bindings };
-  const needFlag = (name: string | undefined, stem: string) => {
-    const chosen = name ?? freeBindingName(bindings, stem);
-    if (!BINDING_NAME.test(chosen))
-      return refuse(
-        kind,
-        label,
-        "invalid-input",
-        `Flag name '${chosen}' must be a lowercase identifier of at most 64 characters.`,
-      );
-    const existing = bindings[chosen];
-    if (existing && existing.kind !== "flag")
-      return refuse(
-        kind,
-        label,
-        "occupied",
-        `'${chosen}' already names ${existing.kind} ${existing.num}, not a flag.`,
-        "bindings",
-      );
-    if (existing) return { num: existing.num, name: chosen };
-    const allocated = allocateState(env, label, kind, "flag", bindings);
-    if (!("num" in allocated)) return allocated;
-    bindings[chosen] = {
-      kind: "flag",
-      num: allocated.num,
-    };
-    return { num: allocated.num, name: chosen };
-  };
-
-  const done = needFlag(input.flag, "cue_done");
-  if (!("num" in done)) return done;
-  if (done.num < 32)
-    return refuse(
-      kind,
-      label,
-      "invalid-input",
-      `f${done.num} is interpreter-owned (flags 0..31); pick a completion flag at 32 or above.`,
-      "bindings",
-    );
+  const done = freeBindingName(env, bindings, "cue_done");
+  const allocated = allocateState(env, label, kind, "flag", bindings);
+  if (!("num" in allocated)) return allocated;
+  bindings[done] = { kind: "flag", num: allocated.num };
 
   const edits: TextEdit[] = [];
 
@@ -2619,216 +2200,87 @@ export function prepareGuidedPlaySound(
   const dictionary = new Map(env.dictionary);
   let newCommand: string[] = [];
 
-  if (input.on.type === "command") {
-    const tokens = typeof input.on.command === "string" ? normalizeCommand(input.on.command) : null;
-    if (!tokens)
-      return refuse(kind, label, "invalid-input", "The cue command must be 1 to 10 simple words.");
-    if (input.createCommand) {
-      const resolved = commandWordIds(tokens, entries, dictionary);
-      if (resolved === "ignored")
-        return refuse(kind, label, "invalid-input", "Type a sentence with a word the game keeps.");
-      if (resolved === "exhausted")
-        return refuse(kind, label, "occupied", "The dictionary has no free word ids left.");
-    }
-    const seq: number[] = [];
-    const retainedWords: string[] = [];
-    for (let index = 0; index < tokens.length;) {
-      const match = matchDictionaryPhrase(tokens, index, dictionary);
-      index += match.length;
-      if (match.id === undefined)
-        return refuse(
-          kind,
-          label,
-          "missing",
-          `The room's dictionary does not know '${match.text}'.`,
-          "words",
-        );
-      if (match.id !== 0) {
-        seq.push(match.id);
-        retainedWords.push(match.text);
-      }
-    }
-    if (seq.length === 0)
-      return refuse(kind, label, "invalid-input", "The cue command is only filler words.");
-    const handlers = commandHandlers(room.program, dictionary);
-    const matches = handlers.filter((handler) =>
-      handler.seqs.some((s) => s.length === seq.length && s.every((v, i) => v === seq[i])),
+  const tokens = normalizeCommand(input.command);
+  if (!tokens)
+    return refuse(kind, label, "invalid-input", "The cue command must be 1 to 10 simple words.");
+  const resolved = commandWordIds(tokens, entries, dictionary);
+  if (resolved === "ignored")
+    return refuse(kind, label, "invalid-input", "Type a sentence with a word the game keeps.");
+  if (resolved === "exhausted")
+    return refuse(kind, label, "occupied", "The dictionary has no free word ids left.");
+  const { retained } = resolved;
+  const seq = retained.map((word) => dictionary.get(word)!);
+  const handlers = commandHandlers(room.program, dictionary);
+  const matches = handlers.filter((handler) =>
+    handler.seqs.some((s) => s.length === seq.length && s.every((v, i) => v === seq[i])),
+  );
+  if (matches.length > 1)
+    return refuse(
+      kind,
+      label,
+      "custom-code",
+      `More than one rule answers '${tokens.join(" ")}'; pick one by hand.`,
+      key,
     );
-    if (matches.length === 0 && !input.createCommand)
-      return refuse(
-        kind,
-        label,
-        "missing",
-        `This room needs an answer for '${tokens.join(" ")}'.`,
-        key,
-      );
-    if (matches.length > 1)
-      return refuse(
-        kind,
-        label,
-        "custom-code",
-        `More than one rule answers '${tokens.join(" ")}'; pick one by hand.`,
-        key,
-      );
-    if (matches.length === 0) {
-      if (
-        handlers.some((handler) =>
-          handler.seqs.some((pattern) =>
-            saidSeqConsumes(pattern, seq, env.profile.wordSequenceTailTerminator),
-          ),
-        )
+  if (matches.length === 0) {
+    if (
+      handlers.some((handler) =>
+        handler.seqs.some((pattern) =>
+          saidSeqConsumes(pattern, seq, env.profile.wordSequenceTailTerminator),
+        ),
       )
-        return refuse(
-          kind,
-          label,
-          "conflict",
-          "An earlier answer uses that sentence. Choose another sentence or edit its LOGIC.",
-          key,
-        );
-      newCommand = [
-        `if (said(${retainedWords.map(quoteLogicString).join(", ")})) {`,
-        `  load.sound(${ref.text});`,
-        `  sound(${ref.text}, ${done.name});`,
-        `}`,
-      ];
-    } else {
-      const handler = matches[0]!.stmt;
-      if (actionsNamed(handler.then, "sound").length > 0)
-        return refuse(
-          kind,
-          label,
-          "conflict",
-          `The answer for '${tokens.join(" ")}' already plays a sound. Choose another sentence.`,
-          key,
-          {
-            start: lineOf(source, handler.tok.start - room.base),
-            end: lineOf(source, handler.end - room.base),
-          },
-        );
-      // The cue starts before any modal print window in the handler opens.
-      const trigger = insertAtThenStart(room, handler, [
-        `load.sound(${ref.text});`,
-        `sound(${ref.text}, ${done.name});`,
-      ]);
-      if (trigger === "shared-line")
-        return refuse(
-          kind,
-          label,
-          "custom-code",
-          "This answer uses custom LOGIC. Add the sound in the code.",
-          key,
-        );
-      edits.push(trigger);
-    }
+    )
+      return refuse(
+        kind,
+        label,
+        "conflict",
+        "An earlier answer uses that sentence. Choose another sentence or edit its LOGIC.",
+        key,
+      );
+    newCommand = [
+      `if (said(${retained.map(quoteLogicString).join(", ")})) {`,
+      `  load.sound(${sound});`,
+      `  sound(${sound}, ${done});`,
+      `}`,
+    ];
   } else {
-    const wanted = input.on.rule;
-    const scan = scanRules(source);
-    if (scan.blocker)
+    const handler = matches[0]!.stmt;
+    if (actionsNamed(handler.then, "sound").length > 0)
+      return refuse(
+        kind,
+        label,
+        "conflict",
+        `The answer for '${tokens.join(" ")}' already plays a sound. Choose another sentence.`,
+        key,
+        {
+          start: lineOf(source, handler.tok.start - room.base),
+          end: lineOf(source, handler.end - room.base),
+        },
+      );
+    // The cue starts before any modal print window in the handler opens.
+    const trigger = insertAtThenStart(room, handler, [
+      `load.sound(${sound});`,
+      `sound(${sound}, ${done});`,
+    ]);
+    if (trigger === "shared-line")
       return refuse(
         kind,
         label,
         "custom-code",
-        `The room's rule annotations are broken (${scan.blocker}); edit the source first.`,
+        "This answer uses custom LOGIC. Add the sound in the code.",
         key,
       );
-    const rule = scan.rules.find((r) => r.id === wanted);
-    if (!rule)
-      return refuse(kind, label, "missing", `There is no annotated rule '${wanted}'.`, key);
-    if (!rule.terminated)
-      return refuse(kind, label, "custom-code", `Rule '${wanted}' has no @end.`, key, {
-        start: rule.openLine,
-        end: rule.closeLine,
-      });
-    if (rule.kind !== "region")
-      return refuse(
-        kind,
-        label,
-        "invalid-input",
-        `Rule '${wanted}' is an exit, not a region.`,
-        key,
-        { start: rule.openLine, end: rule.closeLine },
-      );
-    const stmt = statementInRule(room, rule);
-    const flag = stmt === null ? null : regionFlagOf(stmt);
-    if (flag === null)
-      return refuse(
-        kind,
-        label,
-        "custom-code",
-        `Rule '${wanted}' is not a recognized region; bind the cue by hand.`,
-        key,
-        { start: rule.openLine, end: rule.closeLine },
-      );
-    const started = needFlag(input.startFlag, "cue_started");
-    if (!("num" in started)) return started;
-    if (started.num < 32)
-      return refuse(
-        kind,
-        label,
-        "invalid-input",
-        `f${started.num} is interpreter-owned (flags 0..31); pick a started guard at 32 or above.`,
-        "bindings",
-      );
-    const ruleRange = { start: rule.openLine, end: rule.closeLine };
-    // Numeric identities decide: sound() clears its completion flag when the
-    // cue starts, and reset() clears it on completion. If that flag is also
-    // the started guard or the region's latch, clearing re-arms them and the
-    // cue restarts forever — or, guarding with the latch itself, never fires.
-    if (done.num === started.num)
-      return refuse(
-        kind,
-        label,
-        "conflict",
-        `Completion flag and started guard are both f${done.num}; clearing the completion flag on start would re-arm the guard and restart the cue every cycle.`,
-        key,
-        ruleRange,
-      );
-    if (done.num === flag)
-      return refuse(
-        kind,
-        label,
-        "conflict",
-        `The completion flag is the region's own latch (f${flag}); clearing it would re-arm the once-only region.`,
-        key,
-        ruleRange,
-      );
-    if (started.num === flag)
-      return refuse(
-        kind,
-        label,
-        "conflict",
-        `The started guard is the region's own latch (f${flag}); guarded by its own setter the cue could never fire.`,
-        key,
-        ruleRange,
-      );
-    const flagText_ = flagText(env, flag);
-    edits.push(
-      insertLinesEdit(source, lineStartOffset(source, rule.closeLine + 1), "", [
-        `if (isset(${flagText_}) && !isset(${started.name})) {`,
-        `  set(${started.name});`,
-        `  load.sound(${ref.text});`,
-        `  sound(${ref.text}, ${done.name});`,
-        `}`,
-      ]),
-    );
+    edits.push(trigger);
   }
 
-  const completion = [
-    ...newCommand,
-    `if (isset(${done.name})) {`,
-    ...(message !== undefined ? [`  print(${quoteLogicString(message)});`] : []),
-    `  reset(${done.name});`,
-    `}`,
-  ];
-  const completionEdit = insertBeforeFinalReturn(room, completion);
-  edits.push(completionEdit);
+  const completion = [...newCommand, `if (isset(${done})) {`, `  reset(${done});`, `}`];
+  edits.push(insertBeforeFinalReturn(room, completion));
 
   const result = spliceText(source, edits);
   const changes: GuidedChange[] = [{ key, content: result.text }];
   if (entries.length !== env.words.length)
     changes.push({ key: "words", content: wordsDocument(entries) });
-  if (bindingsDocument(bindings) !== bindingsDocument(env.bindings))
-    changes.push({ key: "bindings", content: bindingsDocument(bindings) });
+  changes.push({ key: "bindings", content: bindingsDocument(bindings) });
   const previews = new Map([
     [key, edits.map((e) => ({ start: e.start, end: e.start + e.text.length }))],
   ]);
@@ -2877,19 +2329,24 @@ function numberedActions(env: Env, num: number): { name?: string; first: number 
       return [{ name: stmt.name, first: ref?.kind === "o" ? ref.index : (numRef(ref) ?? 0) }];
     });
   } catch {
-    return []; // An unfinished LOGIC cannot run yet.
+    return [];
   }
 }
 
-/** A screen object that nothing animates in this room, in LOGIC 0 or in a LOGIC they call. */
-function freeScreenObject(env: Env, room: number): number {
+/**
+ * A screen object that nothing animates in this room, in LOGIC 0 or in a LOGIC they call.
+ * Where one of those is unfinished, nobody can tell, and its key comes back.
+ */
+function freeScreenObject(env: Env, room: number): number | string {
   const running = new Set([0, room]);
   const taken = new Set<number>();
-  for (const logic of running)
+  for (const logic of running) {
+    if (logic !== room && env.unfinished.has(`logic:${logic}`)) return `logic:${logic}`;
     for (const { name, first } of numberedActions(env, logic)) {
       if (name === "animate.obj") taken.add(first);
       else if (name === "call") running.add(first);
     }
+  }
   let free = 1;
   while (taken.has(free)) free++;
   return free;
@@ -3014,8 +2471,26 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
       `The picture has a walk barrier at (${x}, ${y}). Drag the ${name} to another spot.`,
     );
 
-  const object = `o${freeScreenObject(env, input.room)}`;
-  const viewName = freeBindingName(env.bindings, `${tokens.join("_")}_view`);
+  const free = freeScreenObject(env, input.room);
+  const unread =
+    typeof free === "string"
+      ? free
+      : [...env.unfinished.keys()].find(
+          (other) =>
+            !lying &&
+            other !== key &&
+            namesItem(String(env.documents[other]), env.bindings, items.length),
+        );
+  if (unread !== undefined)
+    return refuse(
+      kind,
+      label,
+      "uncompilable",
+      `LOGIC ${unread.slice(6)} has a mistake. Fix it, then try again.`,
+      unread,
+    );
+  const object = `o${free}`;
+  const viewName = freeBindingName(env, env.bindings, `${tokens.join("_")}_view`);
   const drawing = input.newView ? viewName : view;
   const item = `i${lying ? same : items.length}`;
   const lies = `obj.in.room(${item}, current_room)`;

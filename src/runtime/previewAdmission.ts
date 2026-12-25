@@ -44,6 +44,8 @@ export interface PreviewUpdateResult {
   readonly patchGeneration: number;
   /** All current blockers can be resolved by a real entry into the current room. */
   readonly roomReentry?: true;
+  /** The room to enter has no LOGIC. */
+  readonly unbuiltRoom?: number;
 }
 
 /**

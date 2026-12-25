@@ -713,7 +713,7 @@ for (const damaged of [false, true]) {
   });
 }
 
-test("Undo rewind while the game is stuck keeps the earlier session it would return to", async () => {
+test("Undo rewind waits for a stuck game, and leaves a stopped one for the earlier session", async () => {
   const target = await bindViewGame();
   await importGameHistory(target, { recording: RECORDING });
   await stageRetainedOriginal(target, {
@@ -729,6 +729,15 @@ test("Undo rewind while the game is stuck keeps the earlier session it would ret
   h.release("historyRetain", { boot: null, from: null, reason: "stuck" });
   await undoing;
   assert.equal(h.restores.length, 0);
+  assert.equal((await loadRetainedBranches(target.locator)).length, 1);
+
+  // One that stopped on an error never goes on, so waiting for it would leave no way back.
+  const returning = h.view.undoRewind();
+  await h.waitHeld("historyRetain");
+  h.release("historyRetain", { boot: null, from: null, reason: "stopped" });
+  await returning;
+  assert.equal(h.state.historyView.error, "");
+  assert.equal(h.restores.length, 1, "the earlier session is the live game");
   assert.equal((await loadRetainedBranches(target.locator)).length, 1);
 });
 

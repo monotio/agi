@@ -10,7 +10,6 @@ import {
   newObjectRecord,
   newSaveState,
   resumeOffsetFor,
-  saveFileName,
   saveSignatureMatches,
   transformBlock3,
 } from "../src/runtime/persistence.ts";
@@ -1038,12 +1037,6 @@ describe("apple iigs save image (docs/fidelity.md, Apple IIgs interpreter)", () 
 });
 
 describe("save names, signatures and logic resume", () => {
-  test("the filename stem is the signature followed by SG. and the slot", () => {
-    assert.equal(saveFileName("SQ2", 1), "SQ2SG.1");
-    assert.equal(saveFileName("GR", 1), "GRSG.1");
-    assert.equal(saveFileName("", 1), "SG.1");
-  });
-
   test("candidate validation skips the first block length and compares seven bytes", () => {
     const profile = PROFILES["2.936"];
     const state = newSaveState(profile);

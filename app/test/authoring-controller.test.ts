@@ -16,6 +16,7 @@ import { AgentSession } from "../src/agent/agentSession.ts";
 import { createWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
 import { createPauseHolds } from "../src/engine/pauseHolds.ts";
 import { saveTests } from "../src/authoring/saveTests.ts";
+import { createStarterProject } from "../../src/authoring/starterProject.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import * as authoringStack from "../src/agent/authoringStack.ts";
@@ -1940,6 +1941,113 @@ test("a finished World map room waits for Retry when the game does not hand over
 });
 
 for (const kind of ["walked", "World map"] as const)
+  test(`a finished ${kind} room that clashes with an open project waits, and Discard leaves nothing of it`, async (t) => {
+    installLocalStorageMock(t);
+    const projectId = testProjectId(`room-clash-${kind.replace(" ", "-").toLowerCase()}`);
+    const files = Object.fromEntries(createStarterProject("starter").files());
+    await saveAuthoredGame(projectId, { title: "Clash", files, words: [], roomGeneration: true });
+    const committed = {
+      status: "committed" as const,
+      expected: null,
+      current: null,
+      patchGeneration: 1,
+    };
+    const project = openProjectSession({
+      data: (await loadAuthoredGame(projectId))!,
+      lifetime: (await readHistoryLifetime(projectId))!,
+      admission: { runToken: "clash", admit: async () => committed },
+    });
+    t.after(() => project.dispose());
+    await project.ready;
+    const game: BootedGame = {
+      installed: false,
+      projectId,
+      title: "Clash",
+      revision: await gameRevision(files),
+      files,
+      words: [],
+    };
+    const ui = {
+      roomGeneration: null as RoomGenerationUiState | null,
+      phase: "running" as const,
+      powerUp: createMockPowerUp(),
+      agentTask: null,
+      agentLog: [],
+      profile: "2.936",
+      worldTick: 0,
+      planDurableRev: "",
+    };
+    const controller = useAuthoringController({
+      state: ui,
+      getProjectSession: () => project,
+      getWorker: () => null,
+      query: async <T>(type: string) => (type === "state" ? { room: 1 } : []) as T,
+      logAgent: () => {},
+      readFrames: async () => [],
+      pauseEngine: () => {},
+      resumeEngine: () => {},
+      getBootedGame: () => game,
+      setBootedGame: () => {},
+      flushAutosave: async () => {},
+      getAutosaveWrite: async () => true,
+      clearAutosave: () => {},
+      awaitPatched: ackPatch,
+      configForGame: (_p, config) => config,
+      getLlmConfig: () => mockConfig,
+    });
+    t.after(() => controller.resetSession());
+    const author = await controller.getOrCreateSession(game, mockConfig);
+    const handle = author.handle.bind(author);
+    let asked = 0;
+    // The creator makes room 2 while the model writes it.
+    author.handle = async (request, beforeAdopt) => {
+      asked++;
+      await project.submit({
+        proposal: project.model.propose(project.model.capture(), "Mine", [
+          { key: "logic:2", content: "return;\n" },
+          { key: "picture:2", content: "end\n" },
+        ]),
+        label: "Mine",
+        origin: "guided",
+        author: "creator",
+      });
+      const response = await handle(request, beforeAdopt);
+      const { authoring } = author.state;
+      const plan = { title: "Hall", description: "The room's own plan.", exits: {} };
+      const rooms = { ...authoring.world.rooms, 2: plan };
+      author.state.authoring = { ...authoring, world: { ...authoring.world, rooms } };
+      return response;
+    };
+    const world = JSON.stringify(author.state.authoring.world);
+    const built =
+      kind === "walked"
+        ? controller.handleRoomAuthoring(
+            { op: "room", context: { room: 2, from: 1 } },
+            author,
+            () => {},
+          )
+        : controller.buildRoomFromMap(2, 1, []);
+    await waitUntil(() => !!ui.roomGeneration?.error, "the finished room never waited");
+    const waiting = ui.roomGeneration!;
+    const says =
+      "You and the room both changed LOGIC 2. Your version stays. Undo it and Retry, or discard.";
+    assert.equal(waiting.error, says);
+    const mine = project.model.capture().documentId;
+    waiting.error = "";
+    controller.retryRoomGeneration();
+    await waitUntil(() => !!waiting.error, "Retry never came back");
+    assert.equal(waiting.error, says);
+    controller.stopRoomGeneration();
+    assert.equal((await built) ?? "", "", "the game at the door gets no room");
+    assert.equal(asked, 1, "Retry never asks the model again");
+    assert.equal(controller.unsavedRoom(), null);
+    assert.equal(project.model.capture().documentId, mine, "the creator's version stays");
+    assert.equal(author.state.container.getResource("logic", 2), null);
+    assert.equal(JSON.stringify(author.state.authoring.world), world, "nor is it in the plan");
+    await clearCachedGame(projectId);
+  });
+
+for (const kind of ["walked", "World map"] as const)
   test(`AI settings saved while a finished ${kind} room waits leave the room to Retry`, async (t) => {
     const refusing = await gameWithRefusingStorage(
       t,
@@ -2760,7 +2868,7 @@ for (const fork of ["before the opening ends", "during the Save"] as const) {
       await project.flush();
       assert.notEqual(game.projectId, projectId, "the first chat save made the player's copy");
     }
-    engineState.reject(new Error("worker query state timed out"));
+    engineState.reject(new WorkerQueryTimeoutError(1, "state"));
     await opening;
     assert.equal(powerUp.error, "The game did not answer. Reopen the Agent to try again.");
     await applying;

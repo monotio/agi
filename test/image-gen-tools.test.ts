@@ -17,7 +17,6 @@ import { installBoilerplateSeed } from "../src/agent/baseTemplate.ts";
 import { playtestRoom } from "../src/agent/playtest.ts";
 import { captureAgentWorkspace } from "../src/authoring/projectAgentCandidate.ts";
 import { readProjectDocuments } from "../src/authoring/projectDocuments.ts";
-import { ProjectDraft } from "../src/authoring/projectDraft.ts";
 import { buildView, parseView, type BuildViewInput } from "../src/view/view.ts";
 import { openViewDocument } from "../src/view/viewDocument.ts";
 
@@ -395,16 +394,15 @@ function openWalkerWorkspace(base: AgentSessionState) {
     sources: source ? { "view:7": JSON.stringify(source) } : {},
   });
   assert.deepEqual(diagnostics, []);
-  const draft = new ProjectDraft(documents);
-  const candidate = captureAgentWorkspace({ draft, files, profileId }).openToolState();
+  const candidate = captureAgentWorkspace({ documents, files, profileId }).openToolState();
   return {
     state: candidate.state,
     handover() {
-      draft.apply(candidate.finish("Generate courier art"));
-      const saved = draft.select(["view:7"]).documents();
-      assert.equal(typeof saved["view:7"], "string");
+      const changes = candidate.finish("Generate courier art").changes();
+      const drawn = changes.find(({ key }) => key === "view:7")!.content;
+      assert.ok(typeof drawn === "string");
       return captureAgentWorkspace({
-        draft: new ProjectDraft(saved),
+        documents: { ...documents, "view:7": drawn },
         files,
         profileId,
       }).openToolState().state;

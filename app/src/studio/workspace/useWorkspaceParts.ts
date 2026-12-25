@@ -91,6 +91,8 @@ export function useWorkspaceParts(input: {
   } = project;
   const removalQuestion = shallowRef<{ key: string; room: number | undefined }>();
   watch(session, () => (removalQuestion.value = undefined), { flush: "sync" });
+  /** The project right after this page's Add made each part. What is still so holds no work. */
+  const whenAdded: Record<string, ProjectSnapshot | undefined> = {};
   const roomHint = shallowRef<{ key: string; room: number }>();
   function openPart(key: string, room?: number, intent?: WorkspaceOpenIntent): void {
     roomHint.value = room === undefined ? undefined : { key, room };
@@ -755,6 +757,8 @@ export function useWorkspaceParts(input: {
       if (!ownsConnection(active)) return;
       if (!["committed", "unchanged", "draft"].includes(result.status))
         throw new Error("The action could not build. Check Problems and retry.");
+      for (const { key } of prepared.changes)
+        if (!capture.read(key)) whenAdded[key] = active.owner.workingSnapshot();
       if (action.kind === "response") {
         const entry = engine.playerSentences.value.find(
           (row) => row.room === action.room && row.text === action.command,
@@ -820,7 +824,7 @@ export function useWorkspaceParts(input: {
   /**
    * Delete a part, and with a room its own metadata and tests, as one step that Undo brings back.
    * After a reload, Undo returns the game's version. So a deletion asks first when it would erase
-   * something that the game does not have yet.
+   * work that the game does not have yet.
    */
   async function deletePart(key: string, room?: number, confirmed = false): Promise<void> {
     removalQuestion.value = undefined;
@@ -836,8 +840,10 @@ export function useWorkspaceParts(input: {
         preparePartDraftRemoval(from, key, profile.value, room);
       const { changes, erased, testNotice } = plan(captured);
       if (!confirmed) {
-        const saved = plan(active.owner.model.capture()).erased;
-        if (erased.some((entry) => !saved.includes(entry))) {
+        const safe = [active.owner.model.capture(), whenAdded[key]].flatMap((from) =>
+          from ? plan(from).erased : [],
+        );
+        if (erased.some((entry) => !safe.includes(entry))) {
           removalQuestion.value = { key, room };
           return;
         }
@@ -894,6 +900,7 @@ export function useWorkspaceParts(input: {
         return;
       }
       edit(`logic:${num}`, "return;\n");
+      whenAdded[`logic:${num}`] = workingSnapshot();
       openPart(`logic:${num}`);
       return;
     }
@@ -957,6 +964,7 @@ export function useWorkspaceParts(input: {
             .encode(),
         );
       }
+      whenAdded[`${kind}:${num}`] = active.owner.workingSnapshot();
       openPart(`${kind}:${num}`);
     } catch (cause) {
       if (!ownsConnection(active)) return;

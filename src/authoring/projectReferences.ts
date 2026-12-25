@@ -80,8 +80,6 @@ export function inspectProjectReferences(input: {
 }): {
   readonly references: readonly Reference[];
   readonly diagnostics: readonly Diagnostic[];
-  /** Definite document dependencies; unresolved resource targets add no invented IDs. */
-  readonly dependencies: Readonly<Record<string, readonly string[]>>;
   /** Damaged inputs prevent a complete inventory of their uses. */
   readonly unknownDocuments: readonly string[];
   /** Native LOGIC bytes for the removal review's contextual target analysis. */
@@ -92,7 +90,6 @@ export function inspectProjectReferences(input: {
   const diagnostics: Diagnostic[] = [];
   const unknown = new Set<string>();
   const logics = new Map<number, Uint8Array>();
-  const dependencies: Record<string, Set<string>> = Object.create(null);
   const unreadable = (document: string, error: unknown): void => {
     unknown.add(document);
     diagnostics.push({
@@ -101,19 +98,6 @@ export function inspectProjectReferences(input: {
       severity: "error",
       message: error instanceof Error ? error.message : String(error),
     });
-  };
-  const add = (reference: Reference): void => {
-    references.push(reference);
-    const target = reference.target;
-    const dependency =
-      target.kind === "item"
-        ? "inventory"
-        : target.kind === "word"
-          ? "words"
-          : "num" in target
-            ? `${target.kind}:${target.num}`
-            : undefined;
-    if (dependency !== undefined) (dependencies[reference.document] ??= new Set()).add(dependency);
   };
   const dictionary = new Map<string, number>();
   let wordIds: Set<number> | undefined;
@@ -164,7 +148,7 @@ export function inspectProjectReferences(input: {
         if (resource) {
           const value = call.args[resource.operand]!;
           const picture = resource.kind === "picture" ? pictureTargets?.get(call.at) : undefined;
-          add({
+          references.push({
             ...origin,
             operand: resource.operand,
             target:
@@ -175,12 +159,16 @@ export function inspectProjectReferences(input: {
         }
         call.operands.forEach((operand, index) => {
           if (operand === "item")
-            add({ ...origin, operand: index, target: { kind: "item", num: call.args[index]! } });
+            references.push({
+              ...origin,
+              operand: index,
+              target: { kind: "item", num: call.args[index]! },
+            });
         });
         if (call.name === "said")
           for (const [index, id] of call.args.entries())
             if (id !== SAID_ANY_WORD && id !== SAID_REST)
-              add({ ...origin, operand: index, target: { kind: "word", num: id } });
+              references.push({ ...origin, operand: index, target: { kind: "word", num: id } });
       }
     } catch (error) {
       unreadable(document, error);
@@ -188,7 +176,7 @@ export function inspectProjectReferences(input: {
   }
   for (const [name, binding] of Object.entries(input.bindings ?? {}))
     if ((RESOURCE_KINDS as readonly string[]).includes(binding.kind))
-      add({
+      references.push({
         document: "bindings",
         command: name,
         target: { kind: binding.kind as ResourceKind, num: binding.num },
@@ -251,9 +239,6 @@ export function inspectProjectReferences(input: {
   return {
     references,
     diagnostics,
-    dependencies: Object.fromEntries(
-      Object.entries(dependencies).map(([key, values]) => [key, [...values].sort()]),
-    ),
     unknownDocuments: [...unknown].sort(),
     logics,
   };

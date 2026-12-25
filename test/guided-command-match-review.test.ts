@@ -1,35 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ProjectDraft } from "../src/authoring/projectDraft.ts";
-import { readProjectDocuments } from "../src/authoring/projectDocuments.ts";
-import { createStarterProject } from "../src/authoring/starterProject.ts";
 import { parseWordsTok } from "../src/logic/words.ts";
-import {
-  prepareGuidedRespondToCommand,
-  type GuidedContext,
-} from "../src/authoring/guidedProject.ts";
+import { prepareGuidedRespondToCommand } from "../src/authoring/guidedProject.ts";
+import { starterGame, type GuidedGame } from "./guided-game.ts";
 
-function context(pattern?: string): GuidedContext {
-  const seed = createStarterProject("starter");
-  const sources: Record<string, string> = {};
-  for (const [number, source] of seed.sources.logics) sources[`logic:${number}`] = source;
-  for (const [number, source] of seed.sources.pictures) sources[`picture:${number}`] = source;
-  const files = Object.fromEntries(seed.files());
-  const read = readProjectDocuments({
-    files,
-    sources,
-    profileId: seed.profileId,
-    bindings: seed.bindings,
-  });
-  assert.deepEqual(read.diagnostics, []);
-  const draft = new ProjectDraft(read.documents);
+function context(pattern?: string): GuidedGame {
+  const game = starterGame();
   if (pattern !== undefined) {
-    const captured = draft.capture();
-    const source = captured.read("logic:1")!.content as string;
+    const source = game.text("logic:1");
     assert.ok(source.includes('said("look")'));
-    draft.edit("logic:1", source.replace('said("look")', pattern), captured.version("logic:1"));
+    game.write({ "logic:1": source.replace('said("look")', pattern) });
   }
-  return { draft, files, profileId: seed.profileId };
+  return game;
 }
 
 test("a literal one-word reply does not block a longer guided command", () => {
@@ -70,14 +52,13 @@ for (const [spelling, command] of [
   ["...", "look north forest"],
 ] as const) {
   test(`a reserved ${spelling} operand keeps its assembler meaning even with a dictionary entry`, () => {
-    const ctx = context(`said("look", "${spelling}")`);
-    const captured = ctx.draft.capture();
-    const original = captured.read("words")!.content;
+    const game = context(`said("look", "${spelling}")`);
+    const original = game.documents["words"];
     assert.ok(original instanceof Uint8Array);
     const words = parseWordsTok(original).map(({ word, id }) => [word, id] as [string, number]);
     words.push([spelling, 222]);
-    ctx.draft.edit("words", JSON.stringify(words), captured.version("words"));
-    const outcome = prepareGuidedRespondToCommand(ctx, {
+    game.write({ words: JSON.stringify(words) });
+    const outcome = prepareGuidedRespondToCommand(game, {
       room: 1,
       command,
       response: "Trees to the north.",

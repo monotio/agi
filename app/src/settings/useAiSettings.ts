@@ -7,6 +7,7 @@
 import { computed, inject, nextTick, provide, ref, watch } from "vue";
 import type { InjectionKey, Ref } from "vue";
 import type { EngineApi } from "../engine/engineContext.ts";
+import type { AgentRunState } from "../agent/agentRun.ts";
 import type { LlmConfig, ProviderType } from "../agent/llmClient.ts";
 import { DEFAULT_MODELS, MODEL_OPTIONS } from "../../../src/agent/modelEffort.ts";
 import {
@@ -208,13 +209,15 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
     apiKey.value = aiSettings.value.profiles[provider.value].apiKey;
   });
 
-  /** Counts removals of the key in use, here or in another tab. Work that runs on it stops. */
-  const keyRemovals = ref(0);
-  watch(aiSettings, ({ profiles }, before) => {
-    if (!before.profiles[before.provider].apiKey || profiles[before.provider].apiKey) return;
-    keyRemovals.value++;
-    if (state.agentTask?.status === "running") stopAgent();
-  });
+  /** Stop a running task when the key it runs on is removed, here or in another tab. */
+  function stopWithoutKey(task: () => AgentRunState | null | undefined, stop: () => void): void {
+    watch(aiSettings, ({ profiles }, before) => {
+      const { status, provider: used } = task() ?? {};
+      if (status !== "running" || !used) return;
+      if (before.profiles[used].apiKey && !profiles[used].apiKey) stop();
+    });
+  }
+  stopWithoutKey(() => state.agentTask, stopAgent);
 
   // Development only: fill missing keys from the dev server's environment
   // (devProviderKeys.ts). Builds and test mode drop this branch entirely.
@@ -257,7 +260,7 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
     aiSettingsContext,
     aiTaskRunning,
     chatRunning,
-    keyRemovals,
+    stopWithoutKey,
     openAiSettings,
     applyAiSettings,
     removeAiKey,

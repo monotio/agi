@@ -2140,15 +2140,6 @@ export function asReleasedHostImage(bytes: Uint8Array): Uint8Array | null {
   }
 }
 
-/**
- * Save filename stem for a slot: the runtime signature followed by `SG.` and
- * the slot number (spec "Save names and signatures"). An empty signature
- * produces `SG.1`.
- */
-export function saveFileName(signature: string, slot: number): string {
-  return `${signature}SG.${slot}`;
-}
-
 // A selector may receive saves from any supported layout in the same directory.
 // Bound its transport by the furthest signature, including the IIgs lead block.
 const SAVE_CANDIDATE_BYTES =

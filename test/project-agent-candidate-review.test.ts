@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { captureAgentWorkspace } from "../src/authoring/projectAgentCandidate.ts";
-import { ProjectDraft } from "../src/authoring/projectDraft.ts";
 import { readProjectDocuments } from "../src/authoring/projectDocuments.ts";
 import { createStarterProject } from "../src/authoring/starterProject.ts";
 import { executeAgentTool } from "../src/agent/tools.ts";
@@ -15,14 +14,17 @@ function workspace() {
     profileId: project.profileId,
     bindings: project.bindings,
   });
-  return { project, files, draft: new ProjectDraft(read.documents) };
+  return { project, files, documents: read.documents };
 }
 
 test("a valid authored uppercase vocabulary does not change during an untouched agent run", () => {
-  const { project, files, draft } = workspace();
+  const { project, files, documents } = workspace();
   const words = '[["LOOK", 2]]';
-  draft.edit("words", words, draft.capture().version("words"));
-  const captured = captureAgentWorkspace({ draft, files, profileId: project.profileId });
+  const captured = captureAgentWorkspace({
+    documents: { ...documents, words },
+    files,
+    profileId: project.profileId,
+  });
   assert.equal(captured.compilable, true);
   const candidate = captured.openToolState();
   assert.deepEqual(candidate.finish("unchanged").changes(), []);
@@ -30,8 +32,8 @@ test("a valid authored uppercase vocabulary does not change during an untouched 
 });
 
 test("the existing music tool can produce a reviewable Sound proposal without losing its authored tempo", () => {
-  const { project, files, draft } = workspace();
-  const captured = captureAgentWorkspace({ draft, files, profileId: project.profileId });
+  const { project, files, documents } = workspace();
+  const captured = captureAgentWorkspace({ documents, files, profileId: project.profileId });
   const candidate = captured.openToolState();
   const result = executeAgentTool(candidate.state, "write_music", {
     num: 9,
@@ -73,6 +75,6 @@ test("the existing music tool can produce a reviewable Sound proposal without lo
       .some(({ content }) => typeof content === "string" && content.includes('"tempo":120')),
     "authored tempo must have an explicit reviewable document representation",
   );
-  assert.equal(draft.capture().read("sound:9"), undefined);
+  assert.equal(captured.documents()["sound:9"], undefined);
   assert.equal(openContainer(project.files()).getResource("sound", 9), null);
 });

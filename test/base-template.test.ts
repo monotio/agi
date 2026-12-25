@@ -13,13 +13,13 @@ import {
   BASE_TEMPLATE_LOGIC0_SOURCE,
   TEMPLATE_DEATH_LOGIC,
   TEMPLATE_DEATH_SOUND,
-  installBaseTemplate,
 } from "../src/agent/baseTemplate.ts";
 import { buildSound } from "../src/agent/soundBuilder.ts";
 import { createAgentSessionState } from "../src/agent/agentState.ts";
 import { executeAgentTool } from "../src/agent/tools.ts";
 import { buildView } from "../src/view/view.ts";
 import { compilePictureSource } from "../src/picture/source.ts";
+import { installBaseTemplate } from "./installBaseTemplate.ts";
 
 /**
  * The default base template: logic 0 with
@@ -380,19 +380,9 @@ describe("base template bytecode", () => {
 // ---------- reserved slots ----------
 
 describe("editable template boilerplate", () => {
-  test("installBaseTemplate supplies editable logic sources and a death sound", () => {
-    const state = createAgentSessionState();
-    installBaseTemplate(state, state.profile);
-    assert.ok(state.container.getResource("logic", 0));
-    assert.ok(state.container.getResource("logic", TEMPLATE_DEATH_LOGIC));
-    assert.ok(state.container.getResource("sound", TEMPLATE_DEATH_SOUND));
-    assert.equal(state.sources.logics.get(0), BASE_TEMPLATE_LOGIC0_SOURCE);
-    assert.equal(state.sources.logics.get(TEMPLATE_DEATH_LOGIC), BASE_TEMPLATE_DEATH_LOGIC_SOURCE);
-  });
-
   test("an agent can replace the boot, shared death logic and music", () => {
     const state = createAgentSessionState();
-    installBaseTemplate(state, state.profile);
+    installBaseTemplate(state);
     for (const [room, source] of [
       [0, "assignn(v42, 77); return;"],
       [
@@ -426,7 +416,7 @@ describe("editable template boilerplate", () => {
 
   test("bindings can name template state and allocate slots freed by a rewrite", () => {
     const state = createAgentSessionState();
-    installBaseTemplate(state, state.profile);
+    installBaseTemplate(state);
     for (const [kind, id] of [
       ["logic", 0],
       ["sound", 255],

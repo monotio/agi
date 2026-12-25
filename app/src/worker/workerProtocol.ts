@@ -209,6 +209,8 @@ export interface PreviewUpdateOutcome {
   /** A deliberate replacement acknowledges the new physical Engine authority. */
   replacementRunToken?: string;
   roomReentry?: true;
+  /** The room to enter has no LOGIC. */
+  unbuiltRoom?: number;
 }
 
 /** The complete immutable candidate a previewUpdate ships. */
@@ -676,6 +678,8 @@ export type WorkerControl =
       x: number;
       y: number;
       reason?: string;
+      /** The room to enter has no LOGIC. */
+      unbuiltRoom?: number;
       returnRoom?: number;
     }
   | { type: "debugEvents"; id: number; cycle: number; latestSeq: number; events: DebugEvent[] }
@@ -795,6 +799,8 @@ export type WorkerControl =
    * `reason: "text-mode"` marks a text screen that cannot be captured.
    * `reason: "stuck"` marks a pass that never returns, reported by
    * `repeatingLogic`: the game will reach no moment to keep.
+   * `reason: "stopped"` marks a game that stopped on an error and whose last
+   * good moment, where its timeline ends, could not be played again here.
    * An open host prompt takes precedence; other unsafe boundaries report busy.
    */
   | {
@@ -802,7 +808,7 @@ export type WorkerControl =
       id: number;
       boot: HistoryBoot | null;
       from: { segment: string; seq: number; tick: number } | null;
-      reason?: "starting" | "text-mode" | "prompt" | "stuck" | "busy";
+      reason?: "starting" | "text-mode" | "prompt" | "stuck" | "stopped" | "busy";
     }
   | {
       type: "historyTaken";

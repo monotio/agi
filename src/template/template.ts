@@ -7,8 +7,6 @@
  * objects for the authoring agent and engine bootstrap.
  */
 
-import type { WordEntry } from "../logic/words.ts";
-
 interface TemplatePoint {
   readonly points: number;
   readonly beat: string;
@@ -271,43 +269,4 @@ export function parseAdventureTemplate(markdown: string): AdventureTemplate {
     deaths,
     rawMarkdown: markdown,
   };
-}
-
-/**
- * Build WordEntry items from a template for WORDS.TOK dictionary compilation.
- */
-export function buildTemplateWordEntries(template: AdventureTemplate, baseId = 100): WordEntry[] {
-  const wordToId = new Map<string, number>();
-  let nextId = baseId;
-
-  for (const group of template.lexicon.synonymGroups) {
-    const id = nextId++;
-    for (const word of group.words) {
-      if (!wordToId.has(word)) {
-        wordToId.set(word, id);
-      }
-    }
-  }
-
-  for (const group of STANDARD_NAV_WORDS) {
-    let existingId: number | undefined;
-    for (const w of group) {
-      if (wordToId.has(w)) {
-        existingId = wordToId.get(w);
-        break;
-      }
-    }
-    const id = existingId ?? nextId++;
-    for (const w of group) {
-      if (!wordToId.has(w)) {
-        wordToId.set(w, id);
-      }
-    }
-  }
-
-  const entries: WordEntry[] = [];
-  for (const [word, id] of wordToId) {
-    entries.push({ word, id });
-  }
-  return entries;
 }

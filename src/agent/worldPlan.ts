@@ -62,16 +62,8 @@ export type WorldCommit =
 export function commitWorldDraft(authoring: AuthoringState, draft: WorldDraft): WorldCommit {
   if (draft.baseRevision !== "" && worldRevision(authoring.world) !== draft.baseRevision)
     return { status: "conflict" };
-  return commitWorld(authoring, draft.world);
-}
-
-/**
- * Commit a full replacement world — the plan surface writes whole rooms, and
- * adopting a restored draft replaces the empty world of a fresh session.
- */
-export function commitWorld(authoring: AuthoringState, world: WorldPlan): WorldCommit {
   try {
-    const committed = validateAuthoringState({ ...authoring, world });
+    const committed = validateAuthoringState({ ...authoring, world: draft.world });
     return { status: "committed", authoring: committed };
   } catch (error) {
     return { status: "invalid", error: error instanceof Error ? error.message : String(error) };
@@ -128,20 +120,6 @@ export function draftSetBrief(draft: WorldDraft, room: number, description: stri
   if (!draft.world.rooms[String(room)]) return `Room ${room} is not in the plan`;
   return draftEdit(draft, (world) => {
     world.rooms[String(room)]!.description = description.trim();
-  });
-}
-
-export function draftAddRoom(
-  draft: WorldDraft,
-  room: number,
-  title: string,
-  description: string,
-): string | null {
-  if (!Number.isInteger(room) || room < 1 || room > 255) return "Invalid room number";
-  if (draft.world.rooms[String(room)]) return `Room ${room} is already planned`;
-  if (!title.trim()) return "A room needs a title";
-  return draftEdit(draft, (world) => {
-    world.rooms[String(room)] = { title: title.trim(), description: description.trim(), exits: {} };
   });
 }
 

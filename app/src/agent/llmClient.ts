@@ -18,7 +18,7 @@ export type {
   ProviderType,
   UnifiedConversation,
 } from "./llmTypes.ts";
-export { LlmRefusalError, LlmResponseError } from "./llmShared.ts";
+export { LlmLengthError, LlmRefusalError, LlmResponseError } from "./llmShared.ts";
 export { createAnthropicConversation, createGeminiConversation, createOpenAiConversation };
 
 export interface CreateLlmConversationOptions {

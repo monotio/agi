@@ -8,7 +8,7 @@ import {
   NavigationTraversal,
   type TraversalRequest,
   type TraversalOptions,
-} from "../src/agent/navigationTraversal.ts";
+} from "./navigationTraversal.ts";
 
 function world(ongoing = "") {
   const game = createContainer();

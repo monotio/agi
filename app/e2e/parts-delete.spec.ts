@@ -341,6 +341,36 @@ for (const [width, height] of [
       await undo(page);
       await expect(room).toContainText("Lake house");
     });
+    test(`a part that was just added goes without a question until somebody works on it${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
+      page,
+    }) => {
+      await start(page);
+      const question = page.getByRole("dialog", { name: /^Delete / });
+      const addRoom = async (name?: string) => {
+        await parts(page);
+        await page.getByRole("button", { name: "Add a room", exact: true }).click();
+        const field = page.getByTestId("room-rename-input");
+        await expect(field).toHaveValue("Room 2");
+        if (name) await field.fill(name);
+        await field.press("Enter");
+        // Naming a new room shows its picture, which on a phone covers the parts list.
+        if (width === 390) await expect(page.getByTestId("parts-list")).toBeHidden();
+        await parts(page);
+        await expect(page.getByTestId("part-room:2")).toContainText(name ?? "Room 2");
+      };
+      await addRoom();
+      await remove(page, "part-room:2", true);
+      await expect(page.getByTestId("part-room:2")).toHaveCount(0);
+      await remove(page, "part-picture:2");
+      await expect(page.getByTestId("part-picture:2")).toHaveCount(0);
+      await noQuestion(page);
+      await addRoom("Lagoon");
+      await remove(page, "part-room:2", true);
+      await expect(question).toContainText("Delete Lagoon?");
+      await question.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(question).toBeHidden();
+      await expect(page.getByTestId("part-room:2")).toBeVisible();
+    });
     test(`a committed edit requests one progress entry${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,
     }) => {
