@@ -149,9 +149,14 @@ Three boundaries carry every feature. The Vue shell on the main thread owns the
 page; the engine worker owns the interpreter and its clock; the engine in
 `src/` is plain TypeScript with no platform access. The AI authoring stack
 loads on demand: `authoringLoader.ts` imports it on the first AI action.
-The Create top action attaches the debugger to MAIN when enabled breakpoints exist.
-Runs without breakpoints keep the debugger lazy. Breakpoints and Disable breakpoints
-are remembered per project. Its stop
+The debugger attaches to MAIN in Create while an enabled breakpoint can stop the
+running game, also when a game with saved breakpoints opens. The dots on the
+screen are the truth: one loop in `workspaceDebug.ts` gives the game the whole
+list again after every changed dot, Update, restart or refusal, and lets go of
+the game when nothing is left to stop at. A breakpoint on a line that the game
+does not have yet waits for the Update that brings it. Runs without breakpoints
+keep the debugger lazy, and the rewind timeline records only play without the
+debugger. Breakpoints and Disable breakpoints are remembered per project. A stop
 holds project admission through steps; Continue releases queued edits at the
 next safe boundary and rebinds the source maps and breakpoints. Isolated test
 sessions remain helpers for offline tests.

@@ -262,9 +262,12 @@ selected room and Launch; **F5** runs the same action, or continues while paused
 - **F9**, or a click in the LOGIC gutter, toggles a breakpoint. It works at once in the running game.
   In a LOGIC with unsaved edits, it works from the next update.
 - **F10**, **F11** and **Shift+F11** step over, into and out.
-- **Shift+F5** stops debugging and leaves the game running.
+- **Shift+F5** stops debugging and leaves the game running, until the next update, restart or
+  changed breakpoint.
 - **Disable breakpoints**, in the Breakpoints panel or the Launch menu, lets runs pass them. Both
-  settings are saved per project.
+  settings are saved per project, so a game you open in Create stops at its breakpoints again.
+- While a breakpoint can stop the game, the timeline under the game does not record. It goes on when
+  breakpoints are cleared or disabled.
 
 Stopped runs show their exact running source. **Update and restart** starts a fresh room entry.
 

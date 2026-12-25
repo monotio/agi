@@ -243,7 +243,7 @@ function editValue(kind: "variable" | "flag", slot: number, event: Event): void 
           class="workspace-debug-switch"
           :model-value="debug.state.breakpointsDisabled"
           :disabled="debug.state.busy"
-          @update:model-value="debug.run(() => debug!.setDisabled($event))"
+          @update:model-value="debug.setDisabled($event)"
           >Disable breakpoints</UiSwitch
         >
         <p v-if="debug.state.breakpoints.length">{{ VOCABULARY.breakpoint.help }}</p>
@@ -268,15 +268,7 @@ function editValue(kind: "variable" | "flag", slot: number, event: Event): void 
             size="sm"
             variant="ghost"
             :aria-label="`Remove breakpoint ${point.id}`"
-            @click="
-              () => {
-                const panel = debug;
-                panel?.runNext(async () => {
-                  if (panel.state.breakpoints.some((row) => row.id === point.id))
-                    await panel.toggle(point.logic, point.line);
-                });
-              }
-            "
+            @click="debug.toggle(point.logic, point.line)"
             ><UiIcon name="x" :size="16"
           /></UiButton>
         </div>

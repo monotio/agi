@@ -1,5 +1,12 @@
 import { test, expect, reviewShot } from "./test.ts";
-import { isolateStorage, waitForRoom, textHook } from "./engineProbe.ts";
+import {
+  enterCreateMode,
+  isolateStorage,
+  playFromCreate,
+  textHook,
+  waitForCycles,
+  waitForRoom,
+} from "./engineProbe.ts";
 import type { Page } from "@playwright/test";
 import {
   findWorkspaceLogic,
@@ -219,6 +226,77 @@ test("a new breakpoint pauses the game that is running, without a restart", asyn
   await page.getByTestId("workspace-update-menu").click();
   await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
   await expect(page.getByTestId("workspace-pending")).toBeHidden();
+  await expect(status).toContainText("Paused at first_room · LOGIC 1");
+});
+
+/** This line runs in every cycle, so its breakpoint stops the running game at once. */
+async function stopEveryCycle(page: Page): Promise<void> {
+  await findWorkspaceLogic(page, "get.posn(o0");
+  await page.keyboard.press("F9");
+  await expect(page.getByTestId("workspace-debug-status")).toContainText(
+    "Paused at first_room · LOGIC 1",
+  );
+}
+
+test("a breakpoint lets Play go on, and stops the game again back in Create @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await starterLogic(page);
+  const status = page.getByTestId("workspace-debug-status");
+  await stopEveryCycle(page);
+  await playFromCreate(page);
+  await waitForCycles(page, 5);
+  await enterCreateMode(page);
+  await expect(status).toContainText("Paused at first_room · LOGIC 1");
+  await page.getByTestId("project-tab-logic:1").click();
+  await expect(
+    page.getByTestId("workspace-logic-editor").locator(".workspace-breakpoint"),
+  ).toHaveCount(1);
+  await reviewShot(page, "breakpoint-back-in-create");
+});
+
+test("a reloaded game stops at its breakpoint, or plays on and is recorded while they are disabled", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await starterLogic(page);
+  const status = page.getByTestId("workspace-debug-status");
+  const disable = page.getByRole("menuitemcheckbox", { name: "Disable breakpoints", exact: true });
+  await stopEveryCycle(page);
+  await page.reload();
+  await expect(status).toContainText("Paused at first_room · LOGIC 1");
+  await reviewShot(page, "breakpoint-after-reload");
+  await page.getByTestId("workspace-update-menu").click();
+  await disable.click();
+  await page
+    .getByTestId("workspace-context")
+    .getByRole("button", { name: "Continue", exact: true })
+    .click();
+  await expect(status).toHaveCount(0);
+  await page.reload();
+  await waitForRoom(page, 1);
+  const from = (await textHook(page)).cycle;
+  await waitForCycles(page, 10);
+  // Closing the timeline's recording tells how far it reaches; without one there is no end.
+  const recorded = await page.evaluate(async () => {
+    const project = (
+      window as unknown as {
+        __AGI_PROJECT__: { getWorker(): Worker; query(type: "historyEnd"): Promise<unknown> };
+      }
+    ).__AGI_PROJECT__;
+    let end = 0;
+    project.getWorker().addEventListener("message", ({ data }: MessageEvent) => {
+      if (data.type === "historyBatch") end = data.batch.end?.cycle ?? end;
+    });
+    await project.query("historyEnd");
+    return end;
+  });
+  expect(recorded).toBeGreaterThanOrEqual(from + 10);
+  await expect(status).toHaveCount(0);
+  await page.getByTestId("workspace-update-menu").click();
+  await expect(disable).toHaveAttribute("aria-checked", "true");
+  await disable.click();
   await expect(status).toContainText("Paused at first_room · LOGIC 1");
 });
 

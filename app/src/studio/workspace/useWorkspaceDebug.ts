@@ -66,6 +66,11 @@ export function useWorkspaceDebug(input: {
     await nextTick();
     logicEditors.get(key)?.navigate(line);
   }
+  function gameState(): "taken" | "updating" | "behind" | undefined {
+    if (engine.state.recording.active || engine.state.historyView.active) return "taken";
+    if (editor.busy.value) return "updating";
+    return engine.getProjectSession()?.pendingRestart ? "behind" : undefined;
+  }
   async function load(current?: () => boolean): Promise<WorkspaceDebug | undefined> {
     const owner = engine.getProjectSession();
     loading ??= import("./workspaceDebug.ts").then(async ({ createWorkspaceDebug }) => ({
@@ -82,9 +87,8 @@ export function useWorkspaceDebug(input: {
       remember,
       snapshot: () => snapshot.value,
       profile: input.profile,
+      game: gameState,
       waits: (logic) =>
-        // An attached debugger ends the recording of a game test.
-        engine.state.recording.active ||
         !!engine
           .getProjectSession()
           ?.drafts()
@@ -111,16 +115,13 @@ export function useWorkspaceDebug(input: {
     if (!controller) return;
     const logic = Number(key.slice(6));
     const running = controller.state.epoch ? controller.runningSource(logic) : undefined;
-    if (running !== undefined && logicEditors.get(key)?.displayedSource() !== running) {
-      if (controller.stopped.value) {
-        controller.state.error = "Show running source to set a breakpoint in this build.";
-        editor.open("debug:breakpoints");
-        return;
-      }
-      // The lines on screen reach the game with the next Update, and the breakpoints with them.
-      await controller.runNext(controller.stop);
+    const exact = running !== undefined && logicEditors.get(key)?.displayedSource() === running;
+    if (running !== undefined && !exact && controller.stopped.value) {
+      controller.state.error = "Show running source to set a breakpoint in this build.";
+      editor.open("debug:breakpoints");
+      return;
     }
-    await controller.runNext(() => controller.toggle(logic, line, column));
+    await controller.toggle(logic, line, column, exact);
   }
   editor.debugCommand.value = async (action) => {
     if (!input.creating()) return;
@@ -140,18 +141,16 @@ export function useWorkspaceDebug(input: {
     });
   };
   editor.disableBreakpoints.value = async (disabled) => {
-    if (debug.value) await debug.value.run(() => debug.value!.setDisabled(disabled));
+    if (debug.value) await debug.value.setDisabled(disabled);
     else remember(points, disabled);
   };
   /** Without the debugger's files the game still updates; its breakpoints wait for a reload. */
   async function armRun(current: () => boolean): Promise<void> {
     if (loading) await loading.catch(() => {});
     if (retired || !current()) return;
-    const breakpoints = debug.value?.state.breakpoints ?? points;
-    if (!editor.breakpointsDisabled.value && breakpoints.some((point) => point.enabled)) {
-      const controller = await loadQuietly(current);
-      if (controller && !retired && current()) await controller.start();
-    } else if (debug.value?.state.epoch) await debug.value.stop();
+    const active = !editor.breakpointsDisabled.value && points.some((point) => point.enabled);
+    const controller = debug.value ?? (active ? await loadQuietly(current) : undefined);
+    if (controller && !retired && current()) await controller.start();
   }
   watch(
     () => debug.value?.status.value ?? "",
@@ -169,9 +168,9 @@ export function useWorkspaceDebug(input: {
   // Start loading saved breakpoints with that session as their owner.
   // An edit that goes away counts too: a breakpoint may wait for it.
   watch(
-    [snapshot, editor.changeCount],
-    ([current]) => {
-      if (debug.value) debug.value.refresh();
+    [snapshot, input.creating, editor.changeCount, gameState, debug],
+    ([current, creating], [before, created]) => {
+      if (debug.value) debug.value.refresh(current !== before || creating !== created);
       else if (current && points.length && engine.currentGame()?.projectId === project)
         void loadQuietly();
     },
@@ -183,9 +182,6 @@ export function useWorkspaceDebug(input: {
       if (error) editor.open("problems");
     },
   );
-  watch(input.creating, (creating) => {
-    if (!creating) void debug.value?.stop().catch(() => {});
-  });
   watch(
     editor.selected,
     (key) => {
