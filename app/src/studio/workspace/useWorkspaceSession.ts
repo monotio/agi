@@ -16,7 +16,6 @@ import {
   type ProjectValidationPolicy,
 } from "../../../../src/authoring/projectEdit.ts";
 import type { ProjectHistoryState } from "../../../../src/authoring/projectHistoryData.ts";
-import type { ComputedRoomRemovalReview } from "../../project/projectSessionCore.ts";
 import type { ProjectSession } from "../../project/projectSession.ts";
 import { soundProjectChanges } from "../sound/soundEdits.ts";
 import { parseWordsTok } from "../../../../src/logic/words.ts";
@@ -57,6 +56,7 @@ export interface WorkspaceSessionHooks {
   breakpoints?: () => boolean;
   armRun?: (current: () => boolean) => Promise<void>;
   revealProblem?: (problem: ProjectEditDiagnostic) => void;
+  showStep?: (direction: "undo" | "redo", before: Record<string, ProjectContent>) => void;
   debugStopped?: () => boolean;
 }
 
@@ -72,7 +72,6 @@ interface WorkspaceConnection {
 
 interface WaitingStep {
   readonly direction: "undo" | "redo";
-  readonly review: ComputedRoomRemovalReview | undefined;
   readonly done: () => void;
 }
 
@@ -268,6 +267,7 @@ export function useWorkspaceSession(input: {
   }
   function clearSessionCaches(): void {
     coordinatedChanges.clear();
+    drawnLogic.clear();
     nativeCache.clear();
     derivedText.clear();
     for (const key of Object.keys(pendingNative)) delete pendingNative[key];
@@ -355,6 +355,8 @@ export function useWorkspaceSession(input: {
   function stagedRequest(key: string) {
     return editor.studioRequests.value[key]?.staged;
   }
+  /** LOGIC texts written by a drag in a PICTURE. Undo of the drag stays in the drawing. */
+  const drawnLogic = new Set<ProjectContent>();
   function editRoom(
     pictureKey: string,
     room: number,
@@ -365,6 +367,7 @@ export function useWorkspaceSession(input: {
     const key = pictureSource === undefined ? `logic:${room}` : pictureKey;
     const value = pictureSource ?? source;
     const changes: ProjectChange[] = [{ key: `logic:${room}`, content: source }];
+    drawnLogic.add(source);
     if (pictureSource !== undefined) changes.push({ key, content: pictureSource });
     if (Object.keys(bindings).length) {
       const current = text("bindings");
@@ -486,7 +489,7 @@ export function useWorkspaceSession(input: {
       if (current) hostingSteps.value = false;
       const next =
         current && !failed && !busyActions.size ? active.waitingSteps.shift() : undefined;
-      if (next) void runStep(active, next.direction, next.review).then(next.done);
+      if (next) void runStep(active, next.direction).then(next.done);
       else for (const step of active.waitingSteps.splice(0)) step.done();
     };
   }
@@ -664,23 +667,16 @@ export function useWorkspaceSession(input: {
     draftChanged();
   }
 
-  async function stepHistory(
-    direction: "undo" | "redo",
-    review?: ComputedRoomRemovalReview,
-  ): Promise<void> {
+  async function stepHistory(direction: "undo" | "redo"): Promise<void> {
     const active = getConnection();
     if (!active || imageBusy.value || editingPaused.value) return;
     if (actionBusy.value) {
       if (active.stepHost === undefined) return;
-      return new Promise((done) => active.waitingSteps.push({ direction, review, done }));
+      return new Promise((done) => active.waitingSteps.push({ direction, done }));
     }
-    return runStep(active, direction, review);
+    return runStep(active, direction);
   }
-  async function runStep(
-    active: WorkspaceConnection,
-    direction: "undo" | "redo",
-    review?: ComputedRoomRemovalReview,
-  ): Promise<void> {
+  async function runStep(active: WorkspaceConnection, direction: "undo" | "redo"): Promise<void> {
     const { owner } = active;
     const finish = beginAction(active, true);
     let failed = true;
@@ -695,33 +691,11 @@ export function useWorkspaceSession(input: {
         requireConnection(active);
         if (editingPaused.value) return;
       }
-      const outcome = direction === "undo" ? await owner.undo(review) : await owner.redo();
-      if (!ownsConnection(active)) return;
-      if (outcome?.status === "reviewRequired") {
-        editor.removalReview.value = outcome.review;
-        return;
-      }
-      editor.removalReview.value = undefined;
-      failed = !["committed", "draft", "unchanged", "restartRequired"].includes(
-        outcome?.status ?? "unchanged",
-      );
-      if (outcome?.status === "diagnostics") {
-        const problem =
-          outcome.diagnostics.find(
-            (d) => d.severity === "error" && d.code !== "computed-room-jump",
-          ) ?? outcome.diagnostics.find((d) => d.severity === "error");
-        if (problem)
-          editor.error.value = `${problem.message} Change its references and try Undo again.`;
-      } else if (
-        outcome &&
-        !["committed", "draft", "diagnostics", "unchanged", "restartRequired"].includes(
-          outcome.status,
-        )
-      )
-        editor.error.value =
-          ("diagnostics" in outcome &&
-            outcome.diagnostics.find((d) => d.severity === "error")?.message) ||
-          "This change needs a fresh room. Return to the room and retry.";
+      const before = workingDocuments.value;
+      // The step always lands. Problems lists what was already wrong in the version it returns to.
+      await (direction === "undo" ? owner.undo(editor.selected.value) : owner.redo());
+      failed = false;
+      if (ownsConnection(active)) updateHooks.showStep?.(direction, before);
     } catch (cause) {
       failed = true;
       if (ownsConnection(active) && !writeConflict.value)
@@ -1116,16 +1090,16 @@ export function useWorkspaceSession(input: {
       editor.error.value = cause instanceof Error ? cause.message : String(cause);
     }
   }
-  /** Stage typed changes. A change that reaches a waiting part is refused, and says so. */
+  /** Stage one edit, or typing that may join the last. One that reaches a waiting part is refused. */
   function stageEdits(
     owner: ProjectSession,
     changes: readonly ProjectChange[],
-    transaction = false,
+    typed = false,
   ): boolean {
     const drafts = owner.drafts();
     try {
-      if (transaction) drafts.stageTransaction(changes);
-      else drafts.stage(changes);
+      if (typed) drafts.stage(changes);
+      else drafts.stageTransaction(changes);
       return true;
     } catch (cause) {
       const waiting = drafts.status().waiting;
@@ -1134,7 +1108,7 @@ export function useWorkspaceSession(input: {
       return false;
     }
   }
-  function edit(key: string, value: ProjectContent, transaction = false): void {
+  function edit(key: string, value: ProjectContent, typed = false): void {
     const active = getConnection();
     if (!active || editingPaused.value || !sessionOpen.value) return;
     const { owner } = active;
@@ -1166,7 +1140,7 @@ export function useWorkspaceSession(input: {
     editor.error.value = "";
     buildErrorLocation.value = undefined;
     const changes = editorChanges(key, value);
-    if (!stageEdits(owner, changes, transaction)) return;
+    if (!stageEdits(owner, changes, typed)) return;
     const next = { ...optimistic.value };
     for (const change of changes) if (change.content !== null) next[change.key] = change.content;
     optimistic.value = next;
@@ -1549,6 +1523,7 @@ export function useWorkspaceSession(input: {
     retrySave,
     goToBuildError,
     workingSnapshot,
+    drawnLogic,
     restoreVersion,
     nameVersion,
     clearVersionName,

@@ -232,7 +232,7 @@ case "$preset" in
   sol-* | astra-*)
     effort=${preset#*-}
     model=gpt-6.2-sol
-    [ "${preset%%-*}" != astra ] || model=gpt-6.2-astra
+    [ "${preset%%-*}" != astra ] || model=gpt-6.3-astra
     set -- codex exec
     if [ "$reply" -eq 1 ]; then
       set -- "$@" resume

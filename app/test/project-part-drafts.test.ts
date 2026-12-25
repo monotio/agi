@@ -121,10 +121,10 @@ test("ordinary edits undo newest first, group typing, and clear Redo after a fre
     read: (key) => (key === "notes" ? "committed note" : key === "world" ? "old name" : "end\n"),
   });
   await drafts.ready;
-  drafts.stage([{ key: "world", content: "new name" }]);
+  drafts.stageTransaction([{ key: "world", content: "new name" }]);
   assert.equal(drafts.status().canUndo, true);
-  drafts.stage([{ key: "picture:2", content: "vis 4\nend\n" }]);
-  drafts.stage([{ key: "picture:2", content: "vis 4\nfill 0,0\nend\n" }]);
+  drafts.stageTransaction([{ key: "picture:2", content: "vis 4\nend\n" }]);
+  drafts.stageTransaction([{ key: "picture:2", content: "vis 4\nfill 0,0\nend\n" }]);
   assert.equal(drafts.undo(), true);
   assert.equal(drafts.changes().find(({ key }) => key === "picture:2")?.content, "vis 4\nend\n");
   assert.equal(drafts.undo(), true);
@@ -151,6 +151,7 @@ test("uninterrupted typing stays one Undo across slow saves and clock changes", 
   });
   let time = 0;
   t.mock.method(Date, "now", () => time);
+  t.mock.method(performance, "now", () => 0);
   await drafts.ready;
   try {
     drafts.stage([{ key: "logic:1", content: "p" }]);
@@ -169,6 +170,61 @@ test("uninterrupted typing stays one Undo across slow saves and clock changes", 
     drafts.dispose();
   }
 });
+
+for (const key of ["logic:1", "notes", "words"])
+  test(`a pause, another line or a paste starts a new Undo step in ${key}`, async (t) => {
+    const drafts = openProjectDrafts({
+      projectId: `typing-steps-${key}`,
+      lifetime: "initial",
+      journal: journal(),
+      read: () => "one\ntwo\n",
+    });
+    let time = 0;
+    t.mock.method(performance, "now", () => time);
+    await drafts.ready;
+    const type = (after: number, content: string) => {
+      time += after;
+      drafts.stage([{ key, content }]);
+    };
+    try {
+      type(0, "one m\ntwo\n");
+      type(900, "one mo\ntwo\n");
+      // Slow typing goes on as long as no single pause ends it.
+      type(900, "one moon\ntwo\n");
+      type(100, "one moon\ntwo s\n");
+      type(100, "one moon\ntwo stars\n");
+      type(1_000, "one moon\ntwo stars!\n");
+      drafts.stageTransaction([{ key, content: "one moon\ntwo stars! and a paste\n" }]);
+      type(100, "one moon\ntwo stars! and a paste.\n");
+      // Enter goes with the line it starts, also below an empty last line.
+      type(100, "one moon\ntwo stars! and a paste.\n\n");
+      type(100, "one moon\ntwo stars! and a paste.\n\na sky");
+      const steps = [
+        "one\ntwo\n",
+        "one moon\ntwo\n",
+        "one moon\ntwo stars\n",
+        "one moon\ntwo stars!\n",
+        "one moon\ntwo stars! and a paste\n",
+        "one moon\ntwo stars! and a paste.\n",
+        "one moon\ntwo stars! and a paste.\n\na sky",
+      ];
+      for (const content of steps.slice(0, -1).reverse()) {
+        assert.equal(drafts.undo(), true);
+        assert.equal(drafts.changes()[0]?.content, content);
+      }
+      assert.equal(drafts.status().canUndo, false);
+      for (const content of steps.slice(1)) {
+        assert.equal(drafts.redo(), true);
+        assert.equal(drafts.changes()[0]?.content, content);
+      }
+      // Typing right after a Redo is a step of its own too.
+      type(10, "one moon\ntwo stars! and a paste.\n\na sky.");
+      drafts.undo();
+      assert.equal(drafts.changes()[0]?.content, steps.at(-1));
+    } finally {
+      drafts.dispose();
+    }
+  });
 
 test("a coordinated draft edit undoes and redoes as one transaction", async () => {
   const drafts = openProjectDrafts({
@@ -674,6 +730,7 @@ test("Discard works once the tab that left another version of an edit is closed"
   );
   assert.deepEqual(reopened.changes(), [{ key: "notes", content: "first, then the second tab" }]);
   assert.deepEqual(reopened.leftovers(), [{ key: "notes", content: "first, then the first tab" }]);
+  assert.throws(() => reopened.undo(), /tab that is now closed\. Download your unsaved edits/);
 
   await reopened.clear();
   assert.deepEqual(reopened.changes(), []);

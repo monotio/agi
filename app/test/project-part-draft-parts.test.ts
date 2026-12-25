@@ -464,6 +464,54 @@ test("an applied Agent edit leaves an open edit of the same part waiting, and Un
   }
 });
 
+test("after a reopen Undo takes back the open part's edit first, with the parts made along with it", async () => {
+  const projectId = "parts-reopen-undo";
+  const storage = journal();
+  const saved = game({ "logic:1": "original", "picture:1": "sky", notes: "plan", bindings: "{}" });
+  const before = open(projectId, storage, saved);
+  await before.ready;
+  before.stage([{ key: "picture:1", content: "blue sky" }]);
+  before.stageTransaction([
+    { key: "logic:1", content: "my edit" },
+    { key: "bindings", content: '{"mine":{"kind":"flag","num":41}}' },
+  ]);
+  before.stage([{ key: "notes", content: "new plan" }]);
+  const edits = contents(before.changes());
+  await before.flush();
+  before.dispose();
+
+  const drafts = open(projectId, storage, saved);
+  try {
+    await drafts.ready;
+    assert.equal(drafts.status().canUndo, true);
+    assert.equal(drafts.undo("logic:1"), true);
+    assert.deepEqual(contents(drafts.changes()), {
+      ...edits,
+      "logic:1": "original",
+      bindings: "{}",
+    });
+    drafts.stage([{ key: "picture:1", content: "red sky" }]);
+    assert.equal(drafts.undo("notes"), true, "a step of this visit goes first");
+    assert.equal(contents(drafts.changes())["picture:1"], "blue sky");
+    assert.equal(drafts.undo("notes"), true);
+    assert.equal(contents(drafts.changes())["notes"], "plan");
+    assert.equal(drafts.undo("notes"), true, "another part's edit still waits");
+    assert.equal(contents(drafts.changes())["picture:1"], "sky");
+    assert.equal(drafts.status().canUndo, false);
+    assert.equal(drafts.undo("notes"), false);
+    while (drafts.status().canRedo) drafts.redo();
+    assert.deepEqual(contents(drafts.changes()), {
+      ...edits,
+      "logic:1": "original",
+      bindings: "{}",
+      "picture:1": "red sky",
+    });
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
 test("an applied Agent edit replaces text the creator typed and took back", async () => {
   const projectId = "parts-live-taken-back";
   const saved = game({ "logic:1": "original" });
@@ -1086,8 +1134,11 @@ test("Use the game's version is an edit of its own, so Undo brings the creator's
     assert.equal(row(projectId, "logic:1")?.basePart, partBaseOf("the game's edit"));
     assert.equal(drafts.redo(), true);
     assert.equal(contents(drafts.changes())["logic:1"], "the game's edit");
+    // My version is an unsaved edit again, so Undo takes it back before any older version.
     while (drafts.status().canUndo) drafts.undo();
-    assert.equal(contents(drafts.changes())["logic:1"], "my edit", "Undo ends at the choice");
+    assert.equal(contents(drafts.changes())["logic:1"], "the game's edit");
+    assert.equal(drafts.redo(), true);
+    assert.equal(contents(drafts.changes())["logic:1"], "my edit");
     await drafts.flush();
   } finally {
     drafts.dispose();
@@ -1720,6 +1771,33 @@ test("the store names the unsaved edits a change would clash with, and changes n
     assert.deepEqual(drafts.changes(), before);
     assert.deepEqual(drafts.waiting(), []);
     assert.deepEqual(drafts.status().combined, []);
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("a change to a part whose choice between two versions still waits is a clash, wherever it falls", async () => {
+  const saved = game({ "logic:1": roomBase, "logic:2": roomBase });
+  const drafts = open("parts-clash-waiting", journal(), saved);
+  try {
+    await drafts.ready;
+    const mine = lines("one", "two", "three", "four", "five", "MINE");
+    const first = lines("one", "two", "three", "four", "five", "AGENT");
+    drafts.stage([{ key: "logic:1", content: mine }]);
+    changeLive(drafts, saved, { "logic:1": first });
+    assert.deepEqual(contents(drafts.waiting()), { "logic:1": mine });
+    const clash = (content: string) => drafts.clashes([{ key: "logic:1", content }]);
+    const again = lines("one", "two", "three", "four", "five", "AGAIN");
+    assert.deepEqual(clash(again), ["logic:1"], "the same line");
+    const elsewhere = lines("AGAIN", "two", "three", "four", "five", "AGENT");
+    assert.deepEqual(clash(elsewhere), ["logic:1"], "another line");
+    assert.deepEqual(clash(first), [], "the game's own text");
+    assert.deepEqual(clash(mine), [], "the creator's own text");
+    assert.deepEqual(drafts.clashes([{ key: "logic:2", content: again }]), [], "another part");
+    assert.deepEqual(contents(drafts.waiting()), { "logic:1": mine });
+    drafts.choose("logic:1", "game");
+    assert.deepEqual(clash(again), [], "after the choice");
     await drafts.clear();
   } finally {
     drafts.dispose();

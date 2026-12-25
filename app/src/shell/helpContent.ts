@@ -137,7 +137,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         body: [
           VOCABULARY.saved.help,
           "Keep this tab open until it says Saved. Unsaved edits may be lost if the tab closes abruptly. Download unsaved edits keeps your current buffers.",
-          "Undo and Redo step back or forward one change.",
+          "Undo and Redo step back or forward one change and show it. Typing counts as one change until you pause or move to another line.",
           named(VOCABULARY.history),
           named(VOCABULARY.nameVersion),
         ],

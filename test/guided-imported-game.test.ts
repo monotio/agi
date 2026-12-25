@@ -175,6 +175,30 @@ test("a new answer leaves other lines that show the same message alone", () => {
   assert.match(answer("look door"), /#message 2 "Bright\."/);
 });
 
+for (const [way, line] of Object.entries({
+  "print.v": "print.v(v72);",
+  "print.at.v": "print.at.v(v72, 5, 5, 20);",
+  "display.v": "display.v(v73, v73, v72);",
+  "%m": 'print("The note says: %m1");',
+}))
+  test(`a new answer leaves a message alone that the room also shows with ${way}`, () => {
+    const more = `
+#message 1 "It is dark."
+if (said("look", "lamp")) { print(m1); }
+if (said("look", "door")) { assignn(v72, 1); assignn(v73, 5); ${line} }
+`;
+    const prepared = prepareGuidedRespondToCommand(imported({ "logic:1": room(1, more) }), {
+      room: 1,
+      command: "look lamp",
+      response: "Bright.",
+      replaceExisting: true,
+    });
+    assert.ok(prepared.ok, prepared.ok ? "" : prepared.message);
+    const text = prepared.changes[0]!.content as string;
+    assert.match(text, /#message 1 "It is dark\."/);
+    assert.match(text, /said\("look", "lamp"\)\) \{\n {2}print\("Bright\."\);/);
+  });
+
 test("an object that an untouched room handles by its number is not drawn a second time", () => {
   const refused = prepareGuidedItem(imported(), {
     room: 1,

@@ -123,14 +123,14 @@ const workspace = useCreateWorkspace();
 const editor = useWorkspaceEditor();
 const studioUndoSteps = new Map<string, (direction: "undo" | "redo") => boolean>();
 const workspaceStep = editor.step;
-editor.step = async (direction, review) => {
+editor.step = async (direction) => {
   const key = editor.selected.value;
   if (
     (key?.startsWith("picture:") || key?.startsWith("view:")) &&
     studioUndoSteps.get(key)?.(direction)
   )
     return;
-  await workspaceStep(direction, review);
+  await workspaceStep(direction);
 };
 // Vue calls a function ref on every patch of its element; writing the same element to the
 // shallowRef again triggers nothing, so PICTURE editor moves only when the row mounts or unmounts.
@@ -177,6 +177,7 @@ const parts = useWorkspaceParts({
   breakpointCount: () => debug.value?.state.breakpoints.length ?? 0,
 });
 updateHooks.revealProblem = parts.revealProblem;
+updateHooks.showStep = parts.showStep;
 const launches = useWorkspaceLaunches({
   creating: () => props.creating,
   engine,
@@ -620,25 +621,6 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <UiDialog
-    :open="!!editor.removalReview.value"
-    title="Remove room"
-    @update:open="
-      (value) => {
-        if (!value) editor.removalReview.value = undefined;
-      }
-    "
-  >
-    <p v-for="message in editor.removalReview.value?.messages" :key="message">{{ message }}</p>
-    <template #footer>
-      <UiButton variant="ghost" @click="editor.removalReview.value = undefined">Cancel</UiButton>
-      <UiButton
-        :disabled="editor.busy.value || editingPaused"
-        @click="editor.step('undo', editor.removalReview.value)"
-        >Remove anyway</UiButton
-      >
-    </template>
-  </UiDialog>
   <UiDialog
     :open="!!removalQuestion"
     :title="
@@ -1187,7 +1169,7 @@ onBeforeUnmount(() => {
         :profile-id="profile.id"
         :diagnostics
         :active="creating && key === editor.selected.value"
-        @edit="edit(key, $event)"
+        @edit="edit(key, $event, true)"
         @typing-end="endTyping"
         @selection="editor.setAgentContext(key, $event)"
       />
@@ -1241,7 +1223,8 @@ onBeforeUnmount(() => {
         v-else-if="key === 'notes'"
         :document-key="key"
         :source="text(key) ?? ''"
-        @edit="edit(key, $event)"
+        :location="documentLocation?.key === key ? documentLocation : undefined"
+        @edit="edit(key, $event, true)"
         @typing-end="endTyping"
       />
       <ReferencesTab
@@ -1303,7 +1286,7 @@ onBeforeUnmount(() => {
         :source="text(key)!"
         :read-only="editingPaused || actionBusy"
         :location="documentLocation?.key === key ? documentLocation : undefined"
-        @edit="edit(key, $event)"
+        @edit="edit(key, $event, true)"
         @typing-end="endTyping"
       />
       <EditorLoading v-else-if="!sessionOpen" />

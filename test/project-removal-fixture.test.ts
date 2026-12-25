@@ -46,9 +46,9 @@ for (const [name, logic, variable, offset] of [
       });
       assert.ok(
         findings.some(
-          ({ document, message, computedRoomJump }) =>
+          ({ document, message, unproven }) =>
             document === `logic:${logic}` &&
-            computedRoomJump === "logic:254" &&
+            unproven &&
             message.includes(
               `Room 254 can still be reached by a computed room jump in LOGIC ${logic}`,
             ) &&

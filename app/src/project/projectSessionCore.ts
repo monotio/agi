@@ -36,10 +36,7 @@ import {
   type ProjectSessionStorage,
 } from "./projectSessionJournal.ts";
 
-export type {
-  ComputedRoomRemovalReview,
-  PendingProjectRestart,
-} from "./projectSessionAdmission.ts";
+export type { PendingProjectRestart } from "./projectSessionAdmission.ts";
 const owners = new Map<string, ReturnType<typeof createSession>>();
 export function openOwnedProjectSession(
   input: Parameters<typeof createSession>[0],
@@ -720,8 +717,8 @@ function createSession(
           model.propose(model.capture(), operation.metadata.label, operation.changes),
         metadata: operation.metadata,
         action,
-        reviewedComputedRoomJumps: operation.reviewedComputedRoomJumps,
-        reviewedRenumbering: operation.reviewedRenumbering,
+        // A 1.3.5 journal also names the number change that an Undo takes back.
+        reviewedRenumbering: action === undefined ? operation.reviewedRenumbering : undefined,
         beforeRenumber: operation.beforeRenumber,
       });
     },

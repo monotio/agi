@@ -3,6 +3,14 @@
  * changed a part and the text they both started from is at hand.
  */
 
+/** The offset in `after` where its changes from `before` end: where the caret stands after a key. */
+export function changeEnd(before: string, after: string): number {
+  let end = after.length;
+  for (let old = before.length; end > 0 && old > 0 && before[old - 1] === after[end - 1]; old--)
+    end--;
+  return end;
+}
+
 /** A run of base lines `[start, end)` that one side replaced with `lines`. */
 interface Hunk {
   readonly start: number;

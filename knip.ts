@@ -29,6 +29,8 @@ const config: KnipConfig = {
         "scripts/agent-lanes/reply.mjs",
       ],
       project: ["src/**/*.ts", "scripts/**/*.{ts,mjs}", "test/**/*.ts", "games/**/*.ts"],
+      // An AI provider's own command line, asked by scripts/agent-lanes/quota.mjs when it is there.
+      ignoreBinaries: ["agy"],
     },
     app: {
       entry: [

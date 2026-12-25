@@ -28,6 +28,12 @@ async function remove(page: Page, id: string, room = false): Promise<void> {
     .click();
   await page.getByRole("menuitem", { name: room ? "Delete room" : "Delete", exact: true }).click();
 }
+/** Undo opens the part that it brings back, which covers the parts list on a phone. */
+async function undo(page: Page): Promise<void> {
+  await page.getByTestId("workspace-undo").click();
+  if (page.viewportSize()!.width === 390) await expect(page.getByTestId("parts-list")).toBeHidden();
+  await parts(page);
+}
 /** Deleting asks nothing: no dialog opens. */
 async function noQuestion(page: Page): Promise<void> {
   await expect(page.getByRole("dialog").filter({ visible: true })).toHaveCount(0);
@@ -202,7 +208,7 @@ for (const [width, height] of [
       expect(await draftDocument(page, "tests")).toBe(tests);
       expect(await draftDocument(page, "logic:1")).toBe(before);
     });
-    test(`two deletions undo one at a time, and Undo brings a deletion back after Update and a reload${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
+    test(`two deletions undo one at a time, and Undo brings a deletion back after a reload, with or without an Update${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,
     }) => {
       await start(page);
@@ -226,10 +232,10 @@ for (const [width, height] of [
       await remove(page, "part-room:3", true);
       await expect(page.getByTestId("part-room:3")).toHaveCount(0);
       await noQuestion(page);
-      await page.getByTestId("workspace-undo").click();
+      await undo(page);
       await expect(page.getByTestId("part-room:3")).toBeVisible();
       await expect(page.getByTestId("part-room:2")).toHaveCount(0);
-      await page.getByTestId("workspace-undo").click();
+      await undo(page);
       await expect(page.getByTestId("part-room:2")).toBeVisible();
       expect(await draftDocument(page, "world")).toBe(world);
       await remove(page, "part-room:2", true);
@@ -241,10 +247,22 @@ for (const [width, height] of [
       await parts(page);
       await expect(page.getByTestId("part-room:3")).toBeVisible();
       await expect(page.getByTestId("part-room:2")).toHaveCount(0);
-      await page.getByTestId("workspace-undo").click();
+      await undo(page);
       await expect(page.getByTestId("part-room:2")).toBeVisible();
       expect(await draftDocument(page, "world")).toBe(world);
       expect(await runningWorkspaceDocument(page, "logic:2")).toBe("return;");
+      await workspaceSaved(page);
+      await remove(page, "part-room:2", true);
+      await expect(page.getByTestId("part-room:2")).toHaveCount(0);
+      await workspaceSaved(page);
+      await page.reload();
+      await expect(page.getByTestId("workspace-undo")).toBeEnabled();
+      await parts(page);
+      await expect(page.getByTestId("part-room:3")).toBeVisible();
+      await expect(page.getByTestId("part-room:2")).toHaveCount(0);
+      await undo(page);
+      await expect(page.getByTestId("part-room:2")).toBeVisible();
+      expect(await draftDocument(page, "world")).toBe(world);
     });
     test(`a room or a used part asks first when it holds edits that a reload would lose${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,

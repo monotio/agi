@@ -31,7 +31,7 @@ import {
   type RenumberReceipt,
 } from "./projectPartDraftRecords.ts";
 import { mergeDocumentDraft } from "./projectDocumentMerge.ts";
-import { mergeText } from "./projectTextMerge.ts";
+import { changeEnd, mergeText } from "./projectTextMerge.ts";
 import { judgePartDraft, partBaseOf, samePartContent } from "./projectPartDraftRule.ts";
 import { rebaseWorldDraft } from "./projectWorld.ts";
 import type { ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
@@ -549,6 +549,9 @@ interface TransferredPartDraftSnapshot {
 }
 /** Parts held as text that a line merge can combine: LOGIC, picture source and the Notes. */
 const TEXT_PART = /^(?:(?:logic|picture):\d+|notes)$/;
+/** A pause this long between two keys starts a new Undo step. A beginner looks for the next key. */
+const TYPING_PAUSE_MS = 1000;
+const lineCount = (text: string): number => text.split("\n").length;
 /** The game on one side of a change, with its parts. */
 interface GameStep {
   readonly documentId: string;
@@ -667,7 +670,8 @@ export function openProjectDrafts(input: {
   let refused = false;
   const past: DraftEdit[] = [];
   const future: DraftEdit[] = [];
-  let typing: string | undefined;
+  /** The Undo step that typing still adds to: its part, its line and the latest key. */
+  let typing: { key: string; line: number; at: number } | undefined;
   let creatorEditVersion = 0;
   let renumber: ActiveDraftRenumber | undefined;
   /** The part a number change put at the new number, which a later edit there stands on. */
@@ -1680,7 +1684,7 @@ export function openProjectDrafts(input: {
     }
     scheduleFlush();
   }
-  function record(changes: readonly ProjectChange[], groupTyping = false): void {
+  function record(changes: readonly ProjectChange[], typed = false): void {
     if (changes.length === 0) return;
     const recovery = projectedRecovery();
     const edits =
@@ -1708,18 +1712,28 @@ export function openProjectDrafts(input: {
         unseededLocalBefore.set(key, entry);
       return entry;
     });
-    const key = edits.length === 1 ? edits[0]!.key : undefined;
+    const { key, content } = edits[0]!;
+    let keystroke: typeof typing;
+    if (typed && edits.length === 1 && typeof content === "string") {
+      const old = String(before[0]!.content ?? "");
+      // Enter starts a step for its new line, 0 here: the words that follow it join.
+      const entered = lineCount(content) > lineCount(old);
+      const line = entered ? 0 : lineCount(content.slice(0, changeEnd(old, content)));
+      keystroke = { key, line, at: performance.now() };
+    }
     const merge =
-      groupTyping &&
-      key !== undefined &&
-      (key === "notes" || key.startsWith("logic:")) &&
-      typing === key &&
+      typing !== undefined &&
+      keystroke !== undefined &&
+      keystroke.key === typing.key &&
+      keystroke.line > 0 &&
+      (typing.line === 0 || keystroke.line === typing.line) &&
+      keystroke.at - typing.at < TYPING_PAUSE_MS &&
       future.length === 0;
     stage(edits, true);
     const after = edits.map(({ key }) => ({ key, content: drafts[key]!.content }));
     if (merge && past.length) Object.assign(past.at(-1)!, { after, version: creatorEditVersion });
     else past.push({ before, after, version: creatorEditVersion });
-    typing = groupTyping ? key : undefined;
+    typing = keystroke;
     future.length = 0;
     notify();
   }
@@ -1793,6 +1807,36 @@ export function openProjectDrafts(input: {
     }
     await clear(0, move, operation);
     recoveredRenumber = undefined;
+  }
+  /** Edits the game does not hold, whether they show or wait for a choice. */
+  function unsaved(): PartDraft[] {
+    return Object.values(drafts).filter(
+      ({ key, content }) =>
+        held.get(key) !== "removed" && !samePartContent(key, content, readPart(key)),
+    );
+  }
+  /**
+   * What Undo takes back when an edit has no single steps, as after a reopen: the whole edit of
+   * the part on the screen, else of another part. Parts edited together go together.
+   */
+  function reopenedEdit(part: string | undefined): DraftEdit | undefined {
+    if (blocked || recoveredRenumber !== undefined) throw new Error(error);
+    const edits = unsaved();
+    const { key } =
+      edits.find((draft) => draft.key === part) ??
+      edits.findLast((draft) => !held.has(draft.key)) ??
+      edits[0] ??
+      {};
+    if (key === undefined) return undefined;
+    const together = mergeDraftOperations(edits.map(({ operation }) => operation ?? [])).find(
+      (keys) => keys.includes(key),
+    ) ?? [key];
+    const after = edits.filter((draft) => together.includes(draft.key));
+    return {
+      before: after.map(({ key }) => ({ key, content: readPart(key) ?? null })),
+      after: after.map(({ key, content }) => ({ key, content })),
+      version: 0,
+    };
   }
   function clear(
     appliedThrough?: number,
@@ -2458,18 +2502,21 @@ export function openProjectDrafts(input: {
         observers.delete(observer);
       };
     },
+    /** Typed text. Keys that follow each other on one line of one part are one Undo step. */
     stage(changes: readonly ProjectChange[]) {
       record(changes, true);
     },
+    /** An edit that is one Undo step of its own. */
     stageTransaction(changes: readonly ProjectChange[]) {
       record(changes);
     },
-    /** Focus loss ends a typing group independently of rendering and save speed. */
+    /** End the Undo step that typing adds to, as when the text loses focus. */
     endTyping(): void {
       typing = undefined;
     },
-    undo(): boolean {
-      const edit = past.at(-1);
+    /** False only when no edit waits, so that Undo never reaches the game past one that does. */
+    undo(part?: string): boolean {
+      const edit = past.at(-1) ?? reopenedEdit(part);
       if (!edit) return false;
       stage(edit.before, true);
       edit.version = creatorEditVersion;
@@ -2526,7 +2573,8 @@ export function openProjectDrafts(input: {
     },
     /**
      * Parts among `changes` whose unsaved edit would have to wait if the game took the change:
-     * the edit and the change clash and cannot be combined. Nothing is changed.
+     * the edit and the change clash and cannot be combined, or the creator still has to choose
+     * between the edit and the part as it stands. Nothing is changed.
      */
     clashes(changes: readonly ProjectChange[]): readonly string[] {
       const incoming = new Map(changes.map(({ key, content }) => [key, content ?? undefined]));
@@ -2538,11 +2586,13 @@ export function openProjectDrafts(input: {
       };
       return [...incoming].flatMap(([key, game]) => {
         const draft = drafts[key];
-        if (draft === undefined || held.has(key) || renumber !== undefined || moving(draft))
-          return [];
+        if (draft === undefined || renumber !== undefined || moving(draft)) return [];
+        if (held.get(key) === "removed") return [];
         const typed = readPart(key);
         return judgePartDraft({ key, base: partBaseOf(typed), game, draft: draft.content }) ===
-          "choose" && combineText(key, typed, game, draft.content, before, after) === undefined
+          "choose" &&
+          (held.has(key) ||
+            combineText(key, typed, game, draft.content, before, after) === undefined)
           ? [key]
           : [];
       });
@@ -2621,7 +2671,9 @@ export function openProjectDrafts(input: {
         pending:
           pending.size > 0 || pendingRetirement !== undefined || recoveredRenumber !== undefined,
         error,
-        canUndo: past.length > 0,
+        /** An edit waits, so Undo is about that edit, also when it can only say what is in the way. */
+        canUndo:
+          past.length > 0 || blocked || recoveredRenumber !== undefined || unsaved().length > 0,
         canRedo: future.length > 0,
       };
     },

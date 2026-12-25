@@ -1987,7 +1987,7 @@ export function createWorkspaceAgent(options: Options) {
                       );
                 stageChanges(candidate.label, candidate, changes);
                 selection = undefined;
-                result = { success: true, message: "Image changes staged for review." };
+                result = { success: true, message: "Image changes staged." };
               } else if (PROJECT_AGENT_TOOLS.some((tool) => tool.name === call.name)) {
                 result = driver.execute(
                   call.name,
@@ -2649,7 +2649,7 @@ export function createWorkspaceAgent(options: Options) {
       const before = version(message.beforeCommit);
       if (!own || !before || own === before) continue;
       const holds = (at: typeof own, side: typeof own) =>
-        own.changed.every((key) => at.documents[key] === side.documents[key]);
+        own.changed.every((key) => (at.documents[key] ?? null) === (side.documents[key] ?? null));
       // The latest version that holds either side of the change decides.
       let at = version(cursor);
       while (at?.parent && !holds(at, own) && !holds(at, before)) at = version(at.parent);
@@ -2711,10 +2711,7 @@ export function createWorkspaceAgent(options: Options) {
     }
     // A change that leaves errors behind is made all the same, and Create lists them.
     if (result && undoneMessages().has(messageId) !== (direction === "undo")) {
-      const problem =
-        "review" in result
-          ? result.review.messages[0]
-          : result.diagnostics.find((entry) => entry.severity === "error")?.message;
+      const problem = result.diagnostics.find((entry) => entry.severity === "error")?.message;
       throw new Error(
         problem
           ? `${problem} Open Project history to go back.`

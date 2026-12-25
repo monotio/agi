@@ -45,8 +45,9 @@ export function commitRoomReentry(
 /**
  * An Update that restarts a room with the game's own state needs no new timeline segment: the
  * changed image and the room entry are two events it can replay. Anything they cannot tell starts
- * a segment of its own: chosen flags or items, an attached debugger, a test recording, a game that
- * stopped, the edge the hero stands at, and an image that does not go in where the game stands.
+ * a segment of its own: chosen flags or items, an attached debugger, a test recording, the edge the
+ * hero stands at, a game that stopped on an error, and an image that does not go in where the game
+ * stands.
  */
 export function restartInSegment(
   ctx: WorkerContext,
@@ -57,8 +58,7 @@ export function restartInSegment(
   const { room } = launch;
   if (launch.state || launch.beginning || launch.fromMyGame || launch.debug) return null;
   if (!ctx.run.owner.active || ctx.run.debugger.epoch || ctx.run.recording.recording) return null;
-  if (ctx.run.cycle.stopped) return null;
-  if (engine.vars[V_EDGE] !== 0) return null;
+  if (engine.vars[V_EDGE] !== 0 || ctx.run.cycle.stopped !== null) return null;
   const files = openContainer(image.files, { profile: engine.profile });
   if (!Number.isInteger(room) || files.getResource("logic", room) === null) return null;
   const plan = engine.preparePreviewUpdate(image, { refit: true });

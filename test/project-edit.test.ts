@@ -363,7 +363,7 @@ test("project Problems retain system-name shadow warnings at the authored use", 
   assert.equal(source.slice(warning.start, warning.end), "current_room");
 });
 
-test("computed room jumps require a scoped review; literal uses and plans still refuse", () => {
+test("a computed room jump, a literal use and a plan each refuse a deleted room", () => {
   const model = setup();
   const add = prepareProjectEdit({
     model,
@@ -382,51 +382,84 @@ test("computed room jumps require a scoped review; literal uses and plans still 
   const proposal = model.propose(model.capture(), "Remove", [{ key: "logic:254", content: null }]);
   const blocked = prepareProjectEdit({ model, proposal, profileId: "2.936", policy: {} });
   assert.equal(blocked.status, "diagnostics");
-  assert.ok(
-    blocked.diagnostics.some((d) => d.code === "computed-room-jump" && d.document === "logic:99"),
-  );
   const jump = blocked.diagnostics.find(
-    (d) => d.code === "computed-room-jump" && d.document === "logic:99",
+    (d) => d.severity === "error" && d.document === "logic:99",
   )!;
-  assert.equal('get.num("Room",v20);new.room.v(v20);return;'.slice(jump.start, jump.end), "v20");
-  const approved = prepareProjectEdit({
-    model,
-    proposal,
-    profileId: "2.936",
-    policy: { reviewedComputedRoomJumps: ["logic:254"] },
-  });
-  assert.equal(approved.status, "ready");
-  assert.equal(
-    prepareProjectEdit({
-      model,
-      proposal,
-      profileId: "2.936",
-      policy: { reviewedComputedRoomJumps: ["logic:253"] },
-    }).status,
-    "diagnostics",
+  assert.match(
+    jump.message,
+    /^Room 254 .* computed room jump in LOGIC 99 \(the debug teleport\)\.$/,
   );
-  for (const [key, content] of [
-    ["logic:99", "new.room(254);return;"],
-    ["logic:99", "call.v(v20);return;"],
-    ["bindings", '{"garden":{"kind":"logic","num":254}}'],
-    [
-      "world",
-      '{"rooms":{"254":{"title":"Garden","description":"","exits":{}}},"facts":{},"quests":{}}',
-    ],
+  assert.equal('get.num("Room",v20);new.room.v(v20);return;'.slice(jump.start, jump.end), "v20");
+  for (const uses of [
+    { "logic:99": "new.room(254);return;" },
+    { "logic:99": "call.v(v20);return;" },
+    { "logic:99": "return;", bindings: '{"garden":{"kind":"logic","num":254}}' },
+    {
+      "logic:99": "return;",
+      world:
+        '{"rooms":{"254":{"title":"Garden","description":"","exits":{}}},"facts":{},"quests":{}}',
+    },
   ]) {
     const hard = model.propose(model.capture(), "Remove", [
       { key: "logic:254", content: null },
-      { key: key!, content: content! },
+      ...Object.entries(uses).map(([key, content]) => ({ key, content })),
     ]);
     const refused = prepareProjectEdit({
       model,
       proposal: hard,
       profileId: "2.936",
-      policy: { reviewedComputedRoomJumps: ["logic:254"] },
+      policy: {},
     });
     assert.equal(refused.status, "diagnostics");
     assert.ok(refused.diagnostics.some((d) => d.severity === "error"));
   }
+});
+test("a LOGIC that picks its VIEW while running never blocks a deleted VIEW; one that names it does", () => {
+  const model = setup();
+  const view = JSON.stringify({ loops: [{ cels: [{ width: 1, height: 1, pixels: [1] }] }] });
+  const add = prepareProjectEdit({
+    model,
+    proposal: model.propose(model.capture(), "Old game", [
+      { key: "logic:0", content: "return;" },
+      { key: "logic:6", content: "load.view.v(v46);\nset.view.v(o1,v47);\nreturn;" },
+      { key: "logic:7", content: "load.view.v(v46);\nreturn;" },
+      { key: "view:10", content: view },
+      { key: "view:11", content: view },
+      { key: "references", content: "[]" },
+    ]),
+    profileId: "2.936",
+    policy: {},
+  });
+  assert.equal(add.status, "ready", JSON.stringify(add.diagnostics));
+  model.apply(add.application);
+  const remove = (changes: Record<string, string | null>) =>
+    prepareProjectEdit({
+      model,
+      proposal: model.propose(
+        model.capture(),
+        "Delete",
+        Object.entries(changes).map(([key, content]) => ({ key, content })),
+      ),
+      profileId: "2.936",
+      policy: {},
+    });
+  const deleted = remove({ "view:10": null, "view:11": null });
+  assert.equal(deleted.status, "ready");
+  assert.deepEqual(
+    deleted.diagnostics.map(({ document, severity, message }) => [document, severity, message]),
+    [10, 11].map((view) => [
+      "logic:6",
+      "warning",
+      `LOGIC 6 picks a VIEW while running (load.view.v), so it may still use VIEW ${view}.`,
+    ]),
+  );
+  const named = remove({ "view:10": null, "logic:7": "load.view(10);\nreturn;" });
+  assert.equal(named.status, "diagnostics");
+  assert.ok(
+    named.diagnostics.some(
+      ({ document, severity }) => document === "logic:7" && severity === "error",
+    ),
+  );
 });
 test("a remapped binding preserves an open draft's original room reference", () => {
   const model = setup();
@@ -453,7 +486,7 @@ test("a remapped binding preserves an open draft's original room reference", () 
     ]),
     drafts: [{ key: "logic:99", content: "new.room(garden);return;" }],
     profileId: "2.936",
-    policy: { reviewedComputedRoomJumps: ["logic:254"] },
+    policy: {},
   });
   assert.equal(remove.status, "diagnostics");
   assert.ok(

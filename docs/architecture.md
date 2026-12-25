@@ -47,7 +47,9 @@ with a limitations report after a failure. Discard and exit deliberately retires
 pending editor work. Discard and exit and Back to game stay disabled while Retry is pending.
 A named version contains the visible documents, including invalid source, while
 the playable image remains the last admissible build. Restore, Undo and Redo keep
-their busy guards.
+their busy guards. They return to a version the project already had, so nothing asks and no
+use of a part stops them; a game that cannot follow keeps running until its restart. **Undo this**
+beside an Agent message takes back that one change by the same rule.
 
 Editor buffers stay in memory until accepted and saved, or explicitly discarded.
 Keep the tab open until it says Saved. Unsaved edits may be lost if the tab closes
@@ -317,7 +319,7 @@ an Agent change choose the same way. Every editor shares the same update and his
 - `editValidation.ts` checks Studio gestures by their decoded pixels. Workspace agent changes use `src/authoring/projectAgentCandidate.ts` to validate complete coordinated documents and native resources; `src/studio/agentScope.ts` holds a proposal for a selection to that selection.
 - `src/agent/projectInspection.ts` reads a detached native image for agent inspection, with resource-local failures and no candidate or admission capability. Exact document reads carry draft identity; native reads retain resource evidence origins and add the selected profile and resource revision. Admitted metadata accompanies live bytes only when their resource identities match. Agent inspection withholds authored world intent, retains pending reviews on interruption, and saves conversations through the ordinary ownership and storage checks.
 - `project/projectTransaction.ts` owns saved, installed and current: the base an edit was made from, what storage holds, and what the running game confirmed it installed. Every project write (an editor change, an AI turn, a room written mid-play, an autosave) is refused as stale unless storage still holds its base, and only an acknowledged install moves the booted game forward.
-- `project/projectSession.ts` owns Create’s current documents, diagnostics, live admission, autosave and History. Workspace editors store per-part drafts. Update submits their complete change set; approved agent changes submit through the same admission pipeline. Apply takes a validated coordinated change set; while **Apply changes automatically** is on (`settings/autoApply.ts`, a browser setting that starts on), each valid proposal is recorded immediately. It waits for Apply when it edits a stored test, clashes with an unsaved edit, was made for a project that changed since, or has an uncertain result, such as a task that failed a step or follows a change that is still waiting. Chat checkpoints identify the change and its preceding History commit.
+- `project/projectSession.ts` owns Create’s current documents, diagnostics, live admission, autosave and History. Workspace editors store per-part drafts. Update submits their complete change set; approved agent changes submit through the same admission pipeline. Apply takes a validated coordinated change set; while **Apply changes automatically** is on (`settings/autoApply.ts`, a browser setting that starts on), each valid proposal is recorded immediately. It waits for Apply when it edits a stored test, changes a part whose unsaved edit clashes or still waits for a choice, was made for a project that changed since, or has an uncertain result: a follow-up that failed or had a failing step, a continued task whose parts had changed, or anything after a change that waits; a step that failed and was corrected in the first request holds nothing. Chat checkpoints identify the change and its preceding History commit.
 - The logic assembler and the container writer are the validators of last resort.
 
 Two words carry more than one meaning. `prepareRoom` is the engine's host hook,
@@ -591,10 +593,26 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   promise in `app/src/` passes the checks. The rule marked 31 calls there, such as `nextTick` and
   `resumeAudio`, whose result nobody waits for, and reading types for every file makes linting much
   slower. `eslint.config.js`, `monotio_agi/browser-specs`.
+- **Undo of a part that an imported game was missing stops Update.** The creator of a game whose
+  LOGIC names a part it never had adds that part, updates and presses Undo. The project goes back,
+  but the game keeps its last working build, and Update asks for the part until Redo, a new part or
+  a change to that line. History does not record whether a version ran, so the app cannot tell this
+  one from a version with a mistake. `src/authoring/projectEdit.ts`, `readExistingDamage`.
 - **A form can take a flag or variable that an imported game reaches by number.** Nobody is known to
   have met it. Most original games set some flags by a number in a variable, so none is provably
   free, and the Add forms take the highest that no LOGIC names. One Undo takes it back. The Agent's
   tools refuse instead. `src/authoring/resourceAllocation.ts`, `freeStateId`.
+- **A line that a form adds also runs when the room jumps to its last label.** A creator meets it in
+  a room that ends in `done: return;`: a new answer works even where the room skips its own. Before
+  the label, a new door or thing would not work in a room that jumps there when nothing is typed. One
+  Undo takes it back. `src/authoring/guidedSource.ts`, `insertBeforeFinalReturn`.
+- **A step that failed and was then corrected holds no Agent change.** A creator can meet it: the
+  Agent's first try at one part fails, a later one works, and the change goes in by itself. Asking
+  each time would stop most tasks, and Undo beside the message takes the whole change back.
+  `app/src/agent/workspaceAgent.ts`, `hadFollowupFailure`.
+- **A new image provider counts from the next picture, also in the middle of a task.** A creator who
+  changes it in AI settings meets it. Often the old one just refused, and waiting for the next task
+  would keep the pictures failing. `app/src/agent/agentImageGenerator.ts`.
 - **A LOGIC that replays a sound for ever is not named.** A creator meets it: the game stands still
   without a note, and in Play the Create button asks to continue the game first. An Update to that
   LOGIC mends it. Naming it would also name healthy waits for a sound. No known game does this.

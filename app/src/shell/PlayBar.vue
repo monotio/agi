@@ -221,6 +221,7 @@ const shortcutsBlocked = computed(
             data-testid="workspace-undo"
             :disabled="
               blank !== undefined ||
+              editor.readOnly.value ||
               !editor.canUndo.value ||
               (editor.busy.value && !editor.stepsWait.value)
             "
@@ -233,6 +234,7 @@ const shortcutsBlocked = computed(
             data-testid="workspace-redo"
             :disabled="
               blank !== undefined ||
+              editor.readOnly.value ||
               !editor.canRedo.value ||
               (editor.busy.value && !editor.stepsWait.value)
             "

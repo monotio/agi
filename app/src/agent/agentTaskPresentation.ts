@@ -31,8 +31,11 @@ export interface PauseActions {
   readonly activity: boolean;
 }
 
-/** The buttons a paused task offers beside Discard: only the ones that can help. */
-export function pauseActions(pause: PauseKind | undefined): PauseActions {
+/**
+ * The buttons a paused task offers beside Discard: only the ones that can help. While a new game
+ * is made its card is the only way to AI settings, so it always has them.
+ */
+export function pauseActions(pause: PauseKind | undefined, newGame = false): PauseActions {
   switch (pause) {
     case undefined:
     case "stopped":
@@ -40,7 +43,7 @@ export function pauseActions(pause: PauseKind | undefined): PauseActions {
     case "budget":
     case "length":
     case "repeating":
-      return { resume: "Continue", settings: false, activity: false };
+      return { resume: "Continue", settings: newGame, activity: false };
     case "new-chat":
       return { resume: "Continue in new chat", settings: false, activity: false };
     case "refused":
@@ -50,6 +53,6 @@ export function pauseActions(pause: PauseKind | undefined): PauseActions {
     case "model":
       return { resume: "Try again", settings: true, activity: false };
     default:
-      return { resume: "Try again", settings: false, activity: pause === "general" };
+      return { resume: "Try again", settings: newGame, activity: pause === "general" };
   }
 }

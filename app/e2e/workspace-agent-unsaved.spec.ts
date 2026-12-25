@@ -73,7 +73,7 @@ async function starter(page: Page, name: string): Promise<string> {
 async function typeAtEnd(page: Page): Promise<void> {
   await focusWorkspaceLogic(page);
   await workspaceDocumentEnd(page);
-  await page.keyboard.type(`\n${MINE}`);
+  await page.keyboard.insertText(`\n${MINE}`);
   await expect.poll(() => workspaceDocument(page, "logic:1")).toContain(MINE);
   await workspaceSaved(page);
 }
@@ -255,10 +255,15 @@ test("Undo in the LOGIC editor never shows a text without a change the game hold
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(() => runningWorkspaceDocument(page, "logic:1")).toBe(original);
   await expect.poll(() => editorText(page)).toBe(original);
-  // Redo brings my typing back over the game as it stands.
+  // Redo goes the same way forward: first the Agent's change in the game, then my typing over it.
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(() => runningWorkspaceDocument(page, "logic:1")).toContain(AGENT);
+  await expect.poll(followsGame).toBe(true);
+  expect(await editorText(page)).not.toContain(MINE);
   await page.keyboard.press("ControlOrMeta+Shift+z");
   await expect.poll(() => editorText(page)).toContain(MINE);
   await expect.poll(followsGame).toBe(true);
+  expect(await runningWorkspaceDocument(page, "logic:1")).toContain(AGENT);
 });
 
 test("Undo on the combined notice puts my own text beside the game's version", async ({ page }) => {
@@ -363,6 +368,22 @@ test("automatic Apply waits when an unsaved edit clashes, and says why", async (
   await expect(page.getByTestId("agent-review-outcome")).toHaveText("Applied");
   const applied = await runningWorkspaceDocument(page, "logic:1");
   expect(applied).toContain(AGENT);
+
+  // While I still have two versions to choose from, the next change to that part waits too.
+  await page.getByTestId("agent-message").fill("Add a welcome sign that answers look at sign");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(question).toContainText(
+    "These changes wait for your answer. Your unsaved edit to first_room · LOGIC 1 clashes with them. Apply, then choose which version to keep.",
+  );
+  expect(await runningWorkspaceDocument(page, "logic:1")).toBe(applied);
+  expect(await unsavedEdits(page)).toEqual({ pending: {}, waiting: { "logic:1": mine } });
+  await page.screenshot({
+    path: test.info().outputPath("second-clash-1280.png"),
+    animations: "disabled",
+  });
+  await question.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByTestId("agent-reject").filter({ visible: true }).click();
+  await expect(page.getByTestId("agent-review")).toHaveCount(0);
   // The game keeps the Agent's text and my edit keeps waiting across a reopening.
   await workspaceSaved(page);
   await page.reload();
