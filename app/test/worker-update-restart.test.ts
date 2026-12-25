@@ -13,7 +13,6 @@ import {
   stored,
 } from "./updated-game.ts";
 import { replayHistorySegment } from "./worker-ctx.ts";
-import { interpreterFailed } from "../src/worker/gameStop.ts";
 import type { RoomLaunchRequest } from "../src/worker/roomLaunch.ts";
 import type { WorkerInbound } from "../src/worker/workerProtocol.ts";
 
@@ -57,13 +56,117 @@ for (const [when, act] of moments)
       same.update(NEW_ROOM, restart(room));
       assert.equal(today.segments().length, before + 1);
       assert.equal(same.segments().length, before, "the timeline goes on in the same stretch");
-      same.cycles(1);
       assert.deepEqual(game(same.ctx), game(today.ctx));
       today.cycles(40);
       same.cycles(40);
       assert.deepEqual(game(same.ctx), game(today.ctx));
       assert.equal(picture(same.ctx), room === 1 ? 4 : 2);
     });
+
+/** Play the only stretch from its start and from every moment it can start at; each ends in this game. */
+function playsTheSame(h: Awaited<ReturnType<typeof create>>): void {
+  const recorded = h.segments();
+  assert.equal(recorded.length, 1, "the timeline continues in the same stretch");
+  for (const anchor of [undefined, ...recorded[0]!.anchors.keys()]) {
+    const drive = replayHistorySegment(recorded[0]!, anchor === undefined ? {} : { anchor });
+    assert.deepEqual([drive.error, drive.diverged, drive.incompatible], [null, null, null]);
+    assert.deepEqual(game(drive.ctx), game(h.ctx));
+    assert.deepEqual(image(drive.ctx), image(h.ctx));
+  }
+}
+
+const heardSince = (h: Awaited<ReturnType<typeof create>>, from: number) =>
+  h.heard
+    .slice(from)
+    .filter(({ type }) => ["roomTransition", "frame", "hostRequest", "error"].includes(type));
+
+for (const paused of [false, true])
+  for (const room of [1, 2])
+    test(`an Update that starts room ${room} shows it at once${paused ? " while the game is paused" : ""}`, async (t) => {
+      const h = await create(t);
+      h.send({ type: "pause", paused });
+      const from = h.heard.length;
+      const color = room === 1 ? 4 : 6;
+      h.update({ ...NEW_ROOM, "picture:2": "vis 6\nfill 1,1\nend\n" }, restart(room));
+      const heard = heardSince(h, from);
+      const entered = heard.find((message) => message.type === "roomTransition");
+      assert.ok(entered?.type === "roomTransition" && entered.to === room);
+      // The page keeps a room's small picture from the frames of its entry.
+      const frames = heard.filter(
+        (message) =>
+          message.type === "frame" &&
+          message.cycle === entered.cycle &&
+          message.patchGeneration === entered.patchGeneration,
+      );
+      assert.ok(frames.length > 0);
+      for (const frame of frames)
+        assert.equal(frame.type === "frame" && frame.visual[100 * 160 + 10], color);
+      const { cycleCount } = h.ctx.run.cycle;
+      h.tick(20);
+      assert.equal(h.ctx.run.cycle.cycleCount === cycleCount, paused, "a paused game waits again");
+
+      // The timeline's mark for the room leads to a moment that shows the room.
+      const recording = stored(h.segments());
+      const mark = recording.segments[0]!.marks.at(-1)!;
+      assert.equal(mark.room, room);
+      h.send({ type: "pause", paused: true });
+      h.send({ type: "historyViewStart", id: 9, recording, segment: 0, tick: mark.tick });
+      const view = h.control.findLast((message) => message.type === "historyView");
+      assert.ok(view?.type === "historyView" && view.error === null);
+      const seen = h.heard.findLast((message) => message.type === "frame");
+      assert.equal(seen?.type === "frame" && seen.visual[100 * 160 + 10], color);
+    });
+
+for (const paused of [false, true])
+  test(`the timeline plays an Update into another room to the same game${paused ? " that was paused" : ""}`, async (t) => {
+    const h = await create(t);
+    h.send({ type: "key", code: 0x4800 });
+    h.tick(650);
+    h.send({ type: "pause", paused });
+    h.update(NEW_ROOM, restart(2));
+    h.tick(30);
+    h.send({ type: "pause", paused: false });
+    h.tick(700);
+    playsTheSame(h);
+  });
+
+test("a room that stops on an error in its first pass says so at once", async (t) => {
+  const h = await create(t);
+  const from = h.heard.length;
+  const broken = "if (isset(f5)) { random(77,77,v86); load.pic(v86); } return;";
+  h.update({ ...DOCUMENTS, "logic:2": broken }, restart(2));
+  const error = heardSince(h, from).find((message) => message.type === "error");
+  assert.ok(error?.type === "error" && error.message.includes("picture resource 77"));
+  assert.equal(error.fault?.logic, 2);
+  assert.ok(h.ctx.run.cycle.stopped);
+  const [recorded] = h.segments();
+  assert.equal(recorded!.end?.reason, "quit", "the stretch ends before the pass that stopped");
+  const drive = replayHistorySegment(recorded!);
+  assert.deepEqual([drive.error, drive.diverged, drive.incompatible], [null, null, null]);
+});
+
+for (const [what, entry, answer] of [
+  ["a question", 'get.string(s1, "Name?", 5, 5, 10);', "Ada"],
+  ["a room that the Agent makes", "new.room(9);", undefined],
+] as const)
+  test(`a room whose first pass waits for ${what} asks at once`, async (t) => {
+    const h = await create(t, { authorRooms: true });
+    h.send({ type: "key", code: 0x4800 });
+    h.tick(650);
+    const from = h.heard.length;
+    const room = DOCUMENTS["logic:2"]!.replace("  show.pic();", `  show.pic();\n  ${entry}`);
+    h.update({ ...DOCUMENTS, "logic:2": room }, restart(2));
+    const request = heardSince(h, from).find((message) => message.type === "hostRequest");
+    assert.ok(request?.type === "hostRequest");
+    assert.equal(request.op, answer === undefined ? "room" : "getstring");
+    assert.equal(picture(h.ctx), 2);
+    h.tick(20);
+    if (answer === undefined) return;
+    const { generation, id } = request;
+    h.send({ type: "hostAnswer", generation, id, response: answer });
+    h.tick(700);
+    playsTheSame(h);
+  });
 
 test("the timeline plays every restart in a row to the same game, byte for byte", async (t) => {
   const h = await create(t);
@@ -180,13 +283,9 @@ const own: [string, (h: Awaited<ReturnType<typeof create>>) => RoomLaunchRequest
   ],
   [
     "a game that stopped on an error",
-    ({ ctx, tick, update }) => {
+    ({ ctx, update }) => {
       const source = "if (isset(f5)) { random(77,77,v86); load.pic(v86); } return;";
       update({ ...NEW_ROOM, "logic:1": source }, restart());
-      assert.throws(
-        () => tick(5),
-        (error) => interpreterFailed(ctx, error, true).message.includes("picture resource 77"),
-      );
       assert.ok(ctx.run.cycle.stopped);
       return restart();
     },
