@@ -227,9 +227,9 @@ export async function createOrders() {
       const { editor, session, project: workspace, state } = open;
       const paused = workspace.editingPaused.value;
       const busy = editor.busy.value;
-      // What is made as a game closes lives on in browser storage, which must accept it.
-      const cornered = () => leaving.has(step.page) && refusing();
-      if (cornered() && step.do !== "leave") return;
+      // What the person makes as a game closes lives on in browser storage, which must accept it.
+      if (leaving.has(step.page) && refusing() && step.do !== "leave" && step.do !== "agent")
+        return;
       /** The person goes on although the notice asks for a download first. */
       const goOnPastNotice = () => {
         if (/Download your unsaved edits/.test(editor.save.value))
@@ -353,7 +353,7 @@ export async function createOrders() {
               origin: "agent",
               author: "agent",
             });
-            if (result.status === "committed" && !cornered())
+            if (result.status === "committed")
               made.get(project)!.set(answer, { mark: answer, key: step.part, by: "agent" });
           });
           return;

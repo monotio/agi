@@ -625,7 +625,8 @@ export function useEngine(
       return;
     if (includePartDrafts) await engineOptions?.flushWorkspace?.();
     const session = activeProjectSession(sessionMode);
-    if (session === null) return;
+    // A session that another tab took over saved everything before it closed.
+    if (session === null || session.closed) return;
     await session.flush();
     if (session.saveStatus().state !== "saved") throw new Error(session.saveStatus().message);
   }

@@ -370,6 +370,15 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     return { game, profile: match?.profile };
   }
 
+  /**
+   * The last wait before a new worker closes the open game. That game plays on while the next one
+   * loads, so the Agent may have changed it since the first save. Closing it drops what is unsaved.
+   */
+  async function takeOver(next: BootedGame): Promise<void> {
+    await options.acquirePlayOwnership?.(next);
+    await options.flushProject?.();
+  }
+
   async function bootGame(
     query: string,
     resumeCarrier?: ResumeBootCarrier,
@@ -476,7 +485,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       // A successful remix is saved as its own local game before playback resumes.
       const activeReplaySeed = options.getActiveReplaySeed();
       if (!isCurrent()) return;
-      await options.acquirePlayOwnership?.(game);
+      await takeOver(game);
       if (!isCurrent()) return;
       const w = link.spawnWorker(true);
       slotWorker = link.getWorker?.();
@@ -601,7 +610,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     if (!admission.admitted({ kind: "installed", locator: landed.locator, folder: landed.folder }))
       return { status: "superseded" };
     try {
-      await options.acquirePlayOwnership?.(prepared.game);
+      await takeOver(prepared.game);
     } catch (error) {
       if (
         !isCurrent() ||
@@ -939,14 +948,14 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
         `Saved the world and its authoring conversation in this browser (${projectId}).`,
       );
 
-    await options.flushProject?.();
-    if (!isCurrent()) return;
     await loadAppearance(
       detectProfile(new Map(Object.entries(files))).id,
       new Map(Object.entries(files)),
     );
     if (!isCurrent()) return;
     await options.prepareRun?.();
+    if (!isCurrent()) return;
+    await options.flushProject?.();
     if (!isCurrent()) return;
     const w = link.spawnWorker();
     slotWorker = link.getWorker?.();
@@ -1219,7 +1228,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
           }
           options.authoring?.setSession(cachedSession);
           if (!isCurrent()) return;
-          await options.acquirePlayOwnership?.(game);
+          await takeOver(game);
           if (!isCurrent()) return;
           const w = link.spawnWorker(true);
           slotWorker = link.getWorker?.();

@@ -79,6 +79,15 @@ const FOUND: { readonly rule: string; readonly plan: readonly Step[] }[] = [
       { page: 0, do: "type", part: "logic:1", place: "top", wait: 0 },
     ],
   },
+  {
+    rule: "an Agent change made while the next game loads is saved before the game closes",
+    plan: [
+      { page: 0, do: "type", part: "notes", place: "top", wait: 0 },
+      { page: 0, do: "switch", wait: 0 },
+      { page: 0, do: "agent", part: "logic:1", place: "top", wait: 5 },
+      { page: 0, do: "refuse", kind: "values", ms: 100, wait: 900 },
+    ],
+  },
 ];
 const SEEDS = [1, 2, 3, 4];
 const orders = await createOrders();
