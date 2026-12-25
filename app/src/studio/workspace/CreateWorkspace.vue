@@ -641,6 +641,13 @@ onBeforeUnmount(() => {
       <UiButton variant="ghost" @click="removalQuestion = undefined">Cancel</UiButton>
       <UiButton
         :disabled="editingPaused || actionBusy"
+        :title="
+          editingPaused
+            ? 'Editing is paused. Download your unsaved edits, then reload.'
+            : actionBusy
+              ? 'Wait for the current change to finish.'
+              : ''
+        "
         @click="deletePart(removalQuestion!.key, removalQuestion!.room, true)"
         >Delete</UiButton
       >
