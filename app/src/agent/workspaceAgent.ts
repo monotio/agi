@@ -2649,7 +2649,7 @@ export function createWorkspaceAgent(options: Options) {
       const before = version(message.beforeCommit);
       if (!own || !before || own === before) continue;
       const holds = (at: typeof own, side: typeof own) =>
-        own.changed.every((key) => at.documents[key] === side.documents[key]);
+        own.changed.every((key) => (at.documents[key] ?? null) === (side.documents[key] ?? null));
       // The latest version that holds either side of the change decides.
       let at = version(cursor);
       while (at?.parent && !holds(at, own) && !holds(at, before)) at = version(at.parent);

@@ -1952,7 +1952,7 @@ test("Update with nothing changed adds no version to History", async (t) => {
   assert.equal(session.history.capture().commits.length, versions);
 });
 
-test("Undo goes back although the running game refuses the version, and offers a restart", async (t) => {
+test("Undo of a version or of one change goes back although the running game refuses it", async (t) => {
   let refuse = false;
   const { openSession } = notesSessions(t, requireProjectId("undo-refused"), async () => ({
     status: refuse ? "refused" : "committed",
@@ -1964,12 +1964,12 @@ test("Undo goes back although the running game refuses the version, and offers a
   const session = openSession("refusing");
   t.after(() => session.dispose());
   const before = session.model.capture().documentId;
-  const submit = (content: string) =>
+  const submit = (content: string, origin: "logic" | "history" = "logic") =>
     session.submit({
       proposal: session.model.propose(session.model.capture(), "Room", [
         { key: "logic:2", content },
       ]),
-      origin: "logic",
+      origin,
       label: "Room",
       author: "creator",
     });
@@ -1981,4 +1981,6 @@ test("Undo goes back although the running game refuses the version, and offers a
   assert.equal((await session.undo())?.status, "restartRequired");
   assert.equal(session.model.capture().documentId, before);
   assert.deepEqual(session.pendingRestart, { action: "restart", reason: "" });
+  assert.equal((await submit("return;", "history")).status, "restartRequired");
+  assert.equal(session.model.capture().documentId, changed);
 });

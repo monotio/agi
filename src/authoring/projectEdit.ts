@@ -44,8 +44,11 @@ export interface ProjectValidationPolicy {
   readonly reviewedRenumbering?: ReviewedRenumbering | undefined;
   readonly allowMissingRooms?: boolean;
   readonly launch?: { readonly room: number; readonly id: string } | undefined;
-  /** Undo, Redo and Restore return to a version the project already had, so nothing is reviewed. */
-  readonly returning?: boolean | undefined;
+  /**
+   * Nothing is reviewed on the way back to content the project already had: a whole "version" with
+   * Undo, Redo and Restore, or one "change" beside later edits to other parts.
+   */
+  readonly returning?: "version" | "change" | undefined;
 }
 export interface ProjectEditDiagnostic {
   readonly document: string;
@@ -139,11 +142,13 @@ export function prepareProjectEdit(input: {
   let proposal = input.proposal;
   let documents = proposal.documents();
   const before = base?.documents() ?? {};
-  const removedResources = input.policy.returning
-    ? []
-    : [...new Set([...Object.keys(before), ...proposal.base.keys])]
-        .filter((key) => PROJECT_RESOURCE_KEY.test(key) && documents[key] === undefined)
-        .sort();
+  const { returning } = input.policy;
+  const removedResources =
+    returning === "version"
+      ? []
+      : [...new Set([...Object.keys(before), ...proposal.base.keys])]
+          .filter((key) => PROJECT_RESOURCE_KEY.test(key) && documents[key] === undefined)
+          .sort();
   let dependencies: Readonly<Record<string, readonly string[]>> = Object.freeze({});
   const diagnostics: ProjectEditDiagnostic[] = [];
   let compiled: ProjectDocumentsCompile | undefined;
@@ -357,7 +362,7 @@ export function prepareProjectEdit(input: {
       ).has(renumbering.number);
     if (renumbering && !reviewedMove)
       throw new Error("This number change changed. Review it again.");
-    if (removedResources.length > 0) {
+    if (removedResources.length > 0 && !returning) {
       const authoring = createAuthoringState();
       authoring.bindings = bindings;
       const world = documents["world"];

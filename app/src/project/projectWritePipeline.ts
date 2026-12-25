@@ -2,6 +2,7 @@
 import {
   prepareProjectEdit,
   type PreparedProjectEdit,
+  type ProjectValidationPolicy,
   type ReviewedRenumbering,
 } from "../../../src/authoring/projectEdit.ts";
 import type { ProjectModel, ProjectProposal } from "../../../src/authoring/projectModel.ts";
@@ -15,8 +16,7 @@ export async function prepareAndAdmitProjectEdit(input: {
   readonly profileId: ProfileId;
   readonly allowMissingRooms: boolean;
   readonly reviewedRenumbering?: ReviewedRenumbering | undefined;
-  /** Undo, Redo and Restore return to a version the project already had. */
-  readonly returning: boolean;
+  readonly returning: ProjectValidationPolicy["returning"];
   readonly drafts?:
     readonly { readonly key: string; readonly content: string | Uint8Array }[] | undefined;
   readonly current: () => boolean;

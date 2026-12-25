@@ -249,6 +249,7 @@ export function createProjectSessionAdmission(input: {
       workerRunToken: input.admission.runToken,
       generation: input.expected().generation,
     };
+    const returning = action ? "version" : metadata.origin === "history" ? "change" : undefined;
     const renumberStore = renumberDraftVersion === undefined ? undefined : input.draftStore();
     let prepareDrafts: (() => Promise<void>) | undefined;
     const edit = await prepareAndAdmitProjectEdit({
@@ -256,7 +257,7 @@ export function createProjectSessionAdmission(input: {
       proposal,
       profileId: input.profileId,
       allowMissingRooms: input.data.roomGeneration === true,
-      returning: action !== undefined,
+      returning,
       reviewedRenumbering,
       drafts: input.removalDrafts(),
       current: () =>
@@ -335,9 +336,9 @@ export function createProjectSessionAdmission(input: {
       throw cause;
     });
     const { prepared, changes } = edit;
-    // Undo, Redo and Restore always take the project back. A game that cannot follow restarts.
+    // The way back is always open. A game that cannot follow restarts.
     const outcome =
-      action !== undefined && edit.outcome?.status === "refused"
+      returning && edit.outcome?.status === "refused"
         ? { ...edit.outcome, status: "restartRequired" as const, reason: "" }
         : edit.outcome;
     beforeCommit?.();
