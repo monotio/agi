@@ -110,8 +110,18 @@ when validation succeeds.
 
 Restart and re-entry publish the running identity only after worker acknowledgement. Re-entry
 preserves global state through `new.room`; room LOGIC controls subsequent actor
-placement and side effects. Each action opens a rewind segment with the admitted
-image, retaining the preceding run and its queued recording batches.
+placement and side effects. An Update that restarts a room with the game's own state
+goes on in the open rewind segment, as the changed image and a room entry
+(`restartInSegment`, `app/src/worker/hostRequests.ts`). Every other action opens a segment with
+the admitted image, retaining the preceding run and its queued recording batches.
+
+The timeline keeps an Update by the resources and project parts it changed, against what its
+segment recorded before it. `app/src/worker/recordedImage.ts` writes that short form and rebuilds
+the game from it, for a replay from the start and from the middle alike, and checks the project's
+identity there: a damaged Update stops its own segment, and the rest of the timeline still plays.
+An Update is kept whole when a resource or part disappears or more than 256 resources change.
+A later release must rebuild the same files, so it packs volumes as
+`app/test/formats/history-1.3.6-update.json.gz` pins.
 
 Inside `app/src/`, `main.ts` mounts `App.vue`, the shell's root component, and
 each folder holds one responsibility:
@@ -333,7 +343,7 @@ Every writer version and accepted reader set is a constant in the cited code:
 
 | Contract                                                                                                                                           | Writer | Reads          | Migration trigger                                                                                                                                                                                                                                                           | Retained fixture                                                                               |
 | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Playback recording (`recording.version`, `src/agent/history.ts`)                                                                                   | 3      | 1–3            | Version 3 adds the parked window's pixel frame (`saved.window`), the `menu`/`joystick` causes and `pcDisplay` on boots and anchors                                                                                                                                          | `app/test/formats/project-v1.zip` (v1), `test/formats/history-v2-project-image.json` (v2)      |
+| Playback recording (`recording.version`, `src/agent/history.ts`)                                                                                   | 3      | 1–3            | Version 3 adds the parked window's pixel frame (`saved.window`), the `menu`/`joystick` causes and `pcDisplay` on boots and anchors. An Update may carry `patch` (1.3.6), what it changed; without it the event holds the whole project                                      | `app/test/formats/project-v1.zip` (v1), `test/formats/history-v2-project-image.json` (v2)      |
 | Host autosave image (`src/runtime/persistence.ts`)                                                                                                 | 2      | 1–2            | Version 2 admits the parked window's pixel frame (`saved.window`) in the continuation                                                                                                                                                                                       | `app/test/formats/history-1.2.2-paused-reenter.json` (released anchors inside the worker tape) |
 | Engine replay state inside tapes, History checkpoints and recorded tests (`src/runtime/replayState.ts`)                                            | 2      | 1–2            | Written only while a state carries corrected 2.001 booter playback; every other state keeps the released form, so its fingerprint is unchanged. Omission means version 1; the recording restore boundary migrates released booter sound cursors from their resource's bytes | `test/formats/sound-1.2.4.json.gz`                                                             |
 | Stored project body (`monotio.agi.stored-project`) and localStorage index (`monotio.agi.project-index`), `app/src/project/gameStorage.ts`          | 1      | 1              | None — extend at the same version with optional fields                                                                                                                                                                                                                      | `app/test/formats/project-v1.json`, `project-v1.zip`                                           |

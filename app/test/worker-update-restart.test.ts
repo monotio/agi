@@ -1,0 +1,161 @@
+/** Player rule: Undo rewind goes back through Updates, and an Update that restarts the room shows the room's new parts. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  create,
+  game,
+  image,
+  NEW_PICTURE,
+  NEW_ROOM,
+  picture,
+  restart,
+  stored,
+} from "./updated-game.ts";
+import { replayHistorySegment } from "./worker-ctx.ts";
+import type { RoomLaunchRequest } from "../src/worker/roomLaunch.ts";
+import type { WorkerInbound } from "../src/worker/workerProtocol.ts";
+
+const moments: [string, (h: Awaited<ReturnType<typeof create>>) => void][] = [
+  ["while its sound plays", () => {}],
+  [
+    "with words, a key and a click still waiting",
+    ({ send }) => {
+      send({ type: "input", text: "look" });
+      send({ type: "key", code: 0x4800 });
+      send({ type: "click", x: 40, y: 40, button: 0 } as unknown as WorkerInbound);
+    },
+  ],
+  [
+    "under a message",
+    ({ ctx, send, cycles }) => {
+      send({ type: "input", text: "look" });
+      cycles(2);
+      assert.equal(ctx.run.engine!.modalKind, "print");
+    },
+  ],
+  [
+    "in a LOGIC that never returns",
+    ({ ctx, tick }) => {
+      ctx.run.engine!.flags[90] = 1;
+      tick(400);
+      assert.equal(ctx.run.engine!.repeatingLogic, 0);
+    },
+  ],
+];
+for (const [when, act] of moments)
+  for (const room of [1, 2])
+    test(`Update and restart ${when} enters room ${room} as a new stretch of the timeline would`, async (t) => {
+      const today = await create(t);
+      const same = await create(t);
+      act(today);
+      act(same);
+      const before = same.segments().length;
+      // A chosen state, even an empty one, starts a stretch of its own.
+      today.update(NEW_ROOM, { ...restart(room), state: {} });
+      same.update(NEW_ROOM, restart(room));
+      assert.equal(today.segments().length, before + 1);
+      assert.equal(same.segments().length, before, "the timeline goes on in the same stretch");
+      same.cycles(1);
+      assert.deepEqual(game(same.ctx), game(today.ctx));
+      today.cycles(40);
+      same.cycles(40);
+      assert.deepEqual(game(same.ctx), game(today.ctx));
+      assert.equal(picture(same.ctx), room === 1 ? 4 : 2);
+    });
+
+test("the timeline plays every restart in a row to the same game, byte for byte", async (t) => {
+  const h = await create(t);
+  h.update(NEW_PICTURE, restart());
+  h.cycles(7);
+  h.update(NEW_ROOM);
+  h.cycles(3);
+  h.update({ ...NEW_ROOM, "picture:2": "vis 5\nfill 1,1\nend\n" }, restart(2));
+  h.cycles(90);
+  const recorded = h.segments();
+  assert.equal(recorded.length, 1);
+  const drive = replayHistorySegment(recorded[0]!);
+  assert.deepEqual([drive.error, drive.diverged, drive.incompatible], [null, null, null]);
+  assert.deepEqual(game(drive.ctx), game(h.ctx));
+  assert.deepEqual(image(drive.ctx), image(h.ctx));
+  assert.deepEqual(
+    recorded[0]!.marks.map(({ room, via }) => [room, via]),
+    [
+      [1, "boot"],
+      [1, "reenter"],
+      [2, "reenter"],
+    ],
+  );
+});
+
+test("Resume from here works before and after an Update that restarted the room", async (t) => {
+  const h = await create(t);
+  h.cycles(5);
+  h.update(NEW_ROOM, restart());
+  const at = h.ctx.run.cycle.tickCount;
+  h.cycles(30);
+  const recording = stored(h.segments());
+  h.send({ type: "pause", paused: true });
+  const start = recording.segments[0]!.events.find(
+    ({ cause }) => cause.kind === "projectImage",
+  )!.tick;
+  assert.ok(start > 0 && start <= at);
+  for (const [index, [tick, color, visit]] of (
+    [
+      [start - 4, 1, 1],
+      [start + 8, 4, 2],
+    ] as const
+  ).entries()) {
+    h.send({ type: "historyViewStart", id: 10 + index, recording, segment: 0, tick });
+    const view = h.control.findLast((message) => message.type === "historyView");
+    assert.ok(view?.type === "historyView" && view.canResume, JSON.stringify(view?.error));
+    h.send({
+      type: "historyViewTake",
+      id: 20 + index,
+      generation: view.generation,
+      segment: 0,
+      tick: view.tick,
+      seq: view.seq,
+    });
+    const taken = h.control.findLast((message) => message.type === "historyTaken");
+    assert.ok(taken?.type === "historyTaken" && taken.ok, JSON.stringify(taken));
+    h.ctx.fns.stopTimers();
+    assert.deepEqual([picture(h.ctx), h.ctx.run.engine!.vars[81]], [color, visit]);
+  }
+});
+
+const own: [string, (h: Awaited<ReturnType<typeof create>>) => RoomLaunchRequest][] = [
+  ["its own flags", () => ({ ...restart(), state: { flags: { "70": true } } })],
+  ["its own items", () => ({ ...restart(), state: { items: { "1": 255 } } })],
+  ["a start from the beginning", () => ({ ...restart(), beginning: true })],
+  [
+    "the hero at an edge, which the entry would place again",
+    ({ ctx }) => {
+      ctx.run.engine!.vars[2] = 2;
+      return restart();
+    },
+  ],
+  [
+    "a test being recorded",
+    ({ ctx, send }) => {
+      send({ type: "startRecording", id: 70 });
+      assert.ok(ctx.run.recording.recording);
+      return restart();
+    },
+  ],
+  [
+    "the debugger attached",
+    ({ ctx }) => {
+      ctx.fns.onDebugAttach({ type: "debugAttach", id: 80 });
+      return restart();
+    },
+  ],
+];
+for (const [what, launch] of own)
+  test(`Update and restart with ${what} ends the stretch of the timeline it left`, async (t) => {
+    const h = await create(t);
+    assert.equal(h.segments().at(-1)!.end, undefined);
+    h.update(NEW_ROOM, launch(h));
+    h.cycles(3);
+    assert.ok(h.segments()[0]!.end, "the next stretch starts from the game it left");
+    assert.equal(picture(h.ctx), 4);
+  });

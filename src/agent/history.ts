@@ -45,6 +45,8 @@ import { gameIdentity, type GameIdentity } from "../gameIdentity.ts";
  * `replayBehavior` (1.2.6) selects execution rules; omission keeps 1.2.5
  * behavior without changing released state or fingerprints. Resume here
  * starts a new segment with 1.2.6 rules and preserves the captured state.
+ * A project image may carry `patch` in place of `files` (1.3.6); without it
+ * the event holds the whole project, as before.
  * No version bump is needed: the old meaning is represented by omission.
  * Version 2 added debugger boundaries and complete project admission
  * events; version-2 tapes may carry sync marks in either form — the
@@ -78,7 +80,7 @@ interface HistoryCommittedResource {
   data: string;
 }
 
-/** The container changes a room-authoring answer committed before resuming. */
+/** The container changes a room-authoring answer or an Update committed. */
 export interface HistoryCommittedPatch {
   resources: HistoryCommittedResource[];
   /** base64 replacement WORDS.TOK / OBJECT / TESTS.JSON payloads. */
@@ -138,11 +140,17 @@ export type HistoryEventCause =
       patch?: HistoryCommittedPatch;
     }
   | {
+      /** An Update: every file and part, or with `patch` only those that changed. */
       kind: "projectImage";
-      files: Record<string, string>;
+      /** base64 game files; left out when `patch` is there. */
+      files?: Record<string, string>;
+      /** Every part, or with `patch` those that differ from what the segment recorded before. */
       documents: PortableProjectWorkspace;
+      /** The identity of the whole project, also when `documents` holds a few of its parts. */
       documentId: string;
       nativeChanged: boolean;
+      /** What the Update changed in the files as the segment recorded them before it. */
+      patch?: HistoryCommittedPatch;
     }
   | { kind: "patch"; resource: HistoryPatchKind; num: number; data: string }
   | { kind: "patchMeta"; words?: string; object?: string; tests?: string }
@@ -918,15 +926,28 @@ function eventCause(
     }
     case "projectImage": {
       if (version < 2) fail("project images require recording version 2.");
-      const files = value["files"];
-      if (!isObj(files) || Object.keys(files).length > 1024)
-        fail("project files must be a bounded map.");
       const documentId = value["documentId"];
       if (typeof documentId !== "string" || !/^[a-f0-9]{64}$/.test(documentId))
         fail("project document identity is invalid.");
       if (typeof value["nativeChanged"] !== "boolean")
         fail("project image native change is invalid.");
       const documents = readProjectWorkspace(value["documents"]);
+      const files = value["files"];
+      if (value["patch"] !== undefined) {
+        if (version < 3) fail("project patches require recording version 3.");
+        if (files !== undefined) fail("a project patch replaces the project files.");
+        // Whoever rebuilds the project checks its identity (app/src/worker/recordedImage.ts), so a
+        // damaged Update stops its own segment and a long timeline opens quickly.
+        return {
+          kind: "projectImage",
+          documentId,
+          nativeChanged: value["nativeChanged"],
+          documents: writeProjectWorkspace(documents),
+          patch: committedPatch(value["patch"]),
+        };
+      }
+      if (!isObj(files) || Object.keys(files).length > 1024)
+        fail("project files must be a bounded map.");
       if (projectDocumentId(documents, sha256Hex) !== documentId)
         fail("project document identity differs from its documents.");
       return {
