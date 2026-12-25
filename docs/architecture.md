@@ -651,3 +651,21 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   meet it: the page has to ask the game for its state eight times a second or less, where sixty is
   normal, and one pass has to wait for dozens of separate sounds. The note changes nothing in the
   game and goes away when the pass ends. The same two places.
+- **An Agent change can wait on Home when browser storage is full.** Nobody is known to have met it:
+  the change lands while another game is loading, and the browser refuses both the save and the
+  recovery copy. The start stops and says that it could not save. The change stays in the page, and
+  the next start saves it once there is room; a reload loses it.
+  `app/src/engine/useGameLifecycle.ts`, `takeOver`.
+- **Starting the open game again while the Agent changes it asks for a reload.** A creator can meet
+  it with **Start over** in the moment a room is finished. The change is saved, but the game started
+  just before it, so Create says that the game changed in another tab, and **Reload game** brings the
+  change. The same place.
+- **Undo start over refuses after the Agent, Undo or Restore broke how a room starts.** A creator can
+  meet it. The timeline then ends inside the room entry that stopped the game, and a moment before it
+  can still be resumed. An Update from the button ends before the entry. Running the other entries at
+  once would change when their first pass is recorded. `app/src/worker/projectAdmission.ts`.
+- **A finished AI room can wait for a flag that it could have moved.** A creator can meet it: they
+  add a Launch that sets a flag while the room is built, and the room took the same flag. The card
+  says so; undoing the Launch and **Retry** lets the room in. In an imported game whose tests were
+  never edited, a moved flag can also meet the number that such a test checks.
+  `app/src/agent/projectTurn.ts`, `apartFromCreator`.
