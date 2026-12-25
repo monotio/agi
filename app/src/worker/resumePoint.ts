@@ -18,7 +18,7 @@ import { configureSessionTiming } from "./session.ts";
 import { createHistory } from "./history.ts";
 import { commitRoomReentry } from "./hostRequests.ts";
 import { roomResourcesChanged } from "./roomChange.ts";
-import { UnbuiltRoomError } from "./unbuiltRoom.ts";
+import { UnbuiltRoomError } from "./gameStop.ts";
 import type { CreateProgress, WorkerContext } from "./context.ts";
 
 /** A Create boot owns its return point before any callback can execute the candidate. */

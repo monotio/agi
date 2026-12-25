@@ -1845,7 +1845,7 @@ async function gameWithRefusingStorage(t: TestContext, name: string, source: "ow
     await waitUntil(() => !!ui.roomGeneration?.error, "the finished room never waited");
     assert.equal(
       ui.roomGeneration?.error,
-      "Browser storage could not save the room. Retry or stop.",
+      "Browser storage could not save the room. Retry or discard.",
     );
     assert.equal(controller.unsavedRoom(), "waiting");
     assert.deepEqual([...holds], pausedBy, "the game stands still");
@@ -1965,6 +1965,38 @@ for (const kind of ["walked", "World map"] as const)
     assert.ok((await stored()).container.getResource("logic", 2), "the next save keeps the room");
     await clearCachedGame(projectId);
   });
+
+test("AI settings saved while a room is made are stored at once, and the next room takes them", async (t) => {
+  const { projectId, controller, author, waits, storageRefuses } = await gameWithRefusingStorage(
+    t,
+    "settings-running",
+    "own",
+  );
+  const finish = Promise.withResolvers<void>();
+  const handle = author.handle;
+  author.handle = (request, beforeAdopt) =>
+    handle(request, async () => {
+      await finish.promise;
+      await beforeAdopt?.();
+    });
+  storageRefuses(true);
+  const built = controller.buildRoomFromMap(2, 1, []);
+  await waitUntil(() => author.task.snapshot().status === "running", "the room never started");
+  let stored = false;
+  await controller.updateAiConfig({ ...mockConfig, model: "second-model" }, () => (stored = true));
+  assert.equal(stored, true, "the save waits for no room");
+  assert.equal(controller.getSession(), author);
+  assert.equal(author.getProviderContext().model, mockConfig.model);
+  finish.resolve();
+  await waits();
+  controller.stopRoomGeneration();
+  await built;
+  storageRefuses(false);
+  await controller.buildRoomFromMap(2, 1, []);
+  assert.equal(controller.getSession()!.getProviderContext().model, "second-model");
+  assert.ok(controller.getSession()!.state.container.getResource("logic", 2));
+  await clearCachedGame(projectId);
+});
 
 for (const when of ["before the turn", "mid-turn"] as const) {
   test(`a room written mid-play is refused when the stored project moved ${when}`, async (t) => {

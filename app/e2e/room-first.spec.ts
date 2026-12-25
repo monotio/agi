@@ -8,7 +8,7 @@ import {
   workspaceSaved,
   workspaceUpdated,
 } from "./engineProbe.ts";
-import { clickContextAction, workspaceDocument } from "./workspaceShared.ts";
+import { clickContextAction, openParts, workspaceDocument } from "./workspaceShared.ts";
 
 /** Desktop WebKit runs the 1063 variant and phone WebKit the 390 one; other widths run in Chromium only. */
 const suites = (width: number) =>
@@ -195,8 +195,7 @@ test.describe("touch room naming", () => {
       await expect(room).toContainText("Garden");
       await workspaceUpdated(page);
       await page.reload();
-      if (width <= 600 && !(await parts.isVisible()))
-        await page.getByTestId("workspace-parts").click();
+      await openParts(page);
       await expect(room).toBeVisible();
       await expect(room).toContainText("Garden");
       await expect(third).toBeVisible();
@@ -328,7 +327,7 @@ for (const [width, height] of [
     await page.setViewportSize({ width, height });
     await blankGame(page, `Blank parts ${width}`);
     const parts = page.getByTestId("parts-list");
-    // The phone frame keeps the parts list behind Parts, as in a game with rooms.
+    // On a phone the parts list would lie over Add a room, so it stays behind Parts.
     if (width <= 600) {
       await expect(parts).toBeHidden();
       await page.getByTestId("workspace-parts").click();
@@ -385,8 +384,6 @@ for (const [width, height] of [
     await page.getByTestId("local-create-kind-starter").click();
     await page.getByTestId("local-create-submit").click();
     const parts = page.getByTestId("parts-list");
-    if (width <= 600 && !(await parts.isVisible()))
-      await page.getByTestId("workspace-parts").click();
     await expect(parts).toBeVisible();
     await workspaceSaved(page);
     await page.screenshot({

@@ -15,8 +15,6 @@ import {
   textHook,
 } from "./engineProbe.ts";
 
-test.use({ keepDetectedProfileOption: false });
-
 /**
  * On a phone every dialog keeps each of its buttons whole on screen: a footer
  * too narrow for its row of buttons stacks them full width instead of pushing
@@ -116,10 +114,6 @@ for (const [width, height] of [
       mimeType: "application/zip",
       buffer: gameZip(),
     });
-    await expectButtonsOnScreen(page, "profile-picker-dialog");
-    await page.getByTestId("profile-picker-keep").click();
-    await expect(page.getByTestId("profile-picker-dialog")).toBeHidden();
-
     const card = savedGameCard(page, "pocket");
     await openLibraryActions(page, card);
     await page.getByTestId("remove-library-game").click();

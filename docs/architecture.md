@@ -110,8 +110,18 @@ when validation succeeds.
 
 Restart and re-entry publish the running identity only after worker acknowledgement. Re-entry
 preserves global state through `new.room`; room LOGIC controls subsequent actor
-placement and side effects. Each action opens a rewind segment with the admitted
-image, retaining the preceding run and its queued recording batches.
+placement and side effects. An Update that restarts a room with the game's own state
+goes on in the open rewind segment, as the changed image and a room entry
+(`restartInSegment`, `app/src/worker/hostRequests.ts`). Every other action opens a segment with
+the admitted image, retaining the preceding run and its queued recording batches.
+
+The timeline keeps an Update by the resources and project parts it changed, against what its
+segment recorded before it. `app/src/worker/recordedImage.ts` writes that short form and rebuilds
+the game from it, for a replay from the start and from the middle alike, and checks the project's
+identity there: a damaged Update stops its own segment, and the rest of the timeline still plays.
+An Update is kept whole when a resource or part disappears or more than 256 resources change.
+A later release must rebuild the same files, so it packs volumes as
+`app/test/formats/history-1.3.6-update.json.gz` pins.
 
 Inside `app/src/`, `main.ts` mounts `App.vue`, the shell's root component, and
 each folder holds one responsibility:
@@ -149,9 +159,14 @@ Three boundaries carry every feature. The Vue shell on the main thread owns the
 page; the engine worker owns the interpreter and its clock; the engine in
 `src/` is plain TypeScript with no platform access. The AI authoring stack
 loads on demand: `authoringLoader.ts` imports it on the first AI action.
-The Create top action attaches the debugger to MAIN when enabled breakpoints exist.
-Runs without breakpoints keep the debugger lazy. Breakpoints and Disable breakpoints
-are remembered per project. Its stop
+The debugger attaches to MAIN in Create while an enabled breakpoint can stop the
+running game, also when a game with saved breakpoints opens. The dots on the
+screen are the truth: one loop in `workspaceDebug.ts` gives the game the whole
+list again after every changed dot, Update, restart or refusal, and lets go of
+the game when nothing is left to stop at. A breakpoint on a line that the game
+does not have yet waits for the Update that brings it. Runs without breakpoints
+keep the debugger lazy, and the rewind timeline records only play without the
+debugger. Breakpoints and Disable breakpoints are remembered per project. A stop
 holds project admission through steps; Continue releases queued edits at the
 next safe boundary and rebinds the source maps and breakpoints. Isolated test
 sessions remain helpers for offline tests.
@@ -210,14 +225,16 @@ flowchart LR
 5. Conversation storage failures retain the answer and expose Retry save. `agentNavigation.ts` checks identities when a result opens its native editor; older results retain their own preview.
 
 AI settings wait for conversation startup. The controller rechecks the current
-owner and running task before accepting a change; a synchronous commit saves
-settings before publishing the runtime configuration.
+owner before accepting a change; a synchronous commit saves settings before
+publishing the runtime configuration. A task that runs keeps its model until it
+pauses: a conversation changes models only between two requests, never while a
+reply or its tool results are due. Each request reads the saved key itself.
 
 Game tests are project documents about a game. Saving, editing or deleting a test records History,
 Undo and autosave without sending a worker command or changing game admission. Validate test
 structure at save; rooms, command words and objects may be added later, and a run names missing
-references. Tests never block game edits. Room deletion offers checked test cleanup; retained tests
-fail when run. Agent test changes compare base and candidate by name, then apply only changed,
+references. Tests never block game edits. Deleting a room deletes the tests that use it in the same
+Undo step. Agent test changes compare base and candidate by name, then apply only changed,
 added or removed names over the current document. Later commits win for a shared changed name;
 History and Undo retain the earlier version. Exports read the committed tests document; Agent test
 runs apply the same merge to the Agent's proposed tests first.
@@ -298,7 +315,7 @@ an Agent change choose the same way. Every editor shares the same update and his
 - `editValidation.ts` checks Studio gestures by their decoded pixels. Workspace agent changes use `src/authoring/projectAgentCandidate.ts` to validate complete coordinated documents and native resources; `src/studio/agentScope.ts` holds a proposal for a selection to that selection.
 - `src/agent/projectInspection.ts` reads a detached native image for agent inspection, with resource-local failures and no candidate or admission capability. Exact document reads carry draft identity; native reads retain resource evidence origins and add the selected profile and resource revision. Admitted metadata accompanies live bytes only when their resource identities match. Agent inspection withholds authored world intent, retains pending reviews on interruption, and saves conversations through the ordinary ownership and storage checks.
 - `project/projectTransaction.ts` owns saved, installed and current: the base an edit was made from, what storage holds, and what the running game confirmed it installed. Every project write (an editor change, an AI turn, a room written mid-play, an autosave) is refused as stale unless storage still holds its base, and only an acknowledged install moves the booted game forward.
-- `project/projectSession.ts` owns Create’s current documents, diagnostics, live admission, autosave and History. Workspace editors store per-part drafts. Update submits their complete change set; approved agent changes submit through the same admission pipeline. Apply takes a validated coordinated change set; when changes apply automatically, each valid proposal is recorded immediately unless it needs the creator's Apply. Chat checkpoints identify the change and its preceding History commit.
+- `project/projectSession.ts` owns Create’s current documents, diagnostics, live admission, autosave and History. Workspace editors store per-part drafts. Update submits their complete change set; approved agent changes submit through the same admission pipeline. Apply takes a validated coordinated change set; while **Apply changes automatically** is on (`settings/autoApply.ts`, a browser setting that starts on), each valid proposal is recorded immediately. It waits for Apply when it edits a stored test, clashes with an unsaved edit, was made for a project that changed since, or has an uncertain result, such as a task that failed a step or follows a change that is still waiting. Chat checkpoints identify the change and its preceding History commit.
 - The logic assembler and the container writer are the validators of last resort.
 
 Two words carry more than one meaning. `prepareRoom` is the engine's host hook,
@@ -331,7 +348,7 @@ Every writer version and accepted reader set is a constant in the cited code:
 
 | Contract                                                                                                                                           | Writer | Reads          | Migration trigger                                                                                                                                                                                                                                                           | Retained fixture                                                                               |
 | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Playback recording (`recording.version`, `src/agent/history.ts`)                                                                                   | 3      | 1–3            | Version 3 adds the parked window's pixel frame (`saved.window`), the `menu`/`joystick` causes and `pcDisplay` on boots and anchors                                                                                                                                          | `app/test/formats/project-v1.zip` (v1), `test/formats/history-v2-project-image.json` (v2)      |
+| Playback recording (`recording.version`, `src/agent/history.ts`)                                                                                   | 3      | 1–3            | Version 3 adds the parked window's pixel frame (`saved.window`), the `menu`/`joystick` causes and `pcDisplay` on boots and anchors. An Update may carry `patch` (1.3.6), what it changed; without it the event holds the whole project                                      | `app/test/formats/project-v1.zip` (v1), `test/formats/history-v2-project-image.json` (v2)      |
 | Host autosave image (`src/runtime/persistence.ts`)                                                                                                 | 2      | 1–2            | Version 2 admits the parked window's pixel frame (`saved.window`) in the continuation                                                                                                                                                                                       | `app/test/formats/history-1.2.2-paused-reenter.json` (released anchors inside the worker tape) |
 | Engine replay state inside tapes, History checkpoints and recorded tests (`src/runtime/replayState.ts`)                                            | 2      | 1–2            | Written only while a state carries corrected 2.001 booter playback; every other state keeps the released form, so its fingerprint is unchanged. Omission means version 1; the recording restore boundary migrates released booter sound cursors from their resource's bytes | `test/formats/sound-1.2.4.json.gz`                                                             |
 | Stored project body (`monotio.agi.stored-project`) and localStorage index (`monotio.agi.project-index`), `app/src/project/gameStorage.ts`          | 1      | 1              | None — extend at the same version with optional fields                                                                                                                                                                                                                      | `app/test/formats/project-v1.json`, `project-v1.zip`                                           |
@@ -572,3 +589,15 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   promise in `app/src/` passes the checks. The rule marked 31 calls there, such as `nextTick` and
   `resumeAudio`, whose result nobody waits for, and reading types for every file makes linting much
   slower. `eslint.config.js`, `monotio_agi/browser-specs`.
+- **A form can take a flag or variable that an imported game reaches by number.** Nobody is known to
+  have met it. Most original games set some flags by a number in a variable, so none is provably
+  free, and the Add forms take the highest that no LOGIC names. One Undo takes it back. The Agent's
+  tools refuse instead. `src/authoring/resourceAllocation.ts`, `freeStateId`.
+- **A LOGIC that replays a sound for ever is not named.** A creator meets it: the game stands still
+  without a note, and in Play the Create button asks to continue the game first. An Update to that
+  LOGIC mends it. Naming it would also name healthy waits for a sound. No known game does this.
+  `app/src/worker/cycle.ts`, `reportRepeatingLogic`; `app/src/worker/resumePoint.ts`, `gameStuck`.
+- **A slow computer can name a LOGIC that waits for many very short sounds.** Nobody is known to
+  meet it: the page has to ask the game for its state eight times a second or less, where sixty is
+  normal, and one pass has to wait for dozens of separate sounds. The note changes nothing in the
+  game and goes away when the pass ends. The same two places.

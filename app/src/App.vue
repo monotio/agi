@@ -4,7 +4,11 @@ import { useProjectLabels } from "./shell/useProjectLabels.ts";
 import { VOCABULARY } from "../../src/vocabulary.ts";
 import GameHeader from "./shell/GameHeader.vue";
 import WalkthroughBar from "./walkthrough/WalkthroughBar.vue";
-import { createWorkspaceEditor, provideWorkspaceEditor } from "./shell/workspaceEditor.ts";
+import {
+  createWorkspaceEditor,
+  provideWorkspaceEditor,
+  readSavedTabs,
+} from "./shell/workspaceEditor.ts";
 import { createCommandRegistry } from "./shell/commands/commandRegistry.ts";
 import { emptyCommandContext, provideCommands } from "./shell/commands/commandContext.ts";
 import UiButton from "./ui/UiButton.vue";
@@ -556,8 +560,11 @@ shellBridge.startWalkthrough = (target) => void onStartWalkthrough(target);
 let logicProjectGeneration = 0;
 async function openLogicProject(projectId: ProjectId): Promise<void> {
   const generation = ++logicProjectGeneration;
-  if (!(await engine.setProjectMode("create")) || generation !== logicProjectGeneration) return;
-  if (engine.currentGame()?.projectId !== projectId) {
+  // A game that stopped on an error is still the current one, and starts anew.
+  const stopped = state.phase === "error";
+  if (!stopped && !(await engine.setProjectMode("create"))) return;
+  if (generation !== logicProjectGeneration) return;
+  if (stopped || engine.currentGame()?.projectId !== projectId) {
     const stored = lib.savedGames.value.find((game) => game.projectId === projectId);
     if (!stored) return;
     shell.expectCreate(projectId);
@@ -569,11 +576,14 @@ async function openLogicProject(projectId: ProjectId): Promise<void> {
   if (generation !== logicProjectGeneration) return;
   const { inspectEditableProject } = await import("./project/projectWorkspaceSource.ts");
   if (generation !== logicProjectGeneration) return;
-  const keys = data
-    ? Object.keys(inspectEditableProject(data).documents)
-        .filter((key) => key.startsWith("logic:"))
-        .sort((a, b) => Number(a.split(":")[1]) - Number(b.split(":")[1]))
-    : [];
+  const documents = data ? Object.keys(inspectEditableProject(data).documents) : [];
+  // Create brings back the parts that were open. Only a numbered part can be gone from the game.
+  const kept = (key: string) =>
+    !/^(logic|picture|view|sound):/.test(key) || documents.includes(key);
+  if (readSavedTabs(projectId)?.tabs?.some(kept)) return;
+  const keys = documents
+    .filter((key) => key.startsWith("logic:"))
+    .sort((a, b) => Number(a.split(":")[1]) - Number(b.split(":")[1]));
   workspaceEditor.open(keys.includes("logic:1") ? "logic:1" : (keys[0] ?? "logic:1"));
 }
 shellBridge.openLogicProject = (id) => {
@@ -678,12 +688,23 @@ function resizeViewport(): void {
 }
 
 /**
+ * A field stores what was typed as the cursor leaves it. A hidden page may never come back on a
+ * phone, so its field stores now, and the cursor stays for the creator who does come back.
+ */
+function commitTypedText(): void {
+  const field = document.activeElement;
+  if (field?.matches(':is(input:not([type]), input[type="text"], textarea):read-write'))
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+/**
  * The page is going away: ask for one last snapshot before it does. A reload
  * is the case this whole path exists for, and `visibilitychange` is the last
  * event that still reliably gets a turn of the event loop.
  */
 function onPageHidden(): void {
   if (document.visibilityState === "hidden") {
+    commitTypedText();
     releaseMovement();
     flushWatchHash();
     void flushAutosave();
@@ -691,6 +712,7 @@ function onPageHidden(): void {
 }
 
 function onPageHide(): void {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   flushWatchHash();
   void flushAutosave();
 }
@@ -1226,6 +1248,7 @@ watch(
       :saving="aiSettingsSaving"
       :error="aiSettingsError"
       :note="aiSettingsNote"
+      :task-running="ai.aiTaskRunning.value"
       @save="applyAiSettings"
       @remove-key="removeAiKey"
       @closed="onAiSettingsClosed"

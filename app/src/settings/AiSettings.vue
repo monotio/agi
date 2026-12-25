@@ -31,6 +31,7 @@ const { settings, models, budgetUsd, note } = defineProps<{
   error: string;
   /** What to say about settings that were just saved. */
   note: string;
+  taskRunning: boolean;
   budgetUsd: number;
 }>();
 const emit = defineEmits<{
@@ -175,6 +176,9 @@ defineExpose({ show, close });
         <div class="section-head">
           <h3 id="ai-agent-heading">Agent</h3>
           <p class="section-note">Builds rooms, stories and code.</p>
+          <p v-if="taskRunning" class="section-note" data-testid="ai-task-running">
+            The current task keeps its model and budget.
+          </p>
         </div>
         <label for="ai-provider">Provider</label>
         <UiSelect

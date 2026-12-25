@@ -4,6 +4,7 @@ import { buildWordsTok, parseWordsTok } from "../logic/words.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
 import type { ProjectContent } from "./projectContent.ts";
 import { readWordsDocument } from "./projectDocuments.ts";
+import { compileProjectLogic } from "./projectLogic.ts";
 
 type Documents = Readonly<Record<string, ProjectContent>>;
 
@@ -35,13 +36,33 @@ export function projectLogicReader(documents: Documents, profile: AgiProfile) {
     }
     return words;
   }
+  function text(key: string): string | undefined {
+    const content = documents[key];
+    return content instanceof Uint8Array
+      ? disassembleLogic(content, { profile, dictionary: dictionary() })
+      : content;
+  }
   return {
     dictionary,
-    text(key: string): string | undefined {
-      const content = documents[key];
-      return content instanceof Uint8Array
-        ? disassembleLogic(content, { profile, dictionary: dictionary() })
-        : content;
+    text,
+    /** The build of an untouched LOGIC's text, when that gives back exactly the bytes. */
+    exact(key: string, bindings: Parameters<typeof compileProjectLogic>[1]["bindings"] = {}) {
+      const bytes = documents[key];
+      if (!(bytes instanceof Uint8Array)) return undefined;
+      try {
+        const build = compileProjectLogic(text(key)!, {
+          profile,
+          dictionary: dictionary(),
+          bindings,
+          sourceMap: true,
+        });
+        const { payload } = build.assembly;
+        const same =
+          payload.length === bytes.length && payload.every((byte, i) => byte === bytes[i]);
+        return same ? build : undefined;
+      } catch {
+        return undefined;
+      }
     },
   };
 }

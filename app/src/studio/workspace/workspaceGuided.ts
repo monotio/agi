@@ -107,6 +107,7 @@ export function prepareWorkspaceAction(
       }
       const showCode = [];
       let prepared;
+      let note: string | undefined;
       for (const command of [action.command, ...(action.alsoCommands ?? [])]) {
         context.draft = new ProjectDraft(documents);
         prepared = prepareGuidedRespondToCommand(context, {
@@ -121,9 +122,11 @@ export function prepareWorkspaceAction(
           else documents[change.key] = change.content;
         }
         showCode.push(...prepared.showCode);
+        note ??= prepared.note;
       }
       return {
         ...prepared!,
+        ...(note === undefined ? {} : { note }),
         changes: Object.entries(changes).map(([key, content]) => ({ key, content })),
         showCode,
       };

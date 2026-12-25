@@ -1,11 +1,15 @@
 import { checkWordsAgentHandoff } from "./wordsAgentShared.ts";
 import { providerReply } from "../../test/provider-stream.ts";
+import type { Locator, Page } from "@playwright/test";
+import { createStarterProject } from "../../src/authoring/starterProject.ts";
+import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
 import {
   isolateStorage,
   textHook,
   configureAi,
   savePlayProgress,
+  waitForRoom,
   workspaceUpdated,
 } from "./engineProbe.ts";
 import { replaceWorkspaceDocument, workspaceDocument } from "./workspaceShared.ts";
@@ -387,3 +391,122 @@ test("a word with many uses says how many and lists the lines when asked", async
   await row.getByRole("link").last().click();
   await expect(page.getByTestId("workspace-logic-editor").filter({ visible: true })).toBeVisible();
 });
+
+test("the status bar gives the sizes of the words and objects files", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await waitForRoom(page, 1, { coldBoot: true });
+  const files = createStarterProject("starter").files();
+  const status = page.locator(".workspace-status");
+  for (const [part, file] of [
+    ["words", "WORDS.TOK"],
+    ["inventory", "OBJECT"],
+  ] as const) {
+    await page.getByTestId(`part-${part}`).click();
+    await expect(status).toContainText(`${files.get(file)!.length} bytes · AGI 2.936`);
+  }
+});
+
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+] as const)
+  test.describe(`words at ${width}×${height}`, () => {
+    test.use({ viewport: { width, height }, hasTouch: width === 390 });
+
+    /** Opens Words in a new Starter with a row for each single word in `add`, last in the list. */
+    async function openWords(page: Page, add: readonly string[]): Promise<Locator> {
+      await isolateStorage(page);
+      await page.goto("/#create-adventure");
+      await page.getByTestId("local-create-kind-starter").click();
+      await page.getByRole("button", { name: "Start building", exact: true }).click();
+      await waitForRoom(page, 1, { coldBoot: true });
+      await workspaceUpdated(page);
+      await page.evaluate(async (add) => {
+        const session = (
+          window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
+        ).__AGI_PROJECT__.getSession();
+        const words = JSON.parse(String(session.model.capture().read("words")!.content)) as [
+          string,
+          number,
+        ][];
+        const content = JSON.stringify([
+          ...words,
+          ...add.map((word, index) => [word, 800 + index]),
+        ]);
+        await session.submit({
+          proposal: session.model.propose(session.model.capture(), "Test words", [
+            { key: "words", content },
+          ]),
+          label: "Test words",
+          origin: "words",
+          author: "creator",
+        });
+        await session.flush();
+      }, add);
+      await workspaceUpdated(page);
+      if (width === 390) await page.getByTestId("workspace-parts").click();
+      await page.getByTestId("part-words").click();
+      return page.getByTestId("workspace-words-editor");
+    }
+
+    test("a click on a word selects it, and removing it needs the × or Delete", async ({
+      page,
+    }) => {
+      const editor = await openWords(page, ["u", "up"]);
+      const boxes = () =>
+        editor
+          .locator(".meaning-row, .word-chip")
+          .evaluateAll((all) =>
+            all.map((element) => JSON.stringify(element.getBoundingClientRect())),
+          );
+      for (const text of ["u", "up"]) {
+        const word = editor.getByText(text, { exact: true });
+        await word.scrollIntoViewIfNeeded();
+        await page.mouse.move(0, 0);
+        const before = await boxes();
+        await word.hover();
+        await expect(editor.getByRole("button", { name: `Remove ${text}`, exact: true })).toHaveCSS(
+          "opacity",
+          "1",
+        );
+        expect(await boxes(), `pointing at “${text}” moves nothing`).toEqual(before);
+        // The middle of the word is the word itself, with no button over it.
+        await word.click();
+        await expect(word).toBeFocused();
+        expect(await boxes()).toEqual(before);
+        await page.screenshot({ path: test.info().outputPath(`word-${text}-${width}.png`) });
+      }
+      await page.keyboard.press("Delete");
+      await expect(editor.getByText("up", { exact: true })).toHaveCount(0);
+      await editor.getByRole("button", { name: "Remove u", exact: true }).click();
+      await expect(editor.getByText("u", { exact: true })).toHaveCount(0);
+      await expect(editor.getByText("look", { exact: true })).toBeVisible();
+    });
+
+    test("a refused word says why beside its field until the person types on", async ({ page }) => {
+      const editor = await openWords(page, ["u", "up"]);
+      const row = editor.locator('[data-word-group="801"]');
+      await row.scrollIntoViewIfNeeded();
+      await row.hover();
+      await row.getByRole("button", { name: "Add word", exact: true }).click();
+      const field = row.getByRole("textbox");
+      await field.fill("look");
+      await field.press("Enter");
+      const reason = editor.getByRole("alert");
+      await expect(reason).toHaveText(
+        "“look” already has a meaning. Choose Move to… to change it.",
+      );
+      await expect(reason).toBeInViewport({ ratio: 1 });
+      const [at, below] = [(await field.boundingBox())!, (await reason.boundingBox())!];
+      expect(Math.abs(below.y - at.y)).toBeLessThanOrEqual(at.height + 24);
+      await page.screenshot({ path: test.info().outputPath(`word-refused-${width}.png`) });
+      await field.pressSequentially("s");
+      await expect(reason).toHaveCount(0);
+      await field.press("Enter");
+      await expect(row.getByText("looks", { exact: true })).toBeVisible();
+    });
+  });

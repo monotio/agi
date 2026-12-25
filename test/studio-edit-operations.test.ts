@@ -413,6 +413,66 @@ describe("applyEdit setItemColor", () => {
     );
   });
 
+  /** A red door and a red roof with a grey stripe, in one item. */
+  const house = [
+    '# @item house "House" mixed', // 1
+    "vis 4", //                       2
+    "fill 5,40", //                   3  the door
+    "line 0,10 20,10", //             4  the roof's outline
+    "line 0,10 0,20", //              5
+    "vis 8", //                       6
+    "line 0,15 20,15", //             7  the stripe
+    "vis 4", //                       8
+    "fill 10,12", //                  9  the roof
+    "# @end", //                     10
+    "line 0,99 9,99", //             11
+    "end",
+  ];
+
+  it("recolours only the steps asked for, and tries another colour without growing", () => {
+    const op = (lines: number[], value: number | null): EditOperation => ({
+      type: "setItemColor",
+      itemId: "house",
+      plane: "visual",
+      value,
+      lines,
+    });
+    const blue = [
+      '# @item house "House" mixed',
+      "vis 4",
+      "fill 5,40",
+      "vis 1",
+      "line 0,10 20,10",
+      "line 0,10 0,20",
+      "vis 8",
+      "line 0,15 20,15",
+      "vis 1",
+      "fill 10,12",
+      "vis 4",
+      "# @end",
+      "line 0,99 9,99",
+      "end",
+    ];
+    assert.deepEqual(edit(doc(...house), op([4, 5, 9], 1))[0], blue);
+    const green = blue.map((line) => (line === "vis 1" ? "vis 2" : line));
+    assert.deepEqual(edit(doc(...blue), op([5, 6, 10], 2))[0], green);
+    const off = blue.map((line) => (line === "vis 1" ? "vis off" : line));
+    assert.deepEqual(edit(doc(...blue), op([5, 6, 10], null))[0], off);
+    assert.deepEqual(edit(doc(...off), op([5, 6, 10], 1))[0], blue);
+  });
+
+  it("refuses a line that draws nothing, or belongs to another item", () => {
+    const op = (line: number): EditOperation => ({
+      type: "setItemColor",
+      itemId: "house",
+      plane: "visual",
+      value: 1,
+      lines: [line],
+    });
+    refused(doc(...house), op(2), /line 2 is not a drawing step of item 'house'/);
+    refused(doc(...house), op(11), /line 11 is not a drawing step of item 'house'/);
+  });
+
   it("refuses raw state bytes, copied items and values outside 0..15", () => {
     const raw = doc('# @item a "A" art', "raw 240 1", "line 0,0 3,0", "# @end");
     refused(raw, { type: "setItemColor", itemId: "a", plane: "visual", value: 2 }, /raw bytes/);

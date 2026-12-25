@@ -100,7 +100,7 @@ test("stopped source positions use only the captured build and its authored offs
   const h = setup();
   assert.deepEqual(runningPosition(h.compiled.build, 0, 0, "action"), { logic: 0, line: 2 });
   assert.equal(runningPosition(h.compiled.build, 5, 0), null);
-  await h.debug.start();
+  await h.debug.toggle(0, 2);
   h.link.handle({
     type: "debugStopped",
     epoch: 1,
@@ -115,7 +115,7 @@ test("stopped source positions use only the captured build and its authored offs
 
 test("leaving Create during attach detaches the late MAIN session", async () => {
   const h = setup({ leaveDuringAttach: true });
-  await h.debug.start();
+  await h.debug.toggle(0, 2);
   assert.equal(h.debug.state.epoch, 0);
   assert.equal(
     h.requests.some((request) => request.type === "debugDetach"),
@@ -130,7 +130,7 @@ test("leaving Create during attach detaches the late MAIN session", async () => 
 
 test("stepping stays active until a stop, continue or detach", async () => {
   const h = setup();
-  await h.debug.start();
+  await h.debug.toggle(0, 2);
   const stop = {
     type: "debugStopped",
     epoch: 1,
@@ -193,7 +193,7 @@ test("a breakpoint works in a game with many words and a LOGIC it lists but lack
   files["LOGDIR"] = files["LOGDIR"]!.slice();
   files["LOGDIR"].set([0x01, 0xff, 0xff], 141 * 3);
   const h = setup({ files, documents: { "logic:0": "return;\n" } });
-  await h.debug.run(h.debug.start);
+  await h.debug.toggle(0, 1);
   assert.equal(h.debug.state.error, "");
   assert.equal(h.debug.state.epoch, 1);
   h.link.handle({
@@ -235,8 +235,7 @@ for (const [how, leaves, lastRequest] of [
 ] as [string, (debug: ReturnType<typeof setup>["debug"]) => Promise<void>, WorkerQueryType][])
   test(`Continue after ${how} ${lastRequest === "debugDetach" ? "records play in History again" : "keeps the breakpoints"}`, async () => {
     const h = setup();
-    await h.debug.run(() => h.debug.toggle(0, 2));
-    await h.debug.start();
+    await h.debug.toggle(0, 2);
     h.link.handle({
       type: "debugStopped",
       epoch: 1,
@@ -257,32 +256,36 @@ for (const [how, leaves, lastRequest] of [
 test("breakpoint changes made faster than the game answers all count, in their order", async () => {
   const h = setup();
   const lines = () => h.debug.state.breakpoints.map((point) => point.line);
-  const change = (line: number) => h.debug.runNext(() => h.debug.toggle(0, line));
+  const change = (line: number) => h.debug.toggle(0, line);
   await change(2);
-  await setImmediate();
   assert.equal(h.debug.state.epoch, 1);
   // Clear it and set it again, then set one more, before the game has answered the first.
   const changes = [change(2), change(2), change(3)];
-  assert.deepEqual(lines(), []);
-  // A second step or Continue does not pile up behind them.
+  assert.deepEqual(lines(), [2, 3], "every dot shows at once");
+  // A step pressed meanwhile runs, and a held key does not pile up more behind it.
   let steps = 0;
-  await h.debug.run(async () => {
+  const step = async () => {
     steps++;
-  });
+    await setImmediate();
+  };
+  await Promise.all([h.debug.run(step), h.debug.run(step), h.debug.run(step)]);
+  assert.equal(steps, 1);
   await Promise.all(changes);
   assert.deepEqual(lines(), [2, 3]);
-  assert.equal(steps, 0);
+  assert.deepEqual(
+    (h.requests.at(-1)!.extra["breakpoints"] as { line: number }[]).map((point) => point.line),
+    [2, 3],
+    "the game has them all, in their order",
+  );
   h.debug.dispose();
 });
 
 test("a breakpoint set while the game lets go of the last one is kept and stops it", async () => {
   const h = setup();
-  await h.debug.runNext(() => h.debug.toggle(0, 2));
-  await setImmediate();
-  await h.debug.runNext(() => h.debug.toggle(0, 2));
-  assert.equal(h.requests.at(-1)?.type, "debugDetach");
-  await h.debug.runNext(() => h.debug.toggle(0, 2));
-  await setImmediate();
+  await h.debug.toggle(0, 2);
+  const cleared = h.debug.toggle(0, 2);
+  while (h.requests.at(-1)?.type !== "debugDetach") await setImmediate();
+  await Promise.all([cleared, h.debug.toggle(0, 2)]);
   assert.equal(h.debug.state.error, "");
   assert.deepEqual(
     h.debug.state.breakpoints.map((point) => point.line),
@@ -316,7 +319,7 @@ test("a breakpoint on a line just typed stays there while the game still runs th
   let waiting = true;
   const h = setup({ waits: () => waiting });
   // Line 1 is a comment in the running LOGIC. In the editor it holds a statement by now.
-  await h.debug.runNext(() => h.debug.toggle(0, 1));
+  await h.debug.toggle(0, 1);
   const lines = () => h.debug.state.breakpoints.map((point) => point.line);
   // Update and restart arms the run while the edit is still on its way.
   await h.debug.start();
@@ -324,7 +327,7 @@ test("a breakpoint on a line just typed stays there while the game still runs th
   assert.deepEqual(lines(), [1]);
   // Once the game has the text on the screen, the dot stands where it stops.
   waiting = false;
-  await h.debug.runNext(() => h.debug.toggle(0, 3));
+  await h.debug.toggle(0, 3);
   assert.deepEqual(lines(), [2, 3]);
   h.debug.dispose();
 });

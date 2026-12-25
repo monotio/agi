@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  preparePartDraftRemoval,
-  inspectPartDraftRemovals,
-  openProjectDrafts,
-} from "../src/project/projectPartDrafts.ts";
+import { preparePartDraftRemoval, openProjectDrafts } from "../src/project/projectPartDrafts.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { prepareProjectEdit } from "../../src/authoring/projectEdit.ts";
 import { ProjectModel } from "../../src/authoring/projectModel.ts";
@@ -34,18 +30,6 @@ function project(extra: Record<string, string | Uint8Array> = {}) {
   });
   return new ProjectModel({ documents, build, digest: sha256Hex });
 }
-test("draft review lists each source line using a SOUND", () => {
-  const model = project({
-    "sound:1": createSoundDocument().encode(),
-    "logic:2": "load.sound(1);\nreturn;\nsound(1,f10);\nload.sound(1);",
-  });
-  const review = preparePartDraftRemoval(model.capture(), "sound:1", profile);
-  assert.deepEqual(review.messages, [
-    "Used in LOGIC 2 line 1",
-    "Used in LOGIC 2 line 3",
-    "Used in LOGIC 2 line 4",
-  ]);
-});
 test("a deleted SOUND marks every surviving use at its own operand", () => {
   const source = "load.sound(1);\nreturn;\nsound(1,f10);\nload.sound(1);";
   const model = project({
@@ -119,75 +103,70 @@ test("draft room deletion keeps incoming code and exits, prunes Launches, and Un
     drafts.dispose();
   }
 });
-test("deleting and replacing a PICTURE leaves the last build and code intact", () => {
+test("deleting a used PICTURE leaves the last build and code intact, and Problems names each use", () => {
   const model = project();
   const before = model.capture();
-  const review = preparePartDraftRemoval(before, "picture:1", profile);
-  assert.deepEqual(review.messages, ["Used in LOGIC 1 line 2", "Used in LOGIC 1 line 3"]);
-  assert.equal(review.changes.length, 1);
-  const deleted = { ...before.documents() };
-  delete deleted["picture:1"];
-  const snapshot = { ...before, documents: () => deleted };
-  assert.ok(
-    inspectPartDraftRemovals(snapshot, ["picture:1"], profile).some(
-      (problem) => problem.document === "logic:1",
-    ),
-  );
+  const { changes } = preparePartDraftRemoval(before, "picture:1", profile);
+  assert.deepEqual(changes, [{ key: "picture:1", content: null }]);
+  const source = String(before.read("logic:1")!.content);
+  const problems = (content: string | null) =>
+    prepareProjectEdit({
+      model,
+      proposal: model.propose(before, "Picture", [{ key: "picture:1", content }]),
+      profileId: profile.id,
+      policy: {},
+    }).diagnostics.filter(({ severity }) => severity === "error");
+  const uses = problems(null).filter(({ code }) => code === "removal-use");
   assert.deepEqual(
-    inspectPartDraftRemovals(
-      { ...snapshot, documents: () => ({ ...deleted, "picture:1": "end\n" }) },
-      [],
-      profile,
-    ),
-    [],
+    uses.map(({ message, start, end }) => [
+      message,
+      source.slice(0, start).split("\n").length,
+      source.slice(start, end),
+    ]),
+    [
+      ["picture:1 is still used by logic:1 (load.pic).", 2, "v50"],
+      ["picture:1 is still used by logic:1 (draw.pic).", 3, "v50"],
+    ],
   );
+  assert.deepEqual(problems("end\n"), []);
   assert.deepEqual(before.documents(), model.capture().documents());
 });
 
-for (const cleanup of [true, false])
-  test(`Tests never block game edits: room cleanup ${cleanup ? "removes" : "keeps"} named tests in one undoable draft`, async () => {
-    const tests = JSON.stringify({
-      format: "monotio.agi.tests.v2",
-      tests: [
-        { name: "Start", room: 1, steps: [] },
-        { name: "Enter", room: 2, steps: [{ action: "wait", until: { room: 1 } }] },
-        { name: "Keep", room: 2, steps: [], expect: { room: 2 } },
-      ],
-    });
-    const model = project({ tests });
-    const before = model.capture();
-    const plan = preparePartDraftRemoval(before, "logic:1", profile, 1, cleanup);
-    assert.equal(
-      plan.problems.some((problem) => problem.document === "tests"),
-      false,
-    );
-    const testChange = plan.changes.find((change) => change.key === "tests");
-    if (cleanup)
-      assert.deepEqual(
-        JSON.parse(String(testChange?.content)).tests.map((test: { name: string }) => test.name),
-        ["Keep"],
-      );
-    else assert.equal(testChange, undefined);
-    const drafts = openProjectDrafts({
-      projectId: `room-test-cleanup-${cleanup}`,
-      lifetime: "initial",
-      read: (key) => before.read(key)?.content,
-    });
-    await drafts.ready;
-    try {
-      drafts.stageTransaction(plan.changes);
-      assert.equal(drafts.undo(), true);
-      if (cleanup)
-        assert.equal(drafts.changes().find((change) => change.key === "tests")?.content, tests);
-      assert.equal(before.read("tests")?.content, tests);
-    } finally {
-      drafts.dispose();
-    }
+test("deleting a room removes the tests that use it in one undoable draft", async () => {
+  const tests = JSON.stringify({
+    format: "monotio.agi.tests.v2",
+    tests: [
+      { name: "Start", room: 1, steps: [] },
+      { name: "Enter", room: 2, steps: [{ action: "wait", until: { room: 1 } }] },
+      { name: "Keep", room: 2, steps: [], expect: { room: 2 } },
+    ],
   });
+  const before = project({ tests }).capture();
+  const plan = preparePartDraftRemoval(before, "logic:1", profile, 1);
+  const testChange = plan.changes.find((change) => change.key === "tests");
+  assert.deepEqual(
+    JSON.parse(String(testChange?.content)).tests.map((test: { name: string }) => test.name),
+    ["Keep"],
+  );
+  const drafts = openProjectDrafts({
+    projectId: "room-test-cleanup",
+    lifetime: "initial",
+    read: (key) => before.read(key)?.content,
+  });
+  await drafts.ready;
+  try {
+    drafts.stageTransaction(plan.changes);
+    assert.equal(drafts.undo(), true);
+    for (const { key, content } of drafts.changes())
+      assert.deepEqual(content, before.read(key)?.content, key);
+  } finally {
+    drafts.dispose();
+  }
+});
 
 test("Tests never block game edits: room cleanup preserves unreadable tests with a notice", () => {
   const model = project({ tests: "not json" });
-  const plan = preparePartDraftRemoval(model.capture(), "logic:1", profile, 1, true);
+  const plan = preparePartDraftRemoval(model.capture(), "logic:1", profile, 1);
   assert.equal(
     plan.changes.some((change) => change.key === "tests"),
     false,
@@ -208,12 +187,12 @@ test("Tests never block game edits: object locations do not make a recorded test
     tests: [{ name: "Keep", room: 3, steps: [], setup: { image } }],
   });
   const model = project({ tests });
-  const plan = preparePartDraftRemoval(model.capture(), "logic:1", profile, 1, true);
+  const plan = preparePartDraftRemoval(model.capture(), "logic:1", profile, 1);
   assert.equal(
     plan.changes.some((change) => change.key === "tests"),
     false,
   );
-  const used = preparePartDraftRemoval(model.capture(), "logic:2", profile, 2, true);
+  const used = preparePartDraftRemoval(model.capture(), "logic:2", profile, 2);
   assert.deepEqual(
     JSON.parse(String(used.changes.find((change) => change.key === "tests")?.content)).tests,
     [],
@@ -221,7 +200,7 @@ test("Tests never block game edits: object locations do not make a recorded test
   assert.equal(model.capture().read("tests")?.content, tests);
 });
 
-test("Tests never block game edits: shared LOGIC deletion keeps tests without room cleanup consent", () => {
+test("Tests never block game edits: deleting a shared LOGIC keeps every test", () => {
   const tests = JSON.stringify({
     format: "monotio.agi.tests.v2",
     tests: [{ name: "Keep", room: 2, steps: [] }],
@@ -274,13 +253,13 @@ for (const continuationSource of ["image", "replay"] as const)
     });
     const before = model.capture();
     const snapshot = { ...before, documents: () => ({ ...before.documents(), tests }) };
-    const sharedCall = preparePartDraftRemoval(snapshot, "logic:10", profile, 10, true);
+    const sharedCall = preparePartDraftRemoval(snapshot, "logic:10", profile, 10);
     assert.equal(
       sharedCall.changes.some((change) => change.key === "tests"),
       false,
     );
     assert.equal(snapshot.documents().tests, tests);
-    const enteredRoom = preparePartDraftRemoval(snapshot, "logic:1", profile, 1, true);
+    const enteredRoom = preparePartDraftRemoval(snapshot, "logic:1", profile, 1);
     assert.deepEqual(
       JSON.parse(String(enteredRoom.changes.find((change) => change.key === "tests")!.content))
         .tests,

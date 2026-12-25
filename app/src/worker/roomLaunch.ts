@@ -5,6 +5,7 @@ import { stageDictionary } from "../../../src/runtime/previewAdmission.ts";
 import type { AgiProfile } from "../../../src/runtime/profile.ts";
 import { detachedHost } from "./runSession.ts";
 import type { HostRngState } from "../../../src/runtime/rng.ts";
+import { interpreterFailed } from "./gameStop.ts";
 import { installProjectRestart } from "./projectRestart.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
 import type { PreviewPreparedSession } from "./debuggerState.ts";
@@ -177,7 +178,16 @@ export function runRoomLaunch(ctx: WorkerContext, prepared: PreparedRoomLaunch):
   const { engine: replacement } = prepared;
   if (!prepared.beginning) ctx.fns.markJump();
   ctx.fns.historyResume();
-  ctx.fns.tickEngine();
+  try {
+    ctx.fns.tickEngine();
+  } catch (error) {
+    // The room has started, and the page hears why it stopped at once.
+    const report = interpreterFailed(ctx, error, true);
+    if (ctx.run.cycle.stopped === null) throw error;
+    ctx.ports.control(report);
+    ctx.fns.postFrame(true);
+    return;
+  }
   if (!replacement.executionControlActive) ctx.fns.finishCycle();
   ctx.fns.noteTransition();
   ctx.fns.captureStateDiffs();

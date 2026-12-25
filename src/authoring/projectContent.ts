@@ -83,10 +83,20 @@ export function projectDocumentId(
   documents: Readonly<Record<string, ProjectContent>>,
   digest: ProjectDigest,
 ): string {
-  const manifest = Object.entries(copyProjectDocuments(documents)).map(([key, content]) => [
-    key,
-    typeof content === "string" ? "text" : "bytes",
-    projectContentHash(content, digest),
-  ]);
-  return projectContentHash(JSON.stringify(manifest), digest);
+  return projectManifestId(
+    Object.entries(copyProjectDocuments(documents)).map(([key, content]) => [
+      key,
+      typeof content === "string" ? "text" : "bytes",
+      projectContentHash(content, digest),
+    ]),
+    digest,
+  );
+}
+
+/** The identity of a project whose parts are already hashed, listed in key order. */
+export function projectManifestId(
+  parts: readonly (readonly [key: string, type: "text" | "bytes", hash: string])[],
+  digest: ProjectDigest,
+): string {
+  return projectContentHash(JSON.stringify(parts), digest);
 }

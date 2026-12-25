@@ -37,8 +37,8 @@ const section = computed(
 );
 const completed = useLessonBadges().completed;
 
-function open(section?: string, topic?: string): void {
-  if (section) sectionId.value = section;
+function open(section: string, topic?: string): void {
+  sectionId.value = section;
   shown.value = true;
   // Two ticks: the dialog shows itself (and focuses its first control) after the first.
   if (topic)

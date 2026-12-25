@@ -52,6 +52,8 @@ const commands = useOptionalCommands();
 const editor = useWorkspaceEditor();
 const workspace = useCreateWorkspace();
 const partsShortcut = keyLabel("Mod+B");
+/** A touch screen has no keys to name. */
+const agentShortcut = matchMedia("(pointer: coarse)").matches ? "" : ` (${keyLabel("Mod+I")})`;
 const partsVisible = computed(() =>
   editor.phoneFrame.value
     ? editor.partsOpen.value
@@ -243,7 +245,7 @@ const shortcutsBlocked = computed(
             aria-label="Agent"
             :aria-pressed="state.powerUp.open"
             data-testid="workspace-agent"
-            title="Ask questions or describe changes to your game. (⌘I)"
+            :title="`Ask questions or describe changes to your game.${agentShortcut}`"
             :disabled="
               blank === undefined &&
               !commands?.commands.value.some((command) => command.id === 'agent.focus')

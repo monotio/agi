@@ -81,6 +81,21 @@ for (const [width, height] of [
 ] as const) {
   test.describe(`Change number ${width}`, () => {
     test.use({ hasTouch: width === 390 });
+    test(`a dialog stays open when an earlier native close arrives late${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      await roomTwo(page);
+      await page.getByTestId("workspace-more").click();
+      await page.getByRole("menuitem", { name: "Change number…", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Change number", exact: true });
+      await expect(dialog).toBeVisible();
+      // WebKit can deliver the earlier close after showModal reopens the dialog.
+      await dialog.evaluate((element) => element.dispatchEvent(new Event("close")));
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+    });
     test(`Tests never block game numbers: room 2 moves to future-test room 7 and Undo restores it${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,
       browserName,

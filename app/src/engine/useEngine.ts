@@ -107,7 +107,12 @@ import {
 } from "./sessionModeMachine.ts";
 import type { useEngineDebug } from "./useEngineDebug.ts";
 import type { useRoomMap } from "../world/useRoomMap.ts";
-import type { WorkerInbound, WorkerQueryPayload, WorkerControl } from "../worker/workerProtocol.ts";
+import type {
+  GameStop,
+  WorkerInbound,
+  WorkerQueryPayload,
+  WorkerControl,
+} from "../worker/workerProtocol.ts";
 import type { PlayHereTarget } from "../../../src/runtime/playHere.ts";
 import type { HistoryBatch } from "../../../src/agent/history.ts";
 export type { ModalKind, TextHook, EngineState } from "./useEngineTypes.ts";
@@ -154,8 +159,8 @@ export function useEngine(
   const pendingProjectRestart = shallowRef<PendingProjectRestart | null>(null);
   /** The LOGIC whose pass never returns, so the game stands still; null while it plays. */
   const repeatingLogic = shallowRef<number | null>(null);
-  /** The room without LOGIC the game walked into and stopped at; null while it plays. */
-  const unbuiltRoom = shallowRef<number | null>(null);
+  /** Why the game stands still: a room without LOGIC or an error; null while it plays. */
+  const gameStop = shallowRef<GameStop | null>(null);
   let audio: AgiAudio | null = null;
   let detachAudioGesture: (() => void) | null = null;
   let engineDisposed = false;
@@ -680,13 +685,13 @@ export function useEngine(
     executionDebugLoader.peek()?.reset();
     pendingProjectRestart.value = null;
     repeatingLogic.value = null;
-    unbuiltRoom.value = null;
+    gameStop.value = null;
   };
   link.deps.repeatingLogic = (logic) => {
     repeatingLogic.value = logic;
   };
-  link.deps.unbuiltRoom = (room) => {
-    unbuiltRoom.value = room;
+  link.deps.gameStopped = (stop) => {
+    gameStop.value = stop;
   };
   link.deps.playOwnershipRetained = () => {
     const active = progressOwnership.generation() !== undefined;
@@ -2355,7 +2360,7 @@ export function useEngine(
     },
     pendingProjectRestart,
     repeatingLogic,
-    unbuiltRoom,
+    gameStop,
     restartWithChanges() {
       unknownSentence.value = undefined;
       return mountedProjectSession(sessionMode)?.restartWithChanges();

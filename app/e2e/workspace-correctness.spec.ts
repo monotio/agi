@@ -3,7 +3,7 @@ import type { AuthoringState } from "../../src/authoring/authoringState.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
 import { enterCreateMode, isolateStorage, waitForRoom, workspaceSaved } from "./engineProbe.ts";
-import { clickPictureCell, findWorkspaceLogic } from "./workspaceShared.ts";
+import { clickPictureCell, findWorkspaceLogic, openParts } from "./workspaceShared.ts";
 import { start, open, viewsSlider } from "./pictureWorkspaceShared.ts";
 import { buildView } from "../../src/view/view.ts";
 import { createSoundDocument } from "../../src/sound/document.ts";
@@ -24,13 +24,7 @@ async function starter(page: Page): Promise<void> {
       ),
     )
     .toBe(true);
-  await parts(page);
-}
-
-async function parts(page: Page): Promise<void> {
-  if (page.viewportSize()!.width <= 600 && !(await page.getByTestId("parts-list").isVisible()))
-    await page.getByTestId("workspace-parts").click();
-  await expect(page.getByTestId("parts-list")).toBeVisible();
+  await openParts(page);
 }
 
 async function shot(page: Page, name: string): Promise<void> {
@@ -71,7 +65,7 @@ for (const [group, kind] of [
       .locator("section", { has: page.getByRole("heading", { name: group, exact: true }) })
       .first();
     async function add(): Promise<void> {
-      await parts(page);
+      await openParts(page);
       await section.locator(".parts-add").first().click();
       if (kind === "logic")
         await page.getByRole("menuitem", { name: "Empty shared code", exact: true }).click();
@@ -243,7 +237,7 @@ test("a first catalog edit claims the copy before another page takes it over @we
   await page.getByTestId("catalog-play-adventure-department").click();
   await waitForRoom(page, 1);
   await enterCreateMode(page);
-  await parts(page);
+  await openParts(page);
   await page.getByTestId("part-notes").click();
   await page.getByLabel("Game notes", { exact: true }).fill("My first change");
   await workspaceSaved(page);
@@ -259,7 +253,7 @@ test("a first catalog edit claims the copy before another page takes it over @we
   await other.goto(`/#play/${copy}`);
   await waitForRoom(other, 1);
   await enterCreateMode(other);
-  await parts(other);
+  await openParts(other);
   await expect(other.getByTestId("project-tab-notes")).toBeVisible();
   await expect(page.getByTestId("other-tab-notice")).toBeVisible();
   await expect(page.getByTestId("input-line")).toBeDisabled();
@@ -284,7 +278,7 @@ test("Game notes wait for the project to open, so a note typed after it opens wa
     await page.getByTestId("catalog-play-adventure-department").click();
     await waitForRoom(page, 1);
     await enterCreateMode(page);
-    await parts(page);
+    await openParts(page);
     await page.getByTestId("part-notes").click();
     const notes = page.getByLabel("Game notes", { exact: true });
     await expect(notes).toBeVisible();
@@ -309,12 +303,12 @@ test("a second page pauses edits until Take back, keeps each page's tabs and a f
   const other = await context.newPage();
   await other.goto(page.url());
   await waitForRoom(other, 1, { coldBoot: true });
-  await parts(other);
+  await openParts(other);
   await expect(other.getByTestId("project-tab-logic:1")).toBeVisible();
   const notice = page.getByTestId("other-tab-notice");
   await expect(notice).toBeVisible();
   await shot(page, "paused-tab");
-  await parts(page);
+  await openParts(page);
   await expect(page.getByRole("button", { name: "Add a room", exact: true })).toBeDisabled();
   await expect(page.getByTestId("workspace-update")).toBeDisabled();
   await page.getByTestId("part-notes").click();
@@ -334,19 +328,19 @@ test("a second page pauses edits until Take back, keeps each page's tabs and a f
   await expect(other.getByTestId("project-tab-picture:1")).toBeVisible();
   await page.reload();
   await waitForRoom(page, 1, { coldBoot: true });
-  await parts(page);
+  await openParts(page);
   await expect(page.getByTestId("project-tab-notes")).toBeVisible();
   await expect(page.getByTestId("project-tab-picture:1")).toHaveCount(0);
   await other.reload();
   await waitForRoom(other, 1, { coldBoot: true });
-  await parts(other);
+  await openParts(other);
   await expect(other.getByTestId("project-tab-picture:1")).toBeVisible();
   await expect(other.getByTestId("project-tab-notes")).toHaveCount(0);
   // A page opened now inherits the latest list.
   const fresh = await context.newPage();
   await fresh.goto(page.url());
   await waitForRoom(fresh, 1, { coldBoot: true });
-  await parts(fresh);
+  await openParts(fresh);
   await expect(fresh.getByTestId("project-tab-picture:1")).toBeVisible();
   await expect(fresh.getByTestId("project-tab-notes")).toHaveCount(0);
 });

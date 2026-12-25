@@ -63,7 +63,6 @@ import {
   parseRoomSource,
   saidWordIds,
   spliceText,
-  stmtTokens,
   testConds,
   type ParsedRoom,
   type SplicedText,
@@ -87,9 +86,10 @@ import {
 } from "./projectDocuments.ts";
 import type { ProjectDraft } from "./projectDraft.ts";
 import { expandProjectLogic } from "./projectLogic.ts";
+import { projectLogicReader } from "./projectLogicText.ts";
 import { inspectProjectReferences } from "./projectReferences.ts";
 import { inspectProjectSourceDependencies } from "./projectSourceDependencies.ts";
-import { allocateProjectIds } from "./resourceAllocation.ts";
+import { freeStateId } from "./resourceAllocation.ts";
 import { occupiedProjectNumbers } from "./projectRenumber.ts";
 import {
   BOILERPLATE_PART_LABEL,
@@ -167,6 +167,8 @@ export interface PreparedGuidedOperation {
   readonly showCode: readonly GuidedSourcePreview[];
   /** Where a door puts the hero: the spot asked for, or the place beside a door there. */
   readonly arrival?: Spot;
+  /** What the form says beside its buttons; it stops nothing. */
+  readonly note?: string;
   /** Commit through the issuing draft's atomic apply: one undoable transaction. */
   apply(): ReturnType<ProjectDraft["apply"]>;
 }
@@ -393,6 +395,7 @@ function allocateResourceId(
   requested: number | undefined,
   label: string,
   opKind: GuidedOperationKind,
+  preferred?: number,
 ): { id: number } | GuidedRefusal {
   const used = occupiedResourceIds(img, kind);
   if (requested === undefined)
@@ -415,6 +418,7 @@ function allocateResourceId(
       );
     return { id: requested };
   }
+  if (preferred !== undefined && !used.has(preferred)) return { id: preferred };
   // Resources use the lowest free slot, including 255.
   for (let candidate = 1; candidate <= 255; candidate++)
     if (!used.has(candidate)) return { id: candidate };
@@ -633,8 +637,8 @@ function salvageStateUse(
 
 /**
  * One fresh flag/variable number through the real allocation context: the
- * compiled image's operand scan (which itself refuses indirect access) plus
- * an operand-aware scan over draft logic sources the image cannot see.
+ * compiled image's operand scan plus an operand-aware scan over draft logic
+ * sources the image cannot see.
  */
 function allocateState(
   img: GuidedImage,
@@ -643,30 +647,23 @@ function allocateState(
   stateKind: "flag" | "variable",
   inFlight: Bindings,
 ): { num: number } | GuidedRefusal {
-  const extra = new Set<number>();
-  const numbers = inFlight;
+  const named = new Set<number>();
+  let byNumber = false;
   for (const key of img.snapshot.keys) {
     if (!key.startsWith("logic:")) continue;
     const source = img.documents[key];
     if (typeof source !== "string") continue;
-    const found = sourceStateUse(source, numbers, img.profile);
-    for (const num of stateKind === "flag" ? found.flags : found.vars) extra.add(num);
+    const found = sourceStateUse(source, inFlight, img.profile);
+    for (const num of stateKind === "flag" ? found.flags : found.vars) named.add(num);
     if (found.unprovable)
       return refuse(
         kind,
         label,
         "custom-code",
-        `State access in ${key} cannot be proven statically; bind the ${stateKind} by hand.`,
+        `LOGIC ${key.slice(6)} has a mistake. Fix it, then try again.`,
         key,
       );
-    if (stateKind === "flag" ? found.indirectFlag : found.indirectVar)
-      return refuse(
-        kind,
-        label,
-        "custom-code",
-        `Draft source in ${key} uses indirect ${stateKind} access; bind the ${stateKind} by hand.`,
-        key,
-      );
+    byNumber ||= stateKind === "flag" ? found.indirectFlag : found.indirectVar;
   }
   const context = {
     container: img.savedContainer,
@@ -674,27 +671,18 @@ function allocateState(
     dictionary: img.dictionary,
     bindings: inFlight,
   };
-  // The allocator hands out the lowest free ids; extras from in-flight draft
-  // text can only enlarge the occupied set, so widen the batch until one id
-  // the draft does not already mention appears.
-  let count = 1;
-  while (count <= 224) {
-    let ids: readonly number[];
-    try {
-      ids = allocateProjectIds(context, stateKind, count).ids;
-    } catch (error) {
-      return refuse(
-        kind,
-        label,
-        "occupied",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
-    const free = ids.find((id) => !extra.has(id));
-    if (free !== undefined) return { num: free };
-    count = ids.length + 1;
+  try {
+    const num = freeStateId(context, stateKind, { named, byNumber });
+    if (num !== undefined) return { num };
+  } catch (error) {
+    return refuse(kind, label, "occupied", error instanceof Error ? error.message : String(error));
   }
-  return refuse(kind, label, "occupied", `No free ${stateKind} ids remain.`);
+  return refuse(
+    kind,
+    label,
+    "occupied",
+    `This game uses all its ${stateKind}s. Take one out of a LOGIC, then try again.`,
+  );
 }
 
 // ---------- `// @rule` annotation scanning ----------
@@ -1056,6 +1044,9 @@ function normalizeCommand(raw: string): string[] | null {
   return tokens;
 }
 
+/** Words without a meaning of their own: a game that does not know them yet learns to skip them. */
+const SMALL_WORDS = /^(a|an|at|my|of|the|to)$/;
+
 /**
  * Resolve command tokens to retained word text, registering unknown words at
  * the next free id (from 100, skipping 0/1/9999 and every existing id).
@@ -1072,17 +1063,20 @@ function commandWordIds(
   for (let index = 0; index < tokens.length;) {
     const match = matchDictionaryPhrase(tokens, index, dictionary);
     index += match.length;
-    if (match.id === undefined) {
-      while (nextWord <= 65535 && usedIds.has(nextWord)) nextWord++;
-      if (nextWord > 65535) return "exhausted";
-      dictionary.set(match.text, nextWord);
-      usedIds.add(nextWord);
-      const entry = { word: match.text, id: nextWord };
+    let { id } = match;
+    if (id === undefined) {
+      if (SMALL_WORDS.test(match.text)) id = 0;
+      else {
+        while (nextWord <= 65535 && usedIds.has(nextWord)) nextWord++;
+        if (nextWord > 65535) return "exhausted";
+        id = nextWord++;
+      }
+      dictionary.set(match.text, id);
+      const entry = { word: match.text, id };
       entries.push(entry);
       added.push(entry);
-      nextWord++;
     }
-    if (match.id !== 0) retained.push(match.text);
+    if (id !== 0) retained.push(match.text);
   }
   if (retained.length === 0) return "ignored";
   return { retained, added };
@@ -1409,16 +1403,21 @@ function roomSourceOf(env: Env, num: number): RoomSource | GuidedRefusal {
   const doc = env.documents[key];
   if (doc === undefined)
     return refuse(env.kind, env.label, "missing", `There is no room LOGIC ${num}.`, key);
-  if (typeof doc !== "string")
+  // An untouched LOGIC of an imported game takes part as the text that its editor shows.
+  const source =
+    typeof doc === "string"
+      ? doc
+      : projectLogicReader(env.documents, env.profile).exact(key, env.bindings)?.expansion.authored;
+  if (source === undefined)
     return refuse(
       env.kind,
       env.label,
       "custom-code",
-      `LOGIC ${num} is retained native bytes with no source; edit it by hand.`,
+      `Studio cannot read all of LOGIC ${num}, so it cannot add lines there. Choose another room.`,
       key,
     );
   try {
-    return { ok: true, key, source: doc, room: parseRoomSource(doc, env.bindings) };
+    return { ok: true, key, source, room: parseRoomSource(source, env.bindings) };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     return refuse(
@@ -1459,7 +1458,10 @@ function roomTitle(env: Env, num: number, srcFound?: RoomSource): string {
 // ---------- 1. Add room ----------
 
 export interface GuidedAddRoomInput {
-  /** Explicit resource ids; defaults allocate the lowest free id 1..255. */
+  /**
+   * Explicit resource ids; defaults allocate the lowest free id 1..255. The PICTURE takes the
+   * room's number when it is free, as a room script that draws PICTURE v0 expects.
+   */
   readonly logicId?: number;
   readonly pictureId?: number;
   /** Use an existing picture as the room's art. */
@@ -1486,7 +1488,7 @@ export function prepareGuidedAddRoom(ctx: GuidedContext, input: GuidedAddRoomInp
   if (!("id" in logic)) return logic;
   const picture =
     input.existingPicture === undefined
-      ? allocateResourceId(env, "picture", input.pictureId, label, kind)
+      ? allocateResourceId(env, "picture", input.pictureId, label, kind, logic.id)
       : intIn(input.existingPicture, 0, 255) &&
           env.documents[`picture:${input.existingPicture}`] !== undefined
         ? { id: input.existingPicture }
@@ -2003,7 +2005,7 @@ function egoEdits(
         indent.trim() === "" ? insertLinesEdit(source, lineStart, indent, lines) : "shared-line";
     } else insertion = insertAtThenEnd(room, setup.init, lines);
     const legs = insertBeforeFinalReturn(room, EGO_LEGS);
-    if (insertion === "shared-line" || legs === "shared-line")
+    if (insertion === "shared-line")
       return refuse(
         kind,
         label,
@@ -2097,13 +2099,13 @@ function saidSeqConsumes(
   return wi === input.length;
 }
 
-/** Top-level `if`s whose test mentions said(), with their resolved word sequences. */
+/** The `if`s of a list whose test mentions said(), with their resolved word sequences. */
 function commandHandlers(
-  room: ParsedRoom,
+  stmts: readonly Stmt[],
   dictionary: ReadonlyMap<string, number>,
 ): { stmt: IfStmt; seqs: number[][] }[] {
   const handlers: { stmt: IfStmt; seqs: number[][] }[] = [];
-  for (const stmt of room.program) {
+  for (const stmt of stmts) {
     if (stmt.type !== "if") continue;
     const seqs = testConds(stmt.test)
       .filter((cond) => cond.name === "said")
@@ -2156,7 +2158,7 @@ export function prepareGuidedRespondToCommand(
   const { retained, added } = resolved;
   const newSeq = retained.map((text) => dictionary.get(text)!);
 
-  const handlers = commandHandlers(room, dictionary);
+  const handlers = commandHandlers(room.program, dictionary);
   const identical = handlers.filter((handler) =>
     handler.seqs.some(
       (seq) => seq.length === newSeq.length && seq.every((v, i) => v === newSeq[i]),
@@ -2167,6 +2169,18 @@ export function prepareGuidedRespondToCommand(
       saidSeqConsumes(seq, newSeq, env.profile.wordSequenceTailTerminator),
     ),
   );
+
+  // An answer inside another block can come first, when that block runs.
+  const outer = new Set<Stmt>(room.program);
+  const inner = commandHandlers(
+    everyStatement(room.program).filter((stmt) => !outer.has(stmt)),
+    dictionary,
+  ).find(({ seqs }) =>
+    seqs.some((seq) => saidSeqConsumes(seq, newSeq, env.profile.wordSequenceTailTerminator)),
+  );
+  const note = inner && {
+    note: `Line ${lineOf(source, inner.stmt.tok.start - room.base)} can already answer “${retained.join(" ")}”.`,
+  };
 
   const changes: GuidedChange[] = [];
   const previews = new Map<string, { start: number; end: number }[]>();
@@ -2211,12 +2225,20 @@ export function prepareGuidedRespondToCommand(
     const print = only;
     const arg = print.args[0]!;
     const quoted = quoteLogicString(response);
+    // A message that another line shows as well keeps its text.
+    const shared =
+      arg.kind === "m" &&
+      everyStatement(room.program).filter(
+        (stmt) =>
+          stmt.type === "action" &&
+          stmt.args.some((other) => other.kind === "m" && other.index === arg.index),
+      ).length > 1;
     let edit: TextEdit;
-    if (arg.kind === "str") {
-      const span = stmtTokens(room, print).find((t) => t.type === "string") ?? null;
+    if (arg.kind === "str" || shared) {
+      const span = callArgSpan(room, print, 0);
       if (!span)
         return refuse(kind, label, "custom-code", "The reply text is not a plain string.", key);
-      edit = { start: span.start - room.base, end: span.end - room.base, text: quoted };
+      edit = { ...span, text: quoted };
     } else {
       const num = arg.kind === "m" ? arg.index : numRef(arg);
       if (num === null)
@@ -2240,7 +2262,7 @@ export function prepareGuidedRespondToCommand(
     previews.set(key, [{ start: edit.start, end: edit.start + edit.text.length }]);
     texts.set(key, result.text);
     if (added.length > 0) changes.push({ key: "words", content: wordsDocument(entries) });
-    return finish(ctx, env, changes, previews, texts);
+    return { ...finish(ctx, env, changes, previews, texts), ...note };
   }
 
   if (shadowing.length > 0) {
@@ -2261,20 +2283,12 @@ export function prepareGuidedRespondToCommand(
   const said = `said(${retained.map((word) => quoteLogicString(word)).join(", ")})`;
   const handlerLines = [`if (${said}) {`, `  print(${quoteLogicString(response)});`, `}`];
   const inserted = insertBeforeFinalReturn(room, handlerLines);
-  if (inserted === "shared-line" || inserted === null)
-    return refuse(
-      kind,
-      label,
-      "custom-code",
-      "The room's closing `return;` does not stand on its own line; edit the source first.",
-      key,
-    );
   const result = spliceText(source, [inserted]);
   changes.push({ key, content: result.text });
   previews.set(key, [{ start: inserted.start, end: inserted.start + inserted.text.length }]);
   texts.set(key, result.text);
   if (added.length > 0) changes.push({ key: "words", content: wordsDocument(entries) });
-  return finish(ctx, env, changes, previews, texts);
+  return { ...finish(ctx, env, changes, previews, texts), ...note };
 }
 
 // ---------- 4. Connect door ----------
@@ -2417,14 +2431,6 @@ export function prepareGuidedConnectDoor(
 
   const ruleLines = doorRuleLines(srcId, srcLabel, box, input.destination);
   const inserted = insertBeforeFinalReturn(src.room, ruleLines);
-  if (inserted === "shared-line" || inserted === null)
-    return refuse(
-      kind,
-      label,
-      "custom-code",
-      "The room's closing `return;` does not stand on its own line; edit the source first.",
-      src.key,
-    );
   srcEdits.push(inserted);
   // The hero whom the room's start or another door puts in the new one comes in beside it.
   const placed = srcSetup.ok ? everyStatement(srcSetup.setup.init.then) : [];
@@ -2532,14 +2538,6 @@ export function prepareGuidedConnectDoor(
 
       const retLines = doorRuleLines(retId, retLabel, ret.box, input.room);
       const retInsert = insertBeforeFinalReturn(dest.room, retLines);
-      if (retInsert === "shared-line" || retInsert === null)
-        return refuse(
-          kind,
-          label,
-          "custom-code",
-          "The destination's closing `return;` does not stand on its own line; edit the source first.",
-          dest.key,
-        );
       edits.push(retInsert);
       ensureRoomMeta(input.destination).exits[retId] = input.room;
     }
@@ -2833,7 +2831,7 @@ export function prepareGuidedPlaySound(
     }
     if (seq.length === 0)
       return refuse(kind, label, "invalid-input", "The cue command is only filler words.");
-    const handlers = commandHandlers(room, dictionary);
+    const handlers = commandHandlers(room.program, dictionary);
     const matches = handlers.filter((handler) =>
       handler.seqs.some((s) => s.length === seq.length && s.every((v, i) => v === seq[i])),
     );
@@ -3004,14 +3002,6 @@ export function prepareGuidedPlaySound(
     `}`,
   ];
   const completionEdit = insertBeforeFinalReturn(room, completion);
-  if (completionEdit === "shared-line" || completionEdit === null)
-    return refuse(
-      kind,
-      label,
-      "custom-code",
-      "The room's closing `return;` does not stand on its own line; edit the source first.",
-      key,
-    );
   edits.push(completionEdit);
 
   const result = spliceText(source, edits);
@@ -3086,11 +3076,12 @@ function freeScreenObject(env: Env, room: number): number {
   return free;
 }
 
-/** Whether a LOGIC names an object, by its slot or by its own name. */
+/** Whether a LOGIC names an object, by its slot, its plain number or its own name. */
 export function namesItem(source: string, bindings: Bindings, item: number): boolean {
   const words = new Set(source.match(/\w+/g));
   return (
     words.has(`i${item}`) ||
+    new RegExp(`\\b(get|drop|put|has|obj\\.in\\.room)\\(\\s*${item}\\b`).test(source) ||
     Object.entries(bindings).some(
       ([name, binding]) => binding.kind === "inventory" && binding.num === item && words.has(name),
     )
@@ -3164,7 +3155,7 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
     if (!dictionary.has(word)) entries.push({ word, id: dictionary.get(verb)! });
   const { retained } = resolved;
   const sentence = retained.map((word) => dictionary.get(word)!);
-  const earlier = commandHandlers(room, dictionary).find((handler) =>
+  const earlier = commandHandlers(room.program, dictionary).find((handler) =>
     handler.seqs.some((seq) =>
       saidSeqConsumes(seq, sentence, env.profile.wordSequenceTailTerminator),
     ),
@@ -3231,14 +3222,6 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
     `  }`,
     `}`,
   ]);
-  if (inserted === "shared-line")
-    return refuse(
-      kind,
-      label,
-      "custom-code",
-      "The room's closing `return;` does not stand on its own line; edit the source first.",
-      key,
-    );
   const result = spliceText(source, [inserted]);
   const changes: GuidedChange[] = [{ key, content: result.text }];
   if (!lying)

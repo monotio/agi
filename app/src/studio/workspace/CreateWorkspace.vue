@@ -155,6 +155,7 @@ const {
   logicEditors,
   reveal: revealDebug,
   toggleBreakpoint,
+  breakpoints,
   armRun,
 } = useWorkspaceDebug({
   creating: () => props.creating,
@@ -163,6 +164,7 @@ const {
   snapshot: project.snapshot,
   profile: () => profile.value.id,
 });
+updateHooks.breakpoints = breakpoints;
 updateHooks.armRun = armRun;
 updateHooks.debugStopped = () => !!debug.value?.stopped.value;
 const parts = useWorkspaceParts({
@@ -262,10 +264,8 @@ const {
   wordResponse,
   wordChange,
   guidedAction,
-  deleteRoomTests,
-  partRemovalReview,
-  confirmPartRemoval,
   deletePart,
+  removalQuestion,
   roomName,
   add,
   openPart,
@@ -315,9 +315,20 @@ const {
   applyNumber,
 } = numbering;
 const { phoneFrame } = editor;
-watch(phoneFrame, (phone) => {
-  if (phone) editor.partsOpen.value = false;
+watch(phoneFrame, () => {
+  editor.partsOpen.value = false;
 });
+// With no part open, a phone shows the parts to choose from. A new room's name keeps the list open,
+// and a game that stopped has a note under it.
+watch(
+  [() => props.creating && editor.selected.value === undefined, engine.gameStop],
+  ([choosing, stop], [chose]) => {
+    if (!phoneFrame.value || renamingRoom.value !== undefined) return;
+    if (stop) editor.partsOpen.value = false;
+    else if (choosing !== chose) editor.partsOpen.value = choosing;
+  },
+  { immediate: true },
+);
 // A temporary fold never writes the saved dock setting. Opening Parts beside the Agent lasts only while the Agent is open.
 /**
  * The waiting parts to name in the notice. An open choice speaks for itself, so they are named
@@ -629,40 +640,18 @@ onBeforeUnmount(() => {
     </template>
   </UiDialog>
   <UiDialog
-    :open="!!partRemovalReview"
+    :open="!!removalQuestion"
     :title="
-      partRemovalReview?.room === undefined
-        ? `Delete ${documentLabel(partRemovalReview?.key ?? '')}`
-        : 'Delete room'
+      removalQuestion?.room === undefined
+        ? `Delete ${documentLabel(removalQuestion?.key ?? '')}?`
+        : `Delete ${numberedLabel('room', removalQuestion.room, { rooms: allRooms })}?`
     "
+    description="It has edits that your game does not have yet. Undo cannot bring them back after you close or reload this page."
     size="sm"
-    @update:open="
-      (value) => {
-        if (!value) partRemovalReview = undefined;
-      }
-    "
+    @update:open="removalQuestion = undefined"
   >
-    <p v-if="partRemovalReview?.room !== undefined">
-      Delete {{ numberedLabel("room", partRemovalReview.room, { rooms: allRooms }) }}?
-    </p>
-    <label v-if="partRemovalReview?.room !== undefined">
-      <input v-model="deleteRoomTests" type="checkbox" />
-      Also delete tests that use this room<span v-if="partRemovalReview.plan.testCount">
-        ({{ partRemovalReview.plan.testCount }}
-        {{ partRemovalReview.plan.testCount === 1 ? "test" : "tests" }})</span
-      >
-    </label>
-    <p v-if="partRemovalReview?.room !== undefined && !deleteRoomTests">
-      Tests that use this room will fail when run.
-    </p>
-    <p v-if="partRemovalReview?.plan.testNotice">{{ partRemovalReview.plan.testNotice }}</p>
-    <p v-for="message in partRemovalReview?.plan.messages" :key="message">{{ message }}</p>
-    <p v-if="partRemovalReview?.plan.problems.length">
-      These will show as problems until you change them.
-    </p>
-    <p v-for="message in partRemovalReview?.plan.metadata" :key="message">{{ message }}</p>
     <template #footer>
-      <UiButton variant="ghost" @click="partRemovalReview = undefined">Cancel</UiButton>
+      <UiButton variant="ghost" @click="removalQuestion = undefined">Cancel</UiButton>
       <UiButton
         :disabled="editingPaused || actionBusy"
         :title="
@@ -672,7 +661,7 @@ onBeforeUnmount(() => {
               ? 'Wait for the current change to finish.'
               : ''
         "
-        @click="confirmPartRemoval"
+        @click="deletePart(removalQuestion!.key, removalQuestion!.room, true)"
         >Delete</UiButton
       >
     </template>
@@ -916,6 +905,7 @@ onBeforeUnmount(() => {
         :initial-command="guidedCommand"
         :busy="actionBusy || editingPaused"
         :snapshot="guidedSnapshot ?? snapshot"
+        :text
         :profile-id="profile.id"
         :groups
         :thumbnails

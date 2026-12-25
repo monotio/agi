@@ -17,9 +17,11 @@ import { writeResumePointer } from "../saves/resumePointer.ts";
 import { resolveProgressTarget } from "../project/progressBinding.ts";
 import type { EngineState, ModalKind, TextHook } from "./useEngineTypes.ts";
 import type { LogAgentFn } from "../play/useInputController.ts";
+import { gameStoppedText } from "./gameStopped.ts";
 import { createPatchWaiters, createWorkerQueries } from "./workerQueries.ts";
 import { markBehindStorage } from "../project/projectTransaction.ts";
 import type {
+  GameStop,
   WorkerInbound,
   WorkerOutbound,
   WorkerQueryPayload,
@@ -33,8 +35,8 @@ interface WorkerLinkDeps {
   projectClosed?(preservePlayOwnership?: boolean): void;
   playOwnershipRetained?(): void;
   repeatingLogic?(logic: number | null): void;
-  /** The game stopped at a room with no LOGIC, or null once it runs again. */
-  unbuiltRoom?(room: number | null): void;
+  /** The game stands still at a room with no LOGIC or an error, or null once it runs again. */
+  gameStopped?(stop: GameStop | null): void;
   recordingReset?(): void;
   resetScreenState(): void;
   cancelPrompt(): void;
@@ -588,7 +590,7 @@ export function useWorkerLink(options: WorkerLinkOptions) {
         hook.egoX = msg.egoX;
         hook.egoY = msg.egoY;
         if (typeof window !== "undefined") window.__AGI_TEXT__ = hook;
-        deps.unbuiltRoom?.(null);
+        deps.gameStopped?.(null);
         deps.observeCycle?.(msg);
       },
       roomTransition: (msg) => {
@@ -637,14 +639,18 @@ export function useWorkerLink(options: WorkerLinkOptions) {
       },
       error: (msg) => {
         if (deps.handleRecoveryError?.(msg.message)) return;
-        // The screen stays, with a notice that offers the way back.
-        if (msg.unbuiltRoom !== undefined && state.phase === "running" && deps.unbuiltRoom) {
-          deps.unbuiltRoom(msg.unbuiltRoom);
+        // The screen stays, with a notice that offers the way on.
+        const stopped = msg.unbuiltRoom !== undefined || msg.fault !== undefined;
+        if (stopped && state.phase === "running" && deps.gameStopped) {
+          deps.gameStopped(msg);
           return;
         }
+        state.error =
+          state.phase === "running"
+            ? gameStoppedText(msg.message, options.getBootedGame()?.title)
+            : msg.message;
         state.phase = "error";
         state.genesisShowreel = null;
-        state.error = msg.message;
       },
     };
     worker = w;

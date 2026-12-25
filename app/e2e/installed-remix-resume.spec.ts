@@ -7,6 +7,7 @@ import { providerReply } from "../../test/provider-stream.ts";
 import { readGameZip } from "../src/archive/gameZip.ts";
 import { gameRevision } from "../src/project/gameMetadata.ts";
 import {
+  agentAsksFirst,
   configureAi,
   enterCreateMode,
   downloadFromSettings,
@@ -52,6 +53,7 @@ for (const handoff of ["new", "attached", "reversed", "replaced", "cancelled"] a
       );
     });
     await isolateStorage(page);
+    await agentAsksFirst(page);
     await page.goto("/");
     await configureAi(page, { provider: "openai", key: "test-placeholder" });
     let requests = 0;

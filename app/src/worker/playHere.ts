@@ -103,7 +103,7 @@ export function createPlayHere(ctx: WorkerContext) {
       engine.ackPrint();
     ctx.fns.historyEnd("walkthrough");
     ctx.run.input.deferredMovement.length = 0;
-    ctx.run.cycle.unbuiltRoom = null;
+    ctx.run.cycle.stopped = null;
     ctx.fns.markJump();
     // Clear the edge so the transition does not snap ego to a border first.
     engine.vars[2] = 0;

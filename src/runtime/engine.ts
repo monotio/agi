@@ -1234,6 +1234,7 @@ export class Engine {
    */
   private parkedModalWait = false;
   private executionFault: unknown = null;
+  private failedCommand: { error: unknown; logic: number; pc: number } | null = null;
   /**
    * Passes that ran their post-logic tail — the controlled-cycle completion
    * witness. Session-local and never serialized; it rises only at the end of
@@ -1522,6 +1523,11 @@ export class Engine {
     if (!issued || issued.consumed || issued.generation !== this.previewSerial) return false;
     if (!issued.staged) return issued.terminal?.status === "unchanged";
     return this.previewDynamicBlock(issued.staged) === null;
+  }
+
+  /** Whether this plan goes in at this moment; a message or a key wait may stand open. */
+  previewGoesInNow(plan: PreviewUpdatePlan): boolean {
+    return this.updateBoundary(true) && this.previewKeepsMoment(plan);
   }
 
   /** Whether this plan needs room entry instead of an in-place commit, without consuming it. */
@@ -2751,6 +2757,11 @@ export class Engine {
    */
   get repeatingLogic(): number | null {
     return this.unendingPassWaiting() ? this.repeatLogic : null;
+  }
+
+  /** The error that ended a LOGIC's pass, with the LOGIC and the byte of the command it met. */
+  get logicFault(): Readonly<{ error: unknown; logic: number; pc: number }> | null {
+    return this.failedCommand;
   }
 
   /** A sound plays on, so the pass may be waiting for its flag. */
@@ -7786,13 +7797,13 @@ export class Engine {
         this.operationCause !== null
       )
         wait.cause = { type: "instruction", boundary: this.operationCause };
-      if (
-        this.executionArmed &&
-        !(wait instanceof RoomChange) &&
-        !(wait instanceof ContinuationAbort)
-      ) {
-        this.executionFault = wait;
-        this.pendingLogic = frames;
+      if (!(wait instanceof RoomChange) && !(wait instanceof ContinuationAbort)) {
+        const frame = frames.at(-1);
+        if (frame) this.failedCommand = { error: wait, logic: frame.logic, pc: frame.pc };
+        if (this.executionArmed) {
+          this.executionFault = wait;
+          this.pendingLogic = frames;
+        }
       }
       throw wait;
     } finally {

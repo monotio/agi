@@ -39,6 +39,39 @@ export function runningPosition(
     line: entry.authored.slice(0, chosen.start - entry.authoredStart).split("\n").length,
   };
 }
+type Image = NonNullable<ProjectSnapshot["lastAdmissibleBuild"]>;
+function readBuild(
+  image: Image,
+  profileId: ProfileId,
+  sources: Record<string, string>,
+  bindings: ReturnType<typeof readBindingsDocument>,
+): Build {
+  const files = Object.fromEntries(image.files());
+  return readableBuild(captureProjectBuild({ files, profileId, sources, bindings }));
+}
+function imageText(image: Image) {
+  const documents = image.documents();
+  return {
+    documents,
+    bindings:
+      typeof documents["bindings"] === "string" ? readBindingsDocument(documents["bindings"]) : {},
+    sources: Object.fromEntries(
+      Object.entries(documents)
+        .filter(([key, text]) => key.startsWith("logic:") && typeof text === "string")
+        .map(([key, text]) => [key.slice(6), text as string]),
+    ),
+  };
+}
+/** The line of the updated game's LOGIC that holds the command at this byte. */
+export function imageLine(
+  image: Image,
+  profile: ProfileId,
+  logic: number,
+  pc: number,
+): number | undefined {
+  const { sources, bindings } = imageText(image);
+  return runningPosition(readBuild(image, profile, sources, bindings), logic, pc)?.line;
+}
 /** The line a breakpoint on a line without a statement of its own belongs to. */
 function statementLine(build: Build | null, logic: number, line: number): number | undefined {
   const entry = build?.logics.find((row) => row.num === logic);
@@ -70,8 +103,13 @@ export function createWorkspaceDebug(input: {
   reveal(position: { logic: number; line: number }): void;
   stopped(): void;
   current?(): boolean;
-  /** This LOGIC has a breakpoint that must wait for the next run. */
+  /** This LOGIC has an edit that is not in the game yet. */
   waits?(logic: number): boolean;
+  /**
+   * "taken": a game test recording or History has the game, and attaching would disturb it.
+   * "updating": an Update is on its way. "behind": the page's changes need a restart first.
+   */
+  game?(): "taken" | "updating" | "behind" | undefined;
   breakpoints?: readonly DebugBreakpointSpec[];
   disabled?: boolean;
   remember?(breakpoints: readonly DebugBreakpointSpec[], disabled: boolean): void;
@@ -105,9 +143,12 @@ export function createWorkspaceDebug(input: {
   });
   let revision = 0;
   let watchSerial = 0;
-  let pendingBuildId: string | undefined;
-  let pendingSources: Record<string, string> | undefined;
-  let disposed = false;
+  /** The build that the game reported, until the page has it too. */
+  let pending: { buildId: string; sources?: Record<string, string> } | undefined;
+  /** An Update and restart takes every breakpoint along; Stop lets go of the game. */
+  let phase: "following" | "arming" | "released" = "following";
+  /** The breakpoints whose lines are lines of the running build, also below a newer text. */
+  const held = new WeakSet<DebugBreakpointSpec>();
   const position = computed(() => {
     const location = input.link.stopped.value?.location;
     return location && build.value?.identity.buildId === input.link.stopped.value?.buildId
@@ -127,43 +168,39 @@ export function createWorkspaceDebug(input: {
   function capture(override?: Record<string, string>): void {
     const image = input.snapshot()?.lastAdmissibleBuild;
     if (!image) throw new Error("Build the project before debugging.");
-    const documents = image.documents();
-    bindings.value =
-      typeof documents["bindings"] === "string" ? readBindingsDocument(documents["bindings"]) : {};
-    sources.value =
-      override ??
-      Object.fromEntries(
-        Object.entries(documents)
-          .filter(([key, text]) => key.startsWith("logic:") && typeof text === "string")
-          .map(([key, text]) => [key.slice(6), text as string]),
-      );
-    logicText.value = projectLogicReader(documents, PROFILES[input.profile()]).text;
-    build.value = readableBuild(
-      captureProjectBuild({
-        files: Object.fromEntries(image.files()),
-        profileId: input.profile(),
-        sources: sources.value,
-        bindings: bindings.value,
-      }),
-    );
+    const text = imageText(image);
+    bindings.value = text.bindings;
+    sources.value = override ?? text.sources;
+    logicText.value = projectLogicReader(text.documents, PROFILES[input.profile()]).text;
+    build.value = readBuild(image, input.profile(), sources.value, bindings.value);
+    pending = undefined;
   }
   /** The text that the running LOGIC came from, or reads back as. */
   function runningSource(logic: number): string | undefined {
     return build.value?.logics.find((row) => row.num === logic)?.authored;
   }
+  /** After an Update the page reads the build that the game runs, as soon as it has it. */
+  function adopt(): void {
+    if (!pending || input.snapshot()?.lastAdmissibleBuild?.identity.buildId !== pending.buildId)
+      return;
+    capture(pending.sources);
+    const at = position.value;
+    if (at) input.reveal(at);
+  }
   async function configure(): Promise<void> {
-    await letGo();
-    if (!state.epoch) return;
+    const sent = ready();
+    const arming = phase === "arming";
     const reply = await input.link.query("debugConfigure", {
       epoch: state.epoch,
       revision: ++revision,
-      breakpoints: state.breakpoints.map((point) => ({
+      breakpoints: sent.map((point) => ({
         ...point,
         enabled: point.enabled && !state.breakpointsDisabled,
       })),
     });
     state.statuses = [...reply.breakpoints];
-    if (settle()) await configure();
+    if (!arming) for (const point of sent) held.add(point);
+    if (settle()) dirty = true;
   }
   /**
    * Each dot stands where the game stops, also when nothing runs at the cursor. The game knows
@@ -175,7 +212,7 @@ export function createWorkspaceDebug(input: {
     for (const point of state.breakpoints) {
       const { column, ...place } = point;
       const binding = state.statuses.find((row) => row.id === point.id)?.binding;
-      const reason = binding?.bound === false && !input.waits?.(point.logic) ? binding.reason : "";
+      const reason = binding?.bound === false && !newer(point.logic) ? binding.reason : "";
       let line = point.line;
       if (reason === "non-executable-line")
         line = statementLine(build.value, point.logic, line) ?? line;
@@ -192,16 +229,7 @@ export function createWorkspaceDebug(input: {
     input.remember?.(state.breakpoints, state.breakpointsDisabled);
     return true;
   }
-  let starting: Promise<void> | undefined;
-  function start(): Promise<void> {
-    return (starting ??= attach().finally(() => {
-      starting = undefined;
-    }));
-  }
   async function attach(): Promise<void> {
-    await letGo();
-    if (input.current?.() === false) return;
-    if (state.epoch) return;
     capture();
     const values = Object.fromEntries(
       Object.entries(bindings.value).filter(([, binding]) =>
@@ -213,13 +241,8 @@ export function createWorkspaceDebug(input: {
       sourceBindings: bindings.value,
       bindings: values,
     });
-    if (disposed || input.current?.() === false) {
-      await input.link.query("debugDetach", { epoch: reply.epoch });
-      return;
-    }
     state.epoch = reply.epoch;
-    revision = 0;
-    await configure();
+    dirty = true;
   }
   async function resume(action: DebugResumeAction): Promise<void> {
     const stop = input.link.stopped.value;
@@ -233,36 +256,75 @@ export function createWorkspaceDebug(input: {
       throw error;
     }
     // The last breakpoint may have gone while the game was paused.
-    if (action === "continue") await arm();
+    if (action === "continue" && !wanted()) await sync();
   }
-  let leaving: Promise<unknown> | undefined;
+  /** Holds until the next Update, restart or changed breakpoint. */
   async function stop(): Promise<void> {
-    if (!state.epoch) return;
-    await (leaving ??= input.link.query("debugDetach", { epoch: state.epoch }).finally(() => {
-      leaving = undefined;
-    }));
+    phase = "released";
+    await sync();
   }
-  /** A run that is being let go of refuses breakpoints, so they wait and go to the next one. */
-  async function letGo(): Promise<void> {
-    await leaving?.catch(() => {});
+  /** The screen shows a newer text of this LOGIC than the game runs. */
+  function newer(logic: number): boolean {
+    const running = state.epoch ? runningSource(logic) : undefined;
+    const shown = input.snapshot()?.read(`logic:${logic}`)?.content;
+    return !!input.waits?.(logic) || (!!running && shown !== undefined && shown !== running);
+  }
+  /** A breakpoint on a line that the game does not have starts with the Update that brings it. */
+  function ready(): DebugBreakpointSpec[] {
+    return state.breakpoints.filter(
+      (point) => phase === "arming" || held.has(point) || !newer(point.logic),
+    );
+  }
+  const here = () => input.current?.() !== false && phase !== "released";
+  const wanted = () => here() && !state.breakpointsDisabled && ready().some((row) => row.enabled);
+  let dirty = false;
+  let syncing: Promise<void> | undefined;
+  /** Brings the running game to the breakpoints on the screen, whatever it had before. */
+  function sync(): Promise<void> {
+    dirty = true;
+    return (syncing ??= bring());
+  }
+  async function bring(): Promise<void> {
+    // `syncing` holds this loop before it can end.
+    await Promise.resolve();
+    let refused: unknown;
+    while (dirty) {
+      dirty = false;
+      refused = undefined;
+      try {
+        adopt();
+        if (state.epoch) {
+          if (here()) await configure();
+          const paused = here() && (!!input.link.stopped.value || state.stepping);
+          // Without the debugger, play is recorded in History again.
+          if (!wanted() && (!paused || phase === "arming"))
+            await input.link.query("debugDetach", { epoch: state.epoch });
+        } else if (wanted() && input.game?.() !== "taken") await attach();
+      } catch (error) {
+        // The game may have changed underneath. The page hears of that, and asks again.
+        refused = error;
+      }
+    }
+    syncing = undefined;
+    if (refused) throw refused;
+    state.error = "";
   }
   function report(error: unknown): void {
     state.error = error instanceof Error ? error.message : String(error);
   }
-  let waiting = false;
-  /** Breakpoints act on the game that runs now. Without any, play is recorded in History again. */
-  async function arm(): Promise<void> {
-    const wanted = () => !state.breakpointsDisabled && state.breakpoints.some((p) => p.enabled);
-    waiting = state.breakpoints.some((point) => point.enabled && input.waits?.(point.logic));
-    if (waiting) return;
-    if (wanted()) await start();
-    if (!wanted() && !input.link.stopped.value && !state.stepping) await stop();
+  /** During an Update, or before a restart that the page asks for, the game cannot agree yet. */
+  function reportRefusal(error: unknown): void {
+    if (!input.game?.()) report(error);
   }
-  /** The breakpoint is set; reading a large game for it must not hold up the next one. */
-  function armSoon(): void {
-    void arm().catch(report);
+  /** The dots change at once, and the game follows them. */
+  async function change(): Promise<void> {
+    input.remember?.(state.breakpoints, state.breakpointsDisabled);
+    state.error = "";
+    if (phase === "released") phase = "following";
+    await sync().catch(reportRefusal);
   }
-  async function toggle(logic: number, line: number, column?: number): Promise<void> {
+  /** `running`: the line was chosen in the text that the game runs. */
+  async function toggle(logic: number, line: number, column?: number, running = false) {
     const id = `${logic}:${line}`;
     const previous = state.breakpoints;
     state.breakpoints = previous.some((row) => row.id === id)
@@ -278,14 +340,9 @@ export function createWorkspaceDebug(input: {
             enabled: true,
           },
         ];
-    try {
-      await configure();
-      input.remember?.(state.breakpoints, state.breakpointsDisabled);
-      armSoon();
-    } catch (error) {
-      state.breakpoints = previous;
-      throw error;
-    }
+    const added = state.breakpoints.find((row) => row.id === id);
+    if (added && running) held.add(added);
+    await change();
   }
   function valueText(value: DebugValue | undefined): string {
     return value === undefined ? "" : String(value);
@@ -317,8 +374,9 @@ export function createWorkspaceDebug(input: {
       state.stepping = false;
       state.epoch = event.epoch;
       state.statuses = [...event.breakpoints];
-      pendingBuildId = event.buildId;
-      pendingSources = event.sources;
+      pending = event.buildId === build.value?.identity.buildId ? undefined : event;
+      if (phase === "arming") for (const point of state.breakpoints) held.add(point);
+      void sync().catch(() => {});
     }
     if (event.type === "debugStopped") {
       state.stepping = false;
@@ -331,29 +389,18 @@ export function createWorkspaceDebug(input: {
       void evaluateWatches();
     }
   });
-  let running: Promise<void> | undefined;
-  async function perform(operation: () => Promise<void>): Promise<void> {
+  /** Drops the operation while another goes on: a held F10 must not pile up steps. */
+  async function run(operation: () => Promise<void>): Promise<void> {
+    if (state.busy) return;
     state.busy = true;
     state.error = "";
     try {
       await operation();
     } catch (error) {
-      state.error = String(error instanceof Error ? error.message : error);
+      report(error);
     } finally {
       state.busy = false;
     }
-  }
-  /** Drops the operation while another goes on: a held F10 must not pile up steps. */
-  async function run(operation: () => Promise<void>): Promise<void> {
-    if (running || disposed) return;
-    await (running = perform(operation).finally(() => {
-      running = undefined;
-    }));
-  }
-  /** Waits for its turn instead: each breakpoint that is set or cleared counts. */
-  async function runNext(operation: () => Promise<void>): Promise<void> {
-    while (running) await running;
-    await run(operation);
   }
   return {
     state,
@@ -363,38 +410,25 @@ export function createWorkspaceDebug(input: {
     bindings,
     usedValues,
     stopped: input.link.stopped,
-    refresh(): void {
-      if (waiting) armSoon();
-      if (
-        !pendingBuildId ||
-        input.snapshot()?.lastAdmissibleBuild?.identity.buildId !== pendingBuildId
-      )
-        return;
-      capture(pendingSources);
-      pendingBuildId = undefined;
-      pendingSources = undefined;
-      const at = position.value;
-      if (at) input.reveal(at);
-      if (settle()) void configure().catch(report);
+    /** The page or its game changed; `updated`: a new text, or Create opened again. */
+    refresh(updated = true): void {
+      if (phase === "arming" ? input.game?.() !== "updating" : updated) phase = "following";
+      void sync().catch(reportRefusal);
     },
-    start,
+    /** The run that an Update starts has every breakpoint from its first instruction. */
+    async start(): Promise<void> {
+      phase = "arming";
+      // The Update goes on without them; `refresh` tells why when it is over.
+      await sync().catch(() => {});
+    },
     resume,
     stop,
     toggle,
     async setDisabled(disabled: boolean): Promise<void> {
-      const previous = state.breakpointsDisabled;
       state.breakpointsDisabled = disabled;
-      try {
-        await configure();
-        input.remember?.(state.breakpoints, disabled);
-        armSoon();
-      } catch (error) {
-        state.breakpointsDisabled = previous;
-        throw error;
-      }
+      await change();
     },
     run,
-    runNext,
     framePosition(frame: ExecutionBoundary["frames"][number]) {
       return runningPosition(build.value, frame.logic, frame.pc);
     },
@@ -445,7 +479,6 @@ export function createWorkspaceDebug(input: {
       await evaluateWatches();
     },
     dispose() {
-      disposed = true;
       unsubscribe();
       void stop().catch(() => {});
     },

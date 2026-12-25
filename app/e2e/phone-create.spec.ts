@@ -163,6 +163,28 @@ for (const size of [UPRIGHT[0], SIDEWAYS])
   test.describe(`${size.width}×${size.height} @phone`, () => {
     test.use({ viewport: size });
 
+    test("Create shows the parts to choose from while none is open", async ({ page }) => {
+      await openStarter(page);
+      const parts = page.getByTestId("parts-list");
+      const toggle = page.getByTestId("workspace-parts");
+      await expect(parts).toBeVisible();
+      await page.getByTestId("part-notes").tap();
+      await expect(page.getByLabel("Game notes", { exact: true })).toBeVisible();
+      await expect(parts).toBeHidden();
+      // It does not come back over an open part.
+      await page.getByRole("button", { name: "Game", exact: true }).tap();
+      await expect(parts).toBeHidden();
+      await page.reload();
+      await expect(page.getByLabel("Game notes", { exact: true })).toBeVisible();
+      await expect(parts).toBeHidden();
+      await page.getByTestId("project-tab-close-notes").tap();
+      await expect(parts).toBeVisible();
+      // Put away, it leaves the game in sight.
+      await toggle.tap();
+      await expect(parts).toBeHidden();
+      await expect(page.locator(".game-surface:visible").first()).toBeInViewport();
+    });
+
     test("a door is drawn from the picture's bottom edge, with Done and Cancel under it", async ({
       page,
     }) => {
@@ -244,7 +266,6 @@ test.describe("every action", () => {
     await play.tap();
     const height = (await page.locator(".play-bar").boundingBox())!.height;
     await page.getByRole("radio", { name: "Create", exact: true }).tap();
-    await page.getByTestId("workspace-parts").tap();
     await page.getByRole("button", { name: "Add an object", exact: true }).tap();
     const waiting = page.getByTestId("workspace-pending");
     await expect(waiting).toBeVisible();

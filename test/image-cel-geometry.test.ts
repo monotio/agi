@@ -69,12 +69,37 @@ test("finding cels keeps edited boxes and replaces only untouched suggestions", 
   const next = mergeCelSuggestions([box("old"), edited], [box("new"), box("overlap", 22)]);
   assert.deepEqual(
     next.map((f) => f.id),
-    ["new", "edited"],
+    ["edited", "new"],
   );
-  assert.equal(next[1], edited);
+  assert.equal(next[0], edited);
+});
+test("a found cel is left out only where an edited box already marks its figure", () => {
+  const at = (id: string, x: number, width: number, extra = {}) => ({
+    ...box(id),
+    region: { x, y: 0, width, height: 12 },
+    ...extra,
+  });
+  const ids = (edited: CelBox[], found: CelBox[]) =>
+    mergeCelSuggestions(edited, found).map((f) => f.id);
+  const left = at("left", 0, 9, { edited: true });
+  const right = at("right", 10, 9, { edited: true });
+  assert.deepEqual(ids([left], [at("neighbour", 7, 9)]), ["left", "neighbour"]);
+  assert.deepEqual(ids([left], [at("same", 2, 9)]), ["left"]);
+  assert.deepEqual(ids([left, right], [at("both figures", 0, 19)]), ["left", "right"]);
+});
+test("a found cel joins the edited boxes' shared size only when it has that size", () => {
+  const edited = { ...box("edited"), edited: true, linked: true };
+  const found = [
+    { ...box("same", 10), linked: true },
+    { ...box("other", 20), linked: true, region: { x: 20, y: 0, width: 9, height: 12 } },
+  ];
   assert.deepEqual(
-    mergeCelSuggestions([edited], [box("new")], true).map((f) => f.id),
-    ["new"],
+    mergeCelSuggestions([edited], found).map((f) => f.linked),
+    [true, true, false],
+  );
+  assert.deepEqual(
+    mergeCelSuggestions([], found).map((f) => f.linked),
+    [true, true],
   );
 });
 
@@ -82,10 +107,6 @@ test("figures with uneven tops keep left-to-right order within each row", () => 
   const boxes = [box("c", 20, 2), box("a", 0, 5), box("b", 10, 3), box("d", 0, 18)];
   assert.deepEqual(
     orderCelBoxes(boxes).map((f) => f.id),
-    ["a", "b", "c", "d"],
-  );
-  assert.deepEqual(
-    mergeCelSuggestions([], boxes, true).map((f) => f.id),
     ["a", "b", "c", "d"],
   );
   assert.deepEqual(

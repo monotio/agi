@@ -86,7 +86,7 @@ const {
   readOldTimeline,
   currentGame,
 } = engine;
-const { aiSettingsUnavailable, openAiSettings } = useAiSettings();
+const { openAiSettings } = useAiSettings();
 const bridge = useShellBridge();
 const shell = useShell();
 const workspaceEditor = useWorkspaceEditor();
@@ -122,14 +122,11 @@ bridge.openSettings = toggleSettings;
 /** The Help guide's "Show me" actions this screen can perform right now. */
 const studios = useStudioLauncher();
 const helpActions = computed<HelpActionKind[]>(() => {
-  if (state.phase !== "running")
-    return aiSettingsUnavailable.value
-      ? ["create", "add-game"]
-      : ["ai-settings", "create", "add-game"];
+  if (state.phase !== "running") return ["ai-settings", "create", "add-game"];
   const actions: HelpActionKind[] = ["controls", "map"];
   if (!state.powerUp.busy && !state.historyView.active) actions.push("hint");
   if (!state.powerUp.busy && shell.createAvailable.value) actions.push("remix");
-  if (!aiSettingsUnavailable.value) actions.push("ai-settings");
+  actions.push("ai-settings");
   if (studios.available.value) actions.push("lessons");
   return actions;
 });
@@ -141,7 +138,10 @@ const helpActions = computed<HelpActionKind[]>(() => {
  */
 const helpLessons = shallowRef<LessonSet | undefined>();
 let helpLessonsAsked = 0;
-function openHelp(section?: string, topic?: string): void {
+function openHelp(
+  section = shell.mode.value === "create" ? "creating" : "playing",
+  topic?: string,
+): void {
   const game = state.phase === "running" ? currentGame() : null;
   const release =
     game && !game.installed
@@ -596,7 +596,9 @@ async function onRecordSave(): Promise<void> {
         <p>Discard and exit removes pending edits and unsaved play progress.</p>
       </template>
       <div class="notice-actions">
+        <!-- A game that was never saved has no place to save to, so Retry cannot help it. -->
         <UiButton
+          v-if="!neverSaved"
           variant="primary"
           size="sm"
           data-testid="eject-retry"
@@ -606,6 +608,7 @@ async function onRecordSave(): Promise<void> {
           {{ ejectBusy ? "Saving…" : "Retry" }}
         </UiButton>
         <UiButton
+          :variant="neverSaved ? 'primary' : 'secondary'"
           size="sm"
           data-testid="eject-download-project"
           :disabled="exportBusy"

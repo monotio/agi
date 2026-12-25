@@ -59,12 +59,7 @@ export interface ViewRefusal {
 }
 
 export type ViewOutcome =
-  | {
-      readonly ok: true;
-      /** Loops split from a shared data block by this edit (copy-on-write). */
-      readonly isolated: readonly number[];
-    }
-  | { readonly ok: false; readonly refusal: ViewRefusal };
+  { readonly ok: true } | { readonly ok: false; readonly refusal: ViewRefusal };
 
 /** An edit and the loops it may change (validateViewEdit's `targetLoops`). */
 export interface ViewChange {
@@ -73,7 +68,11 @@ export interface ViewChange {
   readonly targets: readonly number[] | undefined;
 }
 
-type Candidate = { readonly document: ViewDocument; readonly isolated: readonly number[] };
+type Candidate = {
+  readonly document: ViewDocument;
+  /** Loops split from a shared data block by this edit (copy-on-write). */
+  readonly isolated: readonly number[];
+};
 
 export function useViewDraft(options: {
   readonly base: MaybeRefOrGetter<ViewDraftBase>;
@@ -157,7 +156,7 @@ export function useViewDraft(options: {
   function accept(candidate: Candidate): ViewOutcome {
     refusal.value = null;
     isolated.value = candidate.isolated;
-    return { ok: true, isolated: candidate.isolated };
+    return { ok: true };
   }
 
   /** One edit, one undo step. */
@@ -239,7 +238,7 @@ export function useViewDraft(options: {
 
   /** Preview the change from the gesture's start; a refusal snaps the preview back. */
   function moveGesture(change: ViewChange): ViewOutcome {
-    if (!gestureBase) return { ok: true, isolated: [] };
+    if (!gestureBase) return { ok: true };
     const candidate = evaluate(gestureBase, change);
     if (refused(candidate)) {
       preview.value = null;
@@ -247,7 +246,7 @@ export function useViewDraft(options: {
     }
     preview.value = candidate.document;
     refusal.value = null;
-    return { ok: true, isolated: candidate.isolated };
+    return { ok: true };
   }
 
   /** Close the gesture with `change`: one undo step, or back to where it started. */
@@ -255,12 +254,12 @@ export function useViewDraft(options: {
     const start = gestureBase;
     gestureBase = null;
     preview.value = null;
-    if (!gesturing.value || !start) return { ok: true, isolated: [] };
+    if (!gesturing.value || !start) return { ok: true };
     const candidate = change === null ? null : evaluate(start, change);
     if (candidate === null || refused(candidate)) {
       const back = cancelViewGesture(history.value, document.value);
       if (back.ok) history.value = back.history;
-      return candidate === null ? { ok: true, isolated: [] } : refuse(candidate);
+      return candidate === null ? { ok: true } : refuse(candidate);
     }
     const recorded = recordViewEdit(history.value, label, start, candidate.document);
     history.value = commit(recorded.ok ? recorded.history : history.value);

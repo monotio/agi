@@ -24,7 +24,6 @@ for (const [width, height] of [
     const bar = page.getByTestId("workspace-game-bar");
     if (width <= 600) {
       // The phone shows the game on its Game tab once a part is open.
-      await page.getByTestId("workspace-parts").click();
       await page.getByTestId("part-room:1:picture:1").click();
       await page.getByRole("button", { name: "Game", exact: true }).click();
     }

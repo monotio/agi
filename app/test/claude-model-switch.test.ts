@@ -3,13 +3,17 @@
  * and after Claude declines a request.
  */
 import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
+import { beforeEach, test, type TestContext } from "node:test";
 import { createAgentSessionState } from "../../src/agent/agentState.ts";
 import { AgentSession } from "../src/agent/agentSession.ts";
 import { createWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
 import { providerSse } from "../../test/provider-stream.ts";
 import { finish, openGame, write } from "./agentTaskFixture.ts";
 import { waitUntil } from "./async.ts";
+import { useAutoApply } from "../src/settings/autoApply.ts";
+
+// The creator turned "Apply changes automatically" off, so a change waits for Apply.
+beforeEach(() => useAutoApply().setEnabled(false));
 
 interface Block {
   readonly type: string;

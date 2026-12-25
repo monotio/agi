@@ -49,7 +49,7 @@ async function deleteRoom(page: Page): Promise<void> {
     .locator("..")
     .getByRole("button", { name: /^Actions for / })
     .click();
-  await page.getByRole("menuitem", { name: "Delete room…", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Delete room", exact: true }).click();
 }
 async function shot(page: Page, name: string): Promise<void> {
   const folder = process.env["AGI_QA_SHOTS"];
@@ -125,15 +125,6 @@ for (const [width, height] of [
       })
       .click();
     await deleteRoom(page);
-    const dialog = page.getByRole("dialog", { name: "Delete room", exact: true });
-    await expect(dialog).toBeVisible();
-    await shot(page, `delete-dialog-${width}`);
-    await expect.soft(dialog).toContainText("Delete Lake?");
-    await expect
-      .soft(dialog.getByRole("checkbox", { name: /Also delete tests/ }))
-      .toHaveAccessibleName("Also delete tests that use this room (1 test)");
-    if (width === 390) await dialog.getByRole("checkbox", { name: /Also delete tests/ }).uncheck();
-    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
     if (width === 1440) {
       // Remove the doorway too, so only the deleted return point is at issue.
       await page.evaluate(async (source) => {
@@ -143,7 +134,7 @@ for (const [width, height] of [
         await session.stage([{ key: "logic:1", content: source }]);
       }, roomOneSource);
     }
-    if (width !== 390) await expect(page.getByTestId("record-result")).toBeHidden();
+    await expect(page.getByTestId("record-result")).toBeHidden();
     await shot(page, `restart-label-${width}`);
     await expect(page.getByTestId("workspace-update")).toHaveAccessibleName(
       "Update and restart from the beginning",

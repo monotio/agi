@@ -2,7 +2,7 @@ import { ensureDebugController } from "../src/worker/debugLoader.ts";
 import { replayHistorySegment } from "./worker-ctx.ts";
 import type { HistorySegment } from "../../src/agent/history.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { createContainer, openContainer } from "../../src/container/container.ts";
 import { buildSound } from "../../src/sound/build.ts";
 import { decodeTextRows } from "../src/project/gameTypes.ts";
@@ -1011,6 +1011,108 @@ test("Debug still stops at the first instruction when the active room is deleted
       "Debug stops the replacement before its first instruction",
     );
     assert.equal(f.ctx.run.rng.word, 1234, "the launch keeps its explicit seed");
+  } finally {
+    f.session.dispose();
+    f.ctx.fns.stopTimers();
+  }
+});
+
+/** Let the game play on its own timers, which tell the page when it stops. */
+function timed(t: TestContext, ctx: Awaited<ReturnType<typeof fixture>>["ctx"]) {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let now = 10_000;
+  ctx.ports.now = () => now;
+  return () => {
+    ctx.fns.startTimers();
+    now += 1_000;
+    t.mock.timers.tick(1_000);
+  };
+}
+
+test("an Update whose room stops at its first command has still updated the game", async (t) => {
+  const f = await fixture(
+    "stops-at-entry",
+    { "logic:0": "if (equaln(v0,0)) { new.room(1); } call.v(v0); return;", "logic:1": "return;" },
+    false,
+    { progressMode: "create" },
+  );
+  try {
+    const source = "if (isset(f5)) { random(77,77,v201); load.pic(v201); } return;";
+    const result = await f.session.update([{ key: "logic:1", content: source }], true, { room: 1 });
+    assert.equal(result.status, "committed");
+    assert.equal(f.session.model.capture().read("logic:1")?.content, source);
+    timed(t, f.ctx)();
+    const stops = f.messages.filter((message) => message.type === "error");
+    assert.deepEqual(
+      stops.map((message) => message.type === "error" && message.fault?.logic),
+      [1],
+    );
+  } finally {
+    f.session.dispose();
+    f.ctx.fns.stopTimers();
+  }
+});
+
+for (const way of ["Update", "Update and restart", "Undo", "a change from the Agent"] as const)
+  test(`a game that stopped on an error starts its room again by itself when ${way} mends it`, async (t) => {
+    const good = "if (isset(f5)) { increment(v83); } increment(v84); return;";
+    const f = await fixture(
+      `mended-by-${way.toLowerCase().replaceAll(" ", "-")}`,
+      { "logic:0": "if (equaln(v0,0)) { new.room(1); } call.v(v0); return;", "logic:1": good },
+      false,
+      { progressMode: "create" },
+    );
+    const play = timed(t, f.ctx);
+    try {
+      const bad = good.replace("increment(v84);", "random(77,77,v201); load.pic(v201);");
+      assert.equal((await f.edit("logic:1", bad)).status, "committed");
+      play();
+      const stops = () => f.messages.filter((message) => message.type === "error").length;
+      assert.equal(stops(), 1);
+      assert.ok(f.ctx.run.cycle.stopped);
+
+      const result =
+        way === "Undo"
+          ? await f.session.undo()
+          : way === "a change from the Agent"
+            ? await f.edit("logic:1", good)
+            : await f.session.update([{ key: "logic:1", content: good }], way !== "Update", {
+                room: 1,
+              });
+      assert.equal(result?.status, "committed");
+      play();
+      assert.equal(f.ctx.run.cycle.stopped, null);
+      assert.equal(stops(), 1, "the game plays on");
+      assert.ok(f.ctx.run.engine!.vars[84]! > 0);
+    } finally {
+      f.session.dispose();
+      f.ctx.fns.stopTimers();
+    }
+  });
+
+test("a game that stopped at a room nobody has made goes in once a change makes it, and other changes save", async (t) => {
+  const f = await fixture(
+    "made-later",
+    {
+      "logic:0": "if (equaln(v0,0)) { new.room(1); } call.v(v0); return;",
+      "logic:1": "if (isset(f200)) { assignn(v200,5); new.room.v(v200); } return;",
+    },
+    false,
+    { progressMode: "create" },
+  );
+  const play = timed(t, f.ctx);
+  try {
+    f.ctx.run.engine!.flags[200] = 1;
+    play();
+    assert.equal(f.ctx.run.cycle.stopped?.unbuiltRoom, 5);
+    assert.equal((await f.edit("logic:7", "return;")).status, "committed");
+    play();
+    assert.equal(f.ctx.run.cycle.stopped?.unbuiltRoom, 5);
+    assert.equal((await f.edit("logic:5", "increment(v84); return;")).status, "committed");
+    play();
+    assert.equal(f.ctx.run.cycle.stopped, null);
+    assert.equal(f.ctx.run.engine!.vars[0], 5);
+    assert.ok(f.ctx.run.engine!.vars[84]! > 0);
   } finally {
     f.session.dispose();
     f.ctx.fns.stopTimers();

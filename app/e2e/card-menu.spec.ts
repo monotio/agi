@@ -19,8 +19,7 @@ import {
   waitForAutosaveAfter,
   waitForRoom,
 } from "./engineProbe.ts";
-
-test.use({ keepDetectedProfileOption: false });
+import { openParts } from "./workspaceShared.ts";
 
 /**
  * The game card's play split button and ⋯ menu (S6). The primary button
@@ -48,9 +47,10 @@ async function seedOwnedGame(
   key: string,
   title: string,
   imported = true,
+  colour = 1,
 ): Promise<void> {
   const game = createContainer();
-  game.putResource("picture", 1, new Uint8Array([0xf0, 1, 0xf8, 0, 0, 0xff]));
+  game.putResource("picture", 1, new Uint8Array([0xf0, colour, 0xf8, 0, 0, 0xff]));
   game.putResource(
     "logic",
     0,
@@ -122,10 +122,8 @@ test("an owned game without progress has one Play button and the flat ⋯ menu",
     "aria-checked",
     "true",
   );
-  const parts = page.getByTestId("parts-list");
-  if (page.viewportSize()!.width <= 600 && !(await parts.isVisible()))
-    await page.getByTestId("workspace-parts").click();
-  await expect(parts).toBeVisible();
+  await expect(page.getByTestId("workspace-editor")).toBeVisible();
+  await openParts(page);
 });
 
 test("a person's own game shows its first room and Edit, which opens Create", async ({ page }) => {
@@ -374,7 +372,7 @@ test("a new game downloads under its own name, with no note about its starting c
   await expect(inGame).toBeVisible();
   // The scan runs after the dialog opens: give a wrong note time to show.
   await observe(page, 20);
-  await expect(inGame.getByTestId("export-scan-incomplete")).toHaveCount(0);
+  await expect(inGame.getByTestId("export-work-in-progress")).toHaveCount(0);
   await inGame.getByTestId("download-cancel").click();
   await page.getByTestId("btn-exit").click();
   const card = savedGameCard(page, "Who? Me: the quest");
@@ -385,7 +383,7 @@ test("a new game downloads under its own name, with no note about its starting c
     await page.setViewportSize({ width, height });
     const dialog = await openGameDownload(page, card);
     await observe(page, 20);
-    await expect(dialog.getByTestId("export-scan-incomplete")).toHaveCount(0);
+    await expect(dialog.getByTestId("export-work-in-progress")).toHaveCount(0);
     await page.screenshot({
       animations: "disabled",
       scale: "css",
@@ -496,4 +494,63 @@ test("Home's main button continues the game used last, also one made but never p
   // A change to the played game is using it, too.
   await seedOwnedGame(page, "given", "Given");
   await expect(button).toHaveText("Continue Given");
+});
+
+test("Home continues a person's own game that was played and then changed", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const button = page.getByTestId("intro-primary");
+  const hero = page.getByTestId("home-continue");
+  await seedOwnedGame(page, "changed", "Changed", false);
+  const card = savedGameCard(page, "Changed");
+  await card.getByTestId("btn-resume-cached").click();
+  await expect(page.getByTestId("input-line")).toBeVisible();
+  await waitForAutosaveAfter(page, 0);
+  await page.getByTestId("btn-exit").click();
+  await expect(button).toHaveText("Continue Changed");
+  await expect(hero.getByText("Autosaved")).toBeVisible();
+
+  await seedOwnedGame(page, "changed", "Changed", false, 4);
+  await expect(button).toHaveText("Continue Changed");
+  await expect(hero).toContainText("Edited just now");
+  // Both cards show the game as it is now, not the screen that was played.
+  await expect(hero.getByRole("img", { name: "Changed, first room" })).toBeVisible();
+  await expect(card).toContainText("Updated · starts fresh");
+  await expect(card.getByRole("img", { name: "Changed, first room" })).toBeVisible();
+  await reviewShot(page, "home-continue-changed-1280");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await reviewShot(page, "home-continue-changed-390");
+  await button.click();
+  await expect(page.getByRole("radio", { name: "Create", exact: true })).toBeChecked();
+});
+
+test("a Project file opened in another browser is the person's own game, with Edit", async ({
+  page,
+  browser,
+}) => {
+  await page.getByTestId("create-adventure-toggle").click();
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByTestId("local-create-title").fill("Moved house");
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await waitForRoom(page, 1);
+  await page.getByTestId("btn-exit").click();
+  const dialog = await openGameDownload(page, savedGameCard(page, "Moved house"));
+  const downloading = page.waitForEvent("download");
+  await dialog.getByTestId("download-library-game").click();
+  const file = (await (await downloading).path())!;
+
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  try {
+    const other = await context.newPage();
+    await other.goto(page.url());
+    await other.getByTestId("game-zip-input").setInputFiles(file);
+    const card = savedGameCard(other, "Moved house");
+    await expect(card).toContainText("Yours");
+    await expect(other.getByTestId("intro-primary")).toHaveText("Continue Moved house");
+    await other.screenshot({ path: test.info().outputPath("project-file-1280.png") });
+    await card.getByTestId("edit-own-game").click();
+    await expect(other.getByRole("radio", { name: "Create", exact: true })).toBeChecked();
+    await waitForRoom(other, 1);
+  } finally {
+    await context.close();
+  }
 });

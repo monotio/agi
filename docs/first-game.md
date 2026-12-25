@@ -29,9 +29,9 @@ runs beside it.
 - **VIEWS** are things that move, like your hero.
 - **OBJECTS** are things to carry. **WORDS** are the words the game understands.
 
-On a phone, the first button at the bottom opens and closes the list. **Edit** and **Game** at the
-top switch between your work and the running game. Use the arrows under the game to walk, and
-**Type** to write.
+On a phone, the list is open until you choose a part, and the first button at the bottom opens and
+closes it. **Edit** and **Game** at the top switch between your work and the running game. Use the
+arrows under the game to walk, and **Type** to write.
 
 **Try it:** click the game, press an arrow key to walk, and press it again to stop. Type `look` and
 press Enter. Press Enter again to close the message.
@@ -174,7 +174,9 @@ game** on the first page opens them.
 - Put something in a room for the player to see and take. **Add → Thing to pick up** makes the
   object and its drawing.
 - The [LOGIC cookbook](logic-cookbook.md) has points, timers, traps and more.
-- Open **hero_view** under **VIEWS** and use the **Pencil** to give your hero a hat.
+- Give your hero a new shirt. Open **hero_view** under **VIEWS**, choose **Recolour** and click the
+  shirt. Pick a colour beside **To**, choose **Whole view** and click **Recolour**. Then click the
+  lit button in the top bar.
 - Click **Saved** in the top bar to open **History**, which has every earlier version of your game.
 - The [Create guide](create.md) describes every editor, and the
   [LOGIC reference](logic-language.md) lists every command.

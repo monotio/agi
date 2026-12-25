@@ -1,6 +1,6 @@
 /** Remove key: the work that waits is kept, and no request leaves with the removed key. */
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import { AgentSession } from "../src/agent/agentSession.ts";
 import { createWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
 import { pauseActions } from "../src/agent/agentTaskPresentation.ts";
@@ -20,6 +20,10 @@ import {
   write,
   type Provider,
 } from "./agentTaskFixture.ts";
+import { useAutoApply } from "../src/settings/autoApply.ts";
+
+// The creator turned "Apply changes automatically" off, so a change waits for Apply.
+beforeEach(() => useAutoApply().setEnabled(false));
 
 const LOOK = 'if (said("look")) { print("A bright room."); }\nreturn;';
 const MISSING = {

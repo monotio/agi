@@ -2,7 +2,6 @@
 import { openContainer } from "../container/container.ts";
 import { PROFILES } from "../runtime/profile.ts";
 import type { captureProjectBuild } from "./projectBuild.ts";
-import { compileProjectLogic } from "./projectLogic.ts";
 import { projectLogicReader } from "./projectLogicText.ts";
 
 type CapturedBuild = ReturnType<typeof captureProjectBuild>;
@@ -21,32 +20,18 @@ export function readableBuild(build: CapturedBuild): CapturedBuild {
     const payload = openContainer(files, { profile }).getResource("logic", num);
     const words = files.get("WORDS.TOK");
     if (!payload) return {};
-    const reader = projectLogicReader(
+    const text = projectLogicReader(
       { [`logic:${num}`]: payload, ...(words ? { words } : {}) },
       profile,
-    );
-    try {
-      const authored = reader.text(`logic:${num}`)!;
-      const { assembly, expansion } = compileProjectLogic(authored, {
-        profile,
-        dictionary: reader.dictionary(),
-        bindings: {},
-        sourceMap: true,
-      });
-      if (
-        assembly.payload.length !== payload.length ||
-        assembly.payload.some((byte, index) => byte !== payload[index])
-      )
-        return {};
-      return {
-        authored,
-        authoredStart: expansion.authoredStart,
-        ...(assembly.sourceMap ? { sourceMap: assembly.sourceMap } : {}),
-      };
-    } catch {
-      // Its bytes still run and stop; the debugger names the byte.
-      return {};
-    }
+    ).exact(`logic:${num}`);
+    // Without its text a LOGIC still runs and stops; the debugger names the byte.
+    if (!text) return {};
+    const { assembly, expansion } = text;
+    return {
+      authored: expansion.authored,
+      authoredStart: expansion.authoredStart,
+      ...(assembly.sourceMap ? { sourceMap: assembly.sourceMap } : {}),
+    };
   }
   function readable(logic: CapturedLogic): CapturedLogic {
     let text: Partial<CapturedLogic> | undefined;

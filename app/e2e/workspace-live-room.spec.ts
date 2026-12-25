@@ -1,5 +1,6 @@
 import { test, expect } from "./test.ts";
 import {
+  agentAsksFirst,
   configureAi,
   isolateStorage,
   openCreateAdventure,
@@ -17,6 +18,7 @@ test("Update and agent approval work after walking into a live-built room", asyn
   browserName,
 }) => {
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "stub" });
   await openCreateAdventure(page);

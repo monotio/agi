@@ -455,8 +455,6 @@ for (const viewport of [
   }) => {
     await page.setViewportSize(viewport);
     await start(page);
-    if (viewport.width < 600)
-      await page.getByRole("button", { name: "Parts", exact: true }).click();
     await page.getByTestId("part-room:1:picture:1").click();
     await page.getByRole("button", { name: "Generate", exact: true }).click();
     await expect(page.getByTestId("generate-prompt")).toBeVisible();
@@ -486,8 +484,6 @@ for (const viewport of [
   }) => {
     await page.setViewportSize(viewport);
     await start(page);
-    if (viewport.width < 600)
-      await page.getByRole("button", { name: "Parts", exact: true }).click();
     await page.getByTestId("part-view:0").click();
     await page.getByRole("button", { name: "Make cels from an image", exact: true }).click();
     await upload(page);

@@ -465,7 +465,8 @@ function liveEngine(opts: {
       files: opts.files,
       words: opts.words ?? [],
       progressTarget: opts.target,
-      historyLifetime: null,
+      // A saved game keeps the lifetime it was stored in, also after its removal.
+      historyLifetime: opts.target?.kind === "project" ? opts.target.bodyEpoch : null,
       ...(opts.parent ? { parent: opts.parent } : {}),
       ...(opts.installed
         ? { folder: opts.installed.folder, hash: opts.installed.hash, alias: opts.installed.alias }
@@ -510,7 +511,11 @@ function liveEngine(opts: {
     flushAutosave: opts.flush ?? (() => Promise.resolve(true)),
     exportCurrentGame: () =>
       Promise.resolve({
-        data,
+        data: {
+          ...data,
+          ...(game.booted as { files: Record<string, Uint8Array>; title: string }),
+          projectId,
+        },
         progressKey: opts.target?.locator ?? projectId,
         progressTarget: "exportTarget" in opts ? opts.exportTarget : opts.target,
         notes: [],
@@ -1107,10 +1112,10 @@ test("a stored download refuses when the body is recreated while it prepares", a
   cleanup.later(() => removeProjectWithProgress(recreated, []));
   await running;
   assert.equal(downloads.length, 0, "no archive ships for a body that no longer exists");
-  assert.notEqual(lib.exportRefusal.value, "");
+  assert.equal(lib.exportRefusal.value, "Download failed: The saved project was removed.");
 });
 
-test("a stored download refuses when the native revision moves while it prepares", async (t) => {
+test("a stored download starts again when its game changes meanwhile, and holds only the new version", async (t) => {
   const cleanup = cleanupAfter(t);
   installLocalStorage(t);
   const { downloads } = installDownloads(t);
@@ -1140,8 +1145,10 @@ test("a stored download refuses when the native revision moves while it prepares
   // archive assembled from the earlier read is not this body anymore.
   assert.equal(await updateAuthoredGameFiles(id, other), true);
   await running;
-  assert.equal(downloads.length, 0);
-  assert.notEqual(lib.exportRefusal.value, "");
+  assert.equal(downloads.length, 1);
+  assert.equal(lib.exportRefusal.value, "");
+  const opened = await readGameZip(await downloads[0]!.bytes());
+  assert.equal(await gameRevision(opened.files), await gameRevision(other));
 });
 
 test("a removed stored body refuses the private download instead of exporting a standIn", async (t) => {
@@ -1381,7 +1388,7 @@ test("a stored download refuses when the body is recreated during ZIP entry coll
   held.release();
   await running;
   assert.equal(downloads.length, 0, "an archive for a replaced body never reaches the click");
-  assert.notEqual(lib.exportRefusal.value, "");
+  assert.equal(lib.exportRefusal.value, "Download failed: The saved project was removed.");
 });
 
 test("an installed game's download carries only its own locator's records and its real progress entry", async (t) => {
@@ -1588,51 +1595,94 @@ test("a live download won't use a replacement runtime's sidecars after collectin
   const lib = library(engine);
   await lib.onExportAgiZip(true, "project");
   assert.equal(downloads.length, 0);
-  assert.match(lib.exportRefusal.value, /game changed during download/i);
+  assert.match(lib.exportRefusal.value, /The game closed before its download was ready/);
 });
 
-test("a live download refuses when the runtime moves during ZIP entry collection", async (t) => {
+for (const [what, now] of [
+  ["restarts", { title: "Restarted" }],
+  ["closes", null],
+] as const)
+  test(`a live download ${now ? "starts again" : "says so"} when its game ${what} during ZIP entry collection`, async (t) => {
+    const cleanup = cleanupAfter(t);
+    installLocalStorage(t);
+    const { downloads } = installDownloads(t);
+    const { files } = gameContainer();
+    const image = checkpointImage(files);
+    const id = testProjectId("live-move");
+    assert.equal(
+      await saveAuthoredGame(id, {
+        title: "Live saved",
+        provider: "stub",
+        model: "offline-stub",
+        files,
+        words: [],
+      }),
+      true,
+    );
+    const stored = await loadAuthoredGameWithHistoryLifetime(id);
+    assert.ok(stored !== null && stored.lifetime !== null);
+    const target = projectProgressTarget(id, computeResourceRevision(files), stored.lifetime);
+    assert.ok(target !== null);
+    cleanup.later(() => removeProjectWithProgress(target, []));
+
+    const { engine, game } = liveEngine({
+      files,
+      image,
+      target,
+      projectId: id,
+      generation: stored.data.generation ?? 0,
+    });
+    const moved = game.booted;
+    const lib = library(engine);
+    const held = holdArchiveWriter();
+    const running = lib.onExportAgiZip(true, "project");
+    await held.held();
+    // The same binding fields on a fresh object is still a different runtime —
+    // DTO equality never substitutes for the booted reference.
+    game.booted = now && { ...(moved as object), ...now };
+    held.release();
+    await running;
+    if (now) {
+      assert.equal(downloads.length, 1);
+      assert.equal(lib.exportRefusal.value, "");
+      assert.equal((await readGameZip(await downloads[0]!.bytes())).title, now.title);
+    } else {
+      assert.equal(downloads.length, 0);
+      assert.equal(
+        lib.exportRefusal.value,
+        "Download failed: The game closed before its download was ready. Open it, then download again.",
+      );
+    }
+  });
+
+test("a download of a game that never stops changing says so after three tries", async (t) => {
   const cleanup = cleanupAfter(t);
   installLocalStorage(t);
   const { downloads } = installDownloads(t);
   const { files } = gameContainer();
-  const image = checkpointImage(files);
-  const id = testProjectId("live-move");
-  assert.equal(
-    await saveAuthoredGame(id, {
-      title: "Live saved",
-      provider: "stub",
-      model: "offline-stub",
-      files,
-      words: [],
-    }),
-    true,
-  );
-  const stored = await loadAuthoredGameWithHistoryLifetime(id);
-  assert.ok(stored !== null && stored.lifetime !== null);
-  const target = projectProgressTarget(id, computeResourceRevision(files), stored.lifetime);
+  const id = testProjectId("live-restless");
+  assert.equal(await saveAuthoredGame(id, { title: "Restless", files, words: [] }), true);
+  const target = await bindSavedProgressTarget(id);
   assert.ok(target !== null);
   cleanup.later(() => removeProjectWithProgress(target, []));
-
-  const { engine, game } = liveEngine({
-    files,
-    image,
-    target,
-    projectId: id,
-    generation: stored.data.generation ?? 0,
-  });
-  const moved = game.booted;
+  const { engine, game } = liveEngine({ files, image: checkpointImage(files), target });
+  const exportFiles = engine.exportCurrentGame;
+  let tries = 0;
+  engine.exportCurrentGame = async (...args) => {
+    const result = await exportFiles(...args);
+    tries++;
+    game.booted = { ...game.booted };
+    return result;
+  };
   const lib = library(engine);
-  const held = holdArchiveWriter();
-  const running = lib.onExportAgiZip(true, "project");
-  await held.held();
-  // The same binding fields on a fresh object is still a different runtime —
-  // DTO equality never substitutes for the booted reference.
-  game.booted = { ...(moved as object) };
-  held.release();
-  await running;
+  await lib.onExportAgiZip(true, "project");
+  assert.equal(tries, 3);
   assert.equal(downloads.length, 0);
-  assert.notEqual(lib.exportRefusal.value, "");
+  assert.equal(
+    lib.exportRefusal.value,
+    "Download failed: The game kept changing. Wait until its changes are saved, then download again.",
+  );
+  assert.equal(lib.exportBusy.value, false);
 });
 
 test("a live download refuses when the worker answers for another binding", async (t) => {
@@ -1874,7 +1924,7 @@ test("a live progress entry is omitted with a named cause when the runtime boote
 });
 
 for (const change of ["native revision", "interpreter profile"] as const) {
-  test(`an in-place live ${change} during ZIP preparation refuses the captured download`, async (t) => {
+  test(`an in-place live ${change} during ZIP preparation starts the download again`, async (t) => {
     const cleanup = cleanupAfter(t);
     installLocalStorage(t);
     const { downloads } = installDownloads(t);
@@ -1901,8 +1951,8 @@ for (const change of ["native revision", "interpreter profile"] as const) {
     t.after(held.release);
     const running = lib.onExportAgiZip(true, "project");
     await held.held();
+    const next = gameContainer("load.pic(v0); draw.pic(v0); show.pic(); v1 = 7; return;");
     if (change === "native revision") {
-      const next = gameContainer("load.pic(v0); draw.pic(v0); show.pic(); v1 = 7; return;");
       await updateBootedResources(captured as BootedGame, next.files);
     } else {
       engine.state.profile = "2.917";
@@ -1915,8 +1965,11 @@ for (const change of ["native revision", "interpreter profile"] as const) {
     );
     held.release();
     await running;
-    assert.equal(downloads.length, 0, "an outdated live offer never reaches the anchor click");
-    assert.notEqual(lib.exportRefusal.value, "");
+    assert.equal(downloads.length, 1, "an outdated live offer never reaches the anchor click");
+    const opened = await readGameZip(await downloads[0]!.bytes());
+    if (change === "native revision")
+      assert.equal(await gameRevision(opened.files), await gameRevision(next.files));
+    else assert.equal(opened.profile, "2.917");
   });
 }
 
@@ -2033,6 +2086,11 @@ for (const scenario of ["removed stored owner", "blocked stored owner"] as const
     assert.equal(opened.map, undefined);
     assert.equal(opened.history, undefined);
     assert.ok(opened.backupWarning);
+    if (scenario === "removed stored owner")
+      assert.match(
+        lib.exportRefusal.value,
+        /Saved play positions, the map and saved play history were removed with the project\./,
+      );
   });
 }
 

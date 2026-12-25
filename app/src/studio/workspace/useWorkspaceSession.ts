@@ -54,6 +54,7 @@ export interface WorkspaceSessionHooks {
     entry: { room: number; beginning: boolean; fromMyGame: boolean; state?: Launch } | undefined,
     current: () => boolean,
   ) => Promise<void>;
+  breakpoints?: () => boolean;
   armRun?: (current: () => boolean) => Promise<void>;
   revealProblem?: (problem: ProjectEditDiagnostic) => void;
   debugStopped?: () => boolean;
@@ -803,7 +804,8 @@ export function useWorkspaceSession(input: {
       return;
     }
     buildErrorLocation.value = undefined;
-    const room = editor.actionRoom.value;
+    // A start from the beginning needs no room.
+    const room = editor.actionRoom.value ?? (launchOverride ? 0 : undefined);
     const roomName = editor.actionRoomName.value;
     const launchId = editor.selectedLaunch.value;
     const beginning =
@@ -826,7 +828,9 @@ export function useWorkspaceSession(input: {
           owner.pendingRestart ||
           pendingParts.changes(snapshot.value, owner.drafts().changes()).length
         );
-      if (starts) {
+      // The new LOGIC gets its breakpoints first, and the old one must not stop at them.
+      const arms = starts || updateHooks.breakpoints?.() === true;
+      if (arms) {
         pause = await engine.acquireRuntimePauseLease("debugLaunch");
         requireConnection(active);
       }
@@ -845,9 +849,7 @@ export function useWorkspaceSession(input: {
         room === undefined
           ? undefined
           : { room, ...(state ? { state } : {}), beginning, fromMyGame };
-      // Attaching the debugger ends a test recording, and a room that goes on may be recorded.
-      const attached = editor.debugging.value || engine.state.recording.active;
-      if ((starts || !attached) && updateHooks.armRun) {
+      if (arms && updateHooks.armRun) {
         await updateHooks.armRun(() => ownsConnection(active) && !editingPaused.value);
         requireConnection(active);
         if (editingPaused.value) return;
@@ -1273,20 +1275,27 @@ export function useWorkspaceSession(input: {
       return previous;
     return { allowMissingRooms, launch };
   });
-  const diagnostics = computed(() => {
-    void snapshot.value;
-    void optimistic.value;
+  /** The problems of the game with its unsaved edits, and without the part `removed`. */
+  function problems(removed?: string) {
     if (!session) return [];
+    const changes = pendingParts.changes(snapshot.value, session.drafts().changes());
     return prepareProjectEdit({
       model: session.model,
       proposal: session.model.propose(
         session.model.capture(),
         "Check working image",
-        pendingParts.changes(snapshot.value, session.drafts().changes()),
+        removed === undefined
+          ? changes
+          : [...changes.filter(({ key }) => key !== removed), { key: removed, content: null }],
       ),
       profileId: profile.value.id,
       policy: diagnosticPolicy.value,
     }).diagnostics;
+  }
+  const diagnostics = computed(() => {
+    void snapshot.value;
+    void optimistic.value;
+    return problems();
   });
   watch(
     diagnostics,
@@ -1518,6 +1527,7 @@ export function useWorkspaceSession(input: {
     workingDocuments,
     textTables,
     diagnostics,
+    problems,
     roomGeneration,
     content,
     native,

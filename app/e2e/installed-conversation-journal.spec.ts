@@ -3,7 +3,7 @@ import { assembleLogic } from "../../src/logic/assembler.ts";
 import { providerReply } from "../../test/provider-stream.ts";
 import { gameRevision } from "../src/project/gameMetadata.ts";
 import { configureAi, isolateStorage, textHook } from "./engineProbe.ts";
-import { expect, keepDetectedProfile, test } from "./test.ts";
+import { expect, test } from "./test.ts";
 
 const ANSWER = "The well holds a silver key.";
 
@@ -84,7 +84,6 @@ test("an installed game's answer is back after its tab closes before the save co
   await page.close();
 
   const reopened = await context.newPage();
-  await keepDetectedProfile(reopened);
   await reopened.goto("/");
   // Page close precedes the lock manager's cleanup; wait for the closed tab's ownership to end.
   await reopened.waitForFunction(async () =>

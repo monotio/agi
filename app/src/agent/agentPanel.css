@@ -33,7 +33,6 @@
   min-width: 0;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-pill);
@@ -58,13 +57,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.agent-panel__status-mode {
-  flex: none;
-  padding-left: var(--space-1);
-  border-left: 1px solid var(--hairline-strong);
-  font-weight: var(--weight-semibold);
-  color: var(--action);
 }
 .agent-panel__model,
 .agent-panel__context button,

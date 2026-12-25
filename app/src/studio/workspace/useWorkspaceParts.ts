@@ -8,14 +8,10 @@ import { namesItem } from "../../../../src/authoring/guidedProject.ts";
 import { lineOf } from "../../../../src/authoring/guidedSource.ts";
 import { computed, onScopeDispose, onWatcherCleanup, ref, shallowRef, watch } from "vue";
 import { readBindingsDocument } from "../../../../src/authoring/projectDocuments.ts";
-import { diffProjectDocuments } from "../../../../src/authoring/projectContent.ts";
-import type { ProjectChange } from "../../../../src/authoring/projectContent.ts";
 import type { ProjectEditDiagnostic } from "../../../../src/authoring/projectEdit.ts";
 import { preparePartDraftRemoval } from "../../project/projectPartDrafts.ts";
 import { createWorkspaceResourceUses } from "./workspaceResourceUses.ts";
 import { occupiedProjectNumbers } from "../../../../src/authoring/projectRenumber.ts";
-import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
-import type { ProjectSession } from "../../project/projectSession.ts";
 import { workspaceParts, workspaceOpenParts } from "../host/workspaceParts.ts";
 import { roomPictureUse } from "../../../../src/agent/roomPictures.ts";
 import { useNodeThumbs } from "../../world/nodeThumbs.ts";
@@ -32,7 +28,12 @@ import {
 } from "./stateBindings.ts";
 import type { AgiProfile } from "../../../../src/runtime/profile.ts";
 import type { EngineApi } from "../../engine/engineContext.ts";
-import type { createWorkspaceEditor, WorkspaceOpenIntent } from "../../shell/workspaceEditor.ts";
+import {
+  readSavedTabs,
+  tabsStorageKey,
+  type createWorkspaceEditor,
+  type WorkspaceOpenIntent,
+} from "../../shell/workspaceEditor.ts";
 import type { CreateWorkspace } from "../../shell/useCreateWorkspace.ts";
 import type { useWorkspaceSession } from "./useWorkspaceSession.ts";
 
@@ -74,22 +75,11 @@ export function useWorkspaceParts(input: {
     revision,
     madeRoomArt,
     buildErrorLocation,
+    diagnostics,
+    problems,
   } = project;
-  const deleteRoomTests = ref(true);
-  const partRemovalReview = shallowRef<{
-    owner: ProjectSession;
-    snapshot: ProjectSnapshot;
-    key: string;
-    room?: number;
-    plan: ReturnType<typeof preparePartDraftRemoval>;
-  }>();
-  watch(
-    project.session,
-    () => {
-      partRemovalReview.value = undefined;
-    },
-    { flush: "sync" },
-  );
+  const removalQuestion = shallowRef<{ key: string; room: number | undefined }>();
+  watch(session, () => (removalQuestion.value = undefined), { flush: "sync" });
   const roomHint = shallowRef<{ key: string; room: number }>();
   function openPart(key: string, room?: number, intent?: WorkspaceOpenIntent): void {
     roomHint.value = room === undefined ? undefined : { key, room };
@@ -140,7 +130,7 @@ export function useWorkspaceParts(input: {
     ([, creating]) => {
       const project = engine.currentGame()?.projectId;
       if (!creating || !project) return;
-      const storageKey = `monotio_agi.workspaceTabs.${project}`;
+      const storageKey = tabsStorageKey(project);
       if (tabsProject === storageKey) return;
       tabsProject = storageKey;
       const rename = localStorage.getItem(`monotio_agi.workspaceRename.${project}`);
@@ -163,12 +153,7 @@ export function useWorkspaceParts(input: {
         return;
       }
       try {
-        const saved = JSON.parse(
-          sessionStorage.getItem(storageKey) ?? localStorage.getItem(storageKey) ?? "null",
-        ) as {
-          tabs?: string[];
-          selected?: string;
-        } | null;
+        const saved = readSavedTabs(project);
         for (const key of saved?.tabs ?? [])
           if (!editor.tabs.value.includes(key)) editor.tabs.value.push(key);
         for (const key of editor.tabs.value)
@@ -476,9 +461,11 @@ export function useWorkspaceParts(input: {
       registered ??
       (key.includes(":")
         ? native(key)?.length
-        : ["words", "inventory", "notes", "bindings"].includes(key)
-          ? text(key)?.length
-          : undefined);
+        : key === "words" || key === "inventory"
+          ? project.container.value?.files.get(key === "words" ? "WORDS.TOK" : "OBJECT")?.length
+          : ["notes", "bindings"].includes(key)
+            ? text(key)?.length
+            : undefined);
     return [
       size === undefined
         ? ""
@@ -785,95 +772,44 @@ export function useWorkspaceParts(input: {
     return added;
   }
 
-  async function deletePart(key: string, room?: number): Promise<void> {
-    const review = partRemovalReview.value;
+  /**
+   * Delete a part, and with a room its own metadata and tests, as one step that Undo brings back.
+   * Undo steps end with the page, so a room or a used part asks first when it holds edits that the
+   * game does not have yet: nothing could return those after a reload.
+   */
+  async function deletePart(key: string, room?: number, confirmed = false): Promise<void> {
+    removalQuestion.value = undefined;
     const active = getConnection();
-    if (!active || editingPaused.value || actionBusy.value) {
-      partRemovalReview.value = undefined;
-      return;
-    }
-    const { owner } = active;
-    let changes: readonly ProjectChange[] | undefined;
+    if (!active || editingPaused.value || actionBusy.value) return;
     const finish = beginAction(active);
     try {
       await flushWriteBuffers(active);
-      if (!ownsConnection(active) || editingPaused.value) {
-        if (partRemovalReview.value === review) partRemovalReview.value = undefined;
+      if (!ownsConnection(active) || editingPaused.value) return;
+      const captured = active.owner.workingSnapshot();
+      if (!captured.read(key)) return;
+      if (
+        !confirmed &&
+        optimistic.value[key] !== undefined &&
+        (room !== undefined || problems(key).length > diagnostics.value.length)
+      ) {
+        removalQuestion.value = { key, room };
         return;
       }
-      const captured = owner.workingSnapshot();
-      if (!captured.read(key)) {
-        if (partRemovalReview.value === review) partRemovalReview.value = undefined;
-        return;
-      }
-      const plan = preparePartDraftRemoval(captured, key, profile.value, room);
-      if (room !== undefined || plan.problems.length) {
-        deleteRoomTests.value = true;
-        partRemovalReview.value = {
-          owner,
-          snapshot: captured,
-          key,
-          ...(room === undefined ? {} : { room }),
-          plan,
-        };
-      } else changes = plan.changes;
+      const before = diagnostics.value.length;
+      const { changes, testNotice } = preparePartDraftRemoval(captured, key, profile.value, room);
+      active.owner.drafts().stageTransaction(changes);
+      editor.error.value = testNotice;
+      buildErrorLocation.value = undefined;
+      draftChanged(true);
+      const selected = editor.selected.value;
+      if (diagnostics.value.length > before || (selected && deletedParts.value.includes(selected)))
+        openPart("problems");
     } catch (cause) {
       if (!ownsConnection(active)) return;
-      if (partRemovalReview.value === review) partRemovalReview.value = undefined;
       editor.error.value = cause instanceof Error ? cause.message : String(cause);
     } finally {
       finish();
     }
-    if (changes) {
-      try {
-        applyPartRemoval(changes);
-      } catch (cause) {
-        editor.error.value = cause instanceof Error ? cause.message : String(cause);
-      }
-    }
-  }
-  function applyPartRemoval(changes: readonly ProjectChange[]): void {
-    if (!session.value || editingPaused.value || actionBusy.value) {
-      partRemovalReview.value = undefined;
-      return;
-    }
-    session.value?.drafts().stageTransaction(changes);
-    partRemovalReview.value = undefined;
-    editor.error.value = "";
-    buildErrorLocation.value = undefined;
-    draftChanged(true);
-    if (editor.selected.value && deletedParts.value.includes(editor.selected.value))
-      openPart("problems");
-  }
-  async function confirmPartRemoval(): Promise<void> {
-    const review = partRemovalReview.value;
-    if (
-      !session.value ||
-      !review ||
-      session.value !== review.owner ||
-      editingPaused.value ||
-      actionBusy.value
-    ) {
-      partRemovalReview.value = undefined;
-      return;
-    }
-    if (
-      diffProjectDocuments(
-        review.snapshot.documents(),
-        session.value!.workingSnapshot().documents(),
-      ).length
-    ) {
-      await deletePart(review.key, review.room);
-      return;
-    }
-    const plan = preparePartDraftRemoval(
-      review.snapshot,
-      review.key,
-      profile.value,
-      review.room,
-      deleteRoomTests.value,
-    );
-    applyPartRemoval(plan.changes);
   }
   async function add(group: string, option?: string): Promise<void> {
     if (editingPaused.value || actionBusy.value) return;
@@ -1025,10 +961,8 @@ export function useWorkspaceParts(input: {
     wordResponse,
     wordChange,
     guidedAction,
-    deleteRoomTests,
-    partRemovalReview,
     deletePart,
-    confirmPartRemoval,
+    removalQuestion,
     add,
   };
 }

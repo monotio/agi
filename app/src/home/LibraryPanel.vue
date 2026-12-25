@@ -382,7 +382,7 @@ function startCreating(templateId: string): void {
     <CardDetailsDialog />
     <ProfileChoiceDialog
       v-if="profileChoiceState"
-      :key="`${profileChoiceState.mode}:${profileChoiceState.projectId}`"
+      :key="profileChoiceState.projectId"
       :choice="profileChoiceState"
       @save="applyProfileChoice"
       @close="closeProfileChoice"

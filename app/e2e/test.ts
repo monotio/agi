@@ -11,19 +11,6 @@ import { DEADLINES } from "./deadlines.ts";
 const expect = baseExpect.configure({ timeout: DEADLINES.ui });
 
 /**
- * Specs that import synthetic, uncatalogued games meet the interpreter-profile
- * picker before the game can be played. They are not about that choice, so an
- * automatic fixture keeps the detected default whenever the picker blocks an
- * action; e2e/profile-picker.spec.ts exercises the picker itself.
- */
-export async function keepDetectedProfile(page: Page): Promise<void> {
-  const picker = page.getByTestId("profile-picker-dialog");
-  await page.addLocatorHandler(picker, async () => {
-    await picker.getByTestId("profile-picker-keep").click();
-  });
-}
-
-/**
  * After every test the page's pause matches the worker's: a game that is
  * frozen while the bar shows it running, or the reverse, fails the test that
  * left it so. The worker answers a state query after every earlier command,
@@ -69,16 +56,11 @@ export type GpuStageOption = { gpuStage: boolean };
 
 export const test = base.extend<
   {
-    keepDetectedProfile: void;
-    keepDetectedProfileOption: boolean;
     throttle: void;
     pauseAgreement: void;
     flatPictureUnlessStage: void;
   } & GpuStageOption
 >({
-  // A spec about the picker itself, or one whose profile is the subject, sets
-  // `test.use({ keepDetectedProfileOption: false })` to meet the picker as a user would.
-  keepDetectedProfileOption: [true, { scope: "test", option: true }],
   pauseAgreement: [
     async ({ page, browser }, use) => {
       // Every page, the fixture page included, is checked once: just before it
@@ -179,13 +161,6 @@ export const test = base.extend<
       } finally {
         browser.newContext = newContext;
       }
-    },
-    { auto: true },
-  ],
-  keepDetectedProfile: [
-    async ({ page, keepDetectedProfileOption }, use) => {
-      if (keepDetectedProfileOption) await keepDetectedProfile(page);
-      await use();
     },
     { auto: true },
   ],

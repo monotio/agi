@@ -383,6 +383,20 @@ export async function isolateStorage(page: Page): Promise<void> {
   });
 }
 
+/**
+ * This creator turned off "Apply changes automatically", so every Agent change waits for Apply.
+ * Call it after `isolateStorage` and before the page opens.
+ */
+export async function agentAsksFirst(page: Page): Promise<void> {
+  await page.addInitScript((key) => {
+    try {
+      localStorage.setItem(key, localStorage.getItem(key) ?? "off");
+    } catch {
+      /* a page without storage has no setting to keep */
+    }
+  }, "monotio_agi.autoApply");
+}
+
 /** Find one saved-game card by the title visible to the player. */
 export function savedGameCard(page: Page, title: string | RegExp): Locator {
   const titlePattern =
@@ -408,6 +422,19 @@ export async function openSavedGameDetails(card: Locator): Promise<Locator> {
   const dialog = page.locator("dialog[data-testid^='game-details-']");
   await expect(dialog).toBeVisible();
   return dialog;
+}
+
+/** Choose the interpreter a saved game runs under, from its Details, and wait until it is stored. */
+export async function chooseInterpreter(card: Locator, profile: string): Promise<void> {
+  const page = card.page();
+  const details = await openSavedGameDetails(card);
+  await details.getByTestId("interpreter-profile-menu-item").click();
+  await page.getByTestId("profile-picker-select").selectOption(profile);
+  await page.getByTestId("profile-picker-confirm").click();
+  const stored = await openSavedGameDetails(card);
+  await expect(stored).toContainText(`${profile} (set for this game)`);
+  await page.keyboard.press("Escape");
+  await expect(stored).toBeHidden();
 }
 
 /** Open a card's play split-button menu (Resume/Play, Start over, Watch walkthrough). */

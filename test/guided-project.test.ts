@@ -75,6 +75,12 @@ function bindNames(
   );
 }
 
+function twoRooms() {
+  const ws = workspace("starter");
+  mustPrepare(prepareGuidedAddRoom(ws.ctx, { egoView: "hero_view" })).apply();
+  return ws;
+}
+
 describe("guided add room", () => {
   test("allocates the lowest free ids and prepares an ordinary room without touching the draft", () => {
     const { ctx, draft } = workspace("blank");
@@ -136,6 +142,22 @@ if (isset(new_room)) {
       assert.ok(op.affectedKeys.includes("logic:7"));
       op.apply();
       assert.deepEqual(draft.capture().read("tests")?.content, tests);
+    }
+  });
+
+  test("a new room's PICTURE has the room's number when it is free, and else the lowest free one", () => {
+    for (const [taken, picture] of [
+      [[], 4],
+      [[4], 1],
+    ] as const) {
+      const { ctx, draft } = workspace("blank");
+      for (const room of [1, 2, 3]) draft.edit(`logic:${room}`, "return;", 0);
+      for (const num of taken) draft.edit(`picture:${num}`, "end\n", 0);
+      const op = mustPrepare(prepareGuidedAddRoom(ctx, { title: "Cellar" }));
+      assert.deepEqual(op.affectedKeys.filter((key) => /^(logic|picture):/.test(key)).sort(), [
+        "logic:4",
+        `picture:${picture}`,
+      ]);
     }
   });
 
@@ -213,16 +235,19 @@ if (isset(new_room)) {
     assert.deepEqual(bindings.pic_num, { kind: "variable", num: 33 }, "v32 stays with the draft");
   });
 
-  test("refuses when a draft source's variable access is unprovable", () => {
+  test("the picture variable is the highest that no LOGIC names when a draft reaches variables by number", () => {
     const { ctx, draft } = workspace("starter");
-    draft.edit("logic:9", "lindirectn(v40, 3);\nreturn;\n", 0);
+    draft.edit("logic:9", "lindirectn(v40, 3);\nassignn(v255, 1);\nreturn;\n", 0);
+    const op = mustPrepare(prepareGuidedAddRoom(ctx, { title: "Safe room" }));
+    const bindings = JSON.parse(op.changes.find((c) => c.key === "bindings")!.content as string);
+    assert.deepEqual(bindings.pic_num, { kind: "variable", num: 254 });
+  });
+
+  test("a new room waits while another LOGIC has a mistake", () => {
+    const { ctx, draft } = workspace("starter");
+    draft.edit("logic:9", "nonsense(v40, 3);\nreturn;\n", 0);
     const op = prepareGuidedAddRoom(ctx, { title: "Safe room" });
-    assert.equal(op.ok, false);
-    if (!op.ok) {
-      assert.equal(op.code, "custom-code");
-      assert.equal(op.key, "logic:9");
-      assert.match(op.message, /indirect variable access/);
-    }
+    assert.equal(!op.ok && op.message, "LOGIC 9 has a mistake. Fix it, then try again.");
   });
 
   test("a variable binding reservation keeps the picture variable off it", () => {
@@ -460,6 +485,48 @@ describe("guided respond to command", () => {
     assert.match(room, /said\("sing"\)/);
   });
 
+  test("new lines go before the closing return, whatever stands on its line", () => {
+    for (const [before, rest] of [
+      ["", "return;\n"],
+      ["  ", "return; // The end\n"],
+      ["set(f60); ", "return;"],
+      ["set(f60); /* Bye */ ", "return; // The end\n"],
+      ["/* Two\n   lines */ ", "return;\n"],
+      ["done: ", "return;\n"],
+      ['#message 9 "Bye" ', "return;\n"],
+    ] as const) {
+      const { ctx, draft } = twoRooms();
+      const rooms = ["logic:1", "logic:2"].map((key) => {
+        const body = `${docText(draft, key)}// My own note\n`;
+        draft.edit(key, body + before + rest, draft.capture().version(key));
+        return { key, body };
+      });
+      const own = before.trim() === "";
+      const written = (op: PreparedGuidedOperation, key: string, first: string, last: string) => {
+        const source = op.changes.find((change) => change.key === key)!.content as string;
+        const body = rooms.find((room) => room.key === key)!.body;
+        const at = source.indexOf(first);
+        assert.equal(source.slice(0, at), own ? body : `${body}${before}\n`);
+        assert.equal(
+          source.slice(source.lastIndexOf(last) + last.length),
+          (own ? before : "") + rest,
+        );
+      };
+      const reply = prepareGuidedRespondToCommand(ctx, {
+        room: 1,
+        command: "wave",
+        response: "You wave.",
+      });
+      written(mustPrepare(reply), "logic:1", 'if (said("wave"))', 'print("You wave.");\n}\n');
+      const door = prepareGuidedConnectDoor(ctx, {
+        room: 2,
+        destination: 1,
+        box: { x1: 70, y1: 150, x2: 90, y2: 167 },
+      });
+      written(mustPrepare(door), "logic:2", "// @rule door-1", "// @end\n");
+    }
+  });
+
   test("refuses an existing command unless replacement is explicit", () => {
     const { ctx } = workspace("starter");
     const op = prepareGuidedRespondToCommand(ctx, {
@@ -580,12 +647,6 @@ describe("guided respond to command", () => {
 });
 
 describe("guided connect door", () => {
-  function twoRooms() {
-    const ws = workspace("starter");
-    mustPrepare(prepareGuidedAddRoom(ws.ctx, { egoView: "hero_view" })).apply();
-    return ws;
-  }
-
   test("writes an annotated posn/new.room exit and a mirrored return with arrival", () => {
     const { ctx, draft } = twoRooms();
     const op = mustPrepare(

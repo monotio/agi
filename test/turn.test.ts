@@ -231,8 +231,9 @@ test("a killed command leaves the queue, and the next one runs", async () => {
   };
   const node = (code: string) => ["node", "-e", code];
   try {
+    // Late from its first moment, so that the list can say so.
     const first = turn(
-      "--minutes=0.001",
+      "--minutes=0.00001",
       ...node("console.log('up', process.pid); setInterval(() => {}, 1000)"),
     );
     await first.says("up ");
@@ -244,7 +245,10 @@ test("a killed command leaves the queue, and the next one runs", async () => {
     utimesSync(join(folder, "gone.json"), long, long);
     const list = turn();
     assert.equal(await list.ended, 0);
-    assert.match(list.printed(), /^Running: 1\n.*expected: 0.001 min.*setInterval.*\nWaiting: 0$/m);
+    assert.match(
+      list.printed(),
+      /^Running: 1\n.*expected: 0.00001 min.*setInterval.*\nWaiting: 0$/m,
+    );
     const beside = turn("--alone", process.execPath, "scripts/turn.mjs");
     assert.equal(await beside.ended, 0);
     assert.match(beside.printed(), /^Started after.*\nStill running:.*setInterval/m);

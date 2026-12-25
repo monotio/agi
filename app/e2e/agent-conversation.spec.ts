@@ -1,6 +1,7 @@
 import { DEADLINES } from "./deadlines.ts";
 import { test, expect } from "./test.ts";
 import {
+  agentAsksFirst,
   isolateStorage,
   configureAi,
   textHook,
@@ -19,6 +20,7 @@ import type { Page } from "@playwright/test";
 
 async function starter(page: Page) {
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "stub" });
   await page.goto("/#create-adventure");
@@ -33,6 +35,7 @@ test("one Agent keeps the draft across Play, Create, resource selection and clos
 }) => {
   await page.setViewportSize({ width: 1063, height: 815 });
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "stub" });
   await page.goto("/#create-adventure");
@@ -64,7 +67,7 @@ test("one Agent keeps the draft across Play, Create, resource selection and clos
   await page.getByRole("radio", { name: "Create", exact: true }).click();
   await expect(page.getByTestId("workspace-agent")).toHaveAttribute(
     "title",
-    "Ask questions or describe changes to your game. (⌘I)",
+    /^Ask questions or describe changes to your game\. \((⌘I|Ctrl\+I)\)$/,
   );
   await expect(panel).toBeVisible();
   await expect(composer).toHaveValue("Keep this question while I inspect the game");
@@ -141,10 +144,7 @@ for (const width of [1440, 390]) {
     if (width === 390) await openWorkspaceAgent(page);
     await expect(page.getByRole("button", { name: "Undo this", exact: true })).toBeEnabled();
     const boot = await workspaceDocument(page, "logic:0");
-    if (width === 390) {
-      await page.getByTestId("agent-panel-close").click();
-      await page.getByTestId("workspace-parts").click();
-    }
+    if (width === 390) await page.getByTestId("agent-panel-close").click();
     await replaceWorkspaceDocument(page, "logic:0", `${boot}\n// Later human edit\n`);
     if (width === 390) await openWorkspaceAgent(page);
     await page.getByTestId("agent-view-result").click();
@@ -174,6 +174,10 @@ for (const size of [
         Object.defineProperty(navigator, "userAgentData", { get: () => undefined });
       });
       await starter(page);
+      await expect(page.getByTestId("workspace-agent")).toHaveAttribute(
+        "title",
+        `Ask questions or describe changes to your game.${phone ? "" : " (Ctrl+I)"}`,
+      );
       const composer = page.getByTestId("agent-message");
       await composer.fill("Add a welcome sign");
       await page.getByTestId("agent-send").click();
@@ -580,6 +584,7 @@ test("first Agent save failure keeps its owner, draft and retry available @webki
   page,
 }) => {
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "stub" });
   await page.goto("/#create-adventure");

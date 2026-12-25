@@ -14,10 +14,15 @@ import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
 import type { HistoryCommittedPatch } from "../../../src/agent/history.ts";
 import type { HostRequestOp } from "./workerProtocol.ts";
 import type {
+  PreviewUpdateCandidate,
   PreviewUpdatePlan,
   PreviewUpdateResult,
 } from "../../../src/runtime/previewAdmission.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
+import type { RoomLaunchRequest } from "./roomLaunch.ts";
+
+/** The screen edge the hero touches (v2). */
+const V_EDGE = 2;
 
 /** Timeline policy is explicit for every admitted room entry. */
 export function commitRoomReentry(
@@ -36,6 +41,29 @@ export function commitRoomReentry(
     beforeEntry?.();
     ctx.fns.markReenter();
   });
+}
+
+/**
+ * An Update that restarts a room with the game's own state needs no new timeline segment: the
+ * changed image and the room entry are two events it can replay. Anything they cannot tell starts
+ * a segment of its own: chosen flags or items, an attached debugger, a test recording, a game that
+ * stopped, the edge the hero stands at, and an image that does not go in where the game stands.
+ */
+export function restartInSegment(
+  ctx: WorkerContext,
+  engine: Engine,
+  launch: RoomLaunchRequest,
+  image: PreviewUpdateCandidate & { files: ReadonlyMap<string, Uint8Array> },
+): { room: number; plan: PreviewUpdatePlan } | null {
+  const { room } = launch;
+  if (launch.state || launch.beginning || launch.fromMyGame || launch.debug) return null;
+  if (!ctx.run.owner.active || ctx.run.debugger.epoch || ctx.run.recording.recording) return null;
+  if (ctx.run.cycle.stopped) return null;
+  if (engine.vars[V_EDGE] !== 0) return null;
+  const files = openContainer(image.files, { profile: engine.profile });
+  if (!Number.isInteger(room) || files.getResource("logic", room) === null) return null;
+  const plan = engine.preparePreviewUpdate(image, { refit: true });
+  return engine.previewGoesInNow(plan) ? { room, plan } : null;
 }
 
 function beginRoomReentry(ctx: WorkerContext): void {

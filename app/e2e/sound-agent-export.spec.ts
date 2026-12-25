@@ -3,6 +3,7 @@ import type { Download } from "@playwright/test";
 import { providerReply } from "../../test/provider-stream.ts";
 import { expect, test } from "./test.ts";
 import {
+  agentAsksFirst,
   configureAi,
   downloadFromSettings,
   isolateStorage,
@@ -56,6 +57,7 @@ test("approved starter sound downloads a coherent project before and after reloa
     );
   });
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "openai", key: "test-placeholder" });
   await page.goto("/#create-adventure");
