@@ -88,6 +88,14 @@ const FOUND: { readonly rule: string; readonly plan: readonly Step[] }[] = [
       { page: 0, do: "refuse", kind: "values", ms: 100, wait: 900 },
     ],
   },
+  {
+    rule: "an Update keeps what the Agent put in the same LOGIC while the Update got ready",
+    plan: [
+      { page: 0, do: "type", part: "logic:1", place: "bottom", wait: 3000 },
+      { page: 0, do: "update", restart: true, wait: 20 },
+      { page: 0, do: "agent", part: "logic:1", place: "top", wait: 0 },
+    ],
+  },
 ];
 const SEEDS = [1, 2, 3, 4];
 const orders = await createOrders();

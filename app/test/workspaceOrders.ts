@@ -339,10 +339,10 @@ export async function createOrders() {
           return;
         }
         case "agent": {
-          if (paused || busy) return;
+          // The Agent applies its change when it is done, also while an Update runs.
+          if (paused) return;
           const answer = mark();
           start("Agent", async () => {
-            await editor.flush.value?.();
             const base = session.model.capture();
             const before = base.read(step.part)?.content;
             if (typeof before !== "string") return;
@@ -413,7 +413,7 @@ export async function createOrders() {
           const refused =
             refusing() ||
             /Could not save|Download your unsaved edits/.test(editor.save.value) ||
-            /Retry saving before closing/.test(editor.error.value);
+            /Retry saving before closing|Then press Retry here/.test(editor.error.value);
           const mine = reach(page, project);
           running.clear();
           leaving.delete(step.page);

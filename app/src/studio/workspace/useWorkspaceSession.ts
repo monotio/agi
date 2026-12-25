@@ -7,7 +7,10 @@ import {
   readWordsDocument,
 } from "../../../../src/authoring/projectDocuments.ts";
 import type { ProjectChange, ProjectContent } from "../../../../src/authoring/projectContent.ts";
-import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
+import {
+  StaleProposalError,
+  type ProjectSnapshot,
+} from "../../../../src/authoring/projectModel.ts";
 import type { AuthoringState } from "../../../../src/authoring/authoringState.ts";
 import { renameRoomTitle } from "../../../../src/authoring/world.ts";
 import {
@@ -811,6 +814,7 @@ export function useWorkspaceSession(input: {
       (room !== undefined && room !== engine.roomMap.currentRoom.value);
     const finish = beginAction(active, true);
     let failed = true;
+    let again = false;
     let pause: RuntimePauseLease | undefined;
     try {
       await flushWriteBuffers(active, pendingWorldEdits);
@@ -918,7 +922,9 @@ export function useWorkspaceSession(input: {
       failed = false;
     } catch (cause) {
       failed = true;
-      if (ownsConnection(active) && !writeConflict.value)
+      // The Agent changed the same part meanwhile, so the edit follows that change first.
+      again = cause instanceof StaleProposalError && ownsConnection(active);
+      if (!again && ownsConnection(active) && !writeConflict.value)
         editor.error.value = cause instanceof Error ? cause.message : String(cause);
     } finally {
       try {
@@ -931,6 +937,7 @@ export function useWorkspaceSession(input: {
         finish(failed);
       }
     }
+    if (again) await updateGame(restartRoom, launchOverride);
   }
   /** Discard the edits as one step that Undo brings back, or for good once the creator is `sure`. */
   async function discardDrafts(active: WorkspaceConnection, sure = true): Promise<void> {

@@ -170,7 +170,10 @@ export async function createWorkspacePage(
         editor,
         profile: () => PROFILES["2.936"],
         palette: computed(() => PC_APPEARANCE.palette),
-        updateHooks: { runSelectedLaunch: () => pause(browser.random() * 60) },
+        updateHooks: {
+          armRun: () => pause(browser.random() * 60),
+          runSelectedLaunch: () => pause(browser.random() * 60),
+        },
       }),
     )!;
     editor.actionRoom.value = 1;
