@@ -300,6 +300,54 @@ test("a reloaded game stops at its breakpoint, or plays on and is recorded while
   await expect(status).toContainText("Paused at first_room · LOGIC 1");
 });
 
+test("the dots are grey rings while breakpoints are disabled, and red once they work again", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await starterLogic(page);
+  const dots = page.getByTestId("workspace-logic-editor").locator(".workspace-breakpoint");
+  const status = page.getByTestId("workspace-debug-status");
+  const look = () =>
+    dots.evaluateAll((all) =>
+      all.map((dot) => {
+        const { backgroundColor, boxShadow } = getComputedStyle(dot);
+        return { filled: backgroundColor !== "rgba(0, 0, 0, 0)", ring: boxShadow !== "none" };
+      }),
+    );
+  const red = { filled: true, ring: false };
+  const grey = { filled: false, ring: true };
+  async function disable(): Promise<void> {
+    await page.getByTestId("workspace-update-menu").click();
+    await page.getByRole("menuitemcheckbox", { name: "Disable breakpoints", exact: true }).click();
+  }
+  await breakpoint(page);
+  await expect.poll(look).toEqual([red]);
+  await reviewShot(page, "breakpoint-dots-on");
+  await disable();
+  await expect.poll(look).toEqual([grey]);
+  // One set meanwhile is grey too, and a click still clears it.
+  await findWorkspaceLogic(page, "get.posn(o0");
+  await page.keyboard.press("F9");
+  await expect.poll(look).toEqual([grey, grey]);
+  await reviewShot(page, "breakpoint-dots-off");
+  const tops = await dots.evaluateAll((all) => all.map((dot) => dot.getBoundingClientRect().top));
+  const upper = dots.nth(tops.indexOf(Math.min(...tops)));
+  await upper.hover();
+  await expect(
+    page.getByText("Breakpoints are disabled. The game runs past this line."),
+  ).toBeVisible();
+  await upper.click();
+  await expect(dots).toHaveCount(1);
+  await page.reload();
+  await waitForRoom(page, 1);
+  await page.getByTestId("part-room:1:logic").click();
+  await expect.poll(look).toEqual([grey]);
+  await expect(status).toHaveCount(0);
+  await disable();
+  await expect.poll(look).toEqual([red]);
+  await expect(status).toContainText("Paused at first_room · LOGIC 1");
+});
+
 test("F9 anywhere on a line stops the game at it, or at the next line that runs", async ({
   page,
 }) => {
