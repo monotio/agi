@@ -673,6 +673,10 @@ p.workspace-build-error {
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* The zoom keeps the line's end, so a message can take the rest of it. */
+  .workspace-status:has(.studio-zoom) > .workspace-status__right {
+    order: -1;
+  }
   .workspace-editor > .workspace-status {
     order: 2;
   }

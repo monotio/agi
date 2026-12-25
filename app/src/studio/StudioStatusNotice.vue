@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref, watch } from "vue";
 import UiBanner from "../ui/UiBanner.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
@@ -10,16 +11,22 @@ import type { StudioNotice } from "./useStudioNotice.ts";
  * it offers and its technical detail behind a disclosure that opens above
  * the line. The line keeps its height whatever a message says, so the
  * drawing above it never moves: a long message grows upwards over the row
- * above.
+ * above. On a phone that row has buttons, so the message keeps to its two
+ * lines and shows the rest, and its detail, when it is tapped.
  */
 const { notice } = defineProps<{ notice: StudioNotice }>();
 const emit = defineEmits<{ dismiss: [] }>();
+const open = ref(false);
+watch(
+  () => notice,
+  () => (open.value = false),
+);
 </script>
 
 <template>
   <div class="status-notice-slot">
-    <UiBanner :tone="notice.tone" class="status-notice">
-      <span class="status-notice__content">
+    <UiBanner :tone="notice.tone" class="status-notice" :class="{ 'is-open': open }">
+      <span class="status-notice__content" @click="open = true">
         <span class="status-notice__text" data-testid="studio-notice">{{ notice.text }}</span>
         <details
           v-if="notice.detail"
@@ -82,17 +89,6 @@ const emit = defineEmits<{ dismiss: [] }>();
 ) {
   overflow: visible;
 }
-/* A phone's status line has no room for a message: it rides above the line. */
-@media (max-width: 600px) {
-  .ui-banner.status-notice {
-    position: fixed;
-    right: var(--space-4);
-    bottom: calc(var(--workspace-status-h, 0px) + var(--space-3));
-    left: var(--space-4);
-    max-width: none;
-    padding: var(--space-1) var(--space-2);
-  }
-}
 .status-notice__content {
   display: inline-flex;
   align-items: center;
@@ -125,5 +121,42 @@ const emit = defineEmits<{ dismiss: [] }>();
   box-shadow: var(--shadow-pop);
   font-family: var(--font-mono);
   white-space: pre-line;
+}
+@media (max-width: 600px), (max-width: 959px) and (max-height: 440px) {
+  .status-notice :deep(.ui-btn),
+  .status-notice :deep(.ui-icon-btn) {
+    min-height: var(--control-h-xs);
+    padding-inline: var(--space-2);
+  }
+}
+@media (max-width: 600px) {
+  /* The line's own words make room. */
+  :global(.workspace-status:has(.status-notice) > .workspace-status__right),
+  :global(.workspace-status:has(.status-notice) [data-role="status"]) {
+    display: none;
+  }
+  .ui-banner.status-notice {
+    padding-right: 0;
+    font-size: var(--text-2xs);
+    line-height: 12px;
+  }
+  .status-notice.is-open {
+    width: calc(100vw - 2 * var(--space-4));
+    max-width: none;
+  }
+  .status-notice__details[open] p {
+    right: 0;
+    width: auto;
+  }
+  .status-notice :deep(.ui-banner__icon),
+  .status-notice:not(.is-open) .status-notice__details {
+    display: none;
+  }
+  .status-notice:not(.is-open) .status-notice__text {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
 }
 </style>
