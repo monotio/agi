@@ -182,3 +182,140 @@ test("a door opens in the half of a room that the hero enters over a screen edge
   assert.equal(walk(game, "right", 1), 1, "and in again over its left edge");
   assert.equal(walk(game, "right", 2), 2, "through the door behind the wall");
 });
+
+// The hero comes in at the edge he left by, on or beside the door back, as a creator draws it.
+type Spot = { x: number; y: number };
+const RIGHT = box(148, 100, 159, 160);
+const LEFT = box(3, 100, 14, 160);
+
+function doorTo(ctx: GuidedContext, room: number, drawn: Box, arrival: Spot & { view?: number }) {
+  return prepareGuidedConnectDoor(ctx, { room, destination: 3 - room, box: drawn, arrival });
+}
+
+/** The hero comes into a room and nobody touches a key. */
+function staysIn({ engine }: ReturnType<typeof play>, room: number): Spot {
+  const arrived = engine.readState();
+  for (let cycle = 0; cycle < 60; cycle++) engine.tick();
+  const { room: now, egoX: x, egoY: y } = engine.readState();
+  assert.equal(now, room, "the hero stays in the room");
+  assert.deepEqual({ x, y }, { x: arrived.egoX, y: arrived.egoY }, "and stands where he came in");
+  return { x, y };
+}
+
+for (const hero of [3, 7, 30])
+  for (const [first, second] of [
+    [1, 2],
+    [2, 1],
+  ] as const)
+    test(`doors both ways between two rooms, room ${first} first, let a hero ${hero} wide stay where he arrives`, () => {
+      const ctx = workspace(hero);
+      const doors = {
+        1: () => apply(doorTo(ctx, 1, RIGHT, { x: 8, y: 140 })),
+        2: () => apply(doorTo(ctx, 2, LEFT, { x: 154, y: 140 })),
+      };
+      doors[first]();
+      doors[second]();
+      const game = play(ctx);
+      for (let round = 0; round < 2; round++) {
+        assert.equal(walk(game, "right", 2), 2);
+        assert.deepEqual(staysIn(game, 2), { x: 15, y: 140 }, "just inside the door on the left");
+        assert.equal(walk(game, "left", 1), 1);
+        const beside = Math.min(147, 159 - hero);
+        assert.deepEqual(staysIn(game, 1), { x: beside, y: 140 }, "just inside the door here");
+      }
+    });
+
+test("a hero who arrives clear of every door stands exactly where the creator put him", () => {
+  const ctx = workspace();
+  apply(door(ctx, LEFT, 2));
+  apply(doorTo(ctx, 1, RIGHT, { x: 15, y: 140 }));
+  assert.match(source(ctx, "logic:2"), /position\(o0, 15, 140\);\n {4}assignn/);
+});
+
+test("a hero put above the horizon or over the right edge does not slide into a door there", () => {
+  const top = workspace();
+  apply(door(top, box(60, 66, 100, 74)));
+  apply(doorTo(top, 2, LEFT, { x: 80, y: 60 }));
+  const up = play(top);
+  assert.equal(walk(up, "up", 2), 2);
+  assert.equal(walk(up, "left", 1), 1);
+  assert.deepEqual(staysIn(up, 1), { x: 80, y: 76 });
+  const wide = workspace(30);
+  apply(door(wide, box(140, 100, 150, 160), 2));
+  apply(doorTo(wide, 1, RIGHT, { x: 155, y: 140 }));
+  const over = play(wide);
+  assert.equal(walk(over, "right", 2), 2);
+  assert.deepEqual(staysIn(over, 2), { x: 129, y: 140 });
+});
+
+test("the hero steps out of a door on the side of the room, not behind the door or a wall", () => {
+  const ctx = workspace();
+  // An edge of the garden close behind the door, and a shed that shuts in its middle.
+  const walls = "pri 0\nline 4,75 4,167\nline 12,110 12,90 40,90 40,110\nend";
+  change(ctx, "picture:2", source(ctx, "picture:2").replace(/end\s*$/, walls));
+  apply(door(ctx, box(6, 80, 30, 120), 2));
+  apply(doorTo(ctx, 1, RIGHT, { x: 7, y: 100 }));
+  const game = play(ctx);
+  assert.equal(walk(game, "right", 2), 2);
+  const { y } = staysIn(game, 2);
+  assert.equal(y, 121, "below the door, where he can walk on");
+  assert.equal(walk(game, "right", 1), 2, "he is in the open");
+  assert.ok(game.engine.readState().egoX > 100);
+});
+
+test("a room without a hero gets one beside its door, who stands still", () => {
+  const ctx = workspace();
+  apply(prepareGuidedAddRoom(ctx, { title: "Cave" }));
+  apply(prepareGuidedConnectDoor(ctx, { room: 3, destination: 1, box: box(20, 100, 60, 160) }));
+  const arrival = { x: 55, y: 140, view: 0 };
+  apply(prepareGuidedConnectDoor(ctx, { room: 1, destination: 3, box: LEFT, arrival }));
+  const game = play(ctx);
+  assert.equal(walk(game, "left", 3), 3);
+  assert.deepEqual(staysIn(game, 3), { x: 61, y: 140 });
+});
+
+test("a door leads beside a start that stands inside another door of that room", () => {
+  const ctx = workspace();
+  change(
+    ctx,
+    "logic:2",
+    source(ctx, "logic:2").replace("position(o0, 80, 140)", "position(o0, 8, 140)"),
+  );
+  const back = `if (posn(o0, 3, 100, 14, 160)) { new.room(1); }\n`;
+  change(ctx, "logic:2", source(ctx, "logic:2") + back);
+  apply(door(ctx, RIGHT));
+  const game = play(ctx);
+  assert.equal(walk(game, "right", 2), 2);
+  assert.deepEqual(staysIn(game, 2), { x: 15, y: 140 });
+});
+
+test("Show code starts with the door and then shows the hero's place beside it", () => {
+  const ctx = workspace();
+  apply(doorTo(ctx, 1, RIGHT, { x: 8, y: 140 }));
+  const back = door(ctx, LEFT, 2);
+  assert.ok(back.ok);
+  const code = back.showCode.find(({ key }) => key === "logic:2")!.text;
+  assert.match(code, /^\/\/ @rule door-1 [\s\S]*\n\/\/ @end\n *position\(o0, 15, 140\);$/);
+});
+
+test("a room that starts the hero from variables takes doors and keeps its lines", () => {
+  const ctx = workspace();
+  const byVariables = "  assignn(v60, 8);\n  assignn(v61, 140);\n  position.v(o0, v60, v61);\n";
+  change(ctx, "logic:2", source(ctx, "logic:2").replace(START, byVariables));
+  const garden = source(ctx, "logic:2");
+  apply(door(ctx, RIGHT));
+  assert.equal(source(ctx, "logic:2"), garden);
+  apply(door(ctx, LEFT, 2));
+  assert.ok(source(ctx, "logic:2").startsWith(garden));
+});
+
+test("a rule without its end in the other room does not stop a door that leads there", () => {
+  const ctx = workspace();
+  const garden = source(ctx, "logic:2").replace(START, "  position(o0, 8, 140);\n");
+  const back = 'if (posn(o0, 3, 100, 14, 160)) { new.room(1); }\n// @rule a "A" exit\n';
+  change(ctx, "logic:2", garden + back);
+  apply(door(ctx, RIGHT));
+  const game = play(ctx);
+  assert.equal(walk(game, "right", 2), 2);
+  assert.deepEqual(staysIn(game, 2), { x: 15, y: 140 });
+});

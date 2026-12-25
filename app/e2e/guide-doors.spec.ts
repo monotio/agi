@@ -3,6 +3,7 @@ import {
   isolateStorage,
   screenText,
   textHook,
+  waitForCycles,
   waitForRoom,
   workspaceUpdated,
 } from "./engineProbe.ts";
@@ -16,37 +17,8 @@ import {
   workspaceDocument,
 } from "./workspaceShared.ts";
 
-/** Step 4 of docs/first-game.md: a tall, thin box down one edge of the running game. */
-async function drawDoor(page: Page, edge: "left" | "right", destination: string): Promise<void> {
-  await clickContextAction(page, "room-action-door");
-  const overlay = page.getByTestId("guided-placement");
-  await expect(overlay).toBeVisible();
-  const game = (await overlay.boundingBox())!;
-  const start = edge === "right" ? game.x + game.width - 14 : game.x + 2;
-  await page.mouse.move(start, game.y + game.height * 0.5);
-  await page.mouse.down();
-  await page.mouse.move(start + 12, game.y + game.height * 0.95, { steps: 6 });
-  await page.mouse.up();
-  await reviewShot(page, `door-${edge}`);
-  await overlay.getByRole("button", { name: "Done", exact: true }).click();
-  const form = page.getByTestId("workspace-guided-form");
-  await form.getByRole("button", { name: new RegExp(destination) }).click();
-  await form.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(form).toBeHidden();
-}
-
-async function say(page: Page, command: string, answer: string): Promise<void> {
-  await page.keyboard.type(command);
-  await page.keyboard.press("Enter");
-  await expect
-    .poll(async () => (await screenText(page)).replace(/[#\s]+/g, " "), { intervals: [100] })
-    .toContain(answer);
-  await page.keyboard.press("Enter");
-}
-
-test("doors drawn down the edges, as the first game guide says, lead to its end", async ({
-  page,
-}) => {
+/** The starter's Meadow and a Garden with the hero in it, as the first game guide makes them. */
+async function meadowAndGarden(page: Page): Promise<void> {
   await page.setViewportSize({ width: 1280, height: 720 });
   await isolateStorage(page);
   await page.goto("/");
@@ -63,6 +35,66 @@ test("doors drawn down the edges, as the first game guide says, lead to its end"
     .getByRole("button", { name: "Place hero" })
     .click();
   await workspaceUpdated(page);
+}
+
+/**
+ * Step 4 of docs/first-game.md: a tall, thin box down one edge of the running game. With `arrival`
+ * the hero is dragged to the edge of the other room where the door back is.
+ */
+async function drawDoor(
+  page: Page,
+  edge: "left" | "right",
+  destination: string,
+  arrival = false,
+): Promise<void> {
+  await clickContextAction(page, "room-action-door");
+  const overlay = page.getByTestId("guided-placement");
+  await expect(overlay).toBeVisible();
+  const game = (await overlay.boundingBox())!;
+  const start = edge === "right" ? game.x + game.width - 14 : game.x + 2;
+  await page.mouse.move(start, game.y + game.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(start + 12, game.y + game.height * 0.95, { steps: 6 });
+  await page.mouse.up();
+  await reviewShot(page, `door-${edge}`);
+  await overlay.getByRole("button", { name: "Done", exact: true }).click();
+  const form = page.getByTestId("workspace-guided-form");
+  await form.getByRole("button", { name: new RegExp(destination) }).click();
+  if (arrival) {
+    await form.getByRole("button", { name: "Hero arrives here", exact: true }).click();
+    await expect(overlay).toBeVisible();
+    const back = edge === "right" ? game.x + 6 : game.x + game.width - 10;
+    await page.mouse.click(back, game.y + game.height * 0.75);
+    await overlay.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(form).toBeVisible();
+    await reviewShot(page, `arrival-${edge}`);
+    // The form shows where he will stand, also when he was dragged onto the door there.
+    await form.getByText("Exact numbers", { exact: true }).click();
+    const [x, y] = await Promise.all(
+      ["X", "Y"].map((axis) => form.getByLabel(`Arrival ${axis}`, { exact: true }).inputValue()),
+    );
+    await form.getByText("Show code", { exact: true }).click();
+    await expect(form.getByTestId("guided-code-preview")).toContainText(
+      `position(o0, ${x}, ${y});`,
+    );
+  }
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(form).toBeHidden();
+}
+
+async function say(page: Page, command: string, answer: string): Promise<void> {
+  await page.keyboard.type(command);
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(async () => (await screenText(page)).replace(/[#\s]+/g, " "), { intervals: [100] })
+    .toContain(answer);
+  await page.keyboard.press("Enter");
+}
+
+test("doors drawn down the edges, as the first game guide says, lead to its end", async ({
+  page,
+}) => {
+  await meadowAndGarden(page);
 
   await openWorkspaceLogic(page, 1);
   await drawDoor(page, "right", "Garden");
@@ -131,4 +163,40 @@ $&`,
     .poll(async () => (await screenText(page)).replace(/[#\s]+/g, " "))
     .toContain("You are home. The end.");
   await reviewShot(page, "guide-end");
+});
+
+test("a hero dragged to the edge where the door back is stays where he arrives", async ({
+  page,
+}) => {
+  await meadowAndGarden(page);
+  await openWorkspaceLogic(page, 1);
+  await drawDoor(page, "right", "Garden", true);
+  await openWorkspaceLogic(page, 2);
+  await drawDoor(page, "left", "Meadow", true);
+  await workspaceUpdated(page);
+
+  await page.getByRole("radio", { name: "Play", exact: true }).click();
+  await waitForRoom(page, 1);
+  await expect(page.getByTestId("input-line")).toBeFocused();
+  for (const [key, room] of [
+    ["ArrowRight", 2],
+    ["ArrowLeft", 1],
+    ["ArrowRight", 2],
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect.poll(async () => (await textHook(page)).room, { timeout: 20_000 }).toBe(room);
+    // The page can hear of the new room just before its LOGIC has placed the hero.
+    await waitForCycles(page, 2);
+    const { egoX, egoY } = await textHook(page);
+    for (let look = 0; look < 5; look++) {
+      await waitForCycles(page, 5);
+      const now = await textHook(page);
+      expect([now.room, now.egoX, now.egoY], "he waits beside the door").toEqual([
+        room,
+        egoX,
+        egoY,
+      ]);
+    }
+    await reviewShot(page, `arrived-${room}`);
+  }
 });
