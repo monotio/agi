@@ -393,6 +393,7 @@ function allocateResourceId(
   requested: number | undefined,
   label: string,
   opKind: GuidedOperationKind,
+  preferred?: number,
 ): { id: number } | GuidedRefusal {
   const used = occupiedResourceIds(img, kind);
   if (requested === undefined)
@@ -415,6 +416,7 @@ function allocateResourceId(
       );
     return { id: requested };
   }
+  if (preferred !== undefined && !used.has(preferred)) return { id: preferred };
   // Resources use the lowest free slot, including 255.
   for (let candidate = 1; candidate <= 255; candidate++)
     if (!used.has(candidate)) return { id: candidate };
@@ -1459,7 +1461,10 @@ function roomTitle(env: Env, num: number, srcFound?: RoomSource): string {
 // ---------- 1. Add room ----------
 
 export interface GuidedAddRoomInput {
-  /** Explicit resource ids; defaults allocate the lowest free id 1..255. */
+  /**
+   * Explicit resource ids; defaults allocate the lowest free id 1..255. The PICTURE takes the
+   * room's number when it is free, as a room script that draws PICTURE v0 expects.
+   */
   readonly logicId?: number;
   readonly pictureId?: number;
   /** Use an existing picture as the room's art. */
@@ -1486,7 +1491,7 @@ export function prepareGuidedAddRoom(ctx: GuidedContext, input: GuidedAddRoomInp
   if (!("id" in logic)) return logic;
   const picture =
     input.existingPicture === undefined
-      ? allocateResourceId(env, "picture", input.pictureId, label, kind)
+      ? allocateResourceId(env, "picture", input.pictureId, label, kind, logic.id)
       : intIn(input.existingPicture, 0, 255) &&
           env.documents[`picture:${input.existingPicture}`] !== undefined
         ? { id: input.existingPicture }
