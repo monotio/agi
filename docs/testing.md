@@ -227,8 +227,8 @@ The worker's `boot` message carries an optional `profile` override, and its
 `booted` reply reports the profile with its detection kind; an override the
 resources cannot run under surfaces as the usual boot error. The app persists
 the override in the library entry (storage keys for saves and autosaves are
-unchanged), asks for it at import when the kind is `"default"`, and offers it
-from **Details… → Change…** in the menu on the game's card, rebooting a running game on change.
+unchanged) and offers it from **Details… → Change…** in the menu on the game's card, rebooting a
+running game on change.
 Browser tests read the active profile and kind from the text hook's `profile`
 and `profileKind` fields.
 
@@ -996,8 +996,8 @@ deleting rooms with their tests. Test writes use project history, Undo and
 autosave, send nothing to the running game's worker, and leave game admission
 and pending updates unchanged. Saving checks document structure; running checks
 game references and reports missing resources by name. A recorded setup's object
-locations do not make its test use those rooms. The room and optional test
-deletions share one Undo.
+locations do not make its test use those rooms. A room and the tests that use
+it share one Undo.
 
 Recorded game tests store a host snapshot and a bounded operation tape in
 `TESTS.JSON`: clocks, consumed input, random draws and prompt replies replay

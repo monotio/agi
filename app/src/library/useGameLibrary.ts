@@ -1201,13 +1201,7 @@ export function createGameLibrary(
     if (fallbackTarget !== null) await startFreshAfterChanges(fallbackTarget, context, isCurrent);
   }
 
-  const {
-    profileChoiceState,
-    offerImportProfileChoice,
-    openLibraryProfileChoice,
-    closeProfileChoice,
-    applyProfileChoice,
-  } = createProfileChoiceController({
+  const profileChoice = createProfileChoiceController({
     // A copy shares its original's revision, so only the project id names the running game.
     runningProjectId: () =>
       state.phase === "idle" || state.phase === "loading" || state.phase === "error"
@@ -1313,8 +1307,6 @@ export function createGameLibrary(
     if (!before.has(importedProjectId))
       void askToKeepFirstGame(importedProjectId, savedGames.value);
     const entry = getCachedGameMeta(importedProjectId);
-    if (entry)
-      offerImportProfileChoice(entry, game.project !== undefined || game.roomGeneration === true);
     const revision = entry?.library?.revision;
     const copy =
       !before.has(importedProjectId) &&
@@ -1828,7 +1820,9 @@ export function createGameLibrary(
       if (live && project && ownerTarget === undefined)
         notes.push(
           liveRemoved
-            ? "Saved play positions, the map and saved play history were removed with the project."
+            ? game?.historyLifetime === null
+              ? "This ZIP leaves out the map of visited rooms and its notes."
+              : "Saved play positions, the map and saved play history were removed with the project."
             : "This ZIP leaves out saved play positions, the map and play history. Download them from the tab with the latest game.",
         );
       // The reply owns a current checkpoint independently of browser storage.
@@ -2108,10 +2102,7 @@ export function createGameLibrary(
     loadCatalogOpening,
     playCatalogGame,
     playCatalogWalkthrough,
-    profileChoiceState,
-    openLibraryProfileChoice,
-    closeProfileChoice,
-    applyProfileChoice,
+    ...profileChoice,
     onExportAgiZip,
     mountCatalog,
     unmountCatalog,

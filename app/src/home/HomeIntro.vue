@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
 /**
- * The top of the Home screen: the wordmark, one line about the app and two
+ * The top of the Home screen: the wordmark, two lines about the app and two
  * calls to action, beside a "Continue" card. The primary action continues the
  * game used last: one that was played, from its autosave, whose preview the
- * card shows, or one that was made here and never played, in Create. Without
+ * card shows, or one that was made or changed here since, in Create. Without
  * either it plays the tutorial and the card shows the tutorial's opening screen.
  * When the last game ended by quitting, one line says so, with Play again and,
  * if it saved progress before the quit, Continue — which is the primary
@@ -103,17 +103,14 @@ const last = computed(() => {
   };
 });
 
-/** The newest game made here and never played, unless the last game played was used after it. */
+/** The newest game made here, unless the last game played was used after it. */
 const made = computed(() => {
-  const game = savedGames.value.find((entry) => {
-    const progress = savedProgress(entry.projectId);
-    return (
+  const game = savedGames.value.find(
+    (entry) =>
       isOwnGame(entry) &&
       !isUnreadable(entry.projectId) &&
-      progress.status === "ready" &&
-      progress.autosave === null
-    );
-  });
+      savedProgress(entry.projectId).status === "ready",
+  );
   if (!game) return undefined;
   const editedAt = Date.parse(game.authoredAt);
   if (last.value && !(editedAt > last.value.usedAt)) return undefined;
@@ -375,6 +372,7 @@ function onPrimary(): void {
         <BootCard class="intro-boot" /><span class="intro-title__text">AGI IS HERE.</span>
       </h1>
       <p class="intro-line">Play Sierra-style adventures and build your own.</p>
+      <p class="intro-about">A free AGI editor in your browser. AI is optional.</p>
       <div class="intro-ctas">
         <UiButton
           variant="primary"
@@ -407,9 +405,9 @@ function onPrimary(): void {
           data-testid="whats-new-trigger"
           @click="openWhatsNew"
         >
-          <UiChip tone="action" dot>New in 1.3</UiChip>
+          <UiChip tone="action" dot>New in 1.3.5</UiChip>
           <span class="intro-release__summary">
-            Live showreel, AI art, .SAV files and full screen
+            A guide to your first game, and more room to edit
           </span>
           <UiIcon name="chevron-right" :size="15" />
         </button>
@@ -496,9 +494,15 @@ function onPrimary(): void {
 }
 .intro-line {
   max-width: 34rem;
-  margin: 0 0 var(--space-5);
+  margin: 0 0 var(--space-1);
   color: var(--ink-2);
   font-size: var(--text-lg);
+  line-height: var(--leading);
+}
+.intro-about {
+  margin: 0 0 var(--space-5);
+  color: var(--ink-3);
+  font-size: var(--text-sm);
   line-height: var(--leading);
 }
 .intro-line a {

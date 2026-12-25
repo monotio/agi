@@ -6,6 +6,7 @@ import { providerReply } from "../../test/provider-stream.ts";
 import { readGameZip } from "../src/archive/gameZip.ts";
 import { buildZip } from "../src/archive/zip.ts";
 import {
+  agentAsksFirst,
   configureAi,
   downloadFromSettings,
   enterCreateMode,
@@ -17,7 +18,7 @@ import {
   savedGameCard,
   textHook,
 } from "./engineProbe.ts";
-import { expect, keepDetectedProfile, test } from "./test.ts";
+import { expect, test } from "./test.ts";
 
 test("a friend opens an exported world in a fresh browser without a key @webkit-desktop", async ({
   page,
@@ -49,7 +50,7 @@ test("a friend opens an exported world in a fresh browser without a key @webkit-
   const context = await browser.newContext();
   try {
     const friend = await context.newPage();
-    await keepDetectedProfile(friend);
+    await agentAsksFirst(friend);
     let providerCalls = 0;
     await friend.route("**/api/**", (route) => {
       providerCalls++;
@@ -221,7 +222,6 @@ test("a friend opens an exported world in a fresh browser without a key @webkit-
     const remixedBrowser = await browser.newContext();
     try {
       const recipient = await remixedBrowser.newPage();
-      await keepDetectedProfile(recipient);
       await recipient.goto(page.url());
       await recipient.getByTestId("game-zip-input").setInputFiles((await remixedZip.path())!);
       await recipient.getByTestId("btn-resume-cached").click();
@@ -252,6 +252,7 @@ test("a v3 game can be imported, remixed, exported and opened in a fresh session
   container.putResource("logic", 0, assembleLogic(original, { dictionary: new Map() }).payload);
   const zip = buildZip([...container.files].map(([name, data]) => ({ name, data })));
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await page.getByTestId("game-zip-input").setInputFiles({
     name: "adventure.zip",
@@ -319,7 +320,6 @@ test("a v3 game can be imported, remixed, exported and opened in a fresh session
   const fresh = await browser.newContext();
   try {
     const friend = await fresh.newPage();
-    await keepDetectedProfile(friend);
     // Cover a cold worker request instead of depending on the runner's load speed.
     const workerRequested = Promise.withResolvers<void>();
     const releaseWorker = Promise.withResolvers<void>();
@@ -420,7 +420,6 @@ test("rename preserves a saved game and travels with its ZIP", async ({ page, br
   const context = await browser.newContext();
   try {
     const friend = await context.newPage();
-    await keepDetectedProfile(friend);
     await friend.goto(page.url());
     await friend.getByTestId("game-zip-input").setInputFiles((await exported.path())!);
     const friendCard = savedGameCard(friend, "The Midnight Appointment");

@@ -1,6 +1,6 @@
 import { waitUntil } from "./async.ts";
 import { registerHooks } from "node:module";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { reactive } from "vue";
 import {
@@ -1748,111 +1748,131 @@ test("buildRoomFromMap refuses when the stored project moved mid-build", async (
   await clearCachedGame(projectId);
 });
 
+/** A game in Play without an open project, whose browser storage can refuse to save a room. */
+async function gameWithRefusingStorage(t: TestContext, name: string, source: "own" | "catalog") {
+  installLocalStorageMock(t);
+  const projectId = testProjectId(`room-refused-${name}`);
+  const files = createTestFiles();
+  const revision = await gameRevision(files);
+  await saveAuthoredGame(projectId, {
+    title: "Map room",
+    provider: "stub",
+    model: "test-model",
+    files,
+    words: [],
+    roomGeneration: true,
+    ...(source === "catalog"
+      ? {
+          library: {
+            version: 1,
+            revision,
+            source: "catalog" as const,
+            validation: { status: "ready" as const, message: "Ready" },
+          },
+        }
+      : {}),
+  });
+  let game: BootedGame = {
+    installed: false,
+    projectId,
+    title: "Map room",
+    revision,
+    files,
+    words: [],
+  };
+  const ui = {
+    roomGeneration: null as RoomGenerationUiState | null,
+    phase: "running" as const,
+    powerUp: createMockPowerUp(),
+    agentTask: null,
+    agentLog: [],
+    profile: "2.936",
+    worldTick: 0,
+    planDurableRev: "",
+  };
+  const running = openContainer(new Map(Object.entries(files)));
+  const worker = {
+    postMessage(message: WorkerInbound) {
+      if (message.type === "patchMetadata")
+        for (const name of ["WORDS.TOK", "OBJECT", "TESTS.JSON"] as const)
+          if (message.files[name]) running.putFile(name, message.files[name]);
+      if (message.type === "patch")
+        for (const { kind, num, payload } of message.resources)
+          running.putResource(kind, num, payload);
+    },
+  } as unknown as Worker;
+  const holds = new Set<string>();
+  const controller = useAuthoringController({
+    state: ui,
+    getWorker: () => worker,
+    query: async <T>(type: string) =>
+      (type === "exportFiles"
+        ? Object.fromEntries(running.files)
+        : type === "state"
+          ? { room: 1 }
+          : []) as T,
+    logAgent: () => {},
+    readFrames: async () => [],
+    pauseEngine: (owner) => holds.add(owner),
+    resumeEngine: (owner) => holds.delete(owner),
+    getBootedGame: () => game,
+    setBootedGame: (next) => {
+      game = next!;
+    },
+    flushAutosave: async () => {},
+    getAutosaveWrite: async () => true,
+    clearAutosave: () => {},
+    awaitPatched: ackPatch,
+    configForGame: (_p, config) => config,
+    getLlmConfig: () => mockConfig,
+  });
+  const author = await controller.getOrCreateSession(game, mockConfig);
+  const handle = author.handle.bind(author);
+  let asked = 0;
+  author.handle = (...args) => {
+    asked++;
+    return handle(...args);
+  };
+  const storageRefuses = (refuses: boolean) => {
+    if (refuses)
+      records.set = () => {
+        throw new DOMException("Full storage", "QuotaExceededError");
+      };
+    else Reflect.deleteProperty(records, "set");
+  };
+  t.after(() => storageRefuses(false));
+  const waits = async (pausedBy = ["mapBuild"]) => {
+    await waitUntil(() => !!ui.roomGeneration?.error, "the finished room never waited");
+    assert.equal(
+      ui.roomGeneration?.error,
+      "Browser storage could not save the room. Retry or discard.",
+    );
+    assert.equal(controller.unsavedRoom(), "waiting");
+    assert.deepEqual([...holds], pausedBy, "the game stands still");
+    // Neither the game nor the plan the map edits holds a room that is not saved.
+    assert.equal(running.getResource("logic", 2), null);
+    assert.equal(author.state.container.getResource("logic", 2), null);
+  };
+  return {
+    projectId,
+    revision,
+    running,
+    controller,
+    author,
+    ui,
+    holds,
+    storageRefuses,
+    waits,
+    game: () => game,
+    asked: () => asked,
+  };
+}
+
 for (const source of ["own", "catalog"] as const)
   test(`a finished World map room that storage refuses waits, and only Discard loses it (${source} game)`, async (t) => {
-    installLocalStorageMock(t);
-    const projectId = testProjectId(`map-room-refused-${source}`);
-    const files = createTestFiles();
-    const revision = await gameRevision(files);
-    await saveAuthoredGame(projectId, {
-      title: "Map room",
-      provider: "stub",
-      model: "test-model",
-      files,
-      words: [],
-      roomGeneration: true,
-      ...(source === "catalog"
-        ? {
-            library: {
-              version: 1,
-              revision,
-              source: "catalog" as const,
-              validation: { status: "ready" as const, message: "Ready" },
-            },
-          }
-        : {}),
-    });
-    let game: BootedGame = {
-      installed: false,
-      projectId,
-      title: "Map room",
-      revision,
-      files,
-      words: [],
-    };
-    const ui = {
-      roomGeneration: null as RoomGenerationUiState | null,
-      phase: "running" as const,
-      powerUp: createMockPowerUp(),
-      agentTask: null,
-      agentLog: [],
-      profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
-    };
-    const running = openContainer(new Map(Object.entries(files)));
-    const worker = {
-      postMessage(message: WorkerInbound) {
-        if (message.type === "patchMetadata")
-          for (const name of ["WORDS.TOK", "OBJECT", "TESTS.JSON"] as const)
-            if (message.files[name]) running.putFile(name, message.files[name]);
-        if (message.type === "patch")
-          for (const { kind, num, payload } of message.resources)
-            running.putResource(kind, num, payload);
-      },
-    } as unknown as Worker;
-    const holds = new Set<string>();
-    const controller = useAuthoringController({
-      state: ui,
-      getWorker: () => worker,
-      query: async <T>(type: string) =>
-        (type === "exportFiles"
-          ? Object.fromEntries(running.files)
-          : type === "state"
-            ? { room: 1 }
-            : []) as T,
-      logAgent: () => {},
-      readFrames: async () => [],
-      pauseEngine: (owner) => holds.add(owner),
-      resumeEngine: (owner) => holds.delete(owner),
-      getBootedGame: () => game,
-      setBootedGame: (next) => {
-        game = next!;
-      },
-      flushAutosave: async () => {},
-      getAutosaveWrite: async () => true,
-      clearAutosave: () => {},
-      awaitPatched: ackPatch,
-      configForGame: (_p, config) => config,
-      getLlmConfig: () => mockConfig,
-    });
-    const author = await controller.getOrCreateSession(game, mockConfig);
-    const handle = author.handle.bind(author);
-    let asked = 0;
-    author.handle = (...args) => {
-      asked++;
-      return handle(...args);
-    };
-    const storageRefuses = (refuses: boolean) => {
-      if (refuses)
-        records.set = () => {
-          throw new DOMException("Full storage", "QuotaExceededError");
-        };
-      else Reflect.deleteProperty(records, "set");
-    };
-    t.after(() => storageRefuses(false));
-    const waits = async () => {
-      await waitUntil(() => !!ui.roomGeneration?.error, "the finished room never waited");
-      assert.equal(
-        ui.roomGeneration?.error,
-        "Browser storage could not save the room. Retry or stop.",
-      );
-      assert.equal(controller.unsavedRoom(), "waiting");
-      assert.deepEqual([...holds], ["mapBuild"], "the game stands still");
-      // Neither the game nor the plan the map edits holds a room that is not saved.
-      assert.equal(running.getResource("logic", 2), null);
-      assert.equal(author.state.container.getResource("logic", 2), null);
-    };
+    const refusing = await gameWithRefusingStorage(t, `map-${source}`, source);
+    const { projectId, revision, running, controller, author, ui, holds } = refusing;
+    const { storageRefuses, waits, game, asked } = refusing;
 
     storageRefuses(true);
     const discarded = controller.buildRoomFromMap(2, 1, []);
@@ -1861,7 +1881,7 @@ for (const source of ["own", "catalog"] as const)
     await discarded;
     assert.equal(controller.unsavedRoom(), null);
     assert.equal(holds.size, 0);
-    assert.equal(asked, 1);
+    assert.equal(asked(), 1);
     storageRefuses(false);
     assert.equal(await controller.persistSessionState(), true, "the plan saves without the room");
     assert.equal(await gameRevision((await loadAuthoredGame(projectId))!.files), revision);
@@ -1869,7 +1889,7 @@ for (const source of ["own", "catalog"] as const)
     storageRefuses(true);
     const built = controller.buildRoomFromMap(2, 1, []);
     await waits();
-    assert.equal(asked, 2);
+    assert.equal(asked(), 2);
     const refused = ui.roomGeneration;
     controller.retryRoomGeneration();
     await waitUntil(() => refused?.error === "", "Retry never started");
@@ -1877,17 +1897,73 @@ for (const source of ["own", "catalog"] as const)
     storageRefuses(false);
     controller.retryRoomGeneration();
     await built;
-    assert.equal(asked, 2, "Retry saves the finished room and never asks the model again");
+    assert.equal(asked(), 2, "Retry saves the finished room and never asks the model again");
     assert.equal(controller.unsavedRoom(), null);
     assert.equal(holds.size, 0);
     assert.ok(running.getResource("logic", 2), "the running game holds the room");
     assert.ok(author.state.container.getResource("logic", 2), "the session holds the room");
-    assert.equal(game.projectId === projectId, source === "own", "a catalog game becomes a copy");
-    const stored = (await loadAuthoredGame(game.projectId!))!;
+    assert.equal(game().projectId === projectId, source === "own", "a catalog game becomes a copy");
+    const stored = (await loadAuthoredGame(game().projectId!))!;
     assert.ok(openContainer(new Map(Object.entries(stored.files))).getResource("logic", 2));
-    assert.equal(game.revision, await gameRevision(stored.files));
+    assert.equal(game().revision, await gameRevision(stored.files));
     await clearCachedGame(projectId);
-    if (game.projectId !== projectId) await clearCachedGame(game.projectId!);
+    if (game().projectId !== projectId) await clearCachedGame(game().projectId!);
+  });
+
+for (const kind of ["walked", "World map"] as const)
+  test(`AI settings saved while a finished ${kind} room waits leave the room to Retry`, async (t) => {
+    const refusing = await gameWithRefusingStorage(
+      t,
+      kind === "walked" ? "settings-walked" : "settings-map",
+      "own",
+    );
+    const { projectId, running, controller, author, ui, storageRefuses, waits, game, asked } =
+      refusing;
+    // The worker itself stands still at the walked room's door.
+    const pausedBy = kind === "walked" ? [] : ["mapBuild"];
+    storageRefuses(true);
+    const built =
+      kind === "walked"
+        ? controller.handleRoomAuthoring(
+            { op: "room", context: { room: 2, from: 1 } },
+            author,
+            () => {},
+          )
+        : controller.buildRoomFromMap(2, 1, []);
+    await waits(pausedBy);
+    // Once with no space and once with space, when the settings also store the conversation.
+    await controller.updateAiConfig({ ...mockConfig, model: "second-model" });
+    storageRefuses(false);
+    await controller.updateAiConfig({ ...mockConfig, model: "third-model" });
+    await waits(pausedBy);
+    controller.retryRoomGeneration();
+    await built;
+    assert.equal(asked(), 1, "Retry never asks the model again");
+    assert.equal(ui.powerUp.error, "");
+    const stored = async () => {
+      const { files } = (await loadAuthoredGame(projectId))!;
+      const container = openContainer(new Map(Object.entries(files)));
+      return { container, revision: await gameRevision(files) };
+    };
+    const saved = await stored();
+    assert.ok(saved.container.getResource("logic", 2), "Retry saves the finished room");
+    if (kind === "walked") {
+      // The worker loads its answer and says so.
+      for (const resource of ["logic", "picture"] as const) {
+        const payload = saved.container.getResource(resource, 2);
+        if (payload) running.putResource(resource, 2, payload);
+      }
+      running.putFile("WORDS.TOK", saved.container.files.get("WORDS.TOK")!);
+      controller.roomAnswered();
+    }
+    await waitUntil(() => game().revision === saved.revision, "the game never took the room");
+    // The Agent goes on with the new settings, in a game that has the room.
+    const session = controller.getSession()!;
+    assert.equal(session.getProviderContext().model, "third-model");
+    assert.ok(session.state.container.getResource("logic", 2));
+    assert.equal(await controller.persistSessionState(), true);
+    assert.ok((await stored()).container.getResource("logic", 2), "the next save keeps the room");
+    await clearCachedGame(projectId);
   });
 
 for (const when of ["before the turn", "mid-turn"] as const) {

@@ -392,7 +392,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         body: [
           "PC: King's Quest I–IV, Space Quest I–II, Police Quest I, Leisure Suit Larry I, The Black Cauldron, Mixed-Up Mother Goose, Donald Duck's Playground, Gold Rush!, Manhunter 1–2 and demopac4.",
           "Amiga: King's Quest II, Space Quest I–II, Police Quest I, Gold Rush! and Manhunter 2. Apple IIgs: Space Quest II.",
-          "Other editions and fan games often run too; the library asks you to choose an interpreter for an unrecognized game.",
+          "Other editions and fan games often run too. An unrecognized game runs under the interpreter that fits its files best, and Details… on its card picks another.",
         ],
       },
       {

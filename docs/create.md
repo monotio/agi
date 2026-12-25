@@ -69,7 +69,7 @@ the change and shows both versions; **Cancel** leaves the review and your edit a
 With **Apply changes automatically** on, the change waits for the same answer.
 
 To keep working in another browser, download a private **Project file** and open it with
-**Add game**. AI rooms start off in every imported game; turn on **AI makes new rooms when the hero
+**Add game**. A game you made keeps **Edit** on its card there. AI rooms start off in every imported game; turn on **AI makes new rooms when the hero
 walks into one** in **Details…** to have the agent build them. Play starts from the last update.
 Create opens matching drafts so you can edit them before you update the copy. An edit that still
 shows both versions stays in this browser: the download names its part, and **Download unsaved
@@ -127,9 +127,9 @@ and **Retry**. Home can rename a game, or change its computer profile or room se
 other tab has it open.
 
 A game stays open in its tab while AI makes a room there, also when the room waits for
-**Continue** or **Retry**. The arrow in the bar and the browser's Back say what to do first. Another
-tab that opens the game asks you to close that tab, then try again. It can also open the game once
-the room is finished or discarded.
+**Continue** or **Retry**. The arrow in the bar, the browser's Back and **Start over** say what to
+do first. Another tab that opens the game asks you to close that tab, then try again. It can also
+open the game once the room is finished or discarded.
 
 When two tabs changed the same part and the tab whose edit was refused has closed, the project opens
 read-only and says so. **Download unsaved edits** holds both versions, and **Discard changes**
@@ -154,7 +154,8 @@ steer the hero.
   it, and the **Views** tab names what its feet touch.
 - Click an item to select it, or drag a box to select the items wholly inside it. Drag the
   selection, or its points with the Point tool, and nudge it with the arrow keys. Change its colour,
-  priority or draw order, duplicate it or delete it.
+  priority or draw order, duplicate it or delete it. A colour goes to the part you clicked; select
+  the item in the list to colour all of it.
 - Alt+click, or Alt+Enter, adds a point to a selected line.
 - A box, Shift+click, a group row or Shift+Alt+arrows select several items, which then move, copy
   and delete together as one step. **Group** (⌘G) names neighbours as one item without changing a
@@ -191,7 +192,8 @@ keeps mirrored loops together; editing one gives it its own cels.
 3. Try the animation on the running hero, then **Add cels** adds the frames and the image in one
    History step.
 
-**Find cels again** asks before replacing boxes you have edited.
+**Find cels again** keeps the boxes you have edited and finds the other figures. Delete a box to
+have its figure found again.
 
 ### LOGIC
 
@@ -200,7 +202,8 @@ names open their editors, and flags and variables show where they are set and ch
 beside **ROOMS** in the parts list adds a room, and **Add** writes common pieces of its LOGIC:
 
 - **Place hero** puts the hero where you point. The hero stands still until the player walks.
-- **Answer a sentence** replies to what the player types.
+- **Answer a sentence** replies to what the player types, with or without small words such as
+  **at** and **the**.
 - **Door** is a box you draw. The hero who walks into it goes to another room. **Hero arrives here**
   shows where he comes in, and you can move him. He stands beside a door, never in one.
 - **Thing to pick up** adds an object with its drawing. It lies where you put it until the player
@@ -253,9 +256,9 @@ requested that exit. Build the destination to check what happens inside it.
 A test that needs another action, a later frame or an additional check there
 still fails until you build the room.
 
-Deleting a room asks for confirmation with **Also delete tests that use this room**
-checked by default. Clear it to keep those tests; they will fail when run until
-the room exists again.
+Deleting a room also deletes the tests that use it. Undo brings the room and its
+tests back. The app asks first when the room has edits that the game does not have
+yet, because Undo cannot return those after a reload.
 
 ## Debugging
 
@@ -265,9 +268,13 @@ selected room and Launch; **F5** runs the same action, or continues while paused
 - **F9**, or a click in the LOGIC gutter, toggles a breakpoint. It works at once in the running game.
   In a LOGIC with unsaved edits, it works from the next update.
 - **F10**, **F11** and **Shift+F11** step over, into and out.
-- **Shift+F5** stops debugging and leaves the game running.
+- **Shift+F5** stops debugging and leaves the game running, until the next update, restart or
+  changed breakpoint.
 - **Disable breakpoints**, in the Breakpoints panel or the Launch menu, lets runs pass them. Both
-  settings are saved per project.
+  settings are saved per project, so a game you open in Create stops at its breakpoints again. The
+  dots are grey rings while breakpoints are disabled.
+- While a breakpoint can stop the game, the timeline under the game does not record. It goes on when
+  breakpoints are cleared or disabled.
 
 Stopped runs show their exact running source. **Update and restart** starts a fresh room entry.
 

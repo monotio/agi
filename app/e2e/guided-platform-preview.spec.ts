@@ -2,6 +2,7 @@ import { expect, test } from "./test.ts";
 import type { Locator, Page } from "@playwright/test";
 import {
   FIRST_LOAD_BUDGET_MS,
+  chooseInterpreter,
   isolateStorage,
   editFromCard,
   savedGameCard,
@@ -14,7 +15,7 @@ import { buildView } from "../../src/view/view.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 import { buildZip } from "../src/archive/zip.ts";
 
-test.use({ keepDetectedProfileOption: false, deviceScaleFactor: 1 });
+test.use({ deviceScaleFactor: 1 });
 
 const BOOT_SCRIPT =
   "if (!isset(f200)) { set(f200); load.pic(v0); draw.pic(v0); show.pic(); new.room(1); } return;";
@@ -49,12 +50,8 @@ async function startAmiga(page: Page, logic0 = BOOT_SCRIPT): Promise<void> {
     mimeType: "application/zip",
     buffer: Buffer.from(buildZip([...game.files].map(([name, data]) => ({ name, data })))),
   });
-  const picker = page.getByTestId("profile-picker-dialog");
-  await expect(picker).toBeVisible();
-  await page.getByTestId("profile-picker-select").selectOption("amiga-2.082");
-  await page.getByTestId("profile-picker-confirm").click();
   const card = savedGameCard(page, "amiga-guided");
-  await expect(card.getByTestId("btn-resume-cached")).toBeVisible();
+  await chooseInterpreter(card, "amiga-2.082");
   await editFromCard(page, card);
   await expect(page.getByTestId("workspace-context")).toBeVisible({
     timeout: FIRST_LOAD_BUDGET_MS,

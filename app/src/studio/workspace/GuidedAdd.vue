@@ -50,6 +50,8 @@ const props = defineProps<{
   busy: boolean;
   initialCommand?: string;
   snapshot: ProjectSnapshot;
+  /** A part as its editor shows it: an untouched LOGIC of an imported game reads as text too. */
+  text: (key: string) => string | undefined;
   profileId: ProfileId;
   groups: readonly WorkspacePartGroup[];
   thumbnails: Readonly<Record<string, string>>;
@@ -215,6 +217,7 @@ function drawRoom(
   canvas.getContext("2d")!.putImageData(image, 0, 0);
   return canvas.toDataURL("image/png");
 }
+const roomPicture = computed(() => roomSurface(props.room));
 const roomImages = computed(() => {
   const images = { ...props.thumbnails };
   const rows = props.groups.find((group) => group.label === "ROOMS")?.entries ?? [];
@@ -311,7 +314,7 @@ function open(next: WorkspaceAction["kind"]): void {
     Number(
       props.groups.find((group) => group.label === "VIEWS")?.entries[0]?.key.split(":")[1] ?? 0,
     );
-  if (next === "place-ego" && documentText(`logic:${props.room}`) !== undefined) {
+  if (next === "place-ego" && props.text(`logic:${props.room}`) !== undefined) {
     const spot =
       (existing === null ? undefined : egoPosition(props.room)) ?? freeSpot(props.room, view.value);
     x.value = spot.x;
@@ -412,14 +415,9 @@ async function pickNewRoom(): Promise<void> {
     addingRoom.value = false;
   }
 }
-/** A text document as the open drafts have it. */
-function documentText(key: string): string | undefined {
-  const content = props.snapshot.read(key)?.content;
-  return typeof content === "string" ? content : undefined;
-}
 const existingEgoView = computed(() => {
-  const source = documentText(`logic:${props.room}`);
-  return source === undefined ? null : roomEgoView(source, documentText("bindings"));
+  const source = props.text(`logic:${props.room}`);
+  return source === undefined ? null : roomEgoView(source, props.text("bindings"));
 });
 function celOf(viewNumber: number | undefined): ViewDocumentCel | undefined {
   try {
@@ -451,8 +449,8 @@ const egoSubmitLabel = computed(() => (hasHero.value ? "Update hero" : "Place he
 function egoPosition(room: number): { x: number; y: number } | undefined {
   try {
     const { program } = parseRoomSource(
-      documentText(`logic:${room}`)!,
-      readBindingsDocument(documentText("bindings") ?? "{}"),
+      props.text(`logic:${room}`)!,
+      readBindingsDocument(props.text("bindings") ?? "{}"),
     );
     const entries = initBlocks(program);
     if (entries.length !== 1) return undefined;
@@ -525,7 +523,7 @@ function freeSpot(
 ): { x: number; y: number } {
   const fallback = { x: 80, y: 140 };
   const foot = viewFootprint(viewNumber) ?? { width: 8, height: 24 };
-  const source = documentText(`logic:${room}`);
+  const source = props.text(`logic:${room}`);
   if (source === undefined) return fallback;
   const horizon = roomHorizon(source);
   const minY = Math.max(horizon + 1, foot.height - 1);
@@ -569,7 +567,7 @@ watch(
 /** The LOGIC of the room behind the door, once a room of this game is chosen. */
 const behindDoor = computed(() =>
   kind.value === "door" && rooms.value.some((row) => row.room === destination.value)
-    ? documentText(`logic:${destination.value}`)
+    ? props.text(`logic:${destination.value}`)
     : undefined,
 );
 /** The room behind the door has nobody in it: the door brings the hero. */
@@ -577,7 +575,7 @@ const newEgo = computed(
   () =>
     behindDoor.value !== undefined &&
     viewChoices.value.length > 0 &&
-    roomWithoutEgo(behindDoor.value, documentText("bindings"), PROFILES[props.profileId]),
+    roomWithoutEgo(behindDoor.value, props.text("bindings"), PROFILES[props.profileId]),
 );
 /** Where the hero stands behind the door: the spot dragged, the room's own start or a free one. */
 const arrivalSpot = computed(() =>
@@ -680,6 +678,7 @@ function add(): void {
         :words
         :profile="PROFILES[profileId]"
         :reply="kind === 'response'"
+        :visual="roomPicture?.visual"
         :disabled="busy"
       />
       <template v-if="kind === 'place-ego'">

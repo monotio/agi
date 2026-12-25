@@ -16,7 +16,7 @@ import {
   waitForCycles,
   workspaceUpdated,
 } from "./engineProbe.ts";
-import { expect, keepDetectedProfile, test } from "./test.ts";
+import { expect, test } from "./test.ts";
 import { heardFrom } from "./workspaceShared.ts";
 
 /**
@@ -107,7 +107,6 @@ async function resume(page: Page): Promise<void> {
 /** Tab B: the same project, one autosaved PICTURE editor edit. Returns Studio. */
 async function keepInTabB(page: Page): Promise<Locator> {
   const tabB = await page.context().newPage();
-  await keepDetectedProfile(tabB);
   await tabB.goto("/");
   await resume(tabB);
   const studio = await openWorkspacePicture(tabB, 1);
@@ -124,7 +123,6 @@ async function keepInTabB(page: Page): Promise<Locator> {
 /** Tab B: the same project, one autosaved PICTURE editor label edit. */
 async function keepLabelInTabB(page: Page): Promise<Page> {
   const tabB = await page.context().newPage();
-  await keepDetectedProfile(tabB);
   await tabB.goto("/");
   await resume(tabB);
   await openWorkspacePicture(tabB, 1);

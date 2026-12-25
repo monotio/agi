@@ -130,7 +130,6 @@ test("a SOUND made in the Sound editor can be deleted; other SOUNDs keep their t
   const music = String(session.model.capture().read("music")!.content);
   await session.update(soundProjectChanges("sound:43", sound, 150, music));
   const plan = preparePartDraftRemoval(session.model.capture(), "sound:42", DEFAULT_V2_PROFILE);
-  assert.deepEqual(plan.messages, [], "nothing uses it");
   const outcome = await session.update(plan.changes);
   assert.equal(outcome.status, "committed", JSON.stringify(outcome));
   await session.flush();

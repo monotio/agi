@@ -134,6 +134,8 @@ function harness(
     otherTab: false,
     modal: null,
     waitingForKey: false,
+    recording: { active: false },
+    historyView: { active: false },
   });
   const engine = {
     state,

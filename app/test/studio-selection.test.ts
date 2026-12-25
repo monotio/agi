@@ -146,6 +146,21 @@ describe("several items", () => {
     assert.deepEqual(selection.itemIds.value, ["bench"]);
   });
 
+  it("a click in the picture is remembered until something else selects", () => {
+    const selection = several();
+    selection.pick({ x: 1, y: 0 });
+    assert.deepEqual(selection.clickedCell.value, { x: 1, y: 0 });
+    // The same item, now chosen in the list; then a box; then Shift+click.
+    selection.selectedId.value = "bench";
+    assert.equal(selection.clickedCell.value, undefined);
+    selection.pick({ x: 1, y: 0 });
+    selection.selectItems(["bench"]);
+    assert.equal(selection.clickedCell.value, undefined);
+    selection.pick({ x: 1, y: 0 });
+    selection.pick({ x: 0, y: 0 }, true);
+    assert.equal(selection.clickedCell.value, undefined);
+  });
+
   it("a group row selects its members; Shift on it adds or takes away all of them", () => {
     const selection = several();
     selection.selectedId.value = "(group)bench";

@@ -281,3 +281,59 @@ test("typing names a new object @webkit-desktop", async ({ page }) => {
   const objects = JSON.parse(await workingDocument(page, "inventory")) as { name: string }[];
   expect(objects.map((object) => object.name)).toEqual(["lamp", "rope"]);
 });
+
+test("names still being typed when the tab closes are kept @webkit-desktop", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await start(page);
+  await open(page, "part-inventory");
+  const objectName = (tab: Page) =>
+    tab.getByTestId("workspace-table-editor").getByRole("textbox").first();
+  await page.getByRole("button", { name: "Add object", exact: true }).click();
+  await expect(objectName(page)).toBeFocused();
+  await page.keyboard.type("key");
+  const address = page.url();
+  await page.close({ runBeforeUnload: true });
+
+  const second = await context.newPage();
+  await second.setViewportSize({ width: 1280, height: 720 });
+  await second.goto(address);
+  await expect(objectName(second)).toHaveValue("key");
+  await reviewShot(second, "object-name-reopened");
+  await second.getByRole("button", { name: "Add a room", exact: true }).click();
+  await expect(second.getByTestId("room-rename-input")).toBeFocused();
+  await second.keyboard.type("Moonlit grove");
+  await second.close({ runBeforeUnload: true });
+
+  const third = await context.newPage();
+  await third.setViewportSize({ width: 1280, height: 720 });
+  await third.goto(address);
+  await expect(third.getByTestId("parts-list")).toContainText("Moonlit grove");
+});
+
+test("a page that goes to the back keeps the typed name and the cursor, as one Undo", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await start(page);
+  await open(page, "part-inventory");
+  const field = page.getByTestId("workspace-table-editor").getByRole("textbox");
+  await page.getByRole("button", { name: "Add object", exact: true }).click();
+  await expect(field).toBeFocused();
+  await page.keyboard.type("lamp");
+  const show = (visibility: string) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "visibilityState", { value, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, visibility);
+  await show("hidden");
+  expect(await workingDocument(page, "inventory")).toContain('"lamp"');
+  await show("visible");
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Tab");
+  await workspaceSaved(page);
+  await page.getByTestId("workspace-undo").click();
+  await expect(field).toHaveValue("Object");
+});

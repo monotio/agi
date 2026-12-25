@@ -91,6 +91,47 @@ test("Make it a room, Undo and Make it a room again rebuild native resources", (
   assert.ok(openContainer(model.capture().lastAdmissibleBuild!.files()).getResource("logic", room));
 });
 
+test("one Undo gives an imported LOGIC its own bytes back after a form added lines", () => {
+  const files = Object.fromEntries(createStarterProject("starter").files());
+  const { documents } = readProjectDocuments({ files, profileId: "2.936" });
+  const original = documents["logic:1"];
+  assert.ok(original instanceof Uint8Array, "an imported game holds its LOGICs as bytes");
+  const model = new ProjectModel({
+    documents,
+    build: compileProjectDocuments({ files, documents, profileId: "2.936" }),
+    digest: sha256Hex,
+  });
+  const history = new ProjectHistory(sha256Hex);
+  const record = (label: string, time: number) =>
+    history.record(model.capture().documents(), {
+      label,
+      origin: "guided",
+      author: "creator",
+      time,
+    });
+  record("Import", 0);
+  const prepared = prepareWorkspaceAction(model.capture(), "2.936", {
+    kind: "response",
+    room: 1,
+    command: "open window",
+    response: "It is stuck.",
+  });
+  assert.ok(prepared.ok, JSON.stringify(prepared));
+  const accept = (proposal: ReturnType<typeof model.propose>) => {
+    const edit = prepareProjectEdit({ model, proposal, profileId: "2.936", policy: {} });
+    assert.equal(edit.status, "ready", JSON.stringify(edit.diagnostics));
+    model.apply(edit.application);
+  };
+  accept(model.propose(model.capture(), prepared.label, prepared.changes));
+  record(prepared.label, 1);
+  assert.match(model.capture().read("logic:1")!.content as string, /said\("open", "window"\)/);
+  const undo = history.undo(model)!;
+  accept(undo.proposal);
+  history.accept(undo);
+  assert.deepEqual(model.capture().documents(), documents);
+  assert.deepEqual(model.capture().read("logic:1")!.content, original);
+});
+
 test("making an unused picture a room keeps the art and returns one coordinated change", () => {
   const snapshot = starterModel().capture();
   const result = prepareWorkspaceAction(snapshot, "2.936", { kind: "make-room", key: "picture:1" });

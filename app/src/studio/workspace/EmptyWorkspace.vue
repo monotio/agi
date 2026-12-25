@@ -205,7 +205,7 @@ function resize(event: PointerEvent): void {
       :settings-open="false"
       @exit="goHome"
       @agent="openAgent()"
-      @help-guide="bridge.openHelp()"
+      @help-guide="bridge.openHelp('creating')"
       @keyboard-shortcuts="bridge.openHelp('shortcuts')"
       @settings="bridge.openSettings"
     />

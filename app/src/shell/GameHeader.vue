@@ -141,7 +141,10 @@ const helpActions = computed<HelpActionKind[]>(() => {
  */
 const helpLessons = shallowRef<LessonSet | undefined>();
 let helpLessonsAsked = 0;
-function openHelp(section?: string, topic?: string): void {
+function openHelp(
+  section = shell.mode.value === "create" ? "creating" : "playing",
+  topic?: string,
+): void {
   const game = state.phase === "running" ? currentGame() : null;
   const release =
     game && !game.installed
@@ -250,14 +253,16 @@ const roomStaysNote = useTemplateRef("roomStaysNote");
 watch(roomStays, () => (roomStaysNote.value?.$el as HTMLElement | undefined)?.togglePopover(true), {
   flush: "post",
 });
+function roomKeepsGame(): boolean {
+  const room = engine.unsavedRoom();
+  roomStays.value = room ? ROOM_STAYS[room] : "";
+  return room !== null;
+}
 async function onEjectGame(
   leave: "save" | "abandonUnsaved" | "abandonHistory" = "save",
   retry = false,
 ): Promise<void> {
-  if (ejectBusy.value) return;
-  const room = engine.unsavedRoom();
-  roomStays.value = room ? ROOM_STAYS[room] : "";
-  if (room) return;
+  if (ejectBusy.value || roomKeepsGame()) return;
   ejectBusy.value = true;
   if (!retry) ejectRefusal.value = "";
   historyExit.value = false;
@@ -286,6 +291,7 @@ async function onEjectGame(
   }
 }
 bridge.leaveGame = () => void onEjectGame();
+bridge.roomKeepsGame = roomKeepsGame;
 /**
  * Exit's question about work that is not saved. While it stands it is the one message about that
  * work: a notice whose ways out it holds steps back, and returns with Cancel.
@@ -306,6 +312,7 @@ const historyExit = ref(false);
  */
 async function onStartOver(anyway = false): Promise<void> {
   historyStartOver.value = false;
+  if (roomKeepsGame()) return;
   if (!touchControls) bridge.focusGameInput();
   try {
     await startGameOver(anyway ? { abandonHistory: true } : undefined);
@@ -592,7 +599,9 @@ async function onRecordSave(): Promise<void> {
         <p>Discard and exit removes pending edits and unsaved play progress.</p>
       </template>
       <div class="notice-actions">
+        <!-- A game that was never saved has no place to save to, so Retry cannot help it. -->
         <UiButton
+          v-if="!neverSaved"
           variant="primary"
           size="sm"
           data-testid="eject-retry"
@@ -602,6 +611,7 @@ async function onRecordSave(): Promise<void> {
           {{ ejectBusy ? "Saving…" : "Retry" }}
         </UiButton>
         <UiButton
+          :variant="neverSaved ? 'primary' : 'secondary'"
           size="sm"
           data-testid="eject-download-project"
           :disabled="exportBusy"

@@ -173,7 +173,7 @@ export function createProjectLogicLanguageSnapshot(
       if (fix)
         fixes.push({
           title: !fix.text
-            ? `Remove ${source.slice(fix.start, fix.end)}`
+            ? `Remove ${source.slice(fix.start, fix.end).replace(/(?<=\S),\s*$/, "")}`
             : fix.start === fix.end
               ? `Add ${fix.text}`
               : `Change to ${fix.text.length > 40 ? `${fix.text.slice(0, 40)}…` : fix.text}`,

@@ -1,6 +1,6 @@
 /** Only Discard drops an Agent task's work; everything else that stops it leaves it to Continue. */
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import { createWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
 import { AgentSession } from "../src/agent/agentSession.ts";
 import { createAgentSessionState } from "../../src/agent/agentState.ts";
@@ -16,6 +16,10 @@ import {
   type Provider,
   type Step,
 } from "./agentTaskFixture.ts";
+import { useAutoApply } from "../src/settings/autoApply.ts";
+
+// The creator turned "Apply changes automatically" off, so a change waits for Apply.
+beforeEach(() => useAutoApply().setEnabled(false));
 
 const LOOK = 'if (said("look")) { print("A bright room."); }\nreturn;';
 

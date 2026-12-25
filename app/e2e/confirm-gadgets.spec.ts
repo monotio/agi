@@ -10,12 +10,17 @@
  */
 import { test, expect } from "./test.ts";
 import type { Page } from "@playwright/test";
-import { isolateStorage, settleScreen, textHook, waitForCycles } from "./engineProbe.ts";
+import {
+  chooseInterpreter,
+  isolateStorage,
+  savedGameCard,
+  settleScreen,
+  textHook,
+  waitForCycles,
+} from "./engineProbe.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildZip } from "../src/archive/zip.ts";
-
-test.use({ keepDetectedProfileOption: false });
 
 const PROFILE = "amiga-2.316";
 const RESTART = { x: 119, y: 96 };
@@ -57,15 +62,9 @@ async function bootConfirmGame(page: Page, name: string): Promise<void> {
     mimeType: "application/zip",
     buffer: confirmGame(),
   });
-  const picker = page.getByTestId("profile-picker-dialog");
-  await expect(picker).toBeVisible();
-  await page.getByTestId("profile-picker-select").selectOption(PROFILE);
-  await page.getByTestId("profile-picker-confirm").click();
-  await expect(picker).toBeHidden();
-  await page
-    .locator("[data-testid^='saved-game-card-']", { hasText: name })
-    .getByTestId("btn-resume-cached")
-    .click();
+  const card = savedGameCard(page, name);
+  await chooseInterpreter(card, PROFILE);
+  await card.getByTestId("btn-resume-cached").click();
   await expect.poll(async () => (await textHook(page)).profile).toBe(PROFILE);
   await expect.poll(async () => (await textHook(page)).rows[2] ?? "").toContain("READY");
   await waitForCycles(page, 2);

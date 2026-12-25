@@ -3,6 +3,7 @@ import { createStarterProject } from "../../src/authoring/starterProject.ts";
 import { buildZip } from "../src/archive/zip.ts";
 import { providerReply } from "../../test/provider-stream.ts";
 import {
+  agentAsksFirst,
   configureAi,
   enterCreateMode,
   isolateStorage,
@@ -21,6 +22,7 @@ test("an edit applies to a game with an unreadable sound and the notice names it
   page,
 }) => {
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.route("**/fixtures/", (route) => route.fulfill({ json: [] }));
   const project = createStarterProject("starter");
   const files = Object.fromEntries(project.files());

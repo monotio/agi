@@ -14,7 +14,6 @@ import type { ProjectContent } from "../../../../src/authoring/projectContent.ts
 import type { PlayerSentence } from "../../project/playerSentences.ts";
 import { useEngineApi } from "../../engine/engineContext.ts";
 import UiButton from "../../ui/UiButton.vue";
-import UiBanner from "../../ui/UiBanner.vue";
 import UiDisclosure from "../../ui/UiDisclosure.vue";
 import UiExplain from "../../ui/UiExplain.vue";
 import { wordGroups, nextWordGroup } from "./wordGroups.ts";
@@ -95,7 +94,9 @@ const sentence = ref("");
 watch(sentence, () => {
   more.value = false;
 });
+/** Why the word in the open field was refused. */
 const error = ref("");
+watch([drafts, sentence, adding], () => (error.value = ""), { deep: true, flush: "sync" });
 const groups = computed(() => {
   const rows = wordGroups(entries.value).map((group) => {
     const head =
@@ -353,7 +354,6 @@ function dismissPopovers(event: KeyboardEvent): void {
         >{{ VOCABULARY.meaningButton.label }}</UiButton
       >
     </template>
-    <UiBanner v-if="error" tone="warn" class="words-error">{{ error }}</UiBanner>
     <form
       v-if="moving"
       ref="moveForm"
@@ -450,6 +450,9 @@ function dismissPopovers(event: KeyboardEvent): void {
             <template v-if="unknown">
               <p>
                 {{ copy.unknown.replace("{word}", unknown) }}
+              </p>
+              <p v-if="error && adding === undefined" class="word-refused" role="alert">
+                {{ error }}
               </p>
               <div class="words-actions">
                 <UiButton
@@ -683,11 +686,15 @@ function dismissPopovers(event: KeyboardEvent): void {
             <span
               v-for="(word, index) in group.words"
               :key="word"
-              class="word-chip"
-              :class="{ head: index === 0 }"
+              class="word"
               :draggable="!readOnly"
               @dragstart="drag($event, group.id, word)"
-              ><span>{{ word }}</span
+              ><span
+                class="word-chip"
+                :class="{ head: index === 0 }"
+                tabindex="-1"
+                @keydown.delete.prevent="!readOnly && emit('remove', word)"
+                >{{ word }}</span
               ><button
                 class="chip-move"
                 :aria-label="`${VOCABULARY.moveWord.label} ${word}`"
@@ -736,6 +743,9 @@ function dismissPopovers(event: KeyboardEvent): void {
               @keydown="wordKey($event, group.id, group.words)"
               @blur="blurAdd(group.id)"
             />
+            <span v-if="error && adding === group.id" class="word-refused" role="alert">{{
+              error
+            }}</span>
             <button
               class="words-link suggest row-action"
               :disabled="readOnly"
@@ -802,11 +812,15 @@ function dismissPopovers(event: KeyboardEvent): void {
           ><span
             v-for="word in skipped.words"
             :key="word"
-            class="word-chip"
+            class="word"
             :draggable="!readOnly"
             @dragstart="drag($event, 0, word)"
-            >{{ word
-            }}<button
+            ><span
+              class="word-chip"
+              tabindex="-1"
+              @keydown.delete.prevent="!readOnly && emit('remove', word)"
+              >{{ word }}</span
+            ><button
               class="chip-move"
               :aria-label="`${VOCABULARY.moveWord.label} ${word}`"
               @click="moving = { from: 0, word, to: meanings[0]?.id ?? 2, merge: false }"
@@ -842,7 +856,7 @@ function dismissPopovers(event: KeyboardEvent): void {
             :placeholder="VOCABULARY.addWord.label"
             @keydown="wordKey($event, 0, skipped.words)"
             @blur="blurAdd(0)"
-          />
+          /><span v-if="error && adding === 0" class="word-refused" role="alert">{{ error }}</span>
         </div>
         <p class="words-note">{{ VOCABULARY.skippedWords.help }}</p>
       </section>
@@ -1010,12 +1024,14 @@ p {
   font-size: var(--text-xs);
   min-width: var(--space-6);
 }
+.word {
+  display: inline-flex;
+  align-items: center;
+}
 .word-chip {
-  position: relative;
   font-family: var(--font-mono);
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-pill);
   box-sizing: border-box;
@@ -1040,52 +1056,14 @@ p {
   padding: 0 var(--space-1);
   font: inherit;
 }
-.word-chip:has(.chip-remove) {
-  min-width: calc(2 * var(--space-7) + 2px);
+/* The selected word; Delete removes it. */
+.word > .word-chip:focus {
+  outline: 2px solid var(--action);
+  outline-offset: 1px;
 }
-.word-chip .chip-remove,
-.word-chip .chip-move {
-  opacity: 0;
-  position: absolute;
-  top: 0;
-  z-index: 2;
-  height: 100%;
-  pointer-events: none;
-  border-radius: var(--radius-pill);
-  padding: 0 var(--space-1);
-  background: var(--surface-3);
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-.word-chip .chip-remove {
-  right: 0;
-}
-.word-chip .chip-move {
-  right: var(--space-7);
-  box-shadow: -6px 0 6px var(--surface-3);
-}
-.word-chip:hover .chip-remove,
-.word-chip:hover .chip-move,
-.word-chip:focus-within .chip-remove,
-.word-chip:focus-within .chip-move {
-  opacity: 1;
-  pointer-events: auto;
-  padding: 0 var(--space-1);
-}
-/* Without a pointer to hover, both buttons stand beside the word at a finger's size. */
-@media (hover: none) {
-  .word-chip:has(.chip-remove) {
-    height: var(--control-h-sm);
-    padding-right: 0;
-  }
-  .word-chip .chip-remove,
-  .word-chip .chip-move {
-    position: static;
-    width: var(--control-h-sm);
-    background: transparent;
-    box-shadow: none;
-    opacity: 1;
-    pointer-events: auto;
-  }
+.word > button {
+  width: var(--space-7);
+  height: var(--space-7);
 }
 .words-link {
   border: 0;
@@ -1104,18 +1082,30 @@ input.add-word {
   width: 8rem;
   min-width: 0;
 }
-/* Row actions keep their place and fade in, so hovering a row never moves its chips. */
+/* A word's buttons and a row's actions keep their place and fade in, so pointing moves nothing. */
+.word > button,
 .row-action {
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--duration-fast) var(--ease-out);
 }
+.word:hover > button,
+.word:focus-within > button,
 .meaning-row:hover .row-action,
 .meaning-row:focus-within .row-action,
 .skipped-words:hover .row-action,
 .skipped-words:focus-within .row-action {
   opacity: 1;
   pointer-events: auto;
+}
+/* Without a pointer to hover, a word's buttons always show, at a finger's size. */
+@media (hover: none) {
+  .word > button {
+    width: var(--control-h-sm);
+    height: var(--control-h-sm);
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .tester-more {
   position: relative;
@@ -1176,8 +1166,9 @@ code {
 .words-choice p {
   width: 100%;
 }
-.words-error {
-  margin-bottom: var(--space-4);
+.word-refused {
+  color: var(--warn);
+  font-size: var(--text-xs);
 }
 .reserved-words {
   display: flex;

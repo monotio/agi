@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { effectScope, nextTick, ref } from "vue";
+import { effectScope, nextTick, ref, shallowRef } from "vue";
 import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
 import { commandTimeline } from "../../src/studio/pictureQuery.ts";
 import { defaultValues, type StudioTool } from "../src/studio/studioTools.ts";
@@ -27,7 +27,31 @@ pri 0
 line 70,130 80,130
 # @end
 end`;
-function setup(lens: StudioLens, ids: string[]) {
+/** A house in one item: a red door, a red roof with its outline and stripe, grey walls. */
+const HOUSE = `# @item house "House" mixed
+pri 9
+vis 4
+rect 20,70 30,90
+fill 25,80
+vis 7
+rect 10,60 60,90
+fill 12,62
+vis 8
+line 10,60 60,60
+pri 12
+vis 4
+line 10,59 20,40 50,40 60,59
+fill 30,45
+vis 8
+line 20,50 50,50
+# @end
+end`;
+const DOOR = [25, 80] as const;
+const WALL = [40, 80] as const;
+const ROOF = [30, 45] as const;
+const ROOF_EDGE = [30, 40] as const;
+const STRIPE = [30, 50] as const;
+function setup(lens: StudioLens, ids: string[], source = SOURCE) {
   const scope = effectScope();
   const result = scope.run(() => {
     const tool = ref<StudioTool>("select");
@@ -35,7 +59,7 @@ function setup(lens: StudioLens, ids: string[]) {
     const selectedId = ref<string | undefined>(ids[0]);
     const selected = ref(ids);
     const draft = useStudioDraft({
-      base: { source: SOURCE, revision: testRevision("palette") },
+      base: { source, revision: testRevision("palette") },
       profile: DEFAULT_V2_PROFILE,
       lens: view,
       unlocks: NO_UNLOCKS,
@@ -53,11 +77,15 @@ function setup(lens: StudioLens, ids: string[]) {
     const current = ref(defaultValues(lens));
     const busy = ref(false);
     const drew = ref(ids.length > 0);
+    const clicked = shallowRef<{ x: number; y: number }>();
     const palette = useStudioPalette({
       tool,
       lens: view,
       selected: () => selected.value.length > 0,
       timeline: () => commandTimeline(draft.document.value),
+      document: () => draft.document.value,
+      compiled: () => draft.compiled.value,
+      clicked: () => clicked.value,
       editing,
       current,
       setValues: (patch) => {
@@ -67,9 +95,12 @@ function setup(lens: StudioLens, ids: string[]) {
       drew: () => drew.value,
       frozen: () => false,
     });
-    return { palette, draft, editing, current, tool, busy, drew };
+    return { palette, draft, editing, current, tool, busy, drew, clicked };
   })!;
-  return { ...result, stop: () => scope.stop() };
+  /** The colours, or priorities, at cells of the picture. */
+  const at = (...cells: (readonly [number, number])[]) =>
+    cells.map(([x, y]) => result.draft.compiled.value[lens][y * 160 + x]);
+  return { ...result, at, stop: () => scope.stop() };
 }
 describe("palette context", () => {
   for (const lens of ["visual", "priority"] as const) {
@@ -264,6 +295,58 @@ it("loose drawing commands ask for a shape instead of silently ignoring a colour
     s.palette.choose({ visual: 4 });
     assert.equal(s.draft.history.value.past.length, 0);
     assert.equal(s.editing.notice.value?.text, "Select a shape in Items to recolour it.");
+  } finally {
+    s.stop();
+  }
+});
+
+it("a colour goes to the part that was clicked, and the rest of the item keeps its colours", () => {
+  const s = setup("visual", ["house"], HOUSE);
+  try {
+    assert.equal(s.palette.values.value.visual, undefined, "chosen in the list, it is mixed");
+    s.clicked.value = { x: ROOF[0], y: ROOF[1] };
+    assert.equal(s.palette.values.value.visual, 4, "the swatch shows the colour that was clicked");
+    // The roof turns blue, then the grey of its stripe, then green: always the roof alone.
+    for (const colour of [1, 8, 2]) {
+      s.palette.choose({ visual: colour });
+      assert.equal(s.palette.values.value.visual, colour);
+      assert.deepEqual(s.at(ROOF, ROOF_EDGE, STRIPE, WALL, DOOR), [colour, colour, 8, 7, 4]);
+    }
+    s.palette.choose({ visual: null });
+    assert.equal(s.palette.values.value.visual, null);
+    s.palette.choose({ visual: 1 });
+    assert.deepEqual(s.at(ROOF, STRIPE, WALL, DOOR), [1, 8, 7, 4]);
+    // Each colour was one Undo step, and the click still stands after one.
+    assert.equal(s.draft.history.value.past.length, 5);
+    for (let k = 0; k < 5; k++) s.editing.undo();
+    assert.equal(s.draft.source.value, HOUSE);
+    s.palette.choose({ visual: 9 });
+    assert.deepEqual(s.at(ROOF, STRIPE, WALL, DOOR), [9, 8, 7, 4]);
+    // The next click chooses anew.
+    s.clicked.value = { x: DOOR[0], y: DOOR[1] };
+    s.palette.choose({ visual: 14 });
+    assert.deepEqual(s.at(ROOF, STRIPE, WALL, DOOR), [9, 8, 7, 14]);
+  } finally {
+    s.stop();
+  }
+});
+it("a priority goes to the part that was clicked in the Priority lens", () => {
+  const s = setup("priority", ["house"], HOUSE);
+  try {
+    s.clicked.value = { x: ROOF[0], y: ROOF[1] };
+    s.palette.choose({ priority: 14 });
+    assert.deepEqual(s.at(ROOF, STRIPE, WALL, DOOR), [14, 14, 9, 9]);
+  } finally {
+    s.stop();
+  }
+});
+it("an item chosen in the list takes a colour whole, whatever was clicked before", () => {
+  const s = setup("visual", ["house"], HOUSE);
+  try {
+    s.clicked.value = { x: ROOF[0], y: ROOF[1] };
+    s.clicked.value = undefined;
+    s.palette.choose({ visual: 1 });
+    assert.deepEqual(s.at(ROOF, STRIPE, WALL, DOOR), [1, 1, 1, 1]);
   } finally {
     s.stop();
   }

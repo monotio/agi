@@ -1,5 +1,11 @@
 import { test, expect } from "./test.ts";
-import { configureAi, isolateStorage, openWorkspaceAgent, waitForRoom } from "./engineProbe.ts";
+import {
+  agentAsksFirst,
+  configureAi,
+  isolateStorage,
+  openWorkspaceAgent,
+  waitForRoom,
+} from "./engineProbe.ts";
 import { STARTER_EGO_VIEW_SOURCE } from "../../src/authoring/starterProject.ts";
 import { providerReply } from "../../test/provider-stream.ts";
 
@@ -45,6 +51,7 @@ for (const [width, height, tag] of [
     await page.setViewportSize({ width, height });
     await page.clock.install();
     await isolateStorage(page);
+    await agentAsksFirst(page);
     await page.goto("/");
     await configureAi(page, { provider: "openai", key: "test-placeholder" });
     let requests = 0;

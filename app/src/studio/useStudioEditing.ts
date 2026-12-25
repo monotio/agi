@@ -258,14 +258,15 @@ export function useStudioEditing(options: {
     return outcome.ok;
   }
 
-  const setColour = (plane: PicturePlane, value: number | null): boolean =>
+  /** Colour the selection, or of one item only the steps on `lines`. */
+  const setColour = (plane: PicturePlane, value: number | null, lines?: number[]): boolean =>
     several.value
       ? runAll(
           (target) => ({ type: "setItemColor", itemId: target.id, plane, value }),
           plane === "visual" ? "Colour" : "Priority",
         )
       : run(
-          (target) => ({ type: "setItemColor", itemId: target.id, plane, value }),
+          (target) => ({ type: "setItemColor", itemId: target.id, plane, value, lines }),
           plane === "visual" ? "Colour" : "Priority",
         );
 

@@ -1,5 +1,6 @@
 /** Constant-set data flow for map candidates; this never executes game code. */
 import { decodeLogicInsns } from "../logic/disassembler.ts";
+import { VAR_WRITES } from "../logic/opcodes.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
 
 type Insn = ReturnType<typeof decodeLogicInsns>[number];
@@ -15,36 +16,6 @@ const UNKNOWN: Value = { numbers: [], unknown: true };
 const MAX_CONSTANTS = 16;
 const WIDENED: Value = { numbers: [], unknown: true, widened: true };
 const literal = (number: number): Value => ({ numbers: [number], unknown: false });
-
-/** Argument positions whose variables receive a value from the interpreter. */
-export const VAR_WRITES: Readonly<Record<string, readonly number[]>> = {
-  increment: [0],
-  decrement: [0],
-  assignn: [0],
-  assignv: [0],
-  addn: [0],
-  addv: [0],
-  subn: [0],
-  subv: [0],
-  muln: [0],
-  mulv: [0],
-  divn: [0],
-  divv: [0],
-  rindirect: [0],
-  random: [2],
-  "get.posn": [1, 2],
-  "mouse.posn": [0, 1],
-  "last.cel": [1],
-  "current.cel": [1],
-  "current.loop": [1],
-  "current.view": [1],
-  "number.of.loops": [1],
-  "get.priority": [1],
-  "get.dir": [1],
-  "get.room.v": [1],
-  "get.num": [1],
-  distance: [2],
-};
 
 export interface FlowScan {
   targets: { to: number; edge?: "top" | "right" | "bottom" | "left" }[];

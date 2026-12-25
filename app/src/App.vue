@@ -678,12 +678,23 @@ function resizeViewport(): void {
 }
 
 /**
+ * A field stores what was typed as the cursor leaves it. A hidden page may never come back on a
+ * phone, so its field stores now, and the cursor stays for the creator who does come back.
+ */
+function commitTypedText(): void {
+  const field = document.activeElement;
+  if (field?.matches(':is(input:not([type]), input[type="text"], textarea):read-write'))
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+/**
  * The page is going away: ask for one last snapshot before it does. A reload
  * is the case this whole path exists for, and `visibilitychange` is the last
  * event that still reliably gets a turn of the event loop.
  */
 function onPageHidden(): void {
   if (document.visibilityState === "hidden") {
+    commitTypedText();
     releaseMovement();
     flushWatchHash();
     void flushAutosave();
@@ -691,6 +702,7 @@ function onPageHidden(): void {
 }
 
 function onPageHide(): void {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   flushWatchHash();
   void flushAutosave();
 }

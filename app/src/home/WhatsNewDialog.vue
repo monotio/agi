@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
- * Visual release highlights dialog, lazily loaded from HomeIntro.vue so the
- * Home startup path stays unaffected. Shows real screenshots for each visual
- * release, direct in-app actions, contributor thanks and a link to GitHub
- * release notes.
+ * Release highlights dialog, lazily loaded from HomeIntro.vue so the Home
+ * startup path stays unaffected. Shows a release's points, with a real
+ * screenshot where there is one, direct in-app actions, contributor thanks
+ * and a link to GitHub release notes.
  */
 import { computed, ref } from "vue";
 import UiButton from "../ui/UiButton.vue";
@@ -45,7 +45,7 @@ function runAction(kind: ReleaseActionKind): void {
   <UiDialog
     v-model:open="open"
     title="What's new"
-    description="Visual highlights for players and creators."
+    description="Highlights for players and creators."
     size="lg"
     close-testid="whats-new-close"
     data-testid="whats-new-dialog"
@@ -110,7 +110,7 @@ function runAction(kind: ReleaseActionKind): void {
           class="whats-new__card"
           :data-testid="`whats-new-item-${item.id}`"
         >
-          <figure class="whats-new__figure">
+          <figure v-if="item.image" class="whats-new__figure">
             <img :src="imageSrc(item.image)" :alt="item.alt" loading="lazy" decoding="async" />
           </figure>
           <div class="whats-new__copy">
@@ -285,6 +285,10 @@ function runAction(kind: ReleaseActionKind): void {
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
+}
+
+.whats-new__copy:only-child {
+  grid-column: 1 / -1;
 }
 
 .whats-new__copy h3 {
