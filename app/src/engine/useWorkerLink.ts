@@ -17,6 +17,7 @@ import { writeResumePointer } from "../saves/resumePointer.ts";
 import { resolveProgressTarget } from "../project/progressBinding.ts";
 import type { EngineState, ModalKind, TextHook } from "./useEngineTypes.ts";
 import type { LogAgentFn } from "../play/useInputController.ts";
+import { gameStoppedText } from "./gameStopped.ts";
 import { createPatchWaiters, createWorkerQueries } from "./workerQueries.ts";
 import { markBehindStorage } from "../project/projectTransaction.ts";
 import type {
@@ -644,9 +645,12 @@ export function useWorkerLink(options: WorkerLinkOptions) {
           deps.gameStopped(msg);
           return;
         }
+        state.error =
+          state.phase === "running"
+            ? gameStoppedText(msg.message, options.getBootedGame()?.title)
+            : msg.message;
         state.phase = "error";
         state.genesisShowreel = null;
-        state.error = msg.message;
       },
     };
     worker = w;
