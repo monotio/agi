@@ -1339,7 +1339,13 @@ test("a room lives in this page only from its first request until it is saved, d
   await walked;
   assert.equal(controller.unsavedRoom(), null);
 
-  // The World map starts it.
+  // The World map starts it. Discard ends the build, and that is no error.
+  const discarded = controller.buildRoomFromMap(2, 1, []);
+  assert.equal(state.roomGeneration?.room, 2, "the room's card shows it");
+  controller.stopRoomGeneration();
+  await discarded;
+  assert.equal(controller.unsavedRoom(), null);
+
   const built = controller.buildRoomFromMap(2, 1, []);
   assert.equal(controller.unsavedRoom(), "building");
   answered.resolve();

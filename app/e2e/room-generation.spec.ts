@@ -1,5 +1,5 @@
 import { expect, test } from "./test.ts";
-import type { Request } from "@playwright/test";
+import type { Page, Request } from "@playwright/test";
 import { providerReply } from "../../test/provider-stream.ts";
 import { openWorldMap, openWorldRoom, textHook, workspaceSaved } from "./engineProbe.ts";
 import { openGame, roomReply, walkEast } from "./roomGenerationShared.ts";
@@ -195,6 +195,120 @@ test("Back over the World map says that its room is still being built, and leave
   await page.goBack();
   await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
   await expect(map).toBeHidden();
+});
+
+/** Build room 2 from the World map. The first reply uses the whole budget once `spend` is called. */
+async function buildFromMap(page: Page) {
+  const bodies: string[] = [];
+  const spend = Promise.withResolvers<void>();
+  await page.route("**/api/openai/v1/responses", async (route) => {
+    if (bodies.push(route.request().postData() ?? "") > 1)
+      return route.fulfill(roomReply("finished"));
+    await spend.promise;
+    return route.fulfill(
+      providerReply("openai", {
+        id: "whole-budget",
+        usage: { input_tokens: 0, output_tokens: 520_000 },
+        output: [
+          {
+            type: "function_call",
+            call_id: "paid-pic",
+            name: "write_picture",
+            arguments: JSON.stringify({ room: 2, source: "vis 3\nfill 0,0\nend\n" }),
+          },
+        ],
+      }),
+    );
+  });
+  await openWorldMap(page, "create");
+  const map = page.getByTestId("world-map");
+  await openWorldRoom(map, 2);
+  await map.getByTestId("map-build-room").click();
+  await expect.poll(() => bodies.length).toBe(1);
+  return { map, bodies, spend: spend.resolve };
+}
+
+test("a World map room that reaches the budget waits over the map and over the game, and Continue finishes it @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openGame(page, "Play");
+  const { map, bodies, spend } = await buildFromMap(page);
+  await expect(map.getByTestId("room-generation")).toHaveCount(0);
+  spend();
+  await expect(map.getByTestId("room-generation-continue")).toBeVisible();
+  await expect(map.getByTestId("room-generation-discard")).toBeVisible();
+  await expect(map.getByTestId("room-generation-spent")).toHaveText("$5.20 of $5 spent");
+  await page.screenshot({ path: test.info().outputPath("map-room-waits.png") });
+
+  await map.getByTestId("map-close").click();
+  await expect(map).toBeHidden();
+  await expect(page.getByTestId("agent-drawer")).toBeHidden();
+  await expect(page.getByTestId("room-generation-discard")).toBeVisible();
+  await page.getByTestId("btn-exit").click();
+  await expect(page.getByTestId("room-stays")).toHaveText(
+    "The next room is waiting for you. Finish or discard it, then leave.",
+  );
+  await page.screenshot({ path: test.info().outputPath("map-room-waits-closed.png") });
+  await page.getByTestId("room-generation-continue").click();
+  await expect(page.getByTestId("room-generation")).toHaveCount(0);
+  // The picture that was paid for went along, and the room is there without another request.
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1]).toContain("fill 0,0");
+  await expect.poll(async () => (await textHook(page)).paused).toBe(false);
+  await walkEast(page);
+  await expect.poll(async () => (await textHook(page)).room).toBe(2);
+  expect(bodies).toHaveLength(2);
+});
+
+test("a World map room that is still built when the map closes can be stopped over the game", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openGame(page, "Play");
+  const { map, bodies } = await buildFromMap(page);
+  await map.getByTestId("map-close").click();
+  await expect(page.getByTestId("agent-drawer")).toBeVisible();
+  await expect(page.getByTestId("room-generation-stop")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("map-room-closed-builds.png") });
+  await page.getByTestId("room-generation-stop").click();
+  await expect(page.getByTestId("room-generation-step")).toHaveText("Stopped. Your work is kept.");
+  await expect(page.getByTestId("agent-drawer")).toBeHidden();
+  await page.getByTestId("room-generation-discard").click();
+  await expect(page.getByTestId("room-generation")).toHaveCount(0);
+  await expect.poll(async () => (await textHook(page)).paused).toBe(false);
+  expect(bodies).toHaveLength(1);
+});
+
+test("a World map room that waits behind an editor shows its card there, and Discard ends it @phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openGame(page, "Create");
+  await page.getByTestId("workspace-parts").click();
+  await page.getByTestId("part-notes").click();
+  const { map, bodies, spend } = await buildFromMap(page);
+  await map.getByTestId("map-close").click();
+  await expect(page.getByTestId("agent-drawer")).toBeVisible();
+  spend();
+  // The stage is behind the notes, and the Agent makes room for the card.
+  await expect(page.getByTestId("agent-drawer")).toBeHidden();
+  await expect(page.locator(".game-surface:visible")).toHaveCount(0);
+  const card = page.getByTestId("room-generation").filter({ visible: true });
+  await expect(card.getByTestId("room-generation-continue")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("map-room-waits-phone.png") });
+
+  await card.getByTestId("room-generation-discard").click();
+  await expect(page.getByTestId("room-generation")).toHaveCount(0);
+  await openWorldMap(page, "create");
+  await openWorldRoom(map, 2);
+  await expect(map.getByTestId("map-build-room")).toHaveText("Build this room");
+  await expect(map.getByTestId("map-build-room")).toBeEnabled();
+  await expect(map.getByTestId("map-plan-error")).toHaveCount(0);
+  await map.getByTestId("map-close").click();
+  await page.getByTestId("btn-exit").click();
+  await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
+  expect(bodies).toHaveLength(1);
 });
 
 test("leaving the page while a room is built asks first", async ({ page }) => {

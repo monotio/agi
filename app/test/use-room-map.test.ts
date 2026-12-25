@@ -795,6 +795,38 @@ test("the map may close while a room build is in flight; the bubble takes over i
   assert.equal(state.powerUp.open, false);
 });
 
+test("a build that pauses hands the bubble's place to its card, also when the map closes later", async () => {
+  const session = fakeSession({
+    "1": { title: "Hall", description: "", exits: {} },
+    "2": { title: "Vault", description: "", exits: {} },
+  });
+  const build = Promise.withResolvers<void>();
+  const { map, state } = planHarness({ session, buildRoomFromMap: () => build.promise });
+  state.phase = "running";
+  map.openMap({ experience: "create" });
+  const building = map.buildPlannedRoom(2);
+  map.closeMap();
+  assert.equal(state.powerUp.open, true);
+  assert.equal(map.buildWaits.value, false);
+
+  state.agentTask = { status: "paused" } as EngineState["agentTask"];
+  await nextTick();
+  assert.equal(map.buildWaits.value, true);
+  assert.equal(state.powerUp.open, false);
+  assert.equal(state.powerUp.busy, false, "AI settings are free for a pause about the key");
+  map.openMap({ experience: "create" });
+  map.closeMap();
+  assert.equal(state.powerUp.open, false);
+
+  // Continue, and the room cannot be saved: the closed map leaves it to the bubble to say so.
+  state.agentTask = { status: "running" } as EngineState["agentTask"];
+  build.reject(new Error("Browser storage could not save the room."));
+  await building;
+  assert.equal(state.powerUp.open, true);
+  assert.equal(state.powerUp.busy, false);
+  assert.match(state.powerUp.error, /could not save the room/);
+});
+
 test("live edits commit through the session's revision check", async () => {
   const session = fakeSession({
     "1": { title: "Hall", description: "", exits: {} },
