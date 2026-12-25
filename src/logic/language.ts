@@ -76,8 +76,10 @@ export function createLogicLanguageSnapshot(input: {
         kind === "v" && !name ? [[start, num] as const] : [],
       ),
     );
-    for (const token of syntax.tokens) {
+    let test = 0;
+    for (const [index, token] of syntax.tokens.entries()) {
       const { start, end } = token;
+      if (token.type === "ident" && token.text === "if") test = index;
       const num = token.type === "number" ? variables.get(start) : undefined;
       if (num !== undefined) {
         const { call } = contextAt(start);
@@ -85,6 +87,29 @@ export function createLogicLanguageSnapshot(input: {
         const text = `v${num}`;
         const message = `${call.name} reads a variable here. ${num} means ${text}.`;
         found.push(new AssemblerError(message, token, { fix: { start, end, text } }));
+      }
+      // The parser drops a skipped word, and stops at a word it does not know: no word follows
+      // that one (docs/fidelity.md, "The parser"). Beside another said in the same if, as Sierra's
+      // own games write it, the line still answers.
+      const next = syntax.tokens[index + 2];
+      if (
+        token.type === "string" &&
+        dictionary.get(token.text.toLowerCase()) === 0 &&
+        syntax.tokens[index + 1]?.text === "," &&
+        next &&
+        !["...", "rol", "9999"].includes(next.text.toLowerCase()) &&
+        contextAt(start).call?.name === "said" &&
+        syntax.tokens
+          .slice(
+            test,
+            syntax.tokens.findIndex(({ text }, at) => at > index && text === "{"),
+          )
+          .filter(({ type, text }) => type === "ident" && text === "said").length === 1
+      ) {
+        const word = source.slice(start, end);
+        const message = `The game skips ${word}, so this said is never true. Remove ${word}.`;
+        const fix = { start, end: next.start, text: "" };
+        found.push(new AssemblerError(message, token, { fix }));
       }
     }
     return found.slice(0, MAX_DIAGNOSTICS).map(mistake);

@@ -470,3 +470,67 @@ test("a plain number where a command reads a variable gets a hint, and stays leg
   ])
     assert.deepEqual(warnings(plain), [], plain);
 });
+
+test("said with a word that the game skips before another word warns that it is never true", () => {
+  const known = new Map([...words, ["at", 0], ["the", 0]] as const);
+  const snapshot = (source: string) =>
+    createProjectLogicLanguageSnapshot({ source, profile, dictionary: known, bindings: {} });
+  const heard = (source: string, sentence: string) => {
+    const container = createContainer();
+    container.putResource("logic", 0, assembleLogic(source, { dictionary: known }).payload);
+    // The first pass runs accept.input; the sentence is typed after it.
+    const lines = [null, sentence];
+    const host = {
+      print() {},
+      displayAt() {},
+      statusLine() {},
+      takeKeys: () => [],
+      takeInputLine: () => lines.shift() ?? null,
+    };
+    const engine = new Engine(container, host, known);
+    engine.tick();
+    engine.tick();
+    return engine.flags[30] !== 0;
+  };
+  const program = (said: string) => `accept.input();\nif (${said}) { set(f30); }`;
+  const sentences = ["look at door", "look door", "look xyzzy door", "look the door", "look xyzzy"];
+  for (const [said, word, fixed] of [
+    ['said("look", "at", "door")', "at", 'said("look", "door")'],
+    ['said("the", "look")', "the", 'said("look")'],
+    ['said("look", "at", "*")', "at", 'said("look", "*")'],
+  ] as const) {
+    const source = program(said);
+    const { diagnostics } = snapshot(source);
+    assert.deepEqual(
+      diagnostics.map(({ severity, message, start, end }) => [
+        severity,
+        message,
+        source.slice(start, end),
+      ]),
+      [
+        [
+          "warning",
+          `Line 2: The game skips "${word}", so this said is never true. Remove "${word}".`,
+          `"${word}"`,
+        ],
+      ],
+    );
+    const [fix] = snapshot(source).quickFixes();
+    assert.equal(fix!.title, `Remove "${word}"`);
+    assert.equal(apply(source, fix!.edits[0]!), program(fixed));
+    for (const sentence of sentences) assert.equal(heard(source, sentence), false, sentence);
+  }
+  assert.equal(heard(program('said("look", "door")'), "look at the door"), true);
+  // An unknown word stands where the skipped word is, so these lines can be true.
+  assert.equal(heard(program('said("look", "at")'), "look xyzzy"), true);
+  // Beside another sentence the line still answers.
+  const either = 'said("look", "at", "door") || said("look", "door")';
+  assert.equal(heard(program(either), "look at door"), true);
+  for (const said of [
+    'said("look", "at")',
+    'said("look", "at", "...")',
+    'said("look", "door")',
+    either,
+  ])
+    assert.deepEqual(snapshot(program(said)).diagnostics, [], said);
+});
