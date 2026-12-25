@@ -16,21 +16,24 @@ export function installWebLocksFixture(): void {
           const { signal } = options as { signal?: AbortSignal };
           const request = { name };
           pending.add(request);
-          signal?.addEventListener("abort", () => pending.delete(request));
+          // An abort refuses a request that waits. One that has its lock keeps it.
+          const aborted = new Promise<never>((_resolve, reject) => {
+            const refuse = () => {
+              if (pending.delete(request)) reject(signal!.reason);
+            };
+            if (signal?.aborted) refuse();
+            else signal?.addEventListener("abort", refuse, { once: true });
+          });
           const next = (tails.get(name) ?? Promise.resolve())
             .catch(() => {})
-            .then(() => {
-              pending.delete(request);
-              signal?.throwIfAborted();
-              return run!({ name });
-            });
+            .then(() => (pending.delete(request) ? run!({ name }) : undefined));
           tails.set(name, next);
           void next
             .finally(() => {
               if (tails.get(name) === next) tails.delete(name);
             })
             .catch(() => {});
-          return next;
+          return Promise.race([aborted, next]);
         },
       },
     },
