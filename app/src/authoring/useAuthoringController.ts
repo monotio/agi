@@ -173,6 +173,8 @@ export interface AuthoringControllerOptions {
     worldTick: number;
     /** The world revision the last confirmed durable write carried. */
     planDurableRev: string;
+    /** A sentence over the running game. */
+    entryProblem?: string;
   };
   readonly getWorker: () => Worker | null;
   readonly query: WorkerQueryFn;
@@ -302,6 +304,8 @@ export interface AuthoringController {
 
 const ROOM_NOT_SAVED = "Browser storage could not save the room. Retry or discard.";
 const GAME_SILENT = "The game did not answer. Retry or discard.";
+const ROOM_ONLY_PLAYS =
+  "The new room is in this game but not saved. Open the game again to play without it.";
 
 function askBeforeLeaving(event: BeforeUnloadEvent): void {
   event.preventDefault();
@@ -1407,7 +1411,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
             req,
             agent,
             sendDirection,
-            { token: roomTurn, current: owned, finish, confirming: owner.confirming },
+            { token: roomTurn, current: owned, finish, confirming: owner.confirming, progress },
             project,
           );
           if (typeof made === "string") return made;
@@ -1430,6 +1434,29 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     }
   }
 
+  /**
+   * The running game has this room and the open project does not yet: one more try by itself, then
+   * the card. A room that never lands stays in the running game until it opens again, which is said.
+   */
+  async function keepAnsweredRoom<T>(
+    progress: RoomGenerationUiState,
+    owned: () => boolean,
+    land: () => Promise<T>,
+  ): Promise<T | undefined> {
+    const [game, worker] = [getBootedGame(), getWorker()];
+    state.roomGeneration = progress;
+    pauseEngine("roomAnswer");
+    try {
+      const landed = await untilRoomLands(progress, owned, land);
+      if (!landed && getBootedGame() === game && getWorker() === worker)
+        state.entryProblem = ROOM_ONLY_PLAYS;
+      return landed;
+    } finally {
+      resumeEngine("roomAnswer");
+      if (state.roomGeneration === progress) state.roomGeneration = null;
+    }
+  }
+
   async function attemptRoomAuthoring(
     req: LlmRequest,
     agent: AgentHandler,
@@ -1439,6 +1466,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       current(): boolean;
       finish(): void;
       confirming: RoomProjectOwner["confirming"];
+      readonly progress: RoomGenerationUiState;
     },
     projectRoom: ProjectSession | null,
   ): Promise<string | (() => Promise<string>)> {
@@ -1523,14 +1551,17 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         // The game gets its answer only when the project can take the room as it is now.
         await submitRoom(game, completed, room, { atDoor: true, checkOnly: true });
         if (!current()) return "";
-        sessionState.adoptTurnState(completed.state, { ...staged }, priorWorld);
         const roomTurn = turn.token;
         answeredRoomTurn = roomTurn;
         const canPublish = () => answeredRoomTurn === roomTurn && current();
         publishAnsweredRoom = async () => {
           try {
             if (!canPublish()) return;
-            const finish = await submitRoom(game, completed, room, { atDoor: true });
+            const land = () => submitRoom(game, completed, room, { atDoor: true });
+            const finish = await land().catch(() =>
+              keepAnsweredRoom(turn.progress, canPublish, land),
+            );
+            if (!finish) return;
             await finish();
             if (!canPublish()) return;
             postSessionSnapshot(completed);
@@ -1723,15 +1754,16 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         postSessionSnapshot(author);
         return;
       }
-      const wordsPayload = buildWordsTok(compiled.words.map(([word, id]) => ({ word, id })));
+      const words =
+        compiled.words && buildWordsTok(compiled.words.map(([word, id]) => ({ word, id })));
       const metadataFiles = {
-        "WORDS.TOK": wordsPayload,
+        ...(words ? { "WORDS.TOK": words } : {}),
         ...(compiled.objects ? { OBJECT: compiled.objects } : {}),
       };
       // Storage is the source of truth: the committed file set is computed
       // with the same container code the worker's patch handler runs, so the
       // durable write runs first — a refused save installs nothing.
-      container.putFile("WORDS.TOK", wordsPayload);
+      if (words) container.putFile("WORDS.TOK", words);
       if (compiled.objects) container.putFile("OBJECT", compiled.objects);
       if (compiled.tests) container.putFile("TESTS.JSON", compiled.tests);
       for (const res of compiled.resources) container.putResource(res.kind, res.num, res.payload);

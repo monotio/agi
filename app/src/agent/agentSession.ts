@@ -1031,7 +1031,7 @@ export class AgentSession implements AgentHandler {
       staged.finishTestsBase = this.state.testsPayload ?? null;
     const forkRevision = worldRevision(this.state.authoring.world);
     staged.genesisComplete = true;
-    staged.sources.objects = readInventoryObjects(staged.getFiles().get("OBJECT"), staged.profile);
+    const inventory = readInventoryObjects(staged.getFiles().get("OBJECT"), staged.profile);
     // Art aimed at the room being written counts as attached to the request.
     const art = await this.referenceTurn(
       (candidate) => candidate.target.kind === "room" && candidate.target.num === room,
@@ -1091,7 +1091,7 @@ export class AgentSession implements AgentHandler {
                 plannedExit,
                 this.activeImageModelLabel(imageGenerator),
               ) +
-              `\nResources: ${resources.message ?? ""}\nInventory (preserve this order): ${JSON.stringify(staged.sources.objects)}\nPrevious room logic:\n${previous.message ?? ""}`,
+              `\nResources: ${resources.message ?? ""}\nInventory (preserve this order): ${JSON.stringify(inventory)}\nPrevious room logic:\n${previous.message ?? ""}`,
             art.images,
           ),
         "room",
@@ -1230,6 +1230,9 @@ export class AgentSession implements AgentHandler {
         num,
         data: Array.from(payload),
       }));
+      // A room that adds no word leaves WORDS.TOK as the game has it, byte for byte.
+      if (staged.sources.words.size === this.state.sources.words.size)
+        staged.wordsPayload = this.state.wordsPayload;
       const response = JSON.stringify({
         room,
         resources: changed,

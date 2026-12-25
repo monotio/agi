@@ -546,6 +546,42 @@ test("a room the hero waits for stays on its card after Undo in Create, and Redo
   expect(room.requests()).toBe(1);
 });
 
+test("a room that the hero is in waits when the game's word about it is lost, and Retry saves it, also in an imported game", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openGame(page, "Create", true);
+  const room = await heldRoom(page);
+  await walkEast(page);
+  await expect.poll(room.requests).toBe(1);
+  const reads = await loseFileReads(page);
+  room.finish();
+  await expect.poll(async () => (await textHook(page)).room).toBe(2);
+  await expect(page.getByTestId("room-generation-error")).toHaveText(
+    "The game did not answer. Retry or discard.",
+    { timeout: 20_000 },
+  );
+  await expect(page.getByTestId("part-room:2:logic")).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("in-the-room.png") });
+  await reads.answer();
+  // Play would start the game again without the room, and then Retry could not save it.
+  await page.getByRole("radio", { name: "Play", exact: true }).click();
+  await expect(page.getByTestId("room-stays")).toHaveText(
+    "The next room is waiting for you. Finish or discard it, then leave.",
+  );
+  await expect(page.getByRole("radio", { name: "Create", exact: true })).toBeChecked();
+  await page.screenshot({ path: test.info().outputPath("in-the-room-stays.png") });
+  await page.getByTestId("room-generation-retry").click();
+  await expect(page.getByTestId("part-room:2:logic")).toBeVisible();
+  await expect(page.getByTestId("room-generation")).toHaveCount(0);
+  await workspaceSaved(page);
+  expect(room.requests()).toBe(1);
+  // The next Update finds the game and the project alike.
+  await addLine(page, 2, "assignn(v201, 7);");
+  await page.getByTestId("workspace-update").click();
+  await expect(page.getByTestId("workspace-updated")).toBeVisible();
+});
+
 test("a World map room that waits for Retry keeps the game open after the map closes, and Create opens with it", async ({
   page,
 }) => {

@@ -1,11 +1,14 @@
 import type { Engine } from "../../../src/runtime/engine.ts";
 import { filesIdentical } from "../../../src/runtime/previewAdmission.ts";
 import { rngDraw } from "../../../src/runtime/rng.ts";
+import { roomResourcesChanged } from "./roomChange.ts";
 import { detachedEngine, enterFrom } from "./roomLaunch.ts";
 
 /** A room that has not arrived after ten seconds of hidden play tells nothing. */
 const ARRIVAL_POLLS = 200;
 const POLL_MS = 50;
+/** A wait nobody notices, and longer than any original game's room took on a desktop computer. */
+const LIMIT_MS = 500;
 
 /** The room asks a question, leads on or takes too long: nobody can tell how it starts. */
 const UNSURE = new Error("Nobody can tell how this room starts.");
@@ -29,6 +32,7 @@ function arrive(
   soundDevice: number,
   random: number,
   updated: "before" | "after",
+  late: () => boolean,
 ): unknown {
   // Windows and sounds pass by; the state afterwards no longer names them.
   const passed: unknown[] = [];
@@ -63,6 +67,8 @@ function arrive(
     const end = engine.completedCycleSerial + 1;
     for (let polls = 0; engine.completedCycleSerial < end; polls++) {
       if (polls === ARRIVAL_POLLS || engine.vars[0] !== running.vars[0]) unsure();
+      // One pass that never returns takes as long as many that do.
+      if (engine.repeatingLogic !== null || late()) unsure();
       engine.advanceClock(POLL_MS);
       for (let tick = 0; tick < 3; tick++) engine.soundTick();
       const window = engine.modalKind;
@@ -103,15 +109,33 @@ export function compareRoomStart(
   soundDevice: number,
   /** The random state a restart would start from, so chance falls the same way. */
   random: number,
+  now: () => number,
 ): "same" | "different" | "unsure" | "broken" {
   if (filesIdentical(running.containerFiles, files)) return "same";
   // In a later pass that never returns, the old files would never arrive again; the room has.
   if (running.repeatingLogic !== null && !running.flags[5]) return "same";
+  const end = now() + LIMIT_MS;
+  const late = () => now() > end;
   try {
-    const before = arrive(running, files, soundDevice, random, "before");
-    const after = arrive(running, files, soundDevice, random, "after");
+    const before = arrive(running, files, soundDevice, random, "before", late);
+    const after = arrive(running, files, soundDevice, random, "after", late);
     return same(before, after) ? "same" : "different";
   } catch (cause) {
     return cause === UNSURE ? "unsure" : "broken";
   }
+}
+
+/**
+ * Whether the running game's room starts again for the new files. When nobody can tell how it
+ * starts, only a change to a part it has in use restarts it.
+ */
+export function roomStartsAgain(
+  start: ReturnType<typeof compareRoomStart>,
+  running: Engine,
+  files: ReadonlyMap<string, Uint8Array>,
+): boolean {
+  return (
+    start === "different" ||
+    (start !== "same" && roomResourcesChanged(running, running.containerFiles, files))
+  );
 }

@@ -41,6 +41,20 @@ async function cell(page: Page, x: number, y: number) {
   const box = (await pane.boundingBox())!;
   return { x: box.x + ((x + 0.5) * box.width) / 160, y: box.y + ((y + 0.5) * box.height) / 168 };
 }
+async function drag(page: Page, from: [number, number], to: [number, number]) {
+  const start = await cell(page, ...from);
+  const end = await cell(page, ...to);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 4 });
+  await page.mouse.up();
+}
+async function lens(studio: Locator, name: string) {
+  await studio
+    .getByRole("radiogroup", { name: "Lens", exact: true })
+    .getByRole("radio", { name, exact: true })
+    .click();
+}
 for (const width of [1063, 1440, 390]) {
   test.describe(`${width} PICTURE`, () => {
     test.use({ hasTouch: width === 390 });
@@ -851,19 +865,6 @@ test("Undo takes back a door and a line in the order they were made @webkit-desk
 test("a door follows its item, and one Undo takes both back @webkit-desktop", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const studio = await picture(page);
-  const lens = (name: string) =>
-    studio
-      .getByRole("radiogroup", { name: "Lens", exact: true })
-      .getByRole("radio", { name, exact: true })
-      .click();
-  const drag = async (from: [number, number], to: [number, number]) => {
-    const start = await cell(page, ...from);
-    const end = await cell(page, ...to);
-    await page.mouse.move(start.x, start.y);
-    await page.mouse.down();
-    await page.mouse.move(end.x, end.y, { steps: 4 });
-    await page.mouse.up();
-  };
   /** The plaque in the drawing, the door in the room's LOGIC and the box on the picture. */
   const state = async () => ({
     art: /@item plaque [\s\S]*?rect (\d+),/.exec(await workspaceDocument(page, "picture:1"))?.[1],
@@ -877,28 +878,28 @@ test("a door follows its item, and one Undo takes both back @webkit-desktop", as
     await workspaceSaved(page);
     expect(await state()).toEqual({ art, door, box: door });
   };
-  await lens("Priority");
+  await lens(studio, "Priority");
   await studio.locator('button[data-tool="door"]').click();
-  await drag([120, 130], [145, 150]);
+  await drag(page, [120, 130], [145, 150]);
   await studio.getByTestId("door-follows").selectOption("plaque");
   await settled("72", "120");
   await workspaceUpdated(page);
 
-  await lens("Visual");
+  await lens(studio, "Visual");
   await studio.getByRole("button", { name: "Select", exact: true }).click();
   await clickPictureCell(studio, 72, 81);
   await studio.locator(".studio__stage").focus();
   // The second move starts before the first is saved.
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowLeft");
-  await lens("Priority");
+  await lens(studio, "Priority");
   await settled("70", "118");
   await workspaceUpdated(page);
   await settled("70", "118");
 
-  await lens("Visual");
-  await drag([70, 81], [65, 81]);
-  await lens("Priority");
+  await lens(studio, "Visual");
+  await drag(page, [70, 81], [65, 81]);
+  await lens(studio, "Priority");
   await settled("65", "113");
   await page.keyboard.press("ControlOrMeta+z");
   await settled("70", "118");
@@ -908,11 +909,60 @@ test("a door follows its item, and one Undo takes both back @webkit-desktop", as
   // A door that follows nothing stays, also when the art is back where the door once followed it.
   await studio.locator('[data-testid="walk-door"][data-door="door-1"]').click();
   await studio.getByTestId("door-follows").selectOption("");
-  await lens("Visual");
+  await lens(studio, "Visual");
   await clickPictureCell(studio, 65, 81);
-  await drag([65, 81], [70, 81]);
-  await lens("Priority");
+  await drag(page, [65, 81], [70, 81]);
+  await lens(studio, "Priority");
   await settled("70", "113");
+});
+
+test("Undo takes a door's new flag back, and moving its art leaves the names alone @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const studio = await picture(page);
+  const names = () => workspaceDocument(page, "bindings");
+  const moveArt = async (from: number, to: number) => {
+    await lens(studio, "Visual");
+    await clickPictureCell(studio, from, 81);
+    await drag(page, [from, 81], [to, 81]);
+    await expect.poll(() => workspaceDocument(page, "picture:1")).toContain(`rect ${to},81`);
+    await workspaceSaved(page);
+    await lens(studio, "Priority");
+  };
+  const typeFlag = async () => {
+    await studio.locator('[data-testid="walk-door"][data-door="door-1"]').click();
+    const field = studio.getByRole("textbox", { name: "New flag name for the door's condition" });
+    await field.fill("cellar_open");
+    await field.press("Enter");
+    await expect.poll(names).toContain("cellar_open");
+    await expect.poll(() => workspaceDocument(page, "logic:1")).toContain("isset(cellar_open)");
+  };
+  await lens(studio, "Priority");
+  await studio.locator('button[data-tool="door"]').click();
+  await drag(page, [120, 130], [145, 150]);
+  await studio.getByTestId("door-follows").selectOption("plaque");
+  await workspaceUpdated(page);
+  const before = await names();
+  const listed = studio.locator("option", { hasText: "cellar_open" });
+
+  await typeFlag();
+  await expect(listed).toHaveCount(1);
+  await expect(page.getByTestId("studio-notice")).toBeVisible();
+  await studio.locator(".studio__stage").focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(names).toBe(before);
+  await expect(listed).toHaveCount(0);
+  await expect(page.getByTestId("studio-notice")).toHaveCount(0);
+  await studio.getByRole("button", { name: "Select", exact: true }).click();
+  await moveArt(72, 67);
+  expect(await names()).toBe(before);
+
+  // The same name works again, and its LOGIC and name go into the game together.
+  await typeFlag();
+  await moveArt(67, 70);
+  expect(await names()).toContain("cellar_open");
+  await workspaceUpdated(page);
 });
 
 test("drawing cannot resubmit a door edit over a newer pending LOGIC draft", async ({ page }) => {

@@ -24,7 +24,7 @@ import { prepareProjectRestart } from "../../../src/runtime/projectRestart.ts";
 import { commitRoomReentry, restartInSegment } from "./hostRequests.ts";
 import { UnbuiltRoomError } from "./gameStop.ts";
 import { enterCreateRun } from "./resumePoint.ts";
-import { compareRoomStart } from "./roomArrival.ts";
+import { compareRoomStart, roomStartsAgain } from "./roomArrival.ts";
 import { installProjectRestart } from "./projectRestart.ts";
 import { detachedHost } from "./runSession.ts";
 import {
@@ -729,17 +729,24 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       ordinary && !launchMetadataOnly ? engine.preparePreviewUpdate(image, { refit: true }) : null;
     const startsAgain = stopped
       ? roomStays && !launchMetadataOnly
-      : keeping !== null &&
+      : // LOGIC 0 can run a room that has no LOGIC of its own: nothing there can start again.
+        (roomStays || removedCurrentRoom) &&
+        keeping !== null &&
         !(
           engine.previewKeepsMoment(keeping) &&
           (asked ||
             engine.roomEntryPending ||
-            compareRoomStart(
+            !roomStartsAgain(
+              compareRoomStart(
+                engine,
+                candidate.files,
+                ctx.boot.selectedSoundDevice,
+                ctx.run.rng.word,
+                ctx.ports.now,
+              ),
               engine,
               candidate.files,
-              ctx.boot.selectedSoundDevice,
-              ctx.run.rng.word,
-            ) === "same")
+            ))
         );
     /** Replace the run: the whole game, or the room of a launch, on the new files. */
     const replaceRunWith = (request: RoomLaunchRequest | null): void => {
@@ -888,9 +895,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
     // broke.
     let plan: PreviewUpdatePlan;
     try {
-      plan =
-        recorded?.plan ??
-        (keeping !== null && !startsAgain ? keeping : engine.preparePreviewUpdate(image));
+      plan = recorded?.plan ?? keeping ?? engine.preparePreviewUpdate(image, { refit: true });
     } catch (error) {
       settleRefused(
         `preview staging failed: ${String(error instanceof Error ? error.message : error)}`,
@@ -1020,7 +1025,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       if (segment === "resume") ctx.fns.historyResume();
       ctx.fns.postFrame(true);
     }
-    if (recorded) ctx.fns.onReenter({ type: "reenter", room: recorded.room });
+    if (recorded) ctx.fns.onReenter({ type: "reenter", room: recorded.room }, true);
     // A reload needs progress for these admitted bytes, even when the last
     // periodic checkpoint belongs to the image before the edit.
     if (ctx.run.projectAdmission === lane && result.status === "committed") ctx.fns.autosave(true);

@@ -1,7 +1,7 @@
 /**
  * The room's LOGIC as PICTURE editor's room tools (Priority lens) edits it: the annotated
  * source (`// @rule` door and edge exit fragments), its assembled bytes and
- * the flag names its edits reserved, against the text
+ * the flag names its edits add, against the text
  * last saved (or opened). Every edit is one kernel rule edit
  * (src/studio/rules/ruleEdit.ts applyRuleEdit), which proves the whole
  * logic still assembles; a refused edit changes nothing and says why.
@@ -16,6 +16,7 @@
 import { computed, shallowRef, toValue, watch, type MaybeRefOrGetter } from "vue";
 import type { BindingKind } from "../../../src/agent/authoringState.ts";
 import { assembleAuthoredLogic } from "../../../src/agent/agentState.ts";
+import { readBindingsDocument } from "../../../src/authoring/projectBindings.ts";
 import { parseLogicResource } from "../../../src/logic/resource.ts";
 import type { PictureDocument } from "../../../src/studio/pictureDocument.ts";
 import { parseLogicDocument, type LogicDocument } from "../../../src/studio/rules/logicDocument.ts";
@@ -46,6 +47,8 @@ export interface RoomLogicDraftOptions {
   readonly session: () => RuleSession | null;
   /** The workspace's text with its unsaved edits, also those Undo and Redo brought back. */
   readonly currentSource?: (() => string | undefined) | undefined;
+  /** The workspace's names (bindings) with its unsaved edits, as text. */
+  readonly currentNames?: (() => string | undefined) | undefined;
 }
 
 export type LogicOutcome = { readonly ok: true } | { readonly ok: false; readonly error: string };
@@ -53,13 +56,20 @@ export type LogicOutcome = { readonly ok: true } | { readonly ok: false; readonl
 const FIX_LOGIC = "Fix the room’s LOGIC before changing its doors.";
 
 export function useRoomLogicDraft(options: RoomLogicDraftOptions) {
-  /** Flag names this Studio reserved (saved or not); a commit stores them with the logic. */
-  const reserved = shallowRef<Bindings>({});
+  /** Flag names the edits here add, until the workspace holds them with their LOGIC. */
+  const added = shallowRef<Bindings>({});
+  const workspaceNames = computed((): Bindings | undefined => {
+    try {
+      return readBindingsDocument(options.currentNames?.() ?? "");
+    } catch {
+      return undefined;
+    }
+  });
   /** The workspace's text; while that does not assemble, the last one here that did. */
   let good: { readonly base: string; readonly text: LogicDraftBase } | undefined;
   const workspace = computed((): LogicDraftBase | null => {
     const base = toValue(options.base);
-    const at = base && session();
+    const at = base && session({});
     const latest = at ? options.currentSource?.() : undefined;
     if (!at || latest === undefined || latest === base.source) return base;
     try {
@@ -73,20 +83,11 @@ export function useRoomLogicDraft(options: RoomLogicDraftOptions) {
   const initial = workspace.value;
   const saved = shallowRef<LogicDraftBase | null>(initial);
   const current = shallowRef<LogicDraftBase | null>(initial);
-  /** The texts the edits here replaced: an acknowledged one of them is not a new base. */
-  let earlier: string[] = [];
 
   watch(workspace, (base, old) => {
     if (base?.source === old?.source) return;
-    const own = current.value;
-    const saving = own?.source !== saved.value?.source;
-    saved.value = base;
-    // Embedded Studio writes asynchronously. An acknowledgement of an
-    // earlier draft advances the base without replacing later edits.
-    if (base && own && (own.source === base.source || (saving && earlier.includes(base.source))))
-      return;
-    current.value = base;
-    earlier = [];
+    saved.value = current.value = base;
+    added.value = {};
   });
   /** The workspace holds LOGIC text that does not assemble: nothing here may replace it. */
   function broken(): boolean {
@@ -107,15 +108,14 @@ export function useRoomLogicDraft(options: RoomLogicDraftOptions) {
    */
   const diagnostics = computed(() => parsed.value.diagnostics);
 
-  /** The session edits assemble against: the game's bindings plus the ones reserved here. */
-  function session(): RuleSession | null {
+  /** The session edits assemble against: the names the workspace holds, and `more`. */
+  function session(more = added.value): RuleSession | null {
     const base = options.session();
     if (!base) return null;
-    return {
-      ...base,
-      authoring: { ...base.authoring, bindings: { ...base.authoring.bindings, ...reserved.value } },
-    };
+    const bindings = { ...(workspaceNames.value ?? base.authoring.bindings), ...more };
+    return { ...base, authoring: { ...base.authoring, bindings } };
   }
+  const names = computed((): Bindings => session()?.authoring.bindings ?? {});
 
   /** Every annotated rule with its model; message numbers resolve through the assembled logic. */
   const rules = computed(() => {
@@ -138,9 +138,7 @@ export function useRoomLogicDraft(options: RoomLogicDraftOptions) {
     if (broken()) return { ok: false, error: FIX_LOGIC };
     const result = applyRuleEdit(document.value, op, at);
     if (!result.ok) return result;
-    if (Object.keys(result.newBindings).length > 0)
-      reserved.value = { ...reserved.value, ...result.newBindings };
-    earlier.push(state.source);
+    added.value = { ...added.value, ...result.newBindings };
     current.value = { source: result.source, bytes: result.bytes };
     return { ok: true };
   }
@@ -189,7 +187,8 @@ export function useRoomLogicDraft(options: RoomLogicDraftOptions) {
     diagnostics,
     rules,
     dirty,
-    reserved,
+    names,
+    added,
     apply,
     forCommit,
   };

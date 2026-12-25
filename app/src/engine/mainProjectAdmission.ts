@@ -87,11 +87,13 @@ export function createMainProjectAdmission(input: {
         !current() ||
         status!.runToken !== expectedRun ||
         landed === null ||
-        landed.epoch !== identity.epoch ||
-        landed.buildId !== identity.buildId ||
-        landed.updateSerial !== identity.updateSerial ||
-        landed.documentId !== identity.documentId ||
-        landed.revision !== candidate.revision
+        landed.revision !== candidate.revision ||
+        // An earlier try whose reply was lost may have published these documents already.
+        (landed.documentId !== candidate.documentId &&
+          (landed.epoch !== identity.epoch ||
+            landed.buildId !== identity.buildId ||
+            landed.updateSerial !== identity.updateSerial ||
+            landed.documentId !== identity.documentId))
       )
         throw new Error(
           "The game changed while this room was being built. Reopen the game, then try again.",

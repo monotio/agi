@@ -35,7 +35,7 @@ import {
   walkableMask,
   type WalkableInput,
 } from "../runtime/walkable.ts";
-import { createPictureSurface, type GameContainer } from "../types.ts";
+import { createPictureSurface, type GameContainer, type ResourceKind } from "../types.ts";
 import { buildView, parseView, type AgiView, type BuildViewInput } from "../view/view.ts";
 import {
   createAuthoringState,
@@ -65,9 +65,9 @@ import {
   type SplicedText,
   type TextEdit,
 } from "./guidedSource.ts";
-import { analyzeLogicSyntax, type Ref, type Stmt, type TestExpr } from "../logic/syntax.ts";
+import type { Ref, Stmt, TestExpr } from "../logic/syntax.ts";
 import { decodeLogicInsns } from "../logic/disassembler.ts";
-import { actionSpec, conditionSpec, SAID_ANY_WORD, SAID_REST } from "../logic/opcodes.ts";
+import { actionSpec, SAID_ANY_WORD, SAID_REST } from "../logic/opcodes.ts";
 import { readInventoryObjects } from "./inventory.ts";
 import {
   compileProjectDocuments,
@@ -76,11 +76,10 @@ import {
   readBindingsDocument,
 } from "./projectDocuments.ts";
 import { copyProjectDocuments, sameProjectContent } from "./projectContent.ts";
-import { compileProjectLogic, expandProjectLogic } from "./projectLogic.ts";
+import { compileProjectLogic } from "./projectLogic.ts";
 import { projectLogicReader } from "./projectLogicText.ts";
 import { inspectProjectReferences } from "./projectReferences.ts";
-import { inspectProjectSourceDependencies } from "./projectSourceDependencies.ts";
-import { freeStateId } from "./resourceAllocation.ts";
+import { freeStateId, sourceStateUse } from "./resourceAllocation.ts";
 import { occupiedProjectNumbers } from "./projectRenumber.ts";
 import {
   BOILERPLATE_PART_LABEL,
@@ -340,70 +339,30 @@ function inUnfinished(img: GuidedImage, word: string | number): boolean {
   return [...img.unfinished.values()].some((text) => text.has(`${word}`));
 }
 
-/** The lowest number for a VIEW or a SOUND that a form makes. */
-export function freeDrawingNumber(ctx: GuidedContext, kind: "view" | "sound"): number | undefined {
-  const image = consult(ctx, "add-item", "");
-  for (let num = 1; num < 256; num++)
-    if (!ctx.documents[`${kind}:${num}`] && ("code" in image || !inUnfinished(image, num)))
-      return num;
-  return undefined;
-}
-
 // ---------- Allocation (real context) ----------
 
-/**
- * Numbers already spoken for: document keys, named binding reservations, kept
- * indexed resources, compiled references, and references inside sources
- * (scanned with the recoverable analyzer).
- */
-function occupiedResourceIds(img: GuidedImage, kind: "logic" | "picture" | "view" | "sound") {
-  const used = new Set<number>();
-  const docRef = new RegExp(`^${kind}:(\\d+)$`);
-  for (const key of Object.keys(img.documents)) {
-    const match = docRef.exec(key);
-    if (match) used.add(Number(match[1]));
-  }
-  for (const binding of Object.values(img.bindings))
-    if (binding.kind === kind) used.add(binding.num);
+/** The number for a new part: `preferred` when it is free, and else the lowest free one. */
+function allocateResourceId(
+  env: Env,
+  kind: ResourceKind,
+  preferred?: number,
+): { id: number } | GuidedRefusal {
+  const used = new Set(occupiedProjectNumbers(env.documents, kind, env.profile));
+  // The last game that built counts too: its parts, damaged ones as well, and what its LOGICs name.
   for (let num = 0; num < 256; num++) {
     try {
-      if (img.savedContainer.getResource(kind, num)) used.add(num);
+      if (env.savedContainer.getResource(kind, num)) used.add(num);
     } catch {
       used.add(num);
     }
   }
-  const analysis = inspectProjectReferences({
-    container: img.savedContainer,
-    profile: img.profile,
-    bindings: img.bindings,
+  const { references } = inspectProjectReferences({
+    container: env.savedContainer,
+    profile: env.profile,
+    bindings: env.bindings,
   });
-  for (const reference of analysis.references)
-    if (reference.target.kind === kind && "num" in reference.target) used.add(reference.target.num);
-  const numbers = img.bindings;
-  for (const key of Object.keys(img.documents)) {
-    if (!key.startsWith("logic:")) continue;
-    const source = img.documents[key];
-    if (typeof source !== "string") continue;
-    const dependencies = inspectProjectSourceDependencies({
-      source,
-      profile: img.profile,
-      bindings: numbers,
-    });
-    for (const dependency of dependencies.dependencies) {
-      const match = docRef.exec(dependency);
-      if (match) used.add(Number(match[1]));
-    }
-  }
-  return used;
-}
-
-function allocateResourceId(
-  env: Env,
-  kind: "logic" | "picture" | "sound",
-  preferred?: number,
-): { id: number } | GuidedRefusal {
-  const used = occupiedResourceIds(env, kind);
-  for (const number of occupiedProjectNumbers(env.documents, kind, env.profile)) used.add(number);
+  for (const { target } of references)
+    if (target.kind === kind && "num" in target) used.add(target.num);
   const free = (id: number) => !used.has(id) && !inUnfinished(env, id);
   if (preferred !== undefined && free(preferred)) return { id: preferred };
   // Resources use the lowest free slot, including 255.
@@ -412,81 +371,12 @@ function allocateResourceId(
   return refuse(env.kind, env.label, "occupied", `No free ${kind.toUpperCase()} ids remain.`);
 }
 
-const INDIRECT_VAR_OPS: Record<string, boolean> = {
-  lindirectn: true,
-  lindirectv: true,
-  rindirect: true,
-};
-const INDIRECT_FLAG_OPS: Record<string, boolean> = {
-  "set.v": true,
-  "reset.v": true,
-  "toggle.v": true,
-  "isset.v": true,
-};
-
-interface SourceStateUse {
-  readonly vars: Set<number>;
-  readonly flags: Set<number>;
-  readonly indirectVar: boolean;
-  readonly indirectFlag: boolean;
-}
-
-/**
- * Variable and flag slots that a LOGIC which builds uses, read through the language's own operand
- * semantics — never a spelling guess. The source is expanded exactly like `compileProjectLogic`
- * (external bindings become `#define` lines that a local `#define` shadows), so references are
- * resolved the way the assembler resolves them. Each operand position is then classified by the
- * profile's opcode table — `assignn(32, 7)` reserves variable 32 while the immediate `7`, a `posn`
- * coordinate, a `print(m32)` message slot, or a `v33` used as a resource operand stays untouched;
- * `%v`/`%o` reads inside message strings reserve their variable.
- */
-function sourceStateUse(
-  source: string,
-  bindings: Readonly<Record<string, { readonly num: number }>>,
-  profile: AgiProfile,
-): SourceStateUse {
-  const vars = new Set<number>();
-  const flags = new Set<number>();
-  let indirectVar = false;
-  let indirectFlag = false;
-  const expansion = expandProjectLogic(source, bindings, true);
-  const analysis = analyzeLogicSyntax(expansion.prelude + source);
-  const visitArgs = (name: string, args: readonly Ref[]) => {
-    const spec = actionSpec(name, profile) ?? conditionSpec(name);
-    // said() args are word ids/strings — emitted bytes, never state reads.
-    if (spec === undefined || spec.name === "said") return;
-    if (INDIRECT_VAR_OPS[name]) indirectVar = true;
-    if (INDIRECT_FLAG_OPS[name]) indirectFlag = true;
-    for (const [index, arg] of args.entries()) {
-      const operand = spec.operands[index];
-      if ((operand !== "var" && operand !== "flag") || arg.kind === "str") continue;
-      // refByte semantics: any non-string ref emits its index/value byte.
-      (operand === "var" ? vars : flags).add(arg.kind === "num" ? arg.value : arg.index);
-    }
-  };
-  const visitTest = (expr: TestExpr) => {
-    if (expr.type === "cond") visitArgs(expr.name, expr.args);
-    else if (expr.type === "and" || expr.type === "or") expr.parts.forEach(visitTest);
-    else visitTest(expr.inner);
-  };
-  const visitStmts = (stmts: readonly Stmt[]) => {
-    for (const stmt of stmts) {
-      if (stmt.type === "action") visitArgs(stmt.name, stmt.args);
-      else if (stmt.type === "if") {
-        visitTest(stmt.test);
-        visitStmts(stmt.then);
-        if (stmt.else_) visitStmts(stmt.else_);
-      }
-    }
-  };
-  visitStmts(analysis.program);
-  // %v/%o reads inside every message string (#message bodies and inline
-  // "..." args alike) touch variables the operands never mention.
-  for (const token of analysis.tokens) {
-    if (token.type !== "string") continue;
-    for (const match of token.text.matchAll(/%[vo](\d{1,3})/g)) vars.add(Number(match[1]));
-  }
-  return { vars, flags, indirectVar, indirectFlag };
+/** The number for a VIEW or a SOUND that the app makes for a form. */
+export function freeResourceNumber(ctx: GuidedContext, kind: "view" | "sound") {
+  const label = `New ${kind.toUpperCase()}`;
+  const consulted = consult(ctx, "add-item", label);
+  if ("code" in consulted) return consulted;
+  return allocateResourceId({ ...consulted, kind: "add-item", label }, kind);
 }
 
 /**

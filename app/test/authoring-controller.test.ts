@@ -1000,7 +1000,9 @@ for (const delivery of ["publish", "cancel", "replace", "failure"] as const) {
       assert.equal(project.model.capture().read("logic:2"), undefined);
       await saveTests(project, test);
     } else {
-      running = Object.fromEntries(controller.getSession()!.state.getFiles());
+      const answered = openContainer(new Map(Object.entries(files)));
+      answered.putResource("logic", 2, room);
+      running = Object.fromEntries(answered.files);
       holdWrite = true;
       controller.roomAnswered();
       await Promise.race([reachedWrite.promise, finished.promise]);
@@ -2044,6 +2046,104 @@ for (const kind of ["walked", "World map"] as const)
     assert.equal(project.model.capture().documentId, mine, "the creator's version stays");
     assert.equal(author.state.container.getResource("logic", 2), null);
     assert.equal(JSON.stringify(author.state.authoring.world), world, "nor is it in the plan");
+    await clearCachedGame(projectId);
+  });
+
+for (const end of ["the second try", "Retry", "Discard"] as const)
+  test(`a room that the game has already waits when the project cannot take it, until ${end}`, async (t) => {
+    installLocalStorageMock(t);
+    const projectId = testProjectId(`answered-room-${end.replaceAll(" ", "-").toLowerCase()}`);
+    const files = Object.fromEntries(createStarterProject("starter").files());
+    await saveAuthoredGame(projectId, { title: "Door", files, words: [], roomGeneration: true });
+    const silent = end === "the second try" ? 1 : 2;
+    let tries = 0;
+    const project = openProjectSession({
+      data: (await loadAuthoredGame(projectId))!,
+      lifetime: (await readHistoryLifetime(projectId))!,
+      admission: {
+        runToken: "door",
+        admit: async () => assert.fail("the game has the room already"),
+        admitPreparedRoom: async () => {
+          if (++tries <= silent) throw new WorkerQueryTimeoutError(1, "previewUpdate");
+          return { status: "committed", expected: null, current: null, patchGeneration: 1 };
+        },
+      },
+    });
+    t.after(() => project.dispose());
+    await project.ready;
+    const game: BootedGame = {
+      installed: false,
+      projectId,
+      title: "Door",
+      revision: await gameRevision(files),
+      files,
+      words: [],
+    };
+    const ui = reactive({
+      roomGeneration: null as RoomGenerationUiState | null,
+      phase: "running" as const,
+      powerUp: createMockPowerUp(),
+      agentTask: null,
+      agentLog: [],
+      profile: "2.936",
+      worldTick: 0,
+      planDurableRev: "",
+      entryProblem: "",
+    });
+    const holds = new Set<string>();
+    const controller = useAuthoringController({
+      state: ui,
+      getProjectSession: () => project,
+      getWorker: () => null,
+      query: async <T>() => [] as T,
+      logAgent: () => {},
+      readFrames: async () => [],
+      pauseEngine: (owner) => holds.add(owner),
+      resumeEngine: (owner) => holds.delete(owner),
+      getBootedGame: () => game,
+      setBootedGame: () => {},
+      flushAutosave: async () => {},
+      getAutosaveWrite: async () => true,
+      clearAutosave: () => {},
+      awaitPatched: ackPatch,
+      configForGame: (_p, config) => config,
+      getLlmConfig: () => mockConfig,
+    });
+    t.after(() => controller.resetSession());
+    const author = await controller.getOrCreateSession(game, mockConfig);
+    let asked = 0;
+    const handle = author.handle.bind(author);
+    author.handle = async (request, beforeAdopt) => {
+      asked++;
+      return handle(request, beforeAdopt);
+    };
+    const request = { op: "room", context: { room: 2, from: 1 } } as const;
+    assert.ok(await controller.handleRoomAuthoring(request, author, () => {}));
+    controller.roomAnswered();
+    const inProject = () => project.model.capture().read("logic:2") !== undefined;
+    const inSession = () => author.state.container.getResource("logic", 2) !== null;
+    if (end !== "the second try") {
+      await waitUntil(() => !!ui.roomGeneration?.error, "the room never waited");
+      assert.equal(ui.roomGeneration!.error, "The game did not answer. Retry or discard.");
+      assert.equal(controller.unsavedRoom(), "waiting");
+      assert.equal(holds.size, 1, "the game stands still under the card");
+      assert.equal(inProject(), false);
+      assert.equal(inSession(), false, "the Agent is not ahead of the project");
+      if (end === "Retry") controller.retryRoomGeneration();
+      else controller.stopRoomGeneration();
+    }
+    await waitUntil(() => controller.unsavedRoom() === null, "the room never settled");
+    assert.equal(ui.roomGeneration, null);
+    assert.equal(holds.size, 0);
+    assert.equal(asked, 1, "nothing asks the model again");
+    assert.equal(inProject(), end !== "Discard");
+    assert.equal(inSession(), end !== "Discard");
+    assert.equal(
+      ui.entryProblem,
+      end === "Discard"
+        ? "The new room is in this game but not saved. Open the game again to play without it."
+        : "",
+    );
     await clearCachedGame(projectId);
   });
 

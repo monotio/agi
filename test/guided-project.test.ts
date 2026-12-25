@@ -16,11 +16,13 @@ import {
   type PreparedGuidedOperation,
 } from "../src/authoring/guidedProject.ts";
 import { readInventoryObjects } from "../src/authoring/inventory.ts";
+import { readProjectDocuments } from "../src/authoring/projectDocuments.ts";
+import { buildLogicResource } from "../src/logic/resource.ts";
 import { parseWordsTok } from "../src/logic/words.ts";
 import { PROFILES } from "../src/runtime/profile.ts";
 import { renameRoomTitle } from "../src/authoring/world.ts";
 import type { WorkspaceAction } from "../app/src/studio/workspace/workspaceGuided.ts";
-import { starterGame, type GuidedGame } from "./guided-game.ts";
+import { GuidedGame, starterGame } from "./guided-game.ts";
 
 function mustPrepare(outcome: ReturnType<typeof prepareGuidedAddRoom>): PreparedGuidedOperation {
   assert.ok(
@@ -928,6 +930,69 @@ describe("a form beside a LOGIC that somebody still types in", () => {
       "accepted",
       "another room has its own",
     );
+  });
+});
+
+describe("the VIEW and the SOUND that a form makes get a number that is free", () => {
+  const thing: WorkspaceAction = {
+    kind: "add-item",
+    room: 1,
+    name: "key",
+    x: 60,
+    y: 140,
+    response: "Yours.",
+  };
+  const cue: WorkspaceAction = {
+    kind: "play-sound",
+    room: 1,
+    sound: 0,
+    command: "wave",
+    preset: "discovery",
+  };
+  // The starter game has VIEW 0 and SOUND 1.
+  const made = (game: GuidedGame) =>
+    [thing, cue].map((form) => {
+      const op = game.prepare(form);
+      assert.ok(op.ok, op.ok ? "" : op.message);
+      return op.changes.map(({ key }) => key).find((key) => /^(view|sound):/.test(key));
+    });
+
+  test("not one that a name has", () => {
+    const game = starterGame();
+    assert.deepEqual(made(game), ["view:1", "sound:2"]);
+    bindNames(game, { lamp_view: { kind: "view", num: 1 }, bell: { kind: "sound", num: 2 } });
+    assert.deepEqual(made(game), ["view:2", "sound:3"]);
+  });
+
+  test("not one that a LOGIC names, such as that of a VIEW just deleted", () => {
+    const game = starterGame();
+    game.write({ "logic:9": "load.view(1);\nload.sound(2);\nreturn;" });
+    assert.deepEqual(made(game), ["view:2", "sound:3"]);
+  });
+
+  test("not a damaged one of an imported game", () => {
+    const { files: good, profileId } = starterGame();
+    const files = { ...good };
+    for (const [name, num] of [
+      ["VIEWDIR", 1],
+      ["SNDDIR", 2],
+    ] as const) {
+      files[name] = new Uint8Array(files[name]!);
+      files[name].set([0x30, 0, 0], num * 3); // It points into a file that is not there.
+    }
+    const { documents } = readProjectDocuments({ files, profileId });
+    assert.deepEqual(made(new GuidedGame({ documents, files, profileId })), ["view:2", "sound:3"]);
+  });
+
+  test("a thing still works in a game with a damaged LOGIC", () => {
+    const container = starterGame().container();
+    container.putResource("logic", 9, buildLogicResource(Uint8Array.of(3), []));
+    const files = Object.fromEntries(container.files);
+    const { profileId } = starterGame();
+    const { documents } = readProjectDocuments({ files, profileId });
+    const op = new GuidedGame({ documents, files, profileId }).prepare(thing);
+    assert.ok(op.ok, op.ok ? "" : op.message);
+    assert.ok(op.changes.some(({ key }) => key === "view:1"));
   });
 });
 
