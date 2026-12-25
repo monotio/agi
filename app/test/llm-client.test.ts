@@ -1054,7 +1054,8 @@ for (const provider of ["anthropic", "openai", "gemini"] as const)
             ),
       );
       const model = DEFAULT_MODELS[provider];
-      const run = new AgentRun(model, () => {});
+      let spent = "";
+      const run = new AgentRun(model, (state) => (spent = taskSpendLabel(state)));
       const conversation = createLlmConversation({
         config: { provider, model, apiKey: "offline" },
         transcript: [],
@@ -1064,7 +1065,7 @@ for (const provider of ["anthropic", "openai", "gemini"] as const)
       });
       const turn = await run.run(() => conversation.sendUserMessage("hello"));
       assert.equal(requests, 2);
-      assert.match(taskSpendLabel(run.state), incomplete ? /^\$[\d.]+\+ / : /^\$[\d.]+ /);
+      assert.match(spent, incomplete ? /^\$[\d.]+\+ / : /^\$[\d.]+ /);
       assert.equal(turn.telemetry?.usageIncomplete, incomplete);
 
       const next = await run.run(() => conversation.sendUserMessage("go on"));
