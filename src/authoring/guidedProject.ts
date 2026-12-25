@@ -65,9 +65,9 @@ import {
   type SplicedText,
   type TextEdit,
 } from "./guidedSource.ts";
-import { analyzeLogicSyntax, type Ref, type Stmt, type TestExpr } from "../logic/syntax.ts";
+import type { Ref, Stmt, TestExpr } from "../logic/syntax.ts";
 import { decodeLogicInsns } from "../logic/disassembler.ts";
-import { actionSpec, conditionSpec, SAID_ANY_WORD, SAID_REST } from "../logic/opcodes.ts";
+import { actionSpec, SAID_ANY_WORD, SAID_REST } from "../logic/opcodes.ts";
 import { readInventoryObjects } from "./inventory.ts";
 import {
   compileProjectDocuments,
@@ -76,11 +76,11 @@ import {
   readBindingsDocument,
 } from "./projectDocuments.ts";
 import { copyProjectDocuments, sameProjectContent } from "./projectContent.ts";
-import { compileProjectLogic, expandProjectLogic } from "./projectLogic.ts";
+import { compileProjectLogic } from "./projectLogic.ts";
 import { projectLogicReader } from "./projectLogicText.ts";
 import { inspectProjectReferences } from "./projectReferences.ts";
 import { inspectProjectSourceDependencies } from "./projectSourceDependencies.ts";
-import { freeStateId } from "./resourceAllocation.ts";
+import { freeStateId, sourceStateUse } from "./resourceAllocation.ts";
 import { occupiedProjectNumbers } from "./projectRenumber.ts";
 import {
   BOILERPLATE_PART_LABEL,
@@ -410,83 +410,6 @@ function allocateResourceId(
   for (let candidate = 1; candidate <= 255; candidate++)
     if (free(candidate)) return { id: candidate };
   return refuse(env.kind, env.label, "occupied", `No free ${kind.toUpperCase()} ids remain.`);
-}
-
-const INDIRECT_VAR_OPS: Record<string, boolean> = {
-  lindirectn: true,
-  lindirectv: true,
-  rindirect: true,
-};
-const INDIRECT_FLAG_OPS: Record<string, boolean> = {
-  "set.v": true,
-  "reset.v": true,
-  "toggle.v": true,
-  "isset.v": true,
-};
-
-interface SourceStateUse {
-  readonly vars: Set<number>;
-  readonly flags: Set<number>;
-  readonly indirectVar: boolean;
-  readonly indirectFlag: boolean;
-}
-
-/**
- * Variable and flag slots that a LOGIC which builds uses, read through the language's own operand
- * semantics — never a spelling guess. The source is expanded exactly like `compileProjectLogic`
- * (external bindings become `#define` lines that a local `#define` shadows), so references are
- * resolved the way the assembler resolves them. Each operand position is then classified by the
- * profile's opcode table — `assignn(32, 7)` reserves variable 32 while the immediate `7`, a `posn`
- * coordinate, a `print(m32)` message slot, or a `v33` used as a resource operand stays untouched;
- * `%v`/`%o` reads inside message strings reserve their variable.
- */
-function sourceStateUse(
-  source: string,
-  bindings: Readonly<Record<string, { readonly num: number }>>,
-  profile: AgiProfile,
-): SourceStateUse {
-  const vars = new Set<number>();
-  const flags = new Set<number>();
-  let indirectVar = false;
-  let indirectFlag = false;
-  const expansion = expandProjectLogic(source, bindings, true);
-  const analysis = analyzeLogicSyntax(expansion.prelude + source);
-  const visitArgs = (name: string, args: readonly Ref[]) => {
-    const spec = actionSpec(name, profile) ?? conditionSpec(name);
-    // said() args are word ids/strings — emitted bytes, never state reads.
-    if (spec === undefined || spec.name === "said") return;
-    if (INDIRECT_VAR_OPS[name]) indirectVar = true;
-    if (INDIRECT_FLAG_OPS[name]) indirectFlag = true;
-    for (const [index, arg] of args.entries()) {
-      const operand = spec.operands[index];
-      if ((operand !== "var" && operand !== "flag") || arg.kind === "str") continue;
-      // refByte semantics: any non-string ref emits its index/value byte.
-      (operand === "var" ? vars : flags).add(arg.kind === "num" ? arg.value : arg.index);
-    }
-  };
-  const visitTest = (expr: TestExpr) => {
-    if (expr.type === "cond") visitArgs(expr.name, expr.args);
-    else if (expr.type === "and" || expr.type === "or") expr.parts.forEach(visitTest);
-    else visitTest(expr.inner);
-  };
-  const visitStmts = (stmts: readonly Stmt[]) => {
-    for (const stmt of stmts) {
-      if (stmt.type === "action") visitArgs(stmt.name, stmt.args);
-      else if (stmt.type === "if") {
-        visitTest(stmt.test);
-        visitStmts(stmt.then);
-        if (stmt.else_) visitStmts(stmt.else_);
-      }
-    }
-  };
-  visitStmts(analysis.program);
-  // %v/%o reads inside every message string (#message bodies and inline
-  // "..." args alike) touch variables the operands never mention.
-  for (const token of analysis.tokens) {
-    if (token.type !== "string") continue;
-    for (const match of token.text.matchAll(/%[vo](\d{1,3})/g)) vars.add(Number(match[1]));
-  }
-  return { vars, flags, indirectVar, indirectFlag };
 }
 
 /**
