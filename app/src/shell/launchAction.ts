@@ -1,7 +1,7 @@
 /**
  * The top action's icon and accessible name: update while changes wait,
  * restart for the current room, play for another. The name includes the room
- * and selected Launch; the ▾ menu marks the choice.
+ * and selected Launch when the press starts one; the ▾ menu marks the choice.
  */
 export interface LaunchActionInput {
   /** Changes wait to go into the game. */
@@ -27,33 +27,37 @@ export interface LaunchAction {
 }
 
 export function launchAction(input: LaunchActionInput): LaunchAction {
-  if (input.launch === "beginning" || input.beginning) {
-    if (!input.pending)
-      return {
-        icon: "restart",
-        text: "From the beginning",
-        launch: "",
-        label: "Restart from the beginning",
-      };
-    const label = "Update and restart · From the beginning";
-    return { icon: "update", text: label, launch: "", label };
-  }
+  const update = (label: string): LaunchAction => ({
+    icon: "update",
+    text: "Update",
+    launch: "",
+    label,
+  });
+  if (input.launch === "beginning" || input.beginning)
+    return input.pending
+      ? update("Update and restart from the beginning")
+      : {
+          icon: "restart",
+          text: "From the beginning",
+          launch: "",
+          label: "Restart from the beginning",
+        };
   if (input.launch === "my-game")
-    return {
-      icon: input.pending ? "update" : "play",
-      text: "My game",
-      launch: "",
-      label: input.pending ? "Update and return to my game" : "Play from my game",
-    };
-  const restart = input.pending || input.here;
+    return input.pending
+      ? update("Update and return to my game")
+      : { icon: "play", text: "My game", launch: "", label: "Play from my game" };
   const launch = input.launch === "carry" ? "" : input.launchName;
-  const verb = input.pending ? "Update and restart" : restart ? "Restart" : "Play";
-  return {
-    icon: input.pending ? "update" : restart ? "restart" : "play",
-    text: input.room,
-    launch,
-    label: `${verb} ${input.room}${launch ? ` with the launch ${launch}` : ""}`,
-  };
+  if (input.pending && input.here && !launch) return update("Update");
+  const place = `${input.room}${launch ? ` with the launch ${launch}` : ""}`;
+  const verb = input.here ? "Restart" : "Play";
+  return input.pending
+    ? update(`Update and ${verb.toLowerCase()} ${place}`)
+    : {
+        icon: input.here ? "restart" : "play",
+        text: input.room,
+        launch,
+        label: `${verb} ${place}`,
+      };
 }
 
 /** The selected Launch's name: a built-in one or the person's own. */

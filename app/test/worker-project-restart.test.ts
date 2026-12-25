@@ -4,6 +4,7 @@ import type { HistorySegment } from "../../src/agent/history.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createContainer, openContainer } from "../../src/container/container.ts";
+import { buildSound } from "../../src/sound/build.ts";
 import { decodeTextRows } from "../src/project/gameTypes.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import {
@@ -28,7 +29,7 @@ import type {
 
 async function fixture(
   name: string,
-  overrides: Record<string, string> = {},
+  overrides: Record<string, string | Uint8Array> = {},
   opaqueView = false,
   bootExtra: Partial<BootMessage> = {},
 ) {
@@ -67,7 +68,7 @@ async function fixture(
   onWorkerMessage(ctx, {
     type: "boot",
     files: Object.fromEntries(compiled.files()),
-    words: [["look", 10]],
+    words: JSON.parse(documents["words"] as string) as [string, number][],
     profile: "2.936",
     projectMode: "create",
     progressMode: "play",
@@ -279,18 +280,7 @@ test("OBJECT removal is saved in History while the old run continues; acknowledg
           m.batch.events.some((e) => e.cause.kind === "end" && e.cause.reason === "boot"),
       ),
     );
-    const batches = f.messages.flatMap((m) => (m.type === "historyBatch" ? [m.batch] : []));
-    const oldBatches = batches.filter((b) => b.segment === batches[0]!.segment);
-    const segment: HistorySegment = {
-      id: oldBatches[0]!.segment,
-      boot: oldBatches[0]!.boot!,
-      anchors: oldBatches.flatMap((b) => (b.anchor === undefined ? [] : [b.anchor])),
-      events: oldBatches.flatMap((b) => b.events),
-      marks: oldBatches.flatMap((b) => b.marks),
-      sync: oldBatches.flatMap((b) => b.sync),
-      clock: oldBatches.flatMap((b) => b.clock ?? []),
-    };
-    const replay = replayHistorySegment(segment);
+    const replay = replayHistorySegment(recordedSegment(f));
     assert.equal(replay.error, null);
     assert.equal(replay.diverged, null);
     assert.equal(replay.ctx.run.engine!.vars[80], 42);
@@ -383,7 +373,151 @@ test("restart recompiles current documents before replacing the run; invalid sou
   }
 });
 
-test("a loaded VIEW layout change re-enters the room at once, keeps its token and global state, and records executable candidate files", async () => {
+/** A room with a hero, a prop that shows its second cel, a tune whose end counts, and answers. */
+const LIVELY = {
+  "logic:0": `if (isset(f5)) {
+  load.pic(0); draw.pic(0); show.pic();
+  load.view(0); load.sound(1);
+  animate.obj(o0); set.view(o0,0); position(o0,40,100); draw(o0); stop.motion(o0);
+  animate.obj(o1); set.view(o1,0); position(o1,100,60); set.cel(o1,1); stop.cycling(o1); draw(o1);
+  accept.input();
+}
+if (isset(f60)) { reset(f60); increment(v60); }
+if (said("look")) { print("Old answer"); }
+if (said("play")) { sound(1,f60); }
+if (said("bag")) { status(); }
+if (said("walk")) { reposition.to(o0,70,100); }
+return;`,
+  "view:0": JSON.stringify({
+    loops: [
+      {
+        cels: [14, 13].map((color) => ({ width: 2, height: 2, pixels: Array(4).fill(color) })),
+      },
+    ],
+  }),
+  "sound:1": buildSound([{ notes: [{ duration: 60, freqDivisor: 226, attenuation: 0 }] }]),
+  words: '[["look",10],["play",11],["bag",12],["walk",13]]',
+};
+/** Update as its button does it: the room starts again only when the edit needs it. */
+const update = (f: Awaited<ReturnType<typeof fixture>>, key: string, content: string) =>
+  f.session.update([{ key, content }], false, { room: f.ctx.run.engine!.vars[0]! });
+const say = (f: Awaited<ReturnType<typeof fixture>>, text: string) => {
+  onWorkerMessage(f.ctx, { type: "input", text });
+  f.tick();
+};
+const shown = (f: Awaited<ReturnType<typeof fixture>>) =>
+  decodeTextRows(f.ctx.run.engine!.getPresentation().text).join("\n");
+
+test("Update keeps the walked hero, the open message, the tune the script waits for and a test recording", async () => {
+  const f = await fixture("update-stays", LIVELY);
+  try {
+    const engine = f.ctx.run.engine!;
+    onWorkerMessage(f.ctx, { type: "startRecording", id: 900 });
+    say(f, "walk");
+    say(f, "play");
+    say(f, "look");
+    assert.equal(engine.modalKind, "print");
+    const changed = LIVELY["logic:0"].replace("Old answer", "New answer");
+    assert.equal((await update(f, "logic:0", changed)).status, "committed");
+    assert.equal(f.ctx.run.engine, engine);
+    assert.equal(engine.modalKind, "print");
+    assert.match(shown(f), /Old answer/, "the open message stays");
+    onWorkerMessage(f.ctx, { type: "dismissPrint" });
+    for (let n = 0; n < 40; n++) f.tick();
+    assert.equal(engine.vars[60], 1, "the tune ends and its flag arrives");
+    assert.equal(engine["objects"][0]!.x, 70, "the hero stands where he walked");
+    assert.equal(f.ctx.run.recording.recording?.tainted ?? null, null);
+    say(f, "look");
+    f.tick();
+    assert.match(shown(f), /New answer/);
+    onWorkerMessage(f.ctx, { type: "dismissPrint" });
+    f.tick();
+    assert.equal((await f.session.undo())?.status, "committed");
+    assert.equal(f.ctx.run.engine, engine);
+    assert.equal(engine["objects"][0]!.x, 70, "Undo keeps him there too");
+    say(f, "look");
+    f.tick();
+    assert.match(shown(f), /Old answer/);
+    const replay = replayHistorySegment(recordedSegment(f));
+    assert.equal(replay.error, null);
+    assert.equal(replay.diverged, null);
+  } finally {
+    f.session.dispose();
+    f.ctx.fns.stopTimers();
+  }
+});
+
+for (const [name, from, to, shows] of [
+  [
+    "a message shown once",
+    "accept.input();",
+    'accept.input(); if (!isset(f80)) { set(f80); print("Welcome"); }',
+    (f) => assert.match(shown(f), /Welcome/),
+  ],
+  [
+    "a prop's first cel",
+    "set.cel(o1,1);",
+    "set.cel(o1,0);",
+    (f) => assert.equal(f.ctx.run.engine!.getPresentation().visual[60 * 160 + 100], 14),
+  ],
+  [
+    "a prop's priority",
+    "set.cel(o1,1);",
+    "set.cel(o1,1); set.priority(o1,13);",
+    (f) => assert.equal(f.ctx.run.engine!["objects"][1]!.priority, 13),
+  ],
+  [
+    "where the hero starts",
+    "position(o0,40,100);",
+    "position(o0,20,100);",
+    (f) => assert.equal(f.ctx.run.engine!["objects"][0]!.x, 20),
+  ],
+] as [string, string, string, (f: Awaited<ReturnType<typeof fixture>>) => void][])
+  test(`Update starts the room again to show ${name}`, async () => {
+    const f = await fixture(`update-shows-${name.replaceAll(/\W/g, "-")}`, LIVELY);
+    try {
+      say(f, "walk");
+      const result = await update(f, "logic:0", LIVELY["logic:0"].replace(from, to));
+      assert.equal(result.status, "committed");
+      assert.equal("restarted" in result && result.restarted, true);
+      f.ctx.fns.stopTimers();
+      f.tick();
+      f.tick();
+      shows(f);
+    } finally {
+      f.session.dispose();
+      f.ctx.fns.stopTimers();
+    }
+  });
+
+test("an Update with the inventory open is saved at once and goes in when it closes", async () => {
+  const f = await fixture("update-inventory", LIVELY);
+  try {
+    const engine = f.ctx.run.engine!;
+    say(f, "bag");
+    assert.notEqual(engine.modalKind, null);
+    const before = engine.containerFiles;
+    const changed = LIVELY["logic:0"].replace("Old answer", "New answer");
+    assert.equal((await update(f, "logic:0", changed)).status, "committed");
+    await f.session.flush();
+    // Closing the page now loses nothing: the project holds the edit.
+    assert.equal(readProjectWorkspace(f.writes.at(-1)!.data.workspace)["logic:0"], changed);
+    assert.deepEqual(engine.containerFiles, before, "the open inventory runs on");
+    assert.notEqual(engine.modalKind, null);
+    onWorkerMessage(f.ctx, { type: "dismissPrint" });
+    f.tick();
+    await settle(f);
+    assert.equal(f.ctx.run.engine, engine);
+    say(f, "look");
+    f.tick();
+    assert.match(shown(f), /New answer/);
+  } finally {
+    f.session.dispose();
+    f.ctx.fns.stopTimers();
+  }
+});
+
+test("a VIEW with a new loop shows where the hero stands, and the timeline replays it", async () => {
   const cel = { width: 2, height: 2, pixels: [14, 14, 14, 14] };
   const f = await fixture("reenter-view", {
     "logic:0":
@@ -393,8 +527,7 @@ test("a loaded VIEW layout change re-enters the room at once, keeps its token an
   try {
     const old = f.ctx.run.engine!;
     const token = f.session.runToken;
-    old.vars[80] = 77;
-    old.flags[80] = 1;
+    const cycles = old.completedCycleSerial;
     const result = await f.edit(
       "view:0",
       JSON.stringify({ loops: [{ cels: [{ ...cel, pixels: [4, 4, 4, 4] }] }, { cels: [cel] }] }),
@@ -403,35 +536,22 @@ test("a loaded VIEW layout change re-enters the room at once, keeps its token an
     assert.equal(f.ctx.run.engine, old);
     assert.equal(f.session.runToken, token);
     assert.equal(f.session.pendingRestart, null);
-    assert.equal(old.vars[80], 77);
-    assert.equal(old.flags[80], 1);
-    assert.equal(old.itemLocation(1), 2);
+    assert.equal(old.roomEntryPending, false, "the room does not start again");
+    assert.equal(old.completedCycleSerial, cycles);
     f.tick();
     f.tick();
     assert.equal(old.getPresentation().visual[100 * 160 + 40], 4);
-    for (const message of f.messages.filter((m) => m.type === "historyBatch"))
-      onWorkerMessage(f.ctx, {
-        type: "historyAck",
-        epoch: message.epoch,
-        batch: message.batch.batch,
-      });
-    const recorded = f.messages
-      .filter((m) => m.type === "historyBatch")
-      .findLast((m) => m.batch.boot)?.batch.boot;
-    assert.ok(recorded);
-    assert.ok(recorded.project);
+    const replay = replayHistorySegment(recordedSegment(f));
+    assert.equal(replay.error, null);
+    assert.equal(replay.diverged, null);
     assert.deepEqual(
-      readProjectWorkspace(recorded.project.documents),
-      f.session.model.capture().documents(),
+      Object.fromEntries(replay.ctx.run.engine!.containerFiles),
+      Object.fromEntries(old.containerFiles),
     );
+    assert.equal(replay.ctx.run.engine!.getPresentation().visual[100 * 160 + 40], 4);
     assert.deepEqual(
-      recorded.files,
-      Object.fromEntries(
-        [...old.containerFiles].map(([name, bytes]) => [
-          name,
-          Buffer.from(bytes).toString("base64"),
-        ]),
-      ),
+      readProjectWorkspace(replay.ctx.boot.project!.documents),
+      f.session.model.capture().documents(),
     );
     await f.session.flush();
     assert.equal(f.session.history.capture().commits.length, 2);
@@ -444,6 +564,22 @@ test("a loaded VIEW layout change re-enters the room at once, keeps its token an
     f.ctx.fns.stopTimers();
   }
 });
+
+/** Everything the timeline has recorded of the first run. */
+function recordedSegment(f: Awaited<ReturnType<typeof fixture>>): HistorySegment {
+  f.ctx.fns.historyFlush();
+  const batches = f.messages.flatMap((m) => (m.type === "historyBatch" ? [m.batch] : []));
+  const first = batches.filter((b) => b.segment === batches[0]!.segment);
+  return {
+    id: first[0]!.segment,
+    boot: first[0]!.boot!,
+    anchors: first.flatMap((b) => (b.anchor === undefined ? [] : [b.anchor])),
+    events: first.flatMap((b) => b.events),
+    marks: first.flatMap((b) => b.marks),
+    sync: first.flatMap((b) => b.sync),
+    clock: first.flatMap((b) => b.clock ?? []),
+  };
+}
 
 /**
  * Let a room entry still to run take its pass, then wait for the edits that
@@ -602,21 +738,15 @@ test("Play shows an edit to a VIEW its room stamped into the picture", async () 
   }
 });
 
-test("a test recording that sees the room restart for a VIEW layout change is marked changed", async () => {
+test("a test recording that sees the room restart for an edit is marked changed", async () => {
   // The recording cannot replay a change to the game's resources, so it must
   // not offer itself as a clean test.
-  const cel = { width: 2, height: 2, pixels: [14, 14, 14, 14] };
-  const f = await fixture("reenter-recording", {
-    "logic:0":
-      "if (isset(f5)) { load.pic(0); draw.pic(0); show.pic(); load.view(0); animate.obj(o0); set.view(o0,0); position(o0,40,100); draw(o0); stop.motion(o0); } return;",
-    "view:0": JSON.stringify({ loops: [{ cels: [cel] }] }),
-  });
+  const source =
+    "if (isset(f5)) { assignn(v80,1); load.pic(0); draw.pic(0); show.pic(); accept.input(); } return;";
+  const f = await fixture("reenter-recording", { "logic:0": source });
   try {
     onWorkerMessage(f.ctx, { type: "startRecording", id: 900 });
-    const result = await f.edit(
-      "view:0",
-      JSON.stringify({ loops: [{ cels: [{ ...cel, pixels: [4, 4, 4, 4] }] }, { cels: [cel] }] }),
-    );
+    const result = await f.edit("logic:0", source.replace("v80,1", "v80,2"));
     assert.equal(result.status, "committed");
     assert.equal(
       f.ctx.run.recording.recording?.tainted,
@@ -753,7 +883,7 @@ for (const [name, logic0, edited] of [
   });
 }
 
-test("an edit to a VIEW a room stamped only once asks for a restart", async () => {
+test("an edit to a VIEW a room stamped only once shows where the game stands", async () => {
   const cel = { width: 2, height: 2, pixels: [7, 7, 7, 7] };
   const f = await fixture("stamped-once", {
     "logic:0":
@@ -762,7 +892,6 @@ test("an edit to a VIEW a room stamped only once asks for a restart", async () =
   });
   try {
     assert.equal(f.ctx.run.engine!.getPresentation().visual[100 * 160 + 40], 7);
-    const before = new Map(f.ctx.run.engine!.containerFiles);
     await f.edit(
       "view:1",
       JSON.stringify({ loops: [{ cels: [{ ...cel, pixels: [5, 5, 5, 5] }] }] }),
@@ -770,16 +899,16 @@ test("an edit to a VIEW a room stamped only once asks for a restart", async () =
     await settle(f);
     for (let i = 0; i < 4; i++) f.tick();
     const engine = f.ctx.run.engine!;
-    assert.notEqual(f.session.pendingRestart, null, "the VIEW edit asks for a restart");
-    assert.deepEqual(engine.containerFiles, before, "the game keeps its VIEW bytes");
-    assert.equal(engine.getPresentation().visual[100 * 160 + 40], 7);
+    assert.equal(f.session.pendingRestart, null);
+    assert.equal(engine.getPresentation().visual[100 * 160 + 40], 5);
+    assert.equal(engine.getPresentation().visual[50 * 160 + 100], 1, "the picture stays");
   } finally {
     f.session.dispose();
     f.ctx.fns.stopTimers();
   }
 });
 
-test("a stamped VIEW edit after commit playing dismisses the message and shows the new art", async () => {
+test("a stamped VIEW edit while a message waits keeps the message and shows the new art", async () => {
   const cel = { width: 2, height: 2, pixels: [7, 7, 7, 7] };
   const source =
     'if (isset(f5)) { load.pic(0); draw.pic(0); load.view(1); add.to.pic(1,0,0,40,100,4,0); discard.view(1); show.pic(); accept.input(); } if (said("look")) { print("Wait"); } return;';
@@ -807,8 +936,12 @@ test("a stamped VIEW edit after commit playing dismisses the message and shows t
     );
     assert.equal(result.status, "committed");
     assert.equal(f.session.pendingRestart, null);
-    assert.equal(engine.modalKind, null);
+    assert.equal(engine.modalKind, "print");
+    assert.equal(engine.getPresentation().visual[100 * 160 + 40], 5);
+    onWorkerMessage(f.ctx, { type: "dismissPrint" });
     f.tick();
+    f.tick();
+    assert.equal(engine.modalKind, null);
     assert.equal(engine.getPresentation().visual[100 * 160 + 40], 5);
   } finally {
     f.session.dispose();

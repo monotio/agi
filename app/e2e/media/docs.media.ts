@@ -356,8 +356,8 @@ test("action-states-1.2", async ({ page }) => {
   );
   await page.keyboard.press("Escape");
   await workspaceSaved(page);
-  await expect(action).toHaveAccessibleName("Update and restart Garden");
-  await crop("Update and restart Garden · an edit is waiting for the game");
+  await expect(action).toHaveAccessibleName("Update and play Garden");
+  await crop("Update · an edit is waiting for the game");
   // One image: the three bars stacked, each with its state named underneath.
   await page.setContent(
     `<body style="margin:0;background:#0e1b1d"><div id="states" style="display:inline-block;padding:20px 0 4px;font:500 18px/1.3 system-ui,sans-serif;color:#cfe0dd">${crops

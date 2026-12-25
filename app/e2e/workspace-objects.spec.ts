@@ -129,7 +129,7 @@ for (const [width, height] of [
       });
     const updated = page.getByTestId("workspace-updated");
     await page.getByTestId("workspace-update").click();
-    await expect(updated).toContainText("restarted");
+    await expect(updated).toContainText("Updated · kept your place");
     expect(await lies()).toBe(0);
 
     // A phone shows the game after an update.

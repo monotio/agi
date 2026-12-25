@@ -33,7 +33,7 @@ workspace and an AI co-author, running in the browser.
 ## Make games
 
 - **Edit beside the running game.** Pictures, characters, code, words and sounds open next to the stage. See [The Create workspace](create.md).
-- **Update while you play.** **Update and keep playing** changes the game without losing your moment; **Update and restart** re-enters the room. A source error leaves the last working build running.
+- **Update while you play.** **Update** changes the running game where it stands, and starts the room again only when your change needs it. A source error leaves the last working build running.
 - **Endless loops are named.** When a LOGIC repeats forever, the game stands still and a note names the LOGIC, so you can fix it.
 - **Open an existing game.** LOGIC and PICTURE resources disassemble into editable source. LOGIC re-assembles to the same bytecode.
 - **Four ways to start.** **Starter**, **Boilerplate**, **Blank** or **Create with AI**. The template is ordinary code you can change or replace.

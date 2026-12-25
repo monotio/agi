@@ -66,8 +66,7 @@ test("closing during a notes save resumes the progress entry stored before pageh
       });
     });
   });
-  await page.getByTestId("workspace-update-menu").click();
-  await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
+  await page.getByTestId("workspace-update").click();
   await expect
     .poll(() =>
       page.evaluate(

@@ -23,10 +23,15 @@ import { validateCompleteImage } from "../../../src/runtime/projectImageValidati
 import { prepareProjectRestart } from "../../../src/runtime/projectRestart.ts";
 import { commitRoomReentry } from "./hostRequests.ts";
 import { enterCreateRun } from "./resumePoint.ts";
-import { roomResourcesChanged } from "./roomChange.ts";
+import { roomStartsTheSame } from "./roomArrival.ts";
 import { installProjectRestart } from "./projectRestart.ts";
 import { detachedHost } from "./runSession.ts";
-import { prepareRoomLaunch, runRoomLaunch, type PreparedRoomLaunch } from "./roomLaunch.ts";
+import {
+  prepareRoomLaunch,
+  runRoomLaunch,
+  type PreparedRoomLaunch,
+  type RoomLaunchRequest,
+} from "./roomLaunch.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
 import type { PreviewPreparedSession } from "./debuggerState.ts";
 import type { Engine } from "../../../src/runtime/engine.ts";
@@ -695,18 +700,41 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       return;
     }
 
-    if (msg.launch && msg.mode !== "reenter") {
+    const ordinary = msg.mode === undefined && ctx.run.projectAdmission === lane;
+    if (msg.launch && msg.mode !== "reenter" && !ordinary) {
       settleRefused("Update and launch needs room-entry admission.");
       return;
     }
     const removedCurrentRoom =
-      msg.mode === "reenter" &&
       openContainer(engine.containerFiles, { profile: engine.profile }).getResource(
         "logic",
         engine.vars[0]!,
       ) !== null &&
       openContainer(candidate.files, { profile }).getResource("logic", engine.vars[0]!) === null;
-    if (msg.mode === "restart" || msg.launch || removedCurrentRoom) {
+    // An ordinary update goes in where the game stands when its room starts the same on the new
+    // files, and starts the room again when it does not. A question waits for its answer first.
+    const image = {
+      files: candidate.files,
+      ...(candidate.profile === undefined ? {} : { profile: candidate.profile }),
+    };
+    const asked = engine.hostInteractionPending && !engine.awaitingKey;
+    const keeping =
+      ordinary && !launchMetadataOnly ? engine.preparePreviewUpdate(image, { refit: true }) : null;
+    const startsAgain =
+      keeping !== null &&
+      !(
+        engine.previewKeepsMoment(keeping) &&
+        (asked ||
+          engine.roomEntryPending ||
+          roomStartsTheSame(
+            engine,
+            candidate.files,
+            ctx.boot.selectedSoundDevice,
+            ctx.run.rng.word,
+          ))
+      );
+    /** Replace the run: the whole game, or the room of a launch, on the new files. */
+    const replaceRunWith = (request: RoomLaunchRequest | null): string | null => {
       let replacement;
       let launch: PreparedRoomLaunch | undefined;
       let debugSession: PreviewPreparedSession | undefined;
@@ -717,14 +745,8 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       };
       const facade = detachedHost(ctx);
       try {
-        if (msg.launch || removedCurrentRoom) {
-          launch = prepareRoomLaunch(
-            ctx,
-            msg.launch ?? { room: engine.vars[0]!, beginning: true },
-            candidate.files,
-            profile,
-            authority,
-          );
+        if (request) {
+          launch = prepareRoomLaunch(ctx, request, candidate.files, profile, authority);
           replacement = launch.engine;
           debugSession = launch.debugSession;
         } else {
@@ -742,8 +764,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
             debugSession = ctx.fns.prepareDebugReplacement(replacement, authority);
         }
       } catch (error) {
-        settleRefused(error instanceof Error ? error.message : String(error));
-        return;
+        return error instanceof Error ? error.message : String(error);
       }
       // Replacement starts only after complete native, document and reference validation.
       const next = newProjectAdmissionState(
@@ -799,6 +820,14 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
         patchGeneration: replacement.patchGeneration,
         replacementRunToken: next.runToken,
       });
+      return null;
+    };
+    const launches = msg.launch && (msg.mode === "reenter" || (startsAgain && !asked));
+    if (msg.mode === "restart" || launches || (msg.mode === "reenter" && removedCurrentRoom)) {
+      const problem = replaceRunWith(
+        msg.mode === "restart" ? null : (msg.launch ?? { room: engine.vars[0]!, beginning: true }),
+      );
+      if (problem !== null) settleRefused(problem);
       return;
     }
 
@@ -843,11 +872,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
     // broke.
     let plan: PreviewUpdatePlan;
     try {
-      plan = engine.preparePreviewUpdate(
-        candidate.profile === undefined
-          ? { files: candidate.files }
-          : { files: candidate.files, profile: candidate.profile },
-      );
+      plan = keeping !== null && !startsAgain ? keeping : engine.preparePreviewUpdate(image);
     } catch (error) {
       settleRefused(
         `preview staging failed: ${String(error instanceof Error ? error.message : error)}`,
@@ -865,28 +890,16 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       );
       return;
     }
-    const explicitReentry =
-      msg.mode === "reenter" ||
-      (msg.mode === undefined &&
-        !launchMetadataOnly &&
-        ctx.run.projectAdmission === lane &&
-        engine.continuationPending &&
-        (engine.modalKind === "print" || engine.awaitingKey));
-    const liveApply =
-      !explicitReentry &&
-      msg.mode === undefined &&
-      !launchMetadataOnly &&
-      ctx.run.projectAdmission === lane;
-    const needsReentry = liveApply && engine.previewNeedsRoomReentry(plan);
     // Applied changes to the room's own parts show through one admitted entry.
-    // A room entry already waiting to run picks up the new bytes by itself.
-    const roomReentry =
-      explicitReentry ||
-      needsReentry ||
-      (liveApply &&
-        !engine.roomEntryPending &&
-        roomResourcesChanged(engine, engine.containerFiles, candidate.files));
-    const segment = explicitReentry || needsReentry ? "resume" : "continue";
+    const roomReentry = msg.mode === "reenter" || startsAgain;
+    // The timeline replays an entry after its image only where that image went in by itself.
+    const segment =
+      msg.mode === "reenter" ||
+      engine.modalKind === "print" ||
+      engine.awaitingKey ||
+      engine.previewNeedsRoomReentry(plan)
+        ? "resume"
+        : "continue";
     const recordImage = (nativeChanged: boolean) =>
       ctx.fns.historyRecord({
         kind: "projectImage",
@@ -914,7 +927,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
         : engine.commitPreviewUpdate(plan, {
             // Adoption publishes sources for bytes the room answer installed.
             sourceAuthorityChanged: sourceAuthorityChanged && !adoptingRoom && !launchMetadataOnly,
-            messageWaiting: msg.mode === "keep",
+            messageWaiting: msg.mode === "keep" || ordinary,
           });
     const result = options.commitAtBoundary ? options.commitAtBoundary(commit) : commit();
 

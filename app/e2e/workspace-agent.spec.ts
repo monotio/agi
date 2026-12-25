@@ -712,7 +712,9 @@ test("a review whose preview code cannot load still offers Approve", async ({ pa
     .toContain('said("look", "sign")');
 });
 
-test("an approved change shows at once in Create and again when Play resumes", async ({ page }) => {
+test("an approved answer works at once in Create, where the hero stands, and again when Play resumes", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await start(page);
   const panel = page.getByTestId("workspace-agent-panel");
@@ -745,8 +747,10 @@ test("an approved change shows at once in Create and again when Play resumes", a
   await expect(page.getByTestId("agent-review")).toBeVisible();
   await page.getByTestId("agent-approve").click();
   await expect(page.getByTestId("agent-review")).toHaveCount(0);
-  // The change to Room 1's LOGIC re-runs its entry code in Create.
-  await expect.poll(async () => (await textHook(page)).egoX).toBe(80);
+  await expect
+    .poll(async () => (await documents(page))["logic:1"])
+    .toContain('said("look", "sign")');
+  expect((await textHook(page)).egoX).toBeGreaterThan(95);
   await page.getByRole("radio", { name: "Play", exact: true }).click();
   // Play resumes the walked-away moment, then re-enters Room 1 for the change.
   await expect(page.getByTestId("return-note")).toHaveText(

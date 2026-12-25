@@ -225,8 +225,8 @@ test("the game bar names the running room; Play visits and Back returns @webkit-
   await rename.fill("Garden");
   await rename.press("Enter");
   await workspaceSaved(page);
-  await page.getByTestId("workspace-update-menu").click();
-  await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
+  await page.getByTestId("part-room:1:logic").click();
+  await page.getByTestId("workspace-update").click();
   await expect(page.getByTestId("workspace-pending")).toBeHidden();
   await page.getByTestId("part-room:2:picture:2").click();
   await expect(page.getByTestId("picture-studio")).toBeVisible();

@@ -304,7 +304,7 @@ test.describe(() => {
     await expect(menu).toBeHidden();
     // Update publishes the work; then the action button offers Play Room 2.
     const action = page.getByTestId("workspace-update");
-    await expect(action).toHaveAccessibleName("Update and restart Meadow");
+    await expect(action).toHaveAccessibleName("Update");
     await action.click();
     await workspaceUpdated(page);
     await page.getByTestId("part-room:2:picture:2").click();

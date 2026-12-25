@@ -100,6 +100,8 @@ export interface InventoryAppend {
  * only through a successful commit.
  */
 export interface StagedPreviewUpdate {
+  /** The update keeps the running moment, so loaded objects follow the new resources. */
+  readonly refit: boolean;
   readonly container: GameContainer;
   readonly changed: readonly ResourceChange[];
   readonly logicParses: ReadonlyMap<
@@ -117,6 +119,8 @@ export interface StagedPreviewUpdate {
   readonly compositionAffected: boolean;
   /** Detached rebuilt background when an affected composition is feasible. */
   readonly surface: PictureSurface | null;
+  /** The pixels its add.to.pic cels own, when the record drew them again. */
+  readonly stampMask: Uint8Array | null;
   /** Why an affected composition cannot commit, when it cannot. */
   readonly compositionBlocked: string | null;
   /**
@@ -500,13 +504,16 @@ function readCandidateInventory(
  * candidate may only append new entries. Anything else refuses the whole
  * candidate with a Restart-required outcome rather than silently omitting a
  * deletion. `before` and `objectRecordsOverride` are read from the live
- * engine (`inventoryMetadata`, `itemNames`, `maxDrawnObjectsCount`).
+ * engine (`inventoryMetadata`, `itemNames`, `maxDrawnObjectsCount`). A
+ * `refit` also takes a new name or starting room: the item keeps its index, and
+ * where the player put it. A name another item had is a changed order.
  */
 export function analyzeInventoryAppend(
   before: InventoryTable,
   candidateBytes: Uint8Array,
   profile: AgiProfile,
   objectRecordsOverride: number | null,
+  refit = false,
 ): InventoryAppend {
   const after = readCandidateInventory(candidateBytes, profile, objectRecordsOverride);
   if (after.objectRecords !== before.objectRecords) {
@@ -516,10 +523,11 @@ export function analyzeInventoryAppend(
     throw unsupported("preview candidate removes OBJECT entries");
   }
   for (let i = 0; i < before.entryCount; i++) {
-    if ((after.names[i] ?? "") !== (before.names[i] ?? "")) {
+    const name = after.names[i] ?? "";
+    if (name !== (before.names[i] ?? "") && !(refit && !before.names.includes(name))) {
       throw unsupported(`preview candidate reorders or renames OBJECT entry ${i}`);
     }
-    if ((after.initials[i] ?? 0) !== (before.initials[i] ?? 0)) {
+    if (!refit && (after.initials[i] ?? 0) !== (before.initials[i] ?? 0)) {
       throw unsupported(`preview candidate moves OBJECT entry ${i}'s initial location`);
     }
   }

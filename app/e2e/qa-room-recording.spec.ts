@@ -145,8 +145,8 @@ for (const [width, height] of [
     }
     if (width !== 390) await expect(page.getByTestId("record-result")).toBeHidden();
     await shot(page, `restart-label-${width}`);
-    await expect(page.getByTestId("workspace-update")).toHaveText(
-      "Update and restart · From the beginning",
+    await expect(page.getByTestId("workspace-update")).toHaveAccessibleName(
+      "Update and restart from the beginning",
     );
     await page.getByTestId("workspace-update").click();
     await expect.poll(async () => (await textHook(page)).room).toBe(1);

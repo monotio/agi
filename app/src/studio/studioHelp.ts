@@ -194,7 +194,8 @@ export function logicKeySheet(): KeySection[] {
     {
       title: "Workspace",
       rows: [
-        { keys: [keyLabel("Mod+Enter")], does: "Update and restart the room" },
+        { keys: [keyLabel("Mod+Enter")], does: "Update the game" },
+        { keys: [keyLabel("Mod+Shift+Enter")], does: "Update and restart the room" },
         { keys: [keyLabel("Mod+P")], does: "Quick open a part" },
         { keys: [keyLabel("Mod+J")], does: "Show Problems" },
         { keys: [keyLabel("Mod+W")], does: "Close this editor" },

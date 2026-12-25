@@ -57,7 +57,7 @@ async function leave(way: () => Promise<unknown>): Promise<void> {
       v-else-if="!editor.readOnly.value && editor.actionRoom.value !== undefined"
       size="sm"
       :disabled="editor.busy.value"
-      @click="editor.update.value?.()"
+      @click="editor.update.value?.(true)"
       >{{ editor.changeCount.value > 0 ? "Update and restart" : "Restart" }}</UiButton
     >
   </UiToast>

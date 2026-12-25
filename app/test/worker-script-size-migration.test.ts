@@ -528,8 +528,10 @@ test("Undo Updated for 1.2.5 keeps 200 through the earlier code room entry", asy
     assert.equal(ctx.run.engine, engine);
     const after = decodeSave(engine.serialize(), engine.profile);
     assert.equal(after.replayCapacity, 200);
-    // Shared LOGIC changes enter the room again through ordinary admission.
-    // Its native room transition may reset replay; the allocation must stay.
+    // The room starts the same on the earlier code, so what it drew stays. Entering
+    // the room may reset replay; the allocation must stay.
+    assert.equal(after.replayActive, before.replayActive);
+    engine.reenterRoom(engine.vars[0]!);
     assert.deepEqual((await storage.loadAuthoredGame(id))!.authoringConventions, {
       version: 1,
       legacyRoomMemory: true,

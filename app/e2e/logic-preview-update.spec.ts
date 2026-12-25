@@ -57,14 +57,10 @@ test("Update game applies LOGIC while preserving play", async ({ page }) => {
   await openWorkspaceLogic(page);
   const source = await workspaceDocument(page, "logic:1");
   expect(source).not.toMatch(/return;\s*$/);
-  const updated = `${source.trimEnd()}\nincrement(v42);\n`;
+  const updated = `${source.trimEnd()}\nassignn(v42, 7);\n`;
   expect(updated).not.toBe(source);
   await replaceWorkspaceDocument(page, "logic:1", updated, false);
-  await page.getByTestId("workspace-update-menu").click();
-  await expect(
-    page.getByRole("menuitem", { name: "Update and keep playing", exact: true }),
-  ).toBeVisible();
-  await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
+  await page.getByTestId("workspace-update").click();
   await expect.poll(async () => (await state(page))?.vars[42]).toBeGreaterThan(0);
   expect((await state(page))?.egoX).toBe(progressed?.egoX);
   await expect.poll(async () => (await textHook(page)).cycle).toBeGreaterThan(cycle);
@@ -81,11 +77,7 @@ test("Update game applies LOGIC while preserving play", async ({ page }) => {
   await expect.poll(async () => (await textHook(page)).cycle).toBeGreaterThan(invalidCycle);
   expect((await state(page))?.patchGeneration).toBe(generation);
   await replaceWorkspaceDocument(page, "logic:1", "assignn(v43, 5);\nreturn;\n", false);
-  await page.getByTestId("workspace-update-menu").click();
-  await expect(
-    page.getByRole("menuitem", { name: "Update and keep playing", exact: true }),
-  ).toBeVisible();
-  await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
+  await page.getByTestId("workspace-update").click();
   await expect(page.getByTestId("workspace-status-problems")).toBeHidden();
   await expect.poll(async () => (await state(page))?.vars[43]).toBe(5);
   expect(
