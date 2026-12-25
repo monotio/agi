@@ -1,16 +1,26 @@
 <script setup lang="ts">
+import { computed } from "vue";
+import type { ProjectId } from "../../../src/gameIdentity.ts";
 import UiButton from "../ui/UiButton.vue";
 import {
   openReferenceUpload,
   pendingReferences,
   removePendingReference,
 } from "./referenceUploadState.ts";
-defineProps<{ busy: boolean; room: number; allowAttach: boolean }>();
+const props = defineProps<{
+  busy: boolean;
+  project: ProjectId | undefined;
+  room: number;
+  allowAttach: boolean;
+}>();
+const references = computed(() =>
+  pendingReferences.filter((reference) => reference.project === props.project),
+);
 </script>
 
 <template>
   <div
-    v-if="allowAttach || pendingReferences.length"
+    v-if="allowAttach || references.length"
     class="agent-pending-references"
     aria-label="References for next message"
   >
@@ -25,13 +35,13 @@ defineProps<{ busy: boolean; room: number; allowAttach: boolean }>();
       Attach art
     </UiButton>
     <div
-      v-if="pendingReferences.length"
+      v-if="references.length"
       class="agent-pending-selection"
       data-testid="agent-pending-references"
     >
       <span>Next message:</span>
       <UiButton
-        v-for="reference in pendingReferences"
+        v-for="reference in references"
         :key="reference.id"
         trailing-icon="x"
         :aria-label="`Remove ${reference.label} from next message`"
