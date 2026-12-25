@@ -66,7 +66,7 @@ async function starter(page: Page, name: string): Promise<string> {
 async function typeAtEnd(page: Page): Promise<void> {
   await focusWorkspaceLogic(page);
   await workspaceDocumentEnd(page);
-  await page.keyboard.type(`\n${MINE}`);
+  await page.keyboard.insertText(`\n${MINE}`);
   await expect.poll(() => workspaceDocument(page, "logic:1")).toContain(MINE);
   await workspaceSaved(page);
 }
@@ -248,10 +248,15 @@ test("Undo in the LOGIC editor never shows a text without a change the game hold
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(() => runningWorkspaceDocument(page, "logic:1")).toBe(original);
   await expect.poll(() => editorText(page)).toBe(original);
-  // Redo brings my typing back over the game as it stands.
+  // Redo goes the same way forward: first the Agent's change in the game, then my typing over it.
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(() => runningWorkspaceDocument(page, "logic:1")).toContain(AGENT);
+  await expect.poll(followsGame).toBe(true);
+  expect(await editorText(page)).not.toContain(MINE);
   await page.keyboard.press("ControlOrMeta+Shift+z");
   await expect.poll(() => editorText(page)).toContain(MINE);
   await expect.poll(followsGame).toBe(true);
+  expect(await runningWorkspaceDocument(page, "logic:1")).toContain(AGENT);
 });
 
 test("Undo on the combined notice puts my own text beside the game's version", async ({ page }) => {
