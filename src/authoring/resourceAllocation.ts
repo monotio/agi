@@ -31,12 +31,12 @@ export interface AllocationContext {
   readonly bindings: Readonly<Record<string, { readonly kind: string; readonly num: number }>>;
 }
 
-/** Discover static operands; when strict, refuse where runtime indirection obscures usage. */
+/** Discover static operands; refuse where runtime indirection obscures usage, or tell `unproven`. */
 function occupiedIds(
   context: AllocationContext,
   kind: AllocationKind,
   warnings: Set<string>,
-  strict = true,
+  unproven?: () => void,
 ): Set<number> {
   const used = new Set<number>();
   for (const binding of Object.values(context.bindings)) {
@@ -85,23 +85,25 @@ function occupiedIds(
       })),
     ];
     if (
-      strict &&
-      (decoded.warnings.length > 0 ||
-        calls.some(({ name }) =>
-          [
-            "lindirectv",
-            "rindirect",
-            "lindirectn",
-            "set.v",
-            "reset.v",
-            "toggle.v",
-            "isset.v",
-          ].includes(name),
-        ))
-    )
-      throw new Error(
-        `Logic ${num} has indirect or undecodable state access. Read its logic and bind an explicit ID; automatic allocation cannot establish a free ${kind}.`,
-      );
+      decoded.warnings.length > 0 ||
+      calls.some(({ name }) =>
+        [
+          "lindirectv",
+          "rindirect",
+          "lindirectn",
+          "set.v",
+          "reset.v",
+          "toggle.v",
+          "isset.v",
+        ].includes(name),
+      )
+    ) {
+      if (!unproven)
+        throw new Error(
+          `Logic ${num} has indirect or undecodable state access. Read its logic and bind an explicit ID; automatic allocation cannot establish a free ${kind}.`,
+        );
+      unproven();
+    }
     for (const call of calls) {
       call.operands.forEach((operand, index) => {
         if (operand === (kind === "flag" ? "flag" : "var")) used.add(call.args[index]!);
@@ -180,9 +182,9 @@ export function allocateProjectIds(
 }
 
 /**
- * One flag or variable for the ready-made forms: the lowest free one. A game that also reaches
- * them by a number in a variable proves none free, so a form takes the highest that nothing names,
- * and one Undo gives it back. The Agent's tools keep the refusal of `allocateProjectIds`.
+ * One flag or variable for the ready-made forms: the lowest free one. Where a game also reaches
+ * them by a number in a variable, none is provably free, and a form takes the highest that nothing
+ * names; one Undo gives it back. The Agent's tools keep the refusal of `allocateProjectIds`.
  */
 export function freeStateId(
   context: AllocationContext,
@@ -190,13 +192,9 @@ export function freeStateId(
   draft: { readonly named: ReadonlySet<number>; readonly byNumber: boolean },
 ): number | undefined {
   let proven = !draft.byNumber;
-  let used: Set<number>;
-  try {
-    used = occupiedIds(context, kind, new Set());
-  } catch {
+  const used = occupiedIds(context, kind, new Set(), () => {
     proven = false;
-    used = occupiedIds(context, kind, new Set(), false);
-  }
+  });
   const free = Array.from({ length: 224 }, (_, index) => index + 32).filter(
     (id) => !used.has(id) && !draft.named.has(id),
   );
