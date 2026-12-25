@@ -441,8 +441,9 @@ export function useEngine(
   const projectOwner = createProjectOwner(async (projectId) => {
     if (lifecycle.getBootedGame()?.projectId === projectId) {
       // The other tab goes on from here. A game that does not answer must not hold it up.
-      await autosaveController.flushAutosave();
-      if (authoringLoader.peek()?.unsavedRoom()) return "kept";
+      // The browser may also refuse to store the place in it, which then lives in this tab only.
+      const { status } = await autosaveController.flushAutosaveDetailed(500);
+      if (status === "storage_failure" || authoringLoader.peek()?.unsavedRoom()) return "kept";
       // A field stores what was typed as it loses focus.
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       roomMap.value?.handOver();
@@ -2528,6 +2529,7 @@ export function useEngine(
     runTests,
     resumeLastGame: autosaveController.resumeLastGame,
     resumeFromRecord: autosaveController.resumeFromRecord,
+    takeProject: projectOwner.take,
     /**
      * Earlier progress "Open checkpoint": a proven, rebound checkpoint into
      * its explicitly selected destination — revalidated against the live

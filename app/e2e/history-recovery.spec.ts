@@ -263,10 +263,8 @@ test("Reload for a new version stays while play history cannot be stored, and le
   await expect(page.getByTestId("stale-version-notice")).toBeHidden();
 });
 
-// Rule: Reload leaves only when the game's position or its play history holds the latest play.
-test("Reload for a new version stays while neither the position nor the timeline can be stored", async ({
-  page,
-}) => {
+/** A game that waits for an answer, so its position cannot be saved, beside a timeline it cannot extend. */
+async function askBesideAnOldTimeline(page: Page): Promise<void> {
   await isolateStorage(page);
   await page.goto("/");
   await page.getByTestId("game-zip-input").setInputFiles({
@@ -286,6 +284,39 @@ test("Reload for a new version stays while neither the position nor the timeline
   await page.getByTestId("input-line").fill("look");
   await page.getByTestId("input-line").press("Enter");
   await expect(await gameHint(page, "prompt-hint")).toBeVisible();
+}
+
+// Rule: Exit asks before it leaves when neither the position nor the play history holds the latest play.
+test("Exit asks while neither the position nor the timeline can be stored", async ({ page }) => {
+  await askBesideAnOldTimeline(page);
+  const exit = async () => {
+    await openGameOptions(page, "settings-menu");
+    await page.getByTestId("btn-exit").click();
+  };
+  await exit();
+  await expect(page.getByTestId("eject-history")).toContainText(
+    "This session's rewind timeline is not saved yet.",
+    { timeout: 15_000 },
+  );
+  await page.screenshot({
+    path: test.info().outputPath("exit-neither-saved.png"),
+    animations: "disabled",
+  });
+  await page.getByTestId("eject-stay").click();
+  await expect(await gameHint(page, "prompt-hint")).toBeVisible();
+
+  await exit();
+  await page.getByTestId("eject-leave-without-timeline").click();
+  await expect(savedGameCard(page, "prompt").getByTestId("btn-resume-cached")).toBeVisible({
+    timeout: 15_000,
+  });
+});
+
+// Rule: Reload leaves only when the game's position or its play history holds the latest play.
+test("Reload for a new version stays while neither the position nor the timeline can be stored", async ({
+  page,
+}) => {
+  await askBesideAnOldTimeline(page);
   await page.evaluate(() => {
     (window as unknown as { stayed: boolean }).stayed = true;
     window.dispatchEvent(new Event("vite:preloadError"));
