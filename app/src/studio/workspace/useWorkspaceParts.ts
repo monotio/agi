@@ -9,7 +9,7 @@ import { lineOf } from "../../../../src/authoring/guidedSource.ts";
 import { computed, onScopeDispose, onWatcherCleanup, ref, shallowRef, watch } from "vue";
 import { readBindingsDocument } from "../../../../src/authoring/projectDocuments.ts";
 import { diffProjectDocuments } from "../../../../src/authoring/projectContent.ts";
-import type { ProjectChange, ProjectContent } from "../../../../src/authoring/projectContent.ts";
+import type { ProjectContent } from "../../../../src/authoring/projectContent.ts";
 import type { ProjectEditDiagnostic } from "../../../../src/authoring/projectEdit.ts";
 import { preparePartDraftRemoval } from "../../project/projectPartDrafts.ts";
 import { changeEnd } from "../../project/projectTextMerge.ts";

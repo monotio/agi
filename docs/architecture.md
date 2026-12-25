@@ -48,7 +48,8 @@ pending editor work. Discard and exit and Back to game stay disabled while Retry
 A named version contains the visible documents, including invalid source, while
 the playable image remains the last admissible build. Restore, Undo and Redo keep
 their busy guards. They return to a version the project already had, so nothing asks and no
-use of a part stops them; a game that cannot follow keeps running until its restart.
+use of a part stops them; a game that cannot follow keeps running until its restart. **Undo this**
+beside an Agent message takes back that one change by the same rule.
 
 Editor buffers stay in memory until accepted and saved, or explicitly discarded.
 Keep the tab open until it says Saved. Unsaved edits may be lost if the tab closes
