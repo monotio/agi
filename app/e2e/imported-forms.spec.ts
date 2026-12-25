@@ -28,6 +28,9 @@ if (isset(f5)) {
   accept.input();
 }
 if (said("look", "tree")) { print("A tall tree."); }
+if (isset(f40)) {
+  if (said("open", "door")) { print("It is locked."); }
+}
 return;
 `;
 
@@ -45,6 +48,8 @@ async function importGame(page: Page): Promise<void> {
       words: JSON.stringify([
         ["look", 100],
         ["tree", 101],
+        ["open", 102],
+        ["door", 103],
       ]),
       inventory: "[]",
     },
@@ -102,8 +107,16 @@ for (const width of [1280, 390] as const)
     await hero.getByRole("button", { name: "Cancel", exact: true }).click();
 
     const answer = await openForm(page, "response");
-    await answer.getByLabel("When the player types…", { exact: true }).fill("look at the moon");
+    const sentence = answer.getByLabel("When the player types…", { exact: true });
+    await sentence.fill("open the door");
     await answer.getByLabel("The game says…", { exact: true }).fill("The moon is full.");
+    // The room answers that inside another if. The form says where, and Add stays open to use.
+    const note = answer.getByText("Line 20 can already answer “open door”.", { exact: true });
+    await expect(note).toBeVisible();
+    await expect(answer.getByRole("button", { name: "Add", exact: true })).toBeEnabled();
+    await shot("already");
+    await sentence.fill("look at the moon");
+    await expect(note).toBeHidden();
     await expect(answer.getByTestId("guided-parser-check")).toContainText("look moon");
     await shot("answer");
     await answer.getByRole("button", { name: "Add", exact: true }).click();

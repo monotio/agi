@@ -74,6 +74,8 @@ function imported(
           ["door", 103],
           ["get", 104],
           ["coin", 105],
+          ["open", 106],
+          ["climb", 107],
         ]),
         inventory: JSON.stringify([
           { name: "nothing", startingRoom: 0 },
@@ -235,4 +237,28 @@ test("Sound when… takes the highest flag that no LOGIC names in a game that se
     !full.ok && full.message,
     "This game uses all its flags. Take one out of a LOGIC, then try again.",
   );
+});
+
+test("the answer form names the line inside another if that can already answer, and still adds", () => {
+  const nested = `if (isset(f40)) {
+  if (said("open", "door")) { print("Locked."); }
+  else { if (said("climb", "...")) { print("Too high."); } }
+}
+if (said("look", "lamp")) { print("Bright."); }`;
+  const answer = (command: string) => {
+    const prepared = prepareGuidedRespondToCommand(imported({ "logic:1": room(1, nested) }), {
+      room: 1,
+      command,
+      response: "It creaks.",
+      replaceExisting: true,
+    });
+    assert.ok(prepared.ok, prepared.ok ? "" : prepared.message);
+    assert.match(prepared.changes[0]!.content as string, /print\("It creaks\."\)|"It creaks\."/);
+    return prepared.note;
+  };
+  // Lines of the text that the editor shows: three messages, a gap, then the room.
+  assert.equal(answer("open the door"), "Line 18 can already answer “open door”.");
+  assert.equal(answer("climb door"), "Line 21 can already answer “climb door”.");
+  assert.equal(answer("open lamp"), undefined);
+  assert.equal(answer("look lamp"), undefined, "an answer of the room itself is replaced");
 });

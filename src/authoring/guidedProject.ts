@@ -167,6 +167,8 @@ export interface PreparedGuidedOperation {
   readonly showCode: readonly GuidedSourcePreview[];
   /** Where a door puts the hero: the spot asked for, or the place beside a door there. */
   readonly arrival?: Spot;
+  /** What the form says beside its buttons; it stops nothing. */
+  readonly note?: string;
   /** Commit through the issuing draft's atomic apply: one undoable transaction. */
   apply(): ReturnType<ProjectDraft["apply"]>;
 }
@@ -2092,13 +2094,13 @@ function saidSeqConsumes(
   return wi === input.length;
 }
 
-/** Top-level `if`s whose test mentions said(), with their resolved word sequences. */
+/** The `if`s of a list whose test mentions said(), with their resolved word sequences. */
 function commandHandlers(
-  room: ParsedRoom,
+  stmts: readonly Stmt[],
   dictionary: ReadonlyMap<string, number>,
 ): { stmt: IfStmt; seqs: number[][] }[] {
   const handlers: { stmt: IfStmt; seqs: number[][] }[] = [];
-  for (const stmt of room.program) {
+  for (const stmt of stmts) {
     if (stmt.type !== "if") continue;
     const seqs = testConds(stmt.test)
       .filter((cond) => cond.name === "said")
@@ -2151,7 +2153,7 @@ export function prepareGuidedRespondToCommand(
   const { retained, added } = resolved;
   const newSeq = retained.map((text) => dictionary.get(text)!);
 
-  const handlers = commandHandlers(room, dictionary);
+  const handlers = commandHandlers(room.program, dictionary);
   const identical = handlers.filter((handler) =>
     handler.seqs.some(
       (seq) => seq.length === newSeq.length && seq.every((v, i) => v === newSeq[i]),
@@ -2162,6 +2164,18 @@ export function prepareGuidedRespondToCommand(
       saidSeqConsumes(seq, newSeq, env.profile.wordSequenceTailTerminator),
     ),
   );
+
+  // An answer inside another block can come first, when that block runs.
+  const outer = new Set<Stmt>(room.program);
+  const inner = commandHandlers(
+    everyStatement(room.program).filter((stmt) => !outer.has(stmt)),
+    dictionary,
+  ).find(({ seqs }) =>
+    seqs.some((seq) => saidSeqConsumes(seq, newSeq, env.profile.wordSequenceTailTerminator)),
+  );
+  const note = inner && {
+    note: `Line ${lineOf(source, inner.stmt.tok.start - room.base)} can already answer “${retained.join(" ")}”.`,
+  };
 
   const changes: GuidedChange[] = [];
   const previews = new Map<string, { start: number; end: number }[]>();
@@ -2243,7 +2257,7 @@ export function prepareGuidedRespondToCommand(
     previews.set(key, [{ start: edit.start, end: edit.start + edit.text.length }]);
     texts.set(key, result.text);
     if (added.length > 0) changes.push({ key: "words", content: wordsDocument(entries) });
-    return finish(ctx, env, changes, previews, texts);
+    return { ...finish(ctx, env, changes, previews, texts), ...note };
   }
 
   if (shadowing.length > 0) {
@@ -2277,7 +2291,7 @@ export function prepareGuidedRespondToCommand(
   previews.set(key, [{ start: inserted.start, end: inserted.start + inserted.text.length }]);
   texts.set(key, result.text);
   if (added.length > 0) changes.push({ key: "words", content: wordsDocument(entries) });
-  return finish(ctx, env, changes, previews, texts);
+  return { ...finish(ctx, env, changes, previews, texts), ...note };
 }
 
 // ---------- 4. Connect door ----------
@@ -2836,7 +2850,7 @@ export function prepareGuidedPlaySound(
     }
     if (seq.length === 0)
       return refuse(kind, label, "invalid-input", "The cue command is only filler words.");
-    const handlers = commandHandlers(room, dictionary);
+    const handlers = commandHandlers(room.program, dictionary);
     const matches = handlers.filter((handler) =>
       handler.seqs.some((s) => s.length === seq.length && s.every((v, i) => v === seq[i])),
     );
@@ -3168,7 +3182,7 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
     if (!dictionary.has(word)) entries.push({ word, id: dictionary.get(verb)! });
   const { retained } = resolved;
   const sentence = retained.map((word) => dictionary.get(word)!);
-  const earlier = commandHandlers(room, dictionary).find((handler) =>
+  const earlier = commandHandlers(room.program, dictionary).find((handler) =>
     handler.seqs.some((seq) =>
       saidSeqConsumes(seq, sentence, env.profile.wordSequenceTailTerminator),
     ),

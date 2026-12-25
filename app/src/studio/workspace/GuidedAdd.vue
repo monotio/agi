@@ -914,6 +914,9 @@ function add(): void {
       </template>
       <div class="guided-submit">
         <p v-if="problem" role="status">{{ problem }}</p>
+        <p v-else-if="kind === 'response' && prepared?.ok && prepared.note" role="status">
+          {{ prepared.note }}
+        </p>
         <p v-if="kind === 'door' && destination === room" role="status">
           Choose another room for this door.
         </p>
