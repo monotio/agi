@@ -304,7 +304,13 @@ export async function createOrders() {
           if (paused || !can || (busy && !editor.stepsWait.value)) return;
           presses.set(project, (presses.get(project) ?? 0) + 1);
           steppedBack.add(`${step.page} ${project}`);
-          start(step.do, () => editor.historyStep.value!(step.do as "undo" | "redo"));
+          start(step.do, async () => {
+            await editor.historyStep.value!(step.do as "undo" | "redo");
+            if (/Choose which/.test(editor.error.value))
+              failures.push(
+                `A question about another edit locks ${step.do}: ${editor.error.value}`,
+              );
+          });
           return;
         }
         case "discard": {

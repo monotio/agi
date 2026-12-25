@@ -4218,6 +4218,35 @@ for (const made of ["before", "after"] as const)
     session.dispose();
   });
 
+test("Undo beside a message pressed before the unsaved edits have loaded leaves them alone", async () => {
+  const { session } = fixture();
+  const before = session.model.capture().documents();
+  useAutoApply().setEnabled(true);
+  const { agent } = scriptedAgent(session, [
+    change("Notes", [{ key: "notes", content: "The Agent's notes" }]),
+    finishWith(),
+  ]);
+  await agent.send("Write notes");
+  const message = agent.current().messages.find((entry) => entry.commit)!.id;
+  const drafts = session.drafts();
+  const line = { key: "logic:0", content: "return; // My line" };
+  drafts.stageTransaction([line]);
+  // While they load, the edits cannot say yet that one of them is the later step.
+  let loaded = false;
+  const next = drafts.next;
+  const ready = new Promise<void>((resolve) => setImmediate(resolve)).then(() => {
+    loaded = true;
+  });
+  Object.assign(drafts, {
+    ready,
+    next: (direction: "undo" | "redo") => (loaded ? next(direction) : "version"),
+  });
+  await agent.undoMessage(message);
+  assert.deepEqual(session.model.capture().documents(), before);
+  assert.deepEqual(drafts.changes(), [line]);
+  session.dispose();
+});
+
 test("a change that leaves an error goes in, says so, and has its Undo beside the message", async () => {
   const { session } = fixture(undefined, false);
   await session.submit({

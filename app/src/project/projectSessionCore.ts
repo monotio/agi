@@ -337,6 +337,7 @@ function createSession(
       previous.isReady() &&
       (previous.isBlocked() ||
         (previous.changes().length === 0 &&
+          previous.waiting().length === 0 &&
           !previous.status().canUndo &&
           !previous.hasPendingRenumber()))
     ) {

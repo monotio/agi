@@ -2648,6 +2648,7 @@ export function createWorkspaceAgent(options: Options) {
   /** Take a message's change back, or bring it again, and leave later edits to other parts alone. */
   async function moveChange(messageId: string, direction: "undo" | "redo") {
     await setAside();
+    await session.drafts().ready;
     const chat = store.chats.find((entry) => entry.messages.some(({ id }) => id === messageId));
     const message = chat?.messages.find(({ id }) => id === messageId);
     if (

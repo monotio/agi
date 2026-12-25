@@ -64,7 +64,8 @@ as Game state and World combine both sides, and your entry stays where the two d
 
 Changes to the same lines, or to any other kind of part, show both versions in place of the part's
 editor. **Keep my edit** keeps your edit on the game's part. **Use the game's version** takes the
-game's part, and Undo brings your edit back. Every other part stays editable while you choose.
+game's part, and Undo brings your edit back. Every other part stays editable while you choose, and
+Undo and Redo step over this one.
 
 When an Agent change clashes with a pending edit, **Apply** asks first. **Apply and choose** applies
 the change and shows both versions; **Cancel** leaves the review and your edit as they were.

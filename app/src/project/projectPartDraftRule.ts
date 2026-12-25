@@ -21,7 +21,7 @@ export function samePartContent(
 }
 
 /** Parts the creator opens and edits by themselves. Other documents change along with them. */
-function partHasEditor(key: string): boolean {
+export function partHasEditor(key: string): boolean {
   return (
     /^(?:logic|picture|view|sound):/.test(key) || ["words", "inventory", "notes"].includes(key)
   );
