@@ -729,7 +729,9 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       ordinary && !launchMetadataOnly ? engine.preparePreviewUpdate(image, { refit: true }) : null;
     const startsAgain = stopped
       ? roomStays && !launchMetadataOnly
-      : keeping !== null &&
+      : // LOGIC 0 can run a room that has no LOGIC of its own: nothing there can start again.
+        (roomStays || removedCurrentRoom) &&
+        keeping !== null &&
         !(
           engine.previewKeepsMoment(keeping) &&
           (asked ||
