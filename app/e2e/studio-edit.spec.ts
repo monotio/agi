@@ -7,6 +7,7 @@ import { renderPicture } from "../../src/picture/renderer.ts";
 import { compilePictureSource } from "../../src/picture/source.ts";
 import { createPictureSurface } from "../../src/types.ts";
 import { readGameZip } from "../src/archive/gameZip.ts";
+import type { ProjectSession } from "../src/project/projectSession.ts";
 import { parseGameHash } from "../src/shell/shellRoute.ts";
 import { testProjectId } from "../test/identity.ts";
 import {
@@ -494,6 +495,17 @@ test("the copy and fresh-room notices close by themselves", async ({ page }) => 
   await page.clock.runFor(1_001);
   await expect(copyNote).toHaveCount(0, { timeout: 5_000 });
   await closeWorkspaceEditor(page);
+  // A picture shows where the player stands; what the room does when it starts needs a new start.
+  await page.evaluate(async () => {
+    const session = (
+      window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
+    ).__AGI_PROJECT__.getSession();
+    const logic = String(session.workingSnapshot().read("logic:1")!.content);
+    const result = await session.update([
+      { key: "logic:1", content: `if (isset(f5)) { set(f230); }\n${logic}` },
+    ]);
+    if (result.status !== "committed") throw new Error(result.status);
+  });
   await page.getByRole("radio", { name: "Play", exact: true }).click();
   const returnNote = page.getByTestId("return-note");
   await expect(returnNote).toHaveText("Picture Gallery started fresh with your changes.");

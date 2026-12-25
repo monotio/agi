@@ -29,10 +29,9 @@ export function commitRoomReentry(
   ctx: WorkerContext,
   engine: Engine,
   plan: PreviewUpdatePlan,
-  segment: "continue" | "resume" | "replacement",
+  segment: "continue" | "resume",
   beforeEntry?: () => void,
 ): PreviewUpdateResult {
-  if (segment === "replacement") return engine.commitRoomReentry(plan, beforeEntry);
   return engine.commitRoomReentry(plan, () => {
     beginRoomReentry(ctx);
     if (segment === "resume") ctx.fns.historyEnd("resume");

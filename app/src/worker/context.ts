@@ -649,6 +649,15 @@ export interface CreateProgress {
   stuck?: boolean;
 }
 
+/**
+ * Play's own progress. A message that Create's change left open has no moment of its own until it
+ * closes, so `held` is the one it came from: Create can open on it again.
+ */
+interface PlayProgress {
+  mode: "play";
+  held?: { engine: Engine; message: number; progress: CreateProgress };
+}
+
 /** All authority whose lifetime follows the running interpreter. */
 export interface RunSession {
   generation: number;
@@ -658,7 +667,7 @@ export interface RunSession {
     epoch: number;
     answers: { generation: number; id: number; response: string }[];
   };
-  progress: { mode: "play" } | CreateProgress;
+  progress: PlayProgress | CreateProgress;
   rng: HostRngState;
   scratchSlots: Record<string, { image: string; amigaRegion: "ntsc" | "pal" }>;
   engine: Engine | null;

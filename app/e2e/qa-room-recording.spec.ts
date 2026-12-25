@@ -220,7 +220,10 @@ test("a fresh-room notice uses the room's name", async ({ page }) => {
     world.rooms["1"] = { title: "Meadow", description: "A meadow.", exits: {} };
     await session.stage([
       { key: "world", content: JSON.stringify(world) },
-      { key: "picture:1", content: "vis 3\nfill 0,0\nend\n" },
+      {
+        key: "logic:1",
+        content: `if (isset(f5)) { set(f230); }\n${String(session.workingSnapshot().read("logic:1")!.content)}`,
+      },
     ]);
   });
   await page.getByTestId("workspace-update").click();

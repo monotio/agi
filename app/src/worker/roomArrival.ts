@@ -7,6 +7,9 @@ import { detachedEngine, enterFrom } from "./roomLaunch.ts";
 const ARRIVAL_POLLS = 200;
 const POLL_MS = 50;
 
+/** The room asks a question, leads on or takes too long: nobody can tell how it starts. */
+const UNSURE = new Error("Nobody can tell how this room starts.");
+
 function same(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
@@ -30,7 +33,7 @@ function arrive(
   // Windows and sounds pass by; the state afterwards no longer names them.
   const passed: unknown[] = [];
   const unsure = (): never => {
-    throw new Error("Nobody can tell how this room starts.");
+    throw UNSURE;
   };
   const engine = detachedEngine(running, running.containerFiles, running.profile, {
     print() {},
@@ -87,28 +90,28 @@ function arrive(
 }
 
 /**
- * Whether the running game's room starts the same on the new files, so the game can take them where
- * it stands and the player misses nothing. Two hidden copies enter the room: one takes the files
- * before its first cycle, the other after it. Both then run a cycle on the new files, so ordinary
- * cycles do the same in both and what differs is what arriving shows, plays or sets. A room that
- * asks a question, leads on or cannot be told counts as different.
+ * How the running game's room starts on the new files. When it starts the same, the game can take
+ * them where it stands and the player misses nothing. Two hidden copies enter the room: one takes
+ * the files before its first cycle, the other after it. Both then run a cycle on the new files, so
+ * ordinary cycles do the same in both and what differs is what arriving shows, plays or sets. A
+ * room that asks a question, leads on or takes too long leaves it unsure; one that stops with an
+ * error is broken.
  */
-export function roomStartsTheSame(
+export function compareRoomStart(
   running: Engine,
   files: ReadonlyMap<string, Uint8Array>,
   soundDevice: number,
   /** The random state a restart would start from, so chance falls the same way. */
   random: number,
-): boolean {
-  if (filesIdentical(running.containerFiles, files)) return true;
+): "same" | "different" | "unsure" | "broken" {
+  if (filesIdentical(running.containerFiles, files)) return "same";
   // In a later pass that never returns, the old files would never arrive again; the room has.
-  if (running.repeatingLogic !== null && !running.flags[5]) return true;
+  if (running.repeatingLogic !== null && !running.flags[5]) return "same";
   try {
-    return same(
-      arrive(running, files, soundDevice, random, "before"),
-      arrive(running, files, soundDevice, random, "after"),
-    );
-  } catch {
-    return false;
+    const before = arrive(running, files, soundDevice, random, "before");
+    const after = arrive(running, files, soundDevice, random, "after");
+    return same(before, after) ? "same" : "different";
+  } catch (cause) {
+    return cause === UNSURE ? "unsure" : "broken";
   }
 }

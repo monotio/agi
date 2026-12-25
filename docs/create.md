@@ -124,7 +124,8 @@ applying drafts. Restart runs a Launch again, so a death can be tuned over and o
 
 A waiting message finishes before its changed LOGIC runs. Something that enters some time after the
 room starts, or only by chance, can need a restart of the room before you see a change to it. Create
-uses temporary progress and save slots.
+uses temporary progress and save slots, and **Play** takes you back to where you left the game, with
+your changes in it.
 
 One tab at a time has a game open. When you open it in another tab, the first tab saves its unsaved
 edits and closes the game, and the new tab opens it with all of them. A task in the Agent chat

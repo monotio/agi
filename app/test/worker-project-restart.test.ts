@@ -728,7 +728,7 @@ test("Play shows an edit to a VIEW its room stamped into the picture", async () 
     onWorkerMessage(f.ctx, { type: "projectPlay", id: 901 });
     const reply = f.messages.findLast((m) => m.type === "projectPlayed");
     assert.ok(reply?.type === "projectPlayed" && reply.ok, JSON.stringify(reply));
-    assert.equal(reply.restartedRoom, 0);
+    assert.equal(reply.restartedRoom, undefined, "where the player left the game");
     f.tick();
     f.tick();
     assert.equal(f.ctx.run.engine!.getPresentation().visual[100 * 160 + 40], 4);
@@ -794,8 +794,6 @@ test("Create keeps progress temporary and Play autosave leaves the saved pending
     await f.session.flush();
     assert.equal(f.ctx.fns.autosave(true), false, "Create progress stays temporary");
     onWorkerMessage(f.ctx, { type: "projectPlay" });
-    // Play's room uses the changed PICTURE, so it re-entered; its entry pass runs first.
-    assert.equal(f.ctx.fns.autosave(true), false);
     f.tick();
     assert.equal(f.ctx.fns.autosave(true), true);
     const progress = f.presentations.findLast((m) => m.type === "autosave");

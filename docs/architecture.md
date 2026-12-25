@@ -96,8 +96,10 @@ compatible profile. An older position stays intact; Play and Create offer Start
 the latest version. Play publishes progress under the current tab's writer generation.
 The newest tab takes control, and each physical progress or slot write checks that generation.
 Create captures the Play moment before it executes and uses temporary progress and save slots.
-From my game, Back and returning to Play adopt that moment on the current files.
-A changed resource that prevents exact return offers Restart.
+From my game, Back and returning to Play open that moment on the files it was captured with, then
+take the current files where it stands. Play starts the room again when the changes show only there,
+and a room that cannot take the files where it stands starts again too. A removed part that the
+moment still needs, or another interpreter profile, offers Restart.
 On upgrade from 1.1, supported legacy progress loads automatically into the
 current physical storage identity. Autosaves, slots and maps use project lifetime
 or installed-release identities; the current resume pointer is `resumeTarget`.
