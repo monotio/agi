@@ -6,9 +6,18 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+/**
+ * @typedef {{ provider: string, window: string, used?: number, resets?: number | string,
+ *   read?: string, note?: string | undefined }} Quota
+ */
+
+/** @returns {Quota[]} */
 const none = (provider, note) => [{ provider, window: "-", note }];
 
-/** The reading that a Claude Code status line saves after each reply. */
+/**
+ * The reading that a Claude Code status line saves after each reply.
+ * @returns {Quota[]}
+ */
 export function claudeQuota(home) {
   const file = path.join(home, ".claude/quota/claude.json");
   if (!existsSync(file)) return none("Claude", "no reading; see /usage in Claude Code");
@@ -24,7 +33,10 @@ export function claudeQuota(home) {
     }));
 }
 
-/** The last limits that the newest Codex sessions wrote down. */
+/**
+ * The last limits that the newest Codex sessions wrote down.
+ * @returns {Quota[]}
+ */
 export function codexQuota(home) {
   const root = path.join(home, ".codex/sessions");
   const sessions = existsSync(root)
@@ -53,7 +65,10 @@ export function codexQuota(home) {
   return none("Codex (Sol, Astra)", "no reading yet");
 }
 
-/** `agy -p /usage` answers with one line for each limit: models, limit, what is left, reset. */
+/**
+ * `agy -p /usage` answers with one line for each limit: models, limit, what is left, reset.
+ * @returns {Quota[]}
+ */
 export function agyQuota(output) {
   const rows = output.split("\n").flatMap((line) => {
     const [models, limit, left, resets] = line.split("\t");
@@ -68,6 +83,7 @@ export function agyQuota(output) {
 const time = (value) =>
   value ? new Date(value).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" }) : "";
 
+/** @param {Quota} row */
 export const quotaLine = ({ provider, window, used, resets, read, note }) =>
   [
     provider.padEnd(30),
