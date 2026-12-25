@@ -147,6 +147,35 @@ for (const [width, height] of [
       await page.getByTestId("workspace-undo").click();
       await expect(page.getByTestId("workspace-status-problems")).toBeHidden();
     });
+    test(`a room that a LOGIC may jump to by number deletes with a note, and Update goes on${width === 390 ? " @phone" : ""}`, async ({
+      page,
+    }) => {
+      await start(page);
+      await page.evaluate(async () => {
+        const session = (
+          window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
+        ).__AGI_PROJECT__.getSession();
+        const world = JSON.parse(String(session.workingSnapshot().read("world")!.content));
+        world.rooms["2"] = { title: "Lake", description: "", exits: {} };
+        await session.stage([
+          { key: "logic:2", content: "return;" },
+          { key: "logic:99", content: 'get.num("Room",v20);\nnew.room.v(v20);\nreturn;' },
+          { key: "world", content: JSON.stringify(world) },
+        ]);
+      });
+      await workspaceUpdated(page);
+      await remove(page, "part-room:2", true);
+      await noQuestion(page);
+      await expect(page.getByTestId("workspace-problems")).toContainText(
+        "Room 2 can still be reached by a computed room jump in LOGIC 99 (the debug teleport).",
+      );
+      await reviewShot(page, `computed-jump-problems-${width}`);
+      await workspaceUpdated(page);
+      await expect(runningWorkspaceDocument(page, "logic:2")).rejects.toThrow("Missing text");
+      await expect.poll(async () => (await textHook(page)).room).toBe(1);
+      await undo(page);
+      await expect(page.getByTestId("part-room:2")).toBeVisible();
+    });
     test(`an unused SOUND deletes immediately and Undo restores it${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,
     }) => {

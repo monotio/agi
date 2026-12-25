@@ -266,6 +266,9 @@ Deleting a room also deletes the tests that use it. Undo brings the room and its
 tests back. The app asks first when the room has edits that the game does not have
 yet, because Undo cannot return those after a reload.
 
+A LOGIC that names a deleted part stops the update until you change that line. A LOGIC that picks its
+room, picture, view or sound by a number while the game runs only gets a note in **Problems**.
+
 ## Debugging
 
 The debugger has Variables, Watch, Call stack and Breakpoints panels. The top action runs the

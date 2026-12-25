@@ -242,6 +242,38 @@ for (const [what, change, use] of [
 
 // Undo once took a red shirt out of the game, then a room, while the picture on the screen kept
 // the change that waited: the steps of an edit end with the visit that made them.
+for (const room of [1, 10])
+  test(`a deleted room that a LOGIC may jump to by number goes with an Update from Room ${room}`, async (t) => {
+    const page = await open(await originalGame(`delete-room-from-${room}`));
+    t.after(() => page.session.dispose());
+    const { session, documents, engine } = page;
+    session.drafts().stage([{ key: "logic:10", content: "return;" }]);
+    assert.equal((await page.update(room)).status, "committed");
+    page.tick();
+    assert.equal(engine().vars[0], room);
+    const before = documents();
+    session.drafts().stageTransaction([{ key: "logic:10", content: null }]);
+    const result = await page.update(1);
+    assert.equal(result.status, "committed");
+    assert.deepEqual(
+      result.diagnostics.map(({ document, severity, message }) => [document, severity, message]),
+      [
+        [
+          "logic:99",
+          "warning",
+          "Room 10 can still be reached by a computed room jump in LOGIC 99 (the debug teleport).",
+        ],
+      ],
+    );
+    assert.deepEqual(differences(documents(), before), ["logic:10"]);
+    page.tick();
+    page.tick();
+    assert.equal(engine().vars[0], 1);
+    assert.ok(page.follows());
+    assert.equal((await session.undo())?.status, "committed");
+    assert.deepEqual(differences(documents(), before), []);
+  });
+
 test("after a reopen Undo takes back the edits that wait before any version of the game", async (t) => {
   const projectId = await newSavedGame("reopen-undo");
   let session = await openSavedGame(t, projectId);

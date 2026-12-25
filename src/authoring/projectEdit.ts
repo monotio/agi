@@ -386,7 +386,6 @@ export function prepareProjectEdit(input: {
       const named = new Set<string | undefined>();
       for (const finding of inspectProjectRemoval({
         removals: removedResources,
-        renumbering: reviewedMove ? renumbering?.key : undefined,
         image: references,
         authoring,
         references: documents["references"],
@@ -396,9 +395,9 @@ export function prepareProjectEdit(input: {
         ),
         profile,
       })) {
-        // A use that nobody can prove never blocks a deleted PICTURE, VIEW or SOUND. Original games
-        // pick those all over their code, so one line for each deleted part says it.
-        const unproven = finding.unproven && !finding.computedResource?.startsWith("logic:");
+        // A use that nobody can prove never blocks a deleted part. Original games pick rooms and
+        // other parts all over their code, so one line for each deleted part says it.
+        const { unproven } = finding;
         if (unproven && named.has(finding.computedResource)) continue;
         if (unproven) named.add(finding.computedResource);
         const source =

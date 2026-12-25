@@ -4191,7 +4191,7 @@ test("a change that leaves an error goes in, says so, and has its Undo beside th
   const { session } = fixture(undefined, false);
   await session.submit({
     proposal: session.model.propose(session.model.capture(), "Mine", [
-      { key: "logic:0", content: 'if (said("look")) { new.room.v(v40); } return;' },
+      { key: "logic:0", content: 'if (said("look")) { v40 = 1; new.room.v(v40); } return;' },
       { key: "logic:1", content: "return;" },
     ]),
     label: "Mine",
@@ -4210,7 +4210,7 @@ test("a change that leaves an error goes in, says so, and has its Undo beside th
   const message = agent.current().messages.find((entry) => entry.commit)!.id;
   assert.equal(agent.reviewOutcome(message), "Applied automatically");
   assert.equal(agent.error, "This change left errors. Check Problems, or choose Undo this.");
-  assert.match(String(results[0]!.message), /Changes applied .* computed room jump in LOGIC 0/);
+  assert.match(String(results[0]!.message), /Changes applied .* logic:1 is still used by logic:0/);
   await agent.undoMessage(message);
   assert.deepEqual(session.model.capture().documents(), before);
   assert.equal(agent.error, "");

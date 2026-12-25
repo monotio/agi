@@ -202,7 +202,7 @@ for (const write of ["get.num(1,v0);", "assignn(v60,0);lindirectn(v60,42);"]) {
       "1": `${write}return;`,
     });
     const findings = review({ removals: ["logic:42"], image });
-    assert.ok(findings.some(({ message }) => /offset.*call.v.*computed/.test(message)));
+    assert.ok(findings.some(({ message }) => /^LOGIC 0 picks a LOGIC.*call\.v/.test(message)));
   });
 }
 
@@ -334,11 +334,12 @@ test("a syntax-damaged draft cannot prove it holds no use", () => {
   assert.match(findings[0]!.message, /syntax damage/);
 });
 
-test("an unresolved same-family operand in a dirty draft blocks only that family", () => {
+test("a dirty draft that picks its VIEW while running names only a deleted VIEW, and proves no use", () => {
   const drafts = [{ key: "logic:7", content: "set.view.v(o0, v9); return;" }];
   const sameFamily = review({ removals: ["view:5"], drafts });
   assert.equal(sameFamily.length, 1);
-  assert.match(sameFamily[0]!.message, /view:5 may still be used/);
+  assert.match(sameFamily[0]!.message, /^LOGIC 7 picks a VIEW while running .* VIEW 5\.$/);
+  assert.equal(sameFamily[0]!.unproven, true);
   assert.deepEqual(
     review({ removals: ["sound:42"], drafts }),
     [],
