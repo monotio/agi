@@ -10,12 +10,15 @@ const {
   showText = true,
   notes = [],
   detail = "",
+  newGame = false,
 } = defineProps<{
   task: AgentRunState | null;
   showText?: boolean;
   notes?: readonly string[];
   /** One more sentence about a paused task. */
   detail?: string;
+  /** The task makes a new game, and the person sees nothing else of the app. */
+  newGame?: boolean;
 }>();
 defineEmits<{
   stop: [];
@@ -24,7 +27,7 @@ defineEmits<{
   settings: [event: Event];
   activity: [];
 }>();
-const offers = computed(() => pauseActions(task?.pause));
+const offers = computed(() => pauseActions(task?.pause, newGame));
 const now = ref(Date.now());
 let clock: ReturnType<typeof setInterval>;
 onMounted(() => {
