@@ -47,7 +47,9 @@ with a limitations report after a failure. Discard and exit deliberately retires
 pending editor work. Discard and exit and Back to game stay disabled while Retry is pending.
 A named version contains the visible documents, including invalid source, while
 the playable image remains the last admissible build. Restore, Undo and Redo keep
-their busy guards.
+their busy guards. They return to a version the project already had, so nothing asks and no
+use of a part stops them; a game that cannot follow keeps running until its restart. **Undo this**
+beside an Agent message takes back that one change by the same rule.
 
 Editor buffers stay in memory until accepted and saved, or explicitly discarded.
 Keep the tab open until it says Saved. Unsaved edits may be lost if the tab closes
@@ -586,6 +588,11 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   promise in `app/src/` passes the checks. The rule marked 31 calls there, such as `nextTick` and
   `resumeAudio`, whose result nobody waits for, and reading types for every file makes linting much
   slower. `eslint.config.js`, `monotio_agi/browser-specs`.
+- **Undo of a part that an imported game was missing stops Update.** The creator of a game whose
+  LOGIC names a part it never had adds that part, updates and presses Undo. The project goes back,
+  but the game keeps its last working build, and Update asks for the part until Redo, a new part or
+  a change to that line. History does not record whether a version ran, so the app cannot tell this
+  one from a version with a mistake. `src/authoring/projectEdit.ts`, `readExistingDamage`.
 - **A form can take a flag or variable that an imported game reaches by number.** Nobody is known to
   have met it. Most original games set some flags by a number in a variable, so none is provably
   free, and the Add forms take the highest that no LOGIC names. One Undo takes it back. The Agent's

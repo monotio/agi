@@ -100,9 +100,11 @@ Some mistakes show only when the game reaches them, such as a number that no PIC
 then stops, and a note over it names the LOGIC and the line. **Go to error** opens that line, and
 **Restart** starts the room again.
 
-**Undo** and **Redo** step across edits to every part. Pressed while an update is saving, they run
-right after it. **Saved** opens **History**, which shows the parts each version changed and when. You
-can name a version or restore it. **Discard changes…** returns parts to the last update.
+**Undo** and **Redo** step across edits to every part and open the part they change. Typing is one
+step until you pause or move to another line. Pending edits go first: after you reopen a game, Undo
+takes back the open part's edit before any update. Pressed while an update is saving, they run right
+after it. **Saved** opens **History**, which shows the parts each version changed and when. You can
+name a version or restore it. **Discard changes…** returns parts to the last update.
 
 ## Launches
 

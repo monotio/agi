@@ -8,8 +8,11 @@ import { namesItem } from "../../../../src/authoring/guidedProject.ts";
 import { lineOf } from "../../../../src/authoring/guidedSource.ts";
 import { computed, onScopeDispose, onWatcherCleanup, ref, shallowRef, watch } from "vue";
 import { readBindingsDocument } from "../../../../src/authoring/projectDocuments.ts";
+import { diffProjectDocuments } from "../../../../src/authoring/projectContent.ts";
+import type { ProjectContent } from "../../../../src/authoring/projectContent.ts";
 import type { ProjectEditDiagnostic } from "../../../../src/authoring/projectEdit.ts";
 import { preparePartDraftRemoval } from "../../project/projectPartDrafts.ts";
+import { changeEnd } from "../../project/projectTextMerge.ts";
 import { createWorkspaceResourceUses } from "./workspaceResourceUses.ts";
 import { occupiedProjectNumbers } from "../../../../src/authoring/projectRenumber.ts";
 import { workspaceParts, workspaceOpenParts } from "../host/workspaceParts.ts";
@@ -36,6 +39,14 @@ import {
 } from "../../shell/workspaceEditor.ts";
 import type { CreateWorkspace } from "../../shell/useCreateWorkspace.ts";
 import type { useWorkspaceSession } from "./useWorkspaceSession.ts";
+
+/** Where a step changed a text, and whether the keyboard follows: only when it was in a text. */
+export interface StepPlace {
+  readonly offset: number;
+  readonly focus: boolean;
+}
+/** Parts with an editor, in the order in which a step of several parts picks the one to open. */
+const STEP_KINDS = ["logic", "picture", "view", "sound", "words", "inventory", "notes"];
 
 export function useWorkspaceParts(input: {
   creating: () => boolean;
@@ -570,6 +581,7 @@ export function useWorkspaceParts(input: {
     serial: number;
     start?: number;
     end?: number;
+    changed?: StepPlace;
   }>();
   const documentLocation = ref<{
     key: string;
@@ -579,7 +591,40 @@ export function useWorkspaceParts(input: {
     end?: number;
     launchId?: string;
     item?: number;
+    changed?: StepPlace;
   }>();
+  /**
+   * Open the part that Undo or Redo changed, with the changed text in view. The open part comes
+   * first. The screen stays as it is when the step took its part away, and in a PICTURE when the
+   * step is a drag there, which its room's LOGIC holds.
+   */
+  function showStep(direction: "undo" | "redo", before: Record<string, ProjectContent>): void {
+    if (!input.creating()) return;
+    const after = project.workingDocuments.value;
+    const changed = diffProjectDocuments(before, after).filter(({ content }) => content !== null);
+    const shown = STEP_KINDS.flatMap((kind) =>
+      changed.map(({ key }) => key).filter((key) => key.split(":")[0] === kind),
+    );
+    const step = direction === "undo" ? before : after;
+    const drawn = shown.some((key) => project.drawnLogic.has(step[key]!));
+    if (drawn && editor.selected.value?.startsWith("picture:")) return;
+    const key =
+      shown.find((part) => part === editor.selected.value) ??
+      shown.find((part) => editor.tabs.value.includes(part)) ??
+      shown[0];
+    if (key === undefined) return;
+    const room = key === editor.selected.value ? roomHint.value?.room : undefined;
+    openPart(key, room, "select-tab");
+    const from = before[key];
+    const to = after[key];
+    if (typeof from !== "string" || typeof to !== "string") return;
+    const focus = !!document.activeElement?.matches(".workspace-editor textarea");
+    const place = { offset: changeEnd(from, to), focus };
+    const serial = (logicLocation.value?.serial ?? 0) + (documentLocation.value?.serial ?? 0) + 1;
+    if (key.startsWith("logic:"))
+      logicLocation.value = { key, line: lineOf(to, place.offset), serial, changed: place };
+    else if (!key.startsWith("picture:")) documentLocation.value = { key, serial, changed: place };
+  }
   function revealProblem(problem: ProjectEditDiagnostic): void {
     const key = problem.navigation?.key ?? problem.document;
     documentLocation.value = {
@@ -954,6 +999,7 @@ export function useWorkspaceParts(input: {
     logicLocation,
     documentLocation,
     revealProblem,
+    showStep,
     openWordLogic,
     revealFigure,
     unseenObjects,

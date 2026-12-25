@@ -570,7 +570,8 @@ export function useWorkspaceLaunches(input: {
           command: figure.command,
         },
       };
-      edit(key, source, true);
+      project.drawnLogic.add(source);
+      edit(key, source);
       if (!editor.tabs.value.includes(key)) editor.tabs.value.push(key);
       draftChanged(true);
     } catch (cause) {

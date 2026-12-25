@@ -184,15 +184,13 @@ test("boot and resolved transitions bound the current-room dispatch across share
   assert.ok(review({ removals: ["logic:7"], image }).length > 0);
 });
 
-test("a computed room target reports its LOGIC and the reviewable room", () => {
+test("a computed room target reports its LOGIC and the room it may reach", () => {
   const image = imageFor({ "0": "call(1);return;", "1": "get.num(1,v60);new.room.v(v60);return;" });
   const findings = review({ removals: ["logic:42"], image });
   assert.ok(
     findings.some(
-      ({ message, document, computedRoomJump }) =>
-        document === "logic:1" &&
-        computedRoomJump === "logic:42" &&
-        /Room 42.*LOGIC 1.*debug teleport/.test(message),
+      ({ message, document, unproven }) =>
+        document === "logic:1" && unproven && /Room 42.*LOGIC 1.*debug teleport/.test(message),
     ),
   );
 });
@@ -215,7 +213,8 @@ test("a saved scan start keeps a skipped target assignment uncertain", () => {
   });
   assert.ok(
     review({ removals: ["logic:42"], image }).some(
-      ({ document, computedRoomJump }) => document === "logic:1" && computedRoomJump === "logic:42",
+      ({ document, unproven, computedResource }) =>
+        document === "logic:1" && unproven && computedResource === "logic:42",
     ),
   );
 });

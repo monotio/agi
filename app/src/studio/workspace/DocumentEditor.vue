@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, watch, nextTick, useTemplateRef } from "vue";
 import { documentLabel } from "../../../../src/logic/numberedLabels.ts";
+import type { StepPlace } from "./useWorkspaceParts.ts";
 const props = defineProps<{
   documentKey: string;
   source: string;
   readOnly?: boolean;
-  location?: { start?: number; end?: number; serial: number } | undefined;
+  location?: { start?: number; end?: number; serial: number; changed?: StepPlace } | undefined;
 }>();
 const emit = defineEmits<{ edit: [source: string]; typingEnd: [] }>();
 /** The game's notes are the one document written in sentences. */
@@ -16,11 +17,36 @@ watch(
   async (location) => {
     if (!location) return;
     await nextTick();
-    field.value?.focus();
-    field.value?.setSelectionRange(location.start ?? 0, location.end ?? 0);
+    const { changed, start = changed?.offset ?? 0, end = start } = location;
+    if (changed) reveal(changed.offset);
+    // Focus opens a phone's keyboard, so it stays away unless the creator was writing.
+    if (changed && !changed.focus) return;
+    field.value?.focus({ preventScroll: !!changed });
+    field.value?.setSelectionRange(start, end);
   },
   { immediate: true },
 );
+/** Scroll a place into view. A text field tells its height, so it holds the text up to there once. */
+function reveal(offset: number): void {
+  const area = field.value;
+  if (!area) return;
+  const { value, scrollTop, clientHeight } = area;
+  area.style.height = "0";
+  area.value = value.slice(0, offset);
+  const bottom = area.scrollHeight;
+  area.value = value;
+  area.style.height = "";
+  const seen = bottom > scrollTop && bottom <= scrollTop + clientHeight;
+  area.scrollTop = seen ? scrollTop : bottom - clientHeight / 2;
+}
+/** A paste, a drop or a word put in by the keyboard is an Undo step of its own. */
+function onInput(event: Event): void {
+  if (props.readOnly) return;
+  const alone = /^insert(?:From|Replacement)/.test((event as InputEvent).inputType);
+  if (alone) emit("typingEnd");
+  emit("edit", (event.target as HTMLTextAreaElement).value);
+  if (alone) emit("typingEnd");
+}
 </script>
 <template>
   <textarea
@@ -32,7 +58,7 @@ watch(
     :value="source"
     :readonly="readOnly"
     :spellcheck="notes"
-    @input="!readOnly && emit('edit', ($event.target as HTMLTextAreaElement).value)"
+    @input="onInput"
     @blur="emit('typingEnd')"
   />
 </template>

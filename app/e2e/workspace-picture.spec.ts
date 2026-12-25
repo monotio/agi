@@ -409,7 +409,7 @@ for (const size of [
   });
 }
 
-test("Make it a room Undo reviews computed jumps after restoring the latest draft", async ({
+test("Undo takes back a room that a computed jump may reach, after the latest draft", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -433,23 +433,15 @@ test("Make it a room Undo reviews computed jumps after restoring the latest draf
   await open(page, "part-room:2:picture:9");
   await expect.poll(async () => (await textHook(page)).room).toBe(2);
   await page.getByTestId("workspace-undo").click();
-  const dialog = page.getByRole("dialog", { name: "Remove room", exact: true });
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(
-    "Room 2 can still be reached by a computed room jump in LOGIC 99 (the debug teleport). Remove anyway?",
-  );
+  await workspaceSaved(page);
+  await expect(page.getByTestId("part-room:2:picture:9")).toBeHidden();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  // The game stays in the room it runs until the creator restarts it.
+  expect((await textHook(page)).room).toBe(2);
   await page.screenshot({
-    path: test.info().outputPath("room-removal-review.png"),
+    path: test.info().outputPath("room-taken-back.png"),
     animations: "disabled",
   });
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(dialog).toBeHidden();
-  expect((await textHook(page)).room).toBe(2);
-  await page.getByTestId("workspace-undo").click();
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Remove anyway", exact: true }).click();
-  await expect(dialog).toBeHidden();
-  expect((await textHook(page)).room).toBe(2);
   await open(page, "part-room:1:logic");
   await expect(page.getByTestId("workspace-update")).toBeVisible();
   await page.getByTestId("workspace-update").click();
@@ -485,7 +477,6 @@ test("Make it a room Undo reviews computed jumps after restoring the latest draf
       .stage([{ key: "logic:99", content: "new.room(2);return;" }]),
   );
   await page.getByTestId("workspace-undo").click();
-  await expect(dialog).toBeHidden();
   const source = await page.evaluate(
     () =>
       (window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }).__AGI_PROJECT__
@@ -495,9 +486,55 @@ test("Make it a room Undo reviews computed jumps after restoring the latest draf
   );
   expect(source).toBe('get.num("Room",v20);new.room.v(v20);return;');
   await page.getByTestId("workspace-undo").click();
-  await expect(dialog).toBeVisible();
-  expect((await textHook(page)).room).toBe(2);
+  await workspaceSaved(page);
+  await expect(page.getByTestId("part-room:2:picture:9")).toBeHidden();
 });
+
+for (const size of [
+  { width: 1280, height: 720, tag: "" },
+  { width: 390, height: 844, tag: " @phone" },
+])
+  test(`after coming back Undo takes back the picture that waits, not finished work ${size.width}${size.tag}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await start(page);
+    await page.evaluate(async () => {
+      const session = (
+        window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
+      ).__AGI_PROJECT__.getSession();
+      await session.update([{ key: "notes", content: "Plain shirt" }]);
+      await session.update([{ key: "notes", content: "Red shirt" }]);
+      session.drafts().stage([{ key: "picture:9", content: "vis 1\nfill 0,0\nend\n" }]);
+    });
+    await expect(page.getByTestId("workspace-pending")).toBeAttached();
+    await expect(page.getByTestId("workspace-saved")).toContainText("Draft saved");
+
+    await page.reload();
+    await waitForRoom(page, 1, { coldBoot: true });
+    await workspaceSaved(page);
+    await open(page, "part-picture:9");
+    const studio = page.getByTestId("picture-studio").filter({ visible: true });
+    await expect.poll(() => artPixel(studio, 80, 84)).toEqual([0, 0, 170]);
+    const undo = page.getByTestId("workspace-undo");
+    await undo.click();
+    await expect.poll(() => artPixel(studio, 80, 84)).toEqual([170, 0, 170]);
+    expect(await workspaceDocument(page, "notes")).toBe("Red shirt");
+    await page.screenshot({
+      path: test.info().outputPath(`picture-taken-back-${size.width}.png`),
+      animations: "disabled",
+    });
+
+    // Nothing waits any more, so the next step is the last update. Each step shows its own part.
+    await undo.click();
+    const notes = page.getByRole("textbox", { name: "Game notes" });
+    await expect(notes).toHaveValue("Plain shirt");
+    const redo = page.getByTestId("workspace-redo");
+    await redo.click();
+    await expect(notes).toHaveValue("Red shirt");
+    await redo.click();
+    await expect.poll(() => artPixel(studio, 80, 84)).toEqual([0, 0, 170]);
+  });
 
 test("picture-only editor sits beside the game with a Views slider", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

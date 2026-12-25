@@ -358,24 +358,3 @@ export function prepareProjectRenumber(input: {
     computed,
   };
 }
-
-/** History can restore a reviewed move when the moved resource has the exact reverse rewrite. */
-export function projectRenumberingBetween(
-  before: Documents,
-  after: Documents,
-  profile: AgiProfile,
-) {
-  const removed = Object.keys(before).filter((key) => KEY.test(key) && after[key] === undefined);
-  const added = Object.keys(after).filter((key) => KEY.test(key) && before[key] === undefined);
-  if (
-    removed.length !== 1 ||
-    added.length !== 1 ||
-    removed[0]!.split(":")[0] !== added[0]!.split(":")[0]
-  )
-    return undefined;
-  const key = removed[0]!,
-    number = Number(added[0]!.split(":")[1]);
-  const plan = prepareProjectRenumber({ documents: before, key, number, profile });
-  if (!plan.ok || !sameProjectContent(plan.documents[plan.key], after[plan.key])) return undefined;
-  return { key, number };
-}
